@@ -247,8 +247,10 @@ impl App {
         if *id == self.menu.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if *id == self.menu.settings {
-            self.settings
-                .get_or_insert_with(|| settings::Settings::new(&self.config()));
+            if self.settings.is_none() {
+                let config = self.config();
+                self.settings = Some(settings::Settings::new(&config));
+            }
         } else if *id == self.menu.reload {
             self.worker.forget_trade_lists();
             self.worker.reload(&self.config());
@@ -542,10 +544,10 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let (tx, rx) = channel();
     let tx = Mutex::new(tx);
     let waker = ctx.clone();
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
         let _ = tx.lock().unwrap().send(event);
         waker.request_repaint();
-    }));
+    })));
     let icon = tray_icon::Icon::from_rgba(icon_rgba(32), 32, 32).ok();
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu))

@@ -84,10 +84,11 @@ pub fn capture(
         }
     }
     tracing::debug!(elapsed = ?started.elapsed(), copied = text.is_some(), "clipboard");
-    if restore && let Some(previous) = previous {
-        if let Err(e) = clipboard.set_text(previous) {
-            tracing::warn!(error = %e, "could not restore the clipboard");
-        }
+    if restore
+        && let Some(previous) = previous
+        && let Err(e) = clipboard.set_text(previous)
+    {
+        tracing::warn!(error = %e, "could not restore the clipboard");
     }
     let text = text
         .filter(|t| !t.trim().is_empty())

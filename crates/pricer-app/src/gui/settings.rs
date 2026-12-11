@@ -50,7 +50,7 @@ pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status:
             if ui.ctx().input(|i| i.viewport().close_requested()) {
                 return Outcome::Closed;
             }
-            egui::CentralPanel::default().show_inside(ui, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     outcome = contents(ui, s, paths, hotkey_status);
                 });
