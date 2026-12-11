@@ -1,0 +1,119 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/unique_corrupted_headhunter.txt
+---
+{
+  "class": "Belts",
+  "rarity": "Unique",
+  "name": "Headhunter",
+  "base_type": "Heavy Belt",
+  "item_level": 82,
+  "flags": {
+    "corrupted": true,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "charm_slots": 1
+  },
+  "requirements": {
+    "level": 60
+  },
+  "mods": [
+    {
+      "kind": "implicit",
+      "lines": [
+        {
+          "text": "24% increased Stun Threshold",
+          "rolls": [
+            {
+              "value": 24.0,
+              "min": 20.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "tags": [
+        "Attribute"
+      ],
+      "unique": true,
+      "lines": [
+        {
+          "text": "+52 to Strength",
+          "rolls": [
+            {
+              "value": 52.0,
+              "min": 40.0,
+              "max": 60.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "tags": [
+        "Attribute"
+      ],
+      "unique": true,
+      "lines": [
+        {
+          "text": "+45 to Dexterity",
+          "rolls": [
+            {
+              "value": 45.0,
+              "min": 40.0,
+              "max": 60.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "tags": [
+        "Life"
+      ],
+      "unique": true,
+      "lines": [
+        {
+          "text": "+57 to maximum Life",
+          "rolls": [
+            {
+              "value": 57.0,
+              "min": 50.0,
+              "max": 60.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "unique": true,
+      "lines": [
+        {
+          "text": "When you kill a Rare monster, you gain its Modifiers for 20 seconds",
+          "rolls": [
+            {
+              "value": 20.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "text_sections": [
+    "\"A man's soul rules from a cavern of bone, learns and\njudges through flesh-born windows. The heart is meat.\nThe head is where the Man is.\"\n- Lavianga, Advisor to Kaom"
+  ]
+}

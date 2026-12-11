@@ -1,0 +1,36 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_normal_shield.txt
+---
+{
+  "class": "Shields",
+  "rarity": "Normal",
+  "name": "Polished Targe",
+  "base_type": "Polished Targe",
+  "item_level": 54,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "armour": 71,
+    "evasion": 64,
+    "block_chance": 25.0
+  },
+  "requirements": {
+    "level": 54,
+    "str": 42,
+    "dex": 42
+  },
+  "granted_skills": [
+    "Raise Shield"
+  ],
+  "note": "~b/o 1 aug"
+}

@@ -1,0 +1,244 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_item_all_the_modifier_types.txt
+---
+{
+  "class": "Crossbows",
+  "rarity": "Rare",
+  "name": "Storm Core",
+  "base_type": "Gemini Crossbow",
+  "item_level": 80,
+  "quality": {
+    "value": 20
+  },
+  "flags": {
+    "corrupted": true,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": true,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "physical_damage": {
+      "min": 74,
+      "max": 231
+    },
+    "elemental_damage": [
+      {
+        "element": "lightning",
+        "min": 10,
+        "max": 273
+      }
+    ],
+    "critical_hit_chance": 5.0,
+    "attacks_per_second": 1.89,
+    "reload_time": 0.93,
+    "sockets": "S S",
+    "rune_sockets": 2
+  },
+  "requirements": {
+    "level": 78,
+    "str": 89,
+    "dex": 89
+  },
+  "mods": [
+    {
+      "kind": "enchant",
+      "lines": [
+        {
+          "text": "45% increased Elemental Damage with Attacks",
+          "rolls": [
+            {
+              "value": 45.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "rune",
+      "lines": [
+        {
+          "text": "18% increased Physical Damage",
+          "rolls": [
+            {
+              "value": 18.0
+            }
+          ]
+        },
+        {
+          "text": "Gain 30 Mana per enemy killed",
+          "rolls": [
+            {
+              "value": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "implicit",
+      "tags": [
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Loads an additional bolt"
+        }
+      ]
+    },
+    {
+      "kind": "fractured",
+      "affix": "prefix",
+      "name": "Electrocuting",
+      "tier": 2,
+      "tags": [
+        "Damage",
+        "Elemental",
+        "Lightning",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Adds 10 to 273 Lightning Damage",
+          "rolls": [
+            {
+              "value": 10.0,
+              "min": 1.0,
+              "max": 16.0
+            },
+            {
+              "value": 273.0,
+              "min": 239.0,
+              "max": 300.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Razor-sharp",
+      "tier": 3,
+      "tags": [
+        "Damage",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Adds 24 to 51 Physical Damage",
+          "rolls": [
+            {
+              "value": 24.0,
+              "min": 23.0,
+              "max": 35.0
+            },
+            {
+              "value": 51.0,
+              "min": 39.0,
+              "max": 59.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Overpowering",
+      "tier": 2,
+      "tags": [
+        "Damage",
+        "Elemental",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "109% increased Elemental Damage with Attacks",
+          "rolls": [
+            {
+              "value": 109.0,
+              "min": 100.0,
+              "max": 119.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Drought",
+      "tier": 1,
+      "tags": [
+        "Mana",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Leeches 7.59% of Physical Damage as Mana",
+          "rolls": [
+            {
+              "value": 7.59,
+              "min": 7.0,
+              "max": 7.9
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "desecrated",
+      "affix": "suffix",
+      "name": "of Siphoning",
+      "tier": 3,
+      "tags": [
+        "Mana"
+      ],
+      "lines": [
+        {
+          "text": "Gain 21 Mana per enemy killed",
+          "rolls": [
+            {
+              "value": 21.0,
+              "min": 21.0,
+              "max": 27.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Acclaim",
+      "tier": 1,
+      "tags": [
+        "Attack",
+        "Speed"
+      ],
+      "lines": [
+        {
+          "text": "18% increased Attack Speed",
+          "rolls": [
+            {
+              "value": 18.0,
+              "min": 17.0,
+              "max": 19.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "granted_skills": [
+    "Level 18 Cackling Companions"
+  ]
+}

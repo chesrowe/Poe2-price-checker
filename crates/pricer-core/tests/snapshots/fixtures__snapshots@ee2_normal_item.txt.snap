@@ -1,0 +1,34 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_normal_item.txt
+---
+{
+  "class": "Helmets",
+  "rarity": "Normal",
+  "name": "Superior Divine Crown",
+  "base_type": "Divine Crown",
+  "item_level": 81,
+  "quality": {
+    "value": 9
+  },
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "armour": 174,
+    "energy_shield": 60
+  },
+  "requirements": {
+    "level": 75,
+    "str": 67,
+    "int": 67
+  }
+}

@@ -1,0 +1,94 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/rare_jewel_multiline_stat.txt
+---
+{
+  "class": "Jewels",
+  "rarity": "Rare",
+  "name": "Dusk Spark",
+  "base_type": "Ruby",
+  "item_level": 79,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Tempered",
+      "tier": 1,
+      "tags": [
+        "Damage",
+        "Elemental",
+        "Fire"
+      ],
+      "lines": [
+        {
+          "text": "14% increased Fire Damage",
+          "rolls": [
+            {
+              "value": 14.0,
+              "min": 10.0,
+              "max": 15.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Infusion",
+      "tags": [
+        "Elemental"
+      ],
+      "lines": [
+        {
+          "text": "11% chance when collecting an Elemental Infusion to gain an",
+          "rolls": [
+            {
+              "value": 11.0,
+              "min": 10.0,
+              "max": 15.0
+            }
+          ]
+        },
+        {
+          "text": "additional Elemental Infusion of the same type"
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Wrestler",
+      "tags": [
+        "Attribute"
+      ],
+      "lines": [
+        {
+          "text": "+8 to Strength",
+          "rolls": [
+            {
+              "value": 8.0,
+              "min": 5.0,
+              "max": 10.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "text_sections": [
+    "Place into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket."
+  ]
+}

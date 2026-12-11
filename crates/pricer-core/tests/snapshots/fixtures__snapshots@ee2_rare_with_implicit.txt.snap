@@ -1,0 +1,144 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_rare_with_implicit.txt
+---
+{
+  "class": "Rings",
+  "rarity": "Rare",
+  "name": "Rune Loop",
+  "base_type": "Prismatic Ring",
+  "item_level": 79,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "requirements": {
+    "level": 45
+  },
+  "mods": [
+    {
+      "kind": "implicit",
+      "tags": [
+        "Elemental",
+        "Fire",
+        "Cold",
+        "Lightning",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+8% to all Elemental Resistances",
+          "rolls": [
+            {
+              "value": 8.0,
+              "min": 7.0,
+              "max": 10.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Vaporous",
+      "tier": 3,
+      "tags": [
+        "Defences"
+      ],
+      "lines": [
+        {
+          "text": "+143 to Evasion Rating",
+          "rolls": [
+            {
+              "value": 143.0,
+              "min": 124.0,
+              "max": 151.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Wrestler",
+      "tier": 7,
+      "tags": [
+        "Attribute"
+      ],
+      "lines": [
+        {
+          "text": "+12 to Strength",
+          "rolls": [
+            {
+              "value": 12.0,
+              "min": 9.0,
+              "max": 12.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Warmth",
+      "tier": 3,
+      "tags": [
+        "Mana"
+      ],
+      "lines": [
+        {
+          "text": "8% increased Mana Regeneration Rate",
+          "rolls": [
+            {
+              "value": 8.0,
+              "min": 8.0,
+              "max": 12.0
+            }
+          ]
+        },
+        {
+          "text": "5% increased Light Radius",
+          "rolls": [
+            {
+              "value": 5.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Penguin",
+      "tier": 7,
+      "tags": [
+        "Elemental",
+        "Cold",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+15% to Cold Resistance",
+          "rolls": [
+            {
+              "value": 15.0,
+              "min": 11.0,
+              "max": 15.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

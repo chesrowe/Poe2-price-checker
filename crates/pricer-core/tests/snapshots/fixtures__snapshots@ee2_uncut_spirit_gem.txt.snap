@@ -1,0 +1,26 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_uncut_spirit_gem.txt
+---
+{
+  "class": "Uncut Spirit Gems",
+  "rarity": "Currency",
+  "name": "Uncut Spirit Gem (Level 16)",
+  "base_type": "Uncut Spirit Gem (Level 16)",
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "text_sections": [
+    "Creates a Persistent Buff Skill Gem or Level an existing gem to Level 16",
+    "Right Click to engrave a Persistent Buff Skill Gem."
+  ]
+}

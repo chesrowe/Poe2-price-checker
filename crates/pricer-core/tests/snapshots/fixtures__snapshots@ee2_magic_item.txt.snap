@@ -1,0 +1,93 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_magic_item.txt
+---
+{
+  "class": "Two Hand Maces",
+  "rarity": "Magic",
+  "name": "Crackling Temple Maul of the Brute",
+  "base_type": "Temple Maul",
+  "item_level": 32,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "physical_damage": {
+      "min": 35,
+      "max": 72
+    },
+    "elemental_damage": [
+      {
+        "element": "lightning",
+        "min": 1,
+        "max": 50
+      }
+    ],
+    "critical_hit_chance": 5.0,
+    "attacks_per_second": 1.2
+  },
+  "requirements": {
+    "level": 28,
+    "str": 57
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Crackling",
+      "tier": 7,
+      "tags": [
+        "Damage",
+        "Elemental",
+        "Lightning",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Adds 1 to 50 Lightning Damage",
+          "rolls": [
+            {
+              "value": 1.0,
+              "min": 1.0,
+              "max": 4.0
+            },
+            {
+              "value": 50.0,
+              "min": 46.0,
+              "max": 66.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Brute",
+      "tier": 8,
+      "tags": [
+        "Attribute"
+      ],
+      "lines": [
+        {
+          "text": "+8 to Strength",
+          "rolls": [
+            {
+              "value": 8.0,
+              "min": 5.0,
+              "max": 8.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

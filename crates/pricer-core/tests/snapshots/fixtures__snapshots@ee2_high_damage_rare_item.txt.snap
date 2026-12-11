@@ -1,0 +1,204 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_high_damage_rare_item.txt
+---
+{
+  "class": "Crossbows",
+  "rarity": "Rare",
+  "name": "Dragon Core",
+  "base_type": "Siege Crossbow",
+  "item_level": 82,
+  "quality": {
+    "value": 29
+  },
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": true,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "physical_damage": {
+      "min": 414,
+      "max": 1043
+    },
+    "critical_hit_chance": 5.0,
+    "attacks_per_second": 2.07,
+    "reload_time": 0.6,
+    "sockets": "S S",
+    "rune_sockets": 2
+  },
+  "requirements": {
+    "level": 79,
+    "str": 89,
+    "dex": 89
+  },
+  "mods": [
+    {
+      "kind": "rune",
+      "lines": [
+        {
+          "text": "36% increased Physical Damage",
+          "rolls": [
+            {
+              "value": 36.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "implicit",
+      "lines": [
+        {
+          "text": "Grenade Skills Fire an additional Projectile"
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Merciless",
+      "tier": 1,
+      "tags": [
+        "Damage",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "173% increased Physical Damage",
+          "rolls": [
+            {
+              "value": 173.0,
+              "min": 170.0,
+              "max": 179.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Dictator's",
+      "tier": 1,
+      "tags": [
+        "Damage",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "78% increased Physical Damage",
+          "rolls": [
+            {
+              "value": 78.0,
+              "min": 75.0,
+              "max": 79.0
+            }
+          ]
+        },
+        {
+          "text": "+175 to Accuracy Rating",
+          "rolls": [
+            {
+              "value": 175.0,
+              "min": 175.0,
+              "max": 200.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "desecrated",
+      "affix": "prefix",
+      "name": "Flaring",
+      "tier": 1,
+      "tags": [
+        "Damage",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Adds 54 to 94 Physical Damage",
+          "rolls": [
+            {
+              "value": 54.0,
+              "min": 37.0,
+              "max": 55.0
+            },
+            {
+              "value": 94.0,
+              "min": 63.0,
+              "max": 94.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "fractured",
+      "affix": "suffix",
+      "name": "of Infamy",
+      "tags": [
+        "Attack",
+        "Speed"
+      ],
+      "lines": [
+        {
+          "text": "25% increased Attack Speed",
+          "rolls": [
+            {
+              "value": 25.0,
+              "min": 23.0,
+              "max": 25.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Sniper",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "+7 to Level of all Projectile Skills",
+          "rolls": [
+            {
+              "value": 7.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Bursting",
+      "tier": 1,
+      "tags": [
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Loads 2 additional bolts",
+          "rolls": [
+            {
+              "value": 2.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

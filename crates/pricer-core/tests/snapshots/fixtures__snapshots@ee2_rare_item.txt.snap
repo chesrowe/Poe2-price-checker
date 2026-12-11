@@ -1,0 +1,169 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_rare_item.txt
+---
+{
+  "class": "Bows",
+  "rarity": "Rare",
+  "name": "Oblivion Strike",
+  "base_type": "Rider Bow",
+  "item_level": 80,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "physical_damage": {
+      "min": 36,
+      "max": 61
+    },
+    "elemental_damage": [
+      {
+        "element": "fire",
+        "min": 27,
+        "max": 36
+      },
+      {
+        "element": "cold",
+        "min": 9,
+        "max": 13
+      },
+      {
+        "element": "lightning",
+        "min": 5,
+        "max": 82
+      }
+    ],
+    "critical_hit_chance": 5.0,
+    "attacks_per_second": 1.2
+  },
+  "requirements": {
+    "level": 51,
+    "dex": 103
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Shocking",
+      "tier": 4,
+      "tags": [
+        "Damage",
+        "Elemental",
+        "Lightning",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Adds 5 to 82 Lightning Damage",
+          "rolls": [
+            {
+              "value": 5.0,
+              "min": 1.0,
+              "max": 5.0
+            },
+            {
+              "value": 82.0,
+              "min": 62.0,
+              "max": 89.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Scorching",
+      "tier": 5,
+      "tags": [
+        "Damage",
+        "Elemental",
+        "Fire",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Adds 27 to 36 Fire Damage",
+          "rolls": [
+            {
+              "value": 27.0,
+              "min": 20.0,
+              "max": 30.0
+            },
+            {
+              "value": 36.0,
+              "min": 31.0,
+              "max": 46.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Icy",
+      "tier": 8,
+      "tags": [
+        "Damage",
+        "Elemental",
+        "Cold",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Adds 9 to 13 Cold Damage",
+          "rolls": [
+            {
+              "value": 9.0,
+              "min": 6.0,
+              "max": 9.0
+            },
+            {
+              "value": 13.0,
+              "min": 10.0,
+              "max": 15.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Radiance",
+      "tier": 1,
+      "tags": [
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "+57 to Accuracy Rating",
+          "rolls": [
+            {
+              "value": 57.0,
+              "min": 41.0,
+              "max": 60.0
+            }
+          ]
+        },
+        {
+          "text": "15% increased Light Radius",
+          "rolls": [
+            {
+              "value": 15.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

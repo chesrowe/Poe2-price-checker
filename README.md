@@ -12,8 +12,8 @@ The full design is [`docs/spec.md`](docs/spec.md).
 | Milestone | What | State |
 | --- | --- | --- |
 | M0 | Workspace, CI, vendored data, config | done |
-| M1 | Item parser, `parse` command | next |
-| M2 | Stat index, query builder, `query` command | |
+| M1 | Item parser, `parse` command | done |
+| M2 | Stat index, query builder, `query` command | next |
 | M3 | Rate limiter, trade and poe.ninja clients, disk cache | |
 | M4 | Router, price summary, `check` command | |
 | M5–M7 | Windows capture, overlay, polish (need a person on Windows with the game) | |
@@ -30,11 +30,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 Everything but the overlay builds and runs on any OS.
 
+The parser's snapshot tests use [insta](https://insta.rs): after an intended
+change to the parsed output, run `INSTA_UPDATE=always cargo test -p pricer-core`
+(or `cargo insta review`) and check the changed `.snap` files.
+
 ## Using it
 
 ```sh
 poe2-pricer config                      # show the settings, writing the defaults on first run
-poe2-pricer parse --file item.txt       # item text -> parsed item JSON (M1)
+poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` reads stdin)
 poe2-pricer query --file item.txt       # the trade search it would send (M2)
 poe2-pricer check --file item.txt       # price it (M4)
 poe2-pricer                             # the overlay (Windows, M6)

@@ -1,0 +1,169 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_spectre_inc_spirit.txt
+---
+{
+  "class": "Sceptres",
+  "rarity": "Rare",
+  "name": "Skull Song",
+  "base_type": "Shrine Sceptre",
+  "item_level": 79,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "spirit": 152,
+    "sockets": "S",
+    "rune_sockets": 1
+  },
+  "requirements": {
+    "level": 72,
+    "str": 39,
+    "int": 98
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Duke's",
+      "tier": 3,
+      "lines": [
+        {
+          "text": "52% increased Spirit",
+          "rolls": [
+            {
+              "value": 52.0,
+              "min": 51.0,
+              "max": 55.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Arcing",
+      "tier": 4,
+      "tags": [
+        "Damage",
+        "Elemental",
+        "Lightning",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Allies in your Presence deal 2 to 34 added Attack Lightning Damage",
+          "rolls": [
+            {
+              "value": 2.0,
+              "min": 1.0,
+              "max": 2.0
+            },
+            {
+              "value": 34.0,
+              "min": 33.0,
+              "max": 40.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Opalescent",
+      "tier": 5,
+      "tags": [
+        "Mana"
+      ],
+      "lines": [
+        {
+          "text": "+83 to maximum Mana",
+          "rolls": [
+            {
+              "value": 83.0,
+              "min": 80.0,
+              "max": 89.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Excitement",
+      "tier": 6,
+      "tags": [
+        "Mana"
+      ],
+      "lines": [
+        {
+          "text": "18% increased Mana Regeneration Rate",
+          "rolls": [
+            {
+              "value": 18.0,
+              "min": 10.0,
+              "max": 19.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Tutor",
+      "tier": 5,
+      "tags": [
+        "Life",
+        "Minion"
+      ],
+      "lines": [
+        {
+          "text": "Minions have 28% increased maximum Life",
+          "rolls": [
+            {
+              "value": 28.0,
+              "min": 26.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Sage",
+      "tier": 3,
+      "tags": [
+        "Attribute"
+      ],
+      "lines": [
+        {
+          "text": "+27 to Intelligence",
+          "rolls": [
+            {
+              "value": 27.0,
+              "min": 25.0,
+              "max": 27.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "granted_skills": [
+    "Level 17 Purity of Lightning"
+  ]
+}

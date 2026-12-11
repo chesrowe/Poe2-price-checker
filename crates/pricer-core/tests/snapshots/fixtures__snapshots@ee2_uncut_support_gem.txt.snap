@@ -1,0 +1,26 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_uncut_support_gem.txt
+---
+{
+  "class": "Uncut Support Gems",
+  "rarity": "Currency",
+  "name": "Uncut Support Gem (Level 5)",
+  "base_type": "Uncut Support Gem (Level 5)",
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "text_sections": [
+    "Creates a Support Gem",
+    "Right Click to engrave a Support Gem."
+  ]
+}

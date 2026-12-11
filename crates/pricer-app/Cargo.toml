@@ -17,8 +17,10 @@ pricer-net.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 directories.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

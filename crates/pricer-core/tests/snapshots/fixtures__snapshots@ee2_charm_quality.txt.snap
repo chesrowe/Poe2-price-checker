@@ -1,0 +1,90 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_charm_quality.txt
+---
+{
+  "class": "Charms",
+  "rarity": "Magic",
+  "name": "Sprouting Silver Charm of the Bountiful",
+  "base_type": "Silver Charm",
+  "item_level": 80,
+  "quality": {
+    "value": 14
+  },
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "effects": [
+      "Lasts 3.40 Seconds",
+      "Consumes 20 of 60 Charges on use",
+      "Currently has 0 Charges",
+      "Your speed is unaffected by Slows"
+    ]
+  },
+  "requirements": {
+    "level": 37
+  },
+  "mods": [
+    {
+      "kind": "implicit",
+      "lines": [
+        {
+          "text": "Used when you are affected by a Slow",
+          "unscalable": true
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Sprouting",
+      "tier": 5,
+      "tags": [
+        "Charm",
+        "Life"
+      ],
+      "lines": [
+        {
+          "text": "Recover 106 Life when Used",
+          "rolls": [
+            {
+              "value": 106.0,
+              "min": 96.0,
+              "max": 130.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Bountiful",
+      "tier": 3,
+      "lines": [
+        {
+          "text": "51% increased Charges",
+          "rolls": [
+            {
+              "value": 51.0,
+              "min": 47.0,
+              "max": 54.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "text_sections": [
+    "Used automatically when condition is met. Can only hold charges while in belt. Refill at Wells or by killing monsters."
+  ]
+}

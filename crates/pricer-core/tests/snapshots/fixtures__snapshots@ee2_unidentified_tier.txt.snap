@@ -1,0 +1,46 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_unidentified_tier.txt
+---
+{
+  "class": "Rings",
+  "rarity": "Magic",
+  "name": "Sapphire Ring",
+  "base_type": "Sapphire Ring",
+  "item_level": 54,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": true,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "unidentified_tier": 4,
+  "properties": {},
+  "mods": [
+    {
+      "kind": "implicit",
+      "tags": [
+        "Elemental",
+        "Cold",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+23% to Cold Resistance",
+          "rolls": [
+            {
+              "value": 23.0,
+              "min": 20.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

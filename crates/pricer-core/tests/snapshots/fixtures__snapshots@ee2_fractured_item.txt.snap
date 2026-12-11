@@ -1,0 +1,211 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_fractured_item.txt
+---
+{
+  "class": "Bows",
+  "rarity": "Rare",
+  "name": "Miracle Siege",
+  "base_type": "Obliterator Bow",
+  "item_level": 81,
+  "quality": {
+    "value": 25
+  },
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": true,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "physical_damage": {
+      "min": 381,
+      "max": 705
+    },
+    "critical_hit_chance": 9.4,
+    "attacks_per_second": 1.15,
+    "sockets": "S S",
+    "rune_sockets": 2
+  },
+  "requirements": {
+    "level": 78,
+    "dex": 163
+  },
+  "mods": [
+    {
+      "kind": "rune",
+      "lines": [
+        {
+          "text": "36% increased Physical Damage",
+          "rolls": [
+            {
+              "value": 36.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "implicit",
+      "lines": [
+        {
+          "text": "50% reduced Projectile Range",
+          "rolls": [
+            {
+              "value": 50.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "fractured",
+      "affix": "prefix",
+      "name": "Flaring",
+      "tier": 1,
+      "tags": [
+        "Damage",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Adds 32 to 59 Physical Damage",
+          "rolls": [
+            {
+              "value": 32.0,
+              "min": 26.0,
+              "max": 39.0
+            },
+            {
+              "value": 59.0,
+              "min": 44.0,
+              "max": 66.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Bloodthirsty",
+      "tier": 4,
+      "tags": [
+        "Damage",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "134% increased Physical Damage",
+          "rolls": [
+            {
+              "value": 134.0,
+              "min": 110.0,
+              "max": 134.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Champion's",
+      "tier": 4,
+      "tags": [
+        "Damage",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "54% increased Physical Damage",
+          "rolls": [
+            {
+              "value": 54.0,
+              "min": 45.0,
+              "max": 54.0
+            }
+          ]
+        },
+        {
+          "text": "+113 to Accuracy Rating",
+          "rolls": [
+            {
+              "value": 113.0,
+              "min": 98.0,
+              "max": 123.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Essence",
+      "tags": [
+        "Speed"
+      ],
+      "lines": [
+        {
+          "text": "20% chance to gain Onslaught on Killing Hits with this Weapon",
+          "rolls": [
+            {
+              "value": 20.0,
+              "min": 20.0,
+              "max": 25.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Essence",
+      "tags": [
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "+3 to Level of all Attack Skills",
+          "rolls": [
+            {
+              "value": 3.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Ruin",
+      "tier": 2,
+      "tags": [
+        "Attack",
+        "Critical"
+      ],
+      "lines": [
+        {
+          "text": "+4.4% to Critical Hit Chance",
+          "rolls": [
+            {
+              "value": 4.4,
+              "min": 3.81,
+              "max": 4.4
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

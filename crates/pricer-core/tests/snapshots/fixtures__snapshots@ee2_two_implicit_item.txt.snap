@@ -1,0 +1,162 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_two_implicit_item.txt
+---
+{
+  "class": "Belts",
+  "rarity": "Rare",
+  "name": "Corpse Snare",
+  "base_type": "Ornate Belt",
+  "item_level": 80,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "requirements": {
+    "level": 59
+  },
+  "mods": [
+    {
+      "kind": "implicit",
+      "lines": [
+        {
+          "text": "14% reduced Charm Charges used",
+          "rolls": [
+            {
+              "value": 14.0,
+              "min": 10.0,
+              "max": 15.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "implicit",
+      "tags": [
+        "Charm"
+      ],
+      "lines": [
+        {
+          "text": "Has 2 Charm Slots",
+          "rolls": [
+            {
+              "value": 2.0,
+              "min": 1.0,
+              "max": 3.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Transformative",
+      "tier": 4,
+      "lines": [
+        {
+          "text": "11% increased Charm Effect Duration",
+          "rolls": [
+            {
+              "value": 11.0,
+              "min": 10.0,
+              "max": 15.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Fecund",
+      "tier": 1,
+      "tags": [
+        "Life"
+      ],
+      "lines": [
+        {
+          "text": "+161 to maximum Life",
+          "rolls": [
+            {
+              "value": 161.0,
+              "min": 150.0,
+              "max": 174.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Volcano",
+      "tier": 3,
+      "tags": [
+        "Elemental",
+        "Fire",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+32% to Fire Resistance",
+          "rolls": [
+            {
+              "value": 32.0,
+              "min": 31.0,
+              "max": 35.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Titan",
+      "tier": 2,
+      "tags": [
+        "Attribute"
+      ],
+      "lines": [
+        {
+          "text": "+33 to Strength",
+          "rolls": [
+            {
+              "value": 33.0,
+              "min": 31.0,
+              "max": 33.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Steel Skin",
+      "tier": 6,
+      "lines": [
+        {
+          "text": "+94 to Stun Threshold",
+          "rolls": [
+            {
+              "value": 94.0,
+              "min": 73.0,
+              "max": 97.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

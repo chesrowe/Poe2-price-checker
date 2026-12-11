@@ -1,0 +1,122 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_rare_map.txt
+---
+{
+  "class": "Waystones",
+  "rarity": "Rare",
+  "name": "Desolate Route",
+  "base_type": "Waystone (Tier 14)",
+  "item_level": 80,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "waystone_tier": 14,
+    "other": [
+      {
+        "name": "Revives Available",
+        "value": "2"
+      },
+      {
+        "name": "Pack Size",
+        "value": "+34%"
+      },
+      {
+        "name": "Rare Monsters",
+        "value": "+28%"
+      },
+      {
+        "name": "Waystone Drop Chance",
+        "value": "+75%"
+      }
+    ]
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Shocking",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Area has patches of Shocked Ground",
+          "unscalable": true
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Painful",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "28% increased Monster Damage",
+          "rolls": [
+            {
+              "value": 28.0,
+              "min": 26.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Splitting",
+      "tier": 2,
+      "lines": [
+        {
+          "text": "Monsters fire 2 additional Projectiles",
+          "rolls": [
+            {
+              "value": 2.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Destruction",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Monsters have 293% increased Critical Hit Chance",
+          "rolls": [
+            {
+              "value": 293.0,
+              "min": 260.0,
+              "max": 300.0
+            }
+          ]
+        },
+        {
+          "text": "+26% to Monster Critical Damage Bonus",
+          "rolls": [
+            {
+              "value": 26.0,
+              "min": 26.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "text_sections": [
+    "Can be used in a Map Device, allowing you to enter a Map. Waystones can only be used once."
+  ]
+}

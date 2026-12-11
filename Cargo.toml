@@ -15,6 +15,9 @@ pricer-net = { path = "crates/pricer-net" }
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 directories = "6.0.0"
+insta = { version = "1.49.0", features = ["json", "glob"] }
+proptest = "1.12.0"
+regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tempfile = "3"

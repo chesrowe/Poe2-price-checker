@@ -1,0 +1,26 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_uncut_skill_gem.txt
+---
+{
+  "class": "Uncut Skill Gems",
+  "rarity": "Currency",
+  "name": "Uncut Skill Gem (Level 19)",
+  "base_type": "Uncut Skill Gem (Level 19)",
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "text_sections": [
+    "Creates a Skill Gem or Level an existing gem to level 19",
+    "Right Click to engrave a Skill Gem."
+  ]
+}

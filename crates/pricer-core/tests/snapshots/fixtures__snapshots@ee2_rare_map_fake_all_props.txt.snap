@@ -1,0 +1,173 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_rare_map_fake_all_props.txt
+---
+{
+  "class": "Waystones",
+  "rarity": "Rare",
+  "name": "Blasted Control",
+  "base_type": "Waystone (Tier 16)",
+  "item_level": 79,
+  "flags": {
+    "corrupted": true,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "waystone_tier": 16,
+    "other": [
+      {
+        "name": "Revives Available",
+        "value": "0"
+      },
+      {
+        "name": "Pack Size",
+        "value": "+20%"
+      },
+      {
+        "name": "Magic Monsters",
+        "value": "+30%"
+      },
+      {
+        "name": "Rare Monsters",
+        "value": "+71%"
+      },
+      {
+        "name": "Waystone Drop Chance",
+        "value": "+90%"
+      },
+      {
+        "name": "Item Rarity",
+        "value": "+17%"
+      },
+      {
+        "name": "Monster Rarity",
+        "value": "+32%"
+      },
+      {
+        "name": "Item Rarity",
+        "value": "+17%"
+      },
+      {
+        "name": "Monster Effectiveness",
+        "value": "+45%"
+      }
+    ]
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Painful",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "30% increased Monster Damage",
+          "rolls": [
+            {
+              "value": 30.0,
+              "min": 26.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Enduring",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Monsters are Armoured"
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Slowing",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Players are periodically Cursed with Temporal Chains",
+          "unscalable": true
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Unwavering",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Monsters have 71% increased Ailment Threshold",
+          "rolls": [
+            {
+              "value": 71.0,
+              "min": 70.0,
+              "max": 79.0
+            }
+          ]
+        },
+        {
+          "text": "Monsters have 72% increased Stun Threshold",
+          "rolls": [
+            {
+              "value": 72.0,
+              "min": 70.0,
+              "max": 79.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Drought",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Players gain 33% reduced Flask Charges",
+          "rolls": [
+            {
+              "value": 33.0,
+              "min": 30.0,
+              "max": 35.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Shattering",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Monsters Break Armour equal to 36% of Physical Damage dealt",
+          "rolls": [
+            {
+              "value": 36.0,
+              "min": 30.0,
+              "max": 45.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "text_sections": [
+    "Can be used in a Map Device, allowing you to enter a Map. Waystones can only be used once."
+  ]
+}

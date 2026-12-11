@@ -1,0 +1,29 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_unidentified_base.txt
+---
+{
+  "class": "Wands",
+  "rarity": "Rare",
+  "name": "Volatile Wand",
+  "base_type": "Volatile Wand",
+  "item_level": 69,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": true,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "requirements": {
+    "int": 113
+  },
+  "granted_skills": [
+    "Level 15 Volatile Dead"
+  ]
+}

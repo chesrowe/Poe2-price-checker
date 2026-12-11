@@ -1,0 +1,115 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_two_line_one_implicit_item.txt
+---
+{
+  "class": "Tablet",
+  "rarity": "Rare",
+  "name": "Planar Challenge",
+  "base_type": "Delirium Precursor Tablet",
+  "item_level": 84,
+  "flags": {
+    "corrupted": true,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "mods": [
+    {
+      "kind": "implicit",
+      "lines": [
+        {
+          "text": "Adds a Mirror of Delirium to a Map"
+        },
+        {
+          "text": "17 uses remaining",
+          "rolls": [
+            {
+              "value": 17.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Breeding",
+      "lines": [
+        {
+          "text": "7% increased Pack Size in Map",
+          "rolls": [
+            {
+              "value": 7.0,
+              "min": 4.0,
+              "max": 10.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Teeming",
+      "lines": [
+        {
+          "text": "Map has 16% increased Magic Monsters",
+          "rolls": [
+            {
+              "value": 16.0,
+              "min": 25.0,
+              "max": 70.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Simulacrum",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "6% increased Stack size of Simulacrum Splinters found in Map",
+          "rolls": [
+            {
+              "value": 6.0,
+              "min": 10.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Phobia",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Delirium Encounters in Map are 5% more likely to spawn Unique Bosses",
+          "rolls": [
+            {
+              "value": 5.0,
+              "min": 10.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "note": "~b/o 1 exalted",
+  "text_sections": [
+    "Can be used in a personal Map Device to add modifiers to a Map."
+  ]
+}

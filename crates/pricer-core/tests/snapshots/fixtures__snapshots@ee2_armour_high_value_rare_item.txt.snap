@@ -1,0 +1,184 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_armour_high_value_rare_item.txt
+---
+{
+  "class": "Body Armours",
+  "rarity": "Rare",
+  "name": "Hate Pelt",
+  "base_type": "Soldier Cuirass",
+  "item_level": 80,
+  "quality": {
+    "value": 20
+  },
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "armour": 3075,
+    "sockets": "S S S",
+    "rune_sockets": 3
+  },
+  "requirements": {
+    "level": 65,
+    "str": 121
+  },
+  "mods": [
+    {
+      "kind": "rune",
+      "lines": [
+        {
+          "text": "54% increased Armour, Evasion and Energy Shield",
+          "rolls": [
+            {
+              "value": 54.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Impenetrable",
+      "tier": 1,
+      "tags": [
+        "Defences"
+      ],
+      "lines": [
+        {
+          "text": "103% increased Armour",
+          "rolls": [
+            {
+              "value": 103.0,
+              "min": 101.0,
+              "max": 110.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Hardened",
+      "tier": 1,
+      "tags": [
+        "Defences"
+      ],
+      "lines": [
+        {
+          "text": "+70 to Armour",
+          "rolls": [
+            {
+              "value": 70.0,
+              "min": 70.0,
+              "max": 86.0
+            }
+          ]
+        },
+        {
+          "text": "41% increased Armour",
+          "rolls": [
+            {
+              "value": 41.0,
+              "min": 39.0,
+              "max": 42.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "desecrated",
+      "affix": "prefix",
+      "name": "Unmoving",
+      "tier": 2,
+      "tags": [
+        "Defences"
+      ],
+      "lines": [
+        {
+          "text": "+256 to Armour",
+          "rolls": [
+            {
+              "value": 256.0,
+              "min": 226.0,
+              "max": 256.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Titan",
+      "tier": 1,
+      "tags": [
+        "Attribute"
+      ],
+      "lines": [
+        {
+          "text": "+32 to Strength",
+          "rolls": [
+            {
+              "value": 32.0,
+              "min": 31.0,
+              "max": 33.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Allaying",
+      "tier": 3,
+      "tags": [
+        "Physical",
+        "Ailment"
+      ],
+      "lines": [
+        {
+          "text": "48% reduced Duration of Bleeding on You",
+          "rolls": [
+            {
+              "value": 48.0,
+              "min": 46.0,
+              "max": 50.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Essence",
+      "tier": 1,
+      "lines": [
+        {
+          "text": "Hits against you have 44% reduced Critical Damage Bonus",
+          "rolls": [
+            {
+              "value": 44.0,
+              "min": 40.0,
+              "max": 50.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "note": "~b/o 10 divine"
+}

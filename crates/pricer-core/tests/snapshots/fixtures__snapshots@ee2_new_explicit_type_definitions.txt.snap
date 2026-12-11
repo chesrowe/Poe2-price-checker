@@ -1,0 +1,179 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_new_explicit_type_definitions.txt
+---
+{
+  "class": "Amulets",
+  "rarity": "Rare",
+  "name": "Brood Locket",
+  "base_type": "Gold Amulet",
+  "item_level": 81,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": true,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "requirements": {
+    "level": 60
+  },
+  "mods": [
+    {
+      "kind": "enchant",
+      "lines": [
+        {
+          "text": "Allocates Cooked"
+        }
+      ]
+    },
+    {
+      "kind": "implicit",
+      "lines": [
+        {
+          "text": "18% increased Rarity of Items found",
+          "rolls": [
+            {
+              "value": 18.0,
+              "min": 12.0,
+              "max": 20.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Lady's",
+      "tier": 5,
+      "lines": [
+        {
+          "text": "+30 to Spirit",
+          "rolls": [
+            {
+              "value": 30.0,
+              "min": 30.0,
+              "max": 33.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Gentian",
+      "tier": 6,
+      "tags": [
+        "Mana"
+      ],
+      "lines": [
+        {
+          "text": "+90 to maximum Mana",
+          "rolls": [
+            {
+              "value": 90.0,
+              "min": 90.0,
+              "max": 104.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Incanter's",
+      "tier": 1,
+      "tags": [
+        "Damage",
+        "Caster"
+      ],
+      "lines": [
+        {
+          "text": "29% increased Spell Damage",
+          "rolls": [
+            {
+              "value": 29.0,
+              "min": 27.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "fractured",
+      "affix": "suffix",
+      "name": "of the Ice",
+      "tier": 2,
+      "tags": [
+        "Elemental",
+        "Cold",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+37% to Cold Resistance",
+          "rolls": [
+            {
+              "value": 37.0,
+              "min": 36.0,
+              "max": 40.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Sorcerer",
+      "tier": 1,
+      "tags": [
+        "Caster",
+        "Gem"
+      ],
+      "lines": [
+        {
+          "text": "+3 to Level of all Spell Skills",
+          "rolls": [
+            {
+              "value": 3.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "desecrated",
+      "affix": "suffix",
+      "name": "of Amanamu",
+      "tier": 1,
+      "tags": [
+        "Elemental",
+        "Fire",
+        "Chaos",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+17% to Fire and Chaos Resistances",
+          "rolls": [
+            {
+              "value": 17.0,
+              "min": 13.0,
+              "max": 17.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,123 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_wand_rare_item.txt
+---
+{
+  "class": "Wands",
+  "rarity": "Rare",
+  "name": "Doom Bite",
+  "base_type": "Withered Wand",
+  "item_level": 82,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "requirements": {
+    "level": 90,
+    "int": 125
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Malignant",
+      "tier": 4,
+      "tags": [
+        "Damage",
+        "Chaos"
+      ],
+      "lines": [
+        {
+          "text": "71% increased Chaos Damage",
+          "rolls": [
+            {
+              "value": 71.0,
+              "min": 65.0,
+              "max": 74.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Frostbound",
+      "tier": 1,
+      "tags": [
+        "Damage",
+        "Elemental",
+        "Cold"
+      ],
+      "lines": [
+        {
+          "text": "Gain 28% of Damage as Extra Cold Damage",
+          "rolls": [
+            {
+              "value": 28.0,
+              "min": 28.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Hearth",
+      "tier": 1,
+      "tags": [
+        "Mana"
+      ],
+      "lines": [
+        {
+          "text": "22% increased Mana Regeneration Rate",
+          "rolls": [
+            {
+              "value": 22.0,
+              "min": 18.0,
+              "max": 22.0
+            }
+          ]
+        },
+        {
+          "text": "15% increased Light Radius",
+          "rolls": [
+            {
+              "value": 15.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Apt",
+      "tier": 4,
+      "lines": [
+        {
+          "text": "20% reduced Attribute Requirements",
+          "rolls": [
+            {
+              "value": 20.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "granted_skills": [
+    "Level 20 Chaos Bolt"
+  ],
+  "note": "~b/o 5 exalted"
+}

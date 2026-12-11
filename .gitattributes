@@ -1,0 +1,5 @@
+# Fixtures, snapshots and vendored data are compared byte for byte: keep them
+# LF on every OS. (The parser's own CRLF handling has a unit test.)
+*.txt    text eol=lf
+*.snap   text eol=lf
+*.ndjson text eol=lf

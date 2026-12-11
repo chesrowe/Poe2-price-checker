@@ -1,0 +1,30 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/currency_exalted_stack.txt
+---
+{
+  "class": "Stackable Currency",
+  "rarity": "Currency",
+  "name": "Exalted Orb",
+  "base_type": "Exalted Orb",
+  "stack_size": {
+    "value": 17,
+    "max": 20
+  },
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "text_sections": [
+    "Augments a Rare item with a new random modifier",
+    "Right click this item then left click a Rare item to apply it. Rare items can have up to six random modifiers."
+  ]
+}

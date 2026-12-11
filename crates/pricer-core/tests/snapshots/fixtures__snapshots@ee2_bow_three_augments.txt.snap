@@ -1,0 +1,224 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_bow_three_augments.txt
+---
+{
+  "class": "Bows",
+  "rarity": "Rare",
+  "name": "Oblivion Branch",
+  "base_type": "Obliterator Bow",
+  "item_level": 80,
+  "quality": {
+    "value": 20
+  },
+  "flags": {
+    "corrupted": true,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "physical_damage": {
+      "min": 288,
+      "max": 534
+    },
+    "elemental_damage": [
+      {
+        "element": "fire",
+        "min": 47,
+        "max": 92
+      }
+    ],
+    "critical_hit_chance": 8.45,
+    "attacks_per_second": 1.27,
+    "sockets": "S S S",
+    "rune_sockets": 3
+  },
+  "requirements": {
+    "level": 78,
+    "dex": 163
+  },
+  "mods": [
+    {
+      "kind": "rune",
+      "lines": [
+        {
+          "text": "38% increased Physical Damage",
+          "rolls": [
+            {
+              "value": 38.0
+            }
+          ]
+        },
+        {
+          "text": "Bow Attacks fire an additional Arrow"
+        }
+      ]
+    },
+    {
+      "kind": "implicit",
+      "lines": [
+        {
+          "text": "50% reduced Projectile Range",
+          "rolls": [
+            {
+              "value": 50.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Cruel",
+      "tier": 3,
+      "tags": [
+        "Damage",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "151% increased Physical Damage",
+          "rolls": [
+            {
+              "value": 151.0,
+              "min": 135.0,
+              "max": 154.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "desecrated",
+      "affix": "prefix",
+      "name": "Razor-sharp",
+      "tier": 3,
+      "tags": [
+        "Damage",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Adds 21 to 39 Physical Damage",
+          "rolls": [
+            {
+              "value": 21.0,
+              "min": 16.0,
+              "max": 24.0
+            },
+            {
+              "value": 39.0,
+              "min": 28.0,
+              "max": 42.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Blasting",
+      "tier": 3,
+      "tags": [
+        "Damage",
+        "Elemental",
+        "Fire",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Adds 47 to 92 Fire Damage",
+          "rolls": [
+            {
+              "value": 47.0,
+              "min": 47.0,
+              "max": 59.0
+            },
+            {
+              "value": 92.0,
+              "min": 74.0,
+              "max": 97.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Renown",
+      "tier": 2,
+      "tags": [
+        "Attack",
+        "Speed"
+      ],
+      "lines": [
+        {
+          "text": "15% increased Attack Speed",
+          "rolls": [
+            {
+              "value": 15.0,
+              "min": 14.0,
+              "max": 16.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Vampire",
+      "tier": 1,
+      "tags": [
+        "Life",
+        "Physical",
+        "Attack"
+      ],
+      "lines": [
+        {
+          "text": "Leeches 9.6% of Physical Damage as Life",
+          "rolls": [
+            {
+              "value": 9.6,
+              "min": 9.0,
+              "max": 9.9
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "crafted",
+      "affix": "suffix",
+      "name": "of Calamity",
+      "tier": 3,
+      "tags": [
+        "Attack",
+        "Critical"
+      ],
+      "lines": [
+        {
+          "text": "+3.45% to Critical Hit Chance",
+          "rolls": [
+            {
+              "value": 3.45,
+              "min": 3.11,
+              "max": 3.8
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

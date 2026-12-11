@@ -1,0 +1,16 @@
+Item Class: Jewels
+Rarity: Rare
+Dusk Spark
+Ruby
+--------
+Item Level: 79
+--------
+{ Prefix Modifier "Tempered" (Tier: 1) — Damage, Elemental, Fire }
+14(10-15)% increased Fire Damage
+{ Suffix Modifier "of Infusion" — Elemental }
+11(10-15)% chance when collecting an Elemental Infusion to gain an
+additional Elemental Infusion of the same type
+{ Suffix Modifier "of the Wrestler" — Attribute }
++8(5-10) to Strength
+--------
+Place into an allocated Jewel Socket on the Passive Skill Tree. Right click to remove from the Socket.

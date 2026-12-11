@@ -9,7 +9,7 @@ mod paths;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -31,7 +31,7 @@ struct Cli {
 enum Command {
     /// Parse an item's clipboard text and print it as JSON.
     Parse {
-        /// A file holding the item text the game copied.
+        /// A file holding the item text the game copied (`-` for standard input).
         #[arg(long)]
         file: PathBuf,
     },
@@ -72,7 +72,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
     }
     let config_path = paths.config_file.clone();
     match cli.command {
-        Some(Command::Parse { file: _ }) => not_yet("parse", "M1"),
+        Some(Command::Parse { file }) => {
+            let item = parse_file(&file)?;
+            println!("{}", serde_json::to_string_pretty(&item)?);
+            Ok(ExitCode::SUCCESS)
+        }
         Some(Command::Query { file: _ }) => not_yet("query", "M2"),
         Some(Command::Check { file: _, league: _ }) => not_yet("check", "M4"),
         Some(Command::Config) => {
@@ -120,6 +124,16 @@ fn no_command(_config_path: &std::path::Path) -> Result<ExitCode> {
     eprintln!("The overlay runs on Windows only; here, use a subcommand.\n");
     <Cli as clap::CommandFactory>::command().print_help()?;
     Ok(ExitCode::from(2))
+}
+
+/// Reads and parses an item text file (`-` reads standard input).
+fn parse_file(path: &std::path::Path) -> Result<pricer_core::ParsedItem> {
+    let text = if path.as_os_str() == "-" {
+        std::io::read_to_string(std::io::stdin()).context("reading standard input")?
+    } else {
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?
+    };
+    pricer_core::parse(&text).with_context(|| format!("parsing {}", path.display()))
 }
 
 fn not_yet(command: &str, milestone: &str) -> Result<ExitCode> {

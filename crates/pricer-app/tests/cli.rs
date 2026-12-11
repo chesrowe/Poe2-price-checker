@@ -48,7 +48,34 @@ fn a_broken_config_fails_with_its_path() {
 
 #[test]
 fn unbuilt_commands_say_which_milestone_brings_them() {
-    let out = pricer(&["parse", "--file", "item.txt"]);
+    let out = pricer(&["query", "--file", "item.txt"]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("M1"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("M2"));
+}
+
+#[test]
+fn parse_prints_the_item_as_json() {
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/items/ee2_rare_item.txt"
+    );
+    let out = pricer(&["parse", "--file", fixture]);
+    assert!(out.status.success(), "{out:?}");
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["name"], "Oblivion Strike");
+    assert_eq!(json["base_type"], "Rider Bow");
+}
+
+#[test]
+fn parse_explains_text_that_is_not_an_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note.txt");
+    std::fs::write(&path, "just a note").unwrap();
+    let out = pricer(&["parse", "--file", path.to_str().unwrap()]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("note.txt") && stderr.contains("not an item"),
+        "{stderr}"
+    );
 }

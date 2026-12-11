@@ -1,0 +1,28 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_requires_one_attribute.txt
+---
+{
+  "class": "Boots",
+  "rarity": "Rare",
+  "name": "Dunerunner Sandals",
+  "base_type": "Dunerunner Sandals",
+  "item_level": 68,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": true,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "energy_shield": 58
+  },
+  "requirements": {
+    "int": 78
+  }
+}

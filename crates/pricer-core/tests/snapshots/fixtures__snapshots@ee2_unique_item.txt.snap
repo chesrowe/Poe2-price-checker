@@ -1,0 +1,127 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_unique_item.txt
+---
+{
+  "class": "Foci",
+  "rarity": "Unique",
+  "name": "The Eternal Spark",
+  "base_type": "Crystal Focus",
+  "item_level": 81,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "energy_shield": 44
+  },
+  "requirements": {
+    "level": 26,
+    "int": 43
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "tags": [
+        "Defences"
+      ],
+      "unique": true,
+      "lines": [
+        {
+          "text": "56% increased Energy Shield",
+          "rolls": [
+            {
+              "value": 56.0,
+              "min": 50.0,
+              "max": 70.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "tags": [
+        "Mana"
+      ],
+      "unique": true,
+      "lines": [
+        {
+          "text": "40% increased Mana Regeneration Rate while stationary",
+          "rolls": [
+            {
+              "value": 40.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "tags": [
+        "Elemental",
+        "Lightning",
+        "Resistance"
+      ],
+      "unique": true,
+      "lines": [
+        {
+          "text": "+26% to Lightning Resistance",
+          "rolls": [
+            {
+              "value": 26.0,
+              "min": 20.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "tags": [
+        "Elemental",
+        "Lightning",
+        "Resistance"
+      ],
+      "unique": true,
+      "lines": [
+        {
+          "text": "+5% to Maximum Lightning Resistance",
+          "rolls": [
+            {
+              "value": 5.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "tags": [
+        "Mana"
+      ],
+      "unique": true,
+      "lines": [
+        {
+          "text": "40% increased Mana Regeneration Rate",
+          "rolls": [
+            {
+              "value": 40.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "text_sections": [
+    "A flash of blue, a stormcloud's kiss,\nher motionless dance the pulse of bliss"
+  ]
+}

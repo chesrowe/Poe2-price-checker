@@ -1,0 +1,58 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/ee2_meta_skill_gem.txt
+---
+{
+  "rarity": "Gem",
+  "name": "Mirage Archer",
+  "base_type": "Mirage Archer",
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "sockets": "G G G G",
+    "gem_level": 14,
+    "gem_tags": [
+      "Buff",
+      "Persistent",
+      "Trigger",
+      "Duration",
+      "Meta"
+    ],
+    "other": [
+      {
+        "name": "Reservation",
+        "value": "60 Spirit"
+      },
+      {
+        "name": "Cooldown Time",
+        "value": "10.00s"
+      }
+    ]
+  },
+  "requirements": {
+    "level": 58,
+    "dex": 103,
+    "other": [
+      "Spear",
+      "Bow",
+      "Crossbow"
+    ]
+  },
+  "text_sections": [
+    "While active, dodge rolling will create a Mirage that uses socketed ranged Attacks for a short duration, then vanish.",
+    "Support",
+    "Mirages deal 30% less Damage\nSocketed Skills cannot consume Charges",
+    "Mirage",
+    "Mirage duration is 5.7 seconds",
+    "Place one or more Skill Gems into this Meta Gem's sockets in the Skills Panel. The socketed Skills will be incorporated into the Meta Gem's effect."
+  ]
+}
