@@ -1,0 +1,300 @@
+//! The poe.ninja client against a mock server: no test here reaches poe.ninja.
+
+use std::time::{Duration, SystemTime};
+
+use pricer_net::cache::{DiskCache, DiskEntry};
+use pricer_net::ninja::{HOURLY_BUDGET, NinjaClient};
+use pricer_net::{NetError, VERSION};
+use wiremock::matchers::{header, header_exists, method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const CONTACT: &str = "tester@example.com";
+const EXCHANGE: &str = "/poe2/api/economy/exchange/current/overview";
+const UNIQUES: &str = "/poe2/api/economy/stash/current/item/overview";
+
+fn fixture(name: &str) -> String {
+    let path = format!(
+        "{}/../../fixtures/http/ninja/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+fn json(name: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_raw(fixture(name), "application/json")
+}
+
+struct Setup {
+    server: MockServer,
+    dir: tempfile::TempDir,
+}
+
+impl Setup {
+    async fn new() -> Self {
+        Self {
+            server: MockServer::start().await,
+            dir: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn disk(&self) -> DiskCache {
+        DiskCache::new(self.dir.path().join("ninja"))
+    }
+
+    fn client(&self) -> NinjaClient {
+        NinjaClient::new(CONTACT, &self.server.uri(), self.disk()).unwrap()
+    }
+
+    /// Stores an answer fetched two hours ago.
+    fn old_entry(&self, key: &str, body: &str, etag: Option<&str>) {
+        let fetched_at = SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+        self.disk()
+            .put(
+                key,
+                &DiskEntry {
+                    body: body.into(),
+                    etag: etag.map(Into::into),
+                    fetched_at,
+                },
+            )
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_answer_is_kept_for_an_hour_across_runs() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .and(query_param("league", "Early Access"))
+        .and(query_param("type", "Currency"))
+        .and(header(
+            "user-agent",
+            format!("poe2-pricer/{VERSION} (contact: {CONTACT})").as_str(),
+        ))
+        .respond_with(json("exchange_currency.json").insert_header("ETag", "W/\"abc\""))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    let first = s
+        .client()
+        .exchange("Early Access", "Currency")
+        .await
+        .unwrap();
+    assert_eq!(first.value.core.primary, "divine");
+    assert!(first.value.by_name("Exalted Orb").is_some());
+    assert!(first.age() < Duration::from_secs(5));
+
+    let again = s
+        .client()
+        .exchange("Early Access", "Currency")
+        .await
+        .unwrap();
+    assert_eq!(again.value, first.value);
+    assert_eq!(
+        s.disk()
+            .get("exchange-Early Access-Currency")
+            .unwrap()
+            .etag
+            .as_deref(),
+        Some("W/\"abc\"")
+    );
+}
+
+#[tokio::test]
+async fn an_old_answer_is_revalidated_with_its_etag() {
+    let s = Setup::new().await;
+    s.old_entry(
+        "exchange-Early Access-Currency",
+        &fixture("exchange_currency.json"),
+        Some("W/\"abc\""),
+    );
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .and(header("if-none-match", "W/\"abc\""))
+        .respond_with(ResponseTemplate::new(304))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    let answer = s
+        .client()
+        .exchange("Early Access", "Currency")
+        .await
+        .unwrap();
+    assert!(
+        answer.value.by_name("Chaos Orb").is_some(),
+        "the kept body is used"
+    );
+    assert!(
+        answer.age() < Duration::from_secs(5),
+        "and counts as fresh again"
+    );
+}
+
+#[tokio::test]
+async fn a_changed_answer_replaces_the_old_one() {
+    let s = Setup::new().await;
+    s.old_entry(
+        "uniques-Standard-UniqueWeapons",
+        &fixture("stash_unique_empty.json"),
+        Some("W/\"old\""),
+    );
+    Mock::given(method("GET"))
+        .and(path(UNIQUES))
+        .and(query_param("type", "UniqueWeapons"))
+        .and(header_exists("if-none-match"))
+        .respond_with(json("stash_unique_weapons.json").insert_header("ETag", "W/\"new\""))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    let answer = s
+        .client()
+        .uniques("Standard", "UniqueWeapons")
+        .await
+        .unwrap();
+    assert_eq!(answer.value.core.primary, "divine");
+    assert_eq!(
+        s.disk()
+            .get("uniques-Standard-UniqueWeapons")
+            .unwrap()
+            .etag
+            .as_deref(),
+        Some("W/\"new\"")
+    );
+}
+
+#[tokio::test]
+async fn when_poe_ninja_fails_an_old_answer_is_used() {
+    let s = Setup::new().await;
+    s.old_entry(
+        "exchange-Early Access-Currency",
+        &fixture("exchange_currency.json"),
+        None,
+    );
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    let answer = s
+        .client()
+        .exchange("Early Access", "Currency")
+        .await
+        .unwrap();
+    assert!(
+        answer.age() > Duration::from_secs(60 * 60),
+        "it says how old it is"
+    );
+}
+
+#[tokio::test]
+async fn a_broken_answer_is_unavailable_and_never_kept() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw("<html>maintenance</html>", "text/html"),
+        )
+        .mount(&s.server)
+        .await;
+    let err = s
+        .client()
+        .exchange("Early Access", "Currency")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            NetError::Unexpected {
+                service: "poe.ninja",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    assert!(s.disk().get("exchange-Early Access-Currency").is_none());
+
+    // JSON of the wrong shape is unavailable too, not a crash.
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(r#"{"lines":"soon"}"#, "application/json"),
+        )
+        .mount(&s.server)
+        .await;
+    let err = s
+        .client()
+        .exchange("Early Access", "Currency")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            NetError::Unexpected {
+                service: "poe.ninja",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn no_more_than_the_hourly_budget_goes_out() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(json("exchange_currency_empty.json"))
+        .expect(u64::from(HOURLY_BUDGET))
+        .mount(&s.server)
+        .await;
+    let ninja = s.client();
+    for i in 0..HOURLY_BUDGET {
+        ninja
+            .exchange(&format!("League {i}"), "Currency")
+            .await
+            .unwrap();
+    }
+    let err = ninja
+        .exchange("One too many", "Currency")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, NetError::RateLimited { .. }), "{err:?}");
+    // Answers already kept still come back.
+    assert!(ninja.exchange("League 0", "Currency").await.is_ok());
+}
+
+#[tokio::test]
+async fn the_trade_league_is_found_by_name() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path("/poe2/api/economy/leagues"))
+        .respond_with(json("leagues.json"))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    let ninja = s.client();
+    assert_eq!(
+        ninja.league_for("Early Access").await.unwrap().unwrap().id,
+        "Early Access"
+    );
+    assert_eq!(
+        ninja
+            .league_for("My Private League (PL1234)")
+            .await
+            .unwrap(),
+        None,
+        "a private league: no ninja prices"
+    );
+}
+
+#[test]
+fn no_client_without_a_contact() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        NinjaClient::new("", "https://poe.ninja", DiskCache::new(dir.path())),
+        Err(NetError::NoContact)
+    ));
+}

@@ -1,20 +1,23 @@
 //! Talking to GGG's trade site and poe.ninja: the clients, the header-driven
-//! rate limiter and the disk cache (milestone M3). For now, the one rule every
-//! request shares: how the app names itself.
+//! rate limiter and the caches.
 
 #![forbid(unsafe_code)]
+
+pub mod cache;
+pub mod error;
+pub mod http;
+pub mod ninja;
+pub mod rate_limit;
+pub mod trade;
+
+pub use error::NetError;
+pub use ninja::NinjaClient;
+pub use trade::{HttpTradeClient, TradeClient};
 
 use pricer_core::config::is_valid_contact;
 
 /// The app's version, sent in the User-Agent.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// Why a request may not be sent.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum NetError {
-    #[error("set contact_email in the config before searching the trade site")]
-    NoContact,
-}
 
 /// The User-Agent every request sends: `poe2-pricer/<version> (contact: <email>)`.
 /// Refused without a usable contact email, so no request goes out unidentified.

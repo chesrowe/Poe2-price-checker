@@ -14,8 +14,8 @@ The full design is [`docs/spec.md`](docs/spec.md).
 | M0 | Workspace, CI, vendored data, config | done |
 | M1 | Item parser, `parse` command | done |
 | M2 | Stat index, query builder, `query` command | done |
-| M3 | Rate limiter, trade and poe.ninja clients, disk cache | next |
-| M4 | Router, price summary, `check` command | |
+| M3 | Rate limiter, trade and poe.ninja clients, disk cache | done |
+| M4 | Router, price summary, `check` command | next |
 | M5–M7 | Windows capture, overlay, polish (need a person on Windows with the game) | |
 
 ## Building
@@ -36,6 +36,18 @@ mod lines match trade stats, and which match none.
 The parser's and query builder's snapshot tests use [insta](https://insta.rs): after an intended
 change to the parsed output, run `INSTA_UPDATE=always cargo test -p pricer-core`
 (or `cargo insta review`) and check the changed `.snap` files.
+
+Network tests run against a local mock server (wiremock); none reaches the
+real sites. The live checks are ignored tests, run by hand:
+
+```sh
+POE2_PRICER_CONTACT=you@example.com cargo test -p pricer-net --test live -- --ignored --nocapture
+```
+
+`probe_search_paths` among them says which of the two trade search paths the
+site takes (`pricer_net::trade::SEARCH_PATH` should be the one that works).
+The trade site's responses in `fixtures/http/trade/` are written by hand (the
+site refused the build machine); poe.ninja's in `fixtures/http/ninja/` are recorded.
 
 ## Using it
 

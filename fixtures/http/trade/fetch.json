@@ -1,0 +1,6 @@
+{"result":[
+ {"id":"a1","listing":{"method":"psapi","indexed":"2026-12-10T18:22:04Z","stash":{"name":"~price 3 exalted","x":0,"y":0},"whisper":"@Seller hi","account":{"name":"Seller#1234","online":{"league":"Standard"},"lastCharacterName":"Seller","language":"en_US"},"price":{"type":"~price","amount":3,"currency":"exalted"}},"item":{"verified":true,"w":2,"h":4,"icon":"https://example.invalid/i.png","league":"Standard","id":"a1","name":"Storm Thirst","typeLine":"Recurve Bow","baseType":"Recurve Bow","rarity":"Rare","ilvl":80,"identified":true,"explicitMods":["+57 to Accuracy Rating","Adds 10 to 20 Physical Damage"],"frameType":2,"extended":{"dps":120.5}}},
+ null,
+ {"id":"a3","listing":{"method":"psapi","indexed":"2026-12-10T19:01:44Z","account":{"name":"Other#5678"},"price":{"type":"~b/o","amount":0.5,"currency":"divine"}},"item":{"name":"","typeLine":"Recurve Bow","baseType":"Recurve Bow","ilvl":75,"corrupted":true,"implicitMods":[{"description":"20% increased Projectile Speed"}]}},
+ {"id":"a4","listing":{"indexed":"2026-12-10T19:30:00Z","account":{"name":"NoPrice#1"}},"item":{"typeLine":"Recurve Bow"}}
+]}

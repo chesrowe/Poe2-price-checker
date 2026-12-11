@@ -1,0 +1,363 @@
+//! The trade site client: leagues, the stat list, search and fetch.
+//!
+//! These are the endpoints the trade website itself calls; they can change
+//! without notice. Everything above talks to them through [`TradeClient`].
+//! Every request waits on its policy's [`Limiter`]; a wait over
+//! [`MAX_WAIT`] is refused rather than queued, and a 429 blocks the policy
+//! until its `Retry-After`. Nothing is retried.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use pricer_core::trade::{
+    ErrorBody, FetchResponse, FetchResult, League, LeaguesResponse, SearchResult, TradeRequest,
+    TradeStatList,
+};
+use reqwest::{Method, StatusCode, Url};
+use serde::de::DeserializeOwned;
+use tokio::time::Instant;
+
+use crate::cache::{DiskCache, DiskEntry, TtlCache};
+use crate::error::NetError;
+use crate::http::{self, network};
+use crate::rate_limit::{Limiter, Rule, parse_retry_after, read_headers};
+
+const SERVICE: &str = "the trade site";
+
+pub const BASE_URL: &str = "https://www.pathofexile.com";
+
+/// Where searches are posted, before the league. Sources disagree between
+/// this and `/api/trade2/search/{league}` (EE2); this one matches the
+/// website's own URL. `tests/live.rs`'s `probe_search_paths` checks both.
+pub const SEARCH_PATH: &[&str] = &["api", "trade2", "search", "poe2"];
+pub const FETCH_PATH: &[&str] = &["api", "trade2", "fetch"];
+pub const LEAGUES_PATH: &[&str] = &["api", "trade2", "data", "leagues"];
+pub const STATS_PATH: &[&str] = &["api", "trade2", "data", "stats"];
+
+/// The longest a request may wait for the rate limit before it is refused.
+pub const MAX_WAIT: Duration = Duration::from_secs(10);
+/// How long a search's or fetch's result is reused.
+pub const RESULT_TTL: Duration = Duration::from_secs(5 * 60);
+/// The most result ids one fetch may ask for.
+pub const FETCH_BATCH: usize = 10;
+/// How long the league and stat lists are kept on disk.
+pub const LEAGUES_MAX_AGE: Duration = Duration::from_secs(60 * 60);
+pub const STATS_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Which limits a request counts against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Policy {
+    Search,
+    Fetch,
+    /// The league and stat lists.
+    Data,
+}
+
+impl Policy {
+    fn initial_limiter(self) -> Limiter {
+        match self {
+            // Until the server says otherwise, EE2's one per 5 s.
+            Policy::Search | Policy::Fetch => Limiter::default(),
+            // Start-up reads two lists; don't make it wait 5 s between them.
+            Policy::Data => Limiter::new(vec![Rule {
+                max_hits: 4,
+                period: Duration::from_secs(10),
+                penalty: Duration::ZERO,
+            }]),
+        }
+    }
+}
+
+/// What the price check needs from the trade site.
+pub trait TradeClient {
+    fn leagues(&self) -> impl Future<Output = Result<Vec<League>, NetError>> + Send;
+    fn stat_list(&self) -> impl Future<Output = Result<TradeStatList, NetError>> + Send;
+    fn search(
+        &self,
+        league: &str,
+        request: &TradeRequest,
+    ) -> impl Future<Output = Result<SearchResult, NetError>> + Send;
+    /// Fetches up to [`FETCH_BATCH`] results; `null` entries are left out.
+    fn fetch(
+        &self,
+        search_id: &str,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<FetchResult>, NetError>> + Send;
+}
+
+pub struct HttpTradeClient {
+    http: reqwest::Client,
+    base: Url,
+    limiters: Mutex<HashMap<Policy, Limiter>>,
+    searches: Mutex<TtlCache<String, SearchResult>>,
+    fetches: Mutex<TtlCache<String, Vec<FetchResult>>>,
+    disk: Option<DiskCache>,
+    sent: AtomicU64,
+}
+
+impl HttpTradeClient {
+    /// A client for `base_url` (normally [`BASE_URL`]). Refused without a
+    /// contact email. `disk` keeps the league and stat lists between runs.
+    pub fn new(
+        contact_email: &str,
+        base_url: &str,
+        disk: Option<DiskCache>,
+    ) -> Result<Self, NetError> {
+        let base = Url::parse(base_url).map_err(|e| NetError::Unexpected {
+            service: SERVICE,
+            message: format!("bad base URL: {e}"),
+        })?;
+        Ok(Self {
+            http: http::client(contact_email)?,
+            base,
+            limiters: Mutex::new(HashMap::new()),
+            searches: Mutex::new(TtlCache::new(RESULT_TTL)),
+            fetches: Mutex::new(TtlCache::new(RESULT_TTL)),
+            disk,
+            sent: AtomicU64::new(0),
+        })
+    }
+
+    /// How many requests this client has sent.
+    pub fn requests_sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
+    /// How long a request under `policy` would wait now.
+    pub fn wait_needed(&self, policy: Policy) -> Duration {
+        let limiters = self.limiters.lock().unwrap();
+        limiters
+            .get(&policy)
+            .map_or(Duration::ZERO, |l| l.wait_needed(Instant::now()))
+    }
+
+    fn url(&self, segments: &[&str], last: &[&str]) -> Url {
+        let mut url = self.base.clone();
+        url.path_segments_mut()
+            .expect("an http URL")
+            .pop_if_empty()
+            .extend(segments)
+            .extend(last);
+        url
+    }
+
+    /// Sends one request under `policy`'s limits and reads the JSON answer.
+    async fn send<T: DeserializeOwned>(
+        &self,
+        policy: Policy,
+        method: Method,
+        url: Url,
+        body: Option<String>,
+    ) -> Result<T, NetError> {
+        let wait = {
+            let mut limiters = self.limiters.lock().unwrap();
+            let limiter = limiters
+                .entry(policy)
+                .or_insert_with(|| policy.initial_limiter());
+            limiter
+                .reserve(Instant::now(), MAX_WAIT)
+                .map_err(|l| NetError::RateLimited {
+                    retry_in: l.retry_in,
+                })?
+        };
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+        let mut request = self
+            .http
+            .request(method, url)
+            .header(reqwest::header::ACCEPT, "application/json");
+        if let Some(body) = body {
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body);
+        }
+        self.sent.fetch_add(1, Ordering::Relaxed);
+        let response = request.send().await.map_err(network(SERVICE))?;
+
+        let headers = response.headers();
+        let limits = read_headers(|name| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+        });
+        let retry_after = headers
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_retry_after);
+        let too_many = response.status() == StatusCode::TOO_MANY_REQUESTS;
+        {
+            let now = Instant::now();
+            let mut limiters = self.limiters.lock().unwrap();
+            let limiter = limiters
+                .entry(policy)
+                .or_insert_with(|| policy.initial_limiter());
+            if let Some(limits) = &limits {
+                limiter.update(limits, now);
+            }
+            if too_many {
+                // Without a Retry-After, wait out the longest penalty we know of.
+                let penalty = limiter
+                    .rules()
+                    .iter()
+                    .map(|r| r.penalty)
+                    .max()
+                    .unwrap_or_default();
+                limiter.block_for(
+                    retry_after.unwrap_or(penalty.max(Duration::from_secs(60))),
+                    now,
+                );
+            }
+        }
+        if too_many {
+            let retry_in = self.limiters.lock().unwrap()[&policy]
+                .blocked_until(Instant::now())
+                .map_or(Duration::ZERO, |b| b - Instant::now());
+            tracing::warn!(?policy, ?retry_in, "rate limited (429)");
+            return Err(NetError::RateLimited { retry_in });
+        }
+
+        let (status, body) = http::read_body(SERVICE, response).await?;
+        if let Ok(ErrorBody { error: Some(e) }) = serde_json::from_str(&body) {
+            return Err(NetError::Api {
+                service: SERVICE,
+                code: e.code,
+                message: e.message,
+            });
+        }
+        if !status.is_success() {
+            return Err(NetError::Status {
+                service: SERVICE,
+                status: status.as_u16(),
+            });
+        }
+        serde_json::from_str(&body).map_err(|e| NetError::Unexpected {
+            service: SERVICE,
+            message: e.to_string(),
+        })
+    }
+
+    /// A data list, from disk while it is younger than `max_age`.
+    async fn data(&self, key: &str, path: &[&str], max_age: Duration) -> Result<String, NetError> {
+        let cached = self.disk.as_ref().and_then(|d| d.get(key));
+        if let Some(entry) = &cached
+            && entry.age() < max_age
+        {
+            return Ok(entry.body.clone());
+        }
+        let fetched: Result<serde_json::Value, NetError> = self
+            .send(Policy::Data, Method::GET, self.url(path, &[]), None)
+            .await;
+        match fetched {
+            Ok(value) => {
+                let body = value.to_string();
+                if let Some(disk) = &self.disk {
+                    let entry = DiskEntry {
+                        body: body.clone(),
+                        etag: None,
+                        fetched_at: std::time::SystemTime::now(),
+                    };
+                    if let Err(e) = disk.put(key, &entry) {
+                        tracing::warn!(key, error = %e, "could not cache");
+                    }
+                }
+                Ok(body)
+            }
+            // An old list beats none.
+            Err(e) => cached.map(|c| c.body).ok_or(e),
+        }
+    }
+}
+
+impl TradeClient for HttpTradeClient {
+    async fn leagues(&self) -> Result<Vec<League>, NetError> {
+        let body = self.data("leagues", LEAGUES_PATH, LEAGUES_MAX_AGE).await?;
+        let response: LeaguesResponse =
+            serde_json::from_str(&body).map_err(|e| NetError::Unexpected {
+                service: SERVICE,
+                message: e.to_string(),
+            })?;
+        Ok(response.result)
+    }
+
+    async fn stat_list(&self) -> Result<TradeStatList, NetError> {
+        let body = self.data("stats", STATS_PATH, STATS_MAX_AGE).await?;
+        TradeStatList::from_json(&body).map_err(|e| NetError::Unexpected {
+            service: SERVICE,
+            message: e.to_string(),
+        })
+    }
+
+    async fn search(&self, league: &str, request: &TradeRequest) -> Result<SearchResult, NetError> {
+        let body = serde_json::to_string(request).map_err(|e| NetError::Unexpected {
+            service: SERVICE,
+            message: e.to_string(),
+        })?;
+        let key = format!("{league}\n{body}");
+        if let Some(hit) = self.searches.lock().unwrap().get(&key) {
+            return Ok(hit);
+        }
+        let result: SearchResult = self
+            .send(
+                Policy::Search,
+                Method::POST,
+                self.url(SEARCH_PATH, &[league]),
+                Some(body),
+            )
+            .await?;
+        self.searches.lock().unwrap().insert(key, result.clone());
+        Ok(result)
+    }
+
+    async fn fetch(&self, search_id: &str, ids: &[String]) -> Result<Vec<FetchResult>, NetError> {
+        let ids = &ids[..ids.len().min(FETCH_BATCH)];
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let joined = ids.join(",");
+        let key = format!("{search_id}\n{joined}");
+        if let Some(hit) = self.fetches.lock().unwrap().get(&key) {
+            return Ok(hit);
+        }
+        let mut url = self.url(FETCH_PATH, &[&joined]);
+        url.query_pairs_mut().append_pair("query", search_id);
+        let response: FetchResponse = self.send(Policy::Fetch, Method::GET, url, None).await?;
+        let results: Vec<FetchResult> = response.result.into_iter().flatten().collect();
+        self.fetches.lock().unwrap().insert(key, results.clone());
+        Ok(results)
+    }
+}
+
+/// The trade site's page for a search, to open in a browser.
+pub fn search_page_url(league: &str, search_id: &str) -> String {
+    let mut url = Url::parse(BASE_URL).expect("a valid constant");
+    url.path_segments_mut()
+        .expect("an http URL")
+        .extend(["trade2", "search", "poe2", league, search_id]);
+    url.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leagues_are_encoded_in_urls() {
+        assert_eq!(
+            search_page_url("Conquerors of Wraeclast", "Ab3dE"),
+            "https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast/Ab3dE"
+        );
+    }
+
+    #[test]
+    fn no_client_without_a_contact() {
+        assert!(matches!(
+            HttpTradeClient::new("", BASE_URL, None),
+            Err(NetError::NoContact)
+        ));
+    }
+}

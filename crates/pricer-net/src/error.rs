@@ -1,0 +1,36 @@
+//! What can go wrong talking to the trade site or poe.ninja.
+
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NetError {
+    #[error("set contact_email in the config before searching the trade site")]
+    NoContact,
+    #[error("rate limited, try again in {}s", .retry_in.as_secs().max(1))]
+    RateLimited { retry_in: Duration },
+    /// The server answered with an `error` object (even on HTTP 200).
+    #[error("{service} error {code}: {message}")]
+    Api {
+        service: &'static str,
+        code: i64,
+        message: String,
+    },
+    #[error("{service} answered HTTP {status}")]
+    Status { service: &'static str, status: u16 },
+    /// A 403 with an HTML page: a Cloudflare challenge, not the API.
+    #[error(
+        "{service} blocked the request with a challenge page (HTTP 403); try again later or open the site in a browser"
+    )]
+    Challenged { service: &'static str },
+    #[error("network error talking to {service}: {message}")]
+    Network {
+        service: &'static str,
+        message: String,
+    },
+    /// The response wasn't the JSON expected; the API may have changed.
+    #[error("{service} sent something unexpected: {message}")]
+    Unexpected {
+        service: &'static str,
+        message: String,
+    },
+}

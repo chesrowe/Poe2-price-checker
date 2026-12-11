@@ -9,6 +9,7 @@ pub mod data;
 pub mod item;
 pub mod items;
 pub mod matching;
+pub mod ninja;
 pub mod numbers;
 pub mod parse;
 pub mod query;

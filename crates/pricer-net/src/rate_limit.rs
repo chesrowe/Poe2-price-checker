@@ -1,0 +1,447 @@
+//! GGG's header-driven rate limits.
+//!
+//! Every trade response says which limits apply and how much of each is used:
+//!
+//! ```text
+//! X-Rate-Limit-Policy: trade-search-request-limit
+//! X-Rate-Limit-Rules: Ip
+//! X-Rate-Limit-Ip: 8:10:60,15:60:120          max hits : period s : penalty s
+//! X-Rate-Limit-Ip-State: 1:10:0,1:60:0        hits     : period s : penalty left s
+//! ```
+//!
+//! A [`Limiter`] keeps one policy's rules and the times of its recent and
+//! reserved requests. Before a request it says how long to wait until every
+//! window has room; after a response it takes the server's rules and catches
+//! up with the server's counts, never down (EE2's `adjustRateLimits`). An
+//! active penalty or a 429 blocks the policy until it ends. Times are tokio's,
+//! so tests run under `tokio::time::pause`.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use tokio::time::Instant;
+
+/// One limit: at most `max_hits` requests in any `period`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rule {
+    pub max_hits: u32,
+    pub period: Duration,
+    /// How long the server blocks a client that breaks the rule.
+    pub penalty: Duration,
+}
+
+/// A rule's use as the server counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RuleState {
+    pub hits: u32,
+    pub period: Duration,
+    /// The penalty still running, zero if none.
+    pub penalty_left: Duration,
+}
+
+/// What one response's headers say: each rule with its current state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerLimits {
+    pub policy: Option<String>,
+    pub rules: Vec<(Rule, Option<RuleState>)>,
+}
+
+/// Reads the rate-limit headers through `header` (a case-insensitive lookup).
+/// `None` when the response carries no rules.
+pub fn read_headers(header: impl Fn(&str) -> Option<String>) -> Option<ServerLimits> {
+    let names = header("x-rate-limit-rules")?;
+    let mut rules = Vec::new();
+    for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        let name = name.to_ascii_lowercase();
+        let limits = parse_triples(&header(&format!("x-rate-limit-{name}"))?)?;
+        let states = header(&format!("x-rate-limit-{name}-state")).and_then(|s| parse_triples(&s));
+        for (i, (max_hits, period, penalty)) in limits.into_iter().enumerate() {
+            let rule = Rule {
+                max_hits,
+                period: secs(period),
+                penalty: secs(penalty),
+            };
+            let state = states
+                .as_ref()
+                .and_then(|s| s.get(i))
+                .map(|&(hits, period, left)| RuleState {
+                    hits,
+                    period: secs(period),
+                    penalty_left: secs(left),
+                });
+            rules.push((rule, state));
+        }
+    }
+    (!rules.is_empty()).then(|| ServerLimits {
+        policy: header("x-rate-limit-policy"),
+        rules,
+    })
+}
+
+/// `8:10:60,15:60:120` -> `[(8, 10, 60), (15, 60, 120)]`.
+fn parse_triples(text: &str) -> Option<Vec<(u32, u32, u32)>> {
+    text.split(',')
+        .map(|part| {
+            let mut n = part.trim().split(':').map(|v| v.trim().parse::<u32>());
+            let triple = (n.next()?.ok()?, n.next()?.ok()?, n.next()?.ok()?);
+            n.next().is_none().then_some(triple)
+        })
+        .collect()
+}
+
+fn secs(s: u32) -> Duration {
+    Duration::from_secs(u64::from(s))
+}
+
+/// `Retry-After` in seconds, as GGG sends it.
+pub fn parse_retry_after(value: &str) -> Option<Duration> {
+    value.trim().parse::<u64>().ok().map(Duration::from_secs)
+}
+
+/// Added to every period: the server's clock and ours, and the request's
+/// time in flight, differ (EE2's `apiLatencySeconds`).
+pub const SAFETY_MARGIN: Duration = Duration::from_secs(1);
+
+/// The limit used until a policy's first response: one request per 5 s (EE2's default).
+pub const INITIAL_RULE: Rule = Rule {
+    max_hits: 1,
+    period: Duration::from_secs(5),
+    penalty: Duration::ZERO,
+};
+
+/// Why a request may not go now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limited {
+    /// How long until it could.
+    pub retry_in: Duration,
+}
+
+/// One policy's limits and the requests counted against them.
+#[derive(Debug, Clone)]
+pub struct Limiter {
+    rules: Vec<Rule>,
+    /// When requests went, or are reserved to go, in order.
+    hits: VecDeque<Instant>,
+    blocked_until: Option<Instant>,
+}
+
+impl Default for Limiter {
+    fn default() -> Self {
+        Self::new(vec![INITIAL_RULE])
+    }
+}
+
+impl Limiter {
+    pub fn new(rules: Vec<Rule>) -> Self {
+        Self {
+            rules,
+            hits: VecDeque::new(),
+            blocked_until: None,
+        }
+    }
+
+    pub fn rules(&self) -> &[Rule] {
+        &self.rules
+    }
+
+    /// How long from `now` until a request breaks no rule.
+    pub fn wait_needed(&self, now: Instant) -> Duration {
+        let blocked = self.blocked_until.filter(|b| *b > now);
+        let mut candidates: Vec<Instant> = std::iter::once(now).chain(blocked).collect();
+        for rule in &self.rules {
+            let window = rule.period + SAFETY_MARGIN;
+            candidates.extend(self.hits.iter().map(|h| *h + window));
+        }
+        candidates.sort();
+        let earliest = blocked.unwrap_or(now);
+        candidates
+            .into_iter()
+            .filter(|t| *t >= earliest)
+            .find(|t| self.has_room_at(*t))
+            .unwrap_or(earliest)
+            - now
+    }
+
+    /// Whether a request at `t` keeps every window within its rule. A window
+    /// is any span of one period, so hits on either side of `t` count.
+    fn has_room_at(&self, t: Instant) -> bool {
+        self.rules.iter().all(|rule| {
+            let window = rule.period + SAFETY_MARGIN;
+            let near = self
+                .hits
+                .iter()
+                .filter(|h| {
+                    h.saturating_duration_since(t) < window
+                        && t.saturating_duration_since(**h) < window
+                })
+                .count();
+            near < rule.max_hits as usize
+        })
+    }
+
+    /// Reserves the next request: the wait before sending it, or [`Limited`]
+    /// when that wait is longer than `max_wait` (nothing is reserved then).
+    pub fn reserve(&mut self, now: Instant, max_wait: Duration) -> Result<Duration, Limited> {
+        let wait = self.wait_needed(now);
+        if wait > max_wait {
+            return Err(Limited { retry_in: wait });
+        }
+        let at = now + wait;
+        let pos = self.hits.partition_point(|h| *h <= at);
+        self.hits.insert(pos, at);
+        Ok(wait)
+    }
+
+    /// Takes a response's limits: the server's rules replace ours, our counts
+    /// catch up with the server's, and an active penalty blocks.
+    pub fn update(&mut self, limits: &ServerLimits, now: Instant) {
+        self.rules = limits.rules.iter().map(|(rule, _)| *rule).collect();
+        self.forget_old(now);
+        for (rule, state) in &limits.rules {
+            let Some(state) = state else { continue };
+            let window = rule.period + SAFETY_MARGIN;
+            let counted = self
+                .hits
+                .iter()
+                .filter(|h| now.saturating_duration_since(**h) < window && **h <= now)
+                .count() as u32;
+            // The server saw more than we did (another program, or a restart):
+            // count its hits as made just now.
+            for _ in counted..state.hits {
+                let pos = self.hits.partition_point(|h| *h <= now);
+                self.hits.insert(pos, now);
+            }
+            if !state.penalty_left.is_zero() {
+                self.block_until(now + state.penalty_left);
+            }
+        }
+    }
+
+    /// Blocks the policy for `duration` (a 429's `Retry-After`).
+    pub fn block_for(&mut self, duration: Duration, now: Instant) {
+        self.block_until(now + duration);
+    }
+
+    fn block_until(&mut self, until: Instant) {
+        self.blocked_until = Some(self.blocked_until.map_or(until, |b| b.max(until)));
+    }
+
+    pub fn blocked_until(&self, now: Instant) -> Option<Instant> {
+        self.blocked_until.filter(|b| *b > now)
+    }
+
+    /// Drops hits too old to count against any rule.
+    fn forget_old(&mut self, now: Instant) {
+        let longest = self
+            .rules
+            .iter()
+            .map(|r| r.period + SAFETY_MARGIN)
+            .max()
+            .unwrap_or_default();
+        while self
+            .hits
+            .front()
+            .is_some_and(|h| now.saturating_duration_since(*h) >= longest)
+        {
+            self.hits.pop_front();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::time::advance;
+
+    const MAX_WAIT: Duration = Duration::from_secs(10);
+
+    fn s(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    fn headers<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| (*v).to_owned())
+        }
+    }
+
+    fn limits(rules: &str, state: &str) -> ServerLimits {
+        let pairs = [
+            ("X-Rate-Limit-Policy", "trade-search-request-limit"),
+            ("X-Rate-Limit-Rules", "Ip"),
+            ("X-Rate-Limit-Ip", rules),
+            ("X-Rate-Limit-Ip-State", state),
+        ];
+        read_headers(headers(&pairs)).unwrap()
+    }
+
+    #[test]
+    fn headers_are_read_for_every_rule() {
+        let pairs = [
+            ("X-Rate-Limit-Policy", "trade-search-request-limit"),
+            ("X-Rate-Limit-Rules", "Ip,Account"),
+            ("X-Rate-Limit-Ip", "8:10:60,15:60:120"),
+            ("X-Rate-Limit-Ip-State", "1:10:0,2:60:0"),
+            ("X-Rate-Limit-Account", "3:5:60"),
+        ];
+        let l = read_headers(headers(&pairs)).unwrap();
+        assert_eq!(l.policy.as_deref(), Some("trade-search-request-limit"));
+        assert_eq!(l.rules.len(), 3);
+        assert_eq!(
+            l.rules[0].0,
+            Rule {
+                max_hits: 8,
+                period: s(10),
+                penalty: s(60)
+            }
+        );
+        assert_eq!(
+            l.rules[1].1,
+            Some(RuleState {
+                hits: 2,
+                period: s(60),
+                penalty_left: s(0)
+            })
+        );
+        assert_eq!(l.rules[2].1, None, "no state header");
+    }
+
+    #[test]
+    fn bad_or_missing_headers_read_as_nothing() {
+        assert_eq!(read_headers(headers(&[])), None);
+        assert_eq!(
+            read_headers(headers(&[
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", "8:ten:60")
+            ])),
+            None
+        );
+        assert_eq!(
+            read_headers(headers(&[
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", "8:10")
+            ])),
+            None
+        );
+        assert_eq!(parse_retry_after(" 42 "), Some(s(42)));
+        assert_eq!(parse_retry_after("soon"), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_request_goes_at_once_then_one_per_five_seconds() {
+        let mut l = Limiter::default();
+        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+        assert_eq!(
+            l.reserve(Instant::now(), MAX_WAIT),
+            Ok(s(6)),
+            "5 s + margin"
+        );
+        // a third would wait twice as long: still within 10 s? 12 > 10, refused.
+        assert_eq!(
+            l.reserve(Instant::now(), MAX_WAIT),
+            Err(Limited { retry_in: s(12) })
+        );
+        advance(s(6)).await;
+        assert_eq!(l.wait_needed(Instant::now()), s(6));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_window_of_a_multi_window_rule_is_kept() {
+        let mut l = Limiter::default();
+        l.update(
+            &limits("8:10:60,15:60:120", "0:10:0,0:60:0"),
+            Instant::now(),
+        );
+        // 8 fit in the first 10 s window at once.
+        for _ in 0..8 {
+            assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+        }
+        // The 9th waits for the 10 s window (+ margin) to pass.
+        assert_eq!(l.wait_needed(Instant::now()), s(11));
+        advance(s(11)).await;
+        for _ in 0..7 {
+            assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+        }
+        // 15 sent within 60 s: now the 60 s window is full, until the first hits age out.
+        assert_eq!(
+            l.wait_needed(Instant::now()),
+            s(50),
+            "61 s after the first 8, 11 s from start"
+        );
+        assert_eq!(
+            l.reserve(Instant::now(), MAX_WAIT),
+            Err(Limited { retry_in: s(50) })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_server_s_count_is_caught_up_with_never_down() {
+        let mut l = Limiter::default();
+        // Another program used 7 of 8 in the last 10 s.
+        l.update(&limits("8:10:60", "7:10:0"), Instant::now());
+        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+        assert_eq!(l.wait_needed(Instant::now()), s(11));
+        // A response that counts fewer than we did changes nothing.
+        l.update(&limits("8:10:60", "1:10:0"), Instant::now());
+        assert_eq!(l.wait_needed(Instant::now()), s(11));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_active_penalty_blocks_until_it_ends() {
+        let mut l = Limiter::default();
+        l.update(&limits("8:10:60", "9:10:60"), Instant::now());
+        assert_eq!(
+            l.reserve(Instant::now(), MAX_WAIT),
+            Err(Limited { retry_in: s(60) })
+        );
+        advance(s(59)).await;
+        assert_eq!(l.wait_needed(Instant::now()), s(1));
+        advance(s(1)).await;
+        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_429_blocks_for_retry_after() {
+        let mut l = Limiter::default();
+        l.update(&limits("8:10:60", "0:10:0"), Instant::now());
+        l.block_for(s(30), Instant::now());
+        assert_eq!(
+            l.reserve(Instant::now(), MAX_WAIT),
+            Err(Limited { retry_in: s(30) })
+        );
+        assert!(l.blocked_until(Instant::now()).is_some());
+        advance(s(30)).await;
+        assert_eq!(l.blocked_until(Instant::now()), None);
+        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_reservation_reserves_nothing() {
+        let mut l = Limiter::default();
+        l.reserve(Instant::now(), MAX_WAIT).unwrap();
+        l.reserve(Instant::now(), MAX_WAIT).unwrap();
+        for _ in 0..5 {
+            assert!(l.reserve(Instant::now(), MAX_WAIT).is_err());
+        }
+        advance(s(6)).await;
+        assert_eq!(
+            l.wait_needed(Instant::now()),
+            s(6),
+            "only the two reserved count"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn old_hits_are_forgotten() {
+        let mut l = Limiter::default();
+        l.update(&limits("2:10:60", "0:10:0"), Instant::now());
+        l.reserve(Instant::now(), MAX_WAIT).unwrap();
+        l.reserve(Instant::now(), MAX_WAIT).unwrap();
+        advance(s(3600)).await;
+        l.update(&limits("2:10:60", "0:10:0"), Instant::now());
+        assert!(l.hits.is_empty());
+    }
+}

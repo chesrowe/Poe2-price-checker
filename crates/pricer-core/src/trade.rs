@@ -275,9 +275,161 @@ impl TradeStatList {
     }
 }
 
+// ---------------------------------------------------------------- responses
+//
+// Read leniently: unknown fields are ignored and missing ones take defaults,
+// so a change on the site degrades what is shown rather than breaking it.
+
+/// `{ "error": { "code", "message" } }`, which the site may send even with HTTP 200.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ErrorBody {
+    pub error: Option<ApiError>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ApiError {
+    #[serde(default)]
+    pub code: i64,
+    #[serde(default)]
+    pub message: String,
+}
+
+/// `GET /api/trade2/data/leagues`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LeaguesResponse {
+    #[serde(default)]
+    pub result: Vec<League>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct League {
+    pub id: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// `POST /api/trade2/search/...`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct SearchResult {
+    pub id: String,
+    #[serde(default)]
+    pub result: Vec<String>,
+    #[serde(default)]
+    pub total: u64,
+    #[serde(default)]
+    pub inexact: bool,
+}
+
+/// `GET /api/trade2/fetch/{ids}?query={id}`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FetchResponse {
+    #[serde(default)]
+    pub result: Vec<Option<FetchResult>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct FetchResult {
+    pub id: String,
+    #[serde(default)]
+    pub listing: Listing,
+    #[serde(default)]
+    pub item: FetchedItem,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct Listing {
+    /// When the listing was indexed, ISO 8601.
+    #[serde(default)]
+    pub indexed: Option<String>,
+    #[serde(default)]
+    pub account: Account,
+    #[serde(default)]
+    pub price: Option<Price>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Account {
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct Price {
+    pub amount: f64,
+    /// A short id: `exalted`, `divine`, `chaos`...
+    pub currency: String,
+    #[serde(rename = "type", default)]
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchedItem {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub type_line: String,
+    #[serde(default)]
+    pub base_type: String,
+    #[serde(default)]
+    pub ilvl: Option<u32>,
+    #[serde(default)]
+    pub corrupted: bool,
+    #[serde(default)]
+    pub implicit_mods: Vec<ModText>,
+    #[serde(default)]
+    pub explicit_mods: Vec<ModText>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// A mod as the fetch endpoint lists it: a plain line, or an object with one.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ModText {
+    Text(String),
+    Rich { description: String },
+}
+
+impl ModText {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Text(t) | Self::Rich { description: t } => t,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fetch_results_read_leniently() {
+        let json = r#"{"result":[null,{"id":"a","listing":{"indexed":"2026-12-11T10:00:00Z","account":{"name":"x"},
+            "price":{"type":"~price","amount":3,"currency":"exalted"},"whisper":"hi"},
+            "item":{"ilvl":80,"corrupted":true,"explicitMods":["+5 to Strength",{"description":"+6 to Dexterity","hash":"h"}],
+            "typeLine":"Rider Bow","somethingNew":1}},
+            {"id":"b","listing":{},"item":{}}]}"#;
+        let r: FetchResponse = serde_json::from_str(json).unwrap();
+        assert!(r.result[0].is_none());
+        let a = r.result[1].as_ref().unwrap();
+        assert_eq!(
+            a.listing
+                .price
+                .as_ref()
+                .map(|p| (p.amount, p.currency.as_str())),
+            Some((3.0, "exalted"))
+        );
+        assert_eq!(
+            a.item
+                .explicit_mods
+                .iter()
+                .map(ModText::text)
+                .collect::<Vec<_>>(),
+            ["+5 to Strength", "+6 to Dexterity"]
+        );
+        assert!(r.result[2].as_ref().unwrap().listing.price.is_none());
+    }
 
     #[test]
     fn whole_numbers_have_no_decimal_point() {

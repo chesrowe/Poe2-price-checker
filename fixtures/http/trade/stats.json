@@ -1,0 +1,9 @@
+{"result":[
+ {"id":"explicit","label":"Explicit","entries":[
+  {"id":"explicit.stat_803737631","text":"# to Accuracy Rating","type":"explicit"},
+  {"id":"explicit.stat_691932474","text":"# to Accuracy Rating (Local)","type":"explicit"}
+ ]},
+ {"id":"implicit","label":"Implicit","entries":[
+  {"id":"implicit.stat_803737631","text":"# to Accuracy Rating","type":"implicit"}
+ ]}
+]}
