@@ -209,7 +209,7 @@ async fn a_rare_is_searched_fetched_and_summed_up() {
     assert_eq!(quote.search_id, "Ab3dE9fG");
     assert_eq!(
         quote.url,
-        format!("https://www.pathofexile.com/trade2/search/poe2/Standard/Ab3dE9fG")
+        "https://www.pathofexile.com/trade2/search/poe2/Standard/Ab3dE9fG"
     );
     assert_eq!(quote.note, None, "rares never ask poe.ninja for a price");
     assert!(quote.dropped.is_empty());
