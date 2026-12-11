@@ -1,0 +1,25 @@
+[package]
+name = "pricer-app"
+description = "The poe2-pricer program: CLI everywhere, overlay on Windows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "poe2-pricer"
+path = "src/main.rs"
+
+[dependencies]
+pricer-core.workspace = true
+pricer-net.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+directories.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,122 @@
+//! Reading and writing the config file. What the file says is
+//! `pricer_core::config`'s; this module only moves it to and from disk.
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use pricer_core::Config;
+
+/// A config as loaded from disk.
+#[derive(Debug)]
+pub struct Loaded {
+    pub config: Config,
+    /// The file did not exist and was written with the defaults.
+    pub created: bool,
+    /// Keys in the file that no setting answers to.
+    pub unknown_keys: Vec<String>,
+}
+
+/// Loads the config at `path`, writing the defaults there first if it doesn't exist.
+pub fn load_or_create(path: &Path) -> Result<Loaded> {
+    if !path.exists() {
+        let config = Config::default();
+        save(path, &config)?;
+        return Ok(Loaded {
+            config,
+            created: true,
+            unknown_keys: Vec::new(),
+        });
+    }
+    let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    let parsed = Config::from_toml(&text).with_context(|| format!("in {}", path.display()))?;
+    Ok(Loaded {
+        config: parsed.config,
+        created: false,
+        unknown_keys: parsed.unknown_keys,
+    })
+}
+
+/// Writes `config` to `path`: to a temporary file beside it, flushed to disk,
+/// then renamed over the old one, so a crash never leaves half a file.
+pub fn save(path: &Path, config: &Config) -> Result<()> {
+    config.validate()?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    let mut file = fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+    file.write_all(config.to_toml().as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pricer_core::ListingStatus;
+
+    #[test]
+    fn first_load_writes_the_defaults_and_second_reads_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("config.toml");
+        let first = load_or_create(&path).unwrap();
+        assert!(first.created);
+        assert_eq!(first.config, Config::default());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            Config::default().to_toml()
+        );
+        let second = load_or_create(&path).unwrap();
+        assert!(!second.created);
+        assert_eq!(second.config, Config::default());
+    }
+
+    #[test]
+    fn save_then_load_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let config = Config {
+            contact_email: "me@example.com".into(),
+            listing_status: ListingStatus::Any,
+            stat_range_pct: 0,
+            ..Config::default()
+        };
+        save(&path, &config).unwrap();
+        save(&path, &config).unwrap(); // over an existing file too
+        assert_eq!(load_or_create(&path).unwrap().config, config);
+        assert!(!path.with_extension("toml.tmp").exists());
+    }
+
+    #[test]
+    fn a_broken_file_is_an_error_naming_it_and_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "stat_range_pct = \"ten\"").unwrap();
+        let err = format!("{:#}", load_or_create(&path).unwrap_err());
+        assert!(err.contains("config.toml"), "{err}");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "stat_range_pct = \"ten\""
+        );
+    }
+
+    #[test]
+    fn an_invalid_config_is_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert!(
+            save(
+                &path,
+                &Config {
+                    overlay_timeout_secs: 0,
+                    ..Config::default()
+                }
+            )
+            .is_err()
+        );
+        assert!(!path.exists());
+    }
+}

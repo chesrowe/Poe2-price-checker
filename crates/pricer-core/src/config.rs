@@ -1,0 +1,324 @@
+//! The user's settings: their shape, defaults, validation and TOML text.
+//!
+//! Reading and writing the file is the app's job; this module only turns text
+//! into a [`Config`] and back, so it stays free of I/O.
+
+use serde::{Deserialize, Serialize};
+
+/// Every setting, with the defaults the spec gives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Sent in every request's User-Agent. Trade requests are refused while empty.
+    pub contact_email: String,
+    /// Trade league id; empty means the first non-Standard trade league.
+    pub league: String,
+    /// The price-check hotkey, e.g. `Ctrl+D`.
+    pub hotkey: String,
+    /// The game's exact window title; the copy shortcut is sent only to it.
+    pub window_title: String,
+    /// Put back what was on the clipboard after a capture.
+    pub restore_clipboard: bool,
+    /// How far below a rolled value a stat filter's minimum goes, in percent.
+    pub stat_range_pct: u32,
+    /// Which listings a trade search asks for.
+    pub listing_status: ListingStatus,
+    /// Add the item's base type to rare searches.
+    pub match_base_type: bool,
+    /// Currency short id prices are shown in.
+    pub display_currency: String,
+    /// Seconds the overlay stays up without being hovered.
+    pub overlay_timeout_secs: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            contact_email: String::new(),
+            league: String::new(),
+            hotkey: "Ctrl+D".into(),
+            window_title: "Path of Exile 2".into(),
+            restore_clipboard: true,
+            stat_range_pct: 10,
+            listing_status: ListingStatus::Securable,
+            match_base_type: false,
+            display_currency: "exalted".into(),
+            overlay_timeout_secs: 8,
+        }
+    }
+}
+
+/// Which listings a trade search asks for (`query.status.option`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListingStatus {
+    /// Instant buyout through merchant tabs; falls back to `available` on few results.
+    #[default]
+    Securable,
+    Available,
+    Online,
+    Any,
+}
+
+/// The comment written beside each key in the config file, in file order.
+/// Every serialized key has exactly one row (a test holds them together).
+const KEYS: &[(&str, &str)] = &[
+    ("contact_email", "required; sent in User-Agent"),
+    ("league", "empty = first non-Standard trade league"),
+    ("hotkey", ""),
+    ("window_title", ""),
+    ("restore_clipboard", ""),
+    ("stat_range_pct", ""),
+    ("listing_status", "securable | available | online | any"),
+    ("match_base_type", ""),
+    ("display_currency", ""),
+    ("overlay_timeout_secs", ""),
+];
+
+/// A config that can't be read or used.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ConfigError {
+    #[error("config is not valid TOML: {0}")]
+    Syntax(String),
+    #[error("{key}: {problem}")]
+    Invalid { key: &'static str, problem: String },
+}
+
+/// A config read from text, with the keys it held that no setting answers to
+/// (kept out of the config, reported so a typo doesn't pass silently).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parsed {
+    pub config: Config,
+    pub unknown_keys: Vec<String>,
+}
+
+impl Config {
+    /// Reads a config from TOML text. Missing keys take their defaults.
+    pub fn from_toml(text: &str) -> Result<Parsed, ConfigError> {
+        let table: toml::Table =
+            toml::from_str(text).map_err(|e| ConfigError::Syntax(e.message().to_owned()))?;
+        let unknown_keys = table
+            .keys()
+            .filter(|k| !KEYS.iter().any(|(key, _)| key == k))
+            .cloned()
+            .collect();
+        let config: Config = table
+            .try_into()
+            .map_err(|e: toml::de::Error| ConfigError::Syntax(e.message().to_owned()))?;
+        config.validate()?;
+        Ok(Parsed {
+            config,
+            unknown_keys,
+        })
+    }
+
+    /// The config as the file's text: one `key = value` line each, in [`KEYS`]
+    /// order, with its comment.
+    pub fn to_toml(&self) -> String {
+        let table = toml::Table::try_from(self).expect("a Config always serializes");
+        let lines: Vec<(String, &str)> = KEYS
+            .iter()
+            .map(|(key, comment)| {
+                let value = table
+                    .get(*key)
+                    .unwrap_or_else(|| panic!("{key} not serialized"));
+                (format!("{key} = {value}"), *comment)
+            })
+            .collect();
+        let width = lines.iter().map(|(l, _)| l.len()).max().unwrap_or(0);
+        let mut out = String::new();
+        for (line, comment) in lines {
+            if comment.is_empty() {
+                out.push_str(&line);
+            } else {
+                out.push_str(&format!("{line:<width$}  # {comment}"));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Checks the values a type alone can't hold to.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let invalid = |key, problem: &str| {
+            Err(ConfigError::Invalid {
+                key,
+                problem: problem.into(),
+            })
+        };
+        if !self.contact_email.trim().is_empty() && !is_valid_contact(&self.contact_email) {
+            return invalid(
+                "contact_email",
+                "must look like name@host, printable ASCII without spaces or parentheses",
+            );
+        }
+        if self.hotkey.trim().is_empty() {
+            return invalid("hotkey", "must not be empty");
+        }
+        if self.window_title.trim().is_empty() {
+            return invalid("window_title", "must not be empty");
+        }
+        if self.stat_range_pct > 100 {
+            return invalid("stat_range_pct", "must be between 0 and 100");
+        }
+        if self.display_currency.trim().is_empty() {
+            return invalid("display_currency", "must not be empty");
+        }
+        if self.overlay_timeout_secs == 0 {
+            return invalid("overlay_timeout_secs", "must be at least 1");
+        }
+        Ok(())
+    }
+
+    /// The contact email, if one is set and usable. Trade requests need it.
+    pub fn contact(&self) -> Option<&str> {
+        let email = self.contact_email.trim();
+        is_valid_contact(email).then_some(email)
+    }
+}
+
+/// Whether `email` can go in the User-Agent as a contact: `local@host`, visible
+/// ASCII only, nothing that would break the header's parenthesised comment.
+pub fn is_valid_contact(email: &str) -> bool {
+    let email = email.trim();
+    let header_safe = email
+        .bytes()
+        .all(|b| b.is_ascii_graphic() && !matches!(b, b'(' | b')' | b'\\'));
+    match email.split_once('@') {
+        Some((local, host)) => {
+            header_safe && !local.is_empty() && !host.is_empty() && !host.contains('@')
+        }
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_name_every_serialized_setting_once() {
+        let table = toml::Table::try_from(Config::default()).unwrap();
+        let mut serialized: Vec<&str> = table.keys().map(String::as_str).collect();
+        let mut listed: Vec<&str> = KEYS.iter().map(|(k, _)| *k).collect();
+        serialized.sort_unstable();
+        listed.sort_unstable();
+        assert_eq!(serialized, listed);
+    }
+
+    #[test]
+    fn the_default_file_reads_back_as_the_default() {
+        let text = Config::default().to_toml();
+        assert!(text.starts_with("contact_email = \"\""), "{text}");
+        assert!(
+            text.contains("# securable | available | online | any"),
+            "{text}"
+        );
+        let parsed = Config::from_toml(&text).unwrap();
+        assert_eq!(parsed.config, Config::default());
+        assert!(parsed.unknown_keys.is_empty());
+    }
+
+    #[test]
+    fn a_changed_config_round_trips() {
+        let config = Config {
+            contact_email: "someone@example.com".into(),
+            league: "Hardcore".into(),
+            hotkey: "Ctrl+Shift+D".into(),
+            window_title: "Path of Exile 2 (test)".into(),
+            restore_clipboard: false,
+            stat_range_pct: 25,
+            listing_status: ListingStatus::Online,
+            match_base_type: true,
+            display_currency: "divine".into(),
+            overlay_timeout_secs: 30,
+        };
+        assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
+    }
+
+    #[test]
+    fn the_spec_s_example_file_reads_as_the_default() {
+        let spec = r#"
+contact_email = ""            # required; sent in User-Agent
+league = ""                   # empty = first non-Standard trade league
+hotkey = "Ctrl+D"
+window_title = "Path of Exile 2"
+restore_clipboard = true
+stat_range_pct = 10
+listing_status = "securable"  # securable | available | online | any
+match_base_type = false
+display_currency = "exalted"
+overlay_timeout_secs = 8
+"#;
+        assert_eq!(Config::from_toml(spec).unwrap().config, Config::default());
+    }
+
+    #[test]
+    fn missing_keys_take_defaults_and_unknown_keys_are_reported() {
+        let parsed = Config::from_toml("league = \"Standard\"\nhotkye = \"Ctrl+F\"\n").unwrap();
+        assert_eq!(
+            parsed.config,
+            Config {
+                league: "Standard".into(),
+                ..Config::default()
+            }
+        );
+        assert_eq!(parsed.unknown_keys, ["hotkye"]);
+    }
+
+    #[test]
+    fn bad_values_are_refused_by_key() {
+        let err = |text: &str| Config::from_toml(text).unwrap_err();
+        assert!(matches!(
+            err("stat_range_pct = 101"),
+            ConfigError::Invalid {
+                key: "stat_range_pct",
+                ..
+            }
+        ));
+        assert!(matches!(
+            err("overlay_timeout_secs = 0"),
+            ConfigError::Invalid {
+                key: "overlay_timeout_secs",
+                ..
+            }
+        ));
+        assert!(matches!(
+            err("contact_email = \"no at sign\""),
+            ConfigError::Invalid {
+                key: "contact_email",
+                ..
+            }
+        ));
+        assert!(matches!(
+            err("listing_status = \"cheap\""),
+            ConfigError::Syntax(_)
+        ));
+        assert!(matches!(err("stat_range_pct = -1"), ConfigError::Syntax(_)));
+        assert!(matches!(err("not toml at all"), ConfigError::Syntax(_)));
+    }
+
+    #[test]
+    fn contacts() {
+        assert!(is_valid_contact("me@example.com"));
+        assert!(is_valid_contact("  me+poe@mail.example.org "));
+        for bad in [
+            "",
+            "me",
+            "@example.com",
+            "me@",
+            "me@a@b",
+            "me @example.com",
+            "me@ex(ample).com",
+            "mé@example.com",
+        ] {
+            assert!(!is_valid_contact(bad), "{bad:?} accepted");
+        }
+        assert_eq!(Config::default().contact(), None);
+        let config = Config {
+            contact_email: " me@example.com ".into(),
+            ..Config::default()
+        };
+        assert_eq!(config.contact(), Some("me@example.com"));
+    }
+}

@@ -1,0 +1,127 @@
+//! `poe2-pricer`: the price-check overlay on Windows, and a CLI that runs the
+//! same pipeline from a saved item text on any OS.
+
+mod config_file;
+#[cfg(windows)]
+mod overlay;
+mod paths;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Result, bail};
+use clap::{Parser, Subcommand};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "poe2-pricer",
+    version,
+    about = "Price-check Path of Exile 2 items"
+)]
+struct Cli {
+    /// Use this config file instead of the standard one.
+    #[arg(long, global = true, value_name = "PATH")]
+    config: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Parse an item's clipboard text and print it as JSON.
+    Parse {
+        /// A file holding the item text the game copied.
+        #[arg(long)]
+        file: PathBuf,
+    },
+    /// Print the trade search an item would send, without sending it.
+    Query {
+        /// A file holding the item text the game copied.
+        #[arg(long)]
+        file: PathBuf,
+    },
+    /// Price an item: the whole pipeline, network included.
+    Check {
+        /// A file holding the item text the game copied.
+        #[arg(long)]
+        file: PathBuf,
+        /// Trade league to search (default: the config's, else the current challenge league).
+        #[arg(long)]
+        league: Option<String>,
+    },
+    /// Show the config file's path and settings, writing the defaults on first run.
+    Config,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<ExitCode> {
+    let mut paths = paths::Paths::discover()?;
+    if let Some(path) = cli.config {
+        paths.config_file = path;
+    }
+    let config_path = paths.config_file.clone();
+    match cli.command {
+        Some(Command::Parse { file: _ }) => not_yet("parse", "M1"),
+        Some(Command::Query { file: _ }) => not_yet("query", "M2"),
+        Some(Command::Check { file: _, league: _ }) => not_yet("check", "M4"),
+        Some(Command::Config) => {
+            let loaded = load_config(&config_path)?;
+            println!("# config: {}", config_path.display());
+            println!("# cache:  {}", paths.cache_dir.display());
+            println!("# logs:   {}", paths.log_dir.display());
+            print!("{}", loaded.config.to_toml());
+            Ok(ExitCode::SUCCESS)
+        }
+        None => no_command(&config_path),
+    }
+}
+
+/// Loads the config, telling the user what they need to know about it.
+fn load_config(path: &std::path::Path) -> Result<config_file::Loaded> {
+    let loaded = config_file::load_or_create(path)?;
+    if loaded.created {
+        eprintln!("wrote the default config to {}", path.display());
+    }
+    for key in &loaded.unknown_keys {
+        eprintln!(
+            "warning: {}: unknown setting {key:?} ignored",
+            path.display()
+        );
+    }
+    if loaded.config.contact().is_none() {
+        eprintln!(
+            "note: set contact_email in {} before searching the trade site",
+            path.display()
+        );
+    }
+    Ok(loaded)
+}
+
+#[cfg(windows)]
+fn no_command(config_path: &std::path::Path) -> Result<ExitCode> {
+    let loaded = load_config(config_path)?;
+    overlay::run(loaded.config)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(not(windows))]
+fn no_command(_config_path: &std::path::Path) -> Result<ExitCode> {
+    eprintln!("The overlay runs on Windows only; here, use a subcommand.\n");
+    <Cli as clap::CommandFactory>::command().print_help()?;
+    Ok(ExitCode::from(2))
+}
+
+fn not_yet(command: &str, milestone: &str) -> Result<ExitCode> {
+    bail!("`{command}` is not built yet (milestone {milestone})")
+}

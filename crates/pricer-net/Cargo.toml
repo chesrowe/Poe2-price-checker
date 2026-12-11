@@ -1,0 +1,15 @@
+[package]
+name = "pricer-net"
+description = "Trade and poe.ninja clients, header-driven rate limiter, disk cache."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pricer-core.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
