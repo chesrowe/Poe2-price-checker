@@ -1,0 +1,51 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/ee2_unidentified_tier.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "type": "Sapphire Ring",
+    "stats": [
+      {
+        "type": "and",
+        "filters": [
+          {
+            "id": "implicit.stat_4220027924",
+            "value": {
+              "min": 21
+            }
+          }
+        ]
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "nonunique"
+          },
+          "category": {
+            "option": "accessory.ring"
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "false"
+          },
+          "identified": {
+            "option": "false"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

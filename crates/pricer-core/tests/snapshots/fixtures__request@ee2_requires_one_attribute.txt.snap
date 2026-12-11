@@ -1,0 +1,44 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/ee2_requires_one_attribute.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "type": "Dunerunner Sandals",
+    "stats": [
+      {
+        "type": "and",
+        "filters": []
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "nonunique"
+          },
+          "category": {
+            "option": "armour.boots"
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "false"
+          },
+          "identified": {
+            "option": "false"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

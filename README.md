@@ -13,8 +13,8 @@ The full design is [`docs/spec.md`](docs/spec.md).
 | --- | --- | --- |
 | M0 | Workspace, CI, vendored data, config | done |
 | M1 | Item parser, `parse` command | done |
-| M2 | Stat index, query builder, `query` command | next |
-| M3 | Rate limiter, trade and poe.ninja clients, disk cache | |
+| M2 | Stat index, query builder, `query` command | done |
+| M3 | Rate limiter, trade and poe.ninja clients, disk cache | next |
 | M4 | Router, price summary, `check` command | |
 | M5–M7 | Windows capture, overlay, polish (need a person on Windows with the game) | |
 
@@ -30,7 +30,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 Everything but the overlay builds and runs on any OS.
 
-The parser's snapshot tests use [insta](https://insta.rs): after an intended
+`cargo run -p pricer-core --example match_fixtures` lists how every fixture's
+mod lines match trade stats, and which match none.
+
+The parser's and query builder's snapshot tests use [insta](https://insta.rs): after an intended
 change to the parsed output, run `INSTA_UPDATE=always cargo test -p pricer-core`
 (or `cargo insta review`) and check the changed `.snap` files.
 
@@ -39,7 +42,7 @@ change to the parsed output, run `INSTA_UPDATE=always cargo test -p pricer-core`
 ```sh
 poe2-pricer config                      # show the settings, writing the defaults on first run
 poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` reads stdin)
-poe2-pricer query --file item.txt       # the trade search it would send (M2)
+poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it (M4)
 poe2-pricer                             # the overlay (Windows, M6)
 ```

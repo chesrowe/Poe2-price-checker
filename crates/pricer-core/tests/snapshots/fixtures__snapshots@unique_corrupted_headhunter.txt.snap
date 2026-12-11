@@ -103,10 +103,10 @@ input_file: fixtures/items/unique_corrupted_headhunter.txt
       "unique": true,
       "lines": [
         {
-          "text": "When you kill a Rare monster, you gain its Modifiers for 20 seconds",
+          "text": "When you kill a Rare monster, you gain its Modifiers for 60 seconds",
           "rolls": [
             {
-              "value": 20.0
+              "value": 60.0
             }
           ]
         }

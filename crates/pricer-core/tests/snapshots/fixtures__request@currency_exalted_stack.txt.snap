@@ -1,0 +1,23 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/currency_exalted_stack.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "type": "Exalted Orb",
+    "stats": [
+      {
+        "type": "and",
+        "filters": []
+      }
+    ],
+    "filters": {}
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

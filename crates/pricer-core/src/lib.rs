@@ -3,12 +3,17 @@
 
 #![forbid(unsafe_code)]
 
+pub mod category;
 pub mod config;
 pub mod data;
 pub mod item;
 pub mod items;
+pub mod matching;
 pub mod numbers;
 pub mod parse;
+pub mod query;
+pub mod stats;
+pub mod trade;
 
 pub use config::{Config, ConfigError, ListingStatus};
 pub use item::ParsedItem;

@@ -1,0 +1,42 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/unique_corrupted_headhunter.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "name": "Headhunter",
+    "type": "Heavy Belt",
+    "stats": [
+      {
+        "type": "and",
+        "filters": []
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "unique"
+          },
+          "category": {
+            "option": "accessory.belt"
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "true"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

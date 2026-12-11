@@ -1,0 +1,71 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/ee2_wand_rare_item.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "stats": [
+      {
+        "type": "and",
+        "filters": [
+          {
+            "id": "explicit.stat_736967255",
+            "value": {
+              "min": 64
+            }
+          },
+          {
+            "id": "explicit.stat_2505884597",
+            "value": {
+              "min": 26
+            }
+          },
+          {
+            "id": "explicit.stat_789117908",
+            "value": {
+              "min": 20
+            }
+          },
+          {
+            "id": "explicit.stat_1263695895",
+            "value": {
+              "min": 14
+            }
+          },
+          {
+            "id": "explicit.stat_3639275092",
+            "value": {
+              "max": -18
+            }
+          }
+        ]
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "nonunique"
+          },
+          "category": {
+            "option": "weapon.wand"
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "false"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

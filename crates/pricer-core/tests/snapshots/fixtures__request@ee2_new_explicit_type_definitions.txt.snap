@@ -1,0 +1,97 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/ee2_new_explicit_type_definitions.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "stats": [
+      {
+        "type": "and",
+        "filters": [
+          {
+            "id": "implicit.stat_3917489142",
+            "value": {
+              "min": 17
+            }
+          },
+          {
+            "id": "explicit.stat_1050105434",
+            "value": {
+              "min": 81
+            }
+          },
+          {
+            "id": "explicit.stat_2974417149",
+            "value": {
+              "min": 27
+            }
+          },
+          {
+            "id": "fractured.stat_4220027924",
+            "value": {
+              "min": 34
+            }
+          },
+          {
+            "id": "explicit.stat_124131830",
+            "value": {
+              "min": 3
+            }
+          },
+          {
+            "id": "desecrated.stat_378817135",
+            "value": {
+              "min": 16
+            }
+          }
+        ]
+      },
+      {
+        "type": "count",
+        "value": {
+          "min": 1
+        },
+        "filters": [
+          {
+            "id": "explicit.stat_2704225257",
+            "value": {
+              "min": 27
+            }
+          },
+          {
+            "id": "explicit.stat_3981240776",
+            "value": {
+              "min": 27
+            }
+          }
+        ]
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "nonunique"
+          },
+          "category": {
+            "option": "accessory.amulet"
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "false"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

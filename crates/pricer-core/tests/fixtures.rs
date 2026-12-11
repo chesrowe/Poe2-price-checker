@@ -192,3 +192,43 @@ proptest! {
         let _ = parse(&format!("Rarity: Rare\n{text}"));
     }
 }
+
+fn default_options(pct: u32) -> pricer_core::query::QueryOptions<'static> {
+    pricer_core::query::QueryOptions {
+        stat_range_pct: pct,
+        listing_status: pricer_core::ListingStatus::Securable,
+        match_base_type: false,
+        trade_stats: None,
+    }
+}
+
+#[test]
+fn request_snapshots() {
+    insta::glob!("../../../fixtures/items", "*.txt", |path| {
+        let item = parse(&fs::read_to_string(path).unwrap()).unwrap();
+        let request = pricer_core::query::build(&item, &default_options(10)).to_request();
+        insta::assert_json_snapshot!("request", request);
+    });
+}
+
+#[test]
+fn every_item_falls_inside_its_own_search() {
+    for pct in [0, 10, 25] {
+        for (name, text) in all_fixtures() {
+            let plan = pricer_core::query::build(&parse(&text).unwrap(), &default_options(pct));
+            for s in plan.stats.iter().filter(|s| s.option.is_none()) {
+                let Some(v) = s.value else { continue };
+                assert!(
+                    s.min.is_none_or(|m| m <= v) && s.max.is_none_or(|m| m >= v),
+                    "{name} at {pct}%: {} = {v} outside {:?}..{:?}",
+                    s.text,
+                    s.min,
+                    s.max
+                );
+            }
+            if let Some(dps) = plan.dps {
+                assert!(dps.min <= dps.value, "{name}: dps");
+            }
+        }
+    }
+}

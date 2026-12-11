@@ -1,0 +1,91 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/ee2_rare_with_implicit.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "stats": [
+      {
+        "type": "and",
+        "filters": [
+          {
+            "id": "implicit.stat_2901986750",
+            "value": {
+              "min": 8
+            }
+          },
+          {
+            "id": "explicit.stat_4080418644",
+            "value": {
+              "min": 11
+            }
+          },
+          {
+            "id": "explicit.stat_789117908",
+            "value": {
+              "min": 8
+            }
+          },
+          {
+            "id": "explicit.stat_1263695895",
+            "value": {
+              "min": 5
+            }
+          },
+          {
+            "id": "explicit.stat_4220027924",
+            "value": {
+              "min": 14
+            }
+          }
+        ]
+      },
+      {
+        "type": "count",
+        "value": {
+          "min": 1
+        },
+        "filters": [
+          {
+            "id": "explicit.stat_2144192055",
+            "value": {
+              "min": 129
+            }
+          },
+          {
+            "id": "explicit.stat_53045048",
+            "value": {
+              "min": 129
+            }
+          }
+        ]
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "nonunique"
+          },
+          "category": {
+            "option": "accessory.ring"
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "false"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

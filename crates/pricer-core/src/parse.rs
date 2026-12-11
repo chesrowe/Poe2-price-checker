@@ -258,8 +258,19 @@ fn strip_marks(line: &str) -> Marked<'_> {
 fn parse_mods(section: &[&str], item: &mut ParsedItem) {
     // Whether the mod being filled came from a header, or is a run of marked lines.
     let mut current: Option<(ParsedMod, bool)> = None;
+    // Reminder text may run over several lines: `(Bleeding deals ...` to `...)`.
+    let mut in_reminder = false;
     for line in section {
-        if line.trim().is_empty() || is_reminder(line) {
+        let trimmed = line.trim();
+        if in_reminder {
+            in_reminder = !trimmed.ends_with(')');
+            continue;
+        }
+        if trimmed.starts_with('(') && !trimmed.ends_with(')') {
+            in_reminder = true;
+            continue;
+        }
+        if trimmed.is_empty() || is_reminder(line) {
             continue;
         }
         if is_mod_header(line) {
@@ -812,6 +823,16 @@ mod tests {
         );
         assert_eq!(i.text_sections.len(), 0);
         assert_eq!(i.unparsed_lines, ["an unmarked line"]);
+    }
+
+    #[test]
+    fn reminder_text_over_several_lines_is_skipped() {
+        let i = item(
+            "Rarity: Rare\nX\nRider Bow\n--------\n{ Implicit Modifier }\n+5 to Strength\n(Strength grants\nsomething)\n+6 to Dexterity",
+        );
+        let texts: Vec<_> = i.mods[0].lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["+5 to Strength", "+6 to Dexterity"]);
+        assert!(i.unparsed_lines.is_empty());
     }
 
     #[test]

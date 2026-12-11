@@ -1,0 +1,23 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/ee2_uncut_skill_gem.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "type": "Uncut Skill Gem (Level 19)",
+    "stats": [
+      {
+        "type": "and",
+        "filters": []
+      }
+    ],
+    "filters": {}
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

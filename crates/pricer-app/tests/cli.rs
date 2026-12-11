@@ -48,9 +48,9 @@ fn a_broken_config_fails_with_its_path() {
 
 #[test]
 fn unbuilt_commands_say_which_milestone_brings_them() {
-    let out = pricer(&["query", "--file", "item.txt"]);
+    let out = pricer(&["check", "--file", "item.txt"]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("M2"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("M4"));
 }
 
 #[test]
@@ -76,6 +76,35 @@ fn parse_explains_text_that_is_not_an_item() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("note.txt") && stderr.contains("not an item"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn query_prints_the_request_and_names_unmatched_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/items/ee2_rare_map.txt"
+    );
+    let out = pricer(&[
+        "query",
+        "--config",
+        config.to_str().unwrap(),
+        "--file",
+        fixture,
+    ]);
+    assert!(out.status.success(), "{out:?}");
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        json["query"]["filters"]["type_filters"]["filters"]["category"]["option"],
+        "map.waystone"
+    );
+    assert_eq!(json["sort"]["price"], "asc");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("[ ? ] +26% to Monster Critical Damage Bonus"),
         "{stderr}"
     );
 }

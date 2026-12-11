@@ -19,7 +19,7 @@ Item Level: 82
 { Unique Modifier — Life }
 +57(50-60) to maximum Life
 { Unique Modifier }
-When you kill a Rare monster, you gain its Modifiers for 20 seconds
+When you kill a Rare monster, you gain its Modifiers for 60 seconds
 --------
 "A man's soul rules from a cavern of bone, learns and
 judges through flesh-born windows. The heart is meat.

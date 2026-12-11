@@ -1,0 +1,92 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/ee2_rare_item.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "stats": [
+      {
+        "type": "and",
+        "filters": [
+          {
+            "id": "explicit.stat_3336890334",
+            "value": {
+              "min": 40
+            }
+          },
+          {
+            "id": "explicit.stat_709508406",
+            "value": {
+              "min": 29
+            }
+          },
+          {
+            "id": "explicit.stat_1037193709",
+            "value": {
+              "min": 10
+            }
+          },
+          {
+            "id": "explicit.stat_1263695895",
+            "value": {
+              "min": 14
+            }
+          }
+        ]
+      },
+      {
+        "type": "count",
+        "value": {
+          "min": 1
+        },
+        "filters": [
+          {
+            "id": "explicit.stat_691932474",
+            "value": {
+              "min": 52
+            }
+          },
+          {
+            "id": "explicit.stat_803737631",
+            "value": {
+              "min": 52
+            }
+          }
+        ]
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "nonunique"
+          },
+          "category": {
+            "option": "weapon.bow"
+          }
+        }
+      },
+      "equipment_filters": {
+        "filters": {
+          "edps": {
+            "min": 92
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "false"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

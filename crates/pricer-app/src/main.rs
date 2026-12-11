@@ -37,9 +37,12 @@ enum Command {
     },
     /// Print the trade search an item would send, without sending it.
     Query {
-        /// A file holding the item text the game copied.
+        /// A file holding the item text the game copied (`-` for standard input).
         #[arg(long)]
         file: PathBuf,
+        /// Print the whole plan (every stat, on or off) instead of the request.
+        #[arg(long)]
+        plan: bool,
     },
     /// Price an item: the whole pipeline, network included.
     Check {
@@ -77,7 +80,19 @@ fn run(cli: Cli) -> Result<ExitCode> {
             println!("{}", serde_json::to_string_pretty(&item)?);
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::Query { file: _ }) => not_yet("query", "M2"),
+        Some(Command::Query { file, plan }) => {
+            let config = load_config(&config_path)?.config;
+            let item = parse_file(&file)?;
+            let options = pricer_core::query::QueryOptions::from_config(&config, None);
+            let built = pricer_core::query::build(&item, &options);
+            if plan {
+                println!("{}", serde_json::to_string_pretty(&built)?);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&built.to_request())?);
+            }
+            describe_plan(&built);
+            Ok(ExitCode::SUCCESS)
+        }
         Some(Command::Check { file: _, league: _ }) => not_yet("check", "M4"),
         Some(Command::Config) => {
             let loaded = load_config(&config_path)?;
@@ -124,6 +139,29 @@ fn no_command(_config_path: &std::path::Path) -> Result<ExitCode> {
     eprintln!("The overlay runs on Windows only; here, use a subcommand.\n");
     <Cli as clap::CommandFactory>::command().print_help()?;
     Ok(ExitCode::from(2))
+}
+
+/// Tells, on standard error, which stats the search uses and which lines no
+/// stat matched.
+fn describe_plan(plan: &pricer_core::query::QueryPlan) {
+    for s in &plan.stats {
+        let state = match (s.enabled, s.searchable()) {
+            (true, _) => "on ",
+            (false, true) => "off",
+            (false, false) => "n/a",
+        };
+        let bound = match (s.min, s.max, s.option) {
+            (_, _, Some(option)) => format!("option {option}"),
+            (Some(min), None, _) => format!(">= {min}"),
+            (None, Some(max), _) => format!("<= {max}"),
+            (Some(min), Some(max), _) => format!("{min}..{max}"),
+            (None, None, _) => String::new(),
+        };
+        eprintln!("[{state}] {:<60} {bound}", s.text.replace('\n', " / "));
+    }
+    for line in &plan.unmatched {
+        eprintln!("[ ? ] {line}  (no matching stat)");
+    }
 }
 
 /// Reads and parses an item text file (`-` reads standard input).

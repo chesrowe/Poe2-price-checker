@@ -1,0 +1,116 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/ee2_item_all_the_modifier_types.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "stats": [
+      {
+        "type": "and",
+        "filters": [
+          {
+            "id": "rune.stat_1509134228",
+            "value": {
+              "min": 17
+            }
+          },
+          {
+            "id": "rune.stat_1368271171",
+            "value": {
+              "min": 27
+            }
+          },
+          {
+            "id": "implicit.stat_1967051901",
+            "value": {
+              "min": 1
+            }
+          },
+          {
+            "id": "fractured.stat_3336890334",
+            "value": {
+              "min": 128
+            }
+          },
+          {
+            "id": "explicit.stat_1940865751",
+            "value": {
+              "min": 34
+            }
+          },
+          {
+            "id": "explicit.stat_387439868",
+            "value": {
+              "min": 99
+            }
+          },
+          {
+            "id": "explicit.stat_669069897",
+            "value": {
+              "min": 6.84
+            }
+          },
+          {
+            "id": "desecrated.stat_1368271171",
+            "value": {
+              "min": 19
+            }
+          }
+        ]
+      },
+      {
+        "type": "count",
+        "value": {
+          "min": 1
+        },
+        "filters": [
+          {
+            "id": "explicit.stat_210067635",
+            "value": {
+              "min": 17
+            }
+          },
+          {
+            "id": "explicit.stat_681332047",
+            "value": {
+              "min": 17
+            }
+          }
+        ]
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "nonunique"
+          },
+          "category": {
+            "option": "weapon.crossbow"
+          }
+        }
+      },
+      "equipment_filters": {
+        "filters": {
+          "pdps": {
+            "min": 259
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "true"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}
