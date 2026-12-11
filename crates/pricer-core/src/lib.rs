@@ -12,7 +12,9 @@ pub mod matching;
 pub mod ninja;
 pub mod numbers;
 pub mod parse;
+pub mod price;
 pub mod query;
+pub mod route;
 pub mod stats;
 pub mod trade;
 

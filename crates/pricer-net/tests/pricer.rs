@@ -1,0 +1,442 @@
+//! Whole price checks against mock servers for both sites.
+
+use pricer_core::{Config, ParsedItem};
+use pricer_net::NetError;
+use pricer_net::pricer::{Check, Endpoints, NinjaQuote, Pricer, TradeQuote};
+use wiremock::matchers::{body_string_contains, method, path, path_regex, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const NINJA_LEAGUES: &str = "/poe2/api/economy/leagues";
+const EXCHANGE: &str = "/poe2/api/economy/exchange/current/overview";
+const UNIQUES: &str = "/poe2/api/economy/stash/current/item/overview";
+const SEARCH: &str = "/api/trade2/search/poe2/Standard";
+
+fn fixture(dir: &str, name: &str) -> String {
+    let path = format!("{}/../../fixtures/{dir}/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// A JSON answer, with roomy rate limits as the trade site sends them, so
+/// the limiter's cautious start doesn't slow the tests.
+fn json(body: impl Into<String>) -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .set_body_raw(body.into(), "application/json")
+        .insert_header("X-Rate-Limit-Rules", "Ip")
+        .insert_header("X-Rate-Limit-Ip", "8:10:60")
+        .insert_header("X-Rate-Limit-Ip-State", "1:10:0")
+}
+
+fn item(text: &str) -> ParsedItem {
+    pricer_core::parse(text).unwrap()
+}
+
+fn rare() -> ParsedItem {
+    item(&fixture("items", "ee2_rare_item.txt"))
+}
+
+struct Sites {
+    trade: MockServer,
+    ninja: MockServer,
+    cache: tempfile::TempDir,
+}
+
+impl Sites {
+    async fn new() -> Self {
+        Self {
+            trade: MockServer::start().await,
+            ninja: MockServer::start().await,
+            cache: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn pricer(&self) -> Pricer {
+        let config = Config {
+            contact_email: "tester@example.com".into(),
+            ..Config::default()
+        };
+        let endpoints = Endpoints {
+            trade: self.trade.uri(),
+            ninja: self.ninja.uri(),
+        };
+        Pricer::new(&config, self.cache.path(), &endpoints).unwrap()
+    }
+
+    /// poe.ninja tracks Standard and Early Access, and has rates for both
+    /// (a divine is 908 exalted).
+    async fn ninja_with_rates(&self) {
+        Mock::given(method("GET"))
+            .and(path(NINJA_LEAGUES))
+            .respond_with(json(fixture("http/ninja", "leagues.json")))
+            .expect(1)
+            .mount(&self.ninja)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(EXCHANGE))
+            .and(query_param("type", "Currency"))
+            .respond_with(json(fixture("http/ninja", "exchange_currency.json")))
+            .expect(1)
+            .mount(&self.ninja)
+            .await;
+    }
+
+    /// The trade site: the stat list and one search of 12 results.
+    async fn trade_search(&self) {
+        Mock::given(method("GET"))
+            .and(path("/api/trade2/data/stats"))
+            .respond_with(json(fixture("http/trade", "stats.json")))
+            .expect(1)
+            .mount(&self.trade)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(SEARCH))
+            .respond_with(json(fixture("http/trade", "search.json")))
+            .expect(1)
+            .mount(&self.trade)
+            .await;
+    }
+
+    /// The first ten results come from three sellers, so the last two are fetched too.
+    async fn trade_fetches(&self) {
+        Mock::given(method("GET"))
+            .and(path_regex("^/api/trade2/fetch/a1,a2,.*,a10$"))
+            .respond_with(json(fixture("http/trade", "fetch.json")))
+            .expect(1)
+            .mount(&self.trade)
+            .await;
+        let second = r#"{"result":[
+            {"id":"a11","listing":{"indexed":"2026-12-10T19:00:00Z","account":{"name":"Third#1"},"price":{"type":"~price","amount":2,"currency":"exalted"}},"item":{"ilvl":82}},
+            {"id":"a12","listing":{"indexed":"2026-12-10T19:00:00Z","account":{"name":"Fourth#1"},"price":{"type":"~price","amount":1,"currency":"divine"}},"item":{"ilvl":79}}]}"#;
+        Mock::given(method("GET"))
+            .and(path("/api/trade2/fetch/a11,a12"))
+            .respond_with(json(second))
+            .expect(1)
+            .mount(&self.trade)
+            .await;
+    }
+}
+
+fn ninja_quote(check: Check) -> NinjaQuote {
+    match check {
+        Check::Ninja(q) => *q,
+        Check::Trade(q) => panic!(
+            "expected a poe.ninja price, got a trade search: {:?}",
+            q.note
+        ),
+    }
+}
+
+fn trade_quote(check: Check) -> TradeQuote {
+    match check {
+        Check::Trade(q) => *q,
+        Check::Ninja(q) => panic!("expected a trade search, got poe.ninja's {q:?}"),
+    }
+}
+
+#[tokio::test]
+async fn currency_is_priced_by_poe_ninja_and_a_second_check_costs_nothing() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    let pricer = sites.pricer().with_league("Early Access");
+    let chaos = item(
+        "Item Class: Stackable Currency\nRarity: Currency\nChaos Orb\n--------\nStack Size: 4/20\n",
+    );
+
+    let quote = ninja_quote(pricer.check(&chaos).await.unwrap());
+    assert_eq!(quote.overview, "Currency");
+    assert_eq!(quote.league, "Early Access");
+    assert_eq!(quote.price.value, 0.1971);
+    assert_eq!(
+        quote.each.to_string(),
+        "179 ex",
+        "0.1971 div at 908 ex a div"
+    );
+    assert_eq!(
+        quote.stack.unwrap().to_string(),
+        "716 ex",
+        "four of them: 0.79 div, under one, so in exalted"
+    );
+    assert_eq!(
+        pricer.requests_sent(),
+        2,
+        "the league list and the currency overview"
+    );
+
+    let again = ninja_quote(pricer.check(&chaos).await.unwrap());
+    assert_eq!(again.each, quote.each);
+    assert_eq!(pricer.requests_sent(), 2, "the second check sent nothing");
+    // A new run reads poe.ninja's answers from disk too.
+    let later = sites.pricer().with_league("Early Access");
+    ninja_quote(later.check(&chaos).await.unwrap());
+    assert_eq!(
+        later.requests_sent(),
+        0,
+        "the league list and the overview are on disk"
+    );
+}
+
+#[tokio::test]
+async fn a_rune_is_found_in_the_runes_overview() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .and(query_param("type", "Runes"))
+        .respond_with(json(fixture("http/ninja", "exchange_runes.json")))
+        .expect(1)
+        .mount(&sites.ninja)
+        .await;
+    let pricer = sites.pricer().with_league("Early Access");
+    let rune = item(
+        "Item Class: Socketable\nRarity: Currency\nGreater Robust Rune\n--------\nStack Size: 1/10\n",
+    );
+    let quote = ninja_quote(pricer.check(&rune).await.unwrap());
+    assert_eq!(
+        (quote.overview, quote.price.name.as_str(), quote.stack_size),
+        ("Runes", "Greater Robust Rune", 1)
+    );
+    assert!(quote.stack.is_none());
+}
+
+#[tokio::test]
+async fn a_rare_is_searched_fetched_and_summed_up() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    sites.trade_search().await;
+    sites.trade_fetches().await;
+    let pricer = sites.pricer().with_league("Standard");
+
+    let quote = trade_quote(pricer.check(&rare()).await.unwrap());
+    assert_eq!(quote.search_id, "Ab3dE9fG");
+    assert_eq!(
+        quote.url,
+        format!("https://www.pathofexile.com/trade2/search/poe2/Standard/Ab3dE9fG")
+    );
+    assert_eq!(quote.note, None, "rares never ask poe.ninja for a price");
+    assert!(quote.dropped.is_empty());
+    let s = &quote.summary;
+    assert_eq!(s.total, 12);
+    let shown: Vec<String> = s
+        .listings
+        .iter()
+        .map(|l| l.shown.as_ref().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        shown,
+        ["2 ex", "3 ex", "454 ex", "1 div"],
+        "converted, sorted, the unpriced one left out"
+    );
+    assert_eq!(s.lowest.as_ref().unwrap().to_string(), "2 ex");
+    assert_eq!(s.median_of_5.as_ref().unwrap().to_string(), "229 ex");
+    // leagues and the currency overview; the stat list, one search, two fetches.
+    assert_eq!(pricer.requests_sent(), 6);
+
+    let again = trade_quote(pricer.check(&rare()).await.unwrap());
+    let prices = |q: &TradeQuote| {
+        q.summary
+            .listings
+            .iter()
+            .map(|l| l.shown.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(prices(&again), prices(&quote));
+    assert_eq!(
+        pricer.requests_sent(),
+        6,
+        "the second identical check sent nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_search_that_finds_nothing_is_tried_once_without_its_lowest_tier_mod() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    // Without the stat list every matched stat is searched.
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/stats"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json(r#"{"id":"none","result":[],"total":0}"#))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json(r#"{"id":"some","result":["b1"],"total":1}"#))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/b1"))
+        .and(query_param("query", "some"))
+        .respond_with(json(
+            r#"{"result":[{"id":"b1","listing":{"account":{"name":"A#1"},"price":{"amount":5,"currency":"exalted"}},"item":{}}]}"#,
+        ))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let full = pricer_core::query::build(
+        &rare(),
+        &pricer_core::query::QueryOptions::from_config(&Config::default(), None),
+    );
+
+    let quote = trade_quote(pricer.check(&rare()).await.unwrap());
+    assert_eq!(quote.search_id, "some");
+    assert_eq!(
+        quote.dropped,
+        ["Adds 9 to 13 Cold Damage"],
+        "the mod of the highest tier number"
+    );
+    let enabled = |p: &pricer_core::query::QueryPlan| p.stats.iter().filter(|s| s.enabled).count();
+    assert_eq!(enabled(&quote.plan), enabled(&full) - 1);
+    assert_eq!(quote.summary.lowest.unwrap().to_string(), "5 ex");
+}
+
+#[tokio::test]
+async fn a_unique_missing_from_poe_ninja_is_searched_by_name() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path(UNIQUES))
+        .and(query_param("type", "UniqueAccessories"))
+        .respond_with(json(fixture("http/ninja", "stash_unique_empty.json")))
+        .expect(1)
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/stats"))
+        .respond_with(json(fixture("http/trade", "stats.json")))
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(r#""name":"Headhunter""#))
+        .respond_with(json(r#"{"id":"hh","result":[],"total":0}"#))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let headhunter = item(&fixture("items", "unique_corrupted_headhunter.txt"));
+
+    let quote = trade_quote(pricer.check(&headhunter).await.unwrap());
+    assert_eq!(
+        quote.note.as_deref(),
+        Some("not priced on poe.ninja (Standard)")
+    );
+    assert_eq!(quote.summary.total, 0);
+    assert!(
+        quote.dropped.is_empty(),
+        "a unique's search has no stat to drop"
+    );
+    assert!(quote.summary.listings.is_empty());
+}
+
+#[tokio::test]
+async fn a_league_poe_ninja_doesnt_track_goes_to_the_trade_site() {
+    let sites = Sites::new().await;
+    Mock::given(method("GET"))
+        .and(path(NINJA_LEAGUES))
+        .respond_with(json(fixture("http/ninja", "leagues.json")))
+        .expect(1)
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/trade2/search/poe2/My%20League%20(PL123)"))
+        .respond_with(json(r#"{"id":"pl","result":[],"total":0}"#))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("My League (PL123)");
+    let chaos = item(
+        "Item Class: Stackable Currency\nRarity: Currency\nChaos Orb\n--------\nStack Size: 1/20\n",
+    );
+    let quote = trade_quote(pricer.check(&chaos).await.unwrap());
+    assert_eq!(
+        quote.note.as_deref(),
+        Some("poe.ninja doesn't track the league \"My League (PL123)\"")
+    );
+}
+
+#[tokio::test]
+async fn without_poe_ninja_prices_stay_as_listed() {
+    let sites = Sites::new().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&sites.ninja)
+        .await;
+    sites.trade_search().await;
+    sites.trade_fetches().await;
+    let pricer = sites.pricer().with_league("Standard");
+    let quote = trade_quote(pricer.check(&rare()).await.unwrap());
+    let listed: Vec<String> = quote
+        .summary
+        .listings
+        .iter()
+        .map(|l| l.price.to_string())
+        .collect();
+    assert_eq!(
+        listed,
+        ["3 ex", "0.5 div", "2 ex", "1 div"],
+        "the site's order"
+    );
+    assert!(quote.summary.listings.iter().all(|l| l.shown.is_none()));
+    assert_eq!(
+        quote.summary.median_of_5, None,
+        "mixed currencies, no rates"
+    );
+}
+
+#[tokio::test]
+async fn the_challenge_league_is_the_default() {
+    let sites = Sites::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/leagues"))
+        .respond_with(json(
+            r#"{"result":[{"id":"Standard"},{"id":"Hardcore"},{"id":"HC Rise of the Abyssal"},{"id":"Rise of the Abyssal"}]}"#,
+        ))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer();
+    assert_eq!(pricer.league().await.unwrap(), "Rise of the Abyssal");
+    assert_eq!(
+        pricer.league().await.unwrap(),
+        "Rise of the Abyssal",
+        "asked once"
+    );
+
+    let config = Config {
+        contact_email: "tester@example.com".into(),
+        league: "Hardcore".into(),
+        ..Config::default()
+    };
+    let endpoints = Endpoints {
+        trade: sites.trade.uri(),
+        ninja: sites.ninja.uri(),
+    };
+    let pricer = Pricer::new(&config, sites.cache.path(), &endpoints).unwrap();
+    assert_eq!(
+        pricer.league().await.unwrap(),
+        "Hardcore",
+        "the config's league wins"
+    );
+}
+
+#[test]
+fn no_pricer_without_a_contact() {
+    let dir = tempfile::tempdir().unwrap();
+    let err = Pricer::new(&Config::default(), dir.path(), &Endpoints::default())
+        .err()
+        .unwrap();
+    assert_eq!(err, NetError::NoContact);
+}

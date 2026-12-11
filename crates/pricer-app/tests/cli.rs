@@ -47,13 +47,6 @@ fn a_broken_config_fails_with_its_path() {
 }
 
 #[test]
-fn unbuilt_commands_say_which_milestone_brings_them() {
-    let out = pricer(&["check", "--file", "item.txt"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("M4"));
-}
-
-#[test]
 fn parse_prints_the_item_as_json() {
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -105,6 +98,112 @@ fn query_prints_the_request_and_names_unmatched_lines() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("[ ? ] +26% to Monster Critical Damage Bonus"),
+        "{stderr}"
+    );
+}
+
+fn fixture(path: &str) -> String {
+    format!("{}/../../fixtures/{path}", env!("CARGO_MANIFEST_DIR"))
+}
+
+#[test]
+fn check_needs_a_contact_email() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    let out = pricer(&[
+        "check",
+        "--config",
+        config.to_str().unwrap(),
+        "--file",
+        &fixture("items/ee2_rare_item.txt"),
+    ]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("set contact_email"), "{stderr}");
+}
+
+/// Both sites mocked: a currency item priced by poe.ninja, then the same
+/// again, answered from the cache.
+#[tokio::test(flavor = "multi_thread")]
+async fn check_prices_from_poe_ninja_and_a_repeat_costs_nothing() {
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let ninja = MockServer::start().await;
+    let trade = MockServer::start().await;
+    let body = |name: &str| std::fs::read_to_string(fixture(name)).unwrap();
+    Mock::given(method("GET"))
+        .and(path("/poe2/api/economy/leagues"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(body("http/ninja/leagues.json"), "application/json"),
+        )
+        .expect(1)
+        .mount(&ninja)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/poe2/api/economy/exchange/current/overview"))
+        .and(query_param("type", "Currency"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            body("http/ninja/exchange_currency.json"),
+            "application/json",
+        ))
+        .expect(1)
+        .mount(&ninja)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "contact_email = \"tester@example.com\"\n").unwrap();
+    let item = dir.path().join("chaos.txt");
+    std::fs::write(
+        &item,
+        "Item Class: Stackable Currency\nRarity: Currency\nChaos Orb\n--------\nStack Size: 4/20\n",
+    )
+    .unwrap();
+    let args: Vec<String> = [
+        "check",
+        "--config",
+        config.to_str().unwrap(),
+        "--cache-dir",
+        dir.path().join("cache").to_str().unwrap(),
+        "--league",
+        "Early Access",
+        "--file",
+        item.to_str().unwrap(),
+        "--file",
+        item.to_str().unwrap(),
+    ]
+    .map(String::from)
+    .to_vec();
+    let (trade_url, ninja_url) = (trade.uri(), ninja.uri());
+    let out = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_poe2-pricer"))
+            .args(&args)
+            .env("POE2_PRICER_TRADE_URL", trade_url)
+            .env("POE2_PRICER_NINJA_URL", ninja_url)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert!(
+        stdout.starts_with("Chaos Orb x4: poe.ninja (Early Access, Currency, just fetched)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("each     179 ex") && stdout.contains("stack    716 ex"),
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches("Chaos Orb x4").count(), 2);
+    let counts: Vec<&str> = stderr.lines().filter(|l| l.ends_with("sent)")).collect();
+    assert_eq!(
+        counts,
+        ["(2 requests sent)", "(0 requests sent)"],
         "{stderr}"
     );
 }

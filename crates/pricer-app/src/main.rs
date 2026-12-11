@@ -1,6 +1,7 @@
 //! `poe2-pricer`: the price-check overlay on Windows, and a CLI that runs the
 //! same pipeline from a saved item text on any OS.
 
+mod check;
 mod config_file;
 #[cfg(windows)]
 mod overlay;
@@ -9,7 +10,7 @@ mod paths;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -22,6 +23,10 @@ struct Cli {
     /// Use this config file instead of the standard one.
     #[arg(long, global = true, value_name = "PATH")]
     config: Option<PathBuf>,
+
+    /// Keep downloaded data here instead of the standard cache folder.
+    #[arg(long, global = true, value_name = "PATH")]
+    cache_dir: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -44,21 +49,37 @@ enum Command {
         #[arg(long)]
         plan: bool,
     },
-    /// Price an item: the whole pipeline, network included.
+    /// Price items: the whole pipeline, network included. Give several
+    /// files (or one twice) to see later checks answered from the cache.
     Check {
-        /// A file holding the item text the game copied.
-        #[arg(long)]
-        file: PathBuf,
+        /// A file holding the item text the game copied (`-` for standard input).
+        #[arg(long, required = true)]
+        file: Vec<PathBuf>,
         /// Trade league to search (default: the config's, else the current challenge league).
         #[arg(long)]
         league: Option<String>,
+        /// Print each result as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Show the config file's path and settings, writing the defaults on first run.
     Config,
 }
 
+/// Sets the log level of messages on standard error (default `warn`).
+const LOG_VAR: &str = "POE2_PRICER_LOG";
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .without_time()
+        .with_target(false)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env(LOG_VAR)
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .init();
     match run(cli) {
         Ok(code) => code,
         Err(e) => {
@@ -72,6 +93,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
     let mut paths = paths::Paths::discover()?;
     if let Some(path) = cli.config {
         paths.config_file = path;
+    }
+    if let Some(path) = cli.cache_dir {
+        paths.cache_dir = path;
     }
     let config_path = paths.config_file.clone();
     match cli.command {
@@ -90,10 +114,24 @@ fn run(cli: Cli) -> Result<ExitCode> {
             } else {
                 println!("{}", serde_json::to_string_pretty(&built.to_request())?);
             }
-            describe_plan(&built);
+            let mut described = String::new();
+            check::describe_plan(&mut described, &built);
+            eprint!("{described}");
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::Check { file: _, league: _ }) => not_yet("check", "M4"),
+        Some(Command::Check { file, league, json }) => {
+            let config = load_config(&config_path)?.config;
+            let items = file
+                .iter()
+                .map(|f| Ok((f.display().to_string(), parse_file(f)?)))
+                .collect::<Result<Vec<_>>>()?;
+            let all_ok = check::run(&config, &paths.cache_dir, &items, league, json)?;
+            Ok(if all_ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
+        }
         Some(Command::Config) => {
             let loaded = load_config(&config_path)?;
             println!("# config: {}", config_path.display());
@@ -141,29 +179,6 @@ fn no_command(_config_path: &std::path::Path) -> Result<ExitCode> {
     Ok(ExitCode::from(2))
 }
 
-/// Tells, on standard error, which stats the search uses and which lines no
-/// stat matched.
-fn describe_plan(plan: &pricer_core::query::QueryPlan) {
-    for s in &plan.stats {
-        let state = match (s.enabled, s.searchable()) {
-            (true, _) => "on ",
-            (false, true) => "off",
-            (false, false) => "n/a",
-        };
-        let bound = match (s.min, s.max, s.option) {
-            (_, _, Some(option)) => format!("option {option}"),
-            (Some(min), None, _) => format!(">= {min}"),
-            (None, Some(max), _) => format!("<= {max}"),
-            (Some(min), Some(max), _) => format!("{min}..{max}"),
-            (None, None, _) => String::new(),
-        };
-        eprintln!("[{state}] {:<60} {bound}", s.text.replace('\n', " / "));
-    }
-    for line in &plan.unmatched {
-        eprintln!("[ ? ] {line}  (no matching stat)");
-    }
-}
-
 /// Reads and parses an item text file (`-` reads standard input).
 fn parse_file(path: &std::path::Path) -> Result<pricer_core::ParsedItem> {
     let text = if path.as_os_str() == "-" {
@@ -172,8 +187,4 @@ fn parse_file(path: &std::path::Path) -> Result<pricer_core::ParsedItem> {
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?
     };
     pricer_core::parse(&text).with_context(|| format!("parsing {}", path.display()))
-}
-
-fn not_yet(command: &str, milestone: &str) -> Result<ExitCode> {
-    bail!("`{command}` is not built yet (milestone {milestone})")
 }

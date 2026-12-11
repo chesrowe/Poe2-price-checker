@@ -1,0 +1,576 @@
+//! Prices: currency conversion with poe.ninja's rates, and the summary of a
+//! trade search's listings.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+
+use crate::ninja::{ExchangeOverview, ItemOverview, UniqueLine};
+use crate::trade::FetchResult;
+
+/// What every currency is worth, from poe.ninja's `Currency` overview: the
+/// one table that converts a listing's price into the display currency.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Rates {
+    /// The currency values are given in (`divine`).
+    primary: String,
+    /// Currency id (the trade site's short id) -> its value in `primary`.
+    value: HashMap<String, f64>,
+    /// Currency id -> its name.
+    names: HashMap<String, String>,
+}
+
+/// The currency shown once a price reaches one of it (EE2 shows divines so).
+pub const BIG_CURRENCY: &str = "divine";
+
+impl Rates {
+    /// The rates in a `Currency` overview; `None` if it has no prices.
+    pub fn from_overview(overview: &ExchangeOverview) -> Option<Self> {
+        let core = &overview.core;
+        if core.primary.is_empty() {
+            return None;
+        }
+        let mut value: HashMap<String, f64> = overview
+            .lines
+            .iter()
+            .filter(|l| l.primary_value > 0.0)
+            .map(|l| (l.id.clone(), l.primary_value))
+            .collect();
+        for (id, per_primary) in &core.rates {
+            if *per_primary > 0.0 {
+                value.entry(id.clone()).or_insert(1.0 / per_primary);
+            }
+        }
+        value.insert(core.primary.clone(), 1.0);
+        if value.len() < 2 {
+            return None;
+        }
+        let names = overview
+            .items
+            .iter()
+            .chain(&core.items)
+            .map(|i| (i.id.clone(), i.name.clone()))
+            .collect();
+        Some(Self {
+            primary: core.primary.clone(),
+            value,
+            names,
+        })
+    }
+
+    pub fn primary(&self) -> &str {
+        &self.primary
+    }
+
+    /// What `amount` of `currency` is worth in the primary currency.
+    pub fn to_primary(&self, amount: f64, currency: &str) -> Option<f64> {
+        self.value.get(currency).map(|v| amount * v)
+    }
+
+    /// `value` (in the primary currency) as `currency`.
+    pub fn from_primary(&self, value: f64, currency: &str) -> Option<Money> {
+        let each = self.value.get(currency)?;
+        Some(Money {
+            amount: value / each,
+            currency: currency.to_owned(),
+        })
+    }
+
+    /// How a value (in the primary currency) is shown: in divines once it is
+    /// worth one, else in `display`.
+    pub fn show(&self, value: f64, display: &str) -> Option<Money> {
+        if value
+            >= self
+                .value
+                .get(BIG_CURRENCY)
+                .copied()
+                .unwrap_or(f64::INFINITY)
+        {
+            return self.from_primary(value, BIG_CURRENCY);
+        }
+        self.from_primary(value, display)
+            .or_else(|| self.from_primary(value, &self.primary))
+    }
+
+    pub fn name(&self, id: &str) -> Option<&str> {
+        self.names.get(id).map(String::as_str)
+    }
+}
+
+/// An amount of one currency, by its trade site id.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Money {
+    pub amount: f64,
+    pub currency: String,
+}
+
+impl fmt::Display for Money {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {}",
+            amount_text(self.amount),
+            short_name(&self.currency)
+        )
+    }
+}
+
+/// An amount with as many digits as it needs: 1240, 37.5, 0.85, and two
+/// significant ones below a tenth (0.0021).
+pub fn amount_text(amount: f64) -> String {
+    let text = if amount >= 100.0 {
+        format!("{amount:.0}")
+    } else if amount >= 10.0 {
+        format!("{amount:.1}")
+    } else if amount >= 0.1 {
+        format!("{amount:.2}")
+    } else {
+        let digits = (-amount.abs().log10()).ceil().clamp(0.0, 10.0) as usize + 1;
+        format!("{amount:.digits$}")
+    };
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
+    }
+}
+
+/// The short names players write prices in; other ids as they are.
+fn short_name(id: &str) -> &str {
+    match id {
+        "exalted" => "ex",
+        "divine" => "div",
+        "chaos" => "c",
+        other => other,
+    }
+}
+
+/// One listing as the summary shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Listing {
+    /// The price as listed.
+    pub price: Money,
+    /// The price in the display currency, if the rates are known.
+    pub shown: Option<Money>,
+    #[serde(skip)]
+    value: Option<f64>,
+    pub account: String,
+    pub age: Option<Duration>,
+    pub item_level: Option<u32>,
+    pub corrupted: bool,
+}
+
+/// The listings of a search, cheapest first, one an account.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Summary {
+    pub lowest: Option<Money>,
+    /// The median of the five cheapest.
+    pub median_of_5: Option<Money>,
+    /// How many items the search matched in all.
+    pub total: u64,
+    /// The search matched too many to count exactly.
+    pub inexact: bool,
+    pub listings: Vec<Listing>,
+}
+
+/// Sums up fetched listings. Unpriced listings are left out, and each account
+/// keeps only its cheapest. Without `rates`, prices stay as listed, in the
+/// site's own order (it sorts by price).
+pub fn summarize(
+    results: &[FetchResult],
+    total: u64,
+    inexact: bool,
+    rates: Option<&Rates>,
+    display: &str,
+    now: SystemTime,
+) -> Summary {
+    let mut listings: Vec<Listing> = results
+        .iter()
+        .filter_map(|r| {
+            let price = r.listing.price.as_ref().filter(|p| p.amount > 0.0)?;
+            let price = Money {
+                amount: price.amount,
+                currency: price.currency.clone(),
+            };
+            let value = rates.and_then(|r| r.to_primary(price.amount, &price.currency));
+            Some(Listing {
+                shown: value.and_then(|v| rates?.show(v, display)),
+                value,
+                price,
+                account: r.listing.account.name.clone(),
+                age: r
+                    .listing
+                    .indexed
+                    .as_deref()
+                    .and_then(parse_time)
+                    .and_then(|t| now.duration_since(t).ok()),
+                item_level: r.item.ilvl,
+                corrupted: r.item.corrupted,
+            })
+        })
+        .collect();
+    if listings.iter().all(|l| l.value.is_some()) {
+        listings.sort_by(|a, b| {
+            a.value
+                .partial_cmp(&b.value)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+    let mut seen = HashSet::new();
+    listings.retain(|l| l.account.is_empty() || seen.insert(l.account.clone()));
+
+    let lowest = listings
+        .first()
+        .map(|l| l.shown.clone().unwrap_or_else(|| l.price.clone()));
+    let median_of_5 = median(&listings[..listings.len().min(5)], rates, display);
+    Summary {
+        lowest,
+        median_of_5,
+        total,
+        inexact,
+        listings,
+    }
+}
+
+fn median(cheapest: &[Listing], rates: Option<&Rates>, display: &str) -> Option<Money> {
+    let middle = |values: &[f64]| -> f64 {
+        let n = values.len();
+        if n % 2 == 1 {
+            values[n / 2]
+        } else {
+            (values[n / 2 - 1] + values[n / 2]) / 2.0
+        }
+    };
+    if cheapest.is_empty() {
+        return None;
+    }
+    if let (Some(rates), Some(values)) = (
+        rates,
+        cheapest
+            .iter()
+            .map(|l| l.value)
+            .collect::<Option<Vec<f64>>>(),
+    ) {
+        return rates.show(middle(&values), display);
+    }
+    // Without rates, only listings in one currency can be compared.
+    let currency = &cheapest[0].price.currency;
+    let mut amounts: Vec<f64> = cheapest
+        .iter()
+        .filter(|l| &l.price.currency == currency)
+        .map(|l| l.price.amount)
+        .collect();
+    if amounts.len() != cheapest.len() {
+        return None;
+    }
+    amounts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    Some(Money {
+        amount: middle(&amounts),
+        currency: currency.clone(),
+    })
+}
+
+/// The trade site's listing times, `2026-12-10T18:22:04Z` (fractions and
+/// offsets allowed).
+pub fn parse_time(text: &str) -> Option<SystemTime> {
+    let text = text.trim();
+    let (date, time) = text.split_once(['T', ' '])?;
+    let mut d = date.split('-').map(|p| p.parse::<i64>());
+    let (year, month, day) = (d.next()?.ok()?, d.next()?.ok()?, d.next()?.ok()?);
+    let zone_at = time.find(['Z', '+', '-']).unwrap_or(time.len());
+    let (clock, zone) = time.split_at(zone_at);
+    let mut c = clock.split(':');
+    let (hour, minute) = (
+        c.next()?.parse::<i64>().ok()?,
+        c.next()?.parse::<i64>().ok()?,
+    );
+    let second = c
+        .next()
+        .map_or(Some(0.0), |s| s.parse::<f64>().ok())?
+        .floor() as i64;
+    let offset = match zone {
+        "" | "Z" => 0,
+        z => {
+            let sign = if z.starts_with('-') { -1 } else { 1 };
+            let (h, m) = z[1..].split_once(':').unwrap_or((&z[1..], "0"));
+            sign * (h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60)
+        }
+    };
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    let unix =
+        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset;
+    u64::try_from(unix)
+        .ok()
+        .map(|s| UNIX_EPOCH + Duration::from_secs(s))
+}
+
+/// Days since 1970-01-01 (Howard Hinnant's `days_from_civil`).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// "now", "45m", "3h", "12d".
+pub fn age_text(age: Duration) -> String {
+    let s = age.as_secs();
+    match s {
+        0..60 => "now".into(),
+        60..3600 => format!("{}m", s / 60),
+        3600..86_400 => format!("{}h", s / 3600),
+        _ => format!("{}d", s / 86_400),
+    }
+}
+
+/// A price from poe.ninja.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NinjaPrice {
+    pub name: String,
+    /// One item's value in the overview's primary currency.
+    pub value: f64,
+    pub volume: Option<f64>,
+    pub listing_count: Option<u32>,
+    pub variant: Option<String>,
+}
+
+/// The line for a stackable named `name`.
+pub fn exchange_price(overview: &ExchangeOverview, name: &str) -> Option<NinjaPrice> {
+    let (item, line) = overview.by_name(name)?;
+    (line.primary_value > 0.0).then(|| NinjaPrice {
+        name: item.name.clone(),
+        value: line.primary_value,
+        volume: line.volume_primary_value,
+        listing_count: None,
+        variant: None,
+    })
+}
+
+/// The line for a unique: by name, on its base when the line names one,
+/// corrupted or not as the item is when lines differ so, and then the one
+/// with the most listings.
+pub fn unique_price(
+    overview: &ItemOverview,
+    name: &str,
+    base: Option<&str>,
+    corrupted: bool,
+) -> Option<NinjaPrice> {
+    let lines = overview.lines.iter().filter(|l| {
+        l.name.eq_ignore_ascii_case(name)
+            && l.primary_value > 0.0
+            && (l.base_type.is_empty() || base.is_none_or(|b| l.base_type.eq_ignore_ascii_case(b)))
+    });
+    let lines: Vec<&UniqueLine> = lines.collect();
+    let same_state: Vec<&UniqueLine> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.corrupted.unwrap_or(false) == corrupted)
+        .collect();
+    let pool = if same_state.is_empty() {
+        lines
+    } else {
+        same_state
+    };
+    let line = pool
+        .into_iter()
+        .max_by_key(|l| l.listing_count.unwrap_or(0))?;
+    Some(NinjaPrice {
+        name: line.name.clone(),
+        value: line.primary_value,
+        volume: None,
+        listing_count: line.listing_count,
+        variant: line.variant.clone(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trade::FetchResponse;
+
+    fn overview(json: &str) -> ExchangeOverview {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn rates() -> Rates {
+        // A divine is 400 ex or 20 chaos; an annul is a tenth of a divine.
+        Rates::from_overview(&overview(
+            r#"{"core":{"primary":"divine","rates":{"exalted":400,"chaos":20},
+                "items":[{"id":"divine","name":"Divine Orb"},{"id":"exalted","name":"Exalted Orb"}]},
+                "lines":[{"id":"annul","primaryValue":0.1}],
+                "items":[{"id":"annul","name":"Orb of Annulment"}]}"#,
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn prices_convert_through_the_primary_currency() {
+        let r = rates();
+        assert_eq!(r.to_primary(200.0, "exalted"), Some(0.5));
+        assert_eq!(r.to_primary(2.0, "annul"), Some(0.2));
+        assert_eq!(r.to_primary(1.0, "mirror"), None);
+        assert_eq!(r.show(0.5, "exalted").unwrap().to_string(), "200 ex");
+        assert_eq!(
+            r.show(2.5, "exalted").unwrap().to_string(),
+            "2.5 div",
+            "a divine or more shows in divines"
+        );
+        assert_eq!(r.show(0.05, "chaos").unwrap().to_string(), "1 c");
+        assert_eq!(
+            r.show(0.5, "nothing").unwrap().to_string(),
+            "0.5 div",
+            "an unknown display falls back to the primary"
+        );
+        assert_eq!(r.name("annul"), Some("Orb of Annulment"));
+        assert_eq!(
+            Rates::from_overview(&overview(r#"{"core":{"primary":"divine"},"lines":[]}"#)),
+            None,
+            "no prices"
+        );
+    }
+
+    #[test]
+    fn amounts_show_the_digits_they_need() {
+        assert_eq!(amount_text(1240.4), "1240");
+        assert_eq!(amount_text(37.54), "37.5");
+        assert_eq!(amount_text(3.0), "3");
+        assert_eq!(amount_text(0.857), "0.86");
+        assert_eq!(amount_text(0.002_14), "0.0021");
+        assert_eq!(amount_text(0.000_253_9), "0.00025");
+    }
+
+    #[test]
+    fn times_and_ages_read() {
+        let t = parse_time("2026-12-10T18:22:04Z").unwrap();
+        assert_eq!(
+            t.duration_since(UNIX_EPOCH).unwrap().as_secs(),
+            1_796_926_924
+        );
+        assert_eq!(parse_time("2026-12-10T19:22:04.512+01:00"), Some(t));
+        assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(UNIX_EPOCH));
+        assert_eq!(
+            parse_time("2024-02-29T00:00:00Z")
+                .unwrap()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+            1_709_164_800
+        );
+        assert_eq!(parse_time("yesterday"), None);
+        assert_eq!(parse_time("2026-13-10T18:22:04Z"), None);
+        assert_eq!(age_text(Duration::from_secs(30)), "now");
+        assert_eq!(age_text(Duration::from_secs(45 * 60)), "45m");
+        assert_eq!(age_text(Duration::from_secs(3 * 3600 + 5)), "3h");
+        assert_eq!(age_text(Duration::from_secs(12 * 86_400)), "12d");
+    }
+
+    fn listing(account: &str, amount: f64, currency: &str) -> String {
+        format!(
+            r#"{{"id":"x","listing":{{"indexed":"2026-12-10T18:00:00Z","account":{{"name":"{account}"}},
+                "price":{{"type":"~price","amount":{amount},"currency":"{currency}"}}}},"item":{{"ilvl":80}}}}"#
+        )
+    }
+
+    fn fetched(listings: &[String]) -> Vec<FetchResult> {
+        let json = format!(r#"{{"result":[{}]}}"#, listings.join(","));
+        serde_json::from_str::<FetchResponse>(&json)
+            .unwrap()
+            .result
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn a_summary_sorts_by_value_and_keeps_each_account_s_cheapest() {
+        let results = fetched(&[
+            listing("a", 1.0, "divine"),
+            listing("b", 100.0, "exalted"),
+            listing("a", 40.0, "exalted"),
+            listing("c", 1.0, "annul"),
+            listing("d", 300.0, "exalted"),
+            listing("e", 0.0, "exalted"),
+        ]);
+        let now = parse_time("2026-12-10T21:00:00Z").unwrap();
+        let s = summarize(&results, 57, false, Some(&rates()), "exalted", now);
+        let shown: Vec<String> = s
+            .listings
+            .iter()
+            .map(|l| l.shown.as_ref().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            shown,
+            ["40 ex", "40 ex", "100 ex", "300 ex"],
+            "a's divine listing gave way to its cheaper one; e had no price"
+        );
+        assert_eq!(
+            s.listings
+                .iter()
+                .map(|l| l.account.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "c", "b", "d"]
+        );
+        assert_eq!(s.lowest.unwrap().to_string(), "40 ex");
+        assert_eq!(s.median_of_5.unwrap().to_string(), "70 ex");
+        assert_eq!(s.total, 57);
+        assert_eq!(s.listings[0].age, Some(Duration::from_secs(3 * 3600)));
+        assert_eq!(s.listings[0].item_level, Some(80));
+    }
+
+    #[test]
+    fn without_rates_the_site_s_order_stands() {
+        let results = fetched(&[
+            listing("a", 2.0, "exalted"),
+            listing("b", 3.0, "exalted"),
+            listing("c", 9.0, "exalted"),
+        ]);
+        let s = summarize(&results, 3, false, None, "exalted", SystemTime::now());
+        assert_eq!(s.lowest.unwrap().to_string(), "2 ex");
+        assert_eq!(s.median_of_5.unwrap().to_string(), "3 ex");
+        let mixed = fetched(&[listing("a", 2.0, "exalted"), listing("b", 1.0, "divine")]);
+        let s = summarize(&mixed, 2, false, None, "exalted", SystemTime::now());
+        assert_eq!(
+            s.median_of_5, None,
+            "two currencies can't be compared without rates"
+        );
+        let s = summarize(&[], 0, false, None, "exalted", SystemTime::now());
+        assert_eq!((s.lowest, s.median_of_5), (None, None));
+    }
+
+    #[test]
+    fn unique_lines_match_name_base_and_corruption() {
+        let o: ItemOverview = serde_json::from_str(
+            r#"{"lines":[
+                {"name":"Headhunter","baseType":"Heavy Belt","primaryValue":100,"corrupted":false,"listingCount":40},
+                {"name":"Headhunter","baseType":"Heavy Belt","primaryValue":80,"corrupted":true,"listingCount":5},
+                {"name":"Other","baseType":"Heavy Belt","primaryValue":1}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            unique_price(&o, "Headhunter", Some("Heavy Belt"), false)
+                .unwrap()
+                .value,
+            100.0
+        );
+        assert_eq!(
+            unique_price(&o, "Headhunter", Some("Heavy Belt"), true)
+                .unwrap()
+                .value,
+            80.0
+        );
+        assert!(unique_price(&o, "Headhunter", Some("Rawhide Belt"), false).is_none());
+        assert!(unique_price(&o, "Nothing", None, false).is_none());
+    }
+}

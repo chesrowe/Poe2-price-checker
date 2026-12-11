@@ -15,7 +15,7 @@ The full design is [`docs/spec.md`](docs/spec.md).
 | M1 | Item parser, `parse` command | done |
 | M2 | Stat index, query builder, `query` command | done |
 | M3 | Rate limiter, trade and poe.ninja clients, disk cache | done |
-| M4 | Router, price summary, `check` command | next |
+| M4 | Router, price summary, `check` command | done |
 | M5–M7 | Windows capture, overlay, polish (need a person on Windows with the game) | |
 
 ## Building
@@ -55,11 +55,26 @@ site refused the build machine); poe.ninja's in `fixtures/http/ninja/` are recor
 poe2-pricer config                      # show the settings, writing the defaults on first run
 poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` reads stdin)
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
-poe2-pricer check --file item.txt       # price it (M4)
+poe2-pricer check --file item.txt       # price it; --league, --json, --file again for more
 poe2-pricer                             # the overlay (Windows, M6)
 ```
 
-Pass `--config <path>` to any command to use another config file.
+Pass `--config <path>` to any command to use another config file, and
+`--cache-dir <path>` to keep downloaded data elsewhere. `POE2_PRICER_LOG=debug`
+shows what the program does.
+
+How `check` prices an item: currency, stackables, uncut gems and lineage
+supports come from poe.ninja's exchange overviews, and uniques from its unique
+overviews, when poe.ninja tracks the league and has the item. Everything else,
+and anything poe.ninja lacks, is a trade search: one search, then one fetch
+of 10 listings, and a second only if those come from fewer than 7 sellers. A
+search that finds nothing is tried once more without its lowest-tier mod.
+Listing prices are converted with poe.ninja's currency rates into
+`display_currency` (divines once a price is worth one), and each seller is
+shown once, at their cheapest. A repeated check within 5 minutes sends nothing.
+
+What needs checking by hand, on Windows and in game, is listed in
+[docs/manual-checks.md](docs/manual-checks.md).
 
 ### Config
 

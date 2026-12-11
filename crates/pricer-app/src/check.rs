@@ -1,0 +1,186 @@
+//! `poe2-pricer check`: price saved item texts, as the overlay will.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use pricer_core::item::Rarity;
+use pricer_core::price::age_text;
+use pricer_core::query::QueryPlan;
+use pricer_core::{Config, ParsedItem};
+use pricer_net::pricer::{Check, Endpoints, NinjaQuote, Pricer, TradeQuote};
+
+/// For tests: other servers in place of the trade site and poe.ninja.
+const TRADE_URL_VAR: &str = "POE2_PRICER_TRADE_URL";
+const NINJA_URL_VAR: &str = "POE2_PRICER_NINJA_URL";
+
+/// Prices each item in turn with one pricer, so a repeated item is answered
+/// from the cache. Says, after each, how many requests it took.
+pub fn run(
+    config: &Config,
+    cache_dir: &Path,
+    items: &[(String, ParsedItem)],
+    league: Option<String>,
+    json: bool,
+) -> Result<bool> {
+    let mut endpoints = Endpoints::default();
+    if let Ok(url) = std::env::var(TRADE_URL_VAR) {
+        endpoints.trade = url;
+    }
+    if let Ok(url) = std::env::var(NINJA_URL_VAR) {
+        endpoints.ninja = url;
+    }
+    let mut pricer = Pricer::new(config, cache_dir, &endpoints).context("can't price items")?;
+    if let Some(league) = league {
+        pricer = pricer.with_league(league);
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+
+    let mut all_ok = true;
+    for (source, item) in items {
+        let before = pricer.requests_sent();
+        let result = runtime.block_on(pricer.check(item));
+        let sent = pricer.requests_sent() - before;
+        match result {
+            Ok(check) if json => println!("{}", serde_json::to_string_pretty(&check)?),
+            Ok(check) => print!("{}", describe(item, &check)),
+            Err(e) => {
+                all_ok = false;
+                eprintln!("{source}: {e}");
+            }
+        }
+        eprintln!(
+            "({sent} {} sent)",
+            if sent == 1 { "request" } else { "requests" }
+        );
+    }
+    Ok(all_ok)
+}
+
+fn describe(item: &ParsedItem, check: &Check) -> String {
+    match check {
+        Check::Ninja(q) => describe_ninja(item, q),
+        Check::Trade(q) => describe_trade(item, q),
+    }
+}
+
+fn title(item: &ParsedItem) -> String {
+    match (&item.rarity, &item.base_type) {
+        (Rarity::Rare | Rarity::Unique, Some(base)) if *base != item.name => {
+            format!("{}, {base}", item.name)
+        }
+        _ => item.name.clone(),
+    }
+}
+
+fn describe_ninja(item: &ParsedItem, q: &NinjaQuote) -> String {
+    let mut out = String::new();
+    let count = if q.stack_size > 1 {
+        format!(" x{}", q.stack_size)
+    } else {
+        String::new()
+    };
+    let age = match age_text(q.age).as_str() {
+        "now" => "just fetched".to_owned(),
+        age => format!("{age} old"),
+    };
+    let _ = writeln!(
+        out,
+        "{}{count}: poe.ninja ({}, {}, {age})",
+        title(item),
+        q.league,
+        q.overview
+    );
+    let _ = writeln!(out, "  each     {}", q.each);
+    if let Some(stack) = &q.stack {
+        let _ = writeln!(out, "  stack    {stack}");
+    }
+    if let Some(variant) = &q.price.variant {
+        let _ = writeln!(out, "  variant  {variant}");
+    }
+    if let Some(count) = q.price.listing_count {
+        let _ = writeln!(out, "  listed   {count}");
+    }
+    if let Some(volume) = &q.volume {
+        let _ = writeln!(out, "  volume   {volume}");
+    }
+    out
+}
+
+fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
+    let mut out = String::new();
+    let s = &q.summary;
+    let _ = writeln!(out, "{}: trade search in {}", title(item), q.league);
+    if let Some(note) = &q.note {
+        let _ = writeln!(out, "  note: {note}");
+    }
+    describe_plan(&mut out, &q.plan);
+    if !q.dropped.is_empty() {
+        let _ = writeln!(
+            out,
+            "  nothing matched every stat; searched again without: {}",
+            q.dropped.join(" / ")
+        );
+    }
+    let total = if s.inexact {
+        format!("{}+", s.total)
+    } else {
+        s.total.to_string()
+    };
+    let money = |m: &Option<pricer_core::price::Money>| {
+        m.as_ref().map_or("-".to_owned(), ToString::to_string)
+    };
+    let _ = writeln!(
+        out,
+        "  {total} matching; lowest {}, median of the 5 lowest {}",
+        money(&s.lowest),
+        money(&s.median_of_5)
+    );
+    for l in &s.listings {
+        let shown = l.shown.as_ref().unwrap_or(&l.price).to_string();
+        let age = l.age.map(age_text).unwrap_or_default();
+        let ilvl = l
+            .item_level
+            .map(|i| format!("ilvl {i}"))
+            .unwrap_or_default();
+        let corrupted = if l.corrupted { "corrupted" } else { "" };
+        let _ = writeln!(
+            out,
+            "    {shown:>10}  {:>12}  {age:>4}  {ilvl:<8} {corrupted}",
+            l.price.to_string()
+        );
+    }
+    let _ = writeln!(out, "  {}", q.url);
+    out
+}
+
+/// The filters a search used, one a line.
+pub fn describe_plan(out: &mut String, plan: &QueryPlan) {
+    if let Some(dps) = plan.dps.as_ref().filter(|d| d.enabled) {
+        let _ = writeln!(out, "  [on ] {:?} >= {}", dps.kind, dps.min);
+    }
+    for s in &plan.stats {
+        let state = match (s.enabled, s.searchable()) {
+            (true, _) => "on ",
+            (false, true) => "off",
+            (false, false) => "n/a",
+        };
+        let bound = match (s.min, s.max, s.option) {
+            (_, _, Some(option)) => format!("option {option}"),
+            (Some(min), None, _) => format!(">= {min}"),
+            (None, Some(max), _) => format!("<= {max}"),
+            (Some(min), Some(max), _) => format!("{min}..{max}"),
+            (None, None, _) => String::new(),
+        };
+        let _ = writeln!(
+            out,
+            "  [{state}] {:<56} {bound}",
+            s.text.replace('\n', " / ")
+        );
+    }
+    for line in &plan.unmatched {
+        let _ = writeln!(out, "  [ ? ] {line}  (no matching stat)");
+    }
+}

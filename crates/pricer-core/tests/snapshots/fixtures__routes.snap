@@ -1,0 +1,34 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: "routes.join(\"\\n\")"
+---
+currency_exalted_stack.txt: Exchange { name: "Exalted Orb", types: ["Currency"] }
+ee2_armour_high_value_rare_item.txt: Trade
+ee2_bow_three_augments.txt: Trade
+ee2_charm_quality.txt: Trade
+ee2_fractured_item.txt: Trade
+ee2_fractured_item_no_mod_marked.txt: Trade
+ee2_high_damage_rare_item.txt: Trade
+ee2_item_all_the_modifier_types.txt: Trade
+ee2_magic_item.txt: Trade
+ee2_meta_skill_gem.txt: Trade
+ee2_new_explicit_type_definitions.txt: Trade
+ee2_normal_item.txt: Trade
+ee2_normal_shield.txt: Trade
+ee2_rare_item.txt: Trade
+ee2_rare_map.txt: Trade
+ee2_rare_map_fake_all_props.txt: Trade
+ee2_rare_with_implicit.txt: Trade
+ee2_requires_one_attribute.txt: Trade
+ee2_spectre_inc_spirit.txt: Trade
+ee2_two_implicit_item.txt: Trade
+ee2_two_line_one_implicit_item.txt: Trade
+ee2_uncut_skill_gem.txt: Exchange { name: "Uncut Skill Gem (Level 19)", types: ["UncutGems"] }
+ee2_uncut_spirit_gem.txt: Exchange { name: "Uncut Spirit Gem (Level 16)", types: ["UncutGems"] }
+ee2_uncut_support_gem.txt: Exchange { name: "Uncut Support Gem (Level 5)", types: ["UncutGems"] }
+ee2_unidentified_base.txt: Trade
+ee2_unidentified_tier.txt: Trade
+ee2_unique_item.txt: Unique { name: "The Eternal Spark", base: Some("Crystal Focus"), types: ["UniqueArmours"] }
+ee2_wand_rare_item.txt: Trade
+rare_jewel_multiline_stat.txt: Trade
+unique_corrupted_headhunter.txt: Unique { name: "Headhunter", base: Some("Heavy Belt"), types: ["UniqueAccessories"] }

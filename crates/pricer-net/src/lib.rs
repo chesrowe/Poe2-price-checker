@@ -7,11 +7,13 @@ pub mod cache;
 pub mod error;
 pub mod http;
 pub mod ninja;
+pub mod pricer;
 pub mod rate_limit;
 pub mod trade;
 
 pub use error::NetError;
 pub use ninja::NinjaClient;
+pub use pricer::{Check, Endpoints, Pricer};
 pub use trade::{HttpTradeClient, TradeClient};
 
 use pricer_core::config::is_valid_contact;

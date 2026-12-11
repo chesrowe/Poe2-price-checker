@@ -232,3 +232,14 @@ fn every_item_falls_inside_its_own_search() {
         }
     }
 }
+
+/// Where each fixture's price would come from.
+#[test]
+fn every_fixture_has_a_route() {
+    let mut routes = Vec::new();
+    for (name, text) in all_fixtures() {
+        let item = parse(&text).unwrap();
+        routes.push(format!("{name}: {:?}", pricer_core::route::route(&item)));
+    }
+    insta::assert_snapshot!("routes", routes.join("\n"));
+}

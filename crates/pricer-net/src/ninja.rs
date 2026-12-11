@@ -6,6 +6,7 @@
 //! past that, or when poe.ninja fails, an old answer is used if there is one.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use pricer_core::ninja::{ExchangeOverview, ItemOverview, NinjaLeague};
@@ -47,6 +48,7 @@ pub struct NinjaClient {
     base: Url,
     disk: DiskCache,
     budget: Mutex<Limiter>,
+    sent: AtomicU64,
 }
 
 impl NinjaClient {
@@ -68,7 +70,13 @@ impl NinjaClient {
             base,
             disk,
             budget: Mutex::new(Limiter::new(vec![hour])),
+            sent: AtomicU64::new(0),
         })
+    }
+
+    /// How many requests this client has sent.
+    pub fn requests_sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
     }
 
     pub async fn leagues(&self) -> Result<Aged<Vec<NinjaLeague>>, NetError> {
@@ -167,6 +175,7 @@ impl NinjaClient {
         if let Some(etag) = cached.and_then(|c| c.etag.as_deref()) {
             request = request.header(reqwest::header::IF_NONE_MATCH, etag);
         }
+        self.sent.fetch_add(1, Ordering::Relaxed);
         let response = request.send().await.map_err(network(SERVICE))?;
 
         if response.status() == StatusCode::NOT_MODIFIED

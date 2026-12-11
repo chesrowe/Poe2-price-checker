@@ -1,0 +1,369 @@
+//! One price check, start to end: where the price comes from, then poe.ninja
+//! or a trade search within its budget.
+//!
+//! A trade check costs one search and one or two fetches: the second only
+//! when the first ten results come from fewer than [`DISTINCT_SELLERS`]
+//! sellers, and never more than [`MAX_LISTINGS`] listings. A search that
+//! finds nothing is tried once more without its lowest-tier mod.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+
+use pricer_core::Config;
+use pricer_core::item::ParsedItem;
+use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
+use pricer_core::query::{self, QueryOptions, QueryPlan};
+use pricer_core::route::{Route, route};
+use pricer_core::trade::FetchResult;
+use serde::Serialize;
+
+use crate::cache::DiskCache;
+use crate::error::NetError;
+use crate::ninja::{self, NinjaClient};
+use crate::trade::{self, FETCH_BATCH, HttpTradeClient, TradeClient};
+
+/// The most listings fetched for one check.
+pub const MAX_LISTINGS: usize = 2 * FETCH_BATCH;
+/// Fewer sellers than this among the first batch fetch a second batch.
+pub const DISTINCT_SELLERS: usize = 7;
+
+/// Where the two sites are (other servers in tests).
+#[derive(Debug, Clone)]
+pub struct Endpoints {
+    pub trade: String,
+    pub ninja: String,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Self {
+            trade: trade::BASE_URL.into(),
+            ninja: ninja::BASE_URL.into(),
+        }
+    }
+}
+
+/// What a check found.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "source", rename_all = "lowercase")]
+pub enum Check {
+    Ninja(Box<NinjaQuote>),
+    Trade(Box<TradeQuote>),
+}
+
+/// A price from poe.ninja.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NinjaQuote {
+    /// poe.ninja's league.
+    pub league: String,
+    /// The overview it came from, e.g. `Currency` or `UniqueWeapons`.
+    pub overview: &'static str,
+    pub price: NinjaPrice,
+    /// One item, in the display currency (or the overview's own).
+    pub each: Money,
+    pub stack_size: u32,
+    /// The whole stack, when there is more than one.
+    pub stack: Option<Money>,
+    /// How much was traded, as poe.ninja counts it, in its own currency.
+    pub volume: Option<Money>,
+    /// How old poe.ninja's answer is.
+    pub age: Duration,
+}
+
+/// The result of a trade search.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TradeQuote {
+    pub league: String,
+    /// The search as sent: after a retry, without the mod that was dropped.
+    pub plan: QueryPlan,
+    pub search_id: String,
+    /// The search on the trade site, to open in a browser.
+    pub url: String,
+    pub summary: Summary,
+    /// The lines of the mod turned off when the first search found nothing.
+    pub dropped: Vec<String>,
+    /// Why poe.ninja didn't price it, when it might have.
+    pub note: Option<String>,
+}
+
+pub struct Pricer {
+    config: Config,
+    league_override: Option<String>,
+    trade: HttpTradeClient,
+    ninja: NinjaClient,
+    league: Mutex<Option<String>>,
+    /// The trade league -> poe.ninja's, once known (`None`: not tracked).
+    ninja_league: Mutex<Option<Option<String>>>,
+}
+
+impl Pricer {
+    /// A pricer with the config's contact, league and search settings,
+    /// keeping its caches under `cache_dir`. Refused without a contact email.
+    pub fn new(config: &Config, cache_dir: &Path, endpoints: &Endpoints) -> Result<Self, NetError> {
+        let contact = config.contact().ok_or(NetError::NoContact)?;
+        Ok(Self {
+            config: config.clone(),
+            league_override: None,
+            trade: HttpTradeClient::new(
+                contact,
+                &endpoints.trade,
+                Some(DiskCache::new(cache_dir.join("trade"))),
+            )?,
+            ninja: NinjaClient::new(
+                contact,
+                &endpoints.ninja,
+                DiskCache::new(cache_dir.join("ninja")),
+            )?,
+            league: Mutex::new(None),
+            ninja_league: Mutex::new(None),
+        })
+    }
+
+    /// Searches this league instead of the config's.
+    pub fn with_league(mut self, league: impl Into<String>) -> Self {
+        self.league_override = Some(league.into());
+        self
+    }
+
+    /// Requests sent to both sites so far.
+    pub fn requests_sent(&self) -> u64 {
+        self.trade.requests_sent() + self.ninja.requests_sent()
+    }
+
+    /// The trade league: the one asked for, else the config's, else the
+    /// current challenge league (the first that isn't Standard or hardcore).
+    pub async fn league(&self) -> Result<String, NetError> {
+        let chosen = self
+            .league_override
+            .clone()
+            .or_else(|| Some(self.config.league.trim().to_owned()).filter(|l| !l.is_empty()));
+        if let Some(league) = chosen {
+            return Ok(league);
+        }
+        if let Some(league) = self.league.lock().unwrap().clone() {
+            return Ok(league);
+        }
+        let leagues = self.trade.leagues().await?;
+        let softcore = |id: &str| {
+            !matches!(id, "Standard" | "Hardcore")
+                && !id.starts_with("HC ")
+                && !id.starts_with("Hardcore ")
+        };
+        let league = leagues
+            .iter()
+            .map(|l| l.id.as_str())
+            .find(|id| softcore(id))
+            .unwrap_or("Standard")
+            .to_owned();
+        *self.league.lock().unwrap() = Some(league.clone());
+        Ok(league)
+    }
+
+    /// Prices an item: poe.ninja when it has it, a trade search otherwise.
+    pub async fn check(&self, item: &ParsedItem) -> Result<Check, NetError> {
+        let league = self.league().await?;
+        let route = route(item);
+        let mut note = None;
+        if route != Route::Trade {
+            match self.ninja_league(&league).await {
+                Some(ninja_league) => match self.ninja_quote(&ninja_league, &route, item).await {
+                    Ok(Some(quote)) => return Ok(Check::Ninja(Box::new(quote))),
+                    Ok(None) => note = Some(format!("not priced on poe.ninja ({ninja_league})")),
+                    Err(e) => note = Some(format!("poe.ninja unavailable: {e}")),
+                },
+                None => note = Some(format!("poe.ninja doesn't track the league {league:?}")),
+            }
+        }
+        let stats = self
+            .trade
+            .stat_list()
+            .await
+            .inspect_err(|e| tracing::warn!(error = %e, "no trade stat list"))
+            .ok();
+        let plan = query::build(
+            item,
+            &QueryOptions::from_config(&self.config, stats.as_ref()),
+        );
+        let mut quote = self.search_in(&league, plan).await?;
+        quote.note = note;
+        Ok(Check::Trade(Box::new(quote)))
+    }
+
+    /// Runs a trade search for a plan (as edited in the overlay).
+    pub async fn search(&self, plan: QueryPlan) -> Result<TradeQuote, NetError> {
+        let league = self.league().await?;
+        self.search_in(&league, plan).await
+    }
+
+    async fn search_in(&self, league: &str, mut plan: QueryPlan) -> Result<TradeQuote, NetError> {
+        let mut found = self.trade.search(league, &plan.to_request()).await?;
+        let mut dropped = Vec::new();
+        if found.total == 0 {
+            let before: Vec<bool> = plan.stats.iter().map(|s| s.enabled).collect();
+            if plan.drop_lowest_tier() {
+                dropped = plan
+                    .stats
+                    .iter()
+                    .zip(before)
+                    .filter(|(s, was)| *was && !s.enabled)
+                    .map(|(s, _)| s.text.clone())
+                    .collect();
+                found = self.trade.search(league, &plan.to_request()).await?;
+            }
+        }
+
+        let ids = &found.result[..found.result.len().min(MAX_LISTINGS)];
+        let mut results = self
+            .trade
+            .fetch(&found.id, &ids[..ids.len().min(FETCH_BATCH)])
+            .await?;
+        if ids.len() > FETCH_BATCH && sellers(&results) < DISTINCT_SELLERS {
+            match self.trade.fetch(&found.id, &ids[FETCH_BATCH..]).await {
+                Ok(more) => results.extend(more),
+                // The first batch is still worth showing.
+                Err(e) => tracing::warn!(error = %e, "second fetch failed"),
+            }
+        }
+
+        let rates = self.rates(league).await;
+        let summary = price::summarize(
+            &results,
+            found.total,
+            found.inexact,
+            rates.as_ref(),
+            &self.config.display_currency,
+            SystemTime::now(),
+        );
+        Ok(TradeQuote {
+            league: league.to_owned(),
+            url: trade::search_page_url(league, &found.id),
+            search_id: found.id,
+            plan,
+            summary,
+            dropped,
+            note: None,
+        })
+    }
+
+    /// poe.ninja's name for the trade league, if it tracks it. Not known
+    /// (poe.ninja down) counts as not tracked, and is asked again next time.
+    async fn ninja_league(&self, league: &str) -> Option<String> {
+        if let Some(known) = self.ninja_league.lock().unwrap().clone() {
+            return known;
+        }
+        match self.ninja.league_for(league).await {
+            Ok(found) => {
+                let id = found.map(|l| l.id);
+                *self.ninja_league.lock().unwrap() = Some(id.clone());
+                id
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "poe.ninja leagues unavailable");
+                None
+            }
+        }
+    }
+
+    /// The display rates, from poe.ninja's currency overview for the league.
+    async fn rates(&self, league: &str) -> Option<Rates> {
+        let ninja_league = self.ninja_league(league).await?;
+        self.rates_for(&ninja_league).await
+    }
+
+    async fn ninja_quote(
+        &self,
+        ninja_league: &str,
+        route: &Route,
+        item: &ParsedItem,
+    ) -> Result<Option<NinjaQuote>, NetError> {
+        let mut found = None;
+        match route {
+            Route::Exchange { name, types } => {
+                for kind in types {
+                    let overview = self.ninja.exchange(ninja_league, kind).await?;
+                    if let Some(p) = price::exchange_price(&overview.value, name) {
+                        found = Some((
+                            *kind,
+                            p,
+                            overview.value.core.primary.clone(),
+                            overview.age(),
+                        ));
+                        break;
+                    }
+                }
+            }
+            Route::Unique { name, base, types } => {
+                for kind in types {
+                    let overview = self.ninja.uniques(ninja_league, kind).await?;
+                    if let Some(p) = price::unique_price(
+                        &overview.value,
+                        name,
+                        base.as_deref(),
+                        item.flags.corrupted,
+                    ) {
+                        found = Some((
+                            *kind,
+                            p,
+                            overview.value.core.primary.clone(),
+                            overview.age(),
+                        ));
+                        break;
+                    }
+                }
+            }
+            Route::Trade => {}
+        }
+        let Some((overview, price, primary, age)) = found else {
+            return Ok(None);
+        };
+        let stack_size = item.stack_size.as_ref().map_or(1, |s| s.value.max(1));
+        let rates = self.rates_for(ninja_league).await;
+        let display = &self.config.display_currency;
+        let show = |value: f64| -> Money {
+            rates
+                .as_ref()
+                .and_then(|r| {
+                    r.to_primary(value, &primary)
+                        .and_then(|v| r.show(v, display))
+                })
+                .unwrap_or(Money {
+                    amount: value,
+                    currency: primary.clone(),
+                })
+        };
+        Ok(Some(NinjaQuote {
+            league: ninja_league.to_owned(),
+            overview,
+            each: show(price.value),
+            stack: (stack_size > 1).then(|| show(price.value * f64::from(stack_size))),
+            stack_size,
+            volume: price.volume.map(|amount| Money {
+                amount,
+                currency: primary.clone(),
+            }),
+            price,
+            age,
+        }))
+    }
+
+    async fn rates_for(&self, ninja_league: &str) -> Option<Rates> {
+        match self.ninja.exchange(ninja_league, "Currency").await {
+            Ok(overview) => Rates::from_overview(&overview.value),
+            Err(e) => {
+                tracing::warn!(error = %e, "no currency rates");
+                None
+            }
+        }
+    }
+}
+
+/// How many accounts the listings come from.
+fn sellers(results: &[FetchResult]) -> usize {
+    results
+        .iter()
+        .map(|r| r.listing.account.name.as_str())
+        .collect::<HashSet<_>>()
+        .len()
+}

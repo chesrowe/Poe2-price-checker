@@ -26,6 +26,7 @@ tempfile = "3"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 toml = "1.2.3"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std", "env-filter"] }
 tracing = "0.1.44"
 wiremock = "0.6.5"
 
