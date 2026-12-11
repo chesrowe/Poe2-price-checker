@@ -1,0 +1,134 @@
+# CLAUDE.md: poe2-pricer
+
+A Windows price-check overlay for Path of Exile 2, in Rust. A hotkey copies
+the item under the cursor (the game's own Ctrl+Alt+C), the app parses it and
+prices it from poe.ninja (currency, stackables, uniques) or the official trade
+site's search (everything else), and shows the result in an always-on-top
+panel. A CLI (`parse`, `query`, `check`) runs the same pipeline on any OS.
+
+The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
+(EE2, MIT, Electron/TypeScript) does. **Read `HANDOFF.md` at the start of a
+session**: it says where the work stands and what to do next.
+
+## Hard rules (from the spec; never relax them)
+
+1. **One keypress, one game action.** The only input sent to the game is one
+   Ctrl+Alt+C per hotkey press. No mouse moves, clicks, repeats or retries.
+2. **No client access.** No reading game memory, no injection, no DirectX
+   hooks, no reading game files.
+3. **Send the keystroke only when the foreground window's title is exactly
+   the configured title** (`window_title`, default `Path of Exile 2`).
+4. **Trade rate limits come from the server.** Read `X-Rate-Limit-*` on every
+   trade response. On a 429 or an active penalty, stop all requests of that
+   policy until `Retry-After` expires. Never retry in a loop. A wait over 10 s
+   is refused ("Rate limited, try again in Ns"), never queued.
+5. **Every request names the app:** `User-Agent: poe2-pricer/<version>
+   (contact: <email>)`. No request is sent until `contact_email` is set.
+6. **Be gentle with poe.ninja.** Use ETags, keep answers on disk, refresh each
+   one at most hourly, and send no more than about 30 requests an hour.
+7. **No credentials.** Never ask for a password or POESESSID.
+8. **Per price check:** one search, then at most two fetches of 10 (the second
+   only if the first 10 come from fewer than 7 sellers). Never more than 20
+   listings.
+9. **No test reaches a live server by default.** Live checks are `#[ignore]`
+   tests, run by hand with `--ignored`.
+10. **If the trade site starts answering with HTML 403 challenge pages,
+    report a clear error.** Don't spoof a browser.
+
+## Privacy
+
+The user's own email address must never appear in the repository, in a test,
+in a default config or in a request, unless the user explicitly asks.
+`contact_email` defaults to empty. Live tests read the contact from
+`POE2_PRICER_CONTACT`. When running live checks yourself, use the contact the
+user configured on their machine; if there is none, ask them.
+
+## Layout
+
+```text
+crates/
+  pricer-core/   pure: no I/O, no async, #![forbid(unsafe_code)]
+    parse.rs, item.rs, numbers.rs      item text -> ParsedItem
+    items.rs, stats.rs, data.rs        EE2's vendored item and stat lists (data/en/)
+    matching.rs                        mod lines -> trade stat ids
+    category.rs                        item -> trade category
+    query.rs                           ParsedItem -> QueryPlan -> TradeRequest
+    trade.rs, ninja.rs                 the two sites' JSON, read leniently
+    route.rs                           poe.ninja exchange / unique / trade search
+    price.rs                           currency Rates, listing Summary
+    config.rs                          Config, its TOML, validation
+  pricer-net/    the network
+    rate_limit.rs                      header-driven Limiter (tokio time)
+    trade.rs, ninja.rs                 HttpTradeClient, NinjaClient
+    cache.rs, http.rs, error.rs        TtlCache, DiskCache, the client, NetError
+    pricer.rs                          Pricer: one whole check
+  pricer-app/    the program `poe2-pricer`
+    main.rs, check.rs                  CLI
+    paths.rs, config_file.rs           where files live; config load/save
+    gui/ (Windows only)                hotkey, capture, panel, tray, settings
+data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
+fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
+fixtures/http/    poe.ninja answers (recorded) and trade answers (hand-written)
+docs/             spec.md, manual-checks.md
+```
+
+`pricer-core` must stay free of I/O and async. Windows-only crates (eframe,
+global-hotkey, tray-icon, windows, arboard, open) are dependencies of
+`pricer-app` under `[target.'cfg(windows)'.dependencies]` only, so Linux CI
+keeps building the rest.
+
+## Commands
+
+```sh
+cargo test --workspace                                  # all tests (no network)
+cargo clippy --workspace --all-targets -- -D warnings   # must be clean
+cargo fmt --all -- --check                              # default rustfmt
+cargo +1.88 check --workspace --all-targets             # MSRV (rust-version = 1.88)
+cargo run -p pricer-app -- check --file fixtures/items/ee2_rare_item.txt
+cargo run --release -p pricer-app                       # the overlay (Windows)
+```
+
+- **Live checks**, run by hand: `POE2_PRICER_CONTACT=you@example.com cargo
+  test -p pricer-net --test live -- --ignored --nocapture`.
+- **Snapshots** use insta. After an intended change, run
+  `INSTA_UPDATE=always cargo test -p pricer-core`, then read every changed
+  `.snap` file before committing.
+- **Logs:** `POE2_PRICER_LOG=debug`. The overlay also writes
+  `%LOCALAPPDATA%\poe2-pricer\logs\poe2-pricer.log`.
+- **Mock servers in the CLI:** `POE2_PRICER_TRADE_URL` and
+  `POE2_PRICER_NINJA_URL` point `check` at other servers (for tests).
+- **Building on Windows** needs the MSVC build tools (Visual Studio Build
+  Tools, "Desktop development with C++"): `ring`, the TLS crypto, compiles C.
+- **Cross-checking Windows code from Linux:** use the `x86_64-pc-windows-gnu`
+  target with MinGW. socket2 0.6.6 doesn't build for windows-gnu, so
+  temporarily run `cargo update -p socket2 --precise 0.6.5` and restore
+  `Cargo.lock` afterwards. Never commit that downgrade.
+
+## How work is done
+
+- **Milestones** (spec, "Milestones"): M0 to M7. Each ends with `cargo test
+  --workspace` and clippy `-D warnings` passing. Then stop and report to the
+  user before starting the next.
+- **CI** (`.github/workflows/ci.yml`): fmt, clippy, test and build on Ubuntu
+  and Windows, plus an MSRV check. CI's stable clippy can be newer than the
+  local one and flag new lints: check CI after every push.
+- **Tests sit beside what they test.**
+  - Parser and query changes get fixture snapshots.
+  - Network code is tested against wiremock, never live.
+  - A new item text goes in `fixtures/items/`, and its README says if it was
+    hand-written.
+- **Recorded vs hand-written data:** say which in the fixture folder's README.
+  The trade API fixtures are hand-written because GGG answered the build
+  container with 403.
+- **Keep one source of truth.**
+  - Currency conversion lives only in `price::Rates`.
+  - Routing lives only in `route.rs`.
+  - Config keys and their comments live only in `config::KEYS`.
+- **Commits:**
+  - Stage files by name.
+  - The message says what changed and what was checked (tests, clippy, live
+    runs), and anything left unchecked.
+  - Push only when the user asks; the user owns the repo
+    (github.com/chesrowe/Poe2-price-checker, private).
+- **The README and `docs/manual-checks.md`** are kept up to date with what a
+  user can do and what needs checking by hand.
