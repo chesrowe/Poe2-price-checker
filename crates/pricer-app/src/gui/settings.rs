@@ -1,0 +1,179 @@
+//! The Settings window: a normal window (it takes the keyboard) for the
+//! config, and a box to price an item's text by hand, without the game.
+
+use eframe::egui::{self, RichText};
+use pricer_core::{Config, ListingStatus};
+
+use crate::paths::Paths;
+
+pub struct Settings {
+    config: Config,
+    test_text: String,
+    pub status: String,
+}
+
+pub enum Outcome {
+    Open,
+    Closed,
+    Saved(Box<Config>),
+    /// Price this item text.
+    Price(String),
+}
+
+impl Settings {
+    pub fn new(config: &Config) -> Self {
+        Self {
+            config: config.clone(),
+            test_text: String::new(),
+            status: String::new(),
+        }
+    }
+}
+
+const STATUSES: [(ListingStatus, &str); 4] = [
+    (ListingStatus::Securable, "securable (instant buyout)"),
+    (ListingStatus::Available, "available"),
+    (ListingStatus::Online, "online"),
+    (ListingStatus::Any, "any"),
+];
+
+pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status: &str) -> Outcome {
+    let builder = egui::ViewportBuilder::default()
+        .with_title("poe2-pricer settings")
+        .with_inner_size([560.0, 640.0])
+        .with_min_inner_size([420.0, 360.0]);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("settings"),
+        builder,
+        |ui, _class| {
+            let mut outcome = Outcome::Open;
+            if ui.ctx().input(|i| i.viewport().close_requested()) {
+                return Outcome::Closed;
+            }
+            egui::CentralPanel::default().show_inside(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    outcome = contents(ui, s, paths, hotkey_status);
+                });
+            });
+            outcome
+        },
+    )
+}
+
+fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &str) -> Outcome {
+    let mut outcome = Outcome::Open;
+    let c = &mut s.config;
+    ui.heading("Settings");
+    if c.contact().is_none() {
+        ui.label(
+            RichText::new(
+                "Set a contact email: both sites ask for one, and nothing is sent without it.",
+            )
+            .color(egui::Color32::from_rgb(232, 196, 104)),
+        );
+    }
+    egui::Grid::new("settings")
+        .num_columns(2)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("Contact email")
+                .on_hover_text("Sent in every request's User-Agent, as GGG and poe.ninja ask");
+            ui.text_edit_singleline(&mut c.contact_email);
+            ui.end_row();
+            ui.label("League")
+                .on_hover_text("Empty: the current challenge league");
+            ui.text_edit_singleline(&mut c.league);
+            ui.end_row();
+            ui.label("Hotkey")
+                .on_hover_text("For example Ctrl+D, Ctrl+Shift+D or F5");
+            ui.text_edit_singleline(&mut c.hotkey);
+            ui.end_row();
+            ui.label("Game window title");
+            ui.text_edit_singleline(&mut c.window_title);
+            ui.end_row();
+            ui.label("Stat range %")
+                .on_hover_text("How far below each roll a stat filter starts");
+            ui.add(egui::DragValue::new(&mut c.stat_range_pct).range(0..=100));
+            ui.end_row();
+            ui.label("Listings");
+            egui::ComboBox::from_id_salt("status")
+                .selected_text(
+                    STATUSES
+                        .iter()
+                        .find(|(st, _)| *st == c.listing_status)
+                        .map_or("", |(_, l)| l),
+                )
+                .show_ui(ui, |ui| {
+                    for (status, label) in STATUSES {
+                        ui.selectable_value(&mut c.listing_status, status, label);
+                    }
+                });
+            ui.end_row();
+            ui.label("Display currency")
+                .on_hover_text("A trade site currency id: exalted, chaos, divine...");
+            ui.text_edit_singleline(&mut c.display_currency);
+            ui.end_row();
+            ui.label("Panel timeout (s)")
+                .on_hover_text("How long the panel stays if the mouse never goes over it");
+            ui.add(egui::DragValue::new(&mut c.overlay_timeout_secs).range(1..=120));
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(
+                &mut c.match_base_type,
+                "Search rares by their base type too",
+            );
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(
+                &mut c.restore_clipboard,
+                "Put back what was on the clipboard",
+            );
+            ui.end_row();
+        });
+    ui.horizontal(|ui| {
+        if ui.button("Save").clicked() {
+            match c.validate() {
+                Ok(()) => outcome = Outcome::Saved(Box::new(c.clone())),
+                Err(e) => s.status = e.to_string(),
+            }
+        }
+        ui.label(&s.status);
+    });
+    ui.label(RichText::new(hotkey_status).small());
+    ui.label(RichText::new(format!("Config: {}", paths.config_file.display())).small());
+    ui.label(RichText::new(format!("Logs: {}", paths.log_dir.display())).small());
+
+    ui.separator();
+    ui.heading("Try an item");
+    ui.label(
+        "Paste an item's text (in game: hover it, Ctrl+Alt+C) and price it here, no hotkey needed.",
+    );
+    ui.add(
+        egui::TextEdit::multiline(&mut s.test_text)
+            .desired_rows(10)
+            .desired_width(f32::INFINITY)
+            .font(egui::TextStyle::Monospace),
+    );
+    ui.horizontal(|ui| {
+        if ui.button("Paste").clicked()
+            && let Some(text) = arboard::Clipboard::new()
+                .ok()
+                .and_then(|mut c| c.get_text().ok())
+        {
+            s.test_text = text;
+        }
+        if ui
+            .add_enabled(
+                !s.test_text.trim().is_empty(),
+                egui::Button::new("Price it"),
+            )
+            .clicked()
+        {
+            outcome = Outcome::Price(s.test_text.clone());
+        }
+        if ui.button("Clear").clicked() {
+            s.test_text.clear();
+        }
+    });
+    outcome
+}

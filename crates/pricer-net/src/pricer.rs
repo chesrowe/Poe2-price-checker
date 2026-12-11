@@ -191,6 +191,16 @@ impl Pricer {
         Ok(Check::Trade(Box::new(quote)))
     }
 
+    /// The trade search an item would get, every filter as `build` sets it
+    /// (for the overlay to change: "Search exact rolls" on a unique).
+    pub async fn plan(&self, item: &ParsedItem) -> QueryPlan {
+        let stats = self.trade.stat_list().await.ok();
+        query::build(
+            item,
+            &QueryOptions::from_config(&self.config, stats.as_ref()),
+        )
+    }
+
     /// Runs a trade search for a plan (as edited in the overlay).
     pub async fn search(&self, plan: QueryPlan) -> Result<TradeQuote, NetError> {
         let league = self.league().await?;

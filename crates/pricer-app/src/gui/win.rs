@@ -1,0 +1,148 @@
+//! The few Windows calls the overlay needs: the foreground window and the
+//! cursor, the monitor's work area, and the panel's styles and placement.
+//! Coordinates are physical pixels throughout.
+
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW,
+    HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+};
+
+/// A rectangle on the screen, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl From<RECT> for Area {
+    fn from(r: RECT) -> Self {
+        Self {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        }
+    }
+}
+
+/// A window, kept as a number so it can cross threads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window(pub isize);
+
+impl Window {
+    fn hwnd(self) -> HWND {
+        HWND(self.0 as *mut _)
+    }
+}
+
+/// The foreground window and its title.
+pub fn foreground() -> Option<(Window, String)> {
+    // SAFETY: plain Win32 queries with valid buffers.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return None;
+        }
+        let mut buf = [0u16; 512];
+        let n = GetWindowTextW(hwnd, &mut buf);
+        let title = String::from_utf16_lossy(&buf[..usize::try_from(n).unwrap_or(0)]);
+        Some((Window(hwnd.0 as isize), title))
+    }
+}
+
+pub fn cursor() -> (i32, i32) {
+    let mut p = POINT::default();
+    // SAFETY: a valid out pointer.
+    if unsafe { GetCursorPos(&mut p) }.is_err() {
+        return (0, 0);
+    }
+    (p.x, p.y)
+}
+
+/// The work area (the screen less the taskbar) of the monitor showing `window`.
+pub fn work_area_of(window: Window) -> Option<Area> {
+    // SAFETY: plain Win32 queries with a valid out struct.
+    unsafe { monitor_area(MonitorFromWindow(window.hwnd(), MONITOR_DEFAULTTONEAREST)) }
+}
+
+/// The work area of the monitor under a point.
+pub fn work_area_at(x: i32, y: i32) -> Option<Area> {
+    // SAFETY: as above.
+    unsafe { monitor_area(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST)) }
+}
+
+unsafe fn monitor_area(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> Option<Area> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` is a valid MONITORINFO with its size set.
+    unsafe { GetMonitorInfoW(monitor, &mut info) }
+        .as_bool()
+        .then(|| info.rcWork.into())
+}
+
+/// Keeps the panel out of the taskbar and Alt+Tab, on top, and (while
+/// `no_activate`) from taking the keyboard when it appears or is clicked.
+/// Applied every frame: the window library may rewrite the styles.
+pub fn set_styles(window: Window, no_activate: bool) {
+    let hwnd = window.hwnd();
+    // SAFETY: reading and writing a window's extended style.
+    unsafe {
+        let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let mut new = old | (WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0) as isize;
+        if no_activate {
+            new |= WS_EX_NOACTIVATE.0 as isize;
+        } else {
+            new &= !(WS_EX_NOACTIVATE.0 as isize);
+        }
+        if new != old {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new);
+        }
+    }
+}
+
+/// Moves and sizes the panel without activating it.
+pub fn place(window: Window, x: i32, y: i32, width: i32, height: i32) {
+    // SAFETY: a window this process owns.
+    let placed = unsafe {
+        SetWindowPos(
+            window.hwnd(),
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        )
+    };
+    if let Err(e) = placed {
+        tracing::warn!(error = %e, "could not place the panel");
+    }
+}
+
+/// Gives a window the keyboard (the panel once clicked, the game after).
+pub fn activate(window: Window) {
+    // SAFETY: plain Win32 call; failure only means the focus stays.
+    let _ = unsafe { SetForegroundWindow(window.hwnd()) };
+}
+
+/// Where the panel goes: right of the cursor, or left of it if there is no
+/// room, inside `area`.
+pub fn panel_position(cursor: (i32, i32), size: (i32, i32), offset: i32, area: Area) -> (i32, i32) {
+    let (w, h) = size;
+    let mut x = cursor.0 + offset;
+    if x + w > area.right {
+        x = cursor.0 - offset - w;
+    }
+    let x = x.clamp(area.left, (area.right - w).max(area.left));
+    let y = cursor.1.clamp(area.top, (area.bottom - h).max(area.top));
+    (x, y)
+}

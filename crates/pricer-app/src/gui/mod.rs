@@ -1,0 +1,584 @@
+//! The Windows app: a tray icon, a global hotkey, and a price panel that
+//! opens by the cursor without taking the keyboard from the game.
+//!
+//! Threads: the main one runs the window (eframe), which also pumps the
+//! messages the hotkey and the tray need. The hotkey thread copies the item
+//! (`capture`) and hands it to the worker's tokio runtime, which prices it
+//! and sends the answer back over a channel, waking the window.
+//!
+//! The panel is one borderless, transparent, always-on-top window that is
+//! never hidden: when idle it is one pixel, off the screen, so it keeps
+//! running and shows again without the window library activating it.
+
+mod capture;
+mod panel;
+mod settings;
+mod win;
+mod worker;
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Result, anyhow};
+use eframe::egui::{self, Color32};
+use global_hotkey::hotkey::HotKey;
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use pricer_core::{Config, ParsedItem};
+use pricer_net::NetError;
+use pricer_net::pricer::Check;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::{TrayIcon, TrayIconBuilder};
+
+use crate::paths::Paths;
+use panel::{Action, Content};
+use win::Window;
+use worker::{Anchor, ToUi, Worker};
+
+/// Physical pixels between the cursor and the panel.
+const CURSOR_OFFSET: i32 = 16;
+/// Where the idle panel waits.
+const IDLE_POS: i32 = -32_000;
+
+pub fn run(config: Config, paths: Paths) -> Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("poe2-pricer")
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_active(false)
+            .with_resizable(false)
+            .with_inner_size([1.0, 1.0])
+            .with_position([IDLE_POS as f32, IDLE_POS as f32])
+            .with_icon(egui::IconData {
+                rgba: icon_rgba(32),
+                width: 32,
+                height: 32,
+            }),
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "poe2-pricer",
+        options,
+        Box::new(move |cc| {
+            App::new(cc, config, paths)
+                .map(|app| Box::new(app) as Box<dyn eframe::App>)
+                .map_err(Into::into)
+        }),
+    )
+    .map_err(|e| anyhow!("the window failed: {e}"))
+}
+
+/// What the hotkey thread reads.
+struct Shared {
+    config: Mutex<Config>,
+    hotkey_id: AtomicU32,
+    panel_up: AtomicBool,
+}
+
+struct Open {
+    id: u64,
+    item: Option<ParsedItem>,
+    content: Content,
+    anchor: Anchor,
+    opened: Instant,
+    entered: bool,
+    focused: bool,
+    placed: Option<(i32, i32, i32, i32)>,
+}
+
+struct MenuIds {
+    price_clipboard: MenuId,
+    settings: MenuId,
+    reload: MenuId,
+    logs: MenuId,
+    quit: MenuId,
+}
+
+struct App {
+    paths: Paths,
+    shared: Arc<Shared>,
+    worker: Arc<Worker>,
+    rx: Receiver<ToUi>,
+    menu_rx: Receiver<MenuEvent>,
+    menu: MenuIds,
+    _tray: Option<TrayIcon>,
+    hotkeys: Option<GlobalHotKeyManager>,
+    hotkey: Option<HotKey>,
+    hotkey_status: String,
+    window: Option<Window>,
+    open: Option<Open>,
+    /// The game, to give the keyboard back to after the panel took it.
+    game: Option<Window>,
+    settings: Option<settings::Settings>,
+}
+
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>, config: Config, paths: Paths) -> Result<Self> {
+        let ctx = cc.egui_ctx.clone();
+        ctx.set_visuals(egui::Visuals::dark());
+        let (tx, rx) = channel();
+        let worker = Worker::new(&config, paths.cache_dir.clone(), tx, ctx.clone())?;
+        let shared = Arc::new(Shared {
+            config: Mutex::new(config.clone()),
+            hotkey_id: AtomicU32::new(0),
+            panel_up: AtomicBool::new(false),
+        });
+
+        let (menu, tray, menu_rx) = tray(&ctx);
+        let mut app = Self {
+            paths,
+            shared: Arc::clone(&shared),
+            worker: Arc::clone(&worker),
+            rx,
+            menu_rx,
+            menu,
+            _tray: tray,
+            hotkeys: GlobalHotKeyManager::new()
+                .inspect_err(|e| tracing::error!(error = %e, "no global hotkeys"))
+                .ok(),
+            hotkey: None,
+            hotkey_status: String::new(),
+            window: None,
+            open: None,
+            game: None,
+            settings: None,
+        };
+        app.register_hotkey(&config.hotkey);
+        spawn_hotkey_thread(shared, worker);
+        if config.contact().is_none() {
+            app.settings = Some(settings::Settings::new(&config));
+        }
+        tracing::info!(hotkey = %config.hotkey, "poe2-pricer is running; the tray icon has its menu");
+        Ok(app)
+    }
+
+    fn register_hotkey(&mut self, text: &str) {
+        let Some(manager) = &self.hotkeys else {
+            self.hotkey_status = "Global hotkeys are unavailable.".into();
+            return;
+        };
+        if let Some(old) = self.hotkey.take() {
+            let _ = manager.unregister(old);
+        }
+        match text.parse::<HotKey>() {
+            Ok(hotkey) => match manager.register(hotkey) {
+                Ok(()) => {
+                    self.shared.hotkey_id.store(hotkey.id(), Ordering::Relaxed);
+                    self.hotkey = Some(hotkey);
+                    self.hotkey_status = format!("Hotkey {text} is ready.");
+                }
+                Err(e) => {
+                    self.hotkey_status = format!(
+                        "Hotkey {text} could not be registered (in use by another program?): {e}"
+                    )
+                }
+            },
+            Err(e) => self.hotkey_status = format!("Hotkey {text:?} is not understood: {e}"),
+        }
+        tracing::info!("{}", self.hotkey_status);
+    }
+
+    fn config(&self) -> Config {
+        self.shared.config.lock().unwrap().clone()
+    }
+
+    fn handle(&mut self, message: ToUi) {
+        match message {
+            ToUi::Started { id, item, anchor } => {
+                self.open = Some(Open::new(id, Some(*item), Content::Pricing, anchor));
+            }
+            ToUi::Checked { id, result } => {
+                if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
+                    open.content = match result {
+                        Ok(Check::Ninja(q)) => Content::Ninja(q),
+                        Ok(Check::Trade(q)) => Content::Trade {
+                            plan: q.plan.clone(),
+                            quote: q,
+                            searching: false,
+                        },
+                        Err(e) => error_content(&e),
+                    };
+                }
+            }
+            ToUi::Searched { id, result } => {
+                if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
+                    open.content = match result {
+                        Ok(q) => Content::Trade {
+                            plan: q.plan.clone(),
+                            quote: q,
+                            searching: false,
+                        },
+                        Err(e) => error_content(&e),
+                    };
+                }
+            }
+            ToUi::Failed { anchor, message } => {
+                self.open = Some(Open::new(
+                    0,
+                    None,
+                    Content::Error {
+                        message,
+                        retry_at: None,
+                    },
+                    anchor,
+                ));
+            }
+            ToUi::HotkeyAgain => self.close(),
+        }
+    }
+
+    fn close(&mut self) {
+        if let Some(open) = self.open.take()
+            && open.focused
+            && let Some(game) = self.game
+        {
+            win::activate(game);
+        }
+    }
+
+    fn menu_event(&mut self, ctx: &egui::Context, event: &MenuEvent) {
+        let id = &event.id;
+        if *id == self.menu.quit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if *id == self.menu.settings {
+            self.settings
+                .get_or_insert_with(|| settings::Settings::new(&self.config()));
+        } else if *id == self.menu.reload {
+            self.worker.forget_trade_lists();
+            self.worker.reload(&self.config());
+            tracing::info!("data reloaded");
+        } else if *id == self.menu.logs {
+            if let Err(e) = open::that_detached(&self.paths.log_dir) {
+                tracing::warn!(error = %e, "could not open the logs folder");
+            }
+        } else if *id == self.menu.price_clipboard {
+            self.price_text(clipboard_text().unwrap_or_default());
+        }
+    }
+
+    /// Prices item text given by hand (the clipboard, or Settings' test box).
+    fn price_text(&self, text: String) {
+        let (x, y) = win::cursor();
+        let anchor = Anchor {
+            cursor: (x, y),
+            area: win::work_area_at(x, y),
+        };
+        match pricer_core::parse(&text) {
+            Ok(item) => self.worker.check(item, anchor),
+            Err(e) => self.worker.fail(
+                anchor,
+                format!("That isn't an item's text ({e}). Copy one in game with Ctrl+Alt+C."),
+            ),
+        }
+    }
+
+    /// Draws the panel, sizes and places its window, and applies the rules
+    /// that close it.
+    fn show_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(window) = self.window else { return };
+        let ctx = ui.ctx().clone();
+        let timeout = Duration::from_secs(u64::from(self.config().overlay_timeout_secs));
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+
+        let frame = egui::Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(18, 18, 22, 242))
+            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(120, 96, 50)))
+            .corner_radius(8.0)
+            .inner_margin(10.0);
+        let shown = frame.show(ui, |ui| {
+            ui.set_width(panel::WIDTH);
+            panel::draw(ui, open.item.as_ref(), &mut open.content)
+        });
+        let action = shown.inner;
+
+        // Size the window to the panel and keep it by the cursor.
+        let ppp = ctx.pixels_per_point();
+        let size = shown.response.rect.size() * ppp;
+        let size = (size.x.ceil() as i32 + 1, size.y.ceil() as i32 + 1);
+        let area = open.anchor.area.unwrap_or(win::Area {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        });
+        let (x, y) = win::panel_position(open.anchor.cursor, size, CURSOR_OFFSET, area);
+        if open.placed != Some((x, y, size.0, size.1)) {
+            win::place(window, x, y, size.0, size.1);
+            open.placed = Some((x, y, size.0, size.1));
+        }
+
+        // The panel takes the keyboard only once clicked.
+        let (hovered, pressed, escape) = ctx.input(|i| {
+            (
+                i.pointer.hover_pos().is_some(),
+                i.pointer.any_pressed(),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        if pressed && hovered && !open.focused {
+            open.focused = true;
+            win::set_styles(window, false);
+            win::activate(window);
+        }
+        open.entered |= hovered;
+        let left = open.entered && !hovered && !open.focused;
+        let timed_out = !open.entered && open.opened.elapsed() >= timeout;
+
+        if let Content::Error {
+            retry_at: Some(_), ..
+        }
+        | Content::Pricing = open.content
+        {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        if !open.entered {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+
+        match action {
+            Some(Action::Close) => self.close(),
+            Some(Action::Open(url)) => {
+                if let Err(e) = open::that_detached(&url) {
+                    tracing::warn!(error = %e, "could not open the browser");
+                }
+            }
+            Some(Action::Search(plan)) => {
+                if let Content::Trade { searching, .. } = &mut open.content {
+                    *searching = true;
+                }
+                self.worker.search(open.id, plan);
+            }
+            Some(Action::SearchExact) => {
+                if let Some(item) = open.item.clone() {
+                    open.content = Content::Pricing;
+                    self.worker.search_exact(open.id, item);
+                }
+            }
+            None if escape || left || timed_out => self.close(),
+            None => {}
+        }
+    }
+}
+
+impl Open {
+    fn new(id: u64, item: Option<ParsedItem>, content: Content, anchor: Anchor) -> Self {
+        Self {
+            id,
+            item,
+            content,
+            anchor,
+            opened: Instant::now(),
+            entered: false,
+            focused: false,
+            placed: None,
+        }
+    }
+}
+
+fn error_content(e: &NetError) -> Content {
+    match e {
+        NetError::RateLimited { retry_in } => Content::Error {
+            message: e.to_string(),
+            retry_at: Some(Instant::now() + *retry_in),
+        },
+        e => Content::Error {
+            message: e.to_string(),
+            retry_at: None,
+        },
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if self.window.is_none()
+            && let Ok(handle) = frame.window_handle()
+            && let RawWindowHandle::Win32(h) = handle.as_raw()
+        {
+            let window = Window(h.hwnd.get());
+            win::place(window, IDLE_POS, IDLE_POS, 1, 1);
+            self.window = Some(window);
+        }
+
+        while let Ok(message) = self.rx.try_recv() {
+            if let ToUi::Started { .. } = message
+                && let Some((game, title)) = win::foreground()
+                && title == self.config().window_title
+            {
+                self.game = Some(game);
+            }
+            self.handle(message);
+        }
+        while let Ok(event) = self.menu_rx.try_recv() {
+            self.menu_event(&ctx, &event);
+        }
+
+        let was_open = self.open.is_some();
+        if let Some(window) = self.window {
+            win::set_styles(window, !self.open.as_ref().is_some_and(|o| o.focused));
+        }
+        self.show_panel(ui);
+        if was_open
+            && self.open.is_none()
+            && let Some(window) = self.window
+        {
+            win::place(window, IDLE_POS, IDLE_POS, 1, 1);
+        }
+        self.shared
+            .panel_up
+            .store(self.open.is_some(), Ordering::Relaxed);
+
+        self.show_settings(&ctx);
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+}
+
+impl App {
+    fn show_settings(&mut self, ctx: &egui::Context) {
+        let Some(mut settings) = self.settings.take() else {
+            return;
+        };
+        let outcome = settings::show(ctx, &mut settings, &self.paths, &self.hotkey_status);
+        match outcome {
+            settings::Outcome::Open => self.settings = Some(settings),
+            settings::Outcome::Closed => {}
+            settings::Outcome::Saved(config) => {
+                if let Err(e) = crate::config_file::save(&self.paths.config_file, &config) {
+                    settings.status = format!("Could not save: {e:#}");
+                } else {
+                    let hotkey_changed = config.hotkey != self.config().hotkey;
+                    *self.shared.config.lock().unwrap() = (*config).clone();
+                    self.worker.reload(&config);
+                    if hotkey_changed {
+                        self.register_hotkey(&config.hotkey);
+                    }
+                    settings.status = format!("Saved. {}", self.hotkey_status);
+                }
+                self.settings = Some(settings);
+            }
+            settings::Outcome::Price(text) => {
+                self.price_text(text);
+                self.settings = Some(settings);
+            }
+        }
+    }
+}
+
+/// The hotkey thread: copy the item, then hand it to the worker.
+fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
+    std::thread::Builder::new()
+        .name("hotkey".into())
+        .spawn(move || {
+            for event in GlobalHotKeyEvent::receiver().iter() {
+                if event.id() != shared.hotkey_id.load(Ordering::Relaxed) || event.state() != HotKeyState::Pressed {
+                    continue;
+                }
+                if shared.panel_up.load(Ordering::Relaxed) {
+                    worker.hotkey_again();
+                    continue;
+                }
+                let config = shared.config.lock().unwrap().clone();
+                let started = Instant::now();
+                match capture::capture(&config.window_title, capture::main_key_vk(&config.hotkey), config.restore_clipboard) {
+                    Ok(captured) => {
+                        let anchor = Anchor { cursor: captured.cursor, area: win::work_area_of(captured.game) };
+                        match pricer_core::parse(&captured.text) {
+                            Ok(item) => {
+                                tracing::info!(elapsed = ?started.elapsed(), name = %item.name, "captured");
+                                worker.check(item, anchor);
+                            }
+                            Err(e) => worker.fail(anchor, format!("Couldn't read the copied text: {e}")),
+                        }
+                    }
+                    Err(capture::CaptureError::NotTheGame(title)) => {
+                        tracing::info!(foreground = %title, "hotkey ignored: the game isn't the foreground window");
+                    }
+                    Err(e) => {
+                        let (x, y) = win::cursor();
+                        worker.fail(Anchor { cursor: (x, y), area: win::work_area_at(x, y) }, e.to_string());
+                    }
+                }
+            }
+        })
+        .expect("a thread can start");
+}
+
+fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>) {
+    let price_clipboard = MenuItem::new("Price the clipboard", true, None);
+    let settings = MenuItem::new("Settings...", true, None);
+    let reload = MenuItem::new("Reload data", true, None);
+    let logs = MenuItem::new("Open logs folder", true, None);
+    let quit = MenuItem::new("Quit", true, None);
+    let menu = Menu::new();
+    let separator = PredefinedMenuItem::separator();
+    if let Err(e) = menu.append_items(&[
+        &price_clipboard,
+        &settings,
+        &reload,
+        &logs,
+        &separator,
+        &quit,
+    ]) {
+        tracing::error!(error = %e, "tray menu");
+    }
+    let ids = MenuIds {
+        price_clipboard: price_clipboard.id().clone(),
+        settings: settings.id().clone(),
+        reload: reload.id().clone(),
+        logs: logs.id().clone(),
+        quit: quit.id().clone(),
+    };
+    let (tx, rx) = channel();
+    let tx = Mutex::new(tx);
+    let waker = ctx.clone();
+    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        let _ = tx.lock().unwrap().send(event);
+        waker.request_repaint();
+    }));
+    let icon = tray_icon::Icon::from_rgba(icon_rgba(32), 32, 32).ok();
+    let mut builder = TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_tooltip("poe2-pricer");
+    if let Some(icon) = icon {
+        builder = builder.with_icon(icon);
+    }
+    let tray = builder
+        .build()
+        .inspect_err(|e| tracing::error!(error = %e, "no tray icon"))
+        .ok();
+    (ids, tray, rx)
+}
+
+/// A bronze coin: the app's icon, drawn rather than shipped.
+fn icon_rgba(size: u32) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    let c = (size as f32 - 1.0) / 2.0;
+    for y in 0..size {
+        for x in 0..size {
+            let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt() / c;
+            let (r, g, b, a) = match d {
+                d if d <= 0.62 => (232, 186, 96, 255),
+                d if d <= 0.8 => (176, 122, 52, 255),
+                d if d <= 1.0 => (110, 72, 30, 255),
+                _ => (0, 0, 0, 0),
+            };
+            rgba.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    rgba
+}
+
+fn clipboard_text() -> Option<String> {
+    arboard::Clipboard::new().ok()?.get_text().ok()
+}

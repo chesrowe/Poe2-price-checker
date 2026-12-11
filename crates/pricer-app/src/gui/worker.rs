@@ -1,0 +1,178 @@
+//! The pricing side of the overlay: a tokio runtime on its own threads that
+//! runs one check at a time and reports to the panel through a channel.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+
+use pricer_core::query::QueryPlan;
+use pricer_core::{Config, ParsedItem};
+use pricer_net::NetError;
+use pricer_net::pricer::{Check, Endpoints, Pricer, TradeQuote};
+use tokio::runtime::Runtime;
+use tokio::task::JoinHandle;
+
+use eframe::egui;
+
+use super::win::Area;
+
+/// Where a check was asked for: the panel opens there.
+#[derive(Debug, Clone, Copy)]
+pub struct Anchor {
+    pub cursor: (i32, i32),
+    pub area: Option<Area>,
+}
+
+/// What the worker tells the panel. `id` names the check it belongs to, so
+/// answers to an older check are ignored.
+pub enum ToUi {
+    Started {
+        id: u64,
+        item: Box<ParsedItem>,
+        anchor: Anchor,
+    },
+    Checked {
+        id: u64,
+        result: Result<Check, NetError>,
+    },
+    Searched {
+        id: u64,
+        result: Result<Box<TradeQuote>, NetError>,
+    },
+    Failed {
+        anchor: Anchor,
+        message: String,
+    },
+    /// The hotkey again while the panel is up: hide it.
+    HotkeyAgain,
+}
+
+pub struct Worker {
+    runtime: Runtime,
+    pricer: Mutex<Result<Arc<Pricer>, String>>,
+    task: Mutex<Option<JoinHandle<()>>>,
+    next_id: AtomicU64,
+    tx: Sender<ToUi>,
+    ctx: egui::Context,
+    cache_dir: PathBuf,
+}
+
+impl Worker {
+    pub fn new(
+        config: &Config,
+        cache_dir: PathBuf,
+        tx: Sender<ToUi>,
+        ctx: egui::Context,
+    ) -> anyhow::Result<Arc<Self>> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("pricer")
+            .build()?;
+        let worker = Arc::new(Self {
+            runtime,
+            pricer: Mutex::new(Err(String::new())),
+            task: Mutex::new(None),
+            next_id: AtomicU64::new(1),
+            tx,
+            ctx,
+            cache_dir,
+        });
+        worker.reload(config);
+        Ok(worker)
+    }
+
+    /// Starts again from `config` (after Settings are saved, or Reload data).
+    pub fn reload(&self, config: &Config) {
+        let pricer = Pricer::new(config, &self.cache_dir, &Endpoints::default())
+            .map(Arc::new)
+            .map_err(|e| match e {
+                NetError::NoContact => {
+                    "Set your contact email in Settings (tray icon) first.".to_owned()
+                }
+                e => e.to_string(),
+            });
+        *self.pricer.lock().unwrap() = pricer;
+    }
+
+    /// Forgets the trade site's league and stat lists, so they are fetched again.
+    pub fn forget_trade_lists(&self) {
+        let dir = self.cache_dir.join("trade");
+        if let Err(e) = std::fs::remove_dir_all(&dir)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(error = %e, "could not clear {}", dir.display());
+        }
+    }
+
+    fn send(&self, message: ToUi) {
+        let _ = self.tx.send(message);
+        self.ctx.request_repaint();
+    }
+
+    fn pricer(&self) -> Result<Arc<Pricer>, String> {
+        self.pricer.lock().unwrap().clone()
+    }
+
+    pub fn fail(&self, anchor: Anchor, message: impl Into<String>) {
+        self.send(ToUi::Failed {
+            anchor,
+            message: message.into(),
+        });
+    }
+
+    pub fn hotkey_again(&self) {
+        self.send(ToUi::HotkeyAgain);
+    }
+
+    /// Prices an item, cancelling the check before it if it is still running.
+    pub fn check(self: &Arc<Self>, item: ParsedItem, anchor: Anchor) {
+        let pricer = match self.pricer() {
+            Ok(p) => p,
+            Err(message) => return self.fail(anchor, message),
+        };
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        self.send(ToUi::Started {
+            id,
+            item: Box::new(item.clone()),
+            anchor,
+        });
+        let worker = Arc::clone(self);
+        self.spawn(async move {
+            let result = pricer.check(&item).await;
+            worker.send(ToUi::Checked { id, result });
+        });
+    }
+
+    /// Runs an edited search for the check `id`.
+    pub fn search(self: &Arc<Self>, id: u64, plan: QueryPlan) {
+        let Ok(pricer) = self.pricer() else { return };
+        let worker = Arc::clone(self);
+        self.spawn(async move {
+            let result = pricer.search(plan).await.map(Box::new);
+            worker.send(ToUi::Searched { id, result });
+        });
+    }
+
+    /// A unique's trade search with every stat it can search for on.
+    pub fn search_exact(self: &Arc<Self>, id: u64, item: ParsedItem) {
+        let Ok(pricer) = self.pricer() else { return };
+        let worker = Arc::clone(self);
+        self.spawn(async move {
+            let mut plan = pricer.plan(&item).await;
+            for stat in &mut plan.stats {
+                stat.enabled = stat.searchable();
+            }
+            let result = pricer.search(plan).await.map(Box::new);
+            worker.send(ToUi::Searched { id, result });
+        });
+    }
+
+    fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let handle = self.runtime.spawn(work);
+        if let Some(old) = self.task.lock().unwrap().replace(handle) {
+            old.abort();
+        }
+    }
+}

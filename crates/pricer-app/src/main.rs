@@ -4,7 +4,7 @@
 mod check;
 mod config_file;
 #[cfg(windows)]
-mod overlay;
+mod gui;
 mod paths;
 
 use std::path::PathBuf;
@@ -71,15 +71,6 @@ const LOG_VAR: &str = "POE2_PRICER_LOG";
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .without_time()
-        .with_target(false)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env(LOG_VAR)
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
-        )
-        .init();
     match run(cli) {
         Ok(code) => code,
         Err(e) => {
@@ -98,6 +89,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         paths.cache_dir = path;
     }
     let config_path = paths.config_file.clone();
+    init_logging(cli.command.is_none().then_some(&paths.log_dir));
     match cli.command {
         Some(Command::Parse { file }) => {
             let item = parse_file(&file)?;
@@ -140,7 +132,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             print!("{}", loaded.config.to_toml());
             Ok(ExitCode::SUCCESS)
         }
-        None => no_command(&config_path),
+        None => no_command(&paths),
     }
 }
 
@@ -165,15 +157,49 @@ fn load_config(path: &std::path::Path) -> Result<config_file::Loaded> {
     Ok(loaded)
 }
 
+/// Logs to standard error, and for the overlay also to `poe2-pricer.log` in
+/// the logs folder: warnings and up for commands, info for the overlay,
+/// unless `POE2_PRICER_LOG` says otherwise.
+fn init_logging(log_dir: Option<&std::path::Path>) {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+
+    let default = if log_dir.is_some() { "info" } else { "warn" };
+    let filter = tracing_subscriber::EnvFilter::try_from_env(LOG_VAR)
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default));
+    let stderr = tracing_subscriber::fmt::layer()
+        .with_writer(std::io::stderr)
+        .without_time()
+        .with_target(false);
+    let file = log_dir.and_then(|dir| {
+        std::fs::create_dir_all(dir).ok()?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("poe2-pricer.log"))
+            .ok()?;
+        Some(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::sync::Mutex::new(file))
+                .with_target(false),
+        )
+    });
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(stderr)
+        .with(file)
+        .init();
+}
+
 #[cfg(windows)]
-fn no_command(config_path: &std::path::Path) -> Result<ExitCode> {
-    let loaded = load_config(config_path)?;
-    overlay::run(loaded.config)?;
+fn no_command(paths: &paths::Paths) -> Result<ExitCode> {
+    let loaded = load_config(&paths.config_file)?;
+    gui::run(loaded.config, paths.clone())?;
     Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(not(windows))]
-fn no_command(_config_path: &std::path::Path) -> Result<ExitCode> {
+fn no_command(_paths: &paths::Paths) -> Result<ExitCode> {
     eprintln!("The overlay runs on Windows only; here, use a subcommand.\n");
     <Cli as clap::CommandFactory>::command().print_help()?;
     Ok(ExitCode::from(2))
