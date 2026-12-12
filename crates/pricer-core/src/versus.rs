@@ -100,8 +100,8 @@ impl Versus {
     }
 }
 
-/// Compares a listing with the item, over the stats `plan` has on.
-pub fn compare(plan: &QueryPlan, listing: &ItemDetails) -> Versus {
+/// A listing's mods matched to stats, as an item's are.
+pub(crate) fn listing_stats(listing: &ItemDetails) -> Vec<crate::matching::MatchedStat> {
     let mods: Vec<ParsedMod> = listing
         .mods
         .iter()
@@ -126,7 +126,12 @@ pub fn compare(plan: &QueryPlan, listing: &ItemDetails) -> Versus {
                 .collect(),
         })
         .collect();
-    let matched = match_mods(&mods).stats;
+    match_mods(&mods).stats
+}
+
+/// Compares a listing with the item, over the stats `plan` has on.
+pub fn compare(plan: &QueryPlan, listing: &ItemDetails) -> Versus {
+    let matched = listing_stats(listing);
     let pseudo = totals(&matched);
 
     // The listing's value for a stat: a total, or its rolls summed (an item
@@ -212,7 +217,7 @@ pub fn compare(plan: &QueryPlan, listing: &ItemDetails) -> Versus {
 
 /// A trade id without its kind (`explicit.stat_1` is `stat_1`), so a roll
 /// counts whatever kind it is; totals keep theirs (`pseudo.pseudo_total_life`).
-fn stat_key(id: &str) -> &str {
+pub(crate) fn stat_key(id: &str) -> &str {
     if id.starts_with("pseudo.") {
         return id;
     }

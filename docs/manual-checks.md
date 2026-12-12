@@ -166,6 +166,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Orbs in the recorded currency answer don't.
 - [ ] The thresholds (fewer than 5 listings; under half a unit traded)
       flag the prices you'd distrust, and not ones you'd trust.
+- [x] What moves the price: the wand against the mock's varied listings
+      (the dearer ones carry cast speed) shows "#% increased Cast Speed,
+      not on yours, 3.1x (4 of 10)" (preview, 2026-12-12).
+- [ ] On real searches, the drivers make sense, and "Search with it" turns
+      the filter on and searches.
 - [x] Recent checks: four mock checks (a rare, a unique, a currency stack,
       a waystone) appear newest first in the "Recent checks" tab with their
       prices, from `history.json` (preview, 2026-12-12).

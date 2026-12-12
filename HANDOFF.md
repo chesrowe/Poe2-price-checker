@@ -271,6 +271,13 @@ hand is ticked in `docs/manual-checks.md`.
     tab of Market at a glance, with "Check again" (`price_text`) and
     "Clear"; `preview --market Recent` draws it. `Money` is now
     `Deserialize` too.
+32. **Price drivers** (`drivers.rs`, `Summary.drivers`): over the counted
+    listings (6+), each stat the search didn't ask for (implicits, runes
+    and enchants aside) that 2+ listings have and 2+ lack, with the median
+    price of those with it at least 1.5x those without; top 4. A driver the
+    item has (`on_item`, an index into `plan.stats`) gets "Search with it".
+    `versus::listing_stats` is shared with `compare`. The mock's listings
+    from the tenth carry "14% increased Cast Speed" so previews show one.
 
 ## Next steps
 

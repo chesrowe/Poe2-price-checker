@@ -238,6 +238,17 @@ lately"). Hover it for the button that checks what sellers ask now: "Search
 exact rolls" for a unique, "Bulk offers" for a stackable. In Market at a
 glance, such rows' prices are grey.
 
+**What moves the price:** after a trade search, the panel names up to four
+mods the dearer listings have and the cheaper ones don't, with how much
+more those listings ask ("Listings with it ask 3.1x as much (4 of 10)").
+It compares the median asking price of the listings with each mod against
+those without, over the listings already fetched (no extra request), and
+needs at least six. A mod your item has but the search left out is marked
+"yours", with "Search with it" to turn its filter on and search again; one
+it lacks ("not on yours") explains why some listings cost more. It's a
+lead, not proof: a mod can ride along with what really sets the price.
+`check` prints them as `driver:` lines.
+
 **Recent checks:** the last 50 items you priced, newest first, are kept
 (in `history.json` in the cache folder, so they last between runs) and
 listed in Market at a glance's last tab, "Recent checks": when, what, and

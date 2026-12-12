@@ -303,6 +303,14 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
             "  most listings ask a token price in a lesser currency: likely price fixing"
         );
     }
+    for d in &s.drivers {
+        let yours = if d.on_item.is_some() {
+            " (yours; the search left it out)"
+        } else {
+            ""
+        };
+        let _ = writeln!(out, "  driver: {}{yours}: {}", d.text, d.text());
+    }
     for l in &s.listings {
         let shown = l.shown.as_ref().unwrap_or(&l.price).to_string();
         let age = l.age.map(age_text).unwrap_or_default();

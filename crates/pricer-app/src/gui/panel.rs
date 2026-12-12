@@ -525,6 +525,44 @@ fn planned(
     action
 }
 
+/// "What moves the price": mods the dearer listings have. One the item has
+/// but the search left out gets a button to search with it.
+fn drivers(
+    ui: &mut Ui,
+    drivers: &[pricer_core::drivers::Driver],
+    plan: &mut QueryPlan,
+    searching: bool,
+) -> Option<Action> {
+    let mut action = None;
+    ui.add_space(2.0);
+    ui.label(RichText::new("What moves the price").strong().color(PRICE))
+        .on_hover_text(
+            "Mods the dearer listings have and the cheaper ones don't, by their median asking \
+             price. A lead, not a proof: a mod can ride along with what really sets the price.",
+        );
+    for d in drivers {
+        ui.horizontal_wrapped(|ui| {
+            let (mark, color) = match d.on_item {
+                Some(_) => ("yours", RISING),
+                None => ("not on yours", MUTED),
+            };
+            ui.label(RichText::new(mark).small().color(color));
+            ui.label(&d.text);
+            ui.label(RichText::new(d.text()).small().color(MUTED));
+            if let Some(i) = d.on_item
+                && ui
+                    .add_enabled(!searching, egui::Button::new("Search with it").small())
+                    .on_hover_text("Turn this mod's filter on and search again")
+                    .clicked()
+            {
+                plan.stats[i].enabled = true;
+                action = Some(Action::Search(Box::new(plan.clone())));
+            }
+        });
+    }
+    action
+}
+
 fn trade(
     ui: &mut Ui,
     quote: &TradeQuote,
@@ -604,6 +642,9 @@ fn trade(
             .small()
             .color(MUTED),
         );
+    }
+    if !s.drivers.is_empty() {
+        action = action.or(drivers(ui, &s.drivers, plan, searching));
     }
 
     ui.add_space(4.0);

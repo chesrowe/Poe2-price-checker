@@ -126,6 +126,10 @@ def listing(i, now, scenario, priced_in=None):
     return out
 
 
+# Listings from this one on carry EXTRA_MOD as well.
+DEARER_FROM = 9
+EXTRA_MOD = "14% increased Cast Speed"
+
 # How each listing's rolls differ from the priced item's, by turns: a factor
 # for every mod line, or for the first and second.
 ROLLS = [(1.0, 1.0), (1.15, 1.15), (0.8, 0.8), (1.2, 0.8)]
@@ -160,6 +164,10 @@ def like_item(text, i):
                       if "." in m.group() else str(round(int(m.group()) * factor)), line)
 
     explicit = [scale(m, first if n == 0 else rest) for n, m in enumerate(mods)]
+    # The dearer listings (from the tenth, 60 exalted up) have one mod more,
+    # so the panel's "What moves the price" has something to show.
+    if i >= DEARER_FROM and not any("Cast Speed" in m for m in mods):
+        explicit.append(EXTRA_MOD)
     extended = {}
     # A weapon's damage per second, as the site works it out, scaled alike.
     aps = next((float(l.split(":")[1]) for l in lines if l.startswith("Attacks per Second:")), 0)

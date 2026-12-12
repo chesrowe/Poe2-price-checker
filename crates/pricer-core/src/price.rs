@@ -229,6 +229,9 @@ pub struct Summary {
     /// Most listings ask for a token amount of some lesser currency: likely
     /// price fixing, which a filter on exalted and divine prices avoids.
     pub price_fixed: bool,
+    /// Mods the dearer listings have and the cheaper ones don't.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub drivers: Vec<crate::drivers::Driver>,
 }
 
 /// The currencies real prices are asked in.
@@ -326,13 +329,16 @@ pub fn summarize(
         }
     }
     let price_fixed = likely_price_fixed(&listings);
+    let plan = facts.plan;
     let estimate = estimate::estimate(&mut listings, price_fixed, facts, rates, display);
+    let drivers = plan.map_or_else(Vec::new, |p| crate::drivers::drivers(p, &listings));
     Summary {
         lowest,
         estimate,
         total,
         inexact,
         price_fixed,
+        drivers,
         listings,
     }
 }
