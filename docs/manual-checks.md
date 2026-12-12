@@ -94,8 +94,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       reading of the API, not yet seen live).
 - [ ] The status, "listed" and "price" dropdowns open and fit inside the
       panel in game, and Search uses what they say.
-- [ ] Pseudo totals find what the mods would: a rare ring with resistances
-      gets listings, and unticking the total and ticking a mod searches that.
+- [x] The trade site takes pseudo totals: a rare ring searched by total
+      elemental resistance and total life found 792 (live, 2026-12-12).
+- [ ] In the panel, unticking a total and ticking a mod it sums searches that.
 - [ ] On a price-fixed search, "Exalted or divine only" searches again and
       the warning goes.
 ## M7: release (to come)
