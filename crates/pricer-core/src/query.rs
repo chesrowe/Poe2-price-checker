@@ -88,6 +88,10 @@ pub struct QueryPlan {
     /// One listing a seller.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub collapse: bool,
+    /// Made a base search by "Price as a base" (`base::as_base`): its answer
+    /// is the base's worth, not the item's. Not part of the request.
+    #[serde(skip)]
+    pub as_base: bool,
     pub stats: Vec<StatFilter>,
     /// Mod lines no stat matched, shown greyed out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -323,6 +327,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
     let gear = matches!(item.rarity, Rarity::Normal | Rarity::Magic | Rarity::Rare);
 
     let mut plan = QueryPlan {
+        as_base: false,
         status: options.listing_status,
         name: None,
         base_type: None,

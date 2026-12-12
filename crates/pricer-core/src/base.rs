@@ -42,6 +42,7 @@ pub fn as_base(plan: &mut QueryPlan) -> bool {
         return false;
     };
     plan.base_type = Some(base);
+    plan.as_base = true;
     if let Some(level) = &mut plan.item_level {
         level.enabled = true;
         level.min = level.value;
@@ -69,11 +70,12 @@ pub fn is_base_search(plan: &QueryPlan) -> bool {
         && plan.defences.iter().all(|d| !d.enabled)
 }
 
-/// Whether a search's answer is what `item` itself is worth: not when a
-/// magic or rare item was priced as a base ("Price as a base"). A normal
-/// item's base search is its own price.
-pub fn prices_the_item(plan: &QueryPlan, item: &crate::item::ParsedItem) -> bool {
-    item.rarity == crate::item::Rarity::Normal || !is_base_search(plan)
+/// Whether a search's answer is what the item itself is worth: not when
+/// "Price as a base" made it a base search (and its mods are still off).
+/// A plan built that way at once (a normal item, an unidentified one) is
+/// the item's own price.
+pub fn prices_the_item(plan: &QueryPlan) -> bool {
+    !(plan.as_base && is_base_search(plan))
 }
 
 /// The verdict on a base search's listings; `None` for another search, or
@@ -145,14 +147,15 @@ mod tests {
     fn a_normal_item_is_searched_as_a_base() {
         let plan = plan_of("ee2_normal_item.txt");
         assert!(is_base_search(&plan));
-        let path = format!(
-            "{}/../../fixtures/items/ee2_normal_item.txt",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let item = crate::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert!(
-            prices_the_item(&plan, &item),
+            prices_the_item(&plan),
             "a normal item's price is its base's"
+        );
+        let unidentified = plan_of("ee2_unidentified_base.txt");
+        assert!(is_base_search(&unidentified), "searched by its base");
+        assert!(
+            prices_the_item(&unidentified),
+            "an unidentified item's base search is its own price"
         );
         assert_eq!(
             verdict(&plan, &summary(Some(25.0), 12), None, 10),
@@ -178,18 +181,16 @@ mod tests {
         let mut plan = plan_of("ee2_magic_item.txt");
         assert!(!is_base_search(&plan), "a magic item searches its mods");
         assert_eq!(verdict(&plan, &summary(Some(25.0), 12), None, 10), None);
-        let path = format!(
-            "{}/../../fixtures/items/ee2_magic_item.txt",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let item = crate::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
-        assert!(prices_the_item(&plan, &item));
+        assert!(prices_the_item(&plan));
         assert!(as_base(&mut plan));
         assert!(is_base_search(&plan));
         assert!(
-            !prices_the_item(&plan, &item),
+            !prices_the_item(&plan),
             "a magic item priced as a base isn't the item's price"
         );
+        // A mod turned back on: no longer a base search, so the item's price.
+        plan.stats[0].enabled = true;
+        assert!(prices_the_item(&plan));
         assert_eq!(plan.base_type.as_deref(), Some("Temple Maul"));
         assert_eq!(
             plan.item_level.map(|l| (l.min, l.enabled)),

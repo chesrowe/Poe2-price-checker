@@ -978,14 +978,11 @@ impl App {
             .map(|(_, item)| item.clone())
     }
 
-    /// Adds a trade search's answer to the recent checks, unless it priced
-    /// a magic or rare item as a base ("Price as a base"): that isn't what
-    /// the item itself is worth. A normal item's base search is its price.
+    /// Adds a trade search's answer to the recent checks, unless "Price as
+    /// a base" made it (`base::prices_the_item`): that isn't what the item
+    /// itself is worth.
     fn record_trade(&mut self, id: u64, q: &TradeQuote) {
-        if self
-            .checked_item(id)
-            .is_some_and(|i| pricer_core::base::prices_the_item(&q.plan, &i))
-        {
+        if pricer_core::base::prices_the_item(&q.plan) {
             self.record(id, found_in(q));
         }
     }

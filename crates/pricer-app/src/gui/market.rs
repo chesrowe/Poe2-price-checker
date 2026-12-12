@@ -87,10 +87,13 @@ impl LiveAlert {
         }
     }
 
-    /// A new run of its socket begins: the run to start it with.
+    /// A new run of its socket begins: the run to start it with. What the
+    /// last run couldn't fetch is forgotten (its listings stay).
     pub fn begin(&mut self) -> u64 {
         self.run += 1;
         self.state = LiveState::Connecting;
+        self.missed = 0;
+        self.missed_why = None;
         self.run
     }
 
@@ -660,7 +663,7 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
                 ui.label(
                     RichText::new(format!(
                         "Couldn't refresh ({error}); these are the last prices, \
-                         asked for again in 15 minutes"
+                         asked for again later"
                     ))
                     .small()
                     .color(BAD),
@@ -1183,6 +1186,8 @@ mod tests {
         );
         assert_eq!((a.missed, a.unseen), (2, 2));
         assert_eq!(a.missed_why.as_deref(), Some("rate limited"));
+        a.begin();
+        assert_eq!((a.missed, a.missed_why), (0, None), "Reopen starts afresh");
     }
 
     /// A Ritual board with one omen worth `divines`.
