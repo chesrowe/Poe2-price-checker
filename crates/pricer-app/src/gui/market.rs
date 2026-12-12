@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText, Ui};
+use pricer_core::alerts::{Baselines, Move};
 use pricer_core::history::{History, ago};
 use pricer_core::market::{self, KeyRates, Row, TABS, Tab};
 use pricer_core::price::{Money, age_text};
@@ -38,6 +39,8 @@ pub enum MarketUse {
     Clear,
     /// Star or unstar a row (`market::favourite_key`).
     ToggleFavourite(String),
+    /// The price moves listed have been seen.
+    Seen,
 }
 
 /// The button window's title, to find it (its style is set by hand).
@@ -65,6 +68,14 @@ pub struct Market {
     /// The starred rows (the config's `market_favourites`), kept in step by
     /// the app.
     pub favourites: Vec<String>,
+    /// Flag favourites that moved this many percent (0: off), from the
+    /// config, kept in step by the app.
+    pub alert_pct: u32,
+    /// Each favourite's price when last seen, and the moves since.
+    pub baselines: Baselines,
+    pub moves: Vec<Move>,
+    /// The baselines changed and want saving.
+    pub baselines_changed: bool,
     /// The converter: this many of `convert_from` in `convert_to` (ids).
     pub convert_amount: f64,
     pub convert_from: String,
@@ -84,6 +95,10 @@ impl Market {
             open: false,
             tab: 0,
             favourites: Vec::new(),
+            alert_pct: 0,
+            baselines: Baselines::default(),
+            moves: Vec::new(),
+            baselines_changed: false,
             convert_amount: 1.0,
             convert_from: "divine".to_owned(),
             convert_to: "exalted".to_owned(),
@@ -104,25 +119,70 @@ impl Market {
             Err(e) => Loaded::Failed(e),
         };
         self.boards.insert(tab.kind, loaded);
+        self.recheck();
+    }
+
+    /// The favourites on the loaded boards, with their keys.
+    fn favourite_rows<'a>(
+        boards: &'a HashMap<&'static str, Loaded>,
+        favourites: &[String],
+    ) -> Vec<(String, &'a Row)> {
+        favourites
+            .iter()
+            .filter_map(|key| {
+                let (tab, id) = market::favourite(key)?;
+                match boards.get(tab.kind)? {
+                    Loaded::Got { quote, .. } => quote
+                        .board
+                        .rows
+                        .iter()
+                        .find(|r| r.id == id)
+                        .map(|r| (key.clone(), r)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    /// Works out the price moves again (a board came, the favourites or the
+    /// threshold changed).
+    pub fn recheck(&mut self) {
+        self.baselines.keep_only(&self.favourites);
+        let rows = Self::favourite_rows(&self.boards, &self.favourites);
+        let (moves, added) = self.baselines.moves(&rows, self.alert_pct);
+        self.moves = moves;
+        self.baselines_changed |= added;
+    }
+
+    /// The moves listed are seen: today's prices become their baselines.
+    pub fn seen(&mut self) {
+        let keys: Vec<String> = self.moves.iter().map(|m| m.key.clone()).collect();
+        let rows = Self::favourite_rows(&self.boards, &self.favourites);
+        self.baselines.seen(&rows, &keys);
+        self.baselines_changed = true;
+        self.recheck();
     }
 
     /// The tab to fetch now, if the one shown has no answer or a stale one
     /// (marked as asked for).
     pub fn wanted(&mut self) -> Option<&'static Tab> {
-        if !self.open {
-            return None;
-        }
         let due = |tab: &Tab| match self.boards.get(tab.kind) {
             None => true,
             Some(Loaded::Got { at, .. }) => at.elapsed() > STALE,
             Some(Loaded::Asking | Loaded::Failed(_)) => false,
         };
-        // Favourites: their tabs, one at a time.
-        let tab = if self.tab == FAVOURITES {
-            self.favourite_tabs().into_iter().find(|t| due(t))?
+        let favourite_due = || self.favourite_tabs().into_iter().find(|t| due(t));
+        // The tab shown (favourites: their tabs, one at a time); else, with
+        // alerts on, a favourite's tab that is an hour old, window open or
+        // not.
+        let shown = if !self.open {
+            None
+        } else if self.tab == FAVOURITES {
+            favourite_due()
         } else {
-            TABS.get(self.tab).filter(|t| due(t))?
+            TABS.get(self.tab).filter(|t| due(t))
         };
+        let tab = shown.or_else(|| (self.alert_pct > 0).then(favourite_due).flatten())?;
         self.boards.insert(tab.kind, Loaded::Asking);
         Some(tab)
     }
@@ -240,7 +300,7 @@ impl Drag {
 
 /// The "Market" button: its own small always-on-top window at `at`. A click
 /// opens or closes the market; a drag moves it.
-pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool) -> ButtonUse {
+pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) -> ButtonUse {
     let builder = egui::ViewportBuilder::default()
         .with_title(BUTTON_TITLE)
         .with_decorations(false)
@@ -267,7 +327,11 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool) -> ButtonUse {
                             ui.scope_id().with("market"),
                             egui::Sense::click_and_drag(),
                         )
-                        .on_hover_text("Market at a glance (drag to move)");
+                        .on_hover_text(if alerts > 0 {
+                            "Market at a glance: favourites moved (drag to move)"
+                        } else {
+                            "Market at a glance (drag to move)"
+                        });
                     let fill = if open || response.hovered() {
                         Color32::from_rgb(44, 38, 26)
                     } else {
@@ -287,6 +351,19 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool) -> ButtonUse {
                         egui::FontId::proportional(14.0),
                         PRICE,
                     );
+                    // How many favourites moved: a dot with the count.
+                    if alerts > 0 {
+                        let at = egui::pos2(rect.right() - 9.0, rect.top() + 9.0);
+                        ui.painter()
+                            .circle_filled(at, 7.0, Color32::from_rgb(196, 64, 48));
+                        ui.painter().text(
+                            at,
+                            egui::Align2::CENTER_CENTER,
+                            alerts.min(9).to_string(),
+                            egui::FontId::proportional(10.0),
+                            Color32::WHITE,
+                        );
+                    }
                     if response.drag_started() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         used.drag_started = true;
@@ -326,6 +403,10 @@ pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<
 /// The market's contents: in its window, or in the panel for `preview`.
 /// The list is at most `height` tall (it fills its window otherwise).
 pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> Option<MarketUse> {
+    let mut used = None;
+    if !m.moves.is_empty() {
+        used = moves(ui, &m.moves, m.alert_pct);
+    }
     if let Some(k) = m.key_rates() {
         key_rates(ui, icons, &k);
         converter(ui, m, &k, icons);
@@ -359,10 +440,10 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
     ui.separator();
     let filter = m.filter.to_lowercase();
     if m.tab == FAVOURITES {
-        return favourites(ui, m, &filter, icons, height);
+        return favourites(ui, m, &filter, icons, height).or(used);
     }
     let Some(tab) = TABS.get(m.tab) else {
-        return recent(ui, &m.history, &filter, height);
+        return recent(ui, &m.history, &filter, height).or(used);
     };
     match m.boards.get(tab.kind) {
         None | Some(Loaded::Asking) => {
@@ -381,10 +462,46 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             header(ui, quote);
             let rows: Vec<(&'static Tab, &Row)> =
                 quote.board.rows.iter().map(|r| (tab, r)).collect();
-            return board(ui, &rows, &filter, &m.favourites, icons, height);
+            return board(ui, &rows, &filter, &m.favourites, icons, height).or(used);
         }
     }
-    None
+    used
+}
+
+/// "Price moves since you last looked": the favourites that moved, and
+/// "Seen" to make today's prices the new baselines.
+fn moves(ui: &mut Ui, moves: &[Move], pct: u32) -> Option<MarketUse> {
+    let mut used = None;
+    egui::Frame::new()
+        .fill(Color32::from_rgb(34, 30, 20))
+        .corner_radius(4.0)
+        .inner_margin(6.0)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Price moves since you last looked")
+                        .strong()
+                        .color(PRICE),
+                )
+                .on_hover_text(format!(
+                    "Favourites that moved {pct}% or more (alert_move_pct); \
+                         refreshed hourly while the overlay runs"
+                ));
+                if ui
+                    .small_button("Seen")
+                    .on_hover_text("Clear these: today's prices become the new mark")
+                    .clicked()
+                {
+                    used = Some(MarketUse::Seen);
+                }
+            });
+            for m in moves {
+                let color = if m.pct >= 0.0 { RISING } else { BAD };
+                ui.label(RichText::new(m.text()).color(color));
+            }
+        });
+    ui.add_space(4.0);
+    used
 }
 
 /// The Favourites tab: the starred rows, from the boards of their tabs

@@ -230,6 +230,9 @@ impl App {
             market_button: None,
         };
         app.market.history = history;
+        app.market.baselines = std::fs::read_to_string(app.paths.cache_dir.join("alerts.json"))
+            .map(|j| pricer_core::alerts::Baselines::from_json(&j))
+            .unwrap_or_default();
         if let Some(job) = job {
             let anchor = Anchor {
                 cursor: job.at,
@@ -658,6 +661,10 @@ impl Open {
     }
 }
 
+/// How often the app wakes to see whether a favourite's tab is due for its
+/// hourly look (price-move alerts).
+const ALERT_WAKE: Duration = Duration::from_secs(300);
+
 /// Where the recent checks are kept: beside the cache's answers.
 fn history_file(paths: &Paths) -> std::path::PathBuf {
     paths.cache_dir.join("history.json")
@@ -780,17 +787,29 @@ impl App {
     /// of our windows is in front) and, when open, the market window; asks
     /// for the tab shown when it has no answer yet.
     fn show_market(&mut self, ctx: &egui::Context) {
-        self.market.favourites = self.config().market_favourites;
+        let config = self.config();
+        if self.market.favourites != config.market_favourites
+            || self.market.alert_pct != config.alert_move_pct
+        {
+            self.market.favourites = config.market_favourites.clone();
+            self.market.alert_pct = config.alert_move_pct;
+            self.market.recheck();
+        }
         if let Some(tab) = self.market.wanted() {
             self.worker.market(tab);
         }
+        self.save_baselines();
         if self.preview.is_some() {
             return;
         }
-        let config = self.config();
+        // Alerts look again at the favourites' prices every hour: wake up
+        // now and then to see whether one is due.
+        if config.alert_move_pct > 0 && !config.market_favourites.is_empty() {
+            ctx.request_repaint_after(ALERT_WAKE);
+        }
         if config.market_button && self.shared.game_in_front.load(Ordering::Relaxed) {
             let saved = (config.market_x, config.market_y);
-            let used = market::button(ctx, saved, self.market.open);
+            let used = market::button(ctx, saved, self.market.open, self.market.moves.len());
             if used.clicked {
                 self.market.open = !self.market.open;
             }
@@ -819,6 +838,7 @@ impl App {
                     self.market.history = Default::default();
                     self.save_history();
                 }
+                Some(market::MarketUse::Seen) => self.market.seen(),
                 Some(market::MarketUse::ToggleFavourite(key)) => {
                     self.change_config("the market favourites", |c| {
                         if let Some(at) = c.market_favourites.iter().position(|k| *k == key) {
@@ -831,6 +851,7 @@ impl App {
                 None => {}
             }
         }
+        self.save_baselines();
     }
 
     /// Adds a finished check to the recent checks, and saves them.
@@ -852,6 +873,21 @@ impl App {
         let entry = pricer_core::history::Entry::new(item, found, at);
         self.market.history.record(entry);
         self.save_history();
+    }
+
+    /// Saves the alerts' baselines when they changed.
+    fn save_baselines(&mut self) {
+        if !std::mem::take(&mut self.market.baselines_changed) {
+            return;
+        }
+        let path = self.paths.cache_dir.join("alerts.json");
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, self.market.baselines.to_json()));
+        if let Err(e) = written {
+            tracing::warn!(error = %e, "could not save the price-move marks");
+        }
     }
 
     fn save_history(&self) {

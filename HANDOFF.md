@@ -307,6 +307,14 @@ hand is ticked in `docs/manual-checks.md`.
     favourite's tab (one at a time, via `wanted`). The converter offers
     divine/exalted/chaos (from `KeyRates`) and every loaded row, valued in
     divines. `preview --market Favourites`.
+38. **Price-move alerts** (`alerts.rs`, `alert_move_pct`, gui
+    `Market::{recheck, seen}`): `Baselines` (key -> divines) in
+    `<cache>/alerts.json`; a first sighting is a baseline, a move of the
+    threshold either way is listed until "Seen". `Market::wanted` now also
+    returns a stale favourite tab when alerts are on (window open or not),
+    and the app wakes every 5 minutes (`ALERT_WAKE`) to let it; each tab is
+    still asked at most hourly (STALE), within poe.ninja's budget. The
+    Market button gets a red dot with the count.
 
 ## Next steps
 

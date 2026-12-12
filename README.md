@@ -274,6 +274,16 @@ the main currencies and the rows of the tabs loaded so far ("3 Omen of
 Light = 384 exalted"), with "swap". It uses the prices already fetched, so
 it costs no request.
 
+**Price-move alerts:** the overlay keeps each favourite's price as of when
+you last looked (`alerts.json` in the cache folder) and, while it runs,
+looks at your favourites' tabs again every hour (one poe.ninja request a
+tab an hour, the same answers the window uses). A favourite that moved
+`alert_move_pct` percent or more either way (default 15; 0 turns alerts
+and the hourly look off) is listed at the top of Market at a glance,
+"Price moves since you last looked", and the Market button shows how many
+in a red dot. "Seen" clears them: today's prices become the new mark. A
+newly starred row starts from its price then.
+
 **Recent checks:** the last 50 items you priced, newest first, are kept
 (in `history.json` in the cache folder, so they last between runs) and
 listed in Market at a glance's last tab, "Recent checks": when, what, and
@@ -323,6 +333,7 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `market_button` | `true` | Show the "Market" button (Market at a glance) |
 | `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
+| `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 

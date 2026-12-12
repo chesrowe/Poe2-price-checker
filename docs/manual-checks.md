@@ -186,6 +186,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       not on yours, 3.1x (4 of 10)" (preview, 2026-12-12).
 - [ ] On real searches, the drivers make sense, and "Search with it" turns
       the filter on and searches.
+- [x] Price-move alerts: with marks seeded in `alerts.json`, the mock's
+      Chaos Orb (-46%) and Omen of Light (+30%) are listed with "Seen";
+      Tacati, unmoved, isn't (preview, 2026-12-12).
+- [ ] Over a few hours of the overlay running, a favourite's tab is asked
+      for about hourly (the log), the Market button's dot appears on a
+      move, and "Seen" clears it.
 - [x] Favourites and converter: three starred rows from three tabs show
       in the Favourites tab, each tab fetched; stars drawn (the fonts have
       no star glyph); the converter shows 1 divine in exalted (preview,

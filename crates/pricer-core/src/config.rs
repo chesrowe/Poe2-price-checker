@@ -50,6 +50,9 @@ pub struct Config {
     pub market_y: i32,
     /// Market at a glance's favourites: `Category:id` (`Ritual:omen-of-light`).
     pub market_favourites: Vec<String>,
+    /// Flag a favourite whose price moved this many percent since last
+    /// seen; 0 turns the alerts (and their hourly refresh) off.
+    pub alert_move_pct: u32,
     /// A normal or magic item's base worth at least this many exalted orbs
     /// is called a good base.
     pub good_base_min: u32,
@@ -84,6 +87,7 @@ impl Default for Config {
             market_y: 240,
             good_base_min: 10,
             market_favourites: Vec::new(),
+            alert_move_pct: 15,
         }
     }
 }
@@ -134,6 +138,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "market_favourites",
         "starred in Market at a glance (click a star there)",
+    ),
+    (
+        "alert_move_pct",
+        "percent a favourite must move to be flagged; 0 = off",
     ),
     (
         "good_base_min",
@@ -335,6 +343,7 @@ mod tests {
             market_y: -30,
             good_base_min: 25,
             market_favourites: vec!["Ritual:omen-of-light".into()],
+            alert_move_pct: 0,
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
     }

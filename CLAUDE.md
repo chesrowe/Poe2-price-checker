@@ -68,6 +68,7 @@ crates/
     filler.rs                          mods that rarely add to a price (start off)
     history.rs                         recent checks, kept between runs
     market.rs                          Market at a glance: tabs, boards, key rates
+    alerts.rs                          price-move alerts on favourites
     links.rs                           poe2db, wiki and Craft of Exile links
     waystone.rs                        the waystone check: mods to avoid / want
     versus.rs                          each listing's rolls against the item's
