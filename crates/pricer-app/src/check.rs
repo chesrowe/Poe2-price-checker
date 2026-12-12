@@ -258,13 +258,20 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
             .converted_from()
             .map(ToString::to_string)
             .unwrap_or_default();
+        let versus = match l.versus.as_ref().and_then(|v| v.verdict) {
+            Some(pricer_core::versus::Verdict::Better) => "better",
+            Some(pricer_core::versus::Verdict::Worse) => "worse",
+            Some(pricer_core::versus::Verdict::Mixed) => "mixed",
+            Some(pricer_core::versus::Verdict::Same) => "same",
+            None => "",
+        };
         let left = l
             .left_out
             .map(|w| format!(" (not counted: {})", w.text()))
             .unwrap_or_default();
         let _ = writeln!(
             out,
-            "    {shown:>10}  {listed:>12}  {age:>4}  {seller:<7}  {ilvl:<8} {times:<3} {corrupted}{left}"
+            "    {shown:>10}  {listed:>12}  {age:>4}  {seller:<7}  {ilvl:<8} {versus:<6} {times:<3} {corrupted}{left}"
         );
     }
     let _ = writeln!(out, "  {}", q.url);

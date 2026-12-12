@@ -9,7 +9,7 @@
 
 use serde::Serialize;
 
-use crate::item::{Affix, ModKind, ParsedItem, Roll};
+use crate::item::{Affix, ModKind, ParsedItem, ParsedMod, Roll};
 use crate::numbers::numbers;
 use crate::stats::{self, Matcher, Stat};
 
@@ -66,9 +66,14 @@ const MAX_COMBINATION_NUMBERS: usize = 4;
 
 /// Matches every mod line of an item.
 pub fn match_item(item: &ParsedItem) -> Matched {
+    match_mods(&item.mods)
+}
+
+/// Matches every line of these mods (an item's, or a listing's).
+pub fn match_mods(mods: &[ParsedMod]) -> Matched {
     let index = stats::index();
     let mut out = Matched::default();
-    for (mod_index, m) in item.mods.iter().enumerate() {
+    for (mod_index, m) in mods.iter().enumerate() {
         let mut start = 0;
         while start < m.lines.len() {
             // The shortest run of lines from `start` that is a stat.

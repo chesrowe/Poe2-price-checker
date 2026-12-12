@@ -129,6 +129,12 @@ Listing prices are converted with poe.ninja's currency rates into
 `display_currency` (divines once a price is worth one), and each seller is
 shown once, at their cheapest. A repeated check within 5 minutes sends nothing.
 
+Each listing is marked against your item's rolls, over the stats the search
+used: **better** (some higher, none lower), **worse**, **mixed** or **same**
+(within 2%). Its tooltip lists each stat, theirs against yours; a stat rolled
+twice (two "+# to Armour" mods) is compared as one total, as are pseudo
+totals and weapon DPS. A cheap listing marked "worse" is cheap for a reason.
+
 The headline is an estimate of what the item would sell for, since the
 trade site shows asking prices, not sales:
 - **Listings that aren't real prices are left out** (dimmed, "not

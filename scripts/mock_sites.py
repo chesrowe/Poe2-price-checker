@@ -24,6 +24,11 @@ depends on the scenario:
               looks like. A search with a currency filter gets varied ones.
 - `empty`:    the search finds nothing.
 
+When a run names the item being priced (`Mock.like`, which
+`preview_mock.py` sets), the varied and fixed listings are that item instead,
+its mod rolls changed by turns: the same, all higher, all lower, and the
+first higher with the second lower, so the panel's better/worse marks show.
+
 The bulk exchange answers with the recorded (anonymised) offers, turned into
 offers of what was asked for, paid in turn in each currency the buyer has;
 nothing in the `empty` scenario. A search with `collapse` on keeps one
@@ -38,6 +43,7 @@ lines, so a run can be checked for what the app sent.
 import argparse
 import copy
 import datetime
+import re
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -117,6 +123,52 @@ def listing(i, now, scenario, priced_in=None):
     return out
 
 
+# How each listing's rolls differ from the priced item's, by turns: a factor
+# for every mod line, or for the first and second.
+ROLLS = [(1.0, 1.0), (1.15, 1.15), (0.8, 0.8), (1.2, 0.8)]
+
+
+def like_item(text, i):
+    """The fields of a listed copy of the item `text` (the game's copy), its
+    mod numbers scaled by `ROLLS[i % 4]`."""
+    lines = [l.strip() for l in text.splitlines()]
+    name, base = "", ""
+    header = [l for l in lines[:6] if l and not l.startswith(("Item Class:", "Rarity:"))]
+    rarity = next((l.split(":", 1)[1].strip() for l in lines if l.startswith("Rarity:")), "")
+    if rarity in ("Rare", "Unique") and len(header) >= 2:
+        name, base = header[0], header[1]
+    elif header:
+        base = header[0]
+    mods, in_mod = [], False
+    for l in lines:
+        if l.startswith("{"):
+            in_mod = "Modifier" in l and "Implicit" not in l
+            continue
+        if l.startswith("--------") or not l:
+            in_mod = False
+            continue
+        if in_mod:
+            mods.append(re.sub(r"\([^)]*\)", "", l).replace("  ", " ").strip())
+    first, rest = ROLLS[i % len(ROLLS)]
+
+    def scale(line, factor):
+        return re.sub(r"\d+(\.\d+)?", lambda m: f"{float(m.group()) * factor:g}"
+                      if "." in m.group() else str(round(int(m.group()) * factor)), line)
+
+    explicit = [scale(m, first if n == 0 else rest) for n, m in enumerate(mods)]
+    extended = {}
+    # A weapon's damage per second, as the site works it out, scaled alike.
+    aps = next((float(l.split(":")[1]) for l in lines if l.startswith("Attacks per Second:")), 0)
+    for key, prop in (("pdps", "Physical Damage:"), ("edps", "Elemental Damage:")):
+        ranges = [l for l in lines if l.startswith(prop)]
+        if ranges and aps:
+            pairs = re.findall(r"(\d+)-(\d+)", ranges[0])
+            extended[key] = round(sum((int(a) + int(b)) / 2 for a, b in pairs) * aps * first, 1)
+    return {"name": name, "typeLine": base, "baseType": base, "explicitMods": explicit,
+            "implicitMods": [], "properties": [], "rarity": rarity or "Rare",
+            "extended": extended}
+
+
 class Mock:
     def __init__(self, results=20, scenario="varied", log=None, lists=None):
         if scenario not in SCENARIOS:
@@ -129,6 +181,8 @@ class Mock:
         self.lock = threading.Lock()
         # The last search's currency filter (`trade_filters.price.option`).
         self.priced_in = None
+        # The item text being priced: listings copy its mods (see the docstring).
+        self.like = None
 
     def note(self, method, path, body):
         if not self.log:
@@ -150,6 +204,8 @@ class Mock:
         for id_ in ids:
             i = int(id_.lstrip("L"))
             item = copy.deepcopy(items[i % len(items)])
+            if self.like:
+                item.update(like_item(self.like, i))
             item["id"] = id_
             out.append(
                 {"id": id_, "listing": listing(i, now, self.scenario, self.priced_in), "item": item}
@@ -256,7 +312,9 @@ class Mock:
 
 def start(port=0, **kwargs):
     """Serves in a background thread; returns the server (`server_port`)."""
-    server = ThreadingHTTPServer(("127.0.0.1", port), Mock(**kwargs).handler())
+    mock = Mock(**kwargs)
+    server = ThreadingHTTPServer(("127.0.0.1", port), mock.handler())
+    server.mock = mock
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

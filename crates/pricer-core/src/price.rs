@@ -173,6 +173,9 @@ pub struct Listing {
     /// Why the estimate doesn't count it, if it doesn't.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left_out: Option<LeftOut>,
+    /// How its rolls compare with the item's (set once the search is known).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub versus: Option<crate::versus::Versus>,
 }
 
 impl Listing {
@@ -285,6 +288,7 @@ pub fn summarize(
                 corrupted: r.item.corrupted,
                 details: r.item.details(),
                 left_out: None,
+                versus: None,
             })
         })
         .collect();

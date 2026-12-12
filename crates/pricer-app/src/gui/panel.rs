@@ -12,6 +12,7 @@ use pricer_core::item::Rarity;
 use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
 use pricer_core::route::{Route, route};
+use pricer_core::versus::{Verdict, Versus};
 use pricer_net::pricer::{BulkQuote, NinjaQuote, TradeQuote};
 
 use super::textures::Icons;
@@ -560,6 +561,10 @@ fn trade(
                         // stripes span the panel.
                         row |= ui
                             .horizontal(|ui| {
+                                if let Some(verdict) = l.versus.as_ref().and_then(|v| v.verdict) {
+                                    let (word, color) = verdict_look(verdict);
+                                    ui.label(RichText::new(word).small().color(color));
+                                }
                                 if l.listed_times > 1 {
                                     ui.label(
                                         RichText::new(format!("×{}", l.listed_times)).color(MUTED),
@@ -604,6 +609,62 @@ const ONLINE: Color32 = Color32::from_rgb(120, 200, 120);
 const INSTANT: Color32 = Color32::from_rgb(110, 170, 255);
 const AFK: Color32 = Color32::from_rgb(230, 160, 70);
 const OFFLINE: Color32 = Color32::from_rgb(200, 90, 80);
+
+const WORSE: Color32 = Color32::from_rgb(220, 110, 100);
+const MIXED: Color32 = Color32::from_rgb(220, 180, 90);
+
+/// A listing's rolls against the item's, as a word and a colour.
+fn verdict_look(verdict: Verdict) -> (&'static str, Color32) {
+    match verdict {
+        Verdict::Better => ("better", ONLINE),
+        Verdict::Worse => ("worse", WORSE),
+        Verdict::Mixed => ("mixed", MIXED),
+        Verdict::Same => ("same", MUTED),
+    }
+}
+
+/// In a listing's tooltip: each searched stat, theirs against yours.
+fn versus_details(ui: &mut Ui, v: &Versus) {
+    ui.separator();
+    if let Some(verdict) = v.verdict {
+        let (_, color) = verdict_look(verdict);
+        ui.label(
+            RichText::new(capitalized(verdict.text()))
+                .color(color)
+                .small(),
+        );
+    }
+    egui::Grid::new("versus")
+        .num_columns(3)
+        .spacing([10.0, 1.0])
+        .show(ui, |ui| {
+            for s in &v.stats {
+                let color = match s.sign() {
+                    Some(1) => ONLINE,
+                    Some(-1) => WORSE,
+                    Some(_) => MUTED,
+                    None => MUTED,
+                };
+                ui.label(RichText::new(&s.text).small().color(MUTED));
+                let theirs = s.theirs.map_or("none".to_owned(), amount_text);
+                ui.label(RichText::new(theirs).small().color(color));
+                ui.label(
+                    RichText::new(format!("yours {}", amount_text(s.ours)))
+                        .small()
+                        .color(MUTED),
+                );
+                ui.end_row();
+            }
+        });
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
 
 /// How a listing can be bought, as a colour and words: instant buyout, or
 /// the seller's state.
@@ -693,6 +754,9 @@ fn listing_details(ui: &mut Ui, l: &Listing) {
                 .color(MUTED)
                 .small(),
         );
+    }
+    if let Some(v) = l.versus.as_ref().filter(|v| v.verdict.is_some()) {
+        versus_details(ui, v);
     }
     if let Some(left) = l.left_out {
         ui.label(

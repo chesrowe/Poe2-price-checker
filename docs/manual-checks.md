@@ -117,6 +117,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] The "worth" estimate looks right next to the trade site's listings for
       a few items you know the price of: a rare, a unique, a gem. Listings
       marked "not counted" are ones you'd skip too.
+- [ ] In game, the better/worse marks match what the listings' tooltips
+      show next to your item (seen in mock `preview` pictures on
+      2026-12-12, where listings copy the item with rolls changed).
 - [ ] The confidence and its reason match what the listings show (few
       sellers, prices far apart, and so on).
 ## M7: release (to come)

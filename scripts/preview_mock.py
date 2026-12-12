@@ -78,6 +78,7 @@ def main():
         if a.bulk:
             name += "-bulk"
         png = out / f"{name}.png"
+        server.mock.like = item.read_text(encoding="utf-8")
         cmd = [str(a.exe), "--config", str(config), "--cache-dir", str(cache), "preview",
                "--file", str(item), "--out", str(png), "--at", *map(str, a.at)]
         if a.hover is not None:

@@ -1,0 +1,344 @@
+//! How a listing compares with the item being priced, stat by stat: for
+//! each stat the search used, is the listing's roll higher or lower than
+//! the item's? A listing that is cheap because it is a worse item shows as
+//! such.
+
+use serde::Serialize;
+
+use crate::item::{ModKind, ParsedMod};
+use crate::matching::match_mods;
+use crate::pseudo::totals;
+use crate::query::{DpsKind, QueryPlan};
+use crate::trade::{ItemDetails, ModGroup};
+
+/// Rolls this close (as a share of the item's) count as the same.
+const SAME_SHARE: f64 = 0.02;
+
+/// The listing against the item, over the stats the search used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    /// At least one roll better, none worse.
+    Better,
+    /// At least one roll worse, none better.
+    Worse,
+    /// Some better, some worse.
+    Mixed,
+    /// Every roll about the same.
+    Same,
+}
+
+impl Verdict {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Better => "better rolls than yours",
+            Self::Worse => "worse rolls than yours",
+            Self::Mixed => "some rolls better, some worse",
+            Self::Same => "about the same rolls as yours",
+        }
+    }
+}
+
+/// One stat of the search, on both items.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StatVersus {
+    /// The stat as the item shows it.
+    pub text: String,
+    pub ours: f64,
+    /// The listing's roll, when it has the stat.
+    pub theirs: Option<f64>,
+    /// Higher is better (a filter with only a maximum means lower is).
+    pub higher_is_better: bool,
+}
+
+impl StatVersus {
+    /// +1 better, -1 worse, 0 about the same; `None` when the listing
+    /// lacks it.
+    pub fn sign(&self) -> Option<i8> {
+        let theirs = self.theirs?;
+        let close = self.ours.abs().max(1.0) * SAME_SHARE;
+        let up = if self.higher_is_better {
+            theirs - self.ours
+        } else {
+            self.ours - theirs
+        };
+        Some(if up > close {
+            1
+        } else if up < -close {
+            -1
+        } else {
+            0
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Versus {
+    /// `None` when no stat could be compared.
+    pub verdict: Option<Verdict>,
+    pub stats: Vec<StatVersus>,
+}
+
+/// Compares a listing with the item, over the stats `plan` has on.
+pub fn compare(plan: &QueryPlan, listing: &ItemDetails) -> Versus {
+    let mods: Vec<ParsedMod> = listing
+        .mods
+        .iter()
+        .map(|m| ParsedMod {
+            kind: kind_of(m.kind),
+            affix: None,
+            name: None,
+            tier: None,
+            rank: None,
+            tags: Vec::new(),
+            unique: false,
+            from_corruption: false,
+            lines: m
+                .text
+                .lines()
+                .map(|line| crate::item::ModLine {
+                    text: line.to_owned(),
+                    rolls: Vec::new(),
+                    unscalable: false,
+                    augmented: false,
+                })
+                .collect(),
+        })
+        .collect();
+    let matched = match_mods(&mods).stats;
+    let pseudo = totals(&matched);
+
+    // The listing's value for a stat: a total, or its rolls summed (an item
+    // can have one stat twice, and whatever kind the listing has it as: a
+    // fractured roll is still the roll).
+    let theirs = |key: &str| -> Option<f64> {
+        if key.starts_with("pseudo.") {
+            return pseudo.iter().find(|t| t.rule.id == key).map(|t| t.value);
+        }
+        let values: Vec<f64> = matched
+            .iter()
+            .filter(|m| m.trade_ids.iter().any(|t| stat_key(t) == key))
+            .filter_map(|m| m.value)
+            .collect();
+        (!values.is_empty()).then(|| values.iter().sum())
+    };
+
+    let mut stats = Vec::new();
+    if let Some(d) = plan.dps.as_ref().filter(|d| d.enabled) {
+        let (name, value) = match d.kind {
+            DpsKind::Pdps => ("Physical DPS", listing.pdps),
+            DpsKind::Edps => ("Elemental DPS", listing.edps),
+        };
+        stats.push(StatVersus {
+            text: format!("{name} ({:.0})", d.value),
+            ours: d.value,
+            theirs: value,
+            higher_is_better: true,
+        });
+    }
+    // One comparison a stat, the item's rolls of it summed as the listing's are.
+    let mut done: Vec<&str> = Vec::new();
+    for s in plan.stats.iter().filter(|s| s.enabled && s.value.is_some()) {
+        let Some(key) = s.trade_ids.first().map(|t| stat_key(t)) else {
+            continue;
+        };
+        if done.contains(&key) {
+            continue;
+        }
+        done.push(key);
+        let same: Vec<_> = plan
+            .stats
+            .iter()
+            .filter(|o| o.trade_ids.first().is_some_and(|t| stat_key(t) == key))
+            .filter(|o| o.value.is_some())
+            .collect();
+        stats.push(StatVersus {
+            text: same
+                .iter()
+                .map(|o| o.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" + "),
+            ours: same.iter().filter_map(|o| o.value).sum(),
+            theirs: s.trade_ids.iter().find_map(|id| theirs(stat_key(id))),
+            higher_is_better: !(s.min.is_none() && s.max.is_some()),
+        });
+    }
+
+    let signs: Vec<i8> = stats.iter().filter_map(StatVersus::sign).collect();
+    let up = signs.iter().any(|&s| s > 0);
+    let down = signs.iter().any(|&s| s < 0);
+    let verdict = (!signs.is_empty()).then_some(match (up, down) {
+        (true, true) => Verdict::Mixed,
+        (true, false) => Verdict::Better,
+        (false, true) => Verdict::Worse,
+        (false, false) => Verdict::Same,
+    });
+    Versus { verdict, stats }
+}
+
+/// A trade id without its kind (`explicit.stat_1` is `stat_1`), so a roll
+/// counts whatever kind it is; totals keep theirs (`pseudo.pseudo_total_life`).
+fn stat_key(id: &str) -> &str {
+    if id.starts_with("pseudo.") {
+        return id;
+    }
+    id.split_once('.').map_or(id, |(_, s)| s)
+}
+
+fn kind_of(group: ModGroup) -> ModKind {
+    match group {
+        ModGroup::Enchant => ModKind::Enchant,
+        ModGroup::Rune => ModKind::Rune,
+        ModGroup::Implicit => ModKind::Implicit,
+        ModGroup::Fractured => ModKind::Fractured,
+        ModGroup::Explicit => ModKind::Explicit,
+        ModGroup::Desecrated => ModKind::Desecrated,
+        ModGroup::Crafted => ModKind::Crafted,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ListingStatus;
+    use crate::query::{QueryOptions, build};
+    use crate::trade::ModLine;
+
+    fn plan() -> QueryPlan {
+        let path = format!(
+            "{}/../../fixtures/items/ee2_rare_item.txt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let item = crate::parse::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        build(
+            &item,
+            &QueryOptions {
+                stat_range_pct: 10,
+                listing_status: ListingStatus::Securable,
+                match_base_type: false,
+                collapse_listings: false,
+                trade_stats: None,
+            },
+        )
+    }
+
+    /// A listed bow with these explicit lines and elemental DPS.
+    fn listing(lines: &[&str], edps: f64) -> ItemDetails {
+        ItemDetails {
+            mods: lines
+                .iter()
+                .map(|t| ModLine {
+                    text: (*t).to_owned(),
+                    kind: ModGroup::Explicit,
+                    tier: None,
+                })
+                .collect(),
+            edps: Some(edps),
+            ..ItemDetails::default()
+        }
+    }
+
+    const SAME: [&str; 5] = [
+        "Adds 5 to 82 Lightning Damage",
+        "Adds 27 to 36 Fire Damage",
+        "Adds 9 to 13 Cold Damage",
+        "+57 to Accuracy Rating",
+        "15% increased Light Radius",
+    ];
+
+    #[test]
+    fn the_same_rolls_are_the_same() {
+        let v = compare(&plan(), &listing(&SAME, 103.0));
+        assert_eq!(v.verdict, Some(Verdict::Same), "{:#?}", v.stats);
+        assert!(v.stats.iter().all(|s| s.theirs.is_some()), "{:#?}", v.stats);
+        assert_eq!(v.stats[0].text, "Elemental DPS (103)");
+    }
+
+    #[test]
+    fn higher_rolls_are_better_and_lower_worse() {
+        let mut better = SAME;
+        better[0] = "Adds 5 to 95 Lightning Damage";
+        let v = compare(&plan(), &listing(&better, 110.0));
+        assert_eq!(v.verdict, Some(Verdict::Better));
+
+        let mut worse = SAME;
+        worse[0] = "Adds 5 to 60 Lightning Damage";
+        let v = compare(&plan(), &listing(&worse, 90.0));
+        assert_eq!(v.verdict, Some(Verdict::Worse));
+        let lightning = v
+            .stats
+            .iter()
+            .find(|s| s.text.contains("Lightning"))
+            .unwrap();
+        assert_eq!((lightning.ours, lightning.theirs), (43.5, Some(32.5)));
+
+        let mut mixed = better;
+        mixed[1] = "Adds 20 to 31 Fire Damage";
+        assert_eq!(
+            compare(&plan(), &listing(&mixed, 103.0)).verdict,
+            Some(Verdict::Mixed)
+        );
+    }
+
+    #[test]
+    fn a_stat_rolled_twice_is_compared_as_one_total() {
+        let path = format!(
+            "{}/../../fixtures/items/ee2_armour_high_value_rare_item.txt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(path).unwrap();
+        let item = crate::parse::parse(&text).unwrap();
+        let plan = build(
+            &item,
+            &QueryOptions {
+                stat_range_pct: 10,
+                listing_status: ListingStatus::Securable,
+                match_base_type: false,
+                collapse_listings: false,
+                trade_stats: None,
+            },
+        );
+        // The item's own mods, as a listing of it would show them.
+        let same = ItemDetails {
+            mods: item
+                .mods
+                .iter()
+                .map(|m| ModLine {
+                    text: m
+                        .lines
+                        .iter()
+                        .map(|l| l.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    kind: match m.kind {
+                        ModKind::Implicit => ModGroup::Implicit,
+                        ModKind::Rune => ModGroup::Rune,
+                        _ => ModGroup::Explicit,
+                    },
+                    tier: None,
+                })
+                .collect(),
+            ..ItemDetails::default()
+        };
+        let v = compare(&plan, &same);
+        assert_eq!(v.verdict, Some(Verdict::Same), "{:#?}", v.stats);
+        assert!(
+            v.stats.iter().any(|s| s.text.contains(" + ")),
+            "a stat rolled twice is one line: {:#?}",
+            v.stats
+        );
+    }
+
+    #[test]
+    fn a_stat_the_listing_lacks_is_left_out() {
+        let v = compare(&plan(), &listing(&SAME[..2], 103.0));
+        let cold = v.stats.iter().find(|s| s.text.contains("Cold")).unwrap();
+        assert_eq!(cold.theirs, None);
+        assert_eq!(v.verdict, Some(Verdict::Same));
+        let mut off = plan();
+        off.dps = None;
+        off.stats.iter_mut().for_each(|s| s.enabled = false);
+        let nothing = compare(&off, &listing(&SAME, 1.0));
+        assert_eq!(nothing.verdict, None);
+    }
+}

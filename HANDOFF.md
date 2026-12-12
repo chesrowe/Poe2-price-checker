@@ -18,6 +18,7 @@ first for the rules.
 | M6+ EE2 features: seller dots, "×N", price fixing, item filters, pseudo totals, poe.ninja trends, collapse, bulk exchange | seen in mock `preview` pictures; fee rule, afk status, collapse and the exchange seen live | branch `ee2-features` |
 | M6+ Sell-price estimate with confidence | seen in mock `preview` pictures, not live or in game | `better-estimate` (off `ee2-features`) |
 | M6+ Item pictures in the panel's title | seen in mock `preview` pictures (art from this PC's install), not in game | `item-icons` (off `better-estimate`) |
+| M6+ Better/worse mark on each listing | seen in mock `preview` pictures, not live or in game | `item-icons` |
 | M7 Polish, release build | not started | |
 
 `gui-wip`, `currency-icons` and `listing-tooltips` were merged into `main`
@@ -27,7 +28,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 on `item-icons`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 and 20 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -139,6 +140,17 @@ hand is ticked in `docs/manual-checks.md`.
     the index is opened once for every art EE2 names, and again for one it
     doesn't. PNGs in `icons/items/`, cleared when `icons::update` sees a new
     index stamp. `preview` waits for the picture (or its absence).
+20. **Better/worse marks** (`versus.rs`, `Listing.versus`, set in
+    `Pricer::search_in`): each listing's mod texts are matched like the
+    item's (`matching::match_mods`), pseudo totals worked out the same way
+    (`pseudo::totals`), and DPS read from the fetch's `extended`. For each
+    stat the plan has on, the item's rolls of that stat (kind ignored) are
+    summed and compared with the listing's: better, worse, mixed or same
+    (within 2%). A stat with only a maximum counts lower as better. The row
+    shows the word, the tooltip a line a stat. `mock_sites.py` now lists
+    copies of the priced item (`Mock.like`, set by `preview_mock.py`) with
+    rolls the same, higher, lower, or mixed by turns. Not yet: letting the
+    estimate weigh listings by how alike they are.
 
 ## Next steps
 
@@ -150,9 +162,8 @@ hand is ticked in `docs/manual-checks.md`.
    minimum for the bulk exchange (EE2's stack-size filter).
 3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
    poe2scout, poe.ninja, player complaints), best first:
-   - a better/worse mark on each listing against the item's own rolls
-     (the item's mods and each listing's are both at hand), which would
-     also let the estimate weigh close matches more;
+   - (done: item 20) let the estimate weigh listings by how alike they
+     are, now that each has a better/worse mark;
    - mod tier badges on stat filters, and EE2's "empty prefix/suffix"
      filter (pseudo `# Empty Prefix Modifiers`) for magic and rare items;
    - EE2's armour/evasion/ES filters at 20% quality (`item-property.ts`,
