@@ -365,6 +365,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         }
         plan.dps = dps_filter(item);
         add_totals(&mut plan, &matched.stats, options);
+        add_empty_affixes(&mut plan, item, category, options);
     } else {
         // Currency and the like: the base type is the item.
         plan.base_type = item.base_type.clone();
@@ -405,6 +406,76 @@ fn add_totals(plan: &mut QueryPlan, stats: &[MatchedStat], options: &QueryOption
         }
     });
     plan.stats.splice(0..0, filters);
+}
+
+/// The trade site's counts of open affixes (EE2's "has empty prefix/suffix").
+const EMPTY_PREFIXES: &str = "pseudo.pseudo_number_of_empty_prefix_mods";
+const EMPTY_SUFFIXES: &str = "pseudo.pseudo_number_of_empty_suffix_mods";
+
+/// The most prefixes (and suffixes) an item of this rarity and category
+/// can have: magic one, rare three, a rare jewel two.
+fn affix_limit(rarity: &Rarity, category: Option<&str>) -> Option<usize> {
+    match rarity {
+        Rarity::Magic => Some(1),
+        Rarity::Rare if category == Some("jewel") => Some(2),
+        Rarity::Rare => Some(3),
+        _ => None,
+    }
+}
+
+/// For a magic or rare item that can still be crafted on, a filter for each
+/// kind of affix it has room for: "at least one empty prefix" and the like,
+/// off at first (EE2's buttons). Waystones and tablets, and copies that
+/// don't say which mods are prefixes, get none.
+fn add_empty_affixes(
+    plan: &mut QueryPlan,
+    item: &ParsedItem,
+    category: Option<&str>,
+    options: &QueryOptions,
+) {
+    let f = &item.flags;
+    let fixed = f.corrupted || f.mirrored || f.unidentified || f.unmodifiable || f.sanctified;
+    if fixed || category.is_none_or(|c| c.starts_with("map.")) {
+        return;
+    }
+    let Some(limit) = affix_limit(&item.rarity, category) else {
+        return;
+    };
+    let count = |affix: Affix| item.mods.iter().filter(|m| m.affix == Some(affix)).count();
+    let (prefixes, suffixes) = (count(Affix::Prefix), count(Affix::Suffix));
+    if prefixes + suffixes == 0 {
+        return;
+    }
+    for (n, (open, id, kind)) in [
+        (limit.saturating_sub(prefixes), EMPTY_PREFIXES, "Prefix"),
+        (limit.saturating_sub(suffixes), EMPTY_SUFFIXES, "Suffix"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if open == 0 || options.trade_stats.is_some_and(|list| !list.has(id)) {
+            continue;
+        }
+        plan.stats.push(StatFilter {
+            text: format!(
+                "{open} Empty {kind} Modifier{}",
+                if open == 1 { "" } else { "s" }
+            ),
+            kind: ModKind::Pseudo,
+            // Apart from the item's own mods and its totals.
+            mod_index: usize::MAX - 100 - n,
+            tier: None,
+            affix: None,
+            trade_ids: vec![id.to_owned()],
+            value: Some(open as f64),
+            // At least one open, as EE2's button asks.
+            min: Some(1.0),
+            max: None,
+            option: None,
+            inverted: false,
+            enabled: false,
+        });
+    }
 }
 
 /// The mod kinds a rare's default search includes (spec: explicit, implicit,
@@ -804,7 +875,7 @@ mod tests {
         let off: Vec<_> = p
             .stats
             .iter()
-            .filter(|s| !s.enabled)
+            .filter(|s| !s.enabled && s.kind != ModKind::Pseudo)
             .map(|s| s.mod_index)
             .collect();
         assert_eq!(off, [1, 1]);
@@ -933,6 +1004,7 @@ mod tests {
         let on: Vec<(&str, bool)> = p
             .stats
             .iter()
+            .filter(|s| !s.text.contains("Empty"))
             .map(|s| (s.text.as_str(), s.enabled))
             .collect();
         assert_eq!(
@@ -943,6 +1015,59 @@ mod tests {
                 ("+40 to maximum Mana", true),
                 ("+30% to Fire Resistance", false),
             ]
+        );
+    }
+
+    #[test]
+    fn open_affixes_can_be_searched_for() {
+        let empties = |text: &str| -> Vec<(String, bool, Option<f64>)> {
+            plan(text)
+                .stats
+                .iter()
+                .filter(|s| s.trade_ids[0].contains("empty"))
+                .map(|s| (s.text.clone(), s.enabled, s.min))
+                .collect()
+        };
+        let ring = "Item Class: Rings\nRarity: Rare\nX\nSapphire Ring\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"a\" }\n+60(50-69) to maximum Life\n{ Suffix Modifier \"b\" }\n+30(26-30)% to Fire Resistance\n";
+        assert_eq!(
+            empties(ring),
+            [
+                ("2 Empty Prefix Modifiers".to_owned(), false, Some(1.0)),
+                ("2 Empty Suffix Modifiers".to_owned(), false, Some(1.0)),
+            ],
+            "off at first, asking for at least one"
+        );
+        let full_prefixes = ring.replace(
+            "{ Suffix",
+            "{ Prefix Modifier \"c\" }\n+20 to maximum Mana\n{ Prefix Modifier \"d\" }\n+10 to Armour\n{ Suffix",
+        );
+        assert_eq!(
+            empties(&full_prefixes),
+            [("2 Empty Suffix Modifiers".to_owned(), false, Some(1.0))]
+        );
+        let mut ticked = plan(ring);
+        for s in &mut ticked.stats {
+            s.enabled = s.trade_ids[0] == EMPTY_SUFFIXES;
+        }
+        let sent = serde_json::to_value(ticked.to_request()).unwrap();
+        assert_eq!(
+            sent["query"]["stats"][0]["filters"][0],
+            serde_json::json!({"id": EMPTY_SUFFIXES, "value": {"min": 1}})
+        );
+        let corrupted = format!("{ring}--------\nCorrupted\n");
+        assert!(
+            empties(&corrupted).is_empty(),
+            "a corrupted item can't be crafted on"
+        );
+        let magic = include_str!("../../../fixtures/items/ee2_magic_item.txt");
+        assert!(
+            empties(magic).is_empty(),
+            "a magic item with both its affixes"
+        );
+        let plain = "Item Class: Rings\nRarity: Rare\nX\nSapphire Ring\n--------\nItem Level: 80\n--------\n+60 to maximum Life\n";
+        assert!(
+            empties(plain).is_empty(),
+            "a copy without affix headers says nothing"
         );
     }
 

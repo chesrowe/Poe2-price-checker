@@ -68,7 +68,11 @@ poe2-pricer                             # the overlay (Windows)
 The overlay: run the game in Windowed Fullscreen (nothing can be drawn over
 exclusive fullscreen), hover an item and press the hotkey. The panel opens by
 the cursor without taking the keyboard from the game; click it to edit the
-filters. Each stat filter shows its mod's tier as EE2 does: "T1" (the best)
+filters. A magic or rare item that can still be crafted on (not corrupted,
+mirrored, sanctified or unidentified) gets "N Empty Prefix Modifiers" and
+"N Empty Suffix Modifiers" filters for the room it has (EE2's "has empty
+prefix/suffix"): off at first, ticked they find listings with at least one
+open. Each stat filter shows its mod's tier as EE2 does: "T1" (the best)
 filled yellow, "T2" outlined yellow, lower tiers grey; waystones and tablets
 show none. Hover a listing to see that item: its properties, its mods with
 their tiers (`P8` a prefix of tier 8, `S3` a suffix; tiers 1 and 2 in

@@ -28,7 +28,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 22 on `item-icons`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 23 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -163,6 +163,15 @@ hand is ticked in `docs/manual-checks.md`.
     `map.*` categories. The listing tooltip's `P1`/`S2` tiers are yellow
     too. Assumes tier 1 is the best in PoE2's copy, as EE2 does (the low
     dagger in `fetch_recorded.json` has P8 to P10, which fits).
+23. **Empty affix filters** (`query::add_empty_affixes`): for a magic or
+    rare item not corrupted, mirrored, unmodifiable, sanctified or
+    unidentified, and not a waystone or tablet, one pseudo filter for open
+    prefixes and one for open suffixes
+    (`pseudo.pseudo_number_of_empty_prefix_mods` / `_suffix_mods`, in the
+    live stat list), off, min 1. Room: magic 1, rare 3, rare jewel 2 (a
+    guess: check a rare jewel in game). Only when the copy names affixes
+    (the advanced copy does). EE2's third button, "any empty affix"
+    (`pseudo_number_of_empty_affix_mods`), isn't added.
 
 ## Next steps
 
@@ -174,8 +183,6 @@ hand is ticked in `docs/manual-checks.md`.
    minimum for the bulk exchange (EE2's stack-size filter).
 3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
    poe2scout, poe.ninja, player complaints), best first:
-   - EE2's "empty prefix/suffix" filter (pseudo `# Empty Prefix
-     Modifiers`) for magic and rare items (tier badges: done, item 22);
    - EE2's armour/evasion/ES filters at 20% quality (`item-property.ts`,
      `calc-q20.ts`); pDPS/eDPS exist already;
    - rares not searched until Search is pressed (EE2's
