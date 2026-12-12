@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use pricer_core::query::QueryPlan;
 use pricer_core::{Config, ParsedItem};
 use pricer_net::NetError;
-use pricer_net::pricer::{Check, Pricer, TradeQuote};
+use pricer_net::pricer::{BulkQuote, Check, Pricer, TradeQuote};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -39,6 +39,11 @@ pub enum ToUi {
     Searched {
         id: u64,
         result: Result<Box<TradeQuote>, NetError>,
+    },
+    /// The bulk exchange's offers for the check `id`'s item.
+    Bulk {
+        id: u64,
+        result: Result<Box<BulkQuote>, NetError>,
     },
     Failed {
         anchor: Anchor,
@@ -194,6 +199,16 @@ impl Worker {
         self.spawn(async move {
             let result = pricer.search(plan).await.map(Box::new);
             worker.send(ToUi::Searched { id, result });
+        });
+    }
+
+    /// Asks the bulk exchange about the check `id`'s item.
+    pub fn bulk(self: &Arc<Self>, id: u64, item: ParsedItem) {
+        let Ok(pricer) = self.pricer() else { return };
+        let worker = Arc::clone(self);
+        self.spawn(async move {
+            let result = pricer.bulk(&item).await.map(Box::new);
+            worker.send(ToUi::Bulk { id, result });
         });
     }
 

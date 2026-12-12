@@ -31,6 +31,8 @@ pub struct Preview {
     pub hover_row: Option<usize>,
     /// Where the "cursor" is, in physical pixels: the panel opens beside it.
     pub at: (i32, i32),
+    /// Press "Bulk offers" when poe.ninja prices the item, and wait for them.
+    pub bulk: bool,
 }
 
 pub(super) struct State {

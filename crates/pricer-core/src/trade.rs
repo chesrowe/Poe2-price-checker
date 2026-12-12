@@ -97,6 +97,32 @@ pub struct Query {
     pub filters: Filters,
 }
 
+/// A bulk exchange search (`POST /api/trade2/exchange/poe2/{league}`):
+/// sellers offering `want` for any of `have`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExchangeRequest {
+    pub engine: &'static str,
+    pub query: ExchangeQuery,
+    pub sort: ExchangeSort,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExchangeQuery {
+    pub status: Choice,
+    /// What the buyer pays with: currency ids, e.g. `divine`.
+    pub have: Vec<String>,
+    /// What the buyer gets: the item's id, e.g. `chaos`.
+    pub want: Vec<String>,
+    /// The least stock an offer may have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExchangeSort {
+    pub have: &'static str,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StatGroup {
     #[serde(rename = "type")]
@@ -356,6 +382,35 @@ impl CurrencyList {
     }
 }
 
+/// Every id the trade site's static list has (currency, runes, essences,
+/// fragments...), by name: what a bulk exchange `want`s.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TradeTags {
+    by_name: HashMap<String, String>,
+}
+
+impl TradeTags {
+    /// Reads `GET /api/trade2/data/static`.
+    pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
+        let response: StaticResponse = serde_json::from_str(json)?;
+        let by_name = response
+            .result
+            .into_iter()
+            .flat_map(|c| c.entries)
+            .filter(|e| !e.text.is_empty())
+            .map(|e| (e.text.to_lowercase(), e.id))
+            .collect();
+        Ok(Self { by_name })
+    }
+
+    /// The id for an item's name, e.g. `Chaos Orb` -> `chaos`.
+    pub fn id_for(&self, name: &str) -> Option<&str> {
+        self.by_name
+            .get(&name.trim().to_lowercase())
+            .map(String::as_str)
+    }
+}
+
 /// The game file an image link is rendered from. The link's middle segment
 /// is base64url JSON like `[25,14,{"f":"2DItems/Currency/CurrencyAddModToRare",
 /// "scale":1,"realm":"poe2"}]`, whose `f` is the art path without `Art/` and
@@ -443,6 +498,103 @@ pub struct SearchResult {
     pub total: u64,
     #[serde(default)]
     pub inexact: bool,
+}
+
+/// The answer to an [`ExchangeRequest`]. The site sends `result` as an
+/// object keyed by id, in its sort order; it is read as a list, in that
+/// order, and an array is accepted too.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct ExchangeResponse {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default, deserialize_with = "results_in_order")]
+    pub result: Vec<ExchangeResult>,
+    #[serde(default)]
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct ExchangeResult {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub listing: ExchangeListing,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct ExchangeListing {
+    /// When the offer was indexed, ISO 8601.
+    #[serde(default)]
+    pub indexed: Option<String>,
+    #[serde(default)]
+    pub account: Account,
+    #[serde(default)]
+    pub offers: Vec<Offer>,
+}
+
+/// One trade a seller offers: `exchange` is what the buyer pays, `item`
+/// what they get (with the seller's stock of it).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct Offer {
+    #[serde(default)]
+    pub exchange: OfferSide,
+    #[serde(default)]
+    pub item: OfferSide,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct OfferSide {
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub amount: f64,
+    #[serde(default)]
+    pub stock: Option<f64>,
+}
+
+/// An object's values in the order written (or an array's items); `null`s
+/// and entries that don't read are left out.
+fn results_in_order<'de, D>(d: D) -> Result<Vec<ExchangeResult>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct InOrder;
+    impl<'de> serde::de::Visitor<'de> for InOrder {
+        type Value = Vec<ExchangeResult>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("an object or array of exchange results")
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some((_, value)) =
+                map.next_entry::<serde::de::IgnoredAny, serde_json::Value>()?
+            {
+                if let Ok(r) = serde_json::from_value(value) {
+                    out.push(r);
+                }
+            }
+            Ok(out)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::new();
+            while let Some(value) = seq.next_element::<serde_json::Value>()? {
+                if let Ok(r) = serde_json::from_value(value) {
+                    out.push(r);
+                }
+            }
+            Ok(out)
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+    }
+    d.deserialize_any(InOrder)
 }
 
 /// `GET /api/trade2/fetch/{ids}?query={id}`.
@@ -761,6 +913,16 @@ mod tests {
             display_mode: 3,
         };
         assert_eq!(stack.text(), "Stack Size: 3/10");
+    }
+
+    #[test]
+    fn trade_tags_name_every_category_s_ids() {
+        let json = include_str!("../../../fixtures/http/trade/static.json");
+        let tags = TradeTags::from_json(json).unwrap();
+        assert_eq!(tags.id_for("Chaos Orb"), Some("chaos"));
+        assert_eq!(tags.id_for(" exalted orb "), Some("exalted"));
+        assert_eq!(tags.id_for("Runic Splinter"), Some("runic-splinter"));
+        assert_eq!(tags.id_for("Mirror of Kalandra Shard"), None);
     }
 
     #[test]

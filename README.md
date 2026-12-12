@@ -59,7 +59,7 @@ poe.ninja's in `fixtures/http/ninja/` are recorded.
 poe2-pricer config                      # show the settings, writing the defaults on first run
 poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` reads stdin)
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
-poe2-pricer check --file item.txt       # price it; --league, --json, --file again for more
+poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
 poe2-pricer icons                       # extract the currency icons from the game's files
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer                             # the overlay (Windows)
@@ -73,8 +73,11 @@ tiers (`P8` a prefix of tier 8, `S3` a suffix), the seller's note and whether
 they are online.
 
 Each listing row has a dot by its age: blue for an instant buyout, green for
-a seller online, orange for one away (AFK), red for one offline. "×3" means
-the seller listed it three times at that price. When most listings ask a token
+a seller online, orange for one away (AFK), red for one offline. Searches ask
+the trade site for one listing a seller (EE2's "collapse listings"), so each
+fetch reaches more sellers; untick "one a seller" (or set
+`collapse_listings = false`) to see repeats, where "×3" means the seller
+listed it three times at that price. When most listings ask a token
 price in some lesser currency (price fixing), a red line says so, with a
 button that searches exalted and divine prices only.
 
@@ -83,18 +86,23 @@ whole item class), item level, quality, rune sockets, gem level and
 corruption, each with a checkbox and a minimum. Below them are the listing
 status (instant buyout, instant or in person, seller online, any), how
 recently it was listed, and the currency of the price. Change any and press
-Search. Rares and other gear search pseudo totals where they have them
-(total elemental and chaos resistance, total life and mana, total strength,
-dexterity and intelligence), in place of the mods they add up, which are
-listed unticked below them. A poe.ninja price shows its change over the last
-7 days, with a small chart. The tray icon's menu has Settings, Reload data, the logs
+Search. Rares and other gear search pseudo totals where they have them, in
+place of the mods they add up, which are listed unticked below them. As in
+EE2, total elemental and chaos resistance and total life start ticked; total
+mana and the attribute totals are listed unticked, and chaos resistance from
+a rune alone starts unticked. A poe.ninja price shows its change over the last
+7 days, with a small chart. For currency, runes and other stackables,
+"Bulk offers" asks the trade site's bulk exchange (one request, only when
+pressed): what sellers ask in exalted, divine and chaos, cheapest per item
+first, with the size of one trade, their stock and whether they are online. The tray icon's menu has Settings, Reload data, the logs
 folder and Quit; Settings also has a box to price pasted item text without the
 game.
 
 `preview` runs the overlay's own code without the game, the hotkey or a
 mouse: it prices the item text, opens the panel, saves the panel's rendered
 frame as a PNG and quits. `--hover N` shows listing N's tooltip (0 is the
-first), `--at X Y` puts the panel by that point on the screen. It sends the
+first), `--bulk` presses "Bulk offers" for a stackable, `--at X Y` puts the
+panel by that point on the screen. It sends the
 same requests a check does, and needs no tray or hotkey, so it can run
 beside the overlay.
 

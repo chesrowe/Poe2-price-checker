@@ -1,4 +1,5 @@
-//! The trade site client: leagues, the stat list, search and fetch.
+//! The trade site client: leagues, the stat list, search and fetch, and the
+//! bulk exchange.
 //!
 //! These are the endpoints the trade website itself calls; they can change
 //! without notice. Everything above talks to them through [`TradeClient`].
@@ -13,8 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use pricer_core::trade::{
-    CurrencyList, ErrorBody, FetchResponse, FetchResult, League, LeaguesResponse, SearchResult,
-    TradeRequest, TradeStatList,
+    CurrencyList, ErrorBody, ExchangeRequest, ExchangeResponse, FetchResponse, FetchResult, League,
+    LeaguesResponse, SearchResult, TradeRequest, TradeStatList, TradeTags,
 };
 use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
@@ -34,6 +35,9 @@ pub const BASE_URL: &str = "https://www.pathofexile.com";
 /// website's own URL. `tests/live.rs`'s `probe_search_paths` checks both.
 pub const SEARCH_PATH: &[&str] = &["api", "trade2", "search", "poe2"];
 pub const FETCH_PATH: &[&str] = &["api", "trade2", "fetch"];
+/// The bulk exchange, before the league (checked live on 2026-12-12; EE2
+/// leaves out the `poe2`).
+pub const EXCHANGE_PATH: &[&str] = &["api", "trade2", "exchange", "poe2"];
 pub const LEAGUES_PATH: &[&str] = &["api", "trade2", "data", "leagues"];
 pub const STATS_PATH: &[&str] = &["api", "trade2", "data", "stats"];
 pub const STATIC_PATH: &[&str] = &["api", "trade2", "data", "static"];
@@ -63,6 +67,8 @@ type SavedLimits = BTreeMap<String, BTreeMap<Policy, Snapshot>>;
 pub enum Policy {
     Search,
     Fetch,
+    /// The bulk exchange (the site's `trade-exchange-request-limit`).
+    Exchange,
     /// The league and stat lists.
     Data,
 }
@@ -71,7 +77,7 @@ impl Policy {
     fn initial_limiter(self) -> Limiter {
         match self {
             // Until the server says otherwise, EE2's one per 5 s.
-            Policy::Search | Policy::Fetch => Limiter::default(),
+            Policy::Search | Policy::Fetch | Policy::Exchange => Limiter::default(),
             // Start-up reads two lists; don't make it wait 5 s between them.
             Policy::Data => Limiter::new(vec![Rule {
                 max_hits: 4,
@@ -147,6 +153,7 @@ pub struct HttpTradeClient {
     limiters: Mutex<HashMap<Policy, Limiter>>,
     searches: Mutex<TtlCache<String, SearchResult>>,
     fetches: Mutex<TtlCache<String, Vec<FetchResult>>>,
+    exchanges: Mutex<TtlCache<String, ExchangeResponse>>,
     disk: Option<DiskCache>,
     sent: AtomicU64,
 }
@@ -173,6 +180,7 @@ impl HttpTradeClient {
             limiters: Mutex::new(limiters),
             searches: Mutex::new(TtlCache::new(RESULT_TTL)),
             fetches: Mutex::new(TtlCache::new(RESULT_TTL)),
+            exchanges: Mutex::new(TtlCache::new(RESULT_TTL)),
             disk,
             sent: AtomicU64::new(0),
         })
@@ -317,6 +325,42 @@ impl HttpTradeClient {
         })
     }
 
+    /// Every id the static list has, by name (what the exchange takes).
+    pub async fn trade_tags(&self) -> Result<TradeTags, NetError> {
+        let body = self.data("static", STATIC_PATH, STATS_MAX_AGE).await?;
+        TradeTags::from_json(&body).map_err(|e| NetError::Unexpected {
+            service: SERVICE,
+            message: e.to_string(),
+        })
+    }
+
+    /// A bulk exchange search; its answer holds the offers themselves, so
+    /// nothing is fetched after it. Reused for [`RESULT_TTL`] like a search.
+    pub async fn exchange(
+        &self,
+        league: &str,
+        request: &ExchangeRequest,
+    ) -> Result<ExchangeResponse, NetError> {
+        let body = serde_json::to_string(request).map_err(|e| NetError::Unexpected {
+            service: SERVICE,
+            message: e.to_string(),
+        })?;
+        let key = format!("{league}\n{body}");
+        if let Some(hit) = self.exchanges.lock().unwrap().get(&key) {
+            return Ok(hit);
+        }
+        let response: ExchangeResponse = self
+            .send(
+                Policy::Exchange,
+                Method::POST,
+                self.url(EXCHANGE_PATH, &[league]),
+                Some(body),
+            )
+            .await?;
+        self.exchanges.lock().unwrap().insert(key, response.clone());
+        Ok(response)
+    }
+
     /// A data list, from disk while it is younger than `max_age`.
     async fn data(&self, key: &str, path: &[&str], max_age: Duration) -> Result<String, NetError> {
         let cached = self.disk.as_ref().and_then(|d| d.get(key));
@@ -414,6 +458,15 @@ pub fn search_page_url(league: &str, search_id: &str) -> String {
     url.path_segments_mut()
         .expect("an http URL")
         .extend(["trade2", "search", "poe2", league, search_id]);
+    url.to_string()
+}
+
+/// The trade site's page for a bulk exchange search.
+pub fn exchange_page_url(league: &str, query_id: &str) -> String {
+    let mut url = Url::parse(BASE_URL).expect("a valid constant");
+    url.path_segments_mut()
+        .expect("an http URL")
+        .extend(["trade2", "exchange", "poe2", league, query_id]);
     url.to_string()
 }
 

@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
+use pricer_core::bulk::{self, BulkBook};
 use pricer_core::item::ParsedItem;
 use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
@@ -97,6 +98,15 @@ pub struct TradeQuote {
     pub widened: bool,
     /// Why poe.ninja didn't price it, when it might have.
     pub note: Option<String>,
+}
+
+/// What the bulk exchange offers for a stackable.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BulkQuote {
+    pub league: String,
+    /// The exchange search on the trade site, to open in a browser.
+    pub url: String,
+    pub book: BulkBook,
 }
 
 pub struct Pricer {
@@ -283,6 +293,28 @@ impl Pricer {
             dropped,
             widened,
             note: None,
+        })
+    }
+
+    /// The bulk exchange's offers for a stackable: one request, sent only
+    /// when asked for (the overlay's button, `check --bulk`).
+    pub async fn bulk(&self, item: &ParsedItem) -> Result<BulkQuote, NetError> {
+        let name = match route(item) {
+            Route::Exchange { name, .. } => name,
+            _ => item.name.clone(),
+        };
+        let league = self.league().await?;
+        let tags = self.trade.trade_tags().await?;
+        let want = tags
+            .id_for(&name)
+            .ok_or_else(|| NetError::NotExchanged { name: name.clone() })?
+            .to_owned();
+        let request = bulk::request(&want, self.config.listing_status, None);
+        let response = self.trade.exchange(&league, &request).await?;
+        Ok(BulkQuote {
+            url: trade::exchange_page_url(&league, &response.id),
+            book: bulk::summarize(&response, &want, SystemTime::now()),
+            league,
         })
     }
 

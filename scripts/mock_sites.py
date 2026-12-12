@@ -24,6 +24,11 @@ depends on the scenario:
               looks like. A search with a currency filter gets varied ones.
 - `empty`:    the search finds nothing.
 
+The bulk exchange answers with the recorded (anonymised) offers, turned into
+offers of what was asked for, paid in turn in each currency the buyer has;
+nothing in the `empty` scenario. A search with `collapse` on keeps one
+listing a seller.
+
 poe.ninja serves `fixtures/http/ninja`: its leagues, the Currency, Runes and
 UncutGems exchange overviews, and empty answers for the rest.
 
@@ -151,6 +156,25 @@ class Mock:
             )
         return {"result": out}
 
+    def exchange(self, body):
+        """The recorded bulk exchange answer, made to offer what was asked
+        for, paid in what the buyer has (empty in the `empty` scenario)."""
+        recorded = json.loads((ROOT / "trade" / "exchange_recorded.json").read_bytes())
+        if self.scenario == "empty":
+            return {"id": "mock", "result": {}, "total": 0}
+        try:
+            query = json.loads(body)["query"]
+            want, have = query["want"][0], query["have"]
+        except (ValueError, KeyError, IndexError):
+            return {"error": {"code": 2, "message": "bad exchange query"}}
+        results = {}
+        for n, (key, r) in enumerate(recorded["result"].items()):
+            offer = r["listing"]["offers"][0]
+            offer["item"]["currency"] = want
+            offer["exchange"]["currency"] = have[n % len(have)]
+            results[key] = r
+        return {"id": "mock-exchange", "result": results, "total": len(results)}
+
     def handler(mock):
         class Handler(BaseHTTPRequestHandler):
             def send(self, data, status=200, trade=True):
@@ -201,13 +225,27 @@ class Mock:
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 mock.note("POST", self.path, body)
+                if "/exchange/" in self.path:
+                    return self.send(mock.exchange(body))
+                collapse = False
                 try:
                     filters = json.loads(body)["query"].get("filters", {})
-                    price = filters.get("trade_filters", {}).get("filters", {}).get("price", {})
-                    mock.priced_in = price.get("option")
+                    trade = filters.get("trade_filters", {}).get("filters", {})
+                    mock.priced_in = trade.get("price", {}).get("option")
+                    collapse = trade.get("collapse", {}).get("option") == "true"
                 except (ValueError, KeyError, AttributeError):
                     mock.priced_in = None
                 ids = [f"L{i}" for i in range(mock.results)]
+                if collapse:
+                    # One listing a seller: the varied list's repeats go.
+                    seen = set()
+                    kept = []
+                    for i in range(mock.results):
+                        seller = VARIED[i][0] if i < len(VARIED) else i
+                        if mock.scenario != "varied" or seller not in seen:
+                            kept.append(f"L{i}")
+                        seen.add(seller)
+                    ids = kept
                 self.send({"id": "mock", "result": ids, "total": mock.results})
 
             def log_message(self, *args):

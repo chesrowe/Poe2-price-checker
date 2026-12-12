@@ -100,3 +100,107 @@ async fn probe_search_paths() {
     }
     println!("SEARCH_PATH is {:?}", trade::SEARCH_PATH);
 }
+
+/// Which bulk exchange path the site takes, and its answer's shape. With
+/// `POE2_PRICER_SAVE` set, the first good answer is written there.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn probe_exchange_paths() {
+    let http = pricer_net::http::client(&contact()).unwrap();
+    let body = r#"{"engine":"new","query":{"status":{"option":"online"},"have":["exalted","divine"],"want":["chaos"]},"sort":{"have":"asc"}}"#;
+    for path in ["api/trade2/exchange/poe2", "api/trade2/exchange"] {
+        let url = format!(
+            "{}/{path}/{}",
+            trade::BASE_URL,
+            league().replace(' ', "%20")
+        );
+        let response = http
+            .post(&url)
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        for (name, value) in response.headers() {
+            if name.as_str().starts_with("x-rate-limit") || name == "retry-after" {
+                println!("  {name}: {}", value.to_str().unwrap_or("?"));
+            }
+        }
+        let text = response.text().await.unwrap_or_default();
+        println!(
+            "{path}: HTTP {status}: {} bytes, {}",
+            text.len(),
+            text.chars().take(120).collect::<String>()
+        );
+        if status.is_success() {
+            if let Ok(file) = std::env::var("POE2_PRICER_SAVE") {
+                std::fs::write(file, &text).unwrap();
+            }
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+    }
+}
+
+/// What `trade_filters.collapse` does: the same search with and without it,
+/// and how many accounts the first ten listings come from.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn collapse_by_account() {
+    let trade = HttpTradeClient::new(&contact(), trade::BASE_URL, None).unwrap();
+    let item = pricer_core::parse(
+        "Item Class: Rings\nRarity: Normal\nSapphire Ring\n--------\nItem Level: 1\n",
+    )
+    .unwrap();
+    let mut request =
+        build(&item, &QueryOptions::from_config(&Config::default(), None)).to_request();
+    request.query.status = pricer_core::trade::Choice::new("online");
+    let mut lists: Vec<pricer_core::trade::SearchResult> = Vec::new();
+    for collapse in [false, true] {
+        let trade_filters = request
+            .query
+            .filters
+            .trade_filters
+            .get_or_insert_with(Default::default);
+        trade_filters.filters.collapse = collapse.then(|| pricer_core::trade::Choice::flag(true));
+        println!("{}", serde_json::to_string(&request).unwrap());
+        let found = trade.search(&league(), &request).await.unwrap();
+        println!(
+            "collapse {collapse}: total {}, {} ids",
+            found.total,
+            found.result.len()
+        );
+        lists.push(found);
+    }
+    let (plain, collapsed) = (&lists[0], &lists[1]);
+    let same = plain
+        .result
+        .iter()
+        .filter(|id| collapsed.result.contains(id))
+        .count();
+    println!("{same} of {} ids in both", plain.result.len());
+    // Ten of the ids only the plain search has: whose are they, and does
+    // the collapsed search have those accounts?
+    let only: Vec<String> = plain
+        .result
+        .iter()
+        .filter(|id| !collapsed.result.contains(id))
+        .take(10)
+        .cloned()
+        .collect();
+    if !only.is_empty() {
+        let listings = trade.fetch(&plain.id, &only).await.unwrap();
+        let mut accounts: Vec<&str> = listings
+            .iter()
+            .map(|l| l.listing.account.name.as_str())
+            .collect();
+        accounts.sort_unstable();
+        accounts.dedup();
+        println!(
+            "{} listings only the plain search has, from {} accounts",
+            listings.len(),
+            accounts.len()
+        );
+    }
+}

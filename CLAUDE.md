@@ -58,6 +58,7 @@ crates/
     category.rs                        item -> trade category
     query.rs                           ParsedItem -> QueryPlan -> TradeRequest
     pseudo.rs                          pseudo totals (EE2's rules) over matched stats
+    bulk.rs                            the bulk exchange's request and offers
     trade.rs, ninja.rs                 the two sites' JSON, read leniently
     route.rs                           poe.ninja exchange / unique / trade search
     price.rs                           currency Rates, listing Summary

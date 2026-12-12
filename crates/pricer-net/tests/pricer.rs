@@ -567,3 +567,61 @@ fn no_pricer_without_a_contact() {
         .unwrap();
     assert_eq!(err, NetError::NoContact);
 }
+
+#[tokio::test]
+async fn bulk_offers_take_one_exchange_request_paid_in_the_other_currencies() {
+    let sites = Sites::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/static"))
+        .respond_with(json(fixture("http/trade", "static.json")))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/trade2/exchange/poe2/Standard"))
+        .and(body_string_contains(
+            r#""status":{"option":"online"},"have":["exalted","divine"],"want":["chaos"]"#,
+        ))
+        .respond_with(
+            json(fixture("http/trade", "exchange_recorded.json"))
+                .insert_header("X-Rate-Limit-Policy", "trade-exchange-request-limit"),
+        )
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let chaos = item(
+        "Item Class: Stackable Currency\nRarity: Currency\nChaos Orb\n--------\nStack Size: 4/20\n",
+    );
+
+    let quote = pricer.bulk(&chaos).await.unwrap();
+    assert_eq!(quote.book.want, "chaos");
+    assert_eq!(quote.book.total, 34);
+    let currencies: Vec<&str> = quote
+        .book
+        .groups
+        .iter()
+        .map(|g| g.currency.as_str())
+        .collect();
+    assert_eq!(currencies, ["exalted", "divine"]);
+    assert!(
+        quote
+            .url
+            .ends_with("/trade2/exchange/poe2/Standard/RecordedExchangeQuery"),
+        "{}",
+        quote.url
+    );
+    // Asked again within five minutes: the answer is reused.
+    pricer.bulk(&chaos).await.unwrap();
+    assert_eq!(
+        pricer.requests_sent(),
+        2,
+        "the static list and one exchange"
+    );
+
+    let unknown = item("Item Class: Stackable Currency\nRarity: Currency\nOrb of Nothing\n");
+    assert!(matches!(
+        pricer.bulk(&unknown).await,
+        Err(NetError::NotExchanged { .. })
+    ));
+}

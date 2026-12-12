@@ -27,6 +27,10 @@ pub enum NetError {
         service: &'static str,
         message: String,
     },
+    /// The item isn't on the trade site's static list, so the exchange
+    /// can't be asked for it.
+    #[error("the trade site's exchange doesn't list {name}")]
+    NotExchanged { name: String },
     /// The response wasn't the JSON expected; the API may have changed.
     #[error("{service} sent something unexpected: {message}")]
     Unexpected {

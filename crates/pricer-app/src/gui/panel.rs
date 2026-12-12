@@ -5,11 +5,13 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::ParsedItem;
+use pricer_core::bulk::BulkOffer;
 use pricer_core::config::ListingStatus;
 use pricer_core::item::Rarity;
 use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
-use pricer_net::pricer::{NinjaQuote, TradeQuote};
+use pricer_core::route::{Route, route};
+use pricer_net::pricer::{BulkQuote, NinjaQuote, TradeQuote};
 
 use super::textures::Icons;
 
@@ -20,7 +22,11 @@ const BAD: Color32 = Color32::from_rgb(230, 110, 100);
 
 pub enum Content {
     Pricing,
-    Ninja(Box<NinjaQuote>),
+    /// poe.ninja's price, and the bulk exchange's offers once asked for.
+    Ninja {
+        quote: Box<NinjaQuote>,
+        bulk: Bulk,
+    },
     /// A trade search, with the plan as the user is editing it.
     Trade {
         quote: Box<TradeQuote>,
@@ -33,10 +39,24 @@ pub enum Content {
     },
 }
 
+/// The bulk exchange's offers for a stackable priced by poe.ninja.
+pub enum Bulk {
+    NotAsked,
+    Asking,
+    Got {
+        quote: Box<BulkQuote>,
+        /// The currency group shown.
+        tab: usize,
+    },
+    Failed(String),
+}
+
 /// What a click on the panel asks for.
 pub enum Action {
     Search(Box<QueryPlan>),
     SearchExact,
+    /// The bulk exchange's offers for the item.
+    Bulk,
     Open(String),
     Close,
 }
@@ -82,7 +102,7 @@ pub fn draw(
             ui.label(RichText::new(text).color(BAD));
             None
         }
-        Content::Ninja(quote) => ninja(ui, quote, item, icons),
+        Content::Ninja { quote, bulk } => ninja(ui, quote, bulk, item, icons),
         Content::Trade {
             quote,
             plan,
@@ -149,6 +169,7 @@ fn price(ui: &mut Ui, label: &str, m: &Money, icons: &mut Icons) {
 fn ninja(
     ui: &mut Ui,
     q: &NinjaQuote,
+    bulk: &mut Bulk,
     item: Option<&ParsedItem>,
     icons: &mut Icons,
 ) -> Option<Action> {
@@ -172,12 +193,119 @@ fn ninja(
     facts.push(format!("poe.ninja, {}, {}", q.league, age(q.age)));
     ui.label(RichText::new(facts.join(" · ")).color(MUTED).small());
     let unique = item.is_some_and(|i| i.rarity == Rarity::Unique);
-    (unique
+    if unique
         && ui
             .button("Search exact rolls")
             .on_hover_text("A trade search with this item's rolls")
-            .clicked())
-    .then_some(Action::SearchExact)
+            .clicked()
+    {
+        return Some(Action::SearchExact);
+    }
+    let stackable = item.is_some_and(|i| matches!(route(i), Route::Exchange { .. }));
+    if !stackable {
+        return None;
+    }
+    match bulk {
+        Bulk::NotAsked => ui
+            .button("Bulk offers")
+            .on_hover_text(
+                "The trade site's bulk exchange: what sellers ask in exalted, \
+                 divine and chaos, and how many they have (one request)",
+            )
+            .clicked()
+            .then_some(Action::Bulk),
+        Bulk::Asking => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Asking the bulk exchange...");
+            });
+            None
+        }
+        Bulk::Failed(message) => {
+            ui.label(RichText::new(format!("Bulk exchange: {message}")).color(BAD));
+            None
+        }
+        Bulk::Got { quote, tab } => bulk_offers(ui, quote, tab, icons),
+    }
+}
+
+/// The bulk exchange's offers: a tab for each currency paid in, then its
+/// cheapest offers per item.
+fn bulk_offers(ui: &mut Ui, q: &BulkQuote, tab: &mut usize, icons: &mut Icons) -> Option<Action> {
+    let mut action = None;
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("bulk, paid in").color(MUTED));
+        for (i, g) in q.book.groups.iter().enumerate() {
+            let text = format!("{} ({})", g.currency, g.found);
+            if ui.selectable_label(*tab == i, text).clicked() {
+                *tab = i;
+            }
+        }
+        if ui.button("Open on trade site").clicked() {
+            action = Some(Action::Open(q.url.clone()));
+        }
+    });
+    let Some(group) = q.book.groups.get(*tab) else {
+        ui.label(RichText::new("No offers in exalted, divine or chaos.").color(MUTED));
+        return action;
+    };
+    egui::Grid::new("bulk")
+        .num_columns(4)
+        .spacing([12.0, 2.0])
+        .striped(true)
+        .show(ui, |ui| {
+            for (i, o) in group.offers.iter().enumerate() {
+                let each = Money {
+                    amount: o.each(),
+                    currency: group.currency.clone(),
+                };
+                let mut row = money(ui, icons, &each, PRICE, None);
+                row |= ui
+                    .label(
+                        RichText::new(format!("{} for {}", amount_text(o.pay), amount_text(o.get)))
+                            .color(MUTED),
+                    )
+                    .on_hover_text("What one trade costs, and what it gets");
+                let short = o.stock < o.get;
+                row |=
+                    ui.label(
+                        RichText::new(format!("{} in stock", amount_text(o.stock)))
+                            .color(if short { BAD } else { MUTED }),
+                    );
+                row |= ui
+                    .horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        dot(ui, seller_color(o.seller));
+                        ui.label(o.age.map(age_text).unwrap_or_default());
+                        ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
+                    })
+                    .response;
+                ui.end_row();
+                ui.interact(
+                    row.rect,
+                    ui.scope_id().with(("offer", i)),
+                    egui::Sense::hover(),
+                )
+                .on_hover_ui(|ui| offer_details(ui, o));
+            }
+        });
+    action
+}
+
+fn offer_details(ui: &mut Ui, o: &BulkOffer) {
+    ui.label(RichText::new(&o.account).strong());
+    ui.label(match o.seller {
+        Seller::Online => "Seller online",
+        Seller::Afk => "Seller away (AFK)",
+        Seller::Offline => "Seller offline",
+    });
+    let trades = o.trades();
+    ui.label(match trades {
+        0 => "Not enough in stock for one trade".to_owned(),
+        1 => "Stock for one trade".to_owned(),
+        n => format!("Stock for {n} trades"),
+    });
 }
 
 const RISING: Color32 = Color32::from_rgb(120, 200, 120);
@@ -415,9 +543,20 @@ fn seller_state(l: &Listing) -> (Color32, &'static str) {
 
 /// A small dot in [`seller_state`]'s colour (EE2 shows one by each age).
 fn status_dot(ui: &mut Ui, l: &Listing) {
+    dot(ui, seller_state(l).0);
+}
+
+fn dot(ui: &mut Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::hover());
-    ui.painter()
-        .circle_filled(rect.center(), 3.5, seller_state(l).0);
+    ui.painter().circle_filled(rect.center(), 3.5, color);
+}
+
+fn seller_color(seller: Seller) -> Color32 {
+    match seller {
+        Seller::Online => ONLINE,
+        Seller::Afk => AFK,
+        Seller::Offline => OFFLINE,
+    }
 }
 
 /// A listed item as its tooltip shows it: name, properties, mods with their
@@ -571,6 +710,8 @@ fn item_filters(ui: &mut Ui, plan: &mut QueryPlan) {
                     ui.selectable_value(&mut plan.price_in, p, p.label());
                 }
             });
+        ui.checkbox(&mut plan.collapse, "one a seller")
+            .on_hover_text("One listing from each seller; off counts a seller's repeats (×N)");
     });
 }
 

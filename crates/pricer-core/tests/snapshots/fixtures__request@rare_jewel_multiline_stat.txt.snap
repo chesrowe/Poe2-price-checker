@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 210
 expression: request
 input_file: fixtures/items/rare_jewel_multiline_stat.txt
 ---
@@ -13,12 +12,6 @@ input_file: fixtures/items/rare_jewel_multiline_stat.txt
       {
         "type": "and",
         "filters": [
-          {
-            "id": "pseudo.pseudo_total_strength",
-            "value": {
-              "min": 8
-            }
-          },
           {
             "id": "explicit.stat_3962278098",
             "value": {

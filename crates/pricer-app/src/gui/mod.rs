@@ -35,7 +35,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder};
 
 use crate::paths::Paths;
-use panel::{Action, Content};
+use panel::{Action, Bulk, Content};
 pub use preview::Preview;
 use win::Window;
 use worker::{Anchor, ToUi, Worker};
@@ -260,7 +260,10 @@ impl App {
             ToUi::Checked { id, result } => {
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
                     open.content = match result {
-                        Ok(Check::Ninja(q)) => Content::Ninja(q),
+                        Ok(Check::Ninja(quote)) => Content::Ninja {
+                            quote,
+                            bulk: Bulk::NotAsked,
+                        },
                         Ok(Check::Trade(q)) => Content::Trade {
                             plan: Box::new(q.plan.clone()),
                             quote: q,
@@ -279,6 +282,18 @@ impl App {
                             searching: false,
                         },
                         Err(e) => error_content(&e),
+                    };
+                }
+            }
+            ToUi::Bulk { id, result } => {
+                if let Some(Open {
+                    content: Content::Ninja { bulk, .. },
+                    ..
+                }) = self.open.as_mut().filter(|o| o.id == id)
+                {
+                    *bulk = match result {
+                        Ok(quote) => Bulk::Got { quote, tab: 0 },
+                        Err(e) => Bulk::Failed(e.to_string()),
                     };
                 }
             }
@@ -477,6 +492,14 @@ impl App {
                 }
                 self.worker.search(open.id, *plan);
             }
+            Some(Action::Bulk) => {
+                if let (Some(item), Content::Ninja { bulk, .. }) =
+                    (open.item.clone(), &mut open.content)
+                {
+                    *bulk = Bulk::Asking;
+                    self.worker.bulk(open.id, item);
+                }
+            }
             Some(Action::SearchExact) => {
                 if let Some(item) = open.item.clone() {
                     open.content = Content::Pricing;
@@ -548,10 +571,24 @@ impl eframe::App for App {
         }
         self.show_panel(ui);
         if let Some(state) = &mut self.preview {
-            let ready = self
-                .open
-                .as_ref()
-                .is_some_and(|o| !matches!(o.content, Content::Pricing));
+            let wants_bulk = state.job().bulk;
+            // `preview --bulk` presses "Bulk offers" once poe.ninja has answered.
+            if let Some(open) = self.open.as_mut()
+                && wants_bulk
+                && let Content::Ninja { bulk, .. } = &mut open.content
+                && matches!(bulk, Bulk::NotAsked)
+                && let Some(item) = open.item.clone()
+            {
+                *bulk = Bulk::Asking;
+                self.worker.bulk(open.id, item);
+            }
+            let ready = self.open.as_ref().is_some_and(|o| match &o.content {
+                Content::Pricing => false,
+                Content::Ninja { bulk, .. } => {
+                    !matches!(bulk, Bulk::Asking) && !(wants_bulk && matches!(bulk, Bulk::NotAsked))
+                }
+                _ => true,
+            });
             state.step(&ctx, ready);
         }
         self.shared

@@ -15,7 +15,7 @@ first for the rules.
 | M6 Overlay panel, tray, settings | works in game; some checks left | `main` |
 | M6+ Currency icons from the game's files | works in game | `main` |
 | M6+ Listing tooltips, `preview` harness, more listings | seen in `preview` pictures, not yet in game | `main` |
-| M6+ EE2 features: seller dots, "×N", price fixing, item filters, pseudo totals, poe.ninja trends | seen in mock `preview` pictures; fee rule seen live | branch `ee2-features` |
+| M6+ EE2 features: seller dots, "×N", price fixing, item filters, pseudo totals, poe.ninja trends, collapse, bulk exchange | seen in mock `preview` pictures; fee rule, afk status, collapse and the exchange seen live | branch `ee2-features` |
 | M7 Polish, release build | not started | |
 
 `gui-wip`, `currency-icons` and `listing-tooltips` were merged into `main`
@@ -25,7 +25,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-15 on `ee2-features`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -70,8 +70,9 @@ hand is ticked in `docs/manual-checks.md`.
 10. **Seller dots and repeats** (`price::Listing.seller/instant/listed_times`):
     instant buyout is a listing with a `fee` (EE2's rule; 7 of 7 live
     instant-buyout listings had one), away is `account.online.status ==
-    "afk"` (EE2's reading, not seen live). "×N" counts the account's listings
-    at the shown price.
+    "afk"` (seen live in a bulk exchange answer). "×N" counts the account's
+    listings at the shown price; with collapse on (item 16) the site sends
+    one listing a seller, so "×N" shows only with it off.
 11. **Price fixing** (`price::likely_price_fixed`): at least 8 listings and
     fewer than a quarter priced in exalted, divine or chaos. EE2's own rule
     looks at more listings than a check fetches, so this is adapted. The
@@ -85,24 +86,42 @@ hand is ticked in `docs/manual-checks.md`.
     for non-rare gear, from 16% for gems; rune sockets off.
 13. **Pseudo totals** (`pseudo.rs`): EE2's rules for total elemental and
     chaos resistance, life and mana (strength/intelligence count twice) and
-    each attribute. Gear searches the totals, on, and keeps the summed stats
-    in the list, off (EE2 removes them). EE2's pruning of attribute and
-    single-resistance groups is not copied.
+    each attribute. Gear searches the totals and keeps the summed stats in
+    the list, off (EE2 removes them). Which totals start on is EE2's
+    (`Rule.on`): elemental and chaos resistance and life; not mana or the
+    attributes; not chaos resistance that comes only from runes. EE2's
+    pruning of attribute and single-resistance groups isn't needed: there
+    are no single-resistance totals here and the attribute ones start off.
 14. **poe.ninja trends**: `sparkline` on exchange and unique lines; the panel
     shows the 7-day change with a small chart; `check` prints it.
 15. **Harness**: `scripts/mock_sites.py` (both sites, scenarios, request log)
     and `scripts/preview_mock.py` (one PNG per item). On this PC the Python is
     sandboxed and can't see `%LOCALAPPDATA%`; copy the real stat lists out
     with Git Bash and pass `--lists`.
+16. **Collapse listings** (`collapse_listings`, on by default as EE2's
+    "api" mode; `QueryPlan.collapse`, "one a seller" in the panel): sends
+    `trade_filters.collapse`. Live, the site keeps the total and returns one
+    listing a seller, so a fetch of ten reaches ten sellers.
+17. **Bulk exchange** (`bulk.rs`, `Pricer::bulk`, `Policy::Exchange`):
+    `POST api/trade2/exchange/poe2/{league}` (EE2 leaves out `poe2`; this is
+    the path that answered live) wanting the item's static-list id
+    (`TradeTags`, every static category) for exalted, divine and chaos less
+    the item itself. Offers of one trade only, grouped by what is paid,
+    cheapest per item first, 8 shown a group (EE2). One request, sent only
+    when asked: the panel's "Bulk offers" button on a poe.ninja-priced
+    stackable, `check --bulk`, `preview --bulk`. Its own rate-limit policy
+    (`trade-exchange-request-limit`, 5 per 15 s when seen). Answers reused
+    for 5 minutes. `securable`/`available` ask for online sellers (the
+    exchange has no instant buyout), as EE2 does.
 
 ## Next steps
 
 1. **The user tries `ee2-features` in game** (`docs/manual-checks.md` lists
    what to look at), then merge into `main` and push (ask first), and check
    CI.
-2. **EE2 features left**: bulk exchange (the trade site's exchange API, for
-   currency in bulk); EE2's pruning of attribute and resistance pseudo groups;
-   "collapse listings" via the API.
+2. **EE2 features left**: EE2's "+# total to all Attributes" pseudo and its
+   attribute pruning (only matters if attribute totals start on); a stock
+   minimum for the bulk exchange (EE2's stack-size filter).
 3. **The rest of M6** (`docs/manual-checks.md`): the other ways the panel
    closes, editing a filter and searching again, the tray menu, mixed-DPI
    monitors.

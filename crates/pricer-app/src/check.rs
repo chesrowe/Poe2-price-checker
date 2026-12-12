@@ -5,10 +5,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use pricer_core::item::Rarity;
-use pricer_core::price::{Seller, age_text};
+use pricer_core::price::{Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, PriceIn, QueryPlan};
 use pricer_core::{Config, ParsedItem};
-use pricer_net::pricer::{Check, Endpoints, NinjaQuote, Pricer, TradeQuote};
+use pricer_net::pricer::{BulkQuote, Check, Endpoints, NinjaQuote, Pricer, TradeQuote};
 
 /// For tests: other servers in place of the trade site and poe.ninja.
 const TRADE_URL_VAR: &str = "POE2_PRICER_TRADE_URL";
@@ -34,6 +34,7 @@ pub fn run(
     items: &[(String, ParsedItem)],
     league: Option<String>,
     json: bool,
+    bulk: bool,
 ) -> Result<bool> {
     let mut pricer = Pricer::new(config, cache_dir, &endpoints()).context("can't price items")?;
     if let Some(league) = league {
@@ -47,7 +48,6 @@ pub fn run(
     for (source, item) in items {
         let before = pricer.requests_sent();
         let result = runtime.block_on(pricer.check(item));
-        let sent = pricer.requests_sent() - before;
         match result {
             Ok(check) if json => println!("{}", serde_json::to_string_pretty(&check)?),
             Ok(check) => print!("{}", describe(item, &check)),
@@ -56,6 +56,17 @@ pub fn run(
                 eprintln!("{source}: {e}");
             }
         }
+        if bulk {
+            match runtime.block_on(pricer.bulk(item)) {
+                Ok(quote) if json => println!("{}", serde_json::to_string_pretty(&quote)?),
+                Ok(quote) => print!("{}", describe_bulk(&quote)),
+                Err(e) => {
+                    all_ok = false;
+                    eprintln!("{source}: bulk exchange: {e}");
+                }
+            }
+        }
+        let sent = pricer.requests_sent() - before;
         eprintln!(
             "({sent} {} sent)",
             if sent == 1 { "request" } else { "requests" }
@@ -115,6 +126,46 @@ fn describe_ninja(item: &ParsedItem, q: &NinjaQuote) -> String {
         let _ = writeln!(out, "  7 days   {change:+.1}%");
     }
     out
+}
+
+fn describe_bulk(q: &BulkQuote) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "  bulk exchange ({}): {} offers  {}",
+        q.league, q.book.total, q.url
+    );
+    if q.book.groups.is_empty() {
+        let _ = writeln!(out, "    no offers in exalted, divine or chaos");
+    }
+    for g in &q.book.groups {
+        let _ = writeln!(out, "    paid in {} ({} offers):", g.currency, g.found);
+        for o in &g.offers {
+            let each = Money {
+                amount: o.each(),
+                currency: g.currency.clone(),
+            };
+            let _ = writeln!(
+                out,
+                "      {:<10} {} for {:<5} stock {:<6} {:<7} {}",
+                each.to_string(),
+                amount_text(o.pay),
+                amount_text(o.get),
+                amount_text(o.stock),
+                seller_text(o.seller),
+                o.age.map(age_text).unwrap_or_default(),
+            );
+        }
+    }
+    out
+}
+
+fn seller_text(seller: Seller) -> &'static str {
+    match seller {
+        Seller::Online => "online",
+        Seller::Afk => "afk",
+        Seller::Offline => "offline",
+    }
 }
 
 fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
@@ -212,6 +263,9 @@ pub fn describe_plan(out: &mut String, plan: &QueryPlan) {
     }
     if plan.price_in != PriceIn::Any {
         let _ = writeln!(out, "  [on ] priced in {}", plan.price_in.label());
+    }
+    if plan.collapse {
+        let _ = writeln!(out, "  [on ] one listing a seller");
     }
     for s in &plan.stats {
         let state = match (s.enabled, s.searchable()) {

@@ -135,6 +135,12 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &
                 "Put back what was on the clipboard",
             );
             ui.end_row();
+            ui.label("");
+            ui.checkbox(
+                &mut c.collapse_listings,
+                "One listing a seller (off: show repeats)",
+            );
+            ui.end_row();
         });
     ui.horizontal(|ui| {
         if ui.button("Save").clicked() {

@@ -193,7 +193,7 @@ pub enum Seller {
 }
 
 impl Seller {
-    fn of(account: &crate::trade::Account) -> Self {
+    pub(crate) fn of(account: &crate::trade::Account) -> Self {
         match &account.online {
             Some(o) if o.status.as_deref() == Some("afk") => Self::Afk,
             Some(_) => Self::Online,

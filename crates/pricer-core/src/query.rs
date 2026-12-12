@@ -22,6 +22,8 @@ pub struct QueryOptions<'a> {
     pub listing_status: ListingStatus,
     /// Add the base type to searches for rare and magic items.
     pub match_base_type: bool,
+    /// One listing a seller (`trade_filters.collapse`).
+    pub collapse_listings: bool,
     /// The live trade stat list, to choose a stat's local or global id.
     /// Without it, a stat with several ids matches any of them.
     pub trade_stats: Option<&'a TradeStatList>,
@@ -33,6 +35,7 @@ impl<'a> QueryOptions<'a> {
             stat_range_pct: config.stat_range_pct,
             listing_status: config.listing_status,
             match_base_type: config.match_base_type,
+            collapse_listings: config.collapse_listings,
             trade_stats,
         }
     }
@@ -78,6 +81,9 @@ pub struct QueryPlan {
     /// Which currency the price must be in.
     #[serde(skip_serializing_if = "PriceIn::is_any")]
     pub price_in: PriceIn,
+    /// One listing a seller.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub collapse: bool,
     pub stats: Vec<StatFilter>,
     /// Mod lines no stat matched, shown greyed out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -295,6 +301,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         rune_sockets: None,
         listed: Listed::Any,
         price_in: PriceIn::Any,
+        collapse: options.collapse_listings,
         stats: matched
             .stats
             .iter()
@@ -365,8 +372,9 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
     plan
 }
 
-/// Puts the item's pseudo totals first, on, and turns off the stats they
-/// sum (EE2 drops those; here they stay, to be chosen by hand).
+/// Puts the item's pseudo totals first, on as EE2 starts them, and turns
+/// off the stats they sum (EE2 drops those; here they stay, to be chosen by
+/// hand).
 fn add_totals(plan: &mut QueryPlan, stats: &[MatchedStat], options: &QueryOptions) {
     let totals: Vec<pseudo::Total> = pseudo::totals(stats)
         .into_iter()
@@ -392,7 +400,7 @@ fn add_totals(plan: &mut QueryPlan, stats: &[MatchedStat], options: &QueryOption
             max,
             option: None,
             inverted: false,
-            enabled: true,
+            enabled: t.starts_on(stats),
         }
     });
     plan.stats.splice(0..0, filters);
@@ -602,12 +610,12 @@ impl QueryPlan {
             ..Default::default()
         };
         let trade = TradeFilters {
+            collapse: self.collapse.then(|| Choice::flag(true)),
             indexed: self.listed.option().map(Choice::new),
             price: self.price_in.option().map(|o| PriceFilter {
                 option: Some(o.to_owned()),
                 ..Default::default()
             }),
-            ..Default::default()
         };
         let filters = Filters {
             type_filters: (type_filters != TypeFilters::default()).then_some(Group {
@@ -676,6 +684,7 @@ mod tests {
             stat_range_pct: 10,
             listing_status: ListingStatus::Securable,
             match_base_type: false,
+            collapse_listings: false,
             trade_stats: None,
         }
     }
@@ -896,5 +905,20 @@ mod tests {
             },
         );
         assert_eq!(p.base_type.as_deref(), Some("Rider Bow"));
+    }
+
+    #[test]
+    fn collapse_asks_for_one_listing_a_seller() {
+        let options = QueryOptions {
+            collapse_listings: true,
+            ..options()
+        };
+        let p = build(&parse(BOW).unwrap(), &options);
+        assert!(p.collapse);
+        let r = serde_json::to_value(p.to_request()).unwrap();
+        assert_eq!(
+            r["query"]["filters"]["trade_filters"]["filters"]["collapse"]["option"],
+            "true"
+        );
     }
 }

@@ -198,6 +198,8 @@ fn default_options(pct: u32) -> pricer_core::query::QueryOptions<'static> {
         stat_range_pct: pct,
         listing_status: pricer_core::ListingStatus::Securable,
         match_base_type: false,
+        // Off, so the snapshots show only what the item decides.
+        collapse_listings: false,
         trade_stats: None,
     }
 }

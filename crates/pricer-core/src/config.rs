@@ -32,6 +32,9 @@ pub struct Config {
     /// The game's install folder (holding `Bundles2`), read for currency
     /// icons; empty means look in the usual Steam places.
     pub game_dir: String,
+    /// Ask the trade site for one listing a seller (EE2's "collapse
+    /// listings"): each fetch reaches more sellers, but repeats go uncounted.
+    pub collapse_listings: bool,
 }
 
 impl Default for Config {
@@ -48,6 +51,7 @@ impl Default for Config {
             display_currency: "exalted".into(),
             overlay_timeout_secs: 8,
             game_dir: String::new(),
+            collapse_listings: true,
         }
     }
 }
@@ -80,6 +84,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "game_dir",
         "empty = find the Steam install (for currency icons)",
+    ),
+    (
+        "collapse_listings",
+        "one listing a seller; false shows repeats",
     ),
 ];
 
@@ -241,6 +249,7 @@ mod tests {
             display_currency: "divine".into(),
             overlay_timeout_secs: 30,
             game_dir: "D:/Games/Path of Exile 2".into(),
+            collapse_listings: false,
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
     }

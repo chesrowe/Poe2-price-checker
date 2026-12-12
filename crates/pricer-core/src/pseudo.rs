@@ -5,9 +5,11 @@
 //! The rules follow EE2's `filters/pseudo/index.ts`: each pseudo sums some
 //! stats (by their template), some counted more than once ("to all Elemental
 //! Resistances" is three resistances). Simplified from EE2: the summed stats
-//! stay in the plan, turned off, rather than leaving it; the attribute and
-//! single-resistance groups aren't pruned. Pure: no I/O.
+//! stay in the plan, turned off, rather than leaving it. EE2's pruning of
+//! the attribute and single-resistance groups isn't needed: there are no
+//! single-resistance totals here, and the attribute totals start off. Pure: no I/O.
 
+use crate::item::ModKind;
 use crate::matching::MatchedStat;
 
 /// One pseudo stat and what it adds up.
@@ -23,6 +25,10 @@ pub struct Rule {
     /// A stat the item must have for the total to mean anything (life:
     /// strength alone doesn't make a life roll).
     pub required: Option<&'static str>,
+    /// Whether the search starts with it on (EE2's `disabled: false`): the
+    /// elemental and chaos resistance and life totals. Mana and the
+    /// attributes are listed but off.
+    pub on: bool,
 }
 
 const FIRE: &str = "#% to Fire Resistance";
@@ -46,6 +52,7 @@ const STR_INT: &str = "# to Strength and Intelligence";
 const DEX_INT: &str = "# to Dexterity and Intelligence";
 const LIFE: &str = "# to maximum Life";
 const MANA: &str = "# to maximum Mana";
+const CHAOS_TOTAL: &str = "pseudo.pseudo_total_chaos_resistance";
 
 pub const RULES: &[Rule] = &[
     Rule {
@@ -65,9 +72,10 @@ pub const RULES: &[Rule] = &[
             (LIGHTNING_CHAOS, 1.0),
         ],
         required: None,
+        on: true,
     },
     Rule {
-        id: "pseudo.pseudo_total_chaos_resistance",
+        id: CHAOS_TOTAL,
         text: "+#% total to Chaos Resistance",
         parts: &[
             (CHAOS, 1.0),
@@ -77,6 +85,7 @@ pub const RULES: &[Rule] = &[
             (LIGHTNING_CHAOS, 1.0),
         ],
         required: None,
+        on: true,
     },
     // A point of strength is two life, of intelligence two mana (EE2).
     Rule {
@@ -90,6 +99,7 @@ pub const RULES: &[Rule] = &[
             (STR_INT, 2.0),
         ],
         required: Some(LIFE),
+        on: true,
     },
     Rule {
         id: "pseudo.pseudo_total_mana",
@@ -102,24 +112,28 @@ pub const RULES: &[Rule] = &[
             (DEX_INT, 2.0),
         ],
         required: Some(MANA),
+        on: false,
     },
     Rule {
         id: "pseudo.pseudo_total_strength",
         text: "+# total to Strength",
         parts: &[(STR, 1.0), (ALL_ATTR, 1.0), (STR_DEX, 1.0), (STR_INT, 1.0)],
         required: None,
+        on: false,
     },
     Rule {
         id: "pseudo.pseudo_total_dexterity",
         text: "+# total to Dexterity",
         parts: &[(DEX, 1.0), (ALL_ATTR, 1.0), (STR_DEX, 1.0), (DEX_INT, 1.0)],
         required: None,
+        on: false,
     },
     Rule {
         id: "pseudo.pseudo_total_intelligence",
         text: "+# total to Intelligence",
         parts: &[(INT, 1.0), (ALL_ATTR, 1.0), (STR_INT, 1.0), (DEX_INT, 1.0)],
         required: None,
+        on: false,
     },
 ];
 
@@ -141,6 +155,15 @@ impl Total {
             format!("{:.1}", self.value)
         };
         self.rule.text.replacen('#', &value, 1)
+    }
+
+    /// Whether the search starts with this total on: as its rule says,
+    /// except chaos resistance that comes only from runes or soul cores
+    /// (EE2 hides that one).
+    pub fn starts_on(&self, stats: &[MatchedStat]) -> bool {
+        let only_runes =
+            !self.parts.is_empty() && self.parts.iter().all(|&i| stats[i].kind == ModKind::Rune);
+        self.rule.on && !(self.rule.id == CHAOS_TOTAL && only_runes)
     }
 }
 
@@ -211,5 +234,25 @@ mod tests {
             "{ Prefix Modifier \"a\" }\n+60(50-69) to maximum Life\n{ Suffix Modifier \"b\" }\n+20(16-20) to Strength",
         );
         assert_eq!(t[0], ("+100 total maximum Life".to_owned(), vec![0, 1]));
+    }
+
+    #[test]
+    fn totals_start_on_as_ee2_has_them() {
+        let text = "Item Class: Rings\nRarity: Rare\nX\nPrismatic Ring\n--------\nItem Level: 80\n--------\n+13% to Chaos Resistance (rune)\n--------\n{ Prefix Modifier \"a\" }\n+40(35-44) to maximum Mana\n{ Suffix Modifier \"b\" }\n+20(16-20) to Intelligence\n{ Suffix Modifier \"c\" }\n+30(26-30)% to Fire Resistance";
+        let matched = matching::match_item(&parse(text).unwrap());
+        let on: Vec<(String, bool)> = totals(&matched.stats)
+            .iter()
+            .map(|t| (t.text(), t.starts_on(&matched.stats)))
+            .collect();
+        assert_eq!(
+            on,
+            [
+                ("+30% total Elemental Resistance".to_owned(), true),
+                ("+13% total to Chaos Resistance".to_owned(), false),
+                ("+80 total maximum Mana".to_owned(), false),
+                ("+20 total to Intelligence".to_owned(), false),
+            ],
+            "chaos from a rune alone, mana and attributes start off"
+        );
     }
 }

@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 210
 expression: request
 input_file: fixtures/items/ee2_new_explicit_type_definitions.txt
 ---
@@ -23,12 +22,6 @@ input_file: fixtures/items/ee2_new_explicit_type_definitions.txt
             "id": "pseudo.pseudo_total_chaos_resistance",
             "value": {
               "min": 16
-            }
-          },
-          {
-            "id": "pseudo.pseudo_total_mana",
-            "value": {
-              "min": 81
             }
           },
           {

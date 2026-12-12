@@ -21,5 +21,10 @@ these files are **written by hand** in the shape the website's own calls return
   account and character names, whisper text and stash tab names were replaced
   (`Seller1#0001`, `Character1`, `Tab 1`...); prices, mods and times are as
   recorded.
+- `exchange_recorded.json`: `POST /api/trade2/exchange/poe2/{league}`
+  (2026-12-12), Chaos Orbs wanted for exalted or divine: the first 12 of 34
+  offers. **Anonymised** as above (`Seller1#0001`, `Character1`; result and
+  offer ids replaced, whispers shortened); ratios, stock and times are as
+  recorded.
 
 The poe.ninja files beside them (`../ninja/`) were recorded from the live API.

@@ -62,6 +62,10 @@ enum Command {
         /// Print each result as JSON.
         #[arg(long)]
         json: bool,
+        /// Also ask the trade site's bulk exchange (currency, runes and
+        /// other stackables): one more request an item.
+        #[arg(long)]
+        bulk: bool,
     },
     /// Price an item in the overlay's panel and save a screenshot of it, then
     /// quit (Windows). No game, hotkey or mouse needed.
@@ -78,6 +82,9 @@ enum Command {
         /// Where the "cursor" is, in screen pixels: the panel opens beside it.
         #[arg(long, num_args = 2, value_names = ["X", "Y"], default_values_t = [200, 150])]
         at: Vec<i32>,
+        /// For a stackable, press "Bulk offers" and show them too.
+        #[arg(long)]
+        bulk: bool,
     },
     /// Extract the currency icons from the game's files into the cache folder.
     /// The overlay does this by itself; this shows what happens.
@@ -131,13 +138,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
             eprint!("{described}");
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::Check { file, league, json }) => {
+        Some(Command::Check {
+            file,
+            league,
+            json,
+            bulk,
+        }) => {
             let config = load_config(&config_path)?.config;
             let items = file
                 .iter()
                 .map(|f| Ok((f.display().to_string(), parse_file(f)?)))
                 .collect::<Result<Vec<_>>>()?;
-            let all_ok = check::run(&config, &paths.cache_dir, &items, league, json)?;
+            let all_ok = check::run(&config, &paths.cache_dir, &items, league, json, bulk)?;
             Ok(if all_ok {
                 ExitCode::SUCCESS
             } else {
@@ -149,7 +161,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
             out,
             hover,
             at,
-        }) => preview(&paths, &config_path, &file, out, hover, (at[0], at[1])),
+            bulk,
+        }) => preview(
+            &paths,
+            &config_path,
+            &file,
+            out,
+            hover,
+            (at[0], at[1]),
+            bulk,
+        ),
         Some(Command::Icons) => {
             let config = load_config(&config_path)?.config;
             let pricer =
@@ -247,6 +268,7 @@ fn preview(
     out: PathBuf,
     hover_row: Option<usize>,
     at: (i32, i32),
+    bulk: bool,
 ) -> Result<ExitCode> {
     let config = load_config(config_path)?.config;
     let text = if file.as_os_str() == "-" {
@@ -259,6 +281,7 @@ fn preview(
         out,
         hover_row,
         at,
+        bulk,
     };
     gui::preview(config, paths.clone(), job)?;
     Ok(ExitCode::SUCCESS)
@@ -272,6 +295,7 @@ fn preview(
     _out: PathBuf,
     _hover_row: Option<usize>,
     _at: (i32, i32),
+    _bulk: bool,
 ) -> Result<ExitCode> {
     anyhow::bail!("preview needs the Windows overlay")
 }

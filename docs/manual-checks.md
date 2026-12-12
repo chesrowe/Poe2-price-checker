@@ -90,8 +90,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       limits the first used (`trade/rate_limits.json` in the cache).
 - [x] An instant-buyout search's listings all carry a `fee` (shown as
       "instant"): seen live on 2026-12-12, 7 of 7.
-- [ ] A seller away (AFK) shows an orange dot (the `afk` status is EE2's
-      reading of the API, not yet seen live).
+- [x] The API marks an away seller `"status": "afk"`: seen live in a bulk
+      exchange answer on 2026-12-12 (`check --bulk` printed `afk`).
+- [ ] A seller away (AFK) shows an orange dot in game.
 - [ ] The status, "listed" and "price" dropdowns open and fit inside the
       panel in game, and Search uses what they say.
 - [x] The trade site takes pseudo totals: a rare ring searched by total
@@ -99,6 +100,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In the panel, unticking a total and ticking a mod it sums searches that.
 - [ ] On a price-fixed search, "Exalted or divine only" searches again and
       the warning goes.
+- [x] `trade_filters.collapse` keeps one listing a seller: live on
+      2026-12-12 the same ring search had the same total with and without
+      it, 24 of the first 100 results differed, and the cheapest ten came
+      from 10 sellers with it, 9 without (`collapse_by_account`).
+- [ ] Unticking "one a seller" and searching shows "×N" repeats again.
+- [x] The bulk exchange answers at `api/trade2/exchange/poe2/{league}` under
+      its own limit (`trade-exchange-request-limit`, 5 per 15 s):
+      `probe_exchange_paths`, and `check --bulk` on a Chaos Orb listed 38
+      offers in exalted and divine (live, 2026-12-12).
+- [ ] In game, "Bulk offers" on a currency shows the offers, its tabs switch
+      between currencies, and hovering an offer shows the seller.
 ## M7: release (to come)
 
 - [ ] The release `.exe` runs on a PC without Rust installed.
