@@ -8,7 +8,7 @@ use pricer_core::ParsedItem;
 use pricer_core::bulk::BulkOffer;
 use pricer_core::config::ListingStatus;
 use pricer_core::estimate::{Confidence, Estimate};
-use pricer_core::filler::Filler;
+use pricer_core::filler::{Filler, Removal};
 use pricer_core::item::Rarity;
 use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
@@ -119,7 +119,7 @@ pub fn draw(
             None
         }
         Content::Ninja { quote, bulk } => ninja(ui, quote, bulk, item, icons),
-        Content::Planned { plan, searching } => planned(ui, plan, *searching),
+        Content::Planned { plan, searching } => planned(ui, plan, *searching, icons),
         Content::Trade {
             quote,
             plan,
@@ -440,7 +440,12 @@ fn estimate(ui: &mut Ui, icons: &mut Icons, e: &Estimate) {
 }
 
 /// A trade search before it is sent: the filters to check, and Search.
-fn planned(ui: &mut Ui, plan: &mut QueryPlan, searching: bool) -> Option<Action> {
+fn planned(
+    ui: &mut Ui,
+    plan: &mut QueryPlan,
+    searching: bool,
+    icons: &mut Icons,
+) -> Option<Action> {
     let mut action = None;
     ui.label(RichText::new("Not searched yet: check the filters, then Search.").color(MUTED))
         .on_hover_text(
@@ -453,7 +458,7 @@ fn planned(ui: &mut Ui, plan: &mut QueryPlan, searching: bool) -> Option<Action>
         .id_salt("stats")
         .max_height(220.0)
         .show(ui, |ui| {
-            stats(ui, plan);
+            stats(ui, plan, icons);
         });
     ui.horizontal(|ui| {
         if ui
@@ -560,7 +565,7 @@ fn trade(
         .id_salt("stats")
         .max_height(220.0)
         .show(ui, |ui| {
-            stats(ui, plan);
+            stats(ui, plan, icons);
         });
     ui.horizontal(|ui| {
         if ui
@@ -934,7 +939,7 @@ fn min_filter(ui: &mut Ui, label: &str, filter: &mut Option<MinFilter>) {
 }
 
 /// The filters, each with a checkbox and its bounds to edit.
-fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
+fn stats(ui: &mut Ui, plan: &mut QueryPlan, icons: &mut Icons) {
     if let Some(dps) = &mut plan.dps {
         ui.horizontal(|ui| {
             let name = match dps.kind {
@@ -979,16 +984,16 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
                 let check = ui.checkbox(&mut stat.enabled, text);
                 if let Some(f) = &stat.filler {
                     if take_forced_filler_tooltip(ui.ctx()) {
-                        check.show_tooltip_ui(|ui| filler_tooltip(ui, f));
+                        check.show_tooltip_ui(|ui| filler_tooltip(ui, f, icons));
                     } else {
-                        check.on_hover_ui(|ui| filler_tooltip(ui, f));
+                        check.on_hover_ui(|ui| filler_tooltip(ui, f, icons));
                     }
                 }
                 if let Some(tier) = stat.tier.filter(|_| show_tiers) {
                     tier_badge(ui, tier, stat.affix, stat.filler.is_some());
                 }
                 if let Some(f) = &stat.filler {
-                    filler_badge(ui, f);
+                    filler_badge(ui, f, icons);
                 }
                 if stat.option.is_none() {
                     bound(ui, "min", &mut stat.min, stat.value);
@@ -1020,7 +1025,7 @@ const FILLER: Color32 = Color32::from_rgb(200, 140, 80);
 const FILLER_BAND: Color32 = Color32::from_rgba_premultiplied(48, 12, 12, 48);
 
 /// "filler" beside a mod that rarely adds to the price (`filler::of`).
-fn filler_badge(ui: &mut Ui, f: &Filler) {
+fn filler_badge(ui: &mut Ui, f: &Filler, icons: &mut Icons) {
     egui::Frame::new()
         .stroke(egui::Stroke::new(1.0, FILLER))
         .corner_radius(3.0)
@@ -1029,7 +1034,7 @@ fn filler_badge(ui: &mut Ui, f: &Filler) {
             ui.label(RichText::new("filler").small().color(FILLER));
         })
         .response
-        .on_hover_ui(|ui| filler_tooltip(ui, f));
+        .on_hover_ui(|ui| filler_tooltip(ui, f, icons));
 }
 
 /// Set (for one frame) by `preview --hover-filler`: the first filler mod
@@ -1041,8 +1046,54 @@ fn take_forced_filler_tooltip(ctx: &egui::Context) -> bool {
     ctx.data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(false)
 }
 
+/// Room for the omen and currency icons at the start of a removal line,
+/// so the lines' text starts in one column.
+const REMOVAL_ICON: f32 = 26.0;
+const REMOVAL_ICONS: usize = 2;
+
+/// One way to remove a filler mod: its omen and currency icons (the names
+/// stay in the text, for when there are no icons), then the text.
+fn removal_row(ui: &mut Ui, r: &Removal, icons: &mut Icons) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let gutter = REMOVAL_ICONS as f32 * (REMOVAL_ICON + 2.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(gutter, REMOVAL_ICON),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(gutter);
+                for id in &r.uses {
+                    match icons.get(ui.ctx(), id) {
+                        Some(texture) => {
+                            ui.add(
+                                egui::Image::new(&texture)
+                                    .fit_to_exact_size(egui::vec2(REMOVAL_ICON, REMOVAL_ICON)),
+                            );
+                        }
+                        None => {
+                            ui.allocate_exact_size(
+                                egui::vec2(REMOVAL_ICON, REMOVAL_ICON),
+                                egui::Sense::hover(),
+                            );
+                        }
+                    }
+                }
+            },
+        );
+        ui.add_space(4.0);
+        // A note (the hybrid's other line goes too; nothing can remove
+        // it) is a warning.
+        let text = if r.uses.is_empty() {
+            RichText::new(&r.text).color(FILLER)
+        } else {
+            RichText::new(&r.text)
+        };
+        ui.add(egui::Label::new(text).wrap());
+    });
+}
+
 /// Why a mod is filler, and which omen and currency could take it off.
-fn filler_tooltip(ui: &mut Ui, f: &Filler) {
+fn filler_tooltip(ui: &mut Ui, f: &Filler, icons: &mut Icons) {
     ui.set_max_width(380.0);
     ui.label(
         RichText::new(format!("Filler: {}.", f.why))
@@ -1056,8 +1107,8 @@ fn filler_tooltip(ui: &mut Ui, f: &Filler) {
     if !f.remove.is_empty() {
         ui.add_space(4.0);
         ui.label(RichText::new("To remove it").strong());
-        for line in &f.remove {
-            ui.label(format!("• {line}"));
+        for r in &f.remove {
+            removal_row(ui, r, icons);
         }
     }
 }

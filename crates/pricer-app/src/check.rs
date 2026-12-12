@@ -400,7 +400,7 @@ pub fn describe_plan(out: &mut String, plan: &QueryPlan) {
             s.text.replace('\n', " / ")
         );
         for line in s.filler.iter().flat_map(|f| &f.remove) {
-            let _ = writeln!(out, "          to remove: {line}");
+            let _ = writeln!(out, "          to remove: {}", line.text);
         }
     }
     for line in &plan.unmatched {

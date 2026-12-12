@@ -88,7 +88,8 @@ its mark) says why, and which omen and currency could take it off: an Orb
 of Annulment with an Omen of Sinistral (prefix) or Dextral (suffix)
 Annulment, a Chaos Orb with the matching Erasure omen, or a Chaos Orb with
 an Omen of Whittling. It gives the odds (1 in the number of removable mods
-on that side), warns when the mod shares its slot with another line (a
+on that side), with each omen's and orb's icon from the game's files,
+warns when the mod shares its slot with another line (a
 hybrid, which would go too), and says when nothing can remove it (a
 corrupted or mirrored item, a fractured mod, an implicit, a rune's).
 Tick the filter to search for it anyway. Their tier badges are grey, as a

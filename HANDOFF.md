@@ -232,7 +232,10 @@ hand is ticked in `docs/manual-checks.md`.
     mirrored, sanctified or unmodifiable item or a fractured, implicit,
     rune or enchant mod. The panel shows it on hover over the row's text
     or badge, and paints a faint red band under filler rows;
-    `preview --hover-filler` forces the first one's tooltip.
+    `preview --hover-filler` forces the first one's tooltip. Each line is a
+    `filler::Removal` whose `uses` are trade ids (checked against the live
+    static list on 2026-12-12), drawn as their icons from the cache; notes
+    (hybrid, can't be removed) are in the filler orange.
 
 ## Next steps
 
