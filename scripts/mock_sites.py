@@ -1,0 +1,242 @@
+r"""Stand-ins for the trade site and poe.ninja, so `poe2-pricer preview` and
+`check` can run without sending GGG or poe.ninja anything. Most runs go
+through `scripts/preview_mock.py`, which starts this for you.
+
+    python scripts/mock_sites.py --port 8765 --scenario varied --results 20
+    $env:POE2_PRICER_TRADE_URL = "http://127.0.0.1:8765"
+    $env:POE2_PRICER_NINJA_URL = "http://127.0.0.1:8765"
+
+The trade site serves its league list from `fixtures/http/trade`. The stat and
+static lists come from `--lists DIR`, a trade cache folder holding GGG's own
+answers (`stats-*.json`, `static-*.json`; the real one is
+`%LOCALAPPDATA%\poe2-pricer\cache\trade`), so mods match as in game; without
+it, from the cut-down fixtures, which match few mods. (A sandboxed Python, as
+from the Microsoft Store, may not see `%LOCALAPPDATA%`: copy the folder out.)
+It answers every search with RESULTS ids. What a fetch returns
+depends on the scenario:
+
+- `recorded`: the recorded (anonymised) fetch, cut to RESULTS.
+- `varied`:   the recorded items with made-up listings: a seller listing the
+              same item twice and three times at one price, sellers online,
+              away and offline, instant buyouts (a `fee`), prices in exalts,
+              a divine, an annul, ages from minutes to weeks.
+- `fixed`:    like varied, but most listings ask 1 regal: what price fixing
+              looks like. A search with a currency filter gets varied ones.
+- `empty`:    the search finds nothing.
+
+poe.ninja serves `fixtures/http/ninja`: its leagues, the Currency, Runes and
+UncutGems exchange overviews, and empty answers for the rest.
+
+`--log FILE` appends every request (method, path, body) to FILE as JSON
+lines, so a run can be checked for what the app sent.
+"""
+import argparse
+import copy
+import datetime
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent / "fixtures" / "http"
+SCENARIOS = ("recorded", "varied", "fixed", "empty")
+
+
+def trade_list(name, lists):
+    """The trade site's `name` list: from the `lists` folder, else the fixture."""
+    found = sorted(Path(lists).glob(f"{name}-*.json")) if lists else []
+    found = [p for p in found if not p.name.endswith(".meta.json")]
+    if lists and not found:
+        raise FileNotFoundError(f"no {name}-*.json in {lists}")
+    return (found[-1] if found else ROOT / "trade" / f"{name}.json").read_bytes()
+
+# poe.ninja's exchange categories with a fixture; others are empty.
+EXCHANGE = {
+    "Currency": "exchange_currency_more.json",
+    "Runes": "exchange_runes.json",
+    "UncutGems": "exchange_uncut_gems.json",
+}
+
+# The varied listings, in order: (seller, price, currency). A seller named
+# twice in a row at one price is one listing shown "x2".
+VARIED = [
+    ("Ada", 20, "exalted"),
+    ("Ada", 20, "exalted"),
+    ("Bo", 24, "exalted"),
+    ("Cy", 30, "exalted"),
+    ("Cy", 30, "exalted"),
+    ("Cy", 30, "exalted"),
+    ("Dee", 0.01, "divine"),
+    ("Eli", 45, "exalted"),
+    ("Fen", 0.0125, "annul"),
+    ("Gus", 60, "exalted"),
+    ("Hal", 75, "exalted"),
+    ("Ivy", 90, "exalted"),
+    ("Jo", 120, "exalted"),
+    ("Kit", 150, "exalted"),
+    ("Lu", 200, "exalted"),
+]
+
+
+def listing(i, now, scenario, priced_in=None):
+    """The made-up `listing` part of result `i`."""
+    if scenario == "fixed" and not priced_in and i % 5 != 4:
+        seller, amount, currency = f"Fixer{i}", 1, "regal"
+    elif i < len(VARIED):
+        seller, amount, currency = VARIED[i]
+    else:
+        seller, amount, currency = f"Seller{i}", 200 + 25 * i, "exalted"
+    minutes = int(3 + 1.9 ** min(i, 16))
+    indexed = now - datetime.timedelta(minutes=minutes)
+    out = {
+        "method": "psapi",
+        "indexed": indexed.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "stash": {"name": "Tab 1", "x": i % 12, "y": i // 12},
+        "price": {"type": "~price", "amount": amount, "currency": currency},
+        "account": {
+            "name": f"{seller}#{i // 100:04d}",
+            "lastCharacterName": f"{seller}Char",
+            "language": "en_US",
+            "realm": "poe2",
+        },
+        "whisper": "@x Hi, I would like to buy your item listed for {0}",
+    }
+    # Sellers by turns: instant buyout, online, away, offline.
+    state = i % 4
+    if state == 0:
+        out["fee"] = 9
+    if state in (0, 1):
+        out["account"]["online"] = {"league": "Standard"}
+    elif state == 2:
+        out["account"]["online"] = {"league": "Standard", "status": "afk"}
+    return out
+
+
+class Mock:
+    def __init__(self, results=20, scenario="varied", log=None, lists=None):
+        if scenario not in SCENARIOS:
+            raise ValueError(f"unknown scenario {scenario!r}")
+        self.results = 0 if scenario == "empty" else results
+        self.scenario = scenario
+        self.log = Path(log) if log else None
+        self.stats = trade_list("stats", lists)
+        self.static = trade_list("static", lists)
+        self.lock = threading.Lock()
+        # The last search's currency filter (`trade_filters.price.option`).
+        self.priced_in = None
+
+    def note(self, method, path, body):
+        if not self.log:
+            return
+        with self.lock, self.log.open("a", encoding="utf-8") as f:
+            try:
+                body = json.loads(body) if body else None
+            except ValueError:
+                body = body.decode("utf-8", "replace")
+            f.write(json.dumps({"method": method, "path": path, "body": body}) + "\n")
+
+    def fetch(self, ids):
+        recorded = json.loads((ROOT / "trade" / "fetch_recorded.json").read_bytes())
+        if self.scenario == "recorded":
+            return {"result": recorded["result"][: len(ids)]}
+        now = datetime.datetime.now(datetime.timezone.utc)
+        items = [r["item"] for r in recorded["result"]]
+        out = []
+        for id_ in ids:
+            i = int(id_.lstrip("L"))
+            item = copy.deepcopy(items[i % len(items)])
+            item["id"] = id_
+            out.append(
+                {"id": id_, "listing": listing(i, now, self.scenario, self.priced_in), "item": item}
+            )
+        return {"result": out}
+
+    def handler(mock):
+        class Handler(BaseHTTPRequestHandler):
+            def send(self, data, status=200, trade=True):
+                if not isinstance(data, bytes):
+                    data = json.dumps(data).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                if trade:
+                    self.send_header("X-Rate-Limit-Policy", "mock")
+                    self.send_header("X-Rate-Limit-Rules", "Ip")
+                    self.send_header("X-Rate-Limit-Ip", "100:10:60")
+                    self.send_header("X-Rate-Limit-Ip-State", "1:10:0")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def query(self):
+                if "?" not in self.path:
+                    return {}
+                pairs = self.path.split("?", 1)[1].split("&")
+                return dict(p.split("=", 1) for p in pairs if "=" in p)
+
+            def do_GET(self):
+                mock.note("GET", self.path, b"")
+                p = self.path.split("?")[0]
+                if p.startswith("/poe2/api/economy/"):
+                    return self.ninja(p)
+                if p.endswith("/data/leagues"):
+                    return self.send((ROOT / "trade" / "leagues.json").read_bytes())
+                if p.endswith("/data/stats"):
+                    return self.send(mock.stats)
+                if p.endswith("/data/static"):
+                    return self.send(mock.static)
+                if "/fetch/" in p:
+                    ids = p.rsplit("/", 1)[1].split(",")
+                    return self.send(mock.fetch(ids))
+                self.send({"error": {"code": 1, "message": "not mocked"}}, 404)
+
+            def ninja(self, p):
+                if p.endswith("/leagues"):
+                    return self.send((ROOT / "ninja" / "leagues.json").read_bytes(), trade=False)
+                kind = self.query().get("type", "")
+                if "/exchange/" in p:
+                    name = EXCHANGE.get(kind, "exchange_currency_empty.json")
+                    return self.send((ROOT / "ninja" / name).read_bytes(), trade=False)
+                return self.send({"lines": []}, trade=False)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                mock.note("POST", self.path, body)
+                try:
+                    filters = json.loads(body)["query"].get("filters", {})
+                    price = filters.get("trade_filters", {}).get("filters", {}).get("price", {})
+                    mock.priced_in = price.get("option")
+                except (ValueError, KeyError, AttributeError):
+                    mock.priced_in = None
+                ids = [f"L{i}" for i in range(mock.results)]
+                self.send({"id": "mock", "result": ids, "total": mock.results})
+
+            def log_message(self, *args):
+                pass
+
+        return Handler
+
+
+def start(port=0, **kwargs):
+    """Serves in a background thread; returns the server (`server_port`)."""
+    server = ThreadingHTTPServer(("127.0.0.1", port), Mock(**kwargs).handler())
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--results", type=int, default=20)
+    ap.add_argument("--scenario", choices=SCENARIOS, default="varied")
+    ap.add_argument("--log")
+    ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
+    a = ap.parse_args()
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", a.port), Mock(a.results, a.scenario, a.log, a.lists).handler()
+    )
+    print(f"serving on http://127.0.0.1:{server.server_port}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

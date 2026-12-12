@@ -1,5 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
+assertion_line: 210
 expression: request
 input_file: fixtures/items/ee2_unidentified_tier.txt
 ---
@@ -30,6 +31,9 @@ input_file: fixtures/items/ee2_unidentified_tier.txt
           },
           "category": {
             "option": "accessory.ring"
+          },
+          "ilvl": {
+            "min": 54
           }
         }
       },

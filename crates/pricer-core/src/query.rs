@@ -48,11 +48,15 @@ pub struct QueryPlan {
     pub base_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
+    /// The item's own base, when the search may name it or not (gear): the
+    /// overlay toggles `base_type` between this and nothing (the category).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_base: Option<String>,
     /// `nonunique` or `unique`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rarity: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub corrupted: Option<bool>,
+    pub corrupted: Option<FlagFilter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identified: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -60,13 +64,155 @@ pub struct QueryPlan {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map_tier: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub gem_level: Option<u32>,
+    pub item_level: Option<MinFilter>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub quality: Option<u32>,
+    pub gem_level: Option<MinFilter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality: Option<MinFilter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rune_sockets: Option<MinFilter>,
+    /// How recently the listings were made.
+    #[serde(skip_serializing_if = "Listed::is_any")]
+    pub listed: Listed,
+    /// Which currency the price must be in.
+    #[serde(skip_serializing_if = "PriceIn::is_any")]
+    pub price_in: PriceIn,
     pub stats: Vec<StatFilter>,
     /// Mod lines no stat matched, shown greyed out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unmatched: Vec<String>,
+}
+
+/// A filter on one of the item's numbers: at least `min`, when on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct MinFilter {
+    /// The item's own value.
+    pub value: u32,
+    pub min: u32,
+    pub enabled: bool,
+}
+
+impl MinFilter {
+    fn new(value: u32, enabled: bool) -> Self {
+        Self {
+            value,
+            min: value,
+            enabled,
+        }
+    }
+
+    fn range(self) -> Option<Range> {
+        self.enabled.then(|| Range::at_least(f64::from(self.min)))
+    }
+}
+
+/// A yes/no filter (corrupted): the item's own state, when on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct FlagFilter {
+    pub value: bool,
+    pub enabled: bool,
+}
+
+/// How recently listings were made (`trade_filters.indexed`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Listed {
+    #[default]
+    Any,
+    Day,
+    ThreeDays,
+    Week,
+    TwoWeeks,
+    Month,
+    TwoMonths,
+}
+
+impl Listed {
+    pub const ALL: [Self; 7] = [
+        Self::Any,
+        Self::Day,
+        Self::ThreeDays,
+        Self::Week,
+        Self::TwoWeeks,
+        Self::Month,
+        Self::TwoMonths,
+    ];
+
+    fn is_any(&self) -> bool {
+        *self == Self::Any
+    }
+
+    /// The trade site's option.
+    pub fn option(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Any => return None,
+            Self::Day => "1day",
+            Self::ThreeDays => "3days",
+            Self::Week => "1week",
+            Self::TwoWeeks => "2weeks",
+            Self::Month => "1month",
+            Self::TwoMonths => "2months",
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Any => "any time",
+            Self::Day => "1 day",
+            Self::ThreeDays => "3 days",
+            Self::Week => "1 week",
+            Self::TwoWeeks => "2 weeks",
+            Self::Month => "1 month",
+            Self::TwoMonths => "2 months",
+        }
+    }
+}
+
+/// Which currency listings must be priced in (`trade_filters.price.option`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PriceIn {
+    #[default]
+    Any,
+    Exalted,
+    Chaos,
+    Divine,
+    ExaltedDivine,
+}
+
+impl PriceIn {
+    pub const ALL: [Self; 5] = [
+        Self::Any,
+        Self::Exalted,
+        Self::Chaos,
+        Self::Divine,
+        Self::ExaltedDivine,
+    ];
+
+    fn is_any(&self) -> bool {
+        *self == Self::Any
+    }
+
+    /// The trade site's option.
+    pub fn option(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Any => return None,
+            Self::Exalted => "exalted",
+            Self::Chaos => "chaos",
+            Self::Divine => "divine",
+            Self::ExaltedDivine => "exalted_divine",
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Any => "any currency",
+            Self::Exalted => "exalted",
+            Self::Chaos => "chaos",
+            Self::Divine => "divine",
+            Self::ExaltedDivine => "exalted or divine",
+        }
+    }
 }
 
 /// A weapon's damage-per-second filter.
@@ -135,14 +281,19 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         status: options.listing_status,
         name: None,
         base_type: None,
+        item_base: None,
         category: category.map(str::to_owned),
         rarity: None,
         corrupted: None,
         identified: None,
         dps: None,
         map_tier: None,
+        item_level: None,
         gem_level: None,
         quality: None,
+        rune_sockets: None,
+        listed: Listed::Any,
+        price_in: PriceIn::Any,
         stats: matched
             .stats
             .iter()
@@ -151,26 +302,53 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         unmatched: matched.unmatched.into_iter().map(|u| u.text).collect(),
     };
 
+    let corrupted = Some(FlagFilter {
+        value: item.flags.corrupted,
+        enabled: true,
+    });
+    let quality = item.quality.as_ref().map(|q| q.value).filter(|q| *q > 0);
+    let waystone = category.is_some_and(|c| c == "map.waystone");
+    // EE2: gear's quality counts once past the usual 20%, except on rares,
+    // whose mods matter more.
+    let gear_quality = |q: u32| MinFilter::new(q, q > 20 && item.rarity != Rarity::Rare);
+    let rune_sockets = item
+        .properties
+        .rune_sockets
+        .map(|n| MinFilter::new(n, false));
     if unique {
         plan.rarity = Some("unique");
         plan.base_type = item.base_type.clone();
         if !item.flags.unidentified {
             plan.name = Some(item.name.clone());
         }
-        plan.corrupted = Some(item.flags.corrupted);
+        plan.corrupted = corrupted;
+        plan.quality = quality.map(gear_quality);
+        plan.rune_sockets = rune_sockets;
     } else if gem {
         plan.base_type = Some(item.name.clone());
-        plan.gem_level = item.properties.gem_level;
-        plan.quality = item.quality.as_ref().map(|q| q.value);
-        plan.corrupted = Some(item.flags.corrupted);
+        plan.gem_level = item.properties.gem_level.map(|l| MinFilter::new(l, true));
+        // EE2: a gem's quality counts from 16%.
+        plan.quality = quality.map(|q| MinFilter::new(q, q >= 16));
+        plan.corrupted = corrupted;
     } else if gear && category.is_some() {
         plan.rarity = Some("nonunique");
-        plan.corrupted = Some(item.flags.corrupted);
+        plan.corrupted = corrupted;
         // Without mods to go on, the base is what's being priced.
         let no_mods = item.rarity == Rarity::Normal || item.flags.unidentified;
-        if (options.match_base_type || no_mods) && !category.is_some_and(|c| c == "map.waystone") {
-            plan.base_type = item.base_type.clone();
+        if !waystone {
+            plan.item_base = item.base_type.clone();
+            if options.match_base_type || no_mods {
+                plan.base_type = item.base_type.clone();
+            }
         }
+        // The item level matters for a base to craft on; flasks, charms and
+        // waystones don't have one worth searching.
+        let levelled = !category.is_some_and(|c| c.starts_with("flask") || c.starts_with("map."));
+        if levelled {
+            plan.item_level = item.item_level.map(|l| MinFilter::new(l, no_mods));
+        }
+        plan.quality = quality.map(gear_quality);
+        plan.rune_sockets = rune_sockets;
         if item.flags.unidentified {
             plan.identified = Some(false);
         }
@@ -365,33 +543,43 @@ impl QueryPlan {
         let type_filters = TypeFilters {
             rarity: self.rarity.map(Choice::new),
             category: self.category.clone().map(Choice::new),
-            ilvl: None,
-            quality: self.quality.map(|q| Range::at_least(f64::from(q))),
+            ilvl: self.item_level.and_then(MinFilter::range),
+            quality: self.quality.and_then(MinFilter::range),
         };
-        let equipment = self.dps.filter(|d| d.enabled).map(|d| {
+        let mut equipment = EquipmentFilters {
+            rune_sockets: self.rune_sockets.and_then(MinFilter::range),
+            ..Default::default()
+        };
+        if let Some(d) = self.dps.filter(|d| d.enabled) {
             let range = Some(Range::at_least(d.min));
             match d.kind {
-                DpsKind::Pdps => EquipmentFilters {
-                    pdps: range,
-                    ..Default::default()
-                },
-                DpsKind::Edps => EquipmentFilters {
-                    edps: range,
-                    ..Default::default()
-                },
+                DpsKind::Pdps => equipment.pdps = range,
+                DpsKind::Edps => equipment.edps = range,
             }
-        });
+        }
         let misc = MiscFilters {
-            corrupted: self.corrupted.map(Choice::flag),
+            corrupted: self
+                .corrupted
+                .filter(|c| c.enabled)
+                .map(|c| Choice::flag(c.value)),
             identified: self.identified.map(Choice::flag),
-            gem_level: self.gem_level.map(|l| Range::at_least(f64::from(l))),
+            gem_level: self.gem_level.and_then(MinFilter::range),
+            ..Default::default()
+        };
+        let trade = TradeFilters {
+            indexed: self.listed.option().map(Choice::new),
+            price: self.price_in.option().map(|o| PriceFilter {
+                option: Some(o.to_owned()),
+                ..Default::default()
+            }),
             ..Default::default()
         };
         let filters = Filters {
             type_filters: (type_filters != TypeFilters::default()).then_some(Group {
                 filters: type_filters,
             }),
-            equipment_filters: equipment.map(|filters| Group { filters }),
+            equipment_filters: (equipment != EquipmentFilters::default())
+                .then_some(Group { filters: equipment }),
             req_filters: None,
             map_filters: self.map_tier.map(|t| Group {
                 filters: MapFilters {
@@ -399,7 +587,7 @@ impl QueryPlan {
                 },
             }),
             misc_filters: (misc != MiscFilters::default()).then_some(Group { filters: misc }),
-            trade_filters: None,
+            trade_filters: (trade != TradeFilters::default()).then_some(Group { filters: trade }),
         };
         TradeRequest {
             query: Query {
@@ -492,7 +680,7 @@ mod tests {
             (
                 p.category.as_deref(),
                 p.rarity,
-                p.corrupted,
+                p.corrupted.map(|c| c.value),
                 p.base_type.as_deref()
             ),
             (Some("weapon.bow"), Some("nonunique"), Some(false), None)
@@ -587,7 +775,7 @@ mod tests {
                 p.name.as_deref(),
                 p.base_type.as_deref(),
                 p.rarity,
-                p.corrupted
+                p.corrupted.map(|c| c.value)
             ),
             (
                 Some("Headhunter"),
@@ -597,6 +785,69 @@ mod tests {
             )
         );
         assert!(p.stats.iter().all(|s| !s.enabled));
+    }
+
+    #[test]
+    fn item_filters_start_as_ee2_has_them_and_reach_the_request() {
+        let base = "Item Class: Bows\nRarity: Normal\nRider Bow\n--------\nQuality: +23% (augmented)\nSockets: S S \n--------\nItem Level: 81\n--------\n";
+        let mut p = plan(base);
+        let on = |f: Option<MinFilter>| f.map(|f| (f.value, f.enabled));
+        assert_eq!(
+            on(p.item_level),
+            Some((81, true)),
+            "a plain base: its level counts"
+        );
+        assert_eq!(on(p.quality), Some((23, true)), "past 20% on a non-rare");
+        assert_eq!(on(p.rune_sockets), Some((2, false)));
+        assert_eq!(p.item_base.as_deref(), Some("Rider Bow"));
+        assert_eq!(p.base_type.as_deref(), Some("Rider Bow"));
+
+        p.rune_sockets.as_mut().unwrap().enabled = true;
+        p.corrupted.as_mut().unwrap().enabled = false;
+        p.listed = Listed::ThreeDays;
+        p.price_in = PriceIn::ExaltedDivine;
+        p.base_type = None;
+        let r = serde_json::to_value(p.to_request()).unwrap();
+        let f = &r["query"]["filters"];
+        assert_eq!(f["type_filters"]["filters"]["ilvl"]["min"], 81);
+        assert_eq!(f["type_filters"]["filters"]["quality"]["min"], 23);
+        assert_eq!(f["equipment_filters"]["filters"]["rune_sockets"]["min"], 2);
+        assert_eq!(f["trade_filters"]["filters"]["indexed"]["option"], "3days");
+        assert_eq!(
+            f["trade_filters"]["filters"]["price"]["option"],
+            "exalted_divine"
+        );
+        assert!(f.get("misc_filters").is_none(), "corrupted was turned off");
+        assert!(r["query"].get("type").is_none(), "searching the category");
+
+        let rare = plan(&format!(
+            "{BOW}Quality: +23% (augmented)\n--------\nItem Level: 81\n--------\n{{ Suffix Modifier \"x\" }}\n+8(5-8) to Strength"
+        ));
+        assert_eq!(
+            on(rare.item_level),
+            Some((81, false)),
+            "a rare's mods matter more"
+        );
+        assert_eq!(on(rare.quality), Some((23, false)));
+        assert_eq!(rare.base_type, None);
+        let r = serde_json::to_value(rare.to_request()).unwrap();
+        assert!(
+            r["query"]["filters"]["type_filters"]["filters"]
+                .get("ilvl")
+                .is_none()
+        );
+        assert!(r["query"]["filters"].get("trade_filters").is_none());
+
+        let gem = plan(
+            "Item Class: Skill Gems\nRarity: Gem\nFireball\n--------\nLevel: 20\nQuality: +12%\n",
+        );
+        assert_eq!(on(gem.gem_level), Some((20, true)));
+        assert_eq!(
+            on(gem.quality),
+            Some((12, false)),
+            "a gem's quality counts from 16%"
+        );
+        assert_eq!((gem.item_level, gem.item_base), (None, None));
     }
 
     #[test]

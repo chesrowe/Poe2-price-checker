@@ -82,6 +82,17 @@ pub struct ExchangeLine {
     pub volume_primary_value: Option<f64>,
     pub max_volume_currency: Option<String>,
     pub max_volume_rate: Option<f64>,
+    pub sparkline: Option<Sparkline>,
+}
+
+/// The last days' prices, as percentages of the price a week ago.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Sparkline {
+    /// The change over the whole span, in percent.
+    pub total_change: Option<f64>,
+    /// One point a day, oldest first; a day without data is `null`.
+    pub data: Vec<Option<f64>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
@@ -101,6 +112,7 @@ pub struct UniqueLine {
     /// The price in `core.primary`.
     pub primary_value: f64,
     pub listing_count: Option<u32>,
+    pub sparkline: Option<Sparkline>,
 }
 
 impl ExchangeOverview {

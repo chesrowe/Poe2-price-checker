@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::ParsedItem;
+use pricer_core::config::ListingStatus;
 use pricer_core::item::Rarity;
-use pricer_core::price::{Listing, Money, age_text, amount_text};
-use pricer_core::query::QueryPlan;
+use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
+use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
 use pricer_net::pricer::{NinjaQuote, TradeQuote};
 
 use super::textures::Icons;
@@ -23,7 +24,7 @@ pub enum Content {
     /// A trade search, with the plan as the user is editing it.
     Trade {
         quote: Box<TradeQuote>,
-        plan: QueryPlan,
+        plan: Box<QueryPlan>,
         searching: bool,
     },
     Error {
@@ -34,7 +35,7 @@ pub enum Content {
 
 /// What a click on the panel asks for.
 pub enum Action {
-    Search(QueryPlan),
+    Search(Box<QueryPlan>),
     SearchExact,
     Open(String),
     Close,
@@ -155,6 +156,9 @@ fn ninja(
     if let Some(stack) = &q.stack {
         price(ui, &format!("x{}", q.stack_size), stack, icons);
     }
+    if let Some(trend) = &q.price.trend {
+        week(ui, trend);
+    }
     let mut facts = Vec::new();
     if let Some(variant) = &q.price.variant {
         facts.push(format!("variant {variant}"));
@@ -174,6 +178,44 @@ fn ninja(
             .on_hover_text("A trade search with this item's rolls")
             .clicked())
     .then_some(Action::SearchExact)
+}
+
+const RISING: Color32 = Color32::from_rgb(120, 200, 120);
+
+/// The last week's change and a small chart of it.
+fn week(ui: &mut Ui, trend: &pricer_core::ninja::Sparkline) {
+    let Some(change) = trend.total_change else {
+        return;
+    };
+    let color = if change >= 0.0 { RISING } else { BAD };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("7 days").color(MUTED));
+        ui.label(RichText::new(format!("{change:+.1}%")).color(color));
+        let points: Vec<(usize, f64)> = trend
+            .data
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| v.map(|v| (i, v)))
+            .collect();
+        if points.len() < 2 {
+            return;
+        }
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(90.0, 18.0), egui::Sense::hover());
+        // The week starts at 0%: the chart spans that and every point.
+        let low = points.iter().map(|p| p.1).fold(0.0, f64::min);
+        let high = points.iter().map(|p| p.1).fold(0.0, f64::max);
+        let span = (high - low).max(1.0);
+        let last = (trend.data.len() - 1).max(1) as f32;
+        let at = |(i, v): (usize, f64)| {
+            egui::pos2(
+                rect.left() + rect.width() * i as f32 / last,
+                rect.bottom() - rect.height() * ((v - low) / span) as f32,
+            )
+        };
+        let line: Vec<egui::Pos2> = points.iter().copied().map(at).collect();
+        ui.painter()
+            .add(egui::Shape::line(line, egui::Stroke::new(1.5, color)));
+    });
 }
 
 fn age(age: Duration) -> String {
@@ -224,6 +266,28 @@ fn trade(
                 .color(MUTED),
         );
     }
+    if s.price_fixed && plan.price_in == PriceIn::Any {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(
+                    "Most listings ask a token price in a lesser currency: likely price fixing.",
+                )
+                .small()
+                .color(BAD),
+            );
+            if ui
+                .add_enabled(
+                    !searching,
+                    egui::Button::new("Exalted or divine only").small(),
+                )
+                .on_hover_text("Search again for listings priced in exalted or divine orbs")
+                .clicked()
+            {
+                plan.price_in = PriceIn::ExaltedDivine;
+                action = Some(Action::Search(Box::new(plan.clone())));
+            }
+        });
+    }
     if !quote.dropped.is_empty() {
         ui.label(
             RichText::new(format!(
@@ -236,6 +300,7 @@ fn trade(
     }
 
     ui.add_space(4.0);
+    item_filters(ui, plan);
     egui::ScrollArea::vertical()
         .id_salt("stats")
         .max_height(220.0)
@@ -248,7 +313,7 @@ fn trade(
             .on_hover_text("Search again with these filters")
             .clicked()
         {
-            action = Some(Action::Search(plan.clone()));
+            action = Some(Action::Search(Box::new(plan.clone())));
         }
         if searching {
             ui.spinner();
@@ -279,7 +344,13 @@ fn trade(
                             Some(listed) => money(ui, icons, listed, MUTED, None),
                             None => ui.label(""),
                         };
-                        row |= ui.label(l.age.map(age_text).unwrap_or_default());
+                        row |= ui
+                            .horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                status_dot(ui, l);
+                                ui.label(l.age.map(age_text).unwrap_or_default());
+                            })
+                            .response;
                         row |= ui.label(
                             l.item_level
                                 .map(|i| format!("ilvl {i}"))
@@ -289,11 +360,14 @@ fn trade(
                         // stripes span the panel.
                         row |= ui
                             .horizontal(|ui| {
-                                ui.label(if l.corrupted {
-                                    RichText::new("corrupted").color(BAD)
-                                } else {
-                                    RichText::new("")
-                                });
+                                if l.listed_times > 1 {
+                                    ui.label(
+                                        RichText::new(format!("×{}", l.listed_times)).color(MUTED),
+                                    );
+                                }
+                                if l.corrupted {
+                                    ui.label(RichText::new("corrupted").color(BAD));
+                                }
                                 ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
                             })
                             .response;
@@ -324,6 +398,27 @@ const FRACTURED: Color32 = Color32::from_rgb(162, 145, 98);
 const CRAFTED: Color32 = Color32::from_rgb(180, 180, 255);
 const DESECRATED: Color32 = Color32::from_rgb(214, 136, 136);
 const ONLINE: Color32 = Color32::from_rgb(120, 200, 120);
+const INSTANT: Color32 = Color32::from_rgb(110, 170, 255);
+const AFK: Color32 = Color32::from_rgb(230, 160, 70);
+const OFFLINE: Color32 = Color32::from_rgb(200, 90, 80);
+
+/// How a listing can be bought, as a colour and words: instant buyout, or
+/// the seller's state.
+fn seller_state(l: &Listing) -> (Color32, &'static str) {
+    match (l.instant, l.seller) {
+        (true, _) => (INSTANT, "Instant buyout"),
+        (false, Seller::Online) => (ONLINE, "Seller online"),
+        (false, Seller::Afk) => (AFK, "Seller away (AFK)"),
+        (false, Seller::Offline) => (OFFLINE, "Seller offline"),
+    }
+}
+
+/// A small dot in [`seller_state`]'s colour (EE2 shows one by each age).
+fn status_dot(ui: &mut Ui, l: &Listing) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::hover());
+    ui.painter()
+        .circle_filled(rect.center(), 3.5, seller_state(l).0);
+}
 
 /// A listed item as its tooltip shows it: name, properties, mods with their
 /// tiers, corruption, the seller's note and whether they are online.
@@ -376,12 +471,15 @@ fn listing_details(ui: &mut Ui, l: &Listing) {
     if let Some(note) = &d.note {
         ui.label(RichText::new(note).color(MUTED).small());
     }
-    let (status, color) = if l.online {
-        ("Seller online", ONLINE)
-    } else {
-        ("Seller offline", MUTED)
-    };
+    let (color, status) = seller_state(l);
     ui.label(RichText::new(status).color(color).small());
+    if l.listed_times > 1 {
+        ui.label(
+            RichText::new(format!("Listed {} times at this price", l.listed_times))
+                .color(MUTED)
+                .small(),
+        );
+    }
     // The window is only as tall as the panel: say how tall this tooltip
     // is, so the window can grow to hold it.
     let height = ui.min_rect().height();
@@ -411,6 +509,83 @@ pub fn take_tooltip_bottom(ctx: &egui::Context) -> Option<f32> {
     ctx.data_mut(|d| d.remove_temp::<f32>(egui::Id::unique(TOOLTIP_BOTTOM)))
 }
 
+/// The item's own filters (its base, item level, quality, sockets,
+/// corruption) and the search's (listing status, age, currency).
+fn item_filters(ui: &mut Ui, plan: &mut QueryPlan) {
+    ui.horizontal_wrapped(|ui| {
+        if let Some(base) = plan.item_base.clone() {
+            let mut on = plan.base_type.is_some();
+            if ui
+                .checkbox(&mut on, base.as_str())
+                .on_hover_text("Only this base; off searches the whole item class")
+                .changed()
+            {
+                plan.base_type = on.then_some(base);
+            }
+        }
+        min_filter(ui, "ilvl", &mut plan.item_level);
+        min_filter(ui, "quality", &mut plan.quality);
+        min_filter(ui, "gem level", &mut plan.gem_level);
+        min_filter(ui, "rune sockets", &mut plan.rune_sockets);
+        if let Some(c) = &mut plan.corrupted {
+            let text = if c.value {
+                "corrupted"
+            } else {
+                "not corrupted"
+            };
+            ui.checkbox(&mut c.enabled, text)
+                .on_hover_text("Off: corrupted or not");
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        let statuses = [
+            (ListingStatus::Securable, "instant buyout"),
+            (ListingStatus::Available, "instant or in person"),
+            (ListingStatus::Online, "seller online"),
+            (ListingStatus::Any, "any seller"),
+        ];
+        let label = |s| {
+            statuses
+                .iter()
+                .find(|(x, _)| *x == s)
+                .map_or("", |(_, l)| *l)
+        };
+        egui::ComboBox::from_id_salt("status")
+            .selected_text(label(plan.status))
+            .show_ui(ui, |ui| {
+                for (s, l) in statuses {
+                    ui.selectable_value(&mut plan.status, s, l);
+                }
+            });
+        egui::ComboBox::from_id_salt("listed")
+            .selected_text(format!("listed: {}", plan.listed.label()))
+            .show_ui(ui, |ui| {
+                for l in Listed::ALL {
+                    ui.selectable_value(&mut plan.listed, l, l.label());
+                }
+            });
+        egui::ComboBox::from_id_salt("price")
+            .selected_text(format!("price: {}", plan.price_in.label()))
+            .show_ui(ui, |ui| {
+                for p in PriceIn::ALL {
+                    ui.selectable_value(&mut plan.price_in, p, p.label());
+                }
+            });
+    });
+}
+
+/// A number filter: a checkbox and its minimum, when the item has one.
+fn min_filter(ui: &mut Ui, label: &str, filter: &mut Option<MinFilter>) {
+    if let Some(f) = filter {
+        ui.checkbox(&mut f.enabled, label);
+        ui.add_enabled(
+            f.enabled,
+            egui::DragValue::new(&mut f.min).speed(0.2).prefix("≥ "),
+        )
+        .on_hover_text(format!("This item's: {}", f.value));
+    }
+}
+
 /// The filters, each with a checkbox and its bounds to edit.
 fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
     if let Some(dps) = &mut plan.dps {
@@ -428,7 +603,8 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
         });
     }
     for stat in &mut plan.stats {
-        ui.horizontal(|ui| {
+        // Wrapped: a long line's bounds go below it, not past the panel's edge.
+        ui.horizontal_wrapped(|ui| {
             let text = stat.text.replace('\n', " / ");
             if stat.searchable() {
                 ui.checkbox(&mut stat.enabled, text);

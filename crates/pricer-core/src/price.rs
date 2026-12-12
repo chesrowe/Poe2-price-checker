@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::ninja::{ExchangeOverview, ItemOverview, UniqueLine};
+use crate::ninja::{ExchangeOverview, ItemOverview, Sparkline, UniqueLine};
 use crate::trade::{FetchResult, ItemDetails};
 
 /// What every currency is worth, from poe.ninja's `Currency` overview: the
@@ -157,8 +157,13 @@ pub struct Listing {
     #[serde(skip)]
     value: Option<f64>,
     pub account: String,
-    /// The seller was online when the search ran.
-    pub online: bool,
+    /// Whether the seller was online, away or offline when the search ran.
+    pub seller: Seller,
+    /// It can be bought at once from the seller's hideout (it has a fee).
+    pub instant: bool,
+    /// How many times the seller listed it at this price (EE2's "x N"):
+    /// each account shows once, at its cheapest.
+    pub listed_times: u32,
     pub age: Option<Duration>,
     pub item_level: Option<u32>,
     pub corrupted: bool,
@@ -178,6 +183,25 @@ impl Listing {
     }
 }
 
+/// A seller's state when the search ran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Seller {
+    Online,
+    Afk,
+    Offline,
+}
+
+impl Seller {
+    fn of(account: &crate::trade::Account) -> Self {
+        match &account.online {
+            Some(o) if o.status.as_deref() == Some("afk") => Self::Afk,
+            Some(_) => Self::Online,
+            None => Self::Offline,
+        }
+    }
+}
+
 /// The listings of a search, cheapest first, one an account.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
@@ -189,6 +213,26 @@ pub struct Summary {
     /// The search matched too many to count exactly.
     pub inexact: bool,
     pub listings: Vec<Listing>,
+    /// Most listings ask for a token amount of some lesser currency: likely
+    /// price fixing, which a filter on exalted and divine prices avoids.
+    pub price_fixed: bool,
+}
+
+/// The currencies real prices are asked in.
+const PRICE_CURRENCIES: [&str; 3] = ["exalted", "divine", "chaos"];
+/// Price fixing is called once there are this many listings...
+const FIXING_MIN_LISTINGS: usize = 8;
+/// ...and fewer than one in this many is priced in [`PRICE_CURRENCIES`].
+const FIXING_SHARE: usize = 4;
+
+/// Whether listings look price-fixed (adapted from EE2's
+/// `isLikelyPriceFixed`, which looks at more listings than a check fetches).
+pub fn likely_price_fixed(listings: &[Listing]) -> bool {
+    let real = listings
+        .iter()
+        .filter(|l| PRICE_CURRENCIES.contains(&l.price.currency.as_str()))
+        .count();
+    listings.len() >= FIXING_MIN_LISTINGS && real * FIXING_SHARE < listings.len()
 }
 
 /// Sums up fetched listings. Unpriced listings are left out, and each account
@@ -222,7 +266,9 @@ pub fn summarize(
                     .as_deref()
                     .and_then(parse_time)
                     .and_then(|t| now.duration_since(t).ok()),
-                online: r.listing.account.online.is_some(),
+                seller: Seller::of(&r.listing.account),
+                instant: r.listing.fee.is_some(),
+                listed_times: 1,
                 item_level: r.item.ilvl,
                 corrupted: r.item.corrupted,
                 details: r.item.details(),
@@ -236,8 +282,23 @@ pub fn summarize(
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
     }
+    // How many times each account listed each price.
+    let mut times: HashMap<(String, String, u64), u32> = HashMap::new();
+    let key = |l: &Listing| {
+        (
+            l.account.clone(),
+            l.price.currency.clone(),
+            l.price.amount.to_bits(),
+        )
+    };
+    for l in &listings {
+        *times.entry(key(l)).or_default() += 1;
+    }
     let mut seen = HashSet::new();
     listings.retain(|l| l.account.is_empty() || seen.insert(l.account.clone()));
+    for l in listings.iter_mut().filter(|l| !l.account.is_empty()) {
+        l.listed_times = times[&key(l)];
+    }
 
     let lowest = listings
         .first()
@@ -248,6 +309,7 @@ pub fn summarize(
         median_of_5,
         total,
         inexact,
+        price_fixed: likely_price_fixed(&listings),
         listings,
     }
 }
@@ -362,6 +424,14 @@ pub struct NinjaPrice {
     pub volume: Option<f64>,
     pub listing_count: Option<u32>,
     pub variant: Option<String>,
+    /// How the price moved over the last week, when poe.ninja says.
+    pub trend: Option<Sparkline>,
+}
+
+/// A trend worth showing: one with a total change.
+fn trend(s: Option<&Sparkline>) -> Option<Sparkline> {
+    s.filter(|s| s.total_change.is_some_and(f64::is_finite))
+        .cloned()
 }
 
 /// The line for a stackable named `name`.
@@ -373,6 +443,7 @@ pub fn exchange_price(overview: &ExchangeOverview, name: &str) -> Option<NinjaPr
         volume: line.volume_primary_value,
         listing_count: None,
         variant: None,
+        trend: trend(line.sparkline.as_ref()),
     })
 }
 
@@ -410,6 +481,7 @@ pub fn unique_price(
         volume: None,
         listing_count: line.listing_count,
         variant: line.variant.clone(),
+        trend: trend(line.sparkline.as_ref()),
     })
 }
 
@@ -557,6 +629,77 @@ mod tests {
         assert_eq!(s.listings[0].item_level, Some(80));
     }
 
+    /// A listing with more to it: `extra` goes into `listing`, `online` into
+    /// `listing.account` (`null` for none).
+    fn listing_with(
+        account: &str,
+        amount: f64,
+        currency: &str,
+        extra: &str,
+        online: &str,
+    ) -> String {
+        format!(
+            r#"{{"id":"x","listing":{{"indexed":"2026-12-10T18:00:00Z",{extra}
+                "account":{{"name":"{account}","online":{online}}},
+                "price":{{"type":"~price","amount":{amount},"currency":"{currency}"}}}},"item":{{}}}}"#
+        )
+    }
+
+    #[test]
+    fn rows_say_who_is_there_how_to_buy_and_how_often_it_was_listed() {
+        let online = r#"{"league":"Standard"}"#;
+        let afk = r#"{"league":"Standard","status":"afk"}"#;
+        let results = fetched(&[
+            listing_with("a", 20.0, "exalted", r#""fee":9,"#, online),
+            listing_with("a", 20.0, "exalted", "", online),
+            listing_with("b", 30.0, "exalted", "", afk),
+            listing_with("a", 50.0, "exalted", "", online),
+            listing_with("c", 30.0, "exalted", "", "null"),
+            listing_with("c", 30.0, "exalted", "", "null"),
+            listing_with("c", 30.0, "exalted", "", "null"),
+        ]);
+        let s = summarize(
+            &results,
+            7,
+            false,
+            Some(&rates()),
+            "exalted",
+            SystemTime::now(),
+        );
+        let rows: Vec<(&str, Seller, bool, u32)> = s
+            .listings
+            .iter()
+            .map(|l| (l.account.as_str(), l.seller, l.instant, l.listed_times))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("a", Seller::Online, true, 2),
+                ("b", Seller::Afk, false, 1),
+                ("c", Seller::Offline, false, 3),
+            ],
+            "a's 50 ex listing is a third one, at another price"
+        );
+        assert!(!s.price_fixed);
+    }
+
+    #[test]
+    fn mostly_token_prices_look_price_fixed() {
+        let listings = |real: usize, token: usize| {
+            let mut l: Vec<String> = (0..token)
+                .map(|i| listing(&format!("t{i}"), 1.0, "regal"))
+                .collect();
+            l.extend((0..real).map(|i| listing(&format!("r{i}"), 30.0 + i as f64, "exalted")));
+            let r = fetched(&l);
+            summarize(&r, 99, false, Some(&rates()), "exalted", SystemTime::now()).price_fixed
+        };
+        assert!(listings(1, 9), "one real price in ten");
+        assert!(listings(2, 10), "two in twelve");
+        assert!(!listings(3, 9), "a quarter priced for real is enough");
+        assert!(!listings(0, 7), "too few listings to say");
+        assert!(!listings(10, 0));
+    }
+
     #[test]
     fn without_rates_the_site_s_order_stands() {
         let results = fetched(&[
@@ -575,6 +718,24 @@ mod tests {
         );
         let s = summarize(&[], 0, false, None, "exalted", SystemTime::now());
         assert_eq!((s.lowest, s.median_of_5), (None, None));
+    }
+
+    #[test]
+    fn a_price_carries_its_week() {
+        let o = overview(
+            r#"{"core":{"primary":"divine"},
+                "lines":[{"id":"chaos","primaryValue":0.2,"sparkline":{"totalChange":-50.67,"data":[-6.05,null,-50.67]}},
+                         {"id":"annul","primaryValue":0.1,"sparkline":{"data":[]}}],
+                "items":[{"id":"chaos","name":"Chaos Orb"},{"id":"annul","name":"Orb of Annulment"}]}"#,
+        );
+        let t = exchange_price(&o, "Chaos Orb").unwrap().trend.unwrap();
+        assert_eq!(t.total_change, Some(-50.67));
+        assert_eq!(t.data, [Some(-6.05), None, Some(-50.67)]);
+        assert_eq!(
+            exchange_price(&o, "Orb of Annulment").unwrap().trend,
+            None,
+            "no total change, nothing to show"
+        );
     }
 
     #[test]

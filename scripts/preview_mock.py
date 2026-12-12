@@ -1,0 +1,94 @@
+"""Pictures of the overlay's panel for item texts, offline: starts the stand-in
+sites (`mock_sites.py`), runs `poe2-pricer preview` for each item against
+them with a scratch config and cache, and saves one PNG per item (Windows).
+
+    cargo build --release -p pricer-app
+    python scripts/preview_mock.py --out-dir <scratch> fixtures/items/ee2_rare_item.txt
+    python scripts/preview_mock.py --out-dir <scratch> --scenario fixed --hover 2 item.txt
+
+Each picture is `<out-dir>/<item>[-<scenario>][-hover<N>].png`. Every request
+the app sent is in `<out-dir>/requests.jsonl` (one JSON object a line), so a
+run can be checked for the search it made. The scratch cache is
+`<out-dir>/cache`; the real cache's currency icons are copied into it (else the
+app extracts them from the game). `--lists` names a folder with GGG's stat
+list (see `mock_sites.py`); without it few mods match. Exits non-zero if any
+preview fails.
+
+Put the out-dir outside the repository (the session's scratchpad).
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mock_sites  # noqa: E402
+
+REPO = Path(__file__).resolve().parent.parent
+CONFIG = """contact_email = "harness@example.invalid"
+league = "Standard"
+display_currency = "exalted"
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("items", nargs="+", type=Path, help="item text files")
+    ap.add_argument("--out-dir", type=Path, required=True)
+    ap.add_argument("--scenario", choices=mock_sites.SCENARIOS, default="varied")
+    ap.add_argument("--results", type=int, default=20, help="listings a search finds")
+    ap.add_argument("--hover", type=int, help="show this listing's tooltip")
+    ap.add_argument("--at", type=int, nargs=2, default=[200, 150], metavar=("X", "Y"))
+    ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
+    ap.add_argument("--config", help="extra config lines (TOML) for the scratch config")
+    ap.add_argument("--exe", type=Path, default=REPO / "target" / "release" / "poe2-pricer.exe")
+    a = ap.parse_args()
+
+    if not a.exe.exists():
+        sys.exit(f"{a.exe} not found: run `cargo build --release -p pricer-app` first")
+    out = a.out_dir.resolve()
+    if out == REPO or REPO in out.parents:
+        sys.exit("put --out-dir outside the repository")
+    cache = out / "cache"
+    for name in ("ninja", "trade"):
+        shutil.rmtree(cache / name, ignore_errors=True)
+    cache.mkdir(parents=True, exist_ok=True)
+    real_icons = Path(os.environ.get("LOCALAPPDATA", "")) / "poe2-pricer" / "cache" / "icons"
+    if real_icons.is_dir() and not (cache / "icons").exists():
+        shutil.copytree(real_icons, cache / "icons")
+    config = out / "config.toml"
+    config.write_text(CONFIG + (a.config or "") + "\n", encoding="utf-8")
+    log = out / "requests.jsonl"
+    log.unlink(missing_ok=True)
+
+    server = mock_sites.start(results=a.results, scenario=a.scenario, log=log, lists=a.lists)
+    url = f"http://127.0.0.1:{server.server_port}"
+    env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url)
+
+    failed = 0
+    for item in a.items:
+        name = item.stem
+        if a.scenario != "varied":
+            name += f"-{a.scenario}"
+        if a.hover is not None:
+            name += f"-hover{a.hover}"
+        png = out / f"{name}.png"
+        cmd = [str(a.exe), "--config", str(config), "--cache-dir", str(cache), "preview",
+               "--file", str(item), "--out", str(png), "--at", *map(str, a.at)]
+        if a.hover is not None:
+            cmd += ["--hover", str(a.hover)]
+        run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
+        if run.returncode == 0 and png.exists():
+            print(png)
+        else:
+            failed += 1
+            print(f"FAILED {item}: exit {run.returncode}\n{run.stderr.strip()}", file=sys.stderr)
+    server.shutdown()
+    print(f"requests: {log}")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

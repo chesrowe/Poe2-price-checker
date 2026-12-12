@@ -211,8 +211,23 @@ pub struct MiscFilters {
 pub struct TradeFilters {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collapse: Option<Choice>,
+    /// Listed within: `1day`, `3days`, `1week`, `2weeks`, `1month`, `2months`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub price: Option<Range>,
+    pub indexed: Option<Choice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<PriceFilter>,
+}
+
+/// The price filter: bounds, and which currency the price must be in
+/// (`exalted`, `chaos`, `divine`, or `exalted_divine` for either of those two).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct PriceFilter {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub option: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<Num>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<Num>,
 }
 
 // ---------------------------------------------------------------- /data/stats
@@ -455,6 +470,10 @@ pub struct Listing {
     pub account: Account,
     #[serde(default)]
     pub price: Option<Price>,
+    /// The gold fee of an instant buyout: present only on listings that can
+    /// be bought from the seller's hideout without them (EE2's rule).
+    #[serde(default)]
+    pub fee: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -470,6 +489,9 @@ pub struct Account {
 pub struct Online {
     #[serde(default)]
     pub league: Option<String>,
+    /// `afk` while the seller is away.
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

@@ -262,7 +262,7 @@ impl App {
                     open.content = match result {
                         Ok(Check::Ninja(q)) => Content::Ninja(q),
                         Ok(Check::Trade(q)) => Content::Trade {
-                            plan: q.plan.clone(),
+                            plan: Box::new(q.plan.clone()),
                             quote: q,
                             searching: false,
                         },
@@ -274,7 +274,7 @@ impl App {
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
                     open.content = match result {
                         Ok(q) => Content::Trade {
-                            plan: q.plan.clone(),
+                            plan: Box::new(q.plan.clone()),
                             quote: q,
                             searching: false,
                         },
@@ -475,7 +475,7 @@ impl App {
                 if let Content::Trade { searching, .. } = &mut open.content {
                     *searching = true;
                 }
-                self.worker.search(open.id, plan);
+                self.worker.search(open.id, *plan);
             }
             Some(Action::SearchExact) => {
                 if let Some(item) = open.item.clone() {

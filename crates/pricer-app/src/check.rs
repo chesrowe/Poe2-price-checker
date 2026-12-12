@@ -5,8 +5,8 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use pricer_core::item::Rarity;
-use pricer_core::price::age_text;
-use pricer_core::query::QueryPlan;
+use pricer_core::price::{Seller, age_text};
+use pricer_core::query::{Listed, PriceIn, QueryPlan};
 use pricer_core::{Config, ParsedItem};
 use pricer_net::pricer::{Check, Endpoints, NinjaQuote, Pricer, TradeQuote};
 
@@ -111,6 +111,9 @@ fn describe_ninja(item: &ParsedItem, q: &NinjaQuote) -> String {
     if let Some(volume) = &q.volume {
         let _ = writeln!(out, "  volume   {volume}");
     }
+    if let Some(change) = q.price.trend.as_ref().and_then(|t| t.total_change) {
+        let _ = writeln!(out, "  7 days   {change:+.1}%");
+    }
     out
 }
 
@@ -149,6 +152,12 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
         money(&s.lowest),
         money(&s.median_of_5)
     );
+    if s.price_fixed {
+        let _ = writeln!(
+            out,
+            "  most listings ask a token price in a lesser currency: likely price fixing"
+        );
+    }
     for l in &s.listings {
         let shown = l.shown.as_ref().unwrap_or(&l.price).to_string();
         let age = l.age.map(age_text).unwrap_or_default();
@@ -157,6 +166,17 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
             .map(|i| format!("ilvl {i}"))
             .unwrap_or_default();
         let corrupted = if l.corrupted { "corrupted" } else { "" };
+        let seller = match (l.instant, l.seller) {
+            (true, _) => "instant",
+            (false, Seller::Online) => "online",
+            (false, Seller::Afk) => "afk",
+            (false, Seller::Offline) => "offline",
+        };
+        let times = if l.listed_times > 1 {
+            format!("x{}", l.listed_times)
+        } else {
+            String::new()
+        };
         // The listed price only when it was in another currency.
         let listed = l
             .converted_from()
@@ -164,7 +184,7 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
             .unwrap_or_default();
         let _ = writeln!(
             out,
-            "    {shown:>10}  {listed:>12}  {age:>4}  {ilvl:<8} {corrupted}"
+            "    {shown:>10}  {listed:>12}  {age:>4}  {seller:<7}  {ilvl:<8} {times:<3} {corrupted}"
         );
     }
     let _ = writeln!(out, "  {}", q.url);
@@ -175,6 +195,23 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
 pub fn describe_plan(out: &mut String, plan: &QueryPlan) {
     if let Some(dps) = plan.dps.as_ref().filter(|d| d.enabled) {
         let _ = writeln!(out, "  [on ] {:?} >= {}", dps.kind, dps.min);
+    }
+    let numbers = [
+        ("item level", plan.item_level),
+        ("quality", plan.quality),
+        ("gem level", plan.gem_level),
+        ("rune sockets", plan.rune_sockets),
+    ];
+    for (name, f) in numbers {
+        if let Some(f) = f.filter(|f| f.enabled) {
+            let _ = writeln!(out, "  [on ] {name} >= {}", f.min);
+        }
+    }
+    if plan.listed != Listed::Any {
+        let _ = writeln!(out, "  [on ] listed within {}", plan.listed.label());
+    }
+    if plan.price_in != PriceIn::Any {
+        let _ = writeln!(out, "  [on ] priced in {}", plan.price_in.label());
     }
     for s in &plan.stats {
         let state = match (s.enabled, s.searchable()) {
