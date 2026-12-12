@@ -205,15 +205,17 @@ fn ninja(
     if !stackable {
         return None;
     }
-    match bulk {
-        Bulk::NotAsked => ui
-            .button("Bulk offers")
+    let ask = |ui: &mut Ui| {
+        ui.button("Bulk offers")
             .on_hover_text(
                 "The trade site's bulk exchange: what sellers ask in exalted, \
                  divine and chaos, and how many they have (one request)",
             )
             .clicked()
-            .then_some(Action::Bulk),
+            .then_some(Action::Bulk)
+    };
+    match bulk {
+        Bulk::NotAsked => ask(ui),
         Bulk::Asking => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -223,7 +225,7 @@ fn ninja(
         }
         Bulk::Failed(message) => {
             ui.label(RichText::new(format!("Bulk exchange: {message}")).color(BAD));
-            None
+            ask(ui)
         }
         Bulk::Got { quote, tab } => bulk_offers(ui, quote, tab, icons),
     }

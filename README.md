@@ -89,8 +89,8 @@ recently it was listed, and the currency of the price. Change any and press
 Search. Rares and other gear search pseudo totals where they have them, in
 place of the mods they add up, which are listed unticked below them. As in
 EE2, total elemental and chaos resistance and total life start ticked; total
-mana and the attribute totals are listed unticked, and chaos resistance from
-a rune alone starts unticked. A poe.ninja price shows its change over the last
+mana and the attribute totals are listed unticked (their mods stay ticked),
+and so is chaos resistance from a rune alone. A poe.ninja price shows its change over the last
 7 days, with a small chart. For currency, runes and other stackables,
 "Bulk offers" asks the trade site's bulk exchange (one request, only when
 pressed): what sellers ask in exalted, divine and chaos, cheapest per item

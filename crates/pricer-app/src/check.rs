@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use pricer_core::item::Rarity;
 use pricer_core::price::{Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, PriceIn, QueryPlan};
+use pricer_core::route::{Route, route};
 use pricer_core::{Config, ParsedItem};
 use pricer_net::pricer::{BulkQuote, Check, Endpoints, NinjaQuote, Pricer, TradeQuote};
 
@@ -56,7 +57,10 @@ pub fn run(
                 eprintln!("{source}: {e}");
             }
         }
-        if bulk {
+        let stackable = matches!(route(item), Route::Exchange { .. });
+        if bulk && !stackable {
+            eprintln!("{source}: not a stackable, so no bulk exchange");
+        } else if bulk {
             match runtime.block_on(pricer.bulk(item)) {
                 Ok(quote) if json => println!("{}", serde_json::to_string_pretty(&quote)?),
                 Ok(quote) => print!("{}", describe_bulk(&quote)),

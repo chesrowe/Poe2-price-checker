@@ -19,6 +19,12 @@ input_file: fixtures/items/ee2_armour_high_value_rare_item.txt
             }
           },
           {
+            "id": "explicit.stat_4080418644",
+            "value": {
+              "min": 29
+            }
+          },
+          {
             "id": "explicit.stat_1692879867",
             "value": {
               "max": -44

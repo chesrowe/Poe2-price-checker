@@ -578,6 +578,10 @@ impl eframe::App for App {
                 && let Content::Ninja { bulk, .. } = &mut open.content
                 && matches!(bulk, Bulk::NotAsked)
                 && let Some(item) = open.item.clone()
+                && matches!(
+                    pricer_core::route::route(&item),
+                    pricer_core::route::Route::Exchange { .. }
+                )
             {
                 *bulk = Bulk::Asking;
                 self.worker.bulk(open.id, item);
@@ -585,7 +589,14 @@ impl eframe::App for App {
             let ready = self.open.as_ref().is_some_and(|o| match &o.content {
                 Content::Pricing => false,
                 Content::Ninja { bulk, .. } => {
-                    !matches!(bulk, Bulk::Asking) && !(wants_bulk && matches!(bulk, Bulk::NotAsked))
+                    let stackable = o.item.as_ref().is_some_and(|i| {
+                        matches!(
+                            pricer_core::route::route(i),
+                            pricer_core::route::Route::Exchange { .. }
+                        )
+                    });
+                    !matches!(bulk, Bulk::Asking)
+                        && !(wants_bulk && stackable && matches!(bulk, Bulk::NotAsked))
                 }
                 _ => true,
             });

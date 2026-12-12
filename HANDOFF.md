@@ -86,10 +86,13 @@ hand is ticked in `docs/manual-checks.md`.
     for non-rare gear, from 16% for gems; rune sockets off.
 13. **Pseudo totals** (`pseudo.rs`): EE2's rules for total elemental and
     chaos resistance, life and mana (strength/intelligence count twice) and
-    each attribute. Gear searches the totals and keeps the summed stats in
-    the list, off (EE2 removes them). Which totals start on is EE2's
-    (`Rule.on`): elemental and chaos resistance and life; not mana or the
-    attributes; not chaos resistance that comes only from runes. EE2's
+    each attribute. Which totals start on is EE2's (`Rule.on`): elemental
+    and chaos resistance and life; not mana or the attributes; not chaos
+    resistance that comes only from runes. A total that starts on turns off
+    the stats it sums (EE2 removes them; here they stay listed). One that
+    starts off leaves its stats as they were, so a mana or strength roll is
+    still searched by its own mod (EE2 would search neither). A search of
+    totals alone that finds nothing drops the last total on retry. EE2's
     pruning of attribute and single-resistance groups isn't needed: there
     are no single-resistance totals here and the attribute ones start off.
 14. **poe.ninja trends**: `sparkline` on exchange and unique lines; the panel

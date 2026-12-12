@@ -17,6 +17,12 @@ input_file: fixtures/items/ee2_magic_item.txt
             "value": {
               "min": 23
             }
+          },
+          {
+            "id": "explicit.stat_4080418644",
+            "value": {
+              "min": 8
+            }
           }
         ]
       }

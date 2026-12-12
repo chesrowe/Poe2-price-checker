@@ -373,14 +373,15 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
 }
 
 /// Puts the item's pseudo totals first, on as EE2 starts them, and turns
-/// off the stats they sum (EE2 drops those; here they stay, to be chosen by
-/// hand).
+/// off the stats a total that starts on sums (EE2 drops those; here they
+/// stay, to be chosen by hand). A total that starts off leaves its stats as
+/// they were, so mana or strength is still searched by its own mod.
 fn add_totals(plan: &mut QueryPlan, stats: &[MatchedStat], options: &QueryOptions) {
     let totals: Vec<pseudo::Total> = pseudo::totals(stats)
         .into_iter()
         .filter(|t| options.trade_stats.is_none_or(|list| list.has(t.rule.id)))
         .collect();
-    for t in &totals {
+    for t in totals.iter().filter(|t| t.starts_on(stats)) {
         for &i in &t.parts {
             plan.stats[i].enabled = false;
         }
@@ -541,14 +542,16 @@ fn dps_filter(item: &ParsedItem) -> Option<DpsFilter> {
 impl QueryPlan {
     /// Turns off the enabled mod of the lowest tier (the highest tier number),
     /// all of its lines: what to try when a search finds nothing. Mods
-    /// without a tier go only when no tiered mod is left. Says whether
-    /// anything changed.
+    /// without a tier go only when no tiered mod is left, and pseudo totals
+    /// only when nothing else is. Says whether anything changed.
     pub fn drop_lowest_tier(&mut self) -> bool {
         let enabled = || self.stats.iter().filter(|s| s.enabled);
         let target = enabled()
             .filter(|s| s.tier.is_some())
             .max_by_key(|s| (s.tier, s.mod_index))
             .or_else(|| enabled().rfind(|s| s.kind == ModKind::Explicit))
+            // A search of pseudo totals only: the last of them.
+            .or_else(|| enabled().rfind(|s| s.kind == ModKind::Pseudo))
             .map(|s| s.mod_index);
         let Some(mod_index) = target else {
             return false;
@@ -920,5 +923,46 @@ mod tests {
             r["query"]["filters"]["trade_filters"]["filters"]["collapse"]["option"],
             "true"
         );
+    }
+
+    #[test]
+    fn totals_that_start_off_leave_their_mods_on() {
+        let p = plan(
+            "Item Class: Rings\nRarity: Rare\nX\nSapphire Ring\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"a\" }\n+40(35-44) to maximum Mana\n{ Suffix Modifier \"b\" }\n+30(26-30)% to Fire Resistance",
+        );
+        let on: Vec<(&str, bool)> = p
+            .stats
+            .iter()
+            .map(|s| (s.text.as_str(), s.enabled))
+            .collect();
+        assert_eq!(
+            on,
+            [
+                ("+30% total Elemental Resistance", true),
+                ("+40 total maximum Mana", false),
+                ("+40 to maximum Mana", true),
+                ("+30% to Fire Resistance", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_search_of_totals_alone_can_still_drop_one() {
+        let mut p = plan(
+            "Item Class: Rings\nRarity: Rare\nX\nSapphire Ring\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"a\" }\n+60(50-69) to maximum Life\n{ Suffix Modifier \"b\" }\n+30(26-30)% to Fire Resistance",
+        );
+        let on = |p: &QueryPlan| -> Vec<String> {
+            p.stats
+                .iter()
+                .filter(|s| s.enabled)
+                .map(|s| s.text.clone())
+                .collect()
+        };
+        assert_eq!(
+            on(&p),
+            ["+30% total Elemental Resistance", "+60 total maximum Life"]
+        );
+        assert!(p.drop_lowest_tier());
+        assert_eq!(on(&p), ["+30% total Elemental Resistance"]);
     }
 }

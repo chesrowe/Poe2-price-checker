@@ -23,6 +23,12 @@ input_file: fixtures/items/rare_jewel_multiline_stat.txt
             "value": {
               "min": 10
             }
+          },
+          {
+            "id": "explicit.stat_4080418644",
+            "value": {
+              "min": 8
+            }
           }
         ]
       }

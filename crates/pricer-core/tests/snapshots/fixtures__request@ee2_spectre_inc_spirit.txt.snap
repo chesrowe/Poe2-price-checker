@@ -19,6 +19,12 @@ input_file: fixtures/items/ee2_spectre_inc_spirit.txt
             }
           },
           {
+            "id": "explicit.stat_1050105434",
+            "value": {
+              "min": 75
+            }
+          },
+          {
             "id": "explicit.stat_789117908",
             "value": {
               "min": 17
@@ -28,6 +34,12 @@ input_file: fixtures/items/ee2_spectre_inc_spirit.txt
             "id": "explicit.stat_770672621",
             "value": {
               "min": 26
+            }
+          },
+          {
+            "id": "explicit.stat_328541901",
+            "value": {
+              "min": 25
             }
           }
         ]

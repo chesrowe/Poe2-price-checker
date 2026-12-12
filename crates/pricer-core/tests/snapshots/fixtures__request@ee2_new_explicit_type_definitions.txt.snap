@@ -31,6 +31,12 @@ input_file: fixtures/items/ee2_new_explicit_type_definitions.txt
             }
           },
           {
+            "id": "explicit.stat_1050105434",
+            "value": {
+              "min": 81
+            }
+          },
+          {
             "id": "explicit.stat_2974417149",
             "value": {
               "min": 27
