@@ -320,6 +320,11 @@ pub fn summarize(
     let lowest = listings
         .first()
         .map(|l| l.shown.clone().unwrap_or_else(|| l.price.clone()));
+    if let Some(plan) = facts.plan {
+        for l in &mut listings {
+            l.versus = Some(crate::versus::compare(plan, &l.details));
+        }
+    }
     let price_fixed = likely_price_fixed(&listings);
     let estimate = estimate::estimate(&mut listings, price_fixed, facts, rates, display);
     Summary {

@@ -28,7 +28,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 and 20 on `item-icons`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 21 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -149,8 +149,14 @@ hand is ticked in `docs/manual-checks.md`.
     (within 2%). A stat with only a maximum counts lower as better. The row
     shows the word, the tooltip a line a stat. `mock_sites.py` now lists
     copies of the priced item (`Mock.like`, set by `preview_mock.py`) with
-    rolls the same, higher, lower, or mixed by turns. Not yet: letting the
-    estimate weigh listings by how alike they are.
+    rolls the same, higher, lower, or mixed by turns.
+21. **The estimate weighs likeness** (`Versus::likeness`): 1 / (1 + 3 x the
+    compared rolls' average relative difference), better or worse alike,
+    multiplies each listing's weight. Listings are now compared inside
+    `price::summarize` (`SearchFacts.plan`). Confidence drops to medium
+    when the counted listings' average likeness is 0.6 or less ("listings'
+    rolls differ from yours"). In the mock, "worth" moved from 39.4 to 30 ex,
+    the exact copies being the cheap listings there.
 
 ## Next steps
 
@@ -162,8 +168,6 @@ hand is ticked in `docs/manual-checks.md`.
    minimum for the bulk exchange (EE2's stack-size filter).
 3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
    poe2scout, poe.ninja, player complaints), best first:
-   - (done: item 20) let the estimate weigh listings by how alike they
-     are, now that each has a better/worse mark;
    - mod tier badges on stat filters, and EE2's "empty prefix/suffix"
      filter (pseudo `# Empty Prefix Modifiers`) for magic and rare items;
    - EE2's armour/evasion/ES filters at 20% quality (`item-property.ts`,

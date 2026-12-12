@@ -22,7 +22,6 @@ use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
 use pricer_core::route::{Route, route};
 use pricer_core::trade::FetchResult;
-use pricer_core::versus;
 use pricer_core::{Config, ListingStatus};
 use serde::Serialize;
 
@@ -278,7 +277,7 @@ impl Pricer {
         }
 
         let rates = self.rates(league).await;
-        let mut summary = price::summarize(
+        let summary = price::summarize(
             &results,
             found.total,
             found.inexact,
@@ -286,13 +285,11 @@ impl Pricer {
             &self.config.display_currency,
             SystemTime::now(),
             SearchFacts {
+                plan: Some(&plan),
                 widened,
                 relaxed: !dropped.is_empty(),
             },
         );
-        for l in &mut summary.listings {
-            l.versus = Some(versus::compare(&plan, &l.details));
-        }
         Ok(TradeQuote {
             league: league.to_owned(),
             url: trade::search_page_url(league, &found.id),

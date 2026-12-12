@@ -30,6 +30,8 @@ const SPREAD_HIGH: f64 = 0.5;
 const SPREAD_LOW: f64 = 1.0;
 /// Under this average weight, the listings are mostly old or hard to buy.
 const WEIGHT_LOW: f64 = 0.55;
+/// Under this average likeness, the listings' rolls are mostly unlike the item's.
+const LIKENESS_LOW: f64 = 0.6;
 
 const DAY: u64 = 86_400;
 
@@ -75,8 +77,11 @@ impl Confidence {
 }
 
 /// How the search went, beyond its listings.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SearchFacts {
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SearchFacts<'a> {
+    /// The search as sent: each listing is compared with the item over its
+    /// stats ([`crate::versus`]), and listings like the item count most.
+    pub plan: Option<&'a crate::query::QueryPlan>,
     /// Instant buyout found too few, so in-person listings were searched too.
     pub widened: bool,
     /// Nothing matched every stat, so one was dropped: the listings are of
@@ -103,7 +108,8 @@ pub struct Estimate {
 }
 
 /// How much a listing says about what sells: one a buyer can get at once,
-/// listed lately, counts for most.
+/// listed lately, counts for most. (How alike it is to the item, its
+/// [`crate::versus::Versus::likeness`], multiplies this in [`estimate`].)
 pub fn weight(l: &Listing) -> f64 {
     let seller = match (l.instant, l.seller) {
         (true, _) => 1.0,
@@ -183,8 +189,13 @@ pub fn estimate(
 
     let values: Vec<f64> = counted.iter().map(|&i| all[i]).collect();
     let weights: Vec<f64> = counted.iter().map(|&i| weight(&listings[i])).collect();
-    let fair = weighted_quantile(&values, &weights, 0.5);
-    let fast = weighted_quantile(&values, &weights, FAST).min(fair);
+    let likeness: Vec<f64> = counted
+        .iter()
+        .map(|&i| listings[i].versus.as_ref().map_or(1.0, |v| v.likeness()))
+        .collect();
+    let counts: Vec<f64> = weights.iter().zip(&likeness).map(|(w, l)| w * l).collect();
+    let fair = weighted_quantile(&values, &counts, 0.5);
+    let fast = weighted_quantile(&values, &counts, FAST).min(fair);
 
     let mut why = Vec::new();
     let mut confidence = Confidence::High;
@@ -208,6 +219,9 @@ pub fn estimate(
     }
     if weights.iter().sum::<f64>() / n as f64 <= WEIGHT_LOW {
         cap(Confidence::Medium, "listings are old or hard to buy");
+    }
+    if likeness.iter().sum::<f64>() / n as f64 <= LIKENESS_LOW {
+        cap(Confidence::Medium, "listings' rolls differ from yours");
     }
     if facts.relaxed {
         cap(Confidence::Low, "searched without a stat");
@@ -388,6 +402,51 @@ mod tests {
     }
 
     #[test]
+    fn listings_like_the_item_count_most() {
+        // Cheap listings far from the item's rolls, dearer ones like it.
+        let mut s = summary(
+            &ex(&[20.0, 21.0, 22.0, 40.0, 41.0, 42.0]),
+            SearchFacts::default(),
+        );
+        let unlike = crate::versus::Versus {
+            verdict: Some(crate::versus::Verdict::Worse),
+            stats: vec![crate::versus::StatVersus {
+                text: "+# to Accuracy Rating".to_owned(),
+                ours: 100.0,
+                theirs: Some(40.0),
+                higher_is_better: true,
+            }],
+        };
+        for l in &mut s.listings[..3] {
+            l.versus = Some(unlike.clone());
+        }
+        let e = estimate(
+            &mut s.listings,
+            false,
+            SearchFacts::default(),
+            Some(&rates()),
+            "exalted",
+        )
+        .unwrap();
+        assert_eq!(e.fair.to_string(), "40 ex", "unlike listings count less");
+        assert!(e.why.is_empty() || !e.why.contains(&"listings' rolls differ from yours"));
+
+        for l in &mut s.listings {
+            l.versus = Some(unlike.clone());
+        }
+        let e = estimate(
+            &mut s.listings,
+            false,
+            SearchFacts::default(),
+            Some(&rates()),
+            "exalted",
+        )
+        .unwrap();
+        assert_eq!(e.fair.to_string(), "22 ex", "all alike unlike: as before");
+        assert!(e.why.contains(&"listings' rolls differ from yours"));
+    }
+
+    #[test]
     fn spread_and_search_facts_lower_confidence() {
         let wide = summary(
             &ex(&[5.0, 10.0, 20.0, 50.0, 100.0, 150.0]),
@@ -399,6 +458,7 @@ mod tests {
 
         let close: Vec<f64> = (0..8).map(|i| 40.0 + f64::from(i)).collect();
         let widened = SearchFacts {
+            plan: None,
             widened: true,
             relaxed: false,
         };
@@ -407,6 +467,7 @@ mod tests {
         assert_eq!(e.why, ["few instant-buyout listings"]);
 
         let both = SearchFacts {
+            plan: None,
             widened: true,
             relaxed: true,
         };

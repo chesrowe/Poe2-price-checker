@@ -401,7 +401,7 @@ fn estimate(ui: &mut Ui, icons: &mut Icons, e: &Estimate) {
             n => format!("{n} sellers"),
         };
         let mut why = format!(
-            "From the {sellers} whose prices look real; fresh listings from sellers who are there count most."
+            "From the {sellers} whose prices look real; fresh listings from sellers who are there, with rolls like yours, count most."
         );
         if !e.why.is_empty() {
             why.push_str("\nLess sure: ");

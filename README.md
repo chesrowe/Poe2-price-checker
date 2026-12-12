@@ -144,11 +144,14 @@ trade site shows asking prices, not sales:
   listings stay above; and a currency poe.ninja has no rate for.
 - **The ten cheapest that are left are weighed:** instant buyout counts
   most, then a seller online, away, offline; a listing from today counts
-  more than one weeks old.
+  more than one weeks old; and a listing whose rolls are like yours counts
+  more than one far from them, better or worse (20% off on average counts
+  about 0.6 as much, 50% off 0.4).
 - **"worth"** is their weighted median; **"sells fast at"** is their
   weighted lower quarter, about the second-cheapest.
 - **The confidence** (high, medium, low) falls with fewer than six sellers,
-  prices far apart, mostly old or offline listings, a search widened to
+  prices far apart, mostly old or offline listings, listings mostly unlike
+  yours, a search widened to
   in-person listings, price fixing, or a stat dropped to find anything (then
   the item is worth "at least" that, as the listings are lesser items). The
   main reason shows beside it, the rest on hover.

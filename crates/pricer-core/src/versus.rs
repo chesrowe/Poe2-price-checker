@@ -13,6 +13,9 @@ use crate::trade::{ItemDetails, ModGroup};
 
 /// Rolls this close (as a share of the item's) count as the same.
 const SAME_SHARE: f64 = 0.02;
+/// How fast likeness falls with the rolls' average difference: a listing
+/// 20% off on average counts 0.625 as much as one like the item, 50% off 0.4.
+const UNLIKE: f64 = 3.0;
 
 /// The listing against the item, over the stats the search used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -77,6 +80,24 @@ pub struct Versus {
     /// `None` when no stat could be compared.
     pub verdict: Option<Verdict>,
     pub stats: Vec<StatVersus>,
+}
+
+impl Versus {
+    /// How alike the listing is to the item, 0 to 1: 1 when every compared
+    /// roll is the item's, less the further they are on average (better or
+    /// worse alike). 1 when nothing could be compared.
+    pub fn likeness(&self) -> f64 {
+        let off: Vec<f64> = self
+            .stats
+            .iter()
+            .filter_map(|s| Some((s.theirs? - s.ours).abs() / s.ours.abs().max(1.0)))
+            .collect();
+        if off.is_empty() {
+            return 1.0;
+        }
+        let mean = off.iter().sum::<f64>() / off.len() as f64;
+        1.0 / (1.0 + UNLIKE * mean)
+    }
 }
 
 /// Compares a listing with the item, over the stats `plan` has on.
@@ -327,6 +348,25 @@ mod tests {
             "a stat rolled twice is one line: {:#?}",
             v.stats
         );
+    }
+
+    #[test]
+    fn likeness_falls_with_distance_either_way() {
+        let plan = plan();
+        let like = |lines: &[&str]| compare(&plan, &listing(lines, 103.0)).likeness();
+        assert!(like(&SAME) > 0.99, "the DPS is 103.2 against 103");
+        let mut near = SAME;
+        near[3] = "+60 to Accuracy Rating";
+        let mut far = SAME;
+        far[3] = "+90 to Accuracy Rating";
+        let mut low = SAME;
+        low[3] = "+24 to Accuracy Rating";
+        assert!(like(&near) > like(&far), "closer counts more");
+        assert!(
+            (like(&far) - like(&low)).abs() < 0.01,
+            "better or worse alike"
+        );
+        assert!(like(&far) < 0.9);
     }
 
     #[test]
