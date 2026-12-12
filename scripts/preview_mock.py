@@ -5,8 +5,10 @@ them with a scratch config and cache, and saves one PNG per item (Windows).
     cargo build --release -p pricer-app
     python scripts/preview_mock.py --out-dir <scratch> fixtures/items/ee2_rare_item.txt
     python scripts/preview_mock.py --out-dir <scratch> --scenario fixed --hover 2 item.txt
+    python scripts/preview_mock.py --out-dir <scratch> --market Omens --market Currency
 
-Each picture is `<out-dir>/<item>[-<scenario>][-hover<N>].png`. Every request
+Each picture is `<out-dir>/<item>[-<scenario>][-hover<N>].png`, or
+`market-<tab>.png` for each `--market` tab ("Market at a glance"). Every request
 the app sent is in `<out-dir>/requests.jsonl` (one JSON object a line), so a
 run can be checked for the search it made. The scratch cache is
 `<out-dir>/cache`; the real cache's currency icons are copied into it (else the
@@ -35,7 +37,9 @@ display_currency = "exalted"
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("items", nargs="+", type=Path, help="item text files")
+    ap.add_argument("items", nargs="*", type=Path, help="item text files")
+    ap.add_argument("--market", action="append", default=[],
+                    help="a Market at a glance tab to show (again for more)")
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--scenario", choices=mock_sites.SCENARIOS, default="varied")
     ap.add_argument("--results", type=int, default=20, help="listings a search finds")
@@ -69,28 +73,36 @@ def main():
     env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url)
 
     failed = 0
-    for item in a.items:
-        name = item.stem
+    jobs = [(item, item.stem) for item in a.items]
+    jobs += [(None, "market-" + tab.replace(" ", "")) for tab in a.market]
+    if not jobs:
+        sys.exit("give item files or --market tabs")
+    for (item, name), tab in zip(jobs, [None] * len(a.items) + a.market):
         if a.scenario != "varied":
             name += f"-{a.scenario}"
-        if a.hover is not None:
+        if a.hover is not None and item:
             name += f"-hover{a.hover}"
-        if a.bulk:
+        if a.bulk and item:
             name += "-bulk"
         png = out / f"{name}.png"
-        server.mock.like = item.read_text(encoding="utf-8")
         cmd = [str(a.exe), "--config", str(config), "--cache-dir", str(cache), "preview",
-               "--file", str(item), "--out", str(png), "--at", *map(str, a.at)]
-        if a.hover is not None:
-            cmd += ["--hover", str(a.hover)]
-        if a.bulk:
-            cmd.append("--bulk")
+               "--out", str(png), "--at", *map(str, a.at)]
+        if item:
+            server.mock.like = item.read_text(encoding="utf-8")
+            cmd += ["--file", str(item)]
+            if a.hover is not None:
+                cmd += ["--hover", str(a.hover)]
+            if a.bulk:
+                cmd.append("--bulk")
+        else:
+            cmd += ["--market", tab]
         run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)
         if run.returncode == 0 and png.exists():
             print(png)
         else:
             failed += 1
-            print(f"FAILED {item}: exit {run.returncode}\n{run.stderr.strip()}", file=sys.stderr)
+            print(f"FAILED {item or tab}: exit {run.returncode}\n{run.stderr.strip()}",
+                  file=sys.stderr)
     server.shutdown()
     print(f"requests: {log}")
     sys.exit(1 if failed else 0)

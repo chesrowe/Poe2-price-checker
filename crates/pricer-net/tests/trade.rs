@@ -372,11 +372,11 @@ async fn data_lists_are_kept_on_disk() {
         .mount(&server)
         .await;
     let currencies = trade.currency_list().await.unwrap();
-    assert_eq!(currencies.entries.len(), 38);
+    assert_eq!(currencies.entries.len(), 40);
 
     // A new run reads them from disk.
     let later = HttpTradeClient::new(CONTACT, &server.uri(), disk()).unwrap();
-    assert_eq!(later.currency_list().await.unwrap().entries.len(), 38);
+    assert_eq!(later.currency_list().await.unwrap().entries.len(), 40);
     assert_eq!(later.stat_list().await.unwrap().len(), 3);
     assert_eq!(later.leagues().await.unwrap().len(), 2);
     assert_eq!(later.requests_sent(), 0);

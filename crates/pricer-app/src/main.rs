@@ -71,8 +71,8 @@ enum Command {
     /// quit (Windows). No game, hotkey or mouse needed.
     Preview {
         /// A file holding the item text the game copied (`-` for standard input).
-        #[arg(long)]
-        file: PathBuf,
+        #[arg(long, required_unless_present = "market")]
+        file: Option<PathBuf>,
         /// The PNG to write.
         #[arg(long)]
         out: PathBuf,
@@ -85,6 +85,28 @@ enum Command {
         /// For a stackable, press "Bulk offers" and show them too.
         #[arg(long)]
         bulk: bool,
+        /// Show "Market at a glance" at this tab (e.g. Currency, Omens,
+        /// "Soul Cores") instead of pricing an item.
+        #[arg(long)]
+        market: Option<String>,
+    },
+    /// "Market at a glance": what poe.ninja says each item of a category is
+    /// worth, and the rates between divine, exalted and chaos.
+    Market {
+        /// The category: Currency, Omens, "Soul Cores", Runes, Essences,
+        /// Abyss, Breach, Delirium, Expedition, Fragments, Idols, "Uncut
+        /// Gems" or Verisium.
+        #[arg(long, default_value = "Currency")]
+        tab: String,
+        /// Trade league (default: the config's, else the current challenge league).
+        #[arg(long)]
+        league: Option<String>,
+        /// Print the board as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Show at most this many items.
+        #[arg(long, default_value_t = 25)]
+        top: usize,
     },
     /// Extract the currency icons from the game's files into the cache folder.
     /// The overlay does this by itself; this shows what happens.
@@ -156,21 +178,49 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 ExitCode::FAILURE
             })
         }
+        Some(Command::Market {
+            tab,
+            league,
+            json,
+            top,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            let tab = pricer_core::market::tab(&tab).ok_or_else(|| {
+                let names: Vec<&str> = pricer_core::market::TABS.iter().map(|t| t.label).collect();
+                anyhow::anyhow!("no tab {tab:?}; try one of {}", names.join(", "))
+            })?;
+            check::market(&config, &paths.cache_dir, tab, league, json, top)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Some(Command::Preview {
             file,
             out,
             hover,
             at,
             bulk,
-        }) => preview(
-            &paths,
-            &config_path,
-            &file,
-            out,
-            hover,
-            (at[0], at[1]),
-            bulk,
-        ),
+            market,
+        }) => {
+            let market = market
+                .map(|name| {
+                    pricer_core::market::TABS
+                        .iter()
+                        .position(|t| Some(t) == pricer_core::market::tab(&name))
+                        .ok_or_else(|| anyhow::anyhow!("no market tab {name:?}"))
+                })
+                .transpose()?;
+            preview(
+                &paths,
+                &config_path,
+                PreviewArgs {
+                    file,
+                    out,
+                    hover,
+                    at: (at[0], at[1]),
+                    bulk,
+                    market,
+                },
+            )
+        }
         Some(Command::Icons) => {
             let config = load_config(&config_path)?.config;
             let pricer =
@@ -260,28 +310,41 @@ fn init_logging(log_dir: Option<&std::path::Path>) {
         .init();
 }
 
+/// What `preview` was asked to show (only the Windows overlay reads it).
+#[cfg_attr(not(windows), allow(dead_code))]
+struct PreviewArgs {
+    file: Option<PathBuf>,
+    out: PathBuf,
+    hover: Option<usize>,
+    at: (i32, i32),
+    bulk: bool,
+    /// A "Market at a glance" tab (an index into `market::TABS`).
+    market: Option<usize>,
+}
+
 #[cfg(windows)]
 fn preview(
     paths: &paths::Paths,
     config_path: &std::path::Path,
-    file: &std::path::Path,
-    out: PathBuf,
-    hover_row: Option<usize>,
-    at: (i32, i32),
-    bulk: bool,
+    args: PreviewArgs,
 ) -> Result<ExitCode> {
     let config = load_config(config_path)?.config;
-    let text = if file.as_os_str() == "-" {
-        std::io::read_to_string(std::io::stdin()).context("reading standard input")?
-    } else {
-        std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?
+    let text = match &args.file {
+        None => String::new(),
+        Some(file) if file.as_os_str() == "-" => {
+            std::io::read_to_string(std::io::stdin()).context("reading standard input")?
+        }
+        Some(file) => {
+            std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?
+        }
     };
     let job = gui::Preview {
         text,
-        out,
-        hover_row,
-        at,
-        bulk,
+        out: args.out,
+        hover_row: args.hover,
+        at: args.at,
+        bulk: args.bulk,
+        market: args.market,
     };
     gui::preview(config, paths.clone(), job)?;
     Ok(ExitCode::SUCCESS)
@@ -291,11 +354,7 @@ fn preview(
 fn preview(
     _paths: &paths::Paths,
     _config_path: &std::path::Path,
-    _file: &std::path::Path,
-    _out: PathBuf,
-    _hover_row: Option<usize>,
-    _at: (i32, i32),
-    _bulk: bool,
+    _args: PreviewArgs,
 ) -> Result<ExitCode> {
     anyhow::bail!("preview needs the Windows overlay")
 }

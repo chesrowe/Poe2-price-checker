@@ -19,6 +19,7 @@ first for the rules.
 | M6+ Sell-price estimate with confidence | seen in mock `preview` pictures, not live or in game | `better-estimate` (off `ee2-features`) |
 | M6+ Item pictures in the panel's title | seen in mock `preview` pictures (art from this PC's install), not in game | `item-icons` (off `better-estimate`) |
 | M6+ Better/worse mark on each listing | seen in mock `preview` pictures, not live or in game | `item-icons` |
+| M6+ Market at a glance (button and window) | data live via `market`; window seen in `preview` pictures; button and window made and clicked, not seen on a screen | `item-icons` |
 | M7 Polish, release build | not started | |
 
 `gui-wip`, `currency-icons` and `listing-tooltips` were merged into `main`
@@ -28,7 +29,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 24 on `item-icons`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 25 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -182,6 +183,23 @@ hand is ticked in `docs/manual-checks.md`.
     chests matched this within 1. Listings are compared on `extended.ar`
     `/ev/es`. Not added: EE2's block and spirit filters (block off in EE2,
     spirit for weapons).
+25. **Market at a glance** (`pricer_core::market`, `Pricer::market`,
+    `gui/market.rs`, the `market` command, `preview --market`): a tab for
+    each poe.ninja exchange category (`market::TABS`; Ritual is "Omens"),
+    rows dearest first in the display currency through `Rates`, the week's
+    change and chart, and `KeyRates` (divine in exalted and chaos, exalted
+    in chaos) from the Currency overview. A tab is fetched when shown and
+    again after an hour. The "Market" button is its own small immediate
+    viewport (transparent, on top, `WS_EX_NOACTIVATE` through `win::find`
+    by title); a drag uses `StartDrag`, and `market::Drag` saves the place
+    once the button has stayed put 0.7 s after a drag (never without one,
+    so a window that sits a pixel off its place doesn't rewrite the
+    config). The market window is a normal immediate viewport, like
+    Settings; the tray has "Market at a glance". `CurrencyList` now takes
+    every static category, so about 650 icons are extracted (3.6 s, once).
+    `tracing-subscriber`'s `tracing-log` is on, so eframe's own errors
+    reach the log file. Recorded fixtures `exchange_ritual.json` and
+    `exchange_soul_cores.json` (live, 2026-12-12) feed the mock.
 
 ## Next steps
 
@@ -259,7 +277,10 @@ hand is ticked in `docs/manual-checks.md`.
   - `overlay_timeout_secs` pass without the mouse entering;
   - Esc is pressed;
   - the panel's x button is clicked.
-- **Tray menu:** Price the clipboard, Settings..., Reload data (forgets the
+- **Market at a glance:** see item 25. Screen grabs of the overlay's extra
+  windows come out white while the display is asleep (any GL window does,
+  even a bare eframe one), so look at them with `preview --market`.
+- **Tray menu:** Price the clipboard, Market at a glance, Settings..., Reload data (forgets the
   trade league and stat lists), Open logs folder, Quit.
 - **Settings window:** a normal window. It edits every config key, saves with
   `config_file::save`, and reloads the `Pricer`. A changed hotkey is

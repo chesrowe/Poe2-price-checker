@@ -1,0 +1,229 @@
+//! "Market at a glance": poe.ninja's exchange categories as boards of what
+//! each item is worth, and the rates between the main currencies.
+
+use serde::Serialize;
+
+use crate::ninja::{ExchangeOverview, Sparkline};
+use crate::price::{Money, Rates};
+
+/// One tab: a poe.ninja exchange category (`type=`) and what it is called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Tab {
+    pub kind: &'static str,
+    pub label: &'static str,
+}
+
+/// The tabs, in order: the currencies and consumables players trade most
+/// first.
+pub const TABS: &[Tab] = &[
+    Tab {
+        kind: "Currency",
+        label: "Currency",
+    },
+    Tab {
+        kind: "Ritual",
+        label: "Omens",
+    },
+    Tab {
+        kind: "SoulCores",
+        label: "Soul Cores",
+    },
+    Tab {
+        kind: "Runes",
+        label: "Runes",
+    },
+    Tab {
+        kind: "Essences",
+        label: "Essences",
+    },
+    Tab {
+        kind: "Abyss",
+        label: "Abyss",
+    },
+    Tab {
+        kind: "Breach",
+        label: "Breach",
+    },
+    Tab {
+        kind: "Delirium",
+        label: "Delirium",
+    },
+    Tab {
+        kind: "Expedition",
+        label: "Expedition",
+    },
+    Tab {
+        kind: "Fragments",
+        label: "Fragments",
+    },
+    Tab {
+        kind: "Idols",
+        label: "Idols",
+    },
+    Tab {
+        kind: "UncutGems",
+        label: "Uncut Gems",
+    },
+    Tab {
+        kind: "Verisium",
+        label: "Verisium",
+    },
+];
+
+/// The tab with this poe.ninja category or label (any case).
+pub fn tab(name: &str) -> Option<&'static Tab> {
+    TABS.iter()
+        .find(|t| t.kind.eq_ignore_ascii_case(name) || t.label.eq_ignore_ascii_case(name))
+}
+
+/// One item on a board.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Row {
+    /// poe.ninja's id, which is the trade site's (and the icon's).
+    pub id: String,
+    pub name: String,
+    /// What one is worth, in the display currency (divines once worth one).
+    pub price: Money,
+    /// The change over the last week, in percent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<f64>,
+    #[serde(skip)]
+    pub sparkline: Option<Sparkline>,
+    /// How much traded lately, in the display currency.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<Money>,
+}
+
+/// A category's items, dearest first.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Board {
+    pub rows: Vec<Row>,
+}
+
+/// The board for one exchange overview. Prices are converted with `rates`
+/// (the Currency overview's) into `display`; without them they stay in the
+/// overview's own primary currency.
+pub fn board(overview: &ExchangeOverview, rates: Option<&Rates>, display: &str) -> Board {
+    let primary = overview.core.primary.as_str();
+    let show = |value: f64| -> Money {
+        rates
+            .and_then(|r| {
+                r.to_primary(value, primary)
+                    .and_then(|v| r.show(v, display))
+            })
+            .unwrap_or_else(|| Money {
+                amount: value,
+                currency: primary.to_owned(),
+            })
+    };
+    let name = |id: &str| {
+        overview
+            .items
+            .iter()
+            .chain(&overview.core.items)
+            .find(|i| i.id == id)
+            .map(|i| i.name.clone())
+    };
+    let mut lines: Vec<_> = overview
+        .lines
+        .iter()
+        .filter(|l| l.primary_value > 0.0)
+        .collect();
+    lines.sort_by(|a, b| {
+        b.primary_value
+            .partial_cmp(&a.primary_value)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let rows = lines
+        .into_iter()
+        .filter_map(|l| {
+            Some(Row {
+                id: l.id.clone(),
+                name: name(&l.id)?,
+                price: show(l.primary_value),
+                change: l.sparkline.as_ref().and_then(|s| s.total_change),
+                sparkline: l.sparkline.clone(),
+                volume: l.volume_primary_value.map(show),
+            })
+        })
+        .collect();
+    Board { rows }
+}
+
+/// The rates between the main currencies: what a divine is worth in
+/// exalted and in chaos, and an exalted in chaos.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct KeyRates {
+    pub divine_in_exalted: Option<f64>,
+    pub divine_in_chaos: Option<f64>,
+    pub exalted_in_chaos: Option<f64>,
+}
+
+impl KeyRates {
+    pub fn of(rates: &Rates) -> Self {
+        let rate = |one: &str, other: &str| {
+            let value = rates.to_primary(1.0, one)?;
+            rates.from_primary(value, other).map(|m| m.amount)
+        };
+        Self {
+            divine_in_exalted: rate("divine", "exalted"),
+            divine_in_chaos: rate("divine", "chaos"),
+            exalted_in_chaos: rate("exalted", "chaos"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn overview(name: &str) -> ExchangeOverview {
+        let path = format!(
+            "{}/../../fixtures/http/ninja/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_board_lists_dearest_first_with_names_and_changes() {
+        let currency = overview("exchange_currency.json");
+        let rates = Rates::from_overview(&currency).unwrap();
+        let board = board(&overview("exchange_runes.json"), Some(&rates), "exalted");
+        assert!(board.rows.len() > 5, "{}", board.rows.len());
+        assert!(board.rows.iter().all(|r| !r.name.is_empty()));
+        let values: Vec<f64> = board
+            .rows
+            .iter()
+            .map(|r| rates.to_primary(r.price.amount, &r.price.currency).unwrap())
+            .collect();
+        assert!(
+            values.windows(2).all(|w| w[0] >= w[1] - 1e-9),
+            "dearest first"
+        );
+    }
+
+    #[test]
+    fn key_rates_come_from_the_currency_overview() {
+        let rates = Rates::from_overview(&overview("exchange_currency.json")).unwrap();
+        let k = KeyRates::of(&rates);
+        let (de, dc, ec) = (
+            k.divine_in_exalted.unwrap(),
+            k.divine_in_chaos.unwrap(),
+            k.exalted_in_chaos.unwrap(),
+        );
+        assert!(de > 1.0 && dc > 1.0);
+        assert!((de * ec - dc).abs() < dc * 1e-6, "{de} x {ec} = {dc}");
+    }
+
+    #[test]
+    fn tabs_are_found_by_category_or_label() {
+        assert_eq!(tab("Omens").map(|t| t.kind), Some("Ritual"));
+        assert_eq!(tab("soulcores").map(|t| t.label), Some("Soul Cores"));
+        assert_eq!(tab("nothing"), None);
+        assert!(
+            TABS.iter()
+                .all(|t| crate::ninja::EXCHANGE_TYPES.contains(&t.kind))
+        );
+    }
+}

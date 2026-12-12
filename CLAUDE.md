@@ -63,6 +63,7 @@ crates/
     route.rs                           poe.ninja exchange / unique / trade search
     price.rs                           currency Rates, listing Summary
     estimate.rs                        the sell-price estimate and its confidence
+    market.rs                          Market at a glance: tabs, boards, key rates
     versus.rs                          each listing's rolls against the item's
     config.rs                          Config, its TOML, validation
   pricer-net/    the network
@@ -77,7 +78,8 @@ crates/
     main.rs, check.rs                  CLI
     icons.rs                           currency and item icons: game files -> cache PNGs
     paths.rs, config_file.rs           where files live; config load/save
-    gui/ (Windows only)                hotkey, capture, panel, tray, settings
+    gui/ (Windows only)                hotkey, capture, panel, tray, settings,
+                                       the Market button and window
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded) and trade answers (hand-written)

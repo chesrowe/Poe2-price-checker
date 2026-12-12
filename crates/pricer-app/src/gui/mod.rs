@@ -11,6 +11,7 @@
 //! running and shows again without the window library activating it.
 
 mod capture;
+mod market;
 mod panel;
 mod preview;
 mod settings;
@@ -129,6 +130,7 @@ struct Open {
 
 struct MenuIds {
     price_clipboard: MenuId,
+    market: MenuId,
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
@@ -154,6 +156,11 @@ struct App {
     icons: textures::Icons,
     /// `poe2-pricer preview`'s job, when that is what runs.
     preview: Option<preview::State>,
+    /// "Market at a glance": its window's state.
+    market: market::Market,
+    /// The Market button's window, once found (to keep it from taking the
+    /// keyboard from the game).
+    market_button: Option<Window>,
 }
 
 impl App {
@@ -178,6 +185,7 @@ impl App {
             let none = || MenuId::new("");
             let menu = MenuIds {
                 price_clipboard: none(),
+                market: none(),
                 settings: none(),
                 reload: none(),
                 logs: none(),
@@ -211,13 +219,22 @@ impl App {
             settings: None,
             icons,
             preview: None,
+            market: market::Market::new(),
+            market_button: None,
         };
         if let Some(job) = job {
             let anchor = Anchor {
                 cursor: job.at,
                 area: win::work_area_at(job.at.0, job.at.1),
             };
-            app.price_text_at(job.text.clone(), anchor);
+            match job.market {
+                Some(tab) => {
+                    app.market.open = true;
+                    app.market.tab = tab;
+                    app.open = Some(Open::new(0, None, Content::Market, anchor));
+                }
+                None => app.price_text_at(job.text.clone(), anchor),
+            }
             app.preview = Some(preview::State::new(job));
             return Ok(app);
         }
@@ -318,6 +335,7 @@ impl App {
             }
             ToUi::HotkeyAgain => self.close(),
             ToUi::IconsReady => self.icons.forget(),
+            ToUi::Market { tab, result } => self.market.answered(tab, result),
             ToUi::ItemArt { id, art } => {
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
                     open.art = art.map_or(Art::None, Art::Shown);
@@ -359,6 +377,8 @@ impl App {
             }
         } else if *id == self.menu.price_clipboard {
             self.price_text(clipboard_text().unwrap_or_default());
+        } else if *id == self.menu.market {
+            self.market.open = !self.market.open;
         }
     }
 
@@ -412,6 +432,16 @@ impl App {
             .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
                 frame.show(ui, |ui| {
                     ui.set_width(panel::WIDTH);
+                    if matches!(open.content, Content::Market) {
+                        ui.label(
+                            egui::RichText::new("Market at a glance")
+                                .strong()
+                                .size(15.0),
+                        );
+                        ui.separator();
+                        market::contents(ui, &mut self.market, &mut self.icons, 560.0);
+                        return None;
+                    }
                     let art = match &open.art {
                         Art::Shown(art) => Some(art.as_str()),
                         Art::Waiting | Art::None => None,
@@ -614,6 +644,7 @@ impl eframe::App for App {
                 .as_ref()
                 .is_some_and(|o| !matches!(o.art, Art::Waiting))
                 && self.open.as_ref().is_some_and(|o| match &o.content {
+                    Content::Market => self.market.settled(),
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
                         let stackable = o.item.as_ref().is_some_and(|i| {
@@ -629,6 +660,7 @@ impl eframe::App for App {
                 });
             state.step(&ctx, ready);
         }
+        self.show_market(&ctx);
         self.shared
             .panel_up
             .store(self.open.is_some(), Ordering::Relaxed);
@@ -642,6 +674,55 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// The Market button (unless turned off) and, when open, the market
+    /// window; asks for the tab shown when it has no answer yet.
+    fn show_market(&mut self, ctx: &egui::Context) {
+        if let Some(tab) = self.market.wanted() {
+            self.worker.market(tab);
+        }
+        if self.preview.is_some() {
+            return;
+        }
+        let config = self.config();
+        if config.market_button {
+            let saved = (config.market_x, config.market_y);
+            let used = market::button(ctx, saved, self.market.open);
+            if used.clicked {
+                self.market.open = !self.market.open;
+            }
+            if let Some((x, y)) = self.market.drag.step(&used, saved, Instant::now()) {
+                self.save_market_position(x, y);
+            }
+            if self.market.drag.active() {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
+            if self.market_button.is_none() {
+                self.market_button = win::find(market::BUTTON_TITLE);
+            }
+            if let Some(button) = self.market_button {
+                win::set_styles(button, true);
+            }
+        }
+        if self.market.open {
+            market::window(ctx, &mut self.market, &mut self.icons);
+        }
+    }
+
+    /// Keeps where the Market button was dragged to, in the config file.
+    fn save_market_position(&mut self, x: i32, y: i32) {
+        let mut config = self.config();
+        config.market_x = x;
+        config.market_y = y;
+        if let Err(e) = crate::config_file::save(&self.paths.config_file, &config) {
+            tracing::warn!(error = %e, "could not save the Market button's place");
+        }
+        if let Some(settings) = &mut self.settings {
+            settings.config.market_x = x;
+            settings.config.market_y = y;
+        }
+        *self.shared.config.lock().unwrap() = config;
+    }
+
     fn show_settings(&mut self, ctx: &egui::Context) {
         let Some(mut settings) = self.settings.take() else {
             return;
@@ -713,6 +794,7 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
 
 fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>) {
     let price_clipboard = MenuItem::new("Price the clipboard", true, None);
+    let market = MenuItem::new("Market at a glance", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
@@ -721,6 +803,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let separator = PredefinedMenuItem::separator();
     if let Err(e) = menu.append_items(&[
         &price_clipboard,
+        &market,
         &settings,
         &reload,
         &logs,
@@ -731,6 +814,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     }
     let ids = MenuIds {
         price_clipboard: price_clipboard.id().clone(),
+        market: market.id().clone(),
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),

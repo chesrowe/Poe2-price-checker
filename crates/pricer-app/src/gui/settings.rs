@@ -7,7 +7,7 @@ use pricer_core::{Config, ListingStatus};
 use crate::paths::Paths;
 
 pub struct Settings {
-    config: Config,
+    pub(super) config: Config,
     test_text: String,
     pub status: String,
 }
@@ -139,6 +139,12 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &
             ui.checkbox(
                 &mut c.collapse_listings,
                 "One listing a seller (off: show repeats)",
+            );
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(
+                &mut c.market_button,
+                "Show the Market button (drag it to move it)",
             );
             ui.end_row();
         });

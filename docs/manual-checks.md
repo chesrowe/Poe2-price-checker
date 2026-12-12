@@ -131,6 +131,23 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       game's advanced copy shows (Ctrl+Alt+C), with T1 the best roll.
 - [ ] The confidence and its reason match what the listings show (few
       sellers, prices far apart, and so on).
+- [x] Market at a glance's data: `market --tab Currency`, `Omens` and
+      `"Soul Cores"` printed poe.ninja's prices, 1 divine = 49.8 exalted =
+      20.7 chaos (live, 2026-12-12). poe.ninja's ids matched the trade
+      site's for every omen, soul core, rune and currency recorded, so each
+      row has its icon.
+- [x] The Market button's window is made where the config says, on top,
+      without a taskbar entry and with `WS_EX_NOACTIVATE`; a click on it
+      opens the "Market at a glance" window, whose UI runs (2026-12-12, by
+      window messages, with the display asleep: nothing drawn could be seen).
+- [ ] In game: the Market button shows over the game, clicking it doesn't
+      leave the game without the keyboard until the window opens, and the
+      window's tabs, filter and charts work.
+- [ ] Dragging the button moves it, and it comes back there after a restart
+      (`market_x`, `market_y` in the config).
+- [ ] The Settings window draws (it, and the market window, are extra
+      windows like the panel; their drawing has only been seen in `preview`
+      pictures, not on a screen).
 ## M7: release (to come)
 
 - [ ] The release `.exe` runs on a PC without Rust installed.

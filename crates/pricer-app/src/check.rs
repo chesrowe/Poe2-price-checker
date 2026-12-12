@@ -27,6 +27,71 @@ pub fn endpoints() -> Endpoints {
     endpoints
 }
 
+/// Prints a "Market at a glance" tab.
+pub fn market(
+    config: &Config,
+    cache_dir: &Path,
+    tab: &'static pricer_core::market::Tab,
+    league: Option<String>,
+    json: bool,
+    top: usize,
+) -> Result<()> {
+    let mut pricer = Pricer::new(config, cache_dir, &endpoints()).context("can't price items")?;
+    if let Some(league) = league {
+        pricer = pricer.with_league(league);
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let quote = runtime.block_on(pricer.market(tab))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&quote)?);
+    } else {
+        print!("{}", describe_market(&quote, top));
+    }
+    let sent = pricer.requests_sent();
+    eprintln!(
+        "({sent} {} sent)",
+        if sent == 1 { "request" } else { "requests" }
+    );
+    Ok(())
+}
+
+pub fn describe_market(q: &pricer_net::pricer::MarketQuote, top: usize) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "{} on poe.ninja ({}, {})",
+        q.tab.label,
+        q.league,
+        age_text(q.age)
+    );
+    if let Some(k) = &q.key_rates {
+        let n = |v: Option<f64>| v.map_or("-".to_owned(), pricer_core::price::amount_text);
+        let _ = writeln!(
+            out,
+            "  1 divine = {} exalted = {} chaos; 1 exalted = {} chaos",
+            n(k.divine_in_exalted),
+            n(k.divine_in_chaos),
+            n(k.exalted_in_chaos)
+        );
+    }
+    for r in q.board.rows.iter().take(top) {
+        let change = r.change.map(|c| format!("{c:+.1}%")).unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "  {:>12}  {:>7}  {}",
+            r.price.to_string(),
+            change,
+            r.name
+        );
+    }
+    if q.board.rows.len() > top {
+        let _ = writeln!(out, "  ... {} more", q.board.rows.len() - top);
+    }
+    out
+}
+
 /// Prices each item in turn with one pricer, so a repeated item is answered
 /// from the cache. Says, after each, how many requests it took.
 pub fn run(

@@ -60,8 +60,10 @@ poe2-pricer config                      # show the settings, writing the default
 poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` reads stdin)
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
+poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
 poe2-pricer icons                       # extract the currency icons from the game's files
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
+poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
 poe2-pricer                             # the overlay (Windows)
 ```
 
@@ -170,8 +172,9 @@ another knows what the last one used, and a penalty the site gave is waited out
 by the next run too.
 
 Currency icons come from the game's own files: the Steam install's
-`Bundles2` folder is read (never written), each icon the trade site's currency
-list names is decoded and kept as a PNG in the cache's `icons` folder, and
+`Bundles2` folder is read (never written), each icon the trade site's list of
+stackables names (currency, omens, soul cores, runes and the rest, about 650)
+is decoded and kept as a PNG in the cache's `icons` folder, and
 they are extracted again when a patch changes the game's index. The overlay
 does this by itself when it starts; without an install it shows currency
 names instead. The standalone client (`Content.ggpk`) isn't read.
@@ -183,6 +186,19 @@ lacks, a trade listing of the same base or unique does. Each picture is
 extracted the first time it is needed (the game's index takes about half a
 second to open, once; a picture about 10 ms) and kept in the cache's
 `icons/items` folder until a patch.
+
+**Market at a glance:** the overlay keeps a small "Market" button on the
+screen, always on top; drag it anywhere (where it is left is saved in the
+config). It doesn't take the keyboard from the game. A click (or the tray's
+"Market at a glance") opens a window with the rates between divine, exalted
+and chaos, and a tab for each poe.ninja exchange category: Currency, Omens,
+Soul Cores, Runes, Essences, Abyss, Breach, Delirium, Expedition, Fragments,
+Idols, Uncut Gems and Verisium. Each lists what one of an item is worth,
+dearest first, with its icon, its change over the week and a small chart of
+it, and a box filters by name. A tab asks poe.ninja once when first shown and
+again when its answer is an hour old (answers are kept on disk, as for
+prices). `market_button = false` hides the button; the tray item still opens
+the window.
 
 What needs checking by hand, on Windows and in game, is listed in
 [docs/manual-checks.md](docs/manual-checks.md).
@@ -207,6 +223,9 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `display_currency` | `"exalted"` | Currency prices are shown in |
 | `overlay_timeout_secs` | `8` | Seconds the overlay stays without a hover |
 | `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |
+| `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |
+| `market_button` | `true` | Show the "Market" button (Market at a glance) |
+| `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
 
 ## Credits
 

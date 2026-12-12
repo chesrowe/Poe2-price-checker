@@ -132,7 +132,8 @@ pub struct Outcome {
     pub failed: Vec<String>,
 }
 
-/// Makes sure each currency in `list` has its icon, extracting from the
+/// Makes sure each stackable in `list` (currency, omens, soul cores...) has
+/// its icon, extracting from the
 /// install `game_dir` names (empty: the Steam install found).
 pub fn update(game_dir: &str, list: &CurrencyList, cache_dir: &Path) -> Result<Outcome> {
     let game_dir = install(game_dir)?;

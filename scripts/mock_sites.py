@@ -34,8 +34,9 @@ offers of what was asked for, paid in turn in each currency the buyer has;
 nothing in the `empty` scenario. A search with `collapse` on keeps one
 listing a seller.
 
-poe.ninja serves `fixtures/http/ninja`: its leagues, the Currency, Runes and
-UncutGems exchange overviews, and empty answers for the rest.
+poe.ninja serves `fixtures/http/ninja`: its leagues, the Currency, Runes,
+UncutGems, Ritual (omens) and SoulCores exchange overviews, and empty answers
+for the rest.
 
 `--log FILE` appends every request (method, path, body) to FILE as JSON
 lines, so a run can be checked for what the app sent.
@@ -66,6 +67,8 @@ EXCHANGE = {
     "Currency": "exchange_currency_more.json",
     "Runes": "exchange_runes.json",
     "UncutGems": "exchange_uncut_gems.json",
+    "Ritual": "exchange_ritual.json",
+    "SoulCores": "exchange_soul_cores.json",
 }
 
 # The varied listings, in order: (seller, price, currency). A seller named

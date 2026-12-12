@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use pricer_core::query::QueryPlan;
 use pricer_core::{Config, ParsedItem};
 use pricer_net::NetError;
-use pricer_net::pricer::{BulkQuote, Check, Pricer, TradeQuote};
+use pricer_net::pricer::{BulkQuote, Check, MarketQuote, Pricer, TradeQuote};
 
 use crate::icons::ItemArt;
 use tokio::runtime::Runtime;
@@ -55,6 +55,11 @@ pub enum ToUi {
     HotkeyAgain,
     /// The currency icons on disk were checked or written: load them again.
     IconsReady,
+    /// A "Market at a glance" tab's answer.
+    Market {
+        tab: &'static pricer_core::market::Tab,
+        result: Result<Box<MarketQuote>, String>,
+    },
     /// The check `id`'s item picture is in the cache (`None`: there is none).
     ItemArt {
         id: u64,
@@ -265,6 +270,19 @@ impl Worker {
         self.spawn(async move {
             let result = pricer.bulk(&item).await.map(Box::new);
             worker.send(ToUi::Bulk { id, result });
+        });
+    }
+
+    /// Fetches a "Market at a glance" tab, beside any check.
+    pub fn market(self: &Arc<Self>, tab: &'static pricer_core::market::Tab) {
+        let pricer = self.pricer();
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = match pricer {
+                Ok(p) => p.market(tab).await.map(Box::new).map_err(|e| e.to_string()),
+                Err(message) => Err(message),
+            };
+            worker.send(ToUi::Market { tab, result });
         });
     }
 

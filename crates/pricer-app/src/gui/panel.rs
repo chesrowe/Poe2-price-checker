@@ -18,9 +18,9 @@ use pricer_net::pricer::{BulkQuote, NinjaQuote, TradeQuote};
 use super::textures::Icons;
 
 pub const WIDTH: f32 = 460.0;
-const MUTED: Color32 = Color32::from_gray(140);
-const PRICE: Color32 = Color32::from_rgb(232, 196, 104);
-const BAD: Color32 = Color32::from_rgb(230, 110, 100);
+pub(super) const MUTED: Color32 = Color32::from_gray(140);
+pub(super) const PRICE: Color32 = Color32::from_rgb(232, 196, 104);
+pub(super) const BAD: Color32 = Color32::from_rgb(230, 110, 100);
 
 pub enum Content {
     Pricing,
@@ -39,6 +39,8 @@ pub enum Content {
         message: String,
         retry_at: Option<Instant>,
     },
+    /// "Market at a glance" in the panel (only `preview --market` does this).
+    Market,
 }
 
 /// The bulk exchange's offers for a stackable priced by poe.ninja.
@@ -93,6 +95,8 @@ pub fn draw(
             });
             None
         }
+        // Drawn by the app itself (`market::contents`).
+        Content::Market => None,
         Content::Error { message, retry_at } => {
             let text = match retry_at {
                 Some(at) => {
@@ -148,7 +152,7 @@ const BIG: f32 = 16.0;
 
 /// An amount followed by its currency's icon (from the game's files), or
 /// the amount and the currency's short name when there is no icon.
-fn money(
+pub(super) fn money(
     ui: &mut Ui,
     icons: &mut Icons,
     m: &Money,
@@ -332,7 +336,7 @@ fn offer_details(ui: &mut Ui, o: &BulkOffer) {
     });
 }
 
-const RISING: Color32 = Color32::from_rgb(120, 200, 120);
+pub(super) const RISING: Color32 = Color32::from_rgb(120, 200, 120);
 
 /// The last week's change and a small chart of it.
 fn week(ui: &mut Ui, trend: &pricer_core::ninja::Sparkline) {
@@ -343,31 +347,41 @@ fn week(ui: &mut Ui, trend: &pricer_core::ninja::Sparkline) {
     ui.horizontal(|ui| {
         ui.label(RichText::new("7 days").color(MUTED));
         ui.label(RichText::new(format!("{change:+.1}%")).color(color));
-        let points: Vec<(usize, f64)> = trend
-            .data
-            .iter()
-            .enumerate()
-            .filter_map(|(i, v)| v.map(|v| (i, v)))
-            .collect();
-        if points.len() < 2 {
-            return;
-        }
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(90.0, 18.0), egui::Sense::hover());
-        // The week starts at 0%: the chart spans that and every point.
-        let low = points.iter().map(|p| p.1).fold(0.0, f64::min);
-        let high = points.iter().map(|p| p.1).fold(0.0, f64::max);
-        let span = (high - low).max(1.0);
-        let last = (trend.data.len() - 1).max(1) as f32;
-        let at = |(i, v): (usize, f64)| {
-            egui::pos2(
-                rect.left() + rect.width() * i as f32 / last,
-                rect.bottom() - rect.height() * ((v - low) / span) as f32,
-            )
-        };
-        let line: Vec<egui::Pos2> = points.iter().copied().map(at).collect();
-        ui.painter()
-            .add(egui::Shape::line(line, egui::Stroke::new(1.5, color)));
+        chart(ui, trend, egui::vec2(90.0, 18.0), color);
     });
+}
+
+/// A week's prices as a small line chart of `size`.
+pub(super) fn chart(
+    ui: &mut Ui,
+    trend: &pricer_core::ninja::Sparkline,
+    size: egui::Vec2,
+    color: Color32,
+) {
+    let points: Vec<(usize, f64)> = trend
+        .data
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| v.map(|v| (i, v)))
+        .collect();
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    if points.len() < 2 {
+        return;
+    }
+    // The week starts at 0%: the chart spans that and every point.
+    let low = points.iter().map(|p| p.1).fold(0.0, f64::min);
+    let high = points.iter().map(|p| p.1).fold(0.0, f64::max);
+    let span = (high - low).max(1.0);
+    let last = (trend.data.len() - 1).max(1) as f32;
+    let at = |(i, v): (usize, f64)| {
+        egui::pos2(
+            rect.left() + rect.width() * i as f32 / last,
+            rect.bottom() - rect.height() * ((v - low) / span) as f32,
+        )
+    };
+    let line: Vec<egui::Pos2> = points.iter().copied().map(at).collect();
+    ui.painter()
+        .add(egui::Shape::line(line, egui::Stroke::new(1.5, color)));
 }
 
 fn age(age: Duration) -> String {

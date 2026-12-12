@@ -35,6 +35,12 @@ pub struct Config {
     /// Ask the trade site for one listing a seller (EE2's "collapse
     /// listings"): each fetch reaches more sellers, but repeats go uncounted.
     pub collapse_listings: bool,
+    /// Show the "Market" button, which opens "Market at a glance".
+    pub market_button: bool,
+    /// Where the button sits on the screen (its top left, in points); drag
+    /// the button to change it.
+    pub market_x: i32,
+    pub market_y: i32,
 }
 
 impl Default for Config {
@@ -52,6 +58,9 @@ impl Default for Config {
             overlay_timeout_secs: 8,
             game_dir: String::new(),
             collapse_listings: true,
+            market_button: true,
+            market_x: 16,
+            market_y: 240,
         }
     }
 }
@@ -89,6 +98,9 @@ const KEYS: &[(&str, &str)] = &[
         "collapse_listings",
         "one listing a seller; false shows repeats",
     ),
+    ("market_button", "the Market button, for Market at a glance"),
+    ("market_x", "where the Market button is; drag it to move it"),
+    ("market_y", ""),
 ];
 
 /// A config that can't be read or used.
@@ -250,6 +262,9 @@ mod tests {
             overlay_timeout_secs: 30,
             game_dir: "D:/Games/Path of Exile 2".into(),
             collapse_listings: false,
+            market_button: false,
+            market_x: 900,
+            market_y: -30,
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
     }

@@ -31,6 +31,9 @@ pub enum NetError {
     /// can't be asked for it.
     #[error("the trade site's exchange doesn't list {name}")]
     NotExchanged { name: String },
+    /// poe.ninja doesn't track the trade league, so it has no market for it.
+    #[error("poe.ninja has no prices for {league}")]
+    NoNinjaLeague { league: String },
     /// The response wasn't the JSON expected; the API may have changed.
     #[error("{service} sent something unexpected: {message}")]
     Unexpected {

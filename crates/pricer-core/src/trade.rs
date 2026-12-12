@@ -346,8 +346,6 @@ struct StaticResponse {
 #[derive(Deserialize)]
 struct StaticCategory {
     #[serde(default)]
-    id: String,
-    #[serde(default)]
     entries: Vec<StaticEntry>,
 }
 
@@ -361,13 +359,14 @@ struct StaticEntry {
 }
 
 impl CurrencyList {
-    /// Reads the endpoint's JSON; entries without an image are left out.
+    /// Reads the endpoint's JSON: every category (currency, omens, soul
+    /// cores, runes...), since "Market at a glance" shows them all. Entries
+    /// without an image are left out.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         let response: StaticResponse = serde_json::from_str(json)?;
         let entries = response
             .result
             .into_iter()
-            .filter(|c| c.id == "Currency")
             .flat_map(|c| c.entries)
             .filter_map(|e| {
                 let image = e.image?;
@@ -973,7 +972,11 @@ mod tests {
     fn the_currency_list_names_each_icon_s_game_file() {
         let json = include_str!("../../../fixtures/http/trade/static.json");
         let list = CurrencyList::from_json(json).unwrap();
-        assert_eq!(list.entries.len(), 38, "40 entries, two without an image");
+        assert_eq!(
+            list.entries.len(),
+            40,
+            "42 entries in two categories, two without an image"
+        );
         let find = |id: &str| list.entries.iter().find(|e| e.id == id).unwrap();
         let exalted = find("exalted");
         assert_eq!(exalted.name, "Exalted Orb");
@@ -989,9 +992,10 @@ mod tests {
             list.entries.iter().all(|e| e.art.is_some()),
             "every recorded image link names its art"
         );
-        assert!(
-            !list.entries.iter().any(|e| e.name.contains("Fragment")),
-            "only the Currency category"
+        assert_eq!(
+            find("runic-splinter").art.as_deref(),
+            Some("Art/2DItems/Currency/Expedition/ExpeditionSplinter.dds"),
+            "every category, for Market at a glance"
         );
     }
 

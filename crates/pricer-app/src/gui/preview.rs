@@ -33,6 +33,8 @@ pub struct Preview {
     pub at: (i32, i32),
     /// Press "Bulk offers" when poe.ninja prices the item, and wait for them.
     pub bulk: bool,
+    /// Show "Market at a glance" at this tab instead of pricing `text`.
+    pub market: Option<usize>,
 }
 
 pub(super) struct State {

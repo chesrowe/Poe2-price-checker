@@ -18,6 +18,7 @@ use std::time::{Duration, SystemTime};
 use pricer_core::bulk::{self, BulkBook};
 use pricer_core::estimate::SearchFacts;
 use pricer_core::item::ParsedItem;
+use pricer_core::market;
 use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
 use pricer_core::route::{Route, route};
@@ -108,6 +109,20 @@ pub struct BulkQuote {
     /// The exchange search on the trade site, to open in a browser.
     pub url: String,
     pub book: BulkBook,
+}
+
+/// One "Market at a glance" tab: a poe.ninja category's board, and the
+/// rates between the main currencies.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MarketQuote {
+    /// poe.ninja's league.
+    pub league: String,
+    pub tab: &'static market::Tab,
+    pub board: market::Board,
+    pub key_rates: Option<market::KeyRates>,
+    /// How old poe.ninja's answer is.
+    #[serde(skip)]
+    pub age: Duration,
 }
 
 pub struct Pricer {
@@ -341,6 +356,29 @@ impl Pricer {
                 None
             }
         }
+    }
+
+    /// A "Market at a glance" tab: one poe.ninja request at most (answers are
+    /// kept an hour), plus the Currency overview for the rates.
+    pub async fn market(&self, tab: &'static market::Tab) -> Result<MarketQuote, NetError> {
+        let league = self.league().await?;
+        let ninja_league = self
+            .ninja_league(&league)
+            .await
+            .ok_or(NetError::NoNinjaLeague { league })?;
+        let overview = self.ninja.exchange(&ninja_league, tab.kind).await?;
+        let rates = self.rates_for(&ninja_league).await;
+        Ok(MarketQuote {
+            board: market::board(
+                &overview.value,
+                rates.as_ref(),
+                &self.config.display_currency,
+            ),
+            key_rates: rates.as_ref().map(market::KeyRates::of),
+            age: overview.age(),
+            league: ninja_league,
+            tab,
+        })
     }
 
     /// The display rates, from poe.ninja's currency overview for the league.

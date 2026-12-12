@@ -10,6 +10,7 @@ pub mod data;
 pub mod estimate;
 pub mod item;
 pub mod items;
+pub mod market;
 pub mod matching;
 pub mod ninja;
 pub mod numbers;

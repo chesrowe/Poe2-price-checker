@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW,
+    FindWindowW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW,
     HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
@@ -40,6 +40,14 @@ impl Window {
     fn hwnd(self) -> HWND {
         HWND(self.0 as *mut _)
     }
+}
+
+/// The top-level window with this exact title (one of ours: the Market button).
+pub fn find(title: &str) -> Option<Window> {
+    let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    // SAFETY: a valid, nul-terminated title.
+    let hwnd = unsafe { FindWindowW(None, windows::core::PCWSTR(wide.as_ptr())) }.ok()?;
+    (!hwnd.is_invalid()).then_some(Window(hwnd.0 as isize))
 }
 
 /// The foreground window and its title.
