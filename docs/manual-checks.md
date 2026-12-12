@@ -131,6 +131,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       game's advanced copy shows (Ctrl+Alt+C), with T1 the best roll.
 - [ ] The confidence and its reason match what the listings show (few
       sellers, prices far apart, and so on).
+- [x] A rare waits for Search: a mock `preview --wait` showed its filters
+      and a Search button, and the request log had no trade search or fetch
+      for it (only the stat and static lists); the unique beside it was
+      searched at once (2026-12-12).
+- [ ] In game: a rare shows its filters and Search, pressing Search finds
+      listings, and a unique, a currency and a charm are still priced at once.
 - [x] Market at a glance's data: `market --tab Currency`, `Omens` and
       `"Soul Cores"` printed poe.ninja's prices, 1 divine = 49.8 exalted =
       20.7 chaos (live, 2026-12-12). poe.ninja's ids matched the trade

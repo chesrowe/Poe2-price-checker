@@ -303,8 +303,26 @@ impl App {
                     };
                 }
             }
+            ToUi::Planned { id, plan } => {
+                if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
+                    open.content = Content::Planned {
+                        plan,
+                        searching: false,
+                    };
+                }
+            }
             ToUi::Searched { id, result } => {
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
+                    // A check that waited for Search had no listings to take
+                    // the item's picture from.
+                    if matches!(open.art, Art::None)
+                        && let (Some(item), Ok(q)) = (&open.item, &result)
+                        && let Some(art) =
+                            pricer_core::items::art_in_listings(item, &q.summary.listings)
+                    {
+                        open.art = Art::Waiting;
+                        self.worker.item_art(id, art.to_owned());
+                    }
                     open.content = match result {
                         Ok(q) => Content::Trade {
                             plan: Box::new(q.plan.clone()),
@@ -540,7 +558,9 @@ impl App {
                 }
             }
             Some(Action::Search(plan)) => {
-                if let Content::Trade { searching, .. } = &mut open.content {
+                if let Content::Trade { searching, .. } | Content::Planned { searching, .. } =
+                    &mut open.content
+                {
                     *searching = true;
                 }
                 self.worker.search(open.id, *plan);
@@ -630,6 +650,16 @@ impl eframe::App for App {
         self.show_panel(ui);
         if let Some(state) = &mut self.preview {
             let wants_bulk = state.job().bulk;
+            let wants_search = state.job().search;
+            // `preview --search` presses Search on an item that waits for it.
+            if let Some(open) = self.open.as_mut()
+                && wants_search
+                && let Content::Planned { plan, searching } = &mut open.content
+                && !*searching
+            {
+                *searching = true;
+                self.worker.search(open.id, (**plan).clone());
+            }
             // `preview --bulk` presses "Bulk offers" once poe.ninja has answered.
             if let Some(open) = self.open.as_mut()
                 && wants_bulk
@@ -650,6 +680,7 @@ impl eframe::App for App {
                 .is_some_and(|o| !matches!(o.art, Art::Waiting))
                 && self.open.as_ref().is_some_and(|o| match &o.content {
                     Content::Market => self.market.settled(),
+                    Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
                         let stackable = o.item.as_ref().is_some_and(|i| {

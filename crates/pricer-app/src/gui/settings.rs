@@ -143,6 +143,16 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &
             ui.end_row();
             ui.label("");
             ui.checkbox(
+                &mut c.wait_for_search,
+                "Rares, magic and normal items and gems wait for Search",
+            )
+            .on_hover_text(
+                "EE2's smart initial search: uniques, unidentified items and charms are \
+                 still searched at once. Off: every item is searched at once.",
+            );
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(
                 &mut c.market_button,
                 "Show the Market button (drag it to move it)",
             );

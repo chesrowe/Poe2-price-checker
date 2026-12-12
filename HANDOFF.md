@@ -29,7 +29,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 25 on `item-icons`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 26 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -204,6 +204,17 @@ hand is ticked in `docs/manual-checks.md`.
     `tracing-subscriber`'s `tracing-log` is on, so eframe's own errors
     reach the log file. Recorded fixtures `exchange_ritual.json` and
     `exchange_soul_cores.json` (live, 2026-12-12) feed the mock.
+26. **Search waits for a click** (`route::waits_for_search`,
+    `wait_for_search`, on by default): EE2's `smartInitialSearch`, read in
+    its `CheckedItem.vue` on 2026-12-12. A trade-searched item is searched
+    at once only if it is unique, unidentified, a charm, or has no trade
+    category; anything else (rare, magic, normal, gem) shows
+    `Content::Planned`: its filters and a Search button, no trade request.
+    The worker sends `ToUi::Planned` from `Pricer::plan`; Search runs
+    `Pricer::search` as before (widening and the dropped-mod retry
+    included), and the item's picture is then taken from a listing if EE2's
+    list had none. `check` (CLI) always searches; `preview --search` presses
+    Search, and `preview_mock.py` passes it unless `--wait`.
 
 ## Next steps
 
@@ -215,8 +226,6 @@ hand is ticked in `docs/manual-checks.md`.
    minimum for the bulk exchange (EE2's stack-size filter).
 3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
    poe2scout, poe.ninja, player complaints), best first:
-   - rares not searched until Search is pressed (EE2's
-     `smartInitialSearch`), to save requests;
    - a thin-market warning on poe.ninja prices from its volume fields
      (check the field names live first);
    - links out (poe2wiki, poe2db, Craft of Exile) and a waystone mod check

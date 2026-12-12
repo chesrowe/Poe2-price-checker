@@ -45,6 +45,8 @@ def main():
     ap.add_argument("--results", type=int, default=20, help="listings a search finds")
     ap.add_argument("--hover", type=int, help="show this listing's tooltip")
     ap.add_argument("--bulk", action="store_true", help="show a stackable's bulk offers too")
+    ap.add_argument("--wait", action="store_true",
+                    help="don't press Search on items that wait for it (show their filters)")
     ap.add_argument("--at", type=int, nargs=2, default=[200, 150], metavar=("X", "Y"))
     ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
     ap.add_argument("--config", help="extra config lines (TOML) for the scratch config")
@@ -84,6 +86,8 @@ def main():
             name += f"-hover{a.hover}"
         if a.bulk and item:
             name += "-bulk"
+        if a.wait and item:
+            name += "-wait"
         png = out / f"{name}.png"
         cmd = [str(a.exe), "--config", str(config), "--cache-dir", str(cache), "preview",
                "--out", str(png), "--at", *map(str, a.at)]
@@ -94,6 +98,8 @@ def main():
                 cmd += ["--hover", str(a.hover)]
             if a.bulk:
                 cmd.append("--bulk")
+            if not a.wait:
+                cmd.append("--search")
         else:
             cmd += ["--market", tab]
         run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)

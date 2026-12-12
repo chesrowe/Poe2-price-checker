@@ -29,6 +29,11 @@ pub enum Content {
         quote: Box<NinjaQuote>,
         bulk: Bulk,
     },
+    /// A trade search not sent yet: its filters, waiting for Search.
+    Planned {
+        plan: Box<QueryPlan>,
+        searching: bool,
+    },
     /// A trade search, with the plan as the user is editing it.
     Trade {
         quote: Box<TradeQuote>,
@@ -113,6 +118,7 @@ pub fn draw(
             None
         }
         Content::Ninja { quote, bulk } => ninja(ui, quote, bulk, item, icons),
+        Content::Planned { plan, searching } => planned(ui, plan, *searching),
         Content::Trade {
             quote,
             plan,
@@ -430,6 +436,40 @@ fn estimate(ui: &mut Ui, icons: &mut Icons, e: &Estimate) {
         ui.label(RichText::new(label).small().color(color))
             .on_hover_text(why);
     });
+}
+
+/// A trade search before it is sent: the filters to check, and Search.
+fn planned(ui: &mut Ui, plan: &mut QueryPlan, searching: bool) -> Option<Action> {
+    let mut action = None;
+    ui.label(RichText::new("Not searched yet: check the filters, then Search.").color(MUTED))
+        .on_hover_text(
+            "Rare, magic and normal items and gems wait for Search, so a look at one costs no \
+         trade requests (wait_for_search in Settings)",
+        );
+    ui.add_space(4.0);
+    item_filters(ui, plan);
+    egui::ScrollArea::vertical()
+        .id_salt("stats")
+        .max_height(220.0)
+        .show(ui, |ui| {
+            stats(ui, plan);
+        });
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                !searching,
+                egui::Button::new(RichText::new("Search").strong()),
+            )
+            .on_hover_text("Search the trade site with these filters")
+            .clicked()
+        {
+            action = Some(Action::Search(Box::new(plan.clone())));
+        }
+        if searching {
+            ui.spinner();
+        }
+    });
+    action
 }
 
 fn trade(

@@ -85,6 +85,9 @@ enum Command {
         /// For a stackable, press "Bulk offers" and show them too.
         #[arg(long)]
         bulk: bool,
+        /// For an item that waits for Search (a rare, say), press Search.
+        #[arg(long)]
+        search: bool,
         /// Show "Market at a glance" at this tab (e.g. Currency, Omens,
         /// "Soul Cores") instead of pricing an item.
         #[arg(long)]
@@ -198,6 +201,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             hover,
             at,
             bulk,
+            search,
             market,
         }) => {
             let market = market
@@ -217,6 +221,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     hover,
                     at: (at[0], at[1]),
                     bulk,
+                    search,
                     market,
                 },
             )
@@ -318,6 +323,7 @@ struct PreviewArgs {
     hover: Option<usize>,
     at: (i32, i32),
     bulk: bool,
+    search: bool,
     /// A "Market at a glance" tab (an index into `market::TABS`).
     market: Option<usize>,
 }
@@ -344,6 +350,7 @@ fn preview(
         hover_row: args.hover,
         at: args.at,
         bulk: args.bulk,
+        search: args.search,
         market: args.market,
     };
     gui::preview(config, paths.clone(), job)?;

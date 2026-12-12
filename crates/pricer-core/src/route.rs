@@ -132,6 +132,22 @@ pub fn route(item: &ParsedItem) -> Route {
     }
 }
 
+/// Whether an item's trade search should wait for the user to press Search,
+/// EE2's "smart initial search": only searches whose filters there's no
+/// point in reviewing run at once (a unique, an unidentified item, a charm,
+/// or an item with no trade category). A rare, magic or normal item, or a
+/// gem, waits, so a glance at one costs no trade requests. Items poe.ninja
+/// prices never wait.
+pub fn waits_for_search(item: &ParsedItem) -> bool {
+    if route(item) != Route::Trade || item.rarity == Rarity::Unique || item.flags.unidentified {
+        return false;
+    }
+    match category::trade_category(item) {
+        None => false,
+        Some(c) => c != "flask.charm",
+    }
+}
+
 fn exchange_types(item: &ParsedItem) -> Vec<&'static str> {
     if item
         .class
@@ -179,6 +195,35 @@ mod tests {
         route(&item(&format!(
             "Item Class: Stackable Currency\nRarity: Currency\n{name}\n--------\nStack Size: 1/20\n"
         )))
+    }
+
+    #[test]
+    fn rares_magic_normal_items_and_gems_wait_for_search() {
+        let fixture = |name: &str| {
+            let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));
+            item(&std::fs::read_to_string(path).unwrap())
+        };
+        for name in [
+            "ee2_rare_item.txt",
+            "ee2_magic_item.txt",
+            "ee2_normal_item.txt",
+            "ee2_rare_map.txt",
+            "rare_jewel_multiline_stat.txt",
+            "ee2_meta_skill_gem.txt",
+        ] {
+            assert!(waits_for_search(&fixture(name)), "{name} waits");
+        }
+        for name in [
+            // Searched at once, as EE2 does.
+            "ee2_unique_item.txt",
+            "unique_corrupted_headhunter.txt",
+            "ee2_unidentified_base.txt",
+            "ee2_charm_quality.txt",
+            // poe.ninja prices it: no trade search to wait for.
+            "currency_exalted_stack.txt",
+        ] {
+            assert!(!waits_for_search(&fixture(name)), "{name} doesn't wait");
+        }
     }
 
     #[test]

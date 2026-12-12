@@ -70,7 +70,12 @@ poe2-pricer                             # the overlay (Windows)
 The overlay: run the game in Windowed Fullscreen (nothing can be drawn over
 exclusive fullscreen), hover an item and press the hotkey. The panel opens by
 the cursor without taking the keyboard from the game; click it to edit the
-filters. A magic or rare armour piece gets armour, evasion and energy shield
+filters. As in EE2 ("smart initial search"), a rare, magic or normal item or
+a gem isn't searched straight away: the panel shows its filters and a Search
+button, so a glance at one costs no trade requests. Uniques, unidentified
+items and charms are searched at once, and poe.ninja's prices (currency,
+stackables, most uniques) show at once as before. `wait_for_search = false`
+searches everything at once; the `check` command always searches. A magic or rare armour piece gets armour, evasion and energy shield
 filters, on, at 20% quality as the trade site compares them (EE2's rule: a
 lower quality is scaled up to 20, never down, and a corrupted item keeps its
 own). A magic or rare item that can still be crafted on (not corrupted,
@@ -225,6 +230,7 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `overlay_timeout_secs` | `8` | Seconds the overlay stays without a hover |
 | `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |
 | `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |
+| `wait_for_search` | `true` | Rare, magic and normal items and gems wait for Search (EE2's smart initial search) |
 | `market_button` | `true` | Show the "Market" button (Market at a glance) |
 | `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
 

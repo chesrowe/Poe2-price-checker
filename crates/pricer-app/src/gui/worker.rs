@@ -42,6 +42,12 @@ pub enum ToUi {
         id: u64,
         result: Result<Box<TradeQuote>, NetError>,
     },
+    /// The check `id`'s trade search, not sent: it waits for Search
+    /// (`route::waits_for_search`).
+    Planned {
+        id: u64,
+        plan: Box<QueryPlan>,
+    },
     /// The bulk exchange's offers for the check `id`'s item.
     Bulk {
         id: u64,
@@ -208,6 +214,16 @@ impl Worker {
             self.item_art(id, art.clone());
         }
         let worker = Arc::clone(self);
+        if pricer.config().wait_for_search && pricer_core::route::waits_for_search(&item) {
+            self.spawn(async move {
+                let plan = Box::new(pricer.plan(&item).await);
+                if listed.is_none() {
+                    worker.send(ToUi::ItemArt { id, art: None });
+                }
+                worker.send(ToUi::Planned { id, plan });
+            });
+            return;
+        }
         self.spawn(async move {
             let result = pricer.check(&item).await;
             if listed.is_none() {
@@ -228,7 +244,7 @@ impl Worker {
 
     /// Extracts an item's picture beside the check (not aborted with it),
     /// then tells the panel.
-    fn item_art(self: &Arc<Self>, id: u64, art: String) {
+    pub fn item_art(self: &Arc<Self>, id: u64, art: String) {
         let worker = Arc::clone(self);
         self.runtime.spawn(async move {
             let art_store = Arc::clone(&worker.item_art);

@@ -164,6 +164,11 @@ impl Pricer {
         self
     }
 
+    /// The config it was made with.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// Requests sent to both sites so far.
     pub fn requests_sent(&self) -> u64 {
         self.trade.requests_sent() + self.ninja.requests_sent()
