@@ -163,6 +163,9 @@ struct App {
     preview: Option<preview::State>,
     /// "Market at a glance": its window's state.
     market: market::Market,
+    /// The latest checks' items by check id, newest last: an answer is
+    /// recorded in Recent checks even when its panel has closed.
+    checked_items: std::collections::VecDeque<(u64, ParsedItem)>,
     /// The saved POESESSID, for live alerts (`session::load`).
     session: Option<pricer_net::live::Session>,
     next_alert: u64,
@@ -243,6 +246,7 @@ impl App {
             icons,
             preview: None,
             market: market::Market::new(),
+            checked_items: std::collections::VecDeque::new(),
             session,
             next_alert: 1,
             market_button: None,
@@ -310,6 +314,10 @@ impl App {
     fn handle(&mut self, message: ToUi) {
         match message {
             ToUi::Started { id, item, anchor } => {
+                self.checked_items.push_back((id, (*item).clone()));
+                if self.checked_items.len() > CHECKED_KEPT {
+                    self.checked_items.pop_front();
+                }
                 self.open = Some(Open::new(id, Some(*item), Content::Pricing, anchor));
             }
             ToUi::Checked { id, result } => {
@@ -321,7 +329,7 @@ impl App {
                             stack: q.stack.clone(),
                         },
                     ),
-                    Ok(Check::Trade(q)) => self.record(id, found_in(q)),
+                    Ok(Check::Trade(q)) => self.record_trade(id, q),
                     Err(_) => {}
                 }
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
@@ -350,7 +358,7 @@ impl App {
             }
             ToUi::Searched { id, result } => {
                 if let Ok(q) = &result {
-                    self.record(id, found_in(q));
+                    self.record_trade(id, q);
                 }
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
                     // A check that waited for Search had no listings to take
@@ -710,6 +718,11 @@ impl Open {
     }
 }
 
+/// How many checks' items are kept for recording answers that come after
+/// their panel closed (a check still running when several more start is
+/// stopped by them anyway).
+const CHECKED_KEPT: usize = 8;
+
 /// How many live alerts may run at once: each holds a socket to the trade
 /// site, which allows only a few.
 const LIVE_MOST: usize = 5;
@@ -942,12 +955,7 @@ impl App {
 
     /// Adds a finished check to the recent checks, and saves them.
     fn record(&mut self, id: u64, found: pricer_core::history::Found) {
-        let Some(item) = self
-            .open
-            .as_ref()
-            .filter(|o| o.id == id)
-            .and_then(|o| o.item.as_ref())
-        else {
+        let Some(item) = self.checked_item(id) else {
             return;
         };
         if item.copied.is_empty() {
@@ -956,9 +964,30 @@ impl App {
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let entry = pricer_core::history::Entry::new(item, found, at);
+        let entry = pricer_core::history::Entry::new(&item, found, at);
         self.market.history.record(entry);
         self.save_history();
+    }
+
+    /// The item of check `id`, if it is among the latest.
+    fn checked_item(&self, id: u64) -> Option<ParsedItem> {
+        self.checked_items
+            .iter()
+            .rev()
+            .find(|(i, _)| *i == id)
+            .map(|(_, item)| item.clone())
+    }
+
+    /// Adds a trade search's answer to the recent checks, unless it priced
+    /// a magic or rare item as a base ("Price as a base"): that isn't what
+    /// the item itself is worth. A normal item's base search is its price.
+    fn record_trade(&mut self, id: u64, q: &TradeQuote) {
+        if self
+            .checked_item(id)
+            .is_some_and(|i| pricer_core::base::prices_the_item(&q.plan, &i))
+        {
+            self.record(id, found_in(q));
+        }
     }
 
     /// "Live alert" in the panel: watch its trade search for new listings.
@@ -968,10 +997,13 @@ impl App {
             return;
         };
         if self.session.is_none() {
-            let mut s = settings::Settings::new(&self.config(), false);
+            // An open Settings window keeps what was typed in it.
+            let config = self.config();
+            let s = self
+                .settings
+                .get_or_insert_with(|| settings::Settings::new(&config, false));
             s.session_status =
                 "Live alerts need your POESESSID: paste it below and save it.".into();
-            self.settings = Some(s);
             return;
         }
         let title = open

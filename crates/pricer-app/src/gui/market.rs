@@ -48,6 +48,9 @@ pub struct LiveAlert {
     pub hits: Vec<Hit>,
     /// Listings not yet seen in the Live tab.
     pub unseen: usize,
+    /// New listings that couldn't be fetched, and the last reason.
+    pub missed: usize,
+    pub missed_why: Option<String>,
     /// Which run of its socket is current: each start or stop moves it on,
     /// so news a stopped or replaced run had already sent is dropped.
     run: u64,
@@ -78,6 +81,8 @@ impl LiveAlert {
             state: LiveState::Connecting,
             hits: Vec::new(),
             unseen: 0,
+            missed: 0,
+            missed_why: None,
             run: 0,
         }
     }
@@ -128,8 +133,11 @@ impl LiveAlert {
                 }
                 self.hits.truncate(HITS_KEPT);
             }
-            Event::FetchFailed(e) => {
-                tracing::warn!(error = %e, alert = self.id, "a live alert's listings couldn't be fetched");
+            Event::FetchFailed { listings, error } => {
+                tracing::warn!(%error, listings, alert = self.id, "a live alert's listings couldn't be fetched");
+                self.missed += listings;
+                self.unseen += listings;
+                self.missed_why = Some(error);
             }
             Event::Ended(why) => self.state = LiveState::Ended(why),
         }
@@ -664,7 +672,20 @@ fn live(ui: &mut Ui, alerts: &[LiveAlert], icons: &mut Icons, height: f32) -> Op
                         used = Some(MarketUse::Open(a.url.clone()));
                     }
                 });
-                if a.hits.is_empty() {
+                if a.missed > 0 {
+                    let why = a.missed_why.as_deref().unwrap_or("");
+                    ui.label(
+                        RichText::new(format!(
+                            "{} new listing{} couldn't be fetched (last: {why}); \
+                             \"Open on trade site\" shows them",
+                            a.missed,
+                            if a.missed == 1 { "" } else { "s" }
+                        ))
+                        .small()
+                        .color(BAD),
+                    );
+                }
+                if a.hits.is_empty() && a.missed == 0 {
                     ui.label(RichText::new("No new listings yet.").small().color(MUTED));
                 }
                 egui::Grid::new(("hits", a.id))
@@ -1091,6 +1112,22 @@ mod tests {
         assert!(a.running(), "the new run is still going");
         a.heard(second, Event::Live);
         assert!(matches!(a.state, LiveState::Live));
+    }
+
+    #[test]
+    fn listings_that_couldn_t_be_fetched_are_counted_not_lost() {
+        use pricer_net::live::Event;
+        let mut a = LiveAlert::new(1, "t".into(), "Q".into(), "u".into());
+        let run = a.begin();
+        a.heard(
+            run,
+            Event::FetchFailed {
+                listings: 2,
+                error: "rate limited".into(),
+            },
+        );
+        assert_eq!((a.missed, a.unseen), (2, 2));
+        assert_eq!(a.missed_why.as_deref(), Some("rate limited"));
     }
 
     #[test]

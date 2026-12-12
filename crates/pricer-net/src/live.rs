@@ -67,8 +67,8 @@ pub enum Event {
     Live,
     /// New listings, fetched.
     Found(Vec<FetchResult>),
-    /// Some new listings couldn't be fetched (the socket stays open).
-    FetchFailed(String),
+    /// This many new listings couldn't be fetched (the socket stays open).
+    FetchFailed { listings: usize, error: String },
     /// The socket closed (`None`) or failed; it isn't reopened by itself.
     Ended(Option<String>),
 }
@@ -157,7 +157,10 @@ pub async fn run<T: TradeClient>(
                         for chunk in ids.chunks(batch) {
                             match fetch.fetch(search_id, chunk).await {
                                 Ok(found) => report(Event::Found(found)),
-                                Err(e) => report(Event::FetchFailed(e.to_string())),
+                                Err(e) => report(Event::FetchFailed {
+                                    listings: chunk.len(),
+                                    error: e.to_string(),
+                                }),
                             }
                         }
                     }
