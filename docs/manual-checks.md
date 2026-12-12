@@ -148,6 +148,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       with it (mock `preview --hover-filler` of the wand, 2026-12-12).
 - [ ] The omens do what the tooltip says in game (Dextral Annulment only
       removes a suffix, Dextral Erasure only a suffix for a Chaos Orb).
+- [x] Thin poe.ninja prices are flagged: live on 2026-12-12, Death
+      Articulated (4 listings) and Xopec's Soul Core of Power (0.67 ex
+      traded at 4 ex) showed the warning in `check` and `preview`; Divine
+      Orbs in the recorded currency answer don't.
+- [ ] The thresholds (fewer than 5 listings; under half a unit traded)
+      flag the prices you'd distrust, and not ones you'd trust.
 - [x] Market at a glance's data: `market --tab Currency`, `Omens` and
       `"Soul Cores"` printed poe.ninja's prices, 1 divine = 49.8 exalted =
       20.7 chaos (live, 2026-12-12). poe.ninja's ids matched the trade

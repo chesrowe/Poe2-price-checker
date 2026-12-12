@@ -29,7 +29,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 27 on `item-icons`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 28 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -236,6 +236,16 @@ hand is ticked in `docs/manual-checks.md`.
     `filler::Removal` whose `uses` are trade ids (checked against the live
     static list on 2026-12-12), drawn as their icons from the cache; notes
     (hybrid, can't be removed) are in the filler orange.
+28. **Thin-market warning** (`price::Thin`, `NinjaPrice::thin`,
+    `price::thin_traded`): a unique's poe.ninja `listingCount` under 5, or
+    a stackable's `volumePrimaryValue / primaryValue` under 0.5. The
+    volume comes in sixths of a unit in every recorded answer (an hourly
+    average over a few hours, perhaps; undocumented), so 0.5 is one or two
+    trades; that flagged 27 of 133 recorded exchange lines (soul cores,
+    runes and uncut gems most). Shown under the price in the panel (with
+    the button to check it), as `thin` in `check`, and as grey prices and
+    "(rarely traded)" in Market at a glance (`market::Row.thin`). Also: a
+    7-day change of 0.0% is grey, not green.
 
 ## Next steps
 
@@ -247,8 +257,6 @@ hand is ticked in `docs/manual-checks.md`.
    minimum for the bulk exchange (EE2's stack-size filter).
 3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
    poe2scout, poe.ninja, player complaints), best first:
-   - a thin-market warning on poe.ninja prices from its volume fields
-     (check the field names live first);
    - links out (poe2wiki, poe2db, Craft of Exile) and a waystone mod check
      on the same single copy;
    - unidentified uniques: the uniques on that base with their prices.

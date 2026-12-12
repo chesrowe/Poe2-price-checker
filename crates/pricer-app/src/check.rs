@@ -78,9 +78,10 @@ pub fn describe_market(q: &pricer_net::pricer::MarketQuote, top: usize) -> Strin
     }
     for r in q.board.rows.iter().take(top) {
         let change = r.change.map(|c| format!("{c:+.1}%")).unwrap_or_default();
+        let thin = if r.thin { "  (rarely traded)" } else { "" };
         let _ = writeln!(
             out,
-            "  {:>12}  {:>7}  {}",
+            "  {:>12}  {:>7}  {}{thin}",
             r.price.to_string(),
             change,
             r.name
@@ -190,6 +191,9 @@ fn describe_ninja(item: &ParsedItem, q: &NinjaQuote) -> String {
     }
     if let Some(volume) = &q.volume {
         let _ = writeln!(out, "  volume   {volume}");
+    }
+    if let Some(thin) = q.price.thin() {
+        let _ = writeln!(out, "  thin     {}", thin.text());
     }
     if let Some(change) = q.price.trend.as_ref().and_then(|t| t.total_change) {
         let _ = writeln!(out, "  7 days   {change:+.1}%");

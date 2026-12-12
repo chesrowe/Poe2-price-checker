@@ -226,6 +226,18 @@ fn ninja(
     facts.push(format!("poe.ninja, {}, {}", q.league, age(q.age)));
     ui.label(RichText::new(facts.join(" · ")).color(MUTED).small());
     let unique = item.is_some_and(|i| i.rarity == Rarity::Unique);
+    if let Some(thin) = q.price.thin() {
+        let check = if unique {
+            "Search exact rolls"
+        } else {
+            "Bulk offers"
+        };
+        ui.label(RichText::new(thin.text()).color(UNSURE))
+            .on_hover_text(format!(
+                "poe.ninja's price is only as good as the trading behind it. \
+                 \"{check}\" shows what sellers ask now."
+            ));
+    }
     if unique
         && ui
             .button("Search exact rolls")
@@ -350,7 +362,14 @@ fn week(ui: &mut Ui, trend: &pricer_core::ninja::Sparkline) {
     let Some(change) = trend.total_change else {
         return;
     };
-    let color = if change >= 0.0 { RISING } else { BAD };
+    // "+0.0%" is no change: neither green nor red.
+    let color = if change.abs() < 0.05 {
+        MUTED
+    } else if change > 0.0 {
+        RISING
+    } else {
+        BAD
+    };
     ui.horizontal(|ui| {
         ui.label(RichText::new("7 days").color(MUTED));
         ui.label(RichText::new(format!("{change:+.1}%")).color(color));

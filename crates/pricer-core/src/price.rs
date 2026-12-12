@@ -413,6 +413,61 @@ pub struct NinjaPrice {
     pub trend: Option<Sparkline>,
 }
 
+/// A unique with fewer listings than this on poe.ninja has a thin market.
+pub const THIN_LISTINGS: u32 = 5;
+/// A stackable whose traded volume is under this many of it (volume / price)
+/// has a thin market. poe.ninja's volume comes in sixths of a unit (it looks
+/// like an hourly average over a few hours, but it isn't documented), so
+/// this is one or two trades in its window.
+pub const THIN_TRADED: f64 = 0.5;
+
+/// Why a poe.ninja price stands on little, if it does.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum Thin {
+    /// A unique seen in only this many listings.
+    FewListings { listings: u32 },
+    /// A stackable barely traded: about this many units in poe.ninja's
+    /// window (volume / price).
+    LittleTraded { units: f64 },
+}
+
+impl Thin {
+    /// One line for the panel or the CLI.
+    pub fn text(&self) -> String {
+        match self {
+            Self::FewListings { listings: 1 } => {
+                "Only 1 listing on poe.ninja: the price may be far off.".to_owned()
+            }
+            Self::FewListings { listings } => {
+                format!("Only {listings} listings on poe.ninja: the price may be off.")
+            }
+            Self::LittleTraded { .. } => {
+                "Rarely traded lately on poe.ninja: the price may be off.".to_owned()
+            }
+        }
+    }
+}
+
+impl NinjaPrice {
+    /// Whether the price comes from a thin market: a unique with fewer than
+    /// [`THIN_LISTINGS`] listings, a stackable with less than
+    /// [`THIN_TRADED`] traded. Unknown counts don't count as thin.
+    pub fn thin(&self) -> Option<Thin> {
+        if let Some(n) = self.listing_count.filter(|&n| n < THIN_LISTINGS) {
+            return Some(Thin::FewListings { listings: n });
+        }
+        thin_traded(self.volume, self.value)
+    }
+}
+
+/// [`Thin::LittleTraded`] for a volume and price in one currency.
+pub fn thin_traded(volume: Option<f64>, value: f64) -> Option<Thin> {
+    let units = volume? / value;
+    (value > 0.0 && units.is_finite() && units < THIN_TRADED)
+        .then_some(Thin::LittleTraded { units })
+}
+
 /// A trend worth showing: one with a total change.
 fn trend(s: Option<&Sparkline>) -> Option<Sparkline> {
     s.filter(|s| s.total_change.is_some_and(f64::is_finite))
@@ -472,6 +527,61 @@ pub fn unique_price(
 
 #[cfg(test)]
 pub(crate) mod tests {
+
+    #[test]
+    fn thin_markets_are_few_listings_or_little_traded() {
+        let p = |volume, listing_count| NinjaPrice {
+            name: "x".into(),
+            value: 6.0,
+            volume,
+            listing_count,
+            variant: None,
+            trend: None,
+        };
+        assert_eq!(
+            p(None, Some(1)).thin(),
+            Some(Thin::FewListings { listings: 1 })
+        );
+        assert_eq!(
+            p(None, Some(4)).thin(),
+            Some(Thin::FewListings { listings: 4 })
+        );
+        assert_eq!(p(None, Some(5)).thin(), None, "five listings is enough");
+        // 1 of a 6 ex item traded: a sixth of a unit.
+        assert_eq!(
+            p(Some(1.0), None).thin(),
+            Some(Thin::LittleTraded { units: 1.0 / 6.0 })
+        );
+        assert_eq!(p(Some(3.0), None).thin(), None, "half a unit is enough");
+        assert_eq!(p(None, None).thin(), None, "unknown isn't thin");
+        assert!(
+            Thin::FewListings { listings: 1 }
+                .text()
+                .starts_with("Only 1 listing ")
+        );
+    }
+
+    #[test]
+    fn recorded_soul_cores_are_thin_and_divines_are_not() {
+        let read = |name: &str| -> crate::ninja::ExchangeOverview {
+            let path = format!(
+                "{}/../../fixtures/http/ninja/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+        };
+        let cores = read("exchange_soul_cores.json");
+        let thin = exchange_price(&cores, "Xopec's Soul Core of Power").unwrap();
+        assert!(
+            matches!(thin.thin(), Some(Thin::LittleTraded { .. })),
+            "{thin:?}"
+        );
+        let currency = read("exchange_currency_more.json");
+        assert_eq!(
+            exchange_price(&currency, "Divine Orb").unwrap().thin(),
+            None
+        );
+    }
     use super::*;
     use crate::trade::FetchResponse;
 

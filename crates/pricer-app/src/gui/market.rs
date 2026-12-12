@@ -367,7 +367,13 @@ fn board(ui: &mut Ui, quote: &MarketQuote, filter: &str, icons: &mut Icons, heig
                             }
                         }
                         ui.label(&r.name);
-                        money(ui, icons, &r.price, PRICE, None);
+                        if r.thin {
+                            money(ui, icons, &r.price, MUTED, None).on_hover_text(
+                                "Rarely traded lately on poe.ninja: the price may be off",
+                            );
+                        } else {
+                            money(ui, icons, &r.price, PRICE, None);
+                        }
                         // Whole percents: under half a percent is no change.
                         let change = r.change.map(f64::round);
                         let color = match change {

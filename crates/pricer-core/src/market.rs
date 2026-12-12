@@ -92,6 +92,9 @@ pub struct Row {
     /// How much traded lately, in the display currency.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<Money>,
+    /// Barely traded lately (`price::thin_traded`): the price may be off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub thin: bool,
 }
 
 /// A category's items, dearest first.
@@ -144,6 +147,7 @@ pub fn board(overview: &ExchangeOverview, rates: Option<&Rates>, display: &str) 
                 change: l.sparkline.as_ref().and_then(|s| s.total_change),
                 sparkline: l.sparkline.clone(),
                 volume: l.volume_primary_value.map(show),
+                thin: crate::price::thin_traded(l.volume_primary_value, l.primary_value).is_some(),
             })
         })
         .collect();

@@ -212,6 +212,14 @@ extracted the first time it is needed (the game's index takes about half a
 second to open, once; a picture about 10 ms) and kept in the cache's
 `icons/items` folder until a patch.
 
+**Thin markets:** a poe.ninja price that stands on little trading gets a
+warning under it: a unique with fewer than 5 listings ("Only 4 listings on
+poe.ninja: the price may be off"), or a stackable traded less than half a
+unit in poe.ninja's window (its volume divided by its price; "Rarely traded
+lately"). Hover it for the button that checks what sellers ask now: "Search
+exact rolls" for a unique, "Bulk offers" for a stackable. In Market at a
+glance, such rows' prices are grey.
+
 **Market at a glance:** while the game is in front (or one of the overlay's
 own windows is), the overlay shows a small "Market" button, on top of the
 game; it hides when you switch to another program. Drag it anywhere (where it
