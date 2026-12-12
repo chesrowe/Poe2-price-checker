@@ -30,6 +30,73 @@ pub const RECENT: usize = TABS.len();
 
 /// The Favourites tab's index.
 pub const FAVOURITES: usize = TABS.len() + 1;
+/// The Live alerts tab's index.
+pub const LIVE: usize = TABS.len() + 2;
+/// How many new listings an alert keeps.
+const HITS_KEPT: usize = 30;
+
+/// A live search alert: a trade search the site tells about new listings.
+pub struct LiveAlert {
+    pub id: u64,
+    /// The item searched for, as the panel titled it.
+    pub title: String,
+    pub search_id: String,
+    /// The search on the trade site.
+    pub url: String,
+    pub state: LiveState,
+    /// The newest listings first.
+    pub hits: Vec<Hit>,
+    /// Listings not yet seen in the Live tab.
+    pub unseen: usize,
+}
+
+pub enum LiveState {
+    Connecting,
+    Live,
+    /// Closed (`None`) or failed; not reopened by itself.
+    Ended(Option<String>),
+}
+
+/// A new listing a live alert found.
+pub struct Hit {
+    pub title: String,
+    pub price: Option<Money>,
+    pub seller: String,
+    pub at: Instant,
+}
+
+impl LiveAlert {
+    /// What its socket said.
+    pub fn heard(&mut self, event: pricer_net::live::Event) {
+        use pricer_net::live::Event;
+        match event {
+            Event::Live => self.state = LiveState::Live,
+            Event::Found(found) => {
+                for r in found {
+                    let price = r.listing.price.as_ref().map(|p| Money {
+                        amount: p.amount,
+                        currency: p.currency.clone(),
+                    });
+                    self.hits.insert(
+                        0,
+                        Hit {
+                            title: r.item.details().title,
+                            price,
+                            seller: r.listing.account.name.clone(),
+                            at: Instant::now(),
+                        },
+                    );
+                    self.unseen += 1;
+                }
+                self.hits.truncate(HITS_KEPT);
+            }
+            Event::FetchFailed(e) => {
+                tracing::warn!(error = %e, alert = self.id, "a live alert's listings couldn't be fetched");
+            }
+            Event::Ended(why) => self.state = LiveState::Ended(why),
+        }
+    }
+}
 
 /// What the window was used for, for the app to act on.
 pub enum MarketUse {
@@ -41,6 +108,12 @@ pub enum MarketUse {
     ToggleFavourite(String),
     /// The price moves listed have been seen.
     Seen,
+    /// Stop, reopen or remove a live alert.
+    StopLive(u64),
+    RestartLive(u64),
+    RemoveLive(u64),
+    /// Open this in the browser.
+    Open(String),
 }
 
 /// The button window's title, to find it (its style is set by hand).
@@ -76,6 +149,8 @@ pub struct Market {
     pub moves: Vec<Move>,
     /// The baselines changed and want saving.
     pub baselines_changed: bool,
+    /// The live search alerts.
+    pub live: Vec<LiveAlert>,
     /// The converter: this many of `convert_from` in `convert_to` (ids).
     pub convert_amount: f64,
     pub convert_from: String,
@@ -99,6 +174,7 @@ impl Market {
             baselines: Baselines::default(),
             moves: Vec::new(),
             baselines_changed: false,
+            live: Vec::new(),
             convert_amount: 1.0,
             convert_from: "divine".to_owned(),
             convert_to: "exalted".to_owned(),
@@ -231,6 +307,12 @@ impl Market {
         };
         if self.tab == FAVOURITES {
             return self.favourite_tabs().into_iter().all(done);
+        }
+        if self.tab == LIVE {
+            return self
+                .live
+                .iter()
+                .all(|a| !a.hits.is_empty() || matches!(a.state, LiveState::Ended(_)));
         }
         TABS.get(self.tab).is_none_or(done)
     }
@@ -431,6 +513,15 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
         {
             m.tab = RECENT;
         }
+        let unseen: usize = m.live.iter().map(|a| a.unseen).sum();
+        let label = if unseen > 0 {
+            format!("Live ({unseen} new)")
+        } else {
+            "Live".to_owned()
+        };
+        if ui.selectable_label(m.tab == LIVE, label).clicked() {
+            m.tab = LIVE;
+        }
     });
     ui.add(
         egui::TextEdit::singleline(&mut m.filter)
@@ -439,6 +530,12 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
     );
     ui.separator();
     let filter = m.filter.to_lowercase();
+    if m.tab == LIVE {
+        for a in &mut m.live {
+            a.unseen = 0;
+        }
+        return live(ui, &m.live, icons, height).or(used);
+    }
     if m.tab == FAVOURITES {
         return favourites(ui, m, &filter, icons, height).or(used);
     }
@@ -465,6 +562,85 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             return board(ui, &rows, &filter, &m.favourites, icons, height).or(used);
         }
     }
+    used
+}
+
+/// The Live tab: each alert with its state and newest listings.
+fn live(ui: &mut Ui, alerts: &[LiveAlert], icons: &mut Icons, height: f32) -> Option<MarketUse> {
+    let mut used = None;
+    if alerts.is_empty() {
+        ui.label(
+            RichText::new(
+                "No live alerts. After a trade search, press \"Live alert\" in the panel \
+                 (it needs your POESESSID in Settings).",
+            )
+            .color(MUTED),
+        );
+        return None;
+    }
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for a in alerts {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(&a.title).strong());
+                    let (state, color) = match &a.state {
+                        LiveState::Connecting => ("connecting...".to_owned(), MUTED),
+                        LiveState::Live => ("live".to_owned(), RISING),
+                        LiveState::Ended(None) => ("stopped".to_owned(), MUTED),
+                        LiveState::Ended(Some(why)) => (why.clone(), BAD),
+                    };
+                    ui.label(RichText::new(state).small().color(color));
+                    match a.state {
+                        LiveState::Ended(_) => {
+                            if ui
+                                .small_button("Reopen")
+                                .on_hover_text("Open the live search again")
+                                .clicked()
+                            {
+                                used = Some(MarketUse::RestartLive(a.id));
+                            }
+                            if ui.small_button("Remove").clicked() {
+                                used = Some(MarketUse::RemoveLive(a.id));
+                            }
+                        }
+                        _ => {
+                            if ui.small_button("Stop").clicked() {
+                                used = Some(MarketUse::StopLive(a.id));
+                            }
+                        }
+                    }
+                    if ui.small_button("Open on trade site").clicked() {
+                        used = Some(MarketUse::Open(a.url.clone()));
+                    }
+                });
+                if a.hits.is_empty() {
+                    ui.label(RichText::new("No new listings yet.").small().color(MUTED));
+                }
+                egui::Grid::new(("hits", a.id))
+                    .num_columns(4)
+                    .spacing([10.0, 3.0])
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for h in &a.hits {
+                            ui.label(RichText::new(age_text(h.at.elapsed())).small().color(MUTED));
+                            match &h.price {
+                                Some(p) => {
+                                    money(ui, icons, p, PRICE, None);
+                                }
+                                None => {
+                                    ui.label(RichText::new("no price").small().color(MUTED));
+                                }
+                            }
+                            ui.label(&h.title);
+                            ui.label(RichText::new(&h.seller).small().color(MUTED));
+                            ui.end_row();
+                        }
+                    });
+                ui.separator();
+            }
+        });
     used
 }
 

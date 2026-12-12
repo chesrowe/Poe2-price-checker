@@ -94,6 +94,11 @@ enum Command {
         /// Show the first filler mod's tooltip, as if hovered.
         #[arg(long)]
         hover_filler: bool,
+        /// Press "Live alert" on the trade search and show the Live tab once
+        /// listings come. Only against a stand-in trade site
+        /// (POE2_PRICER_TRADE_URL), with a made-up session.
+        #[arg(long)]
+        live: bool,
         /// Show "Market at a glance" at this tab (e.g. Currency, Omens,
         /// "Soul Cores", Recent or Favourites) instead of pricing an item.
         #[arg(long)]
@@ -211,8 +216,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
             bulk,
             search,
             hover_filler,
+            live,
             market,
         }) => {
+            if live && !check::trade_is_a_stand_in() {
+                anyhow::bail!(
+                    "preview --live runs only against a stand-in trade site (POE2_PRICER_TRADE_URL)"
+                );
+            }
             let market = market
                 .map(|name| {
                     let tabs = pricer_core::market::TABS;
@@ -238,6 +249,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     bulk,
                     search,
                     hover_filler,
+                    live,
                     market,
                 },
             )
@@ -341,6 +353,7 @@ struct PreviewArgs {
     bulk: bool,
     search: bool,
     hover_filler: bool,
+    live: bool,
     /// A "Market at a glance" tab (an index into `market::TABS`).
     market: Option<usize>,
 }
@@ -369,6 +382,7 @@ fn preview(
         bulk: args.bulk,
         search: args.search,
         hover_filler: args.hover_filler,
+        live: args.live,
         market: args.market,
     };
     gui::preview(config, paths.clone(), job)?;

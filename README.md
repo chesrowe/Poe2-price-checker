@@ -274,6 +274,22 @@ the main currencies and the rows of the tabs loaded so far ("3 Omen of
 Light = 384 exalted"), with "swap". It uses the prices already fetched, so
 it costs no request.
 
+**Live search alerts:** after a trade search, "Live alert" in the panel
+watches it for new listings, which appear in Market at a glance's "Live"
+tab (newest first: price, item, seller; the Market button's dot counts
+them). The trade site only does this for a logged-in account, so it needs
+your **POESESSID** (the session cookie of pathofexile.com, from your
+browser): paste it in Settings' "Live search alerts". Anyone with it can
+act as you on pathofexile.com, and GGG's terms don't allow giving it to
+tools; it's your account and your call. It is stored encrypted for your
+Windows account (DPAPI, `session.dat` beside the cache folder), never in
+the config or the logs, and sent only to the trade site's live search;
+"Forget" deletes it. At most 5 alerts run at once. A socket that closes or
+fails isn't reopened by itself: "Reopen" does. If the site answers with a
+browser check (Cloudflare), the alert says so; the app doesn't pretend to
+be a browser. New listings are fetched like a search's, under the same
+rate limits.
+
 **Price-move alerts:** the overlay keeps each favourite's price as of when
 you last looked (`alerts.json` in the cache folder) and, while it runs,
 looks at your favourites' tabs again every hour (one poe.ninja request a

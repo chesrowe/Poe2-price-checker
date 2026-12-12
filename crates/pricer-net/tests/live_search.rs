@@ -1,0 +1,133 @@
+//! Live search alerts against a stand-in socket on this machine and wiremock's
+//! trade site: never the real one (rule 9).
+
+use std::sync::{Arc, Mutex};
+
+use futures_util::{SinkExt, StreamExt};
+use pricer_core::config::Config;
+use pricer_net::live::{Event, Session};
+use pricer_net::{Endpoints, Pricer};
+use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// A one-connection live socket: records the handshake's headers, then
+/// sends `frames` and closes.
+async fn socket(frames: Vec<&'static str>) -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let headers = Arc::clone(&seen);
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let callback = |req: &Request, resp: Response| {
+            let mut h = headers.lock().unwrap();
+            h.push(("path".into(), req.uri().path().to_owned()));
+            for name in ["cookie", "user-agent", "origin"] {
+                let v = req
+                    .headers()
+                    .get(name)
+                    .map(|v| v.to_str().unwrap().to_owned());
+                h.push((name.into(), v.unwrap_or_default()));
+            }
+            Ok(resp)
+        };
+        let mut ws = tokio_tungstenite::accept_hdr_async(tcp, callback)
+            .await
+            .unwrap();
+        for f in frames {
+            ws.send(Message::Text(f.into())).await.unwrap();
+        }
+        ws.close(None).await.unwrap();
+        while ws.next().await.is_some() {}
+    });
+    (base, seen)
+}
+
+async fn pricer(trade: &MockServer, live_base: &str) -> Pricer {
+    let config = Config {
+        contact_email: "tester@example.com".into(),
+        ..Config::default()
+    };
+    let endpoints = Endpoints {
+        trade: trade.uri(),
+        ninja: trade.uri(),
+    };
+    let cache = tempfile::tempdir().unwrap().keep();
+    Pricer::new(&config, &cache, &endpoints)
+        .unwrap()
+        .with_league("Conquerors of Wraeclast")
+        .with_live_base(live_base)
+}
+
+#[tokio::test]
+async fn new_listings_on_the_socket_are_fetched_and_reported() {
+    let trade = MockServer::start().await;
+    let one = r#"{"result":[{"id":"a1","listing":{"indexed":"2026-12-10T19:00:00Z","account":{"name":"Seller#1"},"price":{"type":"~price","amount":5,"currency":"exalted"}},"item":{"ilvl":82,"name":"Doom Bite","typeLine":"Withered Wand"}}]}"#;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/a1"))
+        .and(query_param("query", "Q1"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(one, "application/json"))
+        .expect(1)
+        .mount(&trade)
+        .await;
+    let (base, seen) = socket(vec![r#"{"auth":true}"#, r#"{"new":["a1"]}"#]).await;
+    let pricer = pricer(&trade, &base).await;
+    let session = Session::new("0123456789abcdef").unwrap();
+
+    let events = Mutex::new(Vec::new());
+    pricer
+        .live("Q1", &session, |e| events.lock().unwrap().push(e))
+        .await;
+
+    let events = events.into_inner().unwrap();
+    assert!(matches!(events[0], Event::Live), "{events:?}");
+    match &events[1] {
+        Event::Found(found) => assert_eq!(found.len(), 1),
+        e => panic!("expected listings, got {e:?}"),
+    }
+    assert!(matches!(events[2], Event::Ended(None)), "{events:?}");
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(
+        seen,
+        [
+            (
+                "path".to_owned(),
+                "/api/trade2/live/poe2/Conquerors%20of%20Wraeclast/Q1".to_owned()
+            ),
+            ("cookie".to_owned(), "POESESSID=0123456789abcdef".to_owned()),
+            (
+                "user-agent".to_owned(),
+                format!(
+                    "poe2-pricer/{} (contact: tester@example.com)",
+                    pricer_net::VERSION
+                )
+            ),
+            (
+                "origin".to_owned(),
+                "https://www.pathofexile.com".to_owned()
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_session_ends_the_live_search_with_a_reason() {
+    let trade = MockServer::start().await;
+    let (base, _) = socket(vec![r#"{"auth":false}"#]).await;
+    let pricer = pricer(&trade, &base).await;
+    let session = Session::new("expired").unwrap();
+
+    let events = Mutex::new(Vec::new());
+    pricer
+        .live("Q1", &session, |e| events.lock().unwrap().push(e))
+        .await;
+
+    let events = events.into_inner().unwrap();
+    match events.as_slice() {
+        [Event::Ended(Some(why))] => assert!(why.contains("fresh POESESSID"), "{why}"),
+        e => panic!("{e:?}"),
+    }
+}

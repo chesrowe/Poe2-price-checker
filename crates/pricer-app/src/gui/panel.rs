@@ -73,6 +73,8 @@ pub enum Action {
     Open(String),
     /// Copy the item's text, then open this (Craft of Exile's import).
     CopyItemAndOpen(String),
+    /// Watch the trade search shown for new listings (a live alert).
+    LiveAlert,
     /// Mark a waystone mod (by its lines' templates) to avoid, to want, or
     /// neither.
     MarkWaystone(Vec<String>, Option<Mark>),
@@ -764,6 +766,16 @@ fn trade(
         }
         if ui.button("Open on trade site").clicked() {
             action = Some(Action::Open(quote.url.clone()));
+        }
+        if ui
+            .button("Live alert")
+            .on_hover_text(
+                "Watch this search for new listings (Market at a glance, Live tab); \
+                 needs your POESESSID in Settings",
+            )
+            .clicked()
+        {
+            action = Some(Action::LiveAlert);
         }
         if magic && let Some(base) = base_button(ui, plan, searching) {
             action = Some(base);

@@ -71,6 +71,11 @@ pub enum ToUi {
         id: u64,
         art: Option<String>,
     },
+    /// What live alert `alert`'s socket said.
+    Live {
+        alert: u64,
+        event: pricer_net::live::Event,
+    },
 }
 
 pub struct Worker {
@@ -82,6 +87,8 @@ pub struct Worker {
     ctx: egui::Context,
     cache_dir: PathBuf,
     item_art: Arc<Mutex<ItemArt>>,
+    /// The live alerts' tasks, to stop them.
+    lives: Mutex<std::collections::HashMap<u64, JoinHandle<()>>>,
 }
 
 impl Worker {
@@ -105,6 +112,7 @@ impl Worker {
             ctx,
             cache_dir,
             item_art: Arc::new(Mutex::new(ItemArt::new(&config.game_dir))),
+            lives: Mutex::new(std::collections::HashMap::new()),
         });
         worker.reload(config);
         Ok(worker)
@@ -314,6 +322,44 @@ impl Worker {
             let result = pricer.search(plan).await.map(Box::new);
             worker.send(ToUi::Searched { id, result });
         });
+    }
+
+    /// Starts live alert `alert` on the search `search_id` (beside checks,
+    /// not in their place). Its socket's news comes back as `ToUi::Live`.
+    pub fn live(
+        self: &Arc<Self>,
+        alert: u64,
+        search_id: String,
+        session: pricer_net::live::Session,
+    ) {
+        let pricer = match self.pricer() {
+            Ok(p) => p,
+            Err(e) => {
+                return self.send(ToUi::Live {
+                    alert,
+                    event: pricer_net::live::Event::Ended(Some(e)),
+                });
+            }
+        };
+        let worker = Arc::clone(self);
+        let handle = self.runtime.spawn(async move {
+            let sender = Arc::clone(&worker);
+            pricer
+                .live(&search_id, &session, move |event| {
+                    sender.send(ToUi::Live { alert, event });
+                })
+                .await;
+        });
+        if let Some(old) = self.lives.lock().unwrap().insert(alert, handle) {
+            old.abort();
+        }
+    }
+
+    /// Stops live alert `alert`'s socket.
+    pub fn stop_live(&self, alert: u64) {
+        if let Some(handle) = self.lives.lock().unwrap().remove(&alert) {
+            handle.abort();
+        }
     }
 
     fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {

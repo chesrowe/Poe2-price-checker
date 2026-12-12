@@ -147,6 +147,8 @@ pub struct Pricer {
     league: Mutex<Option<String>>,
     /// The trade league -> poe.ninja's, once known (`None`: not tracked).
     ninja_league: Mutex<Option<Option<String>>>,
+    /// Where live searches' sockets are opened (the trade site).
+    live_base: String,
 }
 
 impl Pricer {
@@ -169,7 +171,44 @@ impl Pricer {
             )?,
             league: Mutex::new(None),
             ninja_league: Mutex::new(None),
+            live_base: endpoints.trade.clone(),
         })
+    }
+
+    /// Opens live searches' sockets at `base` (a stand-in, for tests).
+    pub fn with_live_base(mut self, base: impl Into<String>) -> Self {
+        self.live_base = base.into();
+        self
+    }
+
+    /// Runs a live search for a search already made (its id), with the
+    /// user's session, until its socket closes or fails; `report` hears
+    /// what happens. Never reopens the socket by itself.
+    pub async fn live(
+        &self,
+        search_id: &str,
+        session: &crate::live::Session,
+        report: impl Fn(crate::live::Event) + Send,
+    ) {
+        let ended = |e: NetError| crate::live::Event::Ended(Some(e.to_string()));
+        let league = match self.league().await {
+            Ok(league) => league,
+            Err(e) => return report(ended(e)),
+        };
+        let agent = match crate::user_agent(self.config.contact().unwrap_or_default()) {
+            Ok(agent) => agent,
+            Err(e) => return report(ended(e)),
+        };
+        crate::live::run(
+            &self.live_base,
+            &agent,
+            session,
+            &league,
+            search_id,
+            &self.trade,
+            report,
+        )
+        .await;
     }
 
     /// Searches this league instead of the config's.

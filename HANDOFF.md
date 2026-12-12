@@ -315,6 +315,22 @@ hand is ticked in `docs/manual-checks.md`.
     and the app wakes every 5 minutes (`ALERT_WAKE`) to let it; each tab is
     still asked at most hourly (STALE), within poe.ninja's budget. The
     Market button gets a red dot with the count.
+39. **Live search alerts** (core `live.rs`, net `live.rs` + `Pricer::live`,
+    gui `session.rs`, `market::{LiveAlert, LIVE}`, `Worker::live`): the
+    user changed rule 7 on 2026-12-12 (CLAUDE.md, spec). The POESESSID is
+    pasted in Settings and kept DPAPI-encrypted in `session.dat`
+    (`Session` hides it in Debug). The socket
+    (`wss://www.pathofexile.com/api/trade2/live/poe2/<league>/<search id>`,
+    tokio-tungstenite over tokio-rustls with the platform verifier and
+    ring) sends Cookie, the app's User-Agent and the site's Origin; it
+    reads `{"auth":..}`, `{"new":[ids]}` and `{"result":"<token>"}` (fetched
+    one at a time), pings every 25 s, gives up the handshake after 15 s,
+    and never reopens by itself. A 403 HTML handshake is `Challenged`. At
+    most 5 (`LIVE_MOST`). Not checked against the real site: the protocol
+    comes from other tools' code (POEFlip, poe-trade-sniper's notes), and
+    one says the socket may want Cloudflare cookies, which the app won't
+    fake. `preview --live` works only against a stand-in; `mock_sites.py`
+    answers the socket by hand.
 
 ## Next steps
 

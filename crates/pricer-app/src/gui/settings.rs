@@ -10,6 +10,11 @@ pub struct Settings {
     pub(super) config: Config,
     test_text: String,
     pub status: String,
+    /// A session is saved for live search alerts.
+    pub session_saved: bool,
+    /// The session being pasted (cleared once saved).
+    session_input: String,
+    pub session_status: String,
 }
 
 pub enum Outcome {
@@ -18,14 +23,22 @@ pub enum Outcome {
     Saved(Box<Config>),
     /// Price this item text.
     Price(String),
+    /// Save this POESESSID (encrypted) for live search alerts.
+    SaveSession(String),
+    /// Delete the saved POESESSID.
+    ForgetSession,
 }
 
 impl Settings {
-    pub fn new(config: &Config) -> Self {
+    /// `session_saved`: a POESESSID is saved for live alerts.
+    pub fn new(config: &Config, session_saved: bool) -> Self {
         Self {
             config: config.clone(),
             test_text: String::new(),
             status: String::new(),
+            session_saved,
+            session_input: String::new(),
+            session_status: String::new(),
         }
     }
 }
@@ -144,11 +157,11 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &
             ui.label("");
             ui.checkbox(
                 &mut c.wait_for_search,
-                "Rares, magic and normal items and gems wait for Search",
+                "Rares, magic items and gems wait for Search",
             )
             .on_hover_text(
-                "EE2's smart initial search: uniques, unidentified items and charms are \
-                 still searched at once. Off: every item is searched at once.",
+                "EE2's smart initial search: uniques, unidentified items, charms and \
+                 normal bases are still searched at once. Off: every item is searched at once.",
             );
             ui.end_row();
             ui.label("");
@@ -170,6 +183,55 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &
     ui.label(RichText::new(hotkey_status).small());
     ui.label(RichText::new(format!("Config: {}", paths.config_file.display())).small());
     ui.label(RichText::new(format!("Logs: {}", paths.log_dir.display())).small());
+
+    ui.separator();
+    ui.heading("Live search alerts");
+    ui.label(
+        "A trade search's \"Live alert\" tells you as new listings appear. The trade site \
+         only does that for a logged-in account, so it needs your POESESSID: the session \
+         cookie of pathofexile.com in your browser (F12, Application, Cookies).",
+    );
+    ui.label(
+        RichText::new(
+            "Anyone with it can act as you on pathofexile.com, and GGG's terms don't allow \
+             giving it to tools: your account, your call. It is kept encrypted for your \
+             Windows account only, never in the config or the logs, and sent only to \
+             pathofexile.com's live search.",
+        )
+        .small()
+        .color(egui::Color32::from_rgb(232, 196, 104)),
+    );
+    ui.horizontal(|ui| {
+        ui.label(if s.session_saved {
+            "A session is saved."
+        } else {
+            "No session saved."
+        });
+        ui.add(
+            egui::TextEdit::singleline(&mut s.session_input)
+                .password(true)
+                .hint_text("paste POESESSID")
+                .desired_width(200.0),
+        );
+        if ui
+            .add_enabled(
+                !s.session_input.trim().is_empty(),
+                egui::Button::new("Save session"),
+            )
+            .clicked()
+        {
+            outcome = Outcome::SaveSession(std::mem::take(&mut s.session_input));
+        }
+        if ui
+            .add_enabled(s.session_saved, egui::Button::new("Forget"))
+            .clicked()
+        {
+            outcome = Outcome::ForgetSession;
+        }
+    });
+    if !s.session_status.is_empty() {
+        ui.label(RichText::new(&s.session_status).small());
+    }
 
     ui.separator();
     ui.heading("Try an item");

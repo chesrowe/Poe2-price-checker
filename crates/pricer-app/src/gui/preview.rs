@@ -37,6 +37,9 @@ pub struct Preview {
     pub search: bool,
     /// Show the first filler mod's tooltip, as if hovered.
     pub hover_filler: bool,
+    /// Press "Live alert" on the trade search, then show the Live tab once
+    /// listings come (a stand-in site only).
+    pub live: bool,
     /// Show "Market at a glance" at this tab instead of pricing `text`.
     pub market: Option<usize>,
 }

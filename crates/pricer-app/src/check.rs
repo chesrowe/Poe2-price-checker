@@ -16,6 +16,11 @@ const TRADE_URL_VAR: &str = "POE2_PRICER_TRADE_URL";
 const NINJA_URL_VAR: &str = "POE2_PRICER_NINJA_URL";
 
 /// The two sites, or the servers the test variables name instead.
+/// Whether the trade site is a stand-in named in the environment.
+pub fn trade_is_a_stand_in() -> bool {
+    std::env::var(TRADE_URL_VAR).is_ok_and(|u| !u.is_empty())
+}
+
 pub fn endpoints() -> Endpoints {
     let mut endpoints = Endpoints::default();
     if let Ok(url) = std::env::var(TRADE_URL_VAR) {

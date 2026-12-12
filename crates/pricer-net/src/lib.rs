@@ -6,6 +6,7 @@
 pub mod cache;
 pub mod error;
 pub mod http;
+pub mod live;
 pub mod ninja;
 pub mod pricer;
 pub mod rate_limit;

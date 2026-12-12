@@ -14,6 +14,7 @@ mod capture;
 mod market;
 mod panel;
 mod preview;
+mod session;
 mod settings;
 mod textures;
 mod win;
@@ -161,6 +162,9 @@ struct App {
     preview: Option<preview::State>,
     /// "Market at a glance": its window's state.
     market: market::Market,
+    /// The saved POESESSID, for live alerts (`session::load`).
+    session: Option<pricer_net::live::Session>,
+    next_alert: u64,
     /// The Market button's window, once found (to keep it from taking the
     /// keyboard from the game).
     market_button: Option<Window>,
@@ -200,6 +204,7 @@ impl App {
             tray(&ctx)
         };
         let icons = textures::Icons::new(paths.cache_dir.clone());
+        let session = session::load(&session::file(&paths.cache_dir));
         let history = std::fs::read_to_string(history_file(&paths))
             .map(|j| pricer_core::history::History::from_json(&j))
             .unwrap_or_default();
@@ -227,6 +232,8 @@ impl App {
             icons,
             preview: None,
             market: market::Market::new(),
+            session,
+            next_alert: 1,
             market_button: None,
         };
         app.market.history = history;
@@ -253,7 +260,7 @@ impl App {
         spawn_front_thread(Arc::clone(&shared), ctx.clone());
         spawn_hotkey_thread(shared, worker);
         if config.contact().is_none() {
-            app.settings = Some(settings::Settings::new(&config));
+            app.settings = Some(settings::Settings::new(&config, app.session.is_some()));
         }
         tracing::info!(hotkey = %config.hotkey, "poe2-pricer is running; the tray icon has its menu");
         Ok(app)
@@ -381,6 +388,11 @@ impl App {
             ToUi::HotkeyAgain => self.close(),
             ToUi::IconsReady => self.icons.forget(),
             ToUi::Market { tab, result } => self.market.answered(tab, result),
+            ToUi::Live { alert, event } => {
+                if let Some(a) = self.market.live.iter_mut().find(|a| a.id == alert) {
+                    a.heard(event);
+                }
+            }
             ToUi::ItemArt { id, art } => {
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
                     open.art = art.map_or(Art::None, Art::Shown);
@@ -410,7 +422,7 @@ impl App {
         } else if *id == self.menu.settings {
             if self.settings.is_none() {
                 let config = self.config();
-                self.settings = Some(settings::Settings::new(&config));
+                self.settings = Some(settings::Settings::new(&config, self.session.is_some()));
             }
         } else if *id == self.menu.reload {
             self.worker.forget_trade_lists();
@@ -579,6 +591,7 @@ impl App {
 
         match action {
             Some(Action::Close) => self.close(),
+            Some(Action::LiveAlert) => self.live_alert(),
             Some(Action::MarkWaystone(templates, mark)) => {
                 self.change_config("waystone marks", |c| {
                     pricer_core::waystone::remark(
@@ -661,6 +674,10 @@ impl Open {
     }
 }
 
+/// How many live alerts may run at once: each holds a socket to the trade
+/// site, which allows only a few.
+const LIVE_MOST: usize = 5;
+
 /// How often the app wakes to see whether a favourite's tab is due for its
 /// hourly look (price-move alerts).
 const ALERT_WAKE: Duration = Duration::from_secs(300);
@@ -721,6 +738,21 @@ impl eframe::App for App {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique(panel::FORCE_FILLER_TOOLTIP), true));
         }
         self.show_panel(ui);
+        // `preview --live` (a stand-in site only) presses "Live alert" with a
+        // made-up session once the trade search is in, then shows the Live tab.
+        if self.preview.as_ref().is_some_and(|p| p.job().live)
+            && self.market.live.is_empty()
+            && self
+                .open
+                .as_ref()
+                .is_some_and(|o| matches!(o.content, Content::Trade { .. }))
+        {
+            self.session = pricer_net::live::Session::new("previewstandin");
+            self.live_alert();
+            if let Some(open) = self.open.as_mut() {
+                open.content = Content::Market;
+            }
+        }
         if let Some(state) = &mut self.preview {
             let wants_bulk = state.job().bulk;
             let wants_search = state.job().search;
@@ -809,7 +841,9 @@ impl App {
         }
         if config.market_button && self.shared.game_in_front.load(Ordering::Relaxed) {
             let saved = (config.market_x, config.market_y);
-            let used = market::button(ctx, saved, self.market.open, self.market.moves.len());
+            let news =
+                self.market.moves.len() + self.market.live.iter().map(|a| a.unseen).sum::<usize>();
+            let used = market::button(ctx, saved, self.market.open, news);
             if used.clicked {
                 self.market.open = !self.market.open;
             }
@@ -839,6 +873,22 @@ impl App {
                     self.save_history();
                 }
                 Some(market::MarketUse::Seen) => self.market.seen(),
+                Some(market::MarketUse::StopLive(id)) => {
+                    self.worker.stop_live(id);
+                    if let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) {
+                        a.state = market::LiveState::Ended(None);
+                    }
+                }
+                Some(market::MarketUse::RestartLive(id)) => self.start_live(id),
+                Some(market::MarketUse::RemoveLive(id)) => {
+                    self.worker.stop_live(id);
+                    self.market.live.retain(|a| a.id != id);
+                }
+                Some(market::MarketUse::Open(url)) => {
+                    if let Err(e) = open::that_detached(&url) {
+                        tracing::warn!(error = %e, "could not open the browser");
+                    }
+                }
                 Some(market::MarketUse::ToggleFavourite(key)) => {
                     self.change_config("the market favourites", |c| {
                         if let Some(at) = c.market_favourites.iter().position(|k| *k == key) {
@@ -873,6 +923,74 @@ impl App {
         let entry = pricer_core::history::Entry::new(item, found, at);
         self.market.history.record(entry);
         self.save_history();
+    }
+
+    /// "Live alert" in the panel: watch its trade search for new listings.
+    fn live_alert(&mut self) {
+        let Some(open) = &self.open else { return };
+        let Content::Trade { quote, .. } = &open.content else {
+            return;
+        };
+        if self.session.is_none() {
+            let mut s = settings::Settings::new(&self.config(), false);
+            s.session_status =
+                "Live alerts need your POESESSID: paste it below and save it.".into();
+            self.settings = Some(s);
+            return;
+        }
+        let title = open
+            .item
+            .as_ref()
+            .map_or_else(|| "a trade search".to_owned(), pricer_core::history::title);
+        if let Some(a) = self
+            .market
+            .live
+            .iter()
+            .find(|a| a.search_id == quote.search_id)
+        {
+            let id = a.id;
+            self.start_live(id);
+        } else {
+            let id = self.next_alert;
+            self.next_alert += 1;
+            self.market.live.push(market::LiveAlert {
+                id,
+                title,
+                search_id: quote.search_id.clone(),
+                url: quote.url.clone(),
+                state: market::LiveState::Connecting,
+                hits: Vec::new(),
+                unseen: 0,
+            });
+            self.start_live(id);
+        }
+        self.market.open = true;
+        self.market.tab = market::LIVE;
+    }
+
+    /// Opens live alert `id`'s socket, unless too many are open.
+    fn start_live(&mut self, id: u64) {
+        let running = self
+            .market
+            .live
+            .iter()
+            .filter(|a| a.id != id && !matches!(a.state, market::LiveState::Ended(_)))
+            .count();
+        let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) else {
+            return;
+        };
+        if running >= LIVE_MOST {
+            a.state = market::LiveState::Ended(Some(format!(
+                "at most {LIVE_MOST} live alerts run at once: stop one first"
+            )));
+            return;
+        }
+        let Some(session) = self.session.clone() else {
+            a.state = market::LiveState::Ended(Some("no POESESSID saved (Settings)".into()));
+            return;
+        };
+        a.state = market::LiveState::Connecting;
+        self.worker.live(id, a.search_id.clone(), session);
     }
 
     /// Saves the alerts' baselines when they changed.
@@ -947,6 +1065,33 @@ impl App {
             }
             settings::Outcome::Price(text) => {
                 self.price_text(text);
+                self.settings = Some(settings);
+            }
+            settings::Outcome::SaveSession(text) => {
+                let path = session::file(&self.paths.cache_dir);
+                settings.session_status = match pricer_net::live::Session::new(&text) {
+                    None => "That doesn't look like a POESESSID (letters and digits).".into(),
+                    Some(s) => match session::save(&path, &s) {
+                        Ok(()) => {
+                            self.session = Some(s);
+                            settings.session_saved = true;
+                            "Saved, encrypted for your Windows account.".into()
+                        }
+                        Err(e) => format!("Could not save it: {e:#}"),
+                    },
+                };
+                self.settings = Some(settings);
+            }
+            settings::Outcome::ForgetSession => {
+                let path = session::file(&self.paths.cache_dir);
+                settings.session_status = match session::forget(&path) {
+                    Ok(()) => {
+                        self.session = None;
+                        settings.session_saved = false;
+                        "Forgotten.".into()
+                    }
+                    Err(e) => format!("Could not delete it: {e}"),
+                };
                 self.settings = Some(settings);
             }
         }

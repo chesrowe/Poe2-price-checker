@@ -45,6 +45,8 @@ def main():
     ap.add_argument("--results", type=int, default=20, help="listings a search finds")
     ap.add_argument("--hover", type=int, help="show this listing's tooltip")
     ap.add_argument("--bulk", action="store_true", help="show a stackable's bulk offers too")
+    ap.add_argument("--live", action="store_true",
+                    help="press Live alert on the search and show the Live tab")
     ap.add_argument("--hover-filler", action="store_true",
                     help="show the first filler mod's tooltip, as if hovered")
     ap.add_argument("--wait", action="store_true",
@@ -92,6 +94,8 @@ def main():
             name += "-wait"
         if a.hover_filler and item:
             name += "-filler"
+        if a.live and item:
+            name += "-live"
         png = out / f"{name}.png"
         cmd = [str(a.exe), "--config", str(config), "--cache-dir", str(cache), "preview",
                "--out", str(png), "--at", *map(str, a.at)]
@@ -106,6 +110,8 @@ def main():
                 cmd.append("--search")
             if a.hover_filler:
                 cmd.append("--hover-filler")
+            if a.live:
+                cmd.append("--live")
         else:
             cmd += ["--market", tab]
         run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120)

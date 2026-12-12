@@ -186,6 +186,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       not on yours, 3.1x (4 of 10)" (preview, 2026-12-12).
 - [ ] On real searches, the drivers make sense, and "Search with it" turns
       the filter on and searches.
+- [x] Live alerts, offline: `preview --live` against the stand-in opens
+      the socket with a cookie, the site's Origin and the app's User-Agent,
+      and the three announced listings are fetched and listed in the Live
+      tab (2026-12-12). wiremock and a local socket test the cookie, the
+      fetch and a refused session.
+- [ ] **Live alerts on the real site** (needs your POESESSID, so only you
+      can run it): save it in Settings, search an item that gets listed
+      often, press "Live alert", and watch the Live tab: the state goes to
+      "live", new listings appear, Stop/Reopen work, and a bad session says
+      so. If the site answers with a browser check, note it: the app
+      reports it and does nothing more.
 - [x] Price-move alerts: with marks seeded in `alerts.json`, the mock's
       Chaos Orb (-46%) and Omen of Light (+30%) are listed with "Seen";
       Tacati, unmoved, isn't (preview, 2026-12-12).

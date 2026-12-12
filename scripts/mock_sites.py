@@ -34,6 +34,11 @@ offers of what was asked for, paid in turn in each currency the buyer has;
 nothing in the `empty` scenario. A search with `collapse` on keeps one
 listing a seller.
 
+A live search (`/api/trade2/live/...`, a WebSocket) accepts any session,
+says `{"auth":true}`, announces three listings (`{"new":["L0","L1","L2"]}`)
+and closes after a few seconds. The log says whether a cookie came, never
+what it was.
+
 poe.ninja serves `fixtures/http/ninja`: its leagues, the Currency, Runes,
 UncutGems, Ritual (omens) and SoulCores exchange overviews, and empty answers
 for the rest.
@@ -42,11 +47,14 @@ for the rest.
 lines, so a run can be checked for what the app sent.
 """
 import argparse
+import base64
 import copy
 import datetime
+import hashlib
 import re
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -283,8 +291,10 @@ class Mock:
                 return dict(p.split("=", 1) for p in pairs if "=" in p)
 
             def do_GET(self):
-                mock.note("GET", self.path, b"")
                 p = self.path.split("?")[0]
+                if "/api/trade2/live/" in p:
+                    return self.live()
+                mock.note("GET", self.path, b"")
                 if p.startswith("/poe2/api/economy/"):
                     return self.ninja(p)
                 if p.endswith("/data/leagues"):
@@ -297,6 +307,39 @@ class Mock:
                     ids = p.rsplit("/", 1)[1].split(",")
                     return self.send(mock.fetch(ids))
                 self.send({"error": {"code": 1, "message": "not mocked"}}, 404)
+
+            def live(self):
+                """A live search's socket: the WebSocket handshake by hand
+                (the standard library has none), two text frames, a pause,
+                then close."""
+                mock.note("GET", self.path, json.dumps({
+                    "cookie": "sent" if self.headers.get("Cookie") else "none",
+                    "origin": self.headers.get("Origin"),
+                    "user_agent": self.headers.get("User-Agent"),
+                }))
+                key = self.headers.get("Sec-WebSocket-Key", "")
+                accept = base64.b64encode(hashlib.sha1(
+                    (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+                self.protocol_version = "HTTP/1.1"  # a WebSocket wants 1.1
+                self.send_response(101)
+                self.send_header("Upgrade", "websocket")
+                self.send_header("Connection", "Upgrade")
+                self.send_header("Sec-WebSocket-Accept", accept)
+                self.end_headers()
+
+                def frame(text):
+                    data = text.encode()
+                    head = bytes([0x81, len(data)]) if len(data) < 126 else \
+                        bytes([0x81, 126]) + len(data).to_bytes(2, "big")
+                    self.wfile.write(head + data)
+                    self.wfile.flush()
+
+                frame('{"auth":true}')
+                time.sleep(0.5)
+                frame('{"new":["L0","L1","L2"]}')
+                time.sleep(5)
+                self.wfile.write(bytes([0x88, 0]))
+                self.close_connection = True
 
             def ninja(self, p):
                 if p.endswith("/leagues"):

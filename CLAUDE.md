@@ -27,7 +27,15 @@ session**: it says where the work stands and what to do next.
    (contact: <email>)`. No request is sent until `contact_email` is set.
 6. **Be gentle with poe.ninja.** Use ETags, keep answers on disk, refresh each
    one at most hourly, and send no more than about 30 requests an hour.
-7. **No credentials.** Never ask for a password or POESESSID.
+7. **No password; the POESESSID only for live alerts.** Never ask for a
+   password. Live search alerts use the user's own POESESSID, which the
+   user pastes into Settings (the user decided this on 2026-12-12 for this
+   personal-use tool, knowing GGG's terms don't allow sharing it). It is
+   stored encrypted with Windows DPAPI in its own file (`session.dat`),
+   never in the config, a log, a test or a fixture; it is sent only to the
+   trade site's live-search socket; live searches open only when the user
+   asks, never reopen by themselves, and stop at a few at once. Everything
+   else (searches, fetches) stays anonymous.
 8. **Per price check:** at most three searches (the first; again as
    `available` if instant buyout finds fewer than 5; again without the
    lowest-tier mod if nothing matches). Then fetches of 10, in order, until
@@ -70,6 +78,7 @@ crates/
     market.rs                          Market at a glance: tabs, boards, key rates
     alerts.rs                          price-move alerts on favourites
     links.rs                           poe2db, wiki and Craft of Exile links
+    live.rs                            the live-search socket's messages
     waystone.rs                        the waystone check: mods to avoid / want
     versus.rs                          each listing's rolls against the item's
     config.rs                          Config, its TOML, validation
