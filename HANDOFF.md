@@ -300,6 +300,13 @@ hand is ticked in `docs/manual-checks.md`.
     minimum)`): a "min stock" field under the bulk offers (0 = any, not
     sent), "Ask again"; `check --bulk --min-stock N`. The exchange cache is
     keyed by the request body, so a new minimum is a new request.
+37. **Favourites and converter** (`market::{favourite_key, favourite,
+    convert}`, `Row.divines`, `market_favourites`, gui `market::FAVOURITES`,
+    `MarketUse::ToggleFavourite`): a drawn star on each row toggles a
+    `Category:id` key in the config; the Favourites tab fetches each
+    favourite's tab (one at a time, via `wanted`). The converter offers
+    divine/exalted/chaos (from `KeyRates`) and every loaded row, valued in
+    divines. `preview --market Favourites`.
 
 ## Next steps
 

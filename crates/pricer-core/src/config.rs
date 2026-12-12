@@ -48,6 +48,8 @@ pub struct Config {
     /// the button to change it.
     pub market_x: i32,
     pub market_y: i32,
+    /// Market at a glance's favourites: `Category:id` (`Ritual:omen-of-light`).
+    pub market_favourites: Vec<String>,
     /// A normal or magic item's base worth at least this many exalted orbs
     /// is called a good base.
     pub good_base_min: u32,
@@ -81,6 +83,7 @@ impl Default for Config {
             market_x: 16,
             market_y: 240,
             good_base_min: 10,
+            market_favourites: Vec::new(),
         }
     }
 }
@@ -128,6 +131,10 @@ const KEYS: &[(&str, &str)] = &[
     ("market_button", "the Market button, for Market at a glance"),
     ("market_x", "where the Market button is; drag it to move it"),
     ("market_y", ""),
+    (
+        "market_favourites",
+        "starred in Market at a glance (click a star there)",
+    ),
     (
         "good_base_min",
         "exalted; a base worth this is called a good base",
@@ -327,6 +334,7 @@ mod tests {
             market_x: 900,
             market_y: -30,
             good_base_min: 25,
+            market_favourites: vec!["Ritual:omen-of-light".into()],
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
     }

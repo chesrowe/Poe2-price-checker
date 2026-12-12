@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::history::{History, ago};
-use pricer_core::market::{KeyRates, TABS, Tab};
+use pricer_core::market::{self, KeyRates, Row, TABS, Tab};
 use pricer_core::price::{Money, age_text};
 use pricer_net::pricer::MarketQuote;
 
@@ -27,12 +27,17 @@ const TITLE_WIDTH: f32 = 190.0;
 /// The Recent checks tab's index (after the poe.ninja tabs).
 pub const RECENT: usize = TABS.len();
 
-/// What the Recent tab was used for.
-pub enum RecentUse {
-    /// Price this item text again.
+/// The Favourites tab's index.
+pub const FAVOURITES: usize = TABS.len() + 1;
+
+/// What the window was used for, for the app to act on.
+pub enum MarketUse {
+    /// Price this item text again (Recent checks).
     CheckAgain(String),
     /// Forget every recent check.
     Clear,
+    /// Star or unstar a row (`market::favourite_key`).
+    ToggleFavourite(String),
 }
 
 /// The button window's title, to find it (its style is set by hand).
@@ -55,8 +60,15 @@ pub enum Loaded {
 pub struct Market {
     /// The window is up.
     pub open: bool,
-    /// The tab shown: an index into [`TABS`], or [`RECENT`].
+    /// The tab shown: an index into [`TABS`], [`RECENT`] or [`FAVOURITES`].
     pub tab: usize,
+    /// The starred rows (the config's `market_favourites`), kept in step by
+    /// the app.
+    pub favourites: Vec<String>,
+    /// The converter: this many of `convert_from` in `convert_to` (ids).
+    pub convert_amount: f64,
+    pub convert_from: String,
+    pub convert_to: String,
     /// The recent checks, for the Recent tab.
     pub history: History,
     /// Only rows whose name holds this.
@@ -71,6 +83,10 @@ impl Market {
         Self {
             open: false,
             tab: 0,
+            favourites: Vec::new(),
+            convert_amount: 1.0,
+            convert_from: "divine".to_owned(),
+            convert_to: "exalted".to_owned(),
             history: History::default(),
             filter: String::new(),
             boards: HashMap::new(),
@@ -96,16 +112,45 @@ impl Market {
         if !self.open {
             return None;
         }
-        let tab = TABS.get(self.tab)?;
-        let due = match self.boards.get(tab.kind) {
+        let due = |tab: &Tab| match self.boards.get(tab.kind) {
             None => true,
             Some(Loaded::Got { at, .. }) => at.elapsed() > STALE,
             Some(Loaded::Asking | Loaded::Failed(_)) => false,
         };
-        due.then(|| {
-            self.boards.insert(tab.kind, Loaded::Asking);
-            tab
-        })
+        // Favourites: their tabs, one at a time.
+        let tab = if self.tab == FAVOURITES {
+            self.favourite_tabs().into_iter().find(|t| due(t))?
+        } else {
+            TABS.get(self.tab).filter(|t| due(t))?
+        };
+        self.boards.insert(tab.kind, Loaded::Asking);
+        Some(tab)
+    }
+
+    /// The tabs the favourites are on, once each.
+    fn favourite_tabs(&self) -> Vec<&'static Tab> {
+        let mut tabs: Vec<&'static Tab> = Vec::new();
+        for (tab, _) in self.favourites.iter().filter_map(|k| market::favourite(k)) {
+            if !tabs.contains(&tab) {
+                tabs.push(tab);
+            }
+        }
+        tabs
+    }
+
+    /// A row on any loaded board, by id: what the converter offers.
+    fn rows(&self) -> Vec<&Row> {
+        let mut rows: Vec<&Row> = Vec::new();
+        for tab in TABS {
+            if let Some(Loaded::Got { quote, .. }) = self.boards.get(tab.kind) {
+                for r in &quote.board.rows {
+                    if r.divines.is_some() && !rows.iter().any(|o| o.id == r.id) {
+                        rows.push(r);
+                    }
+                }
+            }
+        }
+        rows
     }
 
     /// The rates between the main currencies, from any tab's answer.
@@ -118,13 +163,16 @@ impl Market {
 
     /// Whether the shown tab has its answer (or failed): for `preview`.
     pub fn settled(&self) -> bool {
-        let Some(tab) = TABS.get(self.tab) else {
-            return true;
+        let done = |tab: &Tab| {
+            matches!(
+                self.boards.get(tab.kind),
+                Some(Loaded::Got { .. } | Loaded::Failed(_))
+            )
         };
-        matches!(
-            self.boards.get(tab.kind),
-            Some(Loaded::Got { .. } | Loaded::Failed(_))
-        )
+        if self.tab == FAVOURITES {
+            return self.favourite_tabs().into_iter().all(done);
+        }
+        TABS.get(self.tab).is_none_or(done)
     }
 }
 
@@ -254,7 +302,7 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool) -> ButtonUse {
 }
 
 /// The market window, when open. Closing it sets `m.open` false.
-pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<RecentUse> {
+pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<MarketUse> {
     let builder = egui::ViewportBuilder::default()
         .with_title("Market at a glance")
         .with_always_on_top()
@@ -277,12 +325,20 @@ pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<
 
 /// The market's contents: in its window, or in the panel for `preview`.
 /// The list is at most `height` tall (it fills its window otherwise).
-pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> Option<RecentUse> {
+pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> Option<MarketUse> {
     if let Some(k) = m.key_rates() {
         key_rates(ui, icons, &k);
+        converter(ui, m, &k, icons);
         ui.add_space(4.0);
     }
     ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(m.tab == FAVOURITES, "Favourites")
+            .on_hover_text("The rows you starred, from every tab")
+            .clicked()
+        {
+            m.tab = FAVOURITES;
+        }
         for (i, tab) in TABS.iter().enumerate() {
             if ui.selectable_label(m.tab == i, tab.label).clicked() {
                 m.tab = i;
@@ -301,8 +357,11 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             .desired_width(f32::INFINITY),
     );
     ui.separator();
+    let filter = m.filter.to_lowercase();
+    if m.tab == FAVOURITES {
+        return favourites(ui, m, &filter, icons, height);
+    }
     let Some(tab) = TABS.get(m.tab) else {
-        let filter = m.filter.to_lowercase();
         return recent(ui, &m.history, &filter, height);
     };
     match m.boards.get(tab.kind) {
@@ -319,16 +378,161 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             }
         }
         Some(Loaded::Got { quote, .. }) => {
-            let filter = m.filter.to_lowercase();
-            board(ui, quote, &filter, icons, height);
+            header(ui, quote);
+            let rows: Vec<(&'static Tab, &Row)> =
+                quote.board.rows.iter().map(|r| (tab, r)).collect();
+            return board(ui, &rows, &filter, &m.favourites, icons, height);
         }
     }
     None
 }
 
+/// The Favourites tab: the starred rows, from the boards of their tabs
+/// (each fetched as the others are).
+fn favourites(
+    ui: &mut Ui,
+    m: &Market,
+    filter: &str,
+    icons: &mut Icons,
+    height: f32,
+) -> Option<MarketUse> {
+    if m.favourites.is_empty() {
+        ui.label(RichText::new("Nothing starred yet: click a row's star on any tab.").color(MUTED));
+        return None;
+    }
+    let mut rows: Vec<(&'static Tab, &Row)> = Vec::new();
+    let mut waiting = false;
+    for (tab, id) in m.favourites.iter().filter_map(|k| market::favourite(k)) {
+        match m.boards.get(tab.kind) {
+            Some(Loaded::Got { quote, .. }) => {
+                if let Some(r) = quote.board.rows.iter().find(|r| r.id == id) {
+                    rows.push((tab, r));
+                }
+            }
+            None | Some(Loaded::Asking) => waiting = true,
+            Some(Loaded::Failed(_)) => {}
+        }
+    }
+    if waiting {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Asking poe.ninja...");
+        });
+    }
+    board(ui, &rows, filter, &m.favourites, icons, height)
+}
+
+/// "Convert [1] [Divine Orb] = 908 [Exalted Orb]": any two items on the
+/// loaded boards, or the main currencies.
+fn converter(ui: &mut Ui, m: &mut Market, k: &KeyRates, icons: &mut Icons) {
+    // The main currencies, from the key rates (a divine is 1).
+    let mut options: Vec<(String, String, f64)> = vec![("divine".into(), "Divine Orb".into(), 1.0)];
+    if let Some(de) = k.divine_in_exalted.filter(|v| *v > 0.0) {
+        options.push(("exalted".into(), "Exalted Orb".into(), 1.0 / de));
+    }
+    if let Some(dc) = k.divine_in_chaos.filter(|v| *v > 0.0) {
+        options.push(("chaos".into(), "Chaos Orb".into(), 1.0 / dc));
+    }
+    for r in m.rows() {
+        if !options.iter().any(|(id, ..)| *id == r.id)
+            && let Some(d) = r.divines
+        {
+            options.push((r.id.clone(), r.name.clone(), d));
+        }
+    }
+    let worth = |id: &str| options.iter().find(|(o, ..)| o == id).map(|(_, _, d)| *d);
+    let name = |id: &str| {
+        options
+            .iter()
+            .find(|(o, ..)| o == id)
+            .map_or(id.to_owned(), |(_, n, _)| n.clone())
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::DragValue::new(&mut m.convert_amount)
+                .range(0.0..=1_000_000.0)
+                .speed(1.0),
+        )
+        .on_hover_text("Convert: this many of the first is worth the second");
+        pick(ui, "convert-from", &mut m.convert_from, &options, &name);
+        ui.label("=");
+        let result = worth(&m.convert_from)
+            .zip(worth(&m.convert_to))
+            .and_then(|(from, to)| market::convert(m.convert_amount, from, to));
+        let shown = Money {
+            amount: result.unwrap_or(0.0),
+            currency: m.convert_to.clone(),
+        };
+        match result {
+            Some(_) if icons.get(ui.ctx(), &m.convert_to).is_some() => {
+                money(ui, icons, &shown, PRICE, None);
+            }
+            Some(v) => {
+                ui.label(RichText::new(pricer_core::price::amount_text(v)).color(PRICE));
+            }
+            None => {
+                ui.label(RichText::new("?").color(MUTED));
+            }
+        }
+        pick(ui, "convert-to", &mut m.convert_to, &options, &name);
+        if ui
+            .small_button("swap")
+            .on_hover_text("Swap the two")
+            .clicked()
+        {
+            std::mem::swap(&mut m.convert_from, &mut m.convert_to);
+        }
+    });
+}
+
+/// A star button, drawn (the fonts have no star): filled when starred.
+fn star(ui: &mut Ui, filled: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
+    let c = rect.center();
+    let points: Vec<egui::Pos2> = (0..10)
+        .map(|i| {
+            let r = if i % 2 == 0 { 7.0 } else { 3.0 };
+            let a = std::f32::consts::PI * (i as f32) / 5.0 - std::f32::consts::FRAC_PI_2;
+            c + egui::vec2(a.cos(), a.sin()) * r
+        })
+        .collect();
+    let color = if filled || response.hovered() {
+        PRICE
+    } else {
+        MUTED
+    };
+    let fill = if filled { color } else { Color32::TRANSPARENT };
+    ui.painter().add(egui::Shape::Path(egui::epaint::PathShape {
+        points,
+        closed: true,
+        fill,
+        stroke: egui::Stroke::new(1.0, color).into(),
+    }));
+    response
+}
+
+/// A drop-down of the converter's items.
+fn pick(
+    ui: &mut Ui,
+    id: &str,
+    chosen: &mut String,
+    options: &[(String, String, f64)],
+    name: &dyn Fn(&str) -> String,
+) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(name(chosen))
+        .width(110.0)
+        .height(320.0)
+        .show_ui(ui, |ui| {
+            for (option, label, _) in options {
+                ui.selectable_value(chosen, option.clone(), label);
+            }
+        });
+}
+
 /// The Recent checks tab: newest first, each with when, what and the price
 /// found, and a button to check it again.
-fn recent(ui: &mut Ui, history: &History, filter: &str, height: f32) -> Option<RecentUse> {
+fn recent(ui: &mut Ui, history: &History, filter: &str, height: f32) -> Option<MarketUse> {
     let mut used = None;
     if history.entries.is_empty() {
         ui.label(RichText::new("Nothing checked yet.").color(MUTED));
@@ -368,7 +572,7 @@ fn recent(ui: &mut Ui, history: &History, filter: &str, height: f32) -> Option<R
                             .on_hover_text("Price it again now")
                             .clicked()
                         {
-                            used = Some(RecentUse::CheckAgain(e.text.clone()));
+                            used = Some(MarketUse::CheckAgain(e.text.clone()));
                         }
                         ui.end_row();
                     }
@@ -380,7 +584,7 @@ fn recent(ui: &mut Ui, history: &History, filter: &str, height: f32) -> Option<R
         .on_hover_text("Forget the recent checks")
         .clicked()
     {
-        used = Some(RecentUse::Clear);
+        used = Some(MarketUse::Clear);
     }
     used
 }
@@ -413,7 +617,8 @@ fn key_rates(ui: &mut Ui, icons: &mut Icons, k: &KeyRates) {
     });
 }
 
-fn board(ui: &mut Ui, quote: &MarketQuote, filter: &str, icons: &mut Icons, height: f32) {
+/// "poe.ninja, league, age · price of one · 7 days".
+fn header(ui: &mut Ui, quote: &MarketQuote) {
     ui.label(
         RichText::new(format!(
             "poe.ninja, {}, {} · price of one · 7 days",
@@ -426,15 +631,25 @@ fn board(ui: &mut Ui, quote: &MarketQuote, filter: &str, icons: &mut Icons, heig
         .small()
         .color(MUTED),
     );
-    let rows: Vec<_> = quote
-        .board
-        .rows
+}
+
+/// Rows of a board (or the favourites), each with a star to toggle.
+fn board(
+    ui: &mut Ui,
+    rows: &[(&'static Tab, &Row)],
+    filter: &str,
+    favourites: &[String],
+    icons: &mut Icons,
+    height: f32,
+) -> Option<MarketUse> {
+    let mut used = None;
+    let rows: Vec<_> = rows
         .iter()
-        .filter(|r| filter.is_empty() || r.name.to_lowercase().contains(filter))
+        .filter(|(_, r)| filter.is_empty() || r.name.to_lowercase().contains(filter))
         .collect();
     if rows.is_empty() {
         ui.label(RichText::new("Nothing here.").color(MUTED));
-        return;
+        return None;
     }
     egui::ScrollArea::vertical()
         .max_height(height)
@@ -442,11 +657,21 @@ fn board(ui: &mut Ui, quote: &MarketQuote, filter: &str, icons: &mut Icons, heig
         .show(ui, |ui| {
             egui::Grid::new("market")
                 .min_col_width(0.0)
-                .num_columns(5)
+                .num_columns(6)
                 .spacing([8.0, 4.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    for r in rows {
+                    for (tab, r) in rows {
+                        let key = market::favourite_key(tab, &r.id);
+                        let starred = favourites.contains(&key);
+                        let hint = if starred {
+                            "Unstar"
+                        } else {
+                            "Star: add to Favourites"
+                        };
+                        if star(ui, starred).on_hover_text(hint).clicked() {
+                            used = Some(MarketUse::ToggleFavourite(key));
+                        }
                         match icons.get(ui.ctx(), &r.id) {
                             Some(icon) => {
                                 ui.add(
@@ -492,6 +717,7 @@ fn board(ui: &mut Ui, quote: &MarketQuote, filter: &str, icons: &mut Icons, heig
                     }
                 });
         });
+    used
 }
 
 #[cfg(test)]

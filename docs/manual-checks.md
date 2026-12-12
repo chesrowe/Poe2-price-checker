@@ -186,6 +186,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       not on yours, 3.1x (4 of 10)" (preview, 2026-12-12).
 - [ ] On real searches, the drivers make sense, and "Search with it" turns
       the filter on and searches.
+- [x] Favourites and converter: three starred rows from three tabs show
+      in the Favourites tab, each tab fetched; stars drawn (the fonts have
+      no star glyph); the converter shows 1 divine in exalted (preview,
+      2026-12-12).
+- [ ] Clicking a star in the running overlay saves it, and the converter's
+      drop-downs list the loaded rows.
 - [x] Recent checks: four mock checks (a rare, a unique, a currency stack,
       a waystone) appear newest first in the "Recent checks" tab with their
       prices, from `history.json` (preview, 2026-12-12).

@@ -84,6 +84,9 @@ pub struct Row {
     pub name: String,
     /// What one is worth, in the display currency (divines once worth one).
     pub price: Money,
+    /// What one is worth in divine orbs, for converting (needs the rates).
+    #[serde(skip)]
+    pub divines: Option<f64>,
     /// The change over the last week, in percent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<f64>,
@@ -144,6 +147,10 @@ pub fn board(overview: &ExchangeOverview, rates: Option<&Rates>, display: &str) 
                 id: l.id.clone(),
                 name: name(&l.id)?,
                 price: show(l.primary_value),
+                divines: rates.and_then(|r| {
+                    let v = r.to_primary(l.primary_value, primary)?;
+                    Some(r.from_primary(v, "divine")?.amount)
+                }),
                 change: l.sparkline.as_ref().and_then(|s| s.total_change),
                 sparkline: l.sparkline.clone(),
                 volume: l.volume_primary_value.map(show),
@@ -152,6 +159,25 @@ pub fn board(overview: &ExchangeOverview, rates: Option<&Rates>, display: &str) 
         })
         .collect();
     Board { rows }
+}
+
+/// A favourite on the boards: its tab's poe.ninja category and its id,
+/// as the config keeps it (`Ritual:omen-of-light`).
+pub fn favourite_key(tab: &Tab, id: &str) -> String {
+    format!("{}:{id}", tab.kind)
+}
+
+/// A favourite's tab and id; `None` for a key naming no tab.
+pub fn favourite(key: &str) -> Option<(&'static Tab, &str)> {
+    let (kind, id) = key.split_once(':')?;
+    let tab = TABS.iter().find(|t| t.kind == kind)?;
+    (!id.is_empty()).then_some((tab, id))
+}
+
+/// `amount` of something worth `from` divines each, in things worth `to`
+/// divines each.
+pub fn convert(amount: f64, from: f64, to: f64) -> Option<f64> {
+    (from > 0.0 && to > 0.0).then(|| amount * from / to)
 }
 
 /// The rates between the main currencies: what a divine is worth in
@@ -187,6 +213,28 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn favourites_round_trip_and_converting_divides() {
+        let omens = tab("Omens").unwrap();
+        let key = favourite_key(omens, "omen-of-light");
+        assert_eq!(key, "Ritual:omen-of-light");
+        assert_eq!(favourite(&key), Some((omens, "omen-of-light")));
+        assert_eq!(favourite("Nope:x"), None);
+        assert_eq!(favourite("Ritual:"), None);
+        assert_eq!(convert(3.0, 1.0, 0.02), Some(150.0));
+        assert_eq!(convert(1.0, 0.0, 1.0), None);
+    }
+
+    #[test]
+    fn rows_know_their_worth_in_divines() {
+        let currency = overview("exchange_currency.json");
+        let rates = Rates::from_overview(&currency).unwrap();
+        let board = board(&currency, Some(&rates), "exalted");
+        let exalted = board.rows.iter().find(|r| r.id == "exalted").unwrap();
+        let divines = exalted.divines.unwrap();
+        assert!((divines * 908.0 - 1.0).abs() < 0.01, "{divines}");
     }
 
     #[test]

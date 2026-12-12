@@ -780,6 +780,7 @@ impl App {
     /// of our windows is in front) and, when open, the market window; asks
     /// for the tab shown when it has no answer yet.
     fn show_market(&mut self, ctx: &egui::Context) {
+        self.market.favourites = self.config().market_favourites;
         if let Some(tab) = self.market.wanted() {
             self.worker.market(tab);
         }
@@ -813,10 +814,19 @@ impl App {
         }
         if self.market.open {
             match market::window(ctx, &mut self.market, &mut self.icons) {
-                Some(market::RecentUse::CheckAgain(text)) => self.price_text(text),
-                Some(market::RecentUse::Clear) => {
+                Some(market::MarketUse::CheckAgain(text)) => self.price_text(text),
+                Some(market::MarketUse::Clear) => {
                     self.market.history = Default::default();
                     self.save_history();
+                }
+                Some(market::MarketUse::ToggleFavourite(key)) => {
+                    self.change_config("the market favourites", |c| {
+                        if let Some(at) = c.market_favourites.iter().position(|k| *k == key) {
+                            c.market_favourites.remove(at);
+                        } else {
+                            c.market_favourites.push(key.clone());
+                        }
+                    });
                 }
                 None => {}
             }

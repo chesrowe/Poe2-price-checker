@@ -266,6 +266,14 @@ it lacks ("not on yours") explains why some listings cost more. It's a
 lead, not proof: a mod can ride along with what really sets the price.
 `check` prints them as `driver:` lines.
 
+**Favourites and the converter:** every row in Market at a glance has a
+star; starred rows (from any tab) are listed together in the first tab,
+"Favourites", and kept in the config (`market_favourites`). Under the key
+rates, a converter turns an amount of one thing into another: any two of
+the main currencies and the rows of the tabs loaded so far ("3 Omen of
+Light = 384 exalted"), with "swap". It uses the prices already fetched, so
+it costs no request.
+
 **Recent checks:** the last 50 items you priced, newest first, are kept
 (in `history.json` in the cache folder, so they last between runs) and
 listed in Market at a glance's last tab, "Recent checks": when, what, and
@@ -314,6 +322,7 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `wait_for_search` | `true` | Rare and magic items and gems wait for Search (EE2's smart initial search) |
 | `market_button` | `true` | Show the "Market" button (Market at a glance) |
 | `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
+| `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 
