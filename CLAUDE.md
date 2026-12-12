@@ -7,8 +7,7 @@ site's search (everything else), and shows the result in an always-on-top
 panel. A CLI (`parse`, `query`, `check`) runs the same pipeline on any OS.
 
 The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
-(EE2, MIT, Electron/TypeScript) does. **Read `HANDOFF.md` at the start of a
-session**: it says where the work stands and what to do next.
+(EE2, MIT, Electron/TypeScript) does.
 
 ## Hard rules (from the spec; never relax them)
 
