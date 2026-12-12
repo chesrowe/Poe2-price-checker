@@ -264,6 +264,13 @@ hand is ticked in `docs/manual-checks.md`.
     `stats.ndjson`'s waystone mods (a test holds them to it), trimmed on
     2026-12-12 to what current guides flag (sources in `waystone.rs`). Config lists
     longer than a line are written one item a line.
+31. **Recent checks** (`history.rs`, `market::RECENT`): every finished
+    check (poe.ninja's price, or a trade search's estimate/lowest) is
+    recorded by `App::record` into `History` (50 kept, one per item text,
+    newest first) and saved to `<cache>/history.json`. Shown as the last
+    tab of Market at a glance, with "Check again" (`price_text`) and
+    "Clear"; `preview --market Recent` draws it. `Money` is now
+    `Deserialize` too.
 
 ## Next steps
 

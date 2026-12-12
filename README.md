@@ -238,6 +238,13 @@ lately"). Hover it for the button that checks what sellers ask now: "Search
 exact rolls" for a unique, "Bulk offers" for a stackable. In Market at a
 glance, such rows' prices are grey.
 
+**Recent checks:** the last 50 items you priced, newest first, are kept
+(in `history.json` in the cache folder, so they last between runs) and
+listed in Market at a glance's last tab, "Recent checks": when, what, and
+the price found (the estimate and its fair price, poe.ninja's price, or the
+lowest listing). "Check again" prices one anew; "Clear" forgets them all.
+Checking an item again replaces its old entry.
+
 **Market at a glance:** while the game is in front (or one of the overlay's
 own windows is), the overlay shows a small "Market" button, on top of the
 game; it hides when you switch to another program. Drag it anywhere (where it

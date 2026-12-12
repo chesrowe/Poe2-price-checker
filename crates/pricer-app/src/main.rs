@@ -92,7 +92,7 @@ enum Command {
         #[arg(long)]
         hover_filler: bool,
         /// Show "Market at a glance" at this tab (e.g. Currency, Omens,
-        /// "Soul Cores") instead of pricing an item.
+        /// "Soul Cores", or Recent for the recent checks) instead of pricing an item.
         #[arg(long)]
         market: Option<String>,
     },
@@ -210,8 +210,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }) => {
             let market = market
                 .map(|name| {
-                    pricer_core::market::TABS
-                        .iter()
+                    let tabs = pricer_core::market::TABS;
+                    if name.eq_ignore_ascii_case("recent") {
+                        return Ok(tabs.len()); // the Recent checks tab
+                    }
+                    tabs.iter()
                         .position(|t| Some(t) == pricer_core::market::tab(&name))
                         .ok_or_else(|| anyhow::anyhow!("no market tab {name:?}"))
                 })

@@ -166,6 +166,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Orbs in the recorded currency answer don't.
 - [ ] The thresholds (fewer than 5 listings; under half a unit traded)
       flag the prices you'd distrust, and not ones you'd trust.
+- [x] Recent checks: four mock checks (a rare, a unique, a currency stack,
+      a waystone) appear newest first in the "Recent checks" tab with their
+      prices, from `history.json` (preview, 2026-12-12).
+- [ ] "Check again" in the Recent checks tab prices the item anew, and the
+      list survives a restart.
 - [x] Market at a glance's data: `market --tab Currency`, `Omens` and
       `"Soul Cores"` printed poe.ninja's prices, 1 divine = 49.8 exalted =
       20.7 chaos (live, 2026-12-12). poe.ninja's ids matched the trade

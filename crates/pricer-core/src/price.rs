@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::estimate::{self, Estimate, LeftOut, SearchFacts};
 use crate::ninja::{ExchangeOverview, ItemOverview, Sparkline, UniqueLine};
@@ -101,7 +101,7 @@ impl Rates {
 }
 
 /// An amount of one currency, by its trade site id.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Money {
     pub amount: f64,
     pub currency: String,

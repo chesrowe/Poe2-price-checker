@@ -30,7 +30,7 @@ use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use pricer_core::{Config, ParsedItem};
 use pricer_net::NetError;
-use pricer_net::pricer::Check;
+use pricer_net::pricer::{Check, TradeQuote};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder};
@@ -200,6 +200,9 @@ impl App {
             tray(&ctx)
         };
         let icons = textures::Icons::new(paths.cache_dir.clone());
+        let history = std::fs::read_to_string(history_file(&paths))
+            .map(|j| pricer_core::history::History::from_json(&j))
+            .unwrap_or_default();
         let mut app = Self {
             paths,
             shared: Arc::clone(&shared),
@@ -226,6 +229,7 @@ impl App {
             market: market::Market::new(),
             market_button: None,
         };
+        app.market.history = history;
         if let Some(job) = job {
             let anchor = Anchor {
                 cursor: job.at,
@@ -288,6 +292,17 @@ impl App {
                 self.open = Some(Open::new(id, Some(*item), Content::Pricing, anchor));
             }
             ToUi::Checked { id, result } => {
+                match &result {
+                    Ok(Check::Ninja(q)) => self.record(
+                        id,
+                        pricer_core::history::Found::Ninja {
+                            each: q.each.clone(),
+                            stack: q.stack.clone(),
+                        },
+                    ),
+                    Ok(Check::Trade(q)) => self.record(id, found_in(q)),
+                    Err(_) => {}
+                }
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
                     open.content = match result {
                         Ok(Check::Ninja(quote)) => Content::Ninja {
@@ -312,6 +327,9 @@ impl App {
                 }
             }
             ToUi::Searched { id, result } => {
+                if let Ok(q) = &result {
+                    self.record(id, found_in(q));
+                }
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
                     // A check that waited for Search had no listings to take
                     // the item's picture from.
@@ -466,7 +484,7 @@ impl App {
                                 .size(15.0),
                         );
                         ui.separator();
-                        market::contents(ui, &mut self.market, &mut self.icons, 560.0);
+                        let _ = market::contents(ui, &mut self.market, &mut self.icons, 560.0);
                         return None;
                     }
                     let art = match &open.art {
@@ -635,6 +653,17 @@ impl Open {
     }
 }
 
+/// Where the recent checks are kept: beside the cache's answers.
+fn history_file(paths: &Paths) -> std::path::PathBuf {
+    paths.cache_dir.join("history.json")
+}
+
+/// What a trade search found, for the recent checks.
+fn found_in(q: &TradeQuote) -> pricer_core::history::Found {
+    let s = &q.summary;
+    pricer_core::history::Found::trade(s.estimate.as_ref(), s.lowest.as_ref(), s.total)
+}
+
 fn error_content(e: &NetError) -> Content {
     match e {
         NetError::RateLimited { retry_in } => Content::Error {
@@ -778,7 +807,46 @@ impl App {
             self.market.drag = market::Drag::default();
         }
         if self.market.open {
-            market::window(ctx, &mut self.market, &mut self.icons);
+            match market::window(ctx, &mut self.market, &mut self.icons) {
+                Some(market::RecentUse::CheckAgain(text)) => self.price_text(text),
+                Some(market::RecentUse::Clear) => {
+                    self.market.history = Default::default();
+                    self.save_history();
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Adds a finished check to the recent checks, and saves them.
+    fn record(&mut self, id: u64, found: pricer_core::history::Found) {
+        let Some(item) = self
+            .open
+            .as_ref()
+            .filter(|o| o.id == id)
+            .and_then(|o| o.item.as_ref())
+        else {
+            return;
+        };
+        if item.copied.is_empty() {
+            return;
+        }
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let entry = pricer_core::history::Entry::new(item, found, at);
+        self.market.history.record(entry);
+        self.save_history();
+    }
+
+    fn save_history(&self) {
+        let path = history_file(&self.paths);
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, self.market.history.to_json()));
+        if let Err(e) = written {
+            tracing::warn!(error = %e, "could not save the recent checks");
         }
     }
 

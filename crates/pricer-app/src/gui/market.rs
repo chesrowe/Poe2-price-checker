@@ -2,6 +2,9 @@
 //! it anywhere), and the window it opens: the rates between divine, exalted
 //! and chaos, and a tab for each poe.ninja exchange category, dearest first.
 //!
+//! The last tab, "Recent checks", lists what was priced lately (kept in
+//! `history.json`), each with a button to check it again.
+//!
 //! A tab is fetched when first shown and again when its answer is an hour
 //! old (poe.ninja's answers are kept an hour anyway), so browsing the tabs
 //! costs one request each at most.
@@ -10,12 +13,27 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText, Ui};
+use pricer_core::history::{History, ago};
 use pricer_core::market::{KeyRates, TABS, Tab};
 use pricer_core::price::{Money, age_text};
 use pricer_net::pricer::MarketQuote;
 
 use super::panel::{BAD, MUTED, PRICE, RISING, chart, money};
 use super::textures::Icons;
+
+/// The width of a recent check's name.
+const TITLE_WIDTH: f32 = 190.0;
+
+/// The Recent checks tab's index (after the poe.ninja tabs).
+pub const RECENT: usize = TABS.len();
+
+/// What the Recent tab was used for.
+pub enum RecentUse {
+    /// Price this item text again.
+    CheckAgain(String),
+    /// Forget every recent check.
+    Clear,
+}
 
 /// The button window's title, to find it (its style is set by hand).
 pub const BUTTON_TITLE: &str = "poe2-pricer market button";
@@ -37,8 +55,10 @@ pub enum Loaded {
 pub struct Market {
     /// The window is up.
     pub open: bool,
-    /// The tab shown (an index into [`TABS`]).
+    /// The tab shown: an index into [`TABS`], or [`RECENT`].
     pub tab: usize,
+    /// The recent checks, for the Recent tab.
+    pub history: History,
     /// Only rows whose name holds this.
     pub filter: String,
     pub boards: HashMap<&'static str, Loaded>,
@@ -51,6 +71,7 @@ impl Market {
         Self {
             open: false,
             tab: 0,
+            history: History::default(),
             filter: String::new(),
             boards: HashMap::new(),
             drag: Drag::default(),
@@ -75,7 +96,7 @@ impl Market {
         if !self.open {
             return None;
         }
-        let tab = &TABS[self.tab];
+        let tab = TABS.get(self.tab)?;
         let due = match self.boards.get(tab.kind) {
             None => true,
             Some(Loaded::Got { at, .. }) => at.elapsed() > STALE,
@@ -97,8 +118,11 @@ impl Market {
 
     /// Whether the shown tab has its answer (or failed): for `preview`.
     pub fn settled(&self) -> bool {
+        let Some(tab) = TABS.get(self.tab) else {
+            return true;
+        };
         matches!(
-            self.boards.get(TABS[self.tab].kind),
+            self.boards.get(tab.kind),
             Some(Loaded::Got { .. } | Loaded::Failed(_))
         )
     }
@@ -230,11 +254,11 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool) -> ButtonUse {
 }
 
 /// The market window, when open. Closing it sets `m.open` false.
-pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) {
+pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<RecentUse> {
     let builder = egui::ViewportBuilder::default()
         .with_title("Market at a glance")
         .with_always_on_top()
-        .with_inner_size([460.0, 620.0])
+        .with_inner_size([540.0, 620.0])
         .with_min_inner_size([360.0, 300.0]);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("market"),
@@ -242,16 +266,18 @@ pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) {
         |ui, _class| {
             if ui.ctx().input(|i| i.viewport().close_requested()) {
                 m.open = false;
-                return;
+                return None;
             }
-            egui::CentralPanel::default().show(ui, |ui| contents(ui, m, icons, f32::INFINITY));
+            egui::CentralPanel::default()
+                .show(ui, |ui| contents(ui, m, icons, f32::INFINITY))
+                .inner
         },
-    );
+    )
 }
 
 /// The market's contents: in its window, or in the panel for `preview`.
 /// The list is at most `height` tall (it fills its window otherwise).
-pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) {
+pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> Option<RecentUse> {
     if let Some(k) = m.key_rates() {
         key_rates(ui, icons, &k);
         ui.add_space(4.0);
@@ -262,6 +288,12 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) {
                 m.tab = i;
             }
         }
+        if ui
+            .selectable_label(m.tab == RECENT, "Recent checks")
+            .clicked()
+        {
+            m.tab = RECENT;
+        }
     });
     ui.add(
         egui::TextEdit::singleline(&mut m.filter)
@@ -269,7 +301,10 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) {
             .desired_width(f32::INFINITY),
     );
     ui.separator();
-    let tab = &TABS[m.tab];
+    let Some(tab) = TABS.get(m.tab) else {
+        let filter = m.filter.to_lowercase();
+        return recent(ui, &m.history, &filter, height);
+    };
     match m.boards.get(tab.kind) {
         None | Some(Loaded::Asking) => {
             ui.horizontal(|ui| {
@@ -288,6 +323,66 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) {
             board(ui, quote, &filter, icons, height);
         }
     }
+    None
+}
+
+/// The Recent checks tab: newest first, each with when, what and the price
+/// found, and a button to check it again.
+fn recent(ui: &mut Ui, history: &History, filter: &str, height: f32) -> Option<RecentUse> {
+    let mut used = None;
+    if history.entries.is_empty() {
+        ui.label(RichText::new("Nothing checked yet.").color(MUTED));
+        return None;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            egui::Grid::new("recent")
+                .num_columns(4)
+                .min_col_width(0.0)
+                .spacing([10.0, 6.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for e in &history.entries {
+                        if !filter.is_empty() && !e.title.to_lowercase().contains(filter) {
+                            continue;
+                        }
+                        ui.label(
+                            RichText::new(ago(now.saturating_sub(e.at)))
+                                .color(MUTED)
+                                .small(),
+                        );
+                        // A fixed width: a long name is cut short (whole on hover).
+                        ui.scope(|ui| {
+                            ui.set_width(TITLE_WIDTH);
+                            ui.add(egui::Label::new(&e.title).truncate())
+                                .on_hover_text(&e.title);
+                        });
+                        ui.label(RichText::new(e.found.text()).color(PRICE));
+                        if ui
+                            .small_button("Check again")
+                            .on_hover_text("Price it again now")
+                            .clicked()
+                        {
+                            used = Some(RecentUse::CheckAgain(e.text.clone()));
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    ui.add_space(4.0);
+    if ui
+        .small_button("Clear")
+        .on_hover_text("Forget the recent checks")
+        .clicked()
+    {
+        used = Some(RecentUse::Clear);
+    }
+    used
 }
 
 /// "1 divine = 49.8 exalted = 20.7 chaos · 1 exalted = 0.42 chaos", with icons.
