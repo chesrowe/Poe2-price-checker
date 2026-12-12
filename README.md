@@ -212,6 +212,13 @@ extracted the first time it is needed (the game's index takes about half a
 second to open, once; a picture about 10 ms) and kept in the cache's
 `icons/items` folder until a patch.
 
+**Links out:** the panel's title row links the item to poe2db (mods, tiers
+and weights) and the Path of Exile 2 wiki: a unique's own page, gear's base,
+a currency's or gem's own. Gear that can still be crafted on also gets
+"Craft of Exile": it copies the item's text and opens Craft of Exile's PoE2
+simulator, where "Import item" takes it (Craft of Exile can't be linked to
+a base directly).
+
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on
 poe.ninja: the price may be off"), or a stackable traded less than half a

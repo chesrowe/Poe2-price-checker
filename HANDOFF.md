@@ -29,7 +29,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 28 on `item-icons`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 29 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -246,6 +246,14 @@ hand is ticked in `docs/manual-checks.md`.
     the button to check it), as `thin` in `check`, and as grey prices and
     "(rarely traded)" in Market at a glance (`market::Row.thin`). Also: a
     7-day change of 0.0% is grey, not green.
+29. **Links out** (`links.rs`, `ParsedItem.copied`): poe2db and wiki
+    links in the panel's title row for `links::subject` (a unique's name,
+    gear's base, else the item's name), and Craft of Exile for gear that
+    can be crafted on (`Action::CopyItemAndOpen` copies the item's text
+    for its "Import item", as it has no base parameter). poe2db's form was
+    checked by fetching (apostrophes dropped); the wiki's is standard
+    MediaWiki but its bot challenge stopped the check. EE2 has no such
+    links. `ParsedItem.copied` is `#[serde(skip)]`, so no snapshot moved.
 
 ## Next steps
 
@@ -257,8 +265,7 @@ hand is ticked in `docs/manual-checks.md`.
    minimum for the bulk exchange (EE2's stack-size filter).
 3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
    poe2scout, poe.ninja, player complaints), best first:
-   - links out (poe2wiki, poe2db, Craft of Exile) and a waystone mod check
-     on the same single copy;
+   - a waystone mod check on the same single copy (EE2's map check);
    - unidentified uniques: the uniques on that base with their prices.
    Stash search and chat commands (EE2) send more keys than Ctrl+Alt+C,
    so they break rule 1; wealth tracking needs account access (rule 7).

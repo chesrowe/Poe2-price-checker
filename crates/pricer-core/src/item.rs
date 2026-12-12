@@ -40,6 +40,9 @@ pub struct ParsedItem {
     /// Lines the parser expected to understand and didn't.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unparsed_lines: Vec<String>,
+    /// The text as the game copied it (for Craft of Exile's "Import item").
+    #[serde(skip)]
+    pub copied: String,
 }
 
 impl ParsedItem {

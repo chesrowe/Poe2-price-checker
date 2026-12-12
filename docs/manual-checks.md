@@ -148,6 +148,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       with it (mock `preview --hover-filler` of the wand, 2026-12-12).
 - [ ] The omens do what the tooltip says in game (Dextral Annulment only
       removes a suffix, Dextral Erasure only a suffix for a Chaos Orb).
+- [x] Link forms: poe2db's `us/Name_With_Underscores` pages load for a
+      currency, a base and a unique, and drop apostrophes
+      (`Xopecs_Soul_Core_of_Power`; `%27` is a 404). The wiki blocked the
+      automated check (a bot challenge), so its pages weren't confirmed
+      (2026-12-12).
+- [ ] The panel's poe2db, wiki and Craft of Exile links open the right
+      pages, and "Import item" on Craft of Exile takes the copied text.
 - [x] Thin poe.ninja prices are flagged: live on 2026-12-12, Death
       Articulated (4 listings) and Xopec's Soul Core of Power (0.67 ex
       traded at 4 ex) showed the warning in `check` and `preview`; Divine

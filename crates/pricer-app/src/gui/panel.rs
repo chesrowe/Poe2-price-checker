@@ -68,6 +68,8 @@ pub enum Action {
     /// The bulk exchange's offers for the item.
     Bulk,
     Open(String),
+    /// Copy the item's text, then open this (Craft of Exile's import).
+    CopyItemAndOpen(String),
     Close,
 }
 
@@ -89,6 +91,23 @@ pub fn draw(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.small_button("x").on_hover_text("Close (Esc)").clicked() {
                 action = Some(Action::Close);
+            }
+            // Right to left: the last link sits next to the x.
+            for link in item
+                .map(pricer_core::links::for_item)
+                .unwrap_or_default()
+                .into_iter()
+                .rev()
+            {
+                let button =
+                    egui::Button::new(RichText::new(link.label).small().color(MUTED)).frame(false);
+                if ui.add(button).on_hover_text(&link.hint).clicked() {
+                    action = Some(if link.copies_item {
+                        Action::CopyItemAndOpen(link.url)
+                    } else {
+                        Action::Open(link.url)
+                    });
+                }
             }
         });
     });

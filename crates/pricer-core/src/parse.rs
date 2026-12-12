@@ -94,6 +94,7 @@ pub fn parse(text: &str) -> Result<ParsedItem, ParseError> {
         note: None,
         text_sections: Vec::new(),
         unparsed_lines: Vec::new(),
+        copied: text.trim().to_owned(),
     };
 
     // "You cannot use this item" splits the name plate in two.

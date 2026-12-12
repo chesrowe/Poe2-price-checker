@@ -65,6 +65,7 @@ crates/
     estimate.rs                        the sell-price estimate and its confidence
     filler.rs                          mods that rarely add to a price (start off)
     market.rs                          Market at a glance: tabs, boards, key rates
+    links.rs                           poe2db, wiki and Craft of Exile links
     versus.rs                          each listing's rolls against the item's
     config.rs                          Config, its TOML, validation
   pricer-net/    the network
