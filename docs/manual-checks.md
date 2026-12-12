@@ -143,6 +143,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       filler stat and nothing else (2026-12-12).
 - [ ] The filler list matches what you'd skip when pricing by hand; say
       which mods to add or take off.
+- [x] A filler row has a faint red band, and its tooltip names the omen
+      and orb for its side with the odds, and the hybrid line that would go
+      with it (mock `preview --hover-filler` of the wand, 2026-12-12).
+- [ ] The omens do what the tooltip says in game (Dextral Annulment only
+      removes a suffix, Dextral Erasure only a suffix for a Chaos Orb).
 - [x] Market at a glance's data: `market --tab Currency`, `Omens` and
       `"Soul Cores"` printed poe.ninja's prices, 1 divine = 49.8 exalted =
       20.7 chaos (live, 2026-12-12). poe.ninja's ids matched the trade

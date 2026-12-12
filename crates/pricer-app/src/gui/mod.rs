@@ -647,6 +647,9 @@ impl eframe::App for App {
         if let Some(window) = self.window {
             win::set_styles(window, !self.open.as_ref().is_some_and(|o| o.focused));
         }
+        if self.preview.as_ref().is_some_and(|p| p.job().hover_filler) {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique(panel::FORCE_FILLER_TOOLTIP), true));
+        }
         self.show_panel(ui);
         if let Some(state) = &mut self.preview {
             let wants_bulk = state.job().bulk;

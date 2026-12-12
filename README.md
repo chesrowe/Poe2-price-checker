@@ -83,8 +83,16 @@ stun threshold, flat thorns damage, knockback, and shorter freeze, shock,
 chill, ignite, poison or bleeding on you. They rarely add to a price, and
 searching for them only narrows the listings (an item with a better mod in
 that slot would be missed). They don't lower a price either: what they cost
-is the affix slot. Hover the mark for why; tick the filter to search for it
-anyway. Their tier badges are grey, as a top roll of one is worth no more.
+is the affix slot. Their rows have a faint red band, and hovering one (or
+its mark) says why, and which omen and currency could take it off: an Orb
+of Annulment with an Omen of Sinistral (prefix) or Dextral (suffix)
+Annulment, a Chaos Orb with the matching Erasure omen, or a Chaos Orb with
+an Omen of Whittling. It gives the odds (1 in the number of removable mods
+on that side), warns when the mod shares its slot with another line (a
+hybrid, which would go too), and says when nothing can remove it (a
+corrupted or mirrored item, a fractured mod, an implicit, a rune's).
+Tick the filter to search for it anyway. Their tier badges are grey, as a
+top roll of one is worth no more.
 The list is `pricer_core::filler`, kept short: mods some builds pay for
 (accuracy, mana regeneration, charges, ailment threshold) aren't on it. A magic or rare armour piece gets armour, evasion and energy shield
 filters, on, at 20% quality as the trade site compares them (EE2's rule: a

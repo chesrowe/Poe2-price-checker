@@ -224,6 +224,15 @@ hand is ticked in `docs/manual-checks.md`.
     `stats.ndjson`. Left off the list on purpose: accuracy, mana
     regeneration, flask/charm charges, ailment threshold, stun and freeze
     buildup (some builds pay for them).
+    `filler::of` also says how to remove one (`Filler.remove`): Annulment
+    or Chaos with the Sinistral/Dextral Annulment/Erasure omen for its
+    side (names from the trade site's static list), odds 1 in the
+    removable mods (explicit, desecrated, crafted) on that side, Whittling
+    + Chaos, the other lines of a hybrid, and nothing for a corrupted,
+    mirrored, sanctified or unmodifiable item or a fractured, implicit,
+    rune or enchant mod. The panel shows it on hover over the row's text
+    or badge, and paints a faint red band under filler rows;
+    `preview --hover-filler` forces the first one's tooltip.
 
 ## Next steps
 

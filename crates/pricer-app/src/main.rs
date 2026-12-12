@@ -88,6 +88,9 @@ enum Command {
         /// For an item that waits for Search (a rare, say), press Search.
         #[arg(long)]
         search: bool,
+        /// Show the first filler mod's tooltip, as if hovered.
+        #[arg(long)]
+        hover_filler: bool,
         /// Show "Market at a glance" at this tab (e.g. Currency, Omens,
         /// "Soul Cores") instead of pricing an item.
         #[arg(long)]
@@ -202,6 +205,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             at,
             bulk,
             search,
+            hover_filler,
             market,
         }) => {
             let market = market
@@ -222,6 +226,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     at: (at[0], at[1]),
                     bulk,
                     search,
+                    hover_filler,
                     market,
                 },
             )
@@ -324,6 +329,7 @@ struct PreviewArgs {
     at: (i32, i32),
     bulk: bool,
     search: bool,
+    hover_filler: bool,
     /// A "Market at a glance" tab (an index into `market::TABS`).
     market: Option<usize>,
 }
@@ -351,6 +357,7 @@ fn preview(
         at: args.at,
         bulk: args.bulk,
         search: args.search,
+        hover_filler: args.hover_filler,
         market: args.market,
     };
     gui::preview(config, paths.clone(), job)?;

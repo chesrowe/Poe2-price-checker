@@ -35,6 +35,8 @@ pub struct Preview {
     pub bulk: bool,
     /// Press Search when the item waits for it, and wait for the listings.
     pub search: bool,
+    /// Show the first filler mod's tooltip, as if hovered.
+    pub hover_filler: bool,
     /// Show "Market at a glance" at this tab instead of pricing `text`.
     pub market: Option<usize>,
 }

@@ -392,12 +392,16 @@ pub fn describe_plan(out: &mut String, plan: &QueryPlan) {
         };
         let filler = s
             .filler
-            .map_or(String::new(), |why| format!("  (filler: {why})"));
+            .as_ref()
+            .map_or(String::new(), |f| format!("  (filler: {})", f.why));
         let _ = writeln!(
             out,
             "  [{state}] {:<56} {bound}{filler}",
             s.text.replace('\n', " / ")
         );
+        for line in s.filler.iter().flat_map(|f| &f.remove) {
+            let _ = writeln!(out, "          to remove: {line}");
+        }
     }
     for line in &plan.unmatched {
         let _ = writeln!(out, "  [ ? ] {line}  (no matching stat)");

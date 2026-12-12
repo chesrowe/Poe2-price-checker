@@ -8,6 +8,7 @@ use pricer_core::ParsedItem;
 use pricer_core::bulk::BulkOffer;
 use pricer_core::config::ListingStatus;
 use pricer_core::estimate::{Confidence, Estimate};
+use pricer_core::filler::Filler;
 use pricer_core::item::Rarity;
 use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
@@ -968,16 +969,26 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
         .as_deref()
         .is_some_and(|c| c.starts_with("map."));
     for stat in &mut plan.stats {
+        // A filler row's faint red band, painted under the row once its
+        // size is known.
+        let band = ui.painter().add(egui::Shape::Noop);
         // Wrapped: a long line's bounds go below it, not past the panel's edge.
-        ui.horizontal_wrapped(|ui| {
+        let row = ui.horizontal_wrapped(|ui| {
             let text = stat.text.replace('\n', " / ");
             if stat.searchable() {
-                ui.checkbox(&mut stat.enabled, text);
+                let check = ui.checkbox(&mut stat.enabled, text);
+                if let Some(f) = &stat.filler {
+                    if take_forced_filler_tooltip(ui.ctx()) {
+                        check.show_tooltip_ui(|ui| filler_tooltip(ui, f));
+                    } else {
+                        check.on_hover_ui(|ui| filler_tooltip(ui, f));
+                    }
+                }
                 if let Some(tier) = stat.tier.filter(|_| show_tiers) {
                     tier_badge(ui, tier, stat.affix, stat.filler.is_some());
                 }
-                if let Some(why) = stat.filler {
-                    filler_badge(ui, why);
+                if let Some(f) = &stat.filler {
+                    filler_badge(ui, f);
                 }
                 if stat.option.is_none() {
                     bound(ui, "min", &mut stat.min, stat.value);
@@ -988,6 +999,14 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
                     .on_hover_text("The trade site has no filter for this line");
             }
         });
+        if stat.filler.is_some() {
+            let r = row.response.rect;
+            let full = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), r.y_range());
+            ui.painter().set(
+                band,
+                egui::Shape::rect_filled(full.expand2(egui::vec2(2.0, 1.0)), 3.0, FILLER_BAND),
+            );
+        }
     }
     for line in &plan.unmatched {
         ui.label(RichText::new(line).color(MUTED))
@@ -997,9 +1016,11 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
 
 /// A muted orange: a warning, softer than BAD.
 const FILLER: Color32 = Color32::from_rgb(200, 140, 80);
+/// The faint red behind a filler mod's row.
+const FILLER_BAND: Color32 = Color32::from_rgba_premultiplied(48, 12, 12, 48);
 
-/// "filler" beside a mod that rarely adds to the price (`filler::reason`).
-fn filler_badge(ui: &mut Ui, why: &str) {
+/// "filler" beside a mod that rarely adds to the price (`filler::of`).
+fn filler_badge(ui: &mut Ui, f: &Filler) {
     egui::Frame::new()
         .stroke(egui::Stroke::new(1.0, FILLER))
         .corner_radius(3.0)
@@ -1008,10 +1029,37 @@ fn filler_badge(ui: &mut Ui, why: &str) {
             ui.label(RichText::new("filler").small().color(FILLER));
         })
         .response
-        .on_hover_text(format!(
-            "{why}. Rarely adds to the price, and takes an affix slot. \
-             Off in the search: searching for it only narrows the listings."
-        ));
+        .on_hover_ui(|ui| filler_tooltip(ui, f));
+}
+
+/// Set (for one frame) by `preview --hover-filler`: the first filler mod
+/// shows its tooltip as if hovered.
+pub const FORCE_FILLER_TOOLTIP: &str = "force-filler-tooltip";
+
+fn take_forced_filler_tooltip(ctx: &egui::Context) -> bool {
+    let id = egui::Id::unique(FORCE_FILLER_TOOLTIP);
+    ctx.data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(false)
+}
+
+/// Why a mod is filler, and which omen and currency could take it off.
+fn filler_tooltip(ui: &mut Ui, f: &Filler) {
+    ui.set_max_width(380.0);
+    ui.label(
+        RichText::new(format!("Filler: {}.", f.why))
+            .color(FILLER)
+            .strong(),
+    );
+    ui.label(
+        "Rarely adds to the price, and takes an affix slot. Off in the search: \
+         searching for it only narrows the listings.",
+    );
+    if !f.remove.is_empty() {
+        ui.add_space(4.0);
+        ui.label(RichText::new("To remove it").strong());
+        for line in &f.remove {
+            ui.label(format!("• {line}"));
+        }
+    }
 }
 
 const TIER_TOP: Color32 = Color32::from_rgb(232, 196, 104);

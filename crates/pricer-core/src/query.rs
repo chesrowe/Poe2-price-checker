@@ -300,10 +300,10 @@ pub struct StatFilter {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub inverted: bool,
     pub enabled: bool,
-    /// Why this mod rarely adds to the price (`filler::reason`); such a
-    /// filter starts off.
+    /// Why this mod rarely adds to the price, and how it could be removed
+    /// (`filler::of`); such a filter starts off.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub filler: Option<&'static str>,
+    pub filler: Option<filler::Filler>,
 }
 
 impl StatFilter {
@@ -553,7 +553,7 @@ fn stat_filter(
             }),
         )
     };
-    let filler = filler::reason(&s.reference);
+    let filler = filler::of(&s.reference, &s.text, item, s.mod_index);
     StatFilter {
         text: s.text.clone(),
         kind: s.kind,
