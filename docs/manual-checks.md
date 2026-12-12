@@ -204,6 +204,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "live", new listings appear, Stop/Reopen work, and a bad session says
       so. If the site answers with a browser check, note it: the app
       reports it and does nothing more.
+- [ ] Live alerts and the session, in the running overlay: with an alert
+      live, "Forget" in Settings stops it ("stopped: the session was
+      forgotten"), and saving a different session stops it too; "Reopen"
+      then uses the new one. With `POE2_PRICER_TRADE_URL` set to a stand-in,
+      "Live alert" ends at once saying live alerts are off for a stand-in.
+- [ ] A Market tab whose hourly refresh fails (unplug the network) keeps
+      its prices with "Couldn't refresh", and the favourites' price moves
+      stay listed.
 - [x] Price-move alerts: with marks seeded in `alerts.json`, the mock's
       Chaos Orb (-46%) and Omen of Light (+30%) are listed with "Seen";
       Tacati, unmoved, isn't (preview, 2026-12-12).

@@ -404,7 +404,7 @@ impl Market {
             return self
                 .live
                 .iter()
-                .all(|a| !a.hits.is_empty() || matches!(a.state, LiveState::Ended(_)));
+                .all(|a| !a.hits.is_empty() || a.missed > 0 || !a.running());
         }
         TABS.get(self.tab).is_none_or(done)
     }

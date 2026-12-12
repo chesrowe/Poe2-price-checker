@@ -1178,15 +1178,20 @@ impl App {
                 self.settings = Some(settings);
             }
             settings::Outcome::ForgetSession => {
+                // Forgotten for this run whatever happens to the file.
+                self.session = None;
+                self.stop_all_live("stopped: the session was forgotten");
                 let path = session::file(&self.paths.cache_dir);
                 settings.session_status = match session::forget(&path) {
                     Ok(()) => {
-                        self.session = None;
                         settings.session_saved = false;
-                        self.stop_all_live("stopped: the session was forgotten");
                         "Forgotten; live alerts using it are stopped.".into()
                     }
-                    Err(e) => format!("Could not delete it: {e}"),
+                    Err(e) => format!(
+                        "Forgotten until the app restarts, and live alerts using it \
+                         are stopped, but {} couldn't be deleted: {e}",
+                        path.display()
+                    ),
                 };
                 self.settings = Some(settings);
             }

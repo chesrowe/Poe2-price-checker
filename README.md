@@ -296,11 +296,20 @@ act as you on pathofexile.com, and GGG's terms don't allow giving it to
 tools; it's your account and your call. It is stored encrypted for your
 Windows account (DPAPI, `session.dat` beside the cache folder), never in
 the config or the logs, and sent only to the trade site's live search;
-"Forget" deletes it. At most 5 alerts run at once. A socket that closes or
+"Forget" deletes it and stops the alerts opened with it (so does saving a
+different session; "Reopen" uses the new one). At most 5 alerts run at
+once. Listings an alert couldn't fetch (rate limited, say) are counted on
+it, with the reason. While `POE2_PRICER_TRADE_URL` points the app at a
+stand-in trade site, live alerts are refused: searches then aren't on
+pathofexile.com. A socket that closes or
 fails isn't reopened by itself: "Reopen" does. If the site answers with a
 browser check (Cloudflare), the alert says so; the app doesn't pretend to
 be a browser. New listings are fetched like a search's, under the same
 rate limits.
+
+A Market at a glance tab keeps its last prices while it is refreshed
+("refreshing...") and when a refresh fails (it says so, and asks again
+later), so favourites and their price moves don't blink out.
 
 **Price-move alerts:** the overlay keeps each favourite's price as of when
 you last looked (`alerts.json` in the cache folder) and, while it runs,

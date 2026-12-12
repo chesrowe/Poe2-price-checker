@@ -65,17 +65,23 @@ pub fn is_base_search(plan: &QueryPlan) -> bool {
     plan.rarity == Some("nonunique")
         && plan.base_type.is_some()
         && plan.item_level.is_some_and(|l| l.enabled)
-        && plan.stats.iter().all(|s| !s.enabled)
-        && plan.dps.as_ref().is_none_or(|d| !d.enabled)
-        && plan.defences.iter().all(|d| !d.enabled)
+        && mods_off(plan)
 }
 
 /// Whether a search's answer is what the item itself is worth: not when
-/// "Price as a base" made it a base search (and its mods are still off).
-/// A plan built that way at once (a normal item, an unidentified one) is
-/// the item's own price.
+/// "Price as a base" made it a base search and its mods are still off
+/// (widening it, without the item level or the base, doesn't make it the
+/// item's price). A plan built that way at once (a normal item, an
+/// unidentified one) is the item's own price.
 pub fn prices_the_item(plan: &QueryPlan) -> bool {
-    !(plan.as_base && is_base_search(plan))
+    !(plan.as_base && mods_off(plan))
+}
+
+/// No mod, damage or defence filter is on.
+fn mods_off(plan: &QueryPlan) -> bool {
+    plan.stats.iter().all(|s| !s.enabled)
+        && plan.dps.as_ref().is_none_or(|d| !d.enabled)
+        && plan.defences.iter().all(|d| !d.enabled)
 }
 
 /// The verdict on a base search's listings; `None` for another search, or
@@ -188,7 +194,17 @@ mod tests {
             !prices_the_item(&plan),
             "a magic item priced as a base isn't the item's price"
         );
-        // A mod turned back on: no longer a base search, so the item's price.
+        // Widened (no item level, no base): still the base's worth.
+        let mut wider = plan.clone();
+        if let Some(level) = &mut wider.item_level {
+            level.enabled = false;
+        }
+        wider.base_type = None;
+        assert!(
+            !prices_the_item(&wider),
+            "a wider base search isn't the item's price"
+        );
+        // A mod turned back on: the item's price again.
         plan.stats[0].enabled = true;
         assert!(prices_the_item(&plan));
         assert_eq!(plan.base_type.as_deref(), Some("Temple Maul"));
