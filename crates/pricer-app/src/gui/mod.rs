@@ -181,7 +181,16 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         ctx.set_visuals(egui::Visuals::dark());
         let (tx, rx) = channel();
-        let worker = Worker::new(&config, paths.cache_dir.clone(), tx, ctx.clone())?;
+        // Only `preview --live` (checked to run against a stand-in, with a
+        // made-up session) opens live sockets anywhere but pathofexile.com.
+        let live_stand_in = job.as_ref().is_some_and(|j| j.live);
+        let worker = Worker::new(
+            &config,
+            paths.cache_dir.clone(),
+            tx,
+            ctx.clone(),
+            live_stand_in,
+        )?;
         let shared = Arc::new(Shared {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
@@ -412,9 +421,9 @@ impl App {
                 });
                 settings.update_note = Some(note);
             }
-            ToUi::Live { alert, event } => {
+            ToUi::Live { alert, run, event } => {
                 if let Some(a) = self.market.live.iter_mut().find(|a| a.id == alert) {
-                    a.heard(event);
+                    a.heard(run, event);
                 }
             }
             ToUi::ItemArt { id, art } => {
@@ -903,7 +912,7 @@ impl App {
                 Some(market::MarketUse::StopLive(id)) => {
                     self.worker.stop_live(id);
                     if let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) {
-                        a.state = market::LiveState::Ended(None);
+                        a.stop(None);
                     }
                 }
                 Some(market::MarketUse::RestartLive(id)) => self.start_live(id),
@@ -980,15 +989,12 @@ impl App {
         } else {
             let id = self.next_alert;
             self.next_alert += 1;
-            self.market.live.push(market::LiveAlert {
+            self.market.live.push(market::LiveAlert::new(
                 id,
                 title,
-                search_id: quote.search_id.clone(),
-                url: quote.url.clone(),
-                state: market::LiveState::Connecting,
-                hits: Vec::new(),
-                unseen: 0,
-            });
+                quote.search_id.clone(),
+                quote.url.clone(),
+            ));
             self.start_live(id);
         }
         self.market.open = true;
@@ -1001,23 +1007,34 @@ impl App {
             .market
             .live
             .iter()
-            .filter(|a| a.id != id && !matches!(a.state, market::LiveState::Ended(_)))
+            .filter(|a| a.id != id && a.running())
             .count();
         let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) else {
             return;
         };
+        // A run still going (Reopen on one that says it ended) stops first.
+        self.worker.stop_live(id);
         if running >= LIVE_MOST {
-            a.state = market::LiveState::Ended(Some(format!(
+            a.stop(Some(format!(
                 "at most {LIVE_MOST} live alerts run at once: stop one first"
             )));
             return;
         }
         let Some(session) = self.session.clone() else {
-            a.state = market::LiveState::Ended(Some("no POESESSID saved (Settings)".into()));
+            a.stop(Some("no POESESSID saved (Settings)".into()));
             return;
         };
-        a.state = market::LiveState::Connecting;
-        self.worker.live(id, a.search_id.clone(), session);
+        let run = a.begin();
+        self.worker.live(id, run, a.search_id.clone(), session);
+    }
+
+    /// Stops every running live alert, saying why: their sockets were
+    /// opened with a session that is now forgotten or replaced.
+    fn stop_all_live(&mut self, why: &str) {
+        for a in self.market.live.iter_mut().filter(|a| a.running()) {
+            self.worker.stop_live(a.id);
+            a.stop(Some(why.to_owned()));
+        }
     }
 
     /// Saves the alerts' baselines when they changed.
@@ -1100,6 +1117,11 @@ impl App {
                     None => "That doesn't look like a POESESSID (letters and digits).".into(),
                     Some(s) => match session::save(&path, &s) {
                         Ok(()) => {
+                            if self.session.as_ref() != Some(&s) {
+                                self.stop_all_live(
+                                    "stopped: a new session was saved (Reopen uses it)",
+                                );
+                            }
                             self.session = Some(s);
                             settings.session_saved = true;
                             "Saved, encrypted for your Windows account.".into()
@@ -1121,7 +1143,8 @@ impl App {
                     Ok(()) => {
                         self.session = None;
                         settings.session_saved = false;
-                        "Forgotten.".into()
+                        self.stop_all_live("stopped: the session was forgotten");
+                        "Forgotten; live alerts using it are stopped.".into()
                     }
                     Err(e) => format!("Could not delete it: {e}"),
                 };

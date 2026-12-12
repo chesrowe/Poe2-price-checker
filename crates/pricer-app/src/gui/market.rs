@@ -48,6 +48,9 @@ pub struct LiveAlert {
     pub hits: Vec<Hit>,
     /// Listings not yet seen in the Live tab.
     pub unseen: usize,
+    /// Which run of its socket is current: each start or stop moves it on,
+    /// so news a stopped or replaced run had already sent is dropped.
+    run: u64,
 }
 
 pub enum LiveState {
@@ -66,9 +69,44 @@ pub struct Hit {
 }
 
 impl LiveAlert {
-    /// What its socket said.
-    pub fn heard(&mut self, event: pricer_net::live::Event) {
+    pub fn new(id: u64, title: String, search_id: String, url: String) -> Self {
+        Self {
+            id,
+            title,
+            search_id,
+            url,
+            state: LiveState::Connecting,
+            hits: Vec::new(),
+            unseen: 0,
+            run: 0,
+        }
+    }
+
+    /// A new run of its socket begins: the run to start it with.
+    pub fn begin(&mut self) -> u64 {
+        self.run += 1;
+        self.state = LiveState::Connecting;
+        self.run
+    }
+
+    /// Its socket is stopped (`why`: shown, when not the user's Stop); what
+    /// that run still had on its way is dropped.
+    pub fn stop(&mut self, why: Option<String>) {
+        self.run += 1;
+        self.state = LiveState::Ended(why);
+    }
+
+    /// Whether its socket is open or opening.
+    pub fn running(&self) -> bool {
+        !matches!(self.state, LiveState::Ended(_))
+    }
+
+    /// What run `run` of its socket said (ignored from a run since stopped).
+    pub fn heard(&mut self, run: u64, event: pricer_net::live::Event) {
         use pricer_net::live::Event;
+        if run != self.run {
+            return;
+        }
         match event {
             Event::Live => self.state = LiveState::Live,
             Event::Found(found) => {
@@ -121,6 +159,10 @@ pub const BUTTON_TITLE: &str = "poe2-pricer market button";
 const BUTTON_SIZE: [f32; 2] = [92.0, 30.0];
 /// A tab's answer is asked for again once this old.
 const STALE: Duration = Duration::from_secs(3600);
+/// A tab that couldn't be fetched is asked for again after this: soon
+/// enough that one failure (the network not up after sleep) doesn't end its
+/// alerts, seldom enough to stay gentle with a poe.ninja that is down.
+const RETRY: Duration = Duration::from_secs(15 * 60);
 const ICON: f32 = 22.0;
 
 /// A tab's board, as far as it got.
@@ -130,7 +172,10 @@ pub enum Loaded {
         quote: Box<MarketQuote>,
         at: Instant,
     },
-    Failed(String),
+    Failed {
+        error: String,
+        at: Instant,
+    },
 }
 
 pub struct Market {
@@ -192,7 +237,10 @@ impl Market {
                 quote,
                 at: Instant::now(),
             },
-            Err(e) => Loaded::Failed(e),
+            Err(error) => Loaded::Failed {
+                error,
+                at: Instant::now(),
+            },
         };
         self.boards.insert(tab.kind, loaded);
         self.recheck();
@@ -245,7 +293,8 @@ impl Market {
         let due = |tab: &Tab| match self.boards.get(tab.kind) {
             None => true,
             Some(Loaded::Got { at, .. }) => at.elapsed() > STALE,
-            Some(Loaded::Asking | Loaded::Failed(_)) => false,
+            Some(Loaded::Failed { at, .. }) => at.elapsed() > RETRY,
+            Some(Loaded::Asking) => false,
         };
         let favourite_due = || self.favourite_tabs().into_iter().find(|t| due(t));
         // The tab shown (favourites: their tabs, one at a time); else, with
@@ -302,7 +351,7 @@ impl Market {
         let done = |tab: &Tab| {
             matches!(
                 self.boards.get(tab.kind),
-                Some(Loaded::Got { .. } | Loaded::Failed(_))
+                Some(Loaded::Got { .. } | Loaded::Failed { .. })
             )
         };
         if self.tab == FAVOURITES {
@@ -549,8 +598,8 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
                 ui.label(format!("Asking poe.ninja for {}...", tab.label));
             });
         }
-        Some(Loaded::Failed(e)) => {
-            ui.label(RichText::new(e).color(BAD));
+        Some(Loaded::Failed { error, .. }) => {
+            ui.label(RichText::new(error).color(BAD));
             if ui.button("Try again").clicked() {
                 m.boards.remove(tab.kind);
             }
@@ -703,7 +752,7 @@ fn favourites(
                 }
             }
             None | Some(Loaded::Asking) => waiting = true,
-            Some(Loaded::Failed(_)) => {}
+            Some(Loaded::Failed { .. }) => {}
         }
     }
     if waiting {
@@ -1022,6 +1071,51 @@ mod tests {
             at: Some(at),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn news_from_a_stopped_or_replaced_run_is_dropped() {
+        use pricer_net::live::Event;
+        let mut a = LiveAlert::new(1, "t".into(), "Q".into(), "u".into());
+        let first = a.begin();
+        a.heard(first, Event::Live);
+        assert!(matches!(a.state, LiveState::Live));
+        a.stop(None);
+        // The socket's "live" was already on its way when Stop was pressed.
+        a.heard(first, Event::Live);
+        assert!(matches!(a.state, LiveState::Ended(None)), "stays stopped");
+        assert!(!a.running());
+        let second = a.begin();
+        // The first run's end arrives after Reopen.
+        a.heard(first, Event::Ended(Some("old".into())));
+        assert!(a.running(), "the new run is still going");
+        a.heard(second, Event::Live);
+        assert!(matches!(a.state, LiveState::Live));
+    }
+
+    #[test]
+    fn a_favourite_tab_that_failed_is_asked_for_again_later() {
+        let mut m = Market::new();
+        m.favourites = vec!["Ritual:omen-of-light".to_owned()];
+        m.alert_pct = 15;
+        let tab = m
+            .wanted()
+            .expect("alerts fetch a favourite's tab, window shut");
+        assert_eq!(tab.kind, "Ritual");
+        assert!(m.wanted().is_none(), "asked once");
+        m.answered(tab, Err("poe.ninja is down".to_owned()));
+        assert!(m.wanted().is_none(), "not again at once");
+        let Some(Loaded::Failed { at, .. }) = m.boards.get_mut("Ritual") else {
+            panic!("the failure is kept");
+        };
+        *at = Instant::now()
+            .checked_sub(RETRY + Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(
+            m.wanted().map(|t| t.kind),
+            Some("Ritual"),
+            "again after RETRY"
+        );
     }
 
     #[test]

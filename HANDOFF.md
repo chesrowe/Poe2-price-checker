@@ -331,6 +331,14 @@ hand is ticked in `docs/manual-checks.md`.
     one says the socket may want Cloudflare cookies, which the app won't
     fake. `preview --live` works only against a stand-in; `mock_sites.py`
     answers the socket by hand.
+    Audit fixes (2026-12-12): `Pricer` opens live sockets only at
+    `trade::BASE_URL`, whatever `POE2_PRICER_TRADE_URL` says; only
+    `preview --live` passes the stand-in (`Worker`'s `live_stand_in`).
+    Each run of an alert's socket is numbered (`LiveAlert::{begin, stop}`)
+    and news from an older run is dropped. Forget, or saving a different
+    session, stops the alerts opened with the old one. A market tab that
+    failed is asked for again after 15 minutes (`RETRY`), so one failure
+    no longer ends a favourite's price-move alerts.
 40. **Release, first run, updates**: `scripts/package.ps1` (zip of the exe
     and README in `dist/`, ignored), `.github/workflows/release.yml` (on a
     `v*` tag: test, package, draft release via softprops/action-gh-release;

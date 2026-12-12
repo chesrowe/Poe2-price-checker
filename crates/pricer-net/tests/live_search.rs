@@ -63,6 +63,28 @@ async fn pricer(trade: &MockServer, live_base: &str) -> Pricer {
 }
 
 #[tokio::test]
+async fn a_stand_in_trade_site_never_gets_the_live_socket_unless_named() {
+    let trade = MockServer::start().await;
+    let config = Config {
+        contact_email: "tester@example.com".into(),
+        ..Config::default()
+    };
+    let endpoints = Endpoints {
+        trade: trade.uri(),
+        ninja: trade.uri(),
+    };
+    let cache = tempfile::tempdir().unwrap().keep();
+    let pricer = Pricer::new(&config, &cache, &endpoints).unwrap();
+    assert_eq!(
+        pricer.live_base(),
+        pricer_net::trade::BASE_URL,
+        "the session goes only to the real trade site"
+    );
+    let pricer = pricer.with_live_base(trade.uri());
+    assert_eq!(pricer.live_base(), trade.uri());
+}
+
+#[tokio::test]
 async fn new_listings_on_the_socket_are_fetched_and_reported() {
     let trade = MockServer::start().await;
     let one = r#"{"result":[{"id":"a1","listing":{"indexed":"2026-12-10T19:00:00Z","account":{"name":"Seller#1"},"price":{"type":"~price","amount":5,"currency":"exalted"}},"item":{"ilvl":82,"name":"Doom Bite","typeLine":"Withered Wand"}}]}"#;

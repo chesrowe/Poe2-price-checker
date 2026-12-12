@@ -147,7 +147,9 @@ pub struct Pricer {
     league: Mutex<Option<String>>,
     /// The trade league -> poe.ninja's, once known (`None`: not tracked).
     ninja_league: Mutex<Option<Option<String>>>,
-    /// Where live searches' sockets are opened (the trade site).
+    /// Where live searches' sockets are opened: always the real trade site
+    /// (the user's session goes nowhere else, rule 7), whatever stand-in
+    /// `endpoints` names, unless `with_live_base` says otherwise.
     live_base: String,
 }
 
@@ -171,11 +173,12 @@ impl Pricer {
             )?,
             league: Mutex::new(None),
             ninja_league: Mutex::new(None),
-            live_base: endpoints.trade.clone(),
+            live_base: trade::BASE_URL.to_owned(),
         })
     }
 
-    /// Opens live searches' sockets at `base` (a stand-in, for tests).
+    /// Opens live searches' sockets at `base`: a stand-in, for tests and
+    /// `preview --live` (with a made-up session), never the overlay.
     pub fn with_live_base(mut self, base: impl Into<String>) -> Self {
         self.live_base = base.into();
         self
@@ -215,6 +218,11 @@ impl Pricer {
     pub fn with_league(mut self, league: impl Into<String>) -> Self {
         self.league_override = Some(league.into());
         self
+    }
+
+    /// Where live searches' sockets open.
+    pub fn live_base(&self) -> &str {
+        &self.live_base
     }
 
     /// The config it was made with.

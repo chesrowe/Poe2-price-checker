@@ -73,9 +73,10 @@ pub enum ToUi {
     },
     /// The update check's answer: the newest release, if one can be seen.
     Update(Result<Option<pricer_core::update::Release>, String>),
-    /// What live alert `alert`'s socket said.
+    /// What run `run` of live alert `alert`'s socket said.
     Live {
         alert: u64,
+        run: u64,
         event: pricer_net::live::Event,
     },
 }
@@ -91,6 +92,9 @@ pub struct Worker {
     item_art: Arc<Mutex<ItemArt>>,
     /// The live alerts' tasks, to stop them.
     lives: Mutex<std::collections::HashMap<u64, JoinHandle<()>>>,
+    /// `preview --live`: live sockets go to the stand-in trade site (with
+    /// a made-up session). Never set in the overlay.
+    live_stand_in: bool,
 }
 
 impl Worker {
@@ -99,6 +103,7 @@ impl Worker {
         cache_dir: PathBuf,
         tx: Sender<ToUi>,
         ctx: egui::Context,
+        live_stand_in: bool,
     ) -> anyhow::Result<Arc<Self>> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -115,6 +120,7 @@ impl Worker {
             cache_dir,
             item_art: Arc::new(Mutex::new(ItemArt::new(&config.game_dir))),
             lives: Mutex::new(std::collections::HashMap::new()),
+            live_stand_in,
         });
         worker.reload(config);
         Ok(worker)
@@ -124,7 +130,15 @@ impl Worker {
     /// and brings the currency icons up to date.
     pub fn reload(self: &Arc<Self>, config: &Config) {
         // The same servers `check` uses: the real sites, or mocks named in the environment.
-        let pricer = Pricer::new(config, &self.cache_dir, &crate::check::endpoints())
+        let endpoints = crate::check::endpoints();
+        let pricer = Pricer::new(config, &self.cache_dir, &endpoints)
+            .map(|p| {
+                if self.live_stand_in {
+                    p.with_live_base(endpoints.trade.clone())
+                } else {
+                    p
+                }
+            })
             .map(Arc::new)
             .map_err(|e| match e {
                 NetError::NoContact => {
@@ -331,6 +345,7 @@ impl Worker {
     pub fn live(
         self: &Arc<Self>,
         alert: u64,
+        run: u64,
         search_id: String,
         session: pricer_net::live::Session,
     ) {
@@ -339,6 +354,7 @@ impl Worker {
             Err(e) => {
                 return self.send(ToUi::Live {
                     alert,
+                    run,
                     event: pricer_net::live::Event::Ended(Some(e)),
                 });
             }
@@ -348,7 +364,7 @@ impl Worker {
             let sender = Arc::clone(&worker);
             pricer
                 .live(&search_id, &session, move |event| {
-                    sender.send(ToUi::Live { alert, event });
+                    sender.send(ToUi::Live { alert, run, event });
                 })
                 .await;
         });
