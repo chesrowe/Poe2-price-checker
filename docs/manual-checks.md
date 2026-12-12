@@ -91,6 +91,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       mouse leaves the row, and a tall one is not cut off.
 - [x] `poe2-pricer preview --hover 0` saves a picture of the panel with the
       first listing's tooltip (seen 2026-12-11, display asleep too).
+- [ ] With a tall panel near the screen's bottom (10 listings, item checked
+      low on the screen), hovering the lowest rows grows the window up to
+      hold the tooltip and it stays still: no shaking, no "(Not
+      Responding)". Moving off the panel shrinks it back. (It shook and
+      froze before 2026-12-12's fix.)
 - [ ] Two `check` runs in a row: the second waits for, or refuses with, the
       limits the first used (`trade/rate_limits.json` in the cache).
 - [x] An instant-buyout search's listings all carry a `fee` (shown as

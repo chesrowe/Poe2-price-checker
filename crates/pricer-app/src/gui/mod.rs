@@ -130,6 +130,10 @@ struct Open {
     /// Room above the panel, in points, for a tooltip that doesn't fit
     /// below it (near the screen's bottom).
     pad: f32,
+    /// The window's room for tooltips while the pointer is over it, in
+    /// pixels (above the panel, then the height): it only grows until the
+    /// pointer leaves, so the window can't swing back and forth.
+    room: Option<(i32, i32)>,
 }
 
 struct MenuIds {
@@ -586,14 +590,15 @@ impl App {
         // grows down to hold it, as far as the screen goes, then up, with the
         // panel drawn lower in it so it stays where it is on the screen.
         let needed = panel::take_tooltip_bottom(&ctx).map(|b| px(b - panel_rect.min.y));
-        let (above, height) = match needed {
-            Some(needed) if needed > panel_size.1 => {
-                let down = needed.min(area.bottom - y).max(panel_size.1);
-                let up = (needed - down).clamp(0, (y - area.top).max(0));
-                (up, down + up)
-            }
-            _ => (0, panel_size.1),
-        };
+        // Growing up moves the window under a still pointer, and egui only
+        // learns where the pointer now is a frame later: it sees another
+        // row, whose tooltip wants other room, and the window would swing
+        // between the two every frame. So the room is kept while the
+        // pointer is over the window, and only grows.
+        let over_window = ctx.input(|i| i.pointer.hover_pos().is_some());
+        let kept = if over_window { open.room } else { None };
+        let (above, height) = tooltip_room(needed, panel_size.1, y, area, kept);
+        open.room = over_window.then_some((above, height));
         let pad = above as f32 / ppp;
         if (pad - open.pad).abs() > 0.5 {
             // Draw this frame again with the panel where it belongs.
@@ -717,6 +722,7 @@ impl Open {
             focused: false,
             placed: None,
             pad: 0.0,
+            room: None,
         }
     }
 }
@@ -745,6 +751,38 @@ fn live_refusal(running: usize, stand_in: bool, has_session: bool) -> Option<Str
     } else {
         None
     }
+}
+
+/// The window's room for a listing's tooltip: how far it reaches above the
+/// panel and how tall it is, in pixels. A tooltip reaching `needed` below
+/// the panel's top grows the window down, as far as the screen goes, then
+/// up. `kept`, the room while the pointer has stayed over the window, is
+/// never shrunk.
+fn tooltip_room(
+    needed: Option<i32>,
+    panel_height: i32,
+    y: i32,
+    area: win::Area,
+    kept: Option<(i32, i32)>,
+) -> (i32, i32) {
+    let (up, down) = match needed {
+        Some(needed) if needed > panel_height => {
+            let down = needed.min(area.bottom - y).max(panel_height);
+            let up = (needed - down).clamp(0, (y - area.top).max(0));
+            (up, down)
+        }
+        _ => (0, panel_height),
+    };
+    let (up, down) = match kept {
+        // Still on the screen if the panel has moved since.
+        Some((kept_up, kept_height)) => (
+            up.max(kept_up).min((y - area.top).max(0)),
+            down.max(kept_height - kept_up)
+                .min((area.bottom - y).max(panel_height)),
+        ),
+        None => (up, down),
+    };
+    (up, up + down)
 }
 
 /// "Live alert" pressed again on a search already watched.
@@ -1434,6 +1472,41 @@ mod tests {
         assert!(asks_for_session(false, false));
         assert!(!asks_for_session(false, true), "refused anyway: don't ask");
         assert!(!asks_for_session(true, false));
+    }
+
+    #[test]
+    fn tooltip_room_settles_while_the_pointer_stays() {
+        let area = win::Area {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        // An 800-pixel panel at y 240 reaches the screen's bottom.
+        let (panel, y) = (800, 240);
+        assert_eq!(tooltip_room(None, panel, y, area, None), (0, 800));
+        // A low row's tooltip needs 950: 800 fit below, 150 go above.
+        let low = tooltip_room(Some(950), panel, y, area, None);
+        assert_eq!(low, (150, 950));
+        // Next frame egui still has the old pointer, now over a row higher
+        // up, whose tooltip needs less (or none): the room stays as it was,
+        // so the window doesn't swing back.
+        assert_eq!(tooltip_room(Some(700), panel, y, area, Some(low)), low);
+        assert_eq!(tooltip_room(None, panel, y, area, Some(low)), low);
+        // It only grows, and never past the screen's top.
+        assert_eq!(
+            tooltip_room(Some(5000), panel, y, area, Some(low)),
+            (240, 1040)
+        );
+        // A kept room stays on the screen if the panel moved down since.
+        assert_eq!(
+            tooltip_room(None, panel, 100, area, Some((240, 1040))),
+            (100, 900)
+        );
+        // With the pointer gone, it is the panel again.
+        assert_eq!(tooltip_room(None, panel, y, area, None), (0, 800));
+        // Room below grows down first, without moving the window's top.
+        assert_eq!(tooltip_room(Some(500), 300, 100, area, None), (0, 500));
     }
 
     #[test]
