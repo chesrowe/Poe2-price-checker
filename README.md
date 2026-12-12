@@ -68,7 +68,10 @@ poe2-pricer                             # the overlay (Windows)
 The overlay: run the game in Windowed Fullscreen (nothing can be drawn over
 exclusive fullscreen), hover an item and press the hotkey. The panel opens by
 the cursor without taking the keyboard from the game; click it to edit the
-filters. A magic or rare item that can still be crafted on (not corrupted,
+filters. A magic or rare armour piece gets armour, evasion and energy shield
+filters, on, at 20% quality as the trade site compares them (EE2's rule: a
+lower quality is scaled up to 20, never down, and a corrupted item keeps its
+own). A magic or rare item that can still be crafted on (not corrupted,
 mirrored, sanctified or unidentified) gets "N Empty Prefix Modifiers" and
 "N Empty Suffix Modifiers" filters for the room it has (EE2's "has empty
 prefix/suffix"): off at first, ticked they find listings with at least one

@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::item::{ModKind, ParsedMod};
 use crate::matching::match_mods;
 use crate::pseudo::totals;
-use crate::query::{DpsKind, QueryPlan};
+use crate::query::{Defence, DpsKind, QueryPlan};
 use crate::trade::{ItemDetails, ModGroup};
 
 /// Rolls this close (as a share of the item's) count as the same.
@@ -154,6 +154,19 @@ pub fn compare(plan: &QueryPlan, listing: &ItemDetails) -> Versus {
             text: format!("{name} ({:.0})", d.value),
             ours: d.value,
             theirs: value,
+            higher_is_better: true,
+        });
+    }
+    for d in plan.defences.iter().filter(|d| d.enabled) {
+        let theirs = match d.kind {
+            Defence::Armour => listing.ar,
+            Defence::Evasion => listing.ev,
+            Defence::EnergyShield => listing.es,
+        };
+        stats.push(StatVersus {
+            text: format!("{} at 20% quality", d.kind.name()),
+            ours: d.value,
+            theirs,
             higher_is_better: true,
         });
     }

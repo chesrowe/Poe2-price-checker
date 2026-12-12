@@ -133,7 +133,8 @@ def like_item(text, i):
     mod numbers scaled by `ROLLS[i % 4]`."""
     lines = [l.strip() for l in text.splitlines()]
     name, base = "", ""
-    header = [l for l in lines[:6] if l and not l.startswith(("Item Class:", "Rarity:"))]
+    top = lines[: lines.index("--------")] if "--------" in lines else lines[:4]
+    header = [l for l in top if l and not l.startswith(("Item Class:", "Rarity:"))]
     rarity = next((l.split(":", 1)[1].strip() for l in lines if l.startswith("Rarity:")), "")
     if rarity in ("Rare", "Unique") and len(header) >= 2:
         name, base = header[0], header[1]
@@ -164,6 +165,13 @@ def like_item(text, i):
         if ranges and aps:
             pairs = re.findall(r"(\d+)-(\d+)", ranges[0])
             extended[key] = round(sum((int(a) + int(b)) / 2 for a, b in pairs) * aps * first, 1)
+    # An armour piece's defences at 20% quality, as the site keeps them.
+    quality = next((int(re.findall(r"\d+", l)[0]) for l in lines if l.startswith("Quality:")), 0)
+    for key, prop in (("ar", "Armour:"), ("ev", "Evasion Rating:"), ("es", "Energy Shield:")):
+        shown = next((l for l in lines if l.startswith(prop)), None)
+        if shown:
+            value = int(re.findall(r"\d+", shown)[0])
+            extended[key] = round(value * (100 + max(quality, 20)) / (100 + quality) * first)
     return {"name": name, "typeLine": base, "baseType": base, "explicitMods": explicit,
             "implicitMods": [], "properties": [], "rarity": rarity or "Rare",
             "extended": extended}

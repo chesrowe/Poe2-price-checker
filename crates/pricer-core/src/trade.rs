@@ -695,13 +695,20 @@ pub struct FetchedItem {
     pub extended: Option<Extended>,
 }
 
-/// What the trade site works out about an item: a weapon's damage per second.
+/// What the trade site works out about an item: a weapon's damage per
+/// second, an armour piece's defences.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 pub struct Extended {
     #[serde(default)]
     pub pdps: Option<f64>,
     #[serde(default)]
     pub edps: Option<f64>,
+    #[serde(default)]
+    pub ar: Option<f64>,
+    #[serde(default)]
+    pub ev: Option<f64>,
+    #[serde(default)]
+    pub es: Option<f64>,
 }
 
 /// An item property: `name` with its `values` (`[text, display type]`).
@@ -789,6 +796,11 @@ pub struct ItemDetails {
     /// A weapon's physical and elemental damage per second, as the site works them out.
     pub pdps: Option<f64>,
     pub edps: Option<f64>,
+    /// An armour piece's armour, evasion and energy shield, as the site
+    /// compares them.
+    pub ar: Option<f64>,
+    pub ev: Option<f64>,
+    pub es: Option<f64>,
     pub properties: Vec<String>,
     /// In the game's order: enchants and runes, implicits, then the rest.
     pub mods: Vec<ModLine>,
@@ -849,6 +861,9 @@ impl FetchedItem {
             art: self.icon.as_deref().and_then(art_path),
             pdps: self.extended.as_ref().and_then(|e| e.pdps),
             edps: self.extended.as_ref().and_then(|e| e.edps),
+            ar: self.extended.as_ref().and_then(|e| e.ar),
+            ev: self.extended.as_ref().and_then(|e| e.ev),
+            es: self.extended.as_ref().and_then(|e| e.es),
             properties: self.properties.iter().map(Property::text).collect(),
             mods,
             corrupted: self.corrupted,

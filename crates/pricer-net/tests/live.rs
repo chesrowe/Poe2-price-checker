@@ -204,3 +204,41 @@ async fn collapse_by_account() {
         );
     }
 }
+
+/// Whether the trade site compares armour pieces' energy shield at 20%
+/// quality, as EE2 assumes: low-quality chests' shown energy shield next to
+/// the site's own `extended.es`.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn defences_at_quality_20() {
+    let trade = HttpTradeClient::new(&contact(), trade::BASE_URL, None).unwrap();
+    let item = pricer_core::parse(
+        "Item Class: Body Armours\nRarity: Rare\nX\nSilk Robe\n--------\nEnergy Shield: 120\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"a\" }\n+40 to maximum Life\n",
+    )
+    .unwrap();
+    let mut plan = build(&item, &QueryOptions::from_config(&Config::default(), None));
+    for s in &mut plan.stats {
+        s.enabled = false;
+    }
+    let mut request = plan.to_request();
+    request.query.status = pricer_core::trade::Choice::new("online");
+    let types = request
+        .query
+        .filters
+        .type_filters
+        .get_or_insert_with(Default::default);
+    types.filters.quality = Some(pricer_core::trade::Range::new(None, Some(10.0)));
+    println!("{}", serde_json::to_string(&request).unwrap());
+    let found = trade.search(&league(), &request).await.unwrap();
+    println!("total {}", found.total);
+    let ids: Vec<String> = found.result.iter().take(10).cloned().collect();
+    for r in trade.fetch(&found.id, &ids).await.unwrap() {
+        let d = r.item.details();
+        let shown: Vec<&String> = d
+            .properties
+            .iter()
+            .filter(|p| p.starts_with("Quality") || p.starts_with("Energy Shield"))
+            .collect();
+        println!("{shown:?} -> extended es {:?}", d.es);
+    }
+}

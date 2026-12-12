@@ -283,6 +283,15 @@ pub fn describe_plan(out: &mut String, plan: &QueryPlan) {
     if let Some(dps) = plan.dps.as_ref().filter(|d| d.enabled) {
         let _ = writeln!(out, "  [on ] {:?} >= {}", dps.kind, dps.min);
     }
+    for d in plan.defences.iter().filter(|d| d.enabled) {
+        let _ = writeln!(
+            out,
+            "  [on ] {} at 20% quality >= {} (the item's: {})",
+            d.kind.name(),
+            d.min,
+            d.value
+        );
+    }
     let numbers = [
         ("item level", plan.item_level),
         ("quality", plan.quality),

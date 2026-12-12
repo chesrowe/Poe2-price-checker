@@ -894,6 +894,20 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
             ui.add(egui::DragValue::new(&mut dps.min).speed(1.0));
         });
     }
+    for d in &mut plan.defences {
+        ui.horizontal(|ui| {
+            ui.checkbox(
+                &mut d.enabled,
+                format!("{} {}", d.kind.name(), amount_text(d.value)),
+            )
+            .on_hover_text(
+                "At 20% quality, as the trade site compares it (the item's own when it has more, or can't be changed)",
+            );
+            ui.label(RichText::new("at q20").small().color(MUTED));
+            ui.label("min");
+            ui.add(egui::DragValue::new(&mut d.min).speed(1.0));
+        });
+    }
     // Waystone and tablet tiers say little about price (EE2 hides them too).
     let show_tiers = !plan
         .category

@@ -65,6 +65,9 @@ pub struct QueryPlan {
     pub identified: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dps: Option<DpsFilter>,
+    /// An armour piece's armour, evasion and energy shield, at 20% quality.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub defences: Vec<DefenceFilter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map_tier: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -239,6 +242,36 @@ pub enum DpsKind {
     Edps,
 }
 
+/// An armour piece's defence, as the trade site compares it: at 20%
+/// quality (EE2's `propAt20Quality`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct DefenceFilter {
+    pub kind: Defence,
+    /// The item's value at 20% quality (or its own quality, past 20 or when
+    /// it can't be changed).
+    pub value: f64,
+    pub min: f64,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Defence {
+    Armour,
+    Evasion,
+    EnergyShield,
+}
+
+impl Defence {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Armour => "Armour",
+            Self::Evasion => "Evasion",
+            Self::EnergyShield => "Energy Shield",
+        }
+    }
+}
+
 /// One stat the search can filter on.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StatFilter {
@@ -294,6 +327,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         corrupted: None,
         identified: None,
         dps: None,
+        defences: Vec::new(),
         map_tier: None,
         item_level: None,
         gem_level: None,
@@ -364,6 +398,9 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
             plan.map_tier = item.properties.waystone_tier;
         }
         plan.dps = dps_filter(item);
+        if category.is_some_and(|c| c.starts_with("armour.")) {
+            plan.defences = defence_filters(item, options);
+        }
         add_totals(&mut plan, &matched.stats, options);
         add_empty_affixes(&mut plan, item, category, options);
     } else {
@@ -595,6 +632,46 @@ pub fn weapon_dps(item: &ParsedItem) -> Option<(f64, f64)> {
 }
 
 /// A filter on the weapon's main kind of damage at 90% of its own.
+/// A defence at 20% quality, as EE2 works it out: quality multiplies the
+/// rest, so the value is scaled from the item's quality to 20 (never down;
+/// an item that can't be changed keeps its own).
+pub fn at_quality_20(value: f64, quality: u32, modifiable: bool) -> f64 {
+    let q = f64::from(quality);
+    let target = if modifiable { q.max(20.0) } else { q };
+    (value * (1.0 + target / 100.0) / (1.0 + q / 100.0)).round()
+}
+
+/// Armour, evasion and energy shield filters for a magic or rare armour
+/// piece, on at first as EE2 has them (a normal base's defence is its base's,
+/// a unique's comes with its mods).
+fn defence_filters(item: &ParsedItem, options: &QueryOptions) -> Vec<DefenceFilter> {
+    if !matches!(item.rarity, Rarity::Magic | Rarity::Rare) {
+        return Vec::new();
+    }
+    let f = &item.flags;
+    let modifiable = !(f.corrupted || f.mirrored || f.unmodifiable || f.sanctified);
+    let quality = item.quality.as_ref().map_or(0, |q| q.value);
+    let p = &item.properties;
+    [
+        (Defence::Armour, p.armour),
+        (Defence::Evasion, p.evasion),
+        (Defence::EnergyShield, p.energy_shield),
+    ]
+    .into_iter()
+    .filter_map(|(kind, shown)| {
+        let value = at_quality_20(f64::from(shown?), quality, modifiable);
+        let (min, _) = bounds(value, 1, options.stat_range_pct, false);
+        Some(DefenceFilter {
+            kind,
+            value,
+            min: min.unwrap_or(value),
+            enabled: true,
+        })
+    })
+    .filter(|d| d.value > 0.0)
+    .collect()
+}
+
 fn dps_filter(item: &ParsedItem) -> Option<DpsFilter> {
     let (pdps, edps) = weapon_dps(item)?;
     let (kind, value) = if pdps >= edps {
@@ -672,6 +749,14 @@ impl QueryPlan {
             match d.kind {
                 DpsKind::Pdps => equipment.pdps = range,
                 DpsKind::Edps => equipment.edps = range,
+            }
+        }
+        for d in self.defences.iter().filter(|d| d.enabled) {
+            let range = Some(Range::at_least(d.min));
+            match d.kind {
+                Defence::Armour => equipment.ar = range,
+                Defence::Evasion => equipment.ev = range,
+                Defence::EnergyShield => equipment.es = range,
             }
         }
         let misc = MiscFilters {
@@ -1015,6 +1100,44 @@ mod tests {
                 ("+40 to maximum Mana", true),
                 ("+30% to Fire Resistance", false),
             ]
+        );
+    }
+
+    #[test]
+    fn defences_are_compared_at_20_quality() {
+        assert_eq!(at_quality_20(58.0, 0, true), 70.0, "58 x 1.2");
+        assert_eq!(at_quality_20(110.0, 10, true), 120.0, "110 / 1.1 x 1.2");
+        assert_eq!(at_quality_20(3075.0, 20, true), 3075.0);
+        assert_eq!(at_quality_20(130.0, 30, true), 130.0, "never down");
+        assert_eq!(at_quality_20(58.0, 0, false), 58.0, "corrupted stays");
+
+        let chest = |rarity: &str, extra: &str| {
+            plan(&format!(
+                "Item Class: Body Armours\nRarity: {rarity}\nX\nSilk Robe\n--------\nQuality: +10% (augmented)\nEnergy Shield: 110 (augmented)\nEvasion Rating: 55\n--------\nItem Level: 80\n--------\n{{ Prefix Modifier \"a\" }}\n+40 to maximum Life\n{extra}"
+            ))
+        };
+        let rare = chest("Rare", "");
+        let found: Vec<(Defence, f64, f64, bool)> = rare
+            .defences
+            .iter()
+            .map(|d| (d.kind, d.value, d.min, d.enabled))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (Defence::Evasion, 60.0, 54.0, true),
+                (Defence::EnergyShield, 120.0, 108.0, true)
+            ]
+        );
+        let sent = serde_json::to_value(rare.to_request()).unwrap();
+        let equipment = &sent["query"]["filters"]["equipment_filters"]["filters"];
+        assert_eq!(equipment["es"]["min"], 108.0);
+        assert_eq!(equipment["ev"]["min"], 54.0);
+        let corrupted = chest("Rare", "--------\nCorrupted\n");
+        assert_eq!(corrupted.defences[1].value, 110.0, "can't be raised");
+        assert!(
+            chest("Normal", "").defences.is_empty(),
+            "a base is its base"
         );
     }
 

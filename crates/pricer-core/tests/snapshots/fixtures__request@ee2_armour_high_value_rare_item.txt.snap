@@ -130,6 +130,13 @@ input_file: fixtures/items/ee2_armour_high_value_rare_item.txt
           }
         }
       },
+      "equipment_filters": {
+        "filters": {
+          "ar": {
+            "min": 2768
+          }
+        }
+      },
       "misc_filters": {
         "filters": {
           "corrupted": {

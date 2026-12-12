@@ -120,6 +120,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game, the better/worse marks match what the listings' tooltips
       show next to your item (seen in mock `preview` pictures on
       2026-12-12, where listings copy the item with rolls changed).
+- [x] The trade site compares armour pieces' energy shield at 20% quality:
+      live on 2026-12-12 (`defences_at_quality_20`), ten chests at 2% to
+      10% quality had `extended.es` equal to their energy shield / (1 +
+      q/100) x 1.2, give or take 1 (170 ES at 10% is 185).
 - [ ] Ticking "Empty Suffix Modifiers" on a rare with an open suffix and
       pressing Search finds listings with room for a suffix (check one on
       the trade site).
