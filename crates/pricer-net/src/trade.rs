@@ -190,6 +190,13 @@ impl HttpTradeClient {
             .and_then(|v| v.to_str().ok())
             .and_then(parse_retry_after);
         let too_many = response.status() == StatusCode::TOO_MANY_REQUESTS;
+        tracing::debug!(
+            ?policy,
+            status = response.status().as_u16(),
+            ?limits,
+            ?retry_after,
+            "trade response"
+        );
         {
             let now = Instant::now();
             let mut limiters = self.limiters.lock().unwrap();

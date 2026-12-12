@@ -120,8 +120,14 @@ pub struct Limited {
 #[derive(Debug, Clone)]
 pub struct Limiter {
     rules: Vec<Rule>,
-    /// When requests went, or are reserved to go, in order.
+    /// When requests went, or are reserved to go, in order. They count
+    /// against every rule.
     hits: VecDeque<Instant>,
+    /// Per rule (same index as `rules`): hits the server counted that we
+    /// didn't send, in order. Each counts only against its own rule, so a
+    /// long window's count never spills into a short window (EE2 keeps one
+    /// stack per rule for the same reason).
+    server_only: Vec<VecDeque<Instant>>,
     blocked_until: Option<Instant>,
 }
 
@@ -134,10 +140,17 @@ impl Default for Limiter {
 impl Limiter {
     pub fn new(rules: Vec<Rule>) -> Self {
         Self {
+            server_only: vec![VecDeque::new(); rules.len()],
             rules,
             hits: VecDeque::new(),
             blocked_until: None,
         }
+    }
+
+    /// Hits counted against `rule` (an index into `rules`): ours and the
+    /// server's extra ones.
+    fn hits_for(&self, rule: usize) -> impl Iterator<Item = &Instant> {
+        self.hits.iter().chain(&self.server_only[rule])
     }
 
     pub fn rules(&self) -> &[Rule] {
@@ -148,9 +161,9 @@ impl Limiter {
     pub fn wait_needed(&self, now: Instant) -> Duration {
         let blocked = self.blocked_until.filter(|b| *b > now);
         let mut candidates: Vec<Instant> = std::iter::once(now).chain(blocked).collect();
-        for rule in &self.rules {
+        for (i, rule) in self.rules.iter().enumerate() {
             let window = rule.period + SAFETY_MARGIN;
-            candidates.extend(self.hits.iter().map(|h| *h + window));
+            candidates.extend(self.hits_for(i).map(|h| *h + window));
         }
         candidates.sort();
         let earliest = blocked.unwrap_or(now);
@@ -165,11 +178,10 @@ impl Limiter {
     /// Whether a request at `t` keeps every window within its rule. A window
     /// is any span of one period, so hits on either side of `t` count.
     fn has_room_at(&self, t: Instant) -> bool {
-        self.rules.iter().all(|rule| {
+        self.rules.iter().enumerate().all(|(i, rule)| {
             let window = rule.period + SAFETY_MARGIN;
             let near = self
-                .hits
-                .iter()
+                .hits_for(i)
                 .filter(|h| {
                     h.saturating_duration_since(t) < window
                         && t.saturating_duration_since(**h) < window
@@ -195,21 +207,25 @@ impl Limiter {
     /// Takes a response's limits: the server's rules replace ours, our counts
     /// catch up with the server's, and an active penalty blocks.
     pub fn update(&mut self, limits: &ServerLimits, now: Instant) {
-        self.rules = limits.rules.iter().map(|(rule, _)| *rule).collect();
+        let rules: Vec<Rule> = limits.rules.iter().map(|(rule, _)| *rule).collect();
+        if rules != self.rules {
+            // The extra hits belong to rules that are gone; the server's
+            // states below count them again.
+            self.server_only = vec![VecDeque::new(); rules.len()];
+            self.rules = rules;
+        }
         self.forget_old(now);
-        for (rule, state) in &limits.rules {
+        for (i, (rule, state)) in limits.rules.iter().enumerate() {
             let Some(state) = state else { continue };
             let window = rule.period + SAFETY_MARGIN;
             let counted = self
-                .hits
-                .iter()
+                .hits_for(i)
                 .filter(|h| now.saturating_duration_since(**h) < window && **h <= now)
                 .count() as u32;
             // The server saw more than we did (another program, or a restart):
-            // count its hits as made just now.
+            // count its hits as made just now, against this rule only.
             for _ in counted..state.hits {
-                let pos = self.hits.partition_point(|h| *h <= now);
-                self.hits.insert(pos, now);
+                self.server_only[i].push_back(now);
             }
             if !state.penalty_left.is_zero() {
                 self.block_until(now + state.penalty_left);
@@ -244,6 +260,15 @@ impl Limiter {
             .is_some_and(|h| now.saturating_duration_since(*h) >= longest)
         {
             self.hits.pop_front();
+        }
+        for (rule, extra) in self.rules.iter().zip(&mut self.server_only) {
+            let window = rule.period + SAFETY_MARGIN;
+            while extra
+                .front()
+                .is_some_and(|h| now.saturating_duration_since(*h) >= window)
+            {
+                extra.pop_front();
+            }
         }
     }
 }
@@ -387,6 +412,40 @@ mod tests {
         // A response that counts fewer than we did changes nothing.
         l.update(&limits("8:10:60", "1:10:0"), Instant::now());
         assert_eq!(l.wait_needed(Instant::now()), s(11));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_long_window_s_count_does_not_fill_a_short_window() {
+        // What the live search answered (December 2026): 1 hit in the last
+        // 10 s, but 8 in the last 300 s.
+        let rules = "5:10:60,15:60:300,30:300:1800,600:21600:3600";
+        let mut l = Limiter::default();
+        l.reserve(Instant::now(), MAX_WAIT).unwrap();
+        l.update(
+            &limits(rules, "1:10:0,1:60:0,8:300:0,8:21600:0"),
+            Instant::now(),
+        );
+        // A second search (the retry without the lowest-tier mod) goes at once.
+        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+        // The 10 s window is full now (5 of ours).
+        assert_eq!(l.wait_needed(Instant::now()), s(11));
+
+        // The 300 s window still counts the server's extra hits: 8 + 4 more
+        // of ours = 12; 18 more fit before 30.
+        let mut l = Limiter::default();
+        l.update(
+            &limits(rules, "0:10:0,0:60:0,29:300:0,29:21600:0"),
+            Instant::now(),
+        );
+        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+        assert_eq!(
+            l.reserve(Instant::now(), MAX_WAIT),
+            Err(Limited { retry_in: s(301) }),
+            "30 of 30 in the 300 s window"
+        );
     }
 
     #[tokio::test(start_paused = true)]
