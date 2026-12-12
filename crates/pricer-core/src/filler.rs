@@ -45,86 +45,128 @@ const ANNUL: &str = "annul";
 const CHAOS: &str = "chaos";
 
 /// The stat templates (`stats.ndjson`'s `ref`) counted as filler, with why.
-const FILLER: &[(&str, &str)] = &[
-    (
-        "#% increased Light Radius",
-        "Light radius doesn't help in a fight",
-    ),
-    (
-        "#% increased Attribute Requirements",
-        "Lower attribute requirements rarely matter",
-    ),
-    (
-        "Gain # Life per enemy killed",
-        "Life on kill is too little to matter",
-    ),
-    (
-        "Gain # Mana per enemy killed",
-        "Mana on kill is too little to matter",
-    ),
-    (
-        "# to Stun Threshold",
-        "Flat stun threshold is small next to the rest",
-    ),
-    (
-        "# to # Physical Thorns damage",
-        "Thorns matter only to thorns builds",
-    ),
-    (
-        "# to # Fire Thorns damage",
-        "Thorns matter only to thorns builds",
-    ),
-    (
-        "# to # Cold Thorns damage",
-        "Thorns matter only to thorns builds",
-    ),
-    (
-        "# to # Lightning Thorns damage",
-        "Thorns matter only to thorns builds",
-    ),
-    (
-        "#% increased Knockback Distance",
-        "Knockback rarely helps (and can hurt)",
-    ),
-    (
-        "#% reduced Freeze Duration on you",
-        "Shorter ailments on you rarely matter",
-    ),
-    (
-        "#% reduced Shock duration on you",
-        "Shorter ailments on you rarely matter",
-    ),
-    (
-        "#% reduced Chill Duration on you",
-        "Shorter ailments on you rarely matter",
-    ),
-    (
-        "#% reduced Ignite Duration on you",
-        "Shorter ailments on you rarely matter",
-    ),
-    (
-        "#% increased Poison Duration on you",
-        "Shorter ailments on you rarely matter",
-    ),
-    (
-        "#% increased Duration of Bleeding on You",
-        "Shorter ailments on you rarely matter",
-    ),
-];
-
-/// Why a stat (by its template) is filler, if it is.
-pub fn reason(reference: &str) -> Option<&'static str> {
-    FILLER
-        .iter()
-        .find(|(r, _)| *r == reference)
-        .map(|(_, why)| *why)
+/// A stat counted as filler: its template (`stats.ndjson`'s `ref`), why,
+/// and, for a mod whose good rolls do matter, the roll from which it stops
+/// being filler.
+struct Entry {
+    reference: &'static str,
+    why: &'static str,
+    below: Option<f64>,
 }
 
-/// The stat `text` (from the item's mod `mod_index`) as filler, if its
-/// template is on the list.
-pub fn of(reference: &str, text: &str, item: &ParsedItem, mod_index: usize) -> Option<Filler> {
+/// Life on kill's middle tier (of Vanquishing, 29-40; the top is of Legend,
+/// 69-84): real sustain while mapping for attack builds, so from there on
+/// it is searched like any mod. Tiers 5 to 8 (4-28) are filler.
+const LIFE_ON_KILL_GOOD: f64 = 29.0;
+/// Mana on kill's middle tier (of Consumption, 15-20; the top is of
+/// Assimilation, 36-45). Tiers 5 to 8 (2-14) are filler.
+const MANA_ON_KILL_GOOD: f64 = 15.0;
+
+/// The stats counted as filler.
+const FILLER: &[Entry] = &[
+    Entry {
+        reference: "#% increased Light Radius",
+        why: "Light radius doesn't help in a fight",
+        below: None,
+    },
+    Entry {
+        reference: "#% increased Attribute Requirements",
+        why: "Lower attribute requirements rarely matter",
+        below: None,
+    },
+    Entry {
+        reference: "Gain # Life per enemy killed",
+        why: "Life on kill this low is too little to matter",
+        below: Some(LIFE_ON_KILL_GOOD),
+    },
+    Entry {
+        reference: "Gain # Mana per enemy killed",
+        why: "Mana on kill this low is too little to matter",
+        below: Some(MANA_ON_KILL_GOOD),
+    },
+    Entry {
+        reference: "# to Stun Threshold",
+        why: "Flat stun threshold is small next to the rest",
+        below: None,
+    },
+    Entry {
+        reference: "# to # Physical Thorns damage",
+        why: "Thorns matter only to thorns builds",
+        below: None,
+    },
+    Entry {
+        reference: "# to # Fire Thorns damage",
+        why: "Thorns matter only to thorns builds",
+        below: None,
+    },
+    Entry {
+        reference: "# to # Cold Thorns damage",
+        why: "Thorns matter only to thorns builds",
+        below: None,
+    },
+    Entry {
+        reference: "# to # Lightning Thorns damage",
+        why: "Thorns matter only to thorns builds",
+        below: None,
+    },
+    Entry {
+        reference: "#% increased Knockback Distance",
+        why: "Knockback rarely helps (and can hurt)",
+        below: None,
+    },
+    Entry {
+        reference: "#% reduced Freeze Duration on you",
+        why: "Shorter ailments on you rarely matter",
+        below: None,
+    },
+    Entry {
+        reference: "#% reduced Shock duration on you",
+        why: "Shorter ailments on you rarely matter",
+        below: None,
+    },
+    Entry {
+        reference: "#% reduced Chill Duration on you",
+        why: "Shorter ailments on you rarely matter",
+        below: None,
+    },
+    Entry {
+        reference: "#% reduced Ignite Duration on you",
+        why: "Shorter ailments on you rarely matter",
+        below: None,
+    },
+    Entry {
+        reference: "#% increased Poison Duration on you",
+        why: "Shorter ailments on you rarely matter",
+        below: None,
+    },
+    Entry {
+        reference: "#% increased Duration of Bleeding on You",
+        why: "Shorter ailments on you rarely matter",
+        below: None,
+    },
+];
+
+/// Why a stat (by its template, rolled `value`) is filler, if it is. A
+/// mod that is filler only on low rolls isn't without a value.
+pub fn reason(reference: &str, value: Option<f64>) -> Option<&'static str> {
+    let entry = FILLER.iter().find(|e| e.reference == reference)?;
+    match entry.below {
+        Some(good) if !value.is_some_and(|v| v < good) => None,
+        _ => Some(entry.why),
+    }
+}
+
+/// The stat `text` (from the item's mod `mod_index`, rolled `value`) as
+/// filler, if its template is on the list (and the roll is low enough).
+pub fn of(
+    reference: &str,
+    value: Option<f64>,
+    text: &str,
+    item: &ParsedItem,
+    mod_index: usize,
+) -> Option<Filler> {
     Some(Filler {
-        why: reason(reference)?,
+        why: reason(reference, value)?,
         remove: removal(item, mod_index, text),
     })
 }
@@ -248,7 +290,7 @@ mod tests {
     #[test]
     fn every_filler_template_is_a_stat_ee2_knows() {
         let index = crate::stats::index();
-        for (reference, _) in FILLER {
+        for Entry { reference, .. } in FILLER {
             assert!(
                 index.has_reference(reference),
                 "{reference:?} isn't in stats.ndjson"
@@ -276,6 +318,7 @@ mod tests {
             .unwrap();
         let f = of(
             "#% increased Light Radius",
+            Some(15.0),
             "15% increased Light Radius",
             &item,
             i,
@@ -327,6 +370,7 @@ mod tests {
             .unwrap();
         let f = of(
             "#% increased Light Radius",
+            Some(15.0),
             "15% increased Light Radius",
             &corrupted,
             i,
@@ -342,7 +386,24 @@ mod tests {
 
     #[test]
     fn light_radius_is_filler_and_accuracy_is_not() {
-        assert!(reason("#% increased Light Radius").is_some());
-        assert_eq!(reason("# to Accuracy Rating"), None);
+        assert!(reason("#% increased Light Radius", Some(15.0)).is_some());
+        assert_eq!(reason("# to Accuracy Rating", Some(57.0)), None);
+    }
+
+    #[test]
+    fn life_and_mana_on_kill_are_filler_only_on_low_tiers() {
+        let life = "Gain # Life per enemy killed";
+        let mana = "Gain # Mana per enemy killed";
+        // Of Success (4-6) and of Conquest's best (28): filler.
+        assert!(reason(life, Some(5.0)).is_some());
+        assert!(reason(life, Some(28.0)).is_some());
+        // Of Vanquishing (29-40) and up to of Legend (69-84): searched.
+        assert_eq!(reason(life, Some(29.0)), None);
+        assert_eq!(reason(life, Some(80.0)), None);
+        assert!(reason(mana, Some(14.0)).is_some());
+        assert_eq!(reason(mana, Some(15.0)), None);
+        assert_eq!(reason(mana, Some(40.0)), None);
+        // Without a roll it isn't called filler.
+        assert_eq!(reason(life, None), None);
     }
 }

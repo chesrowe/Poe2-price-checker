@@ -90,7 +90,9 @@ stackables, most uniques) show at once as before. `wait_for_search = false`
 searches everything at once; the `check` command always searches.
 
 Filler mods are marked "filler" in the panel and start off in the search:
-light radius, attribute requirements, life or mana per enemy killed, flat
+light radius, attribute requirements, low life or mana per enemy killed
+(under 29 life or 15 mana: tiers 5 to 8 of 8; better rolls are real
+sustain while mapping and are searched like any mod), flat
 stun threshold, flat thorns damage, knockback, and shorter freeze, shock,
 chill, ignite, poison or bleeding on you. They rarely add to a price, and
 searching for them only narrows the listings (an item with a better mod in

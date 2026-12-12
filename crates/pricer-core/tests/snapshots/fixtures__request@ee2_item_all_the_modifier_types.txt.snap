@@ -20,6 +20,12 @@ input_file: fixtures/items/ee2_item_all_the_modifier_types.txt
             }
           },
           {
+            "id": "rune.stat_1368271171",
+            "value": {
+              "min": 27
+            }
+          },
+          {
             "id": "implicit.stat_1967051901",
             "value": {
               "min": 1
@@ -47,6 +53,12 @@ input_file: fixtures/items/ee2_item_all_the_modifier_types.txt
             "id": "explicit.stat_669069897",
             "value": {
               "min": 6.84
+            }
+          },
+          {
+            "id": "desecrated.stat_1368271171",
+            "value": {
+              "min": 19
             }
           }
         ]

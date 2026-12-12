@@ -563,7 +563,7 @@ fn stat_filter(
             }),
         )
     };
-    let filler = filler::of(&s.reference, &s.text, item, s.mod_index);
+    let filler = filler::of(&s.reference, s.value, &s.text, item, s.mod_index);
     StatFilter {
         text: s.text.clone(),
         kind: s.kind,
