@@ -239,10 +239,15 @@ fn trade(ui: &mut Ui, quote: &TradeQuote, plan: &mut QueryPlan, searching: bool)
                                 .map(|i| format!("ilvl {i}"))
                                 .unwrap_or_default(),
                         );
-                        ui.label(if l.corrupted {
-                            RichText::new("corrupted").color(BAD)
-                        } else {
-                            RichText::new("")
+                        // The last column takes the width left, so the
+                        // stripes span the panel.
+                        ui.horizontal(|ui| {
+                            ui.label(if l.corrupted {
+                                RichText::new("corrupted").color(BAD)
+                            } else {
+                                RichText::new("")
+                            });
+                            ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
                         });
                         ui.end_row();
                     }

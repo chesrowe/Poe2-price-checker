@@ -233,9 +233,14 @@ impl App {
         }
     }
 
+    /// Closes the panel: its window goes back off-screen here, whatever
+    /// closed it (a hotkey press is handled before the panel is drawn).
     fn close(&mut self) {
-        if let Some(open) = self.open.take()
-            && open.focused
+        let Some(open) = self.open.take() else { return };
+        if let Some(window) = self.window {
+            win::place(window, IDLE_POS, IDLE_POS, 1, 1);
+        }
+        if open.focused
             && let Some(game) = self.game
         {
             win::activate(game);
@@ -291,7 +296,8 @@ impl App {
         };
 
         let frame = egui::Frame::new()
-            .fill(Color32::from_rgba_unmultiplied(18, 18, 22, 242))
+            // Opaque: even a little see-through lets bright game text show.
+            .fill(Color32::from_rgb(18, 18, 22))
             .stroke(egui::Stroke::new(1.0, Color32::from_rgb(120, 96, 50)))
             .corner_radius(8.0)
             .inner_margin(10.0);
@@ -423,17 +429,10 @@ impl eframe::App for App {
             self.menu_event(&ctx, &event);
         }
 
-        let was_open = self.open.is_some();
         if let Some(window) = self.window {
             win::set_styles(window, !self.open.as_ref().is_some_and(|o| o.focused));
         }
         self.show_panel(ui);
-        if was_open
-            && self.open.is_none()
-            && let Some(window) = self.window
-        {
-            win::place(window, IDLE_POS, IDLE_POS, 1, 1);
-        }
         self.shared
             .panel_up
             .store(self.open.is_some(), Ordering::Relaxed);
