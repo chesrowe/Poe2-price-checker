@@ -1,0 +1,11 @@
+Item Class: Rings
+Rarity: Unique
+Gold Ring
+--------
+Requires: Level 20
+--------
+Item Level: 74
+--------
+6% increased Rarity of Items found (implicit)
+--------
+Unidentified

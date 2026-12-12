@@ -365,7 +365,11 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
     if unique {
         plan.rarity = Some("unique");
         plan.base_type = item.base_type.clone();
-        if !item.flags.unidentified {
+        if item.flags.unidentified {
+            // What it sells for as it is: other unidentified ones (the
+            // uniques it could be are priced apart, `could_be`).
+            plan.identified = Some(false);
+        } else {
             plan.name = Some(item.name.clone());
         }
         plan.corrupted = corrupted;

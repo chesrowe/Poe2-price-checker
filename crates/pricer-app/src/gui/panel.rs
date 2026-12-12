@@ -548,6 +548,39 @@ fn base_button(ui: &mut Ui, plan: &mut QueryPlan, searching: bool) -> Option<Act
     (clicked && pricer_core::base::as_base(plan)).then(|| Action::Search(Box::new(plan.clone())))
 }
 
+/// An unidentified unique's possibilities, with poe.ninja's prices; the
+/// listings below are of unidentified ones.
+fn could_be(ui: &mut Ui, all: &[pricer_net::pricer::CouldBe], icons: &mut Icons) {
+    ui.label(
+        RichText::new("Unidentified: it could be")
+            .strong()
+            .color(PRICE),
+    )
+    .on_hover_text(
+        "The uniques on this base, with poe.ninja's prices once identified. The listings \
+             below are unidentified ones, what such an item sells for as it is.",
+    );
+    egui::Grid::new("could_be")
+        .num_columns(3)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            for c in all {
+                ui.label(&c.name);
+                match &c.price {
+                    Some(p) => money(ui, icons, p, PRICE, None),
+                    None => ui.label(RichText::new("not on poe.ninja").small().color(MUTED)),
+                };
+                let listed = c
+                    .listing_count
+                    .map(|n| format!("{n} listed"))
+                    .unwrap_or_default();
+                ui.label(RichText::new(listed).small().color(MUTED));
+                ui.end_row();
+            }
+        });
+    ui.add_space(4.0);
+}
+
 /// The good-base verdict of a base search.
 fn base_verdict(ui: &mut Ui, verdict: &pricer_core::base::Verdict) {
     use pricer_core::base::Verdict;
@@ -610,6 +643,9 @@ fn trade(
     let s = &quote.summary;
     if let Some(v) = &quote.base {
         base_verdict(ui, v);
+    }
+    if !quote.could_be.is_empty() {
+        could_be(ui, &quote.could_be, icons);
     }
     if let Some(e) = &s.estimate {
         estimate(ui, icons, e);

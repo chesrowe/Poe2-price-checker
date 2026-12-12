@@ -1,0 +1,44 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/unidentified_unique_ring.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "type": "Gold Ring",
+    "stats": [
+      {
+        "type": "and",
+        "filters": []
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "unique"
+          },
+          "category": {
+            "option": "accessory.ring"
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "false"
+          },
+          "identified": {
+            "option": "false"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

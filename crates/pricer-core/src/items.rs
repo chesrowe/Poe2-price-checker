@@ -127,6 +127,19 @@ impl ItemIndex {
             .map(|&i| &self.items[i])
     }
 
+    /// The uniques made on this base, by name, once each, in order.
+    pub fn uniques_on(&self, base: &str) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .items
+            .iter()
+            .filter(|i| i.namespace == Namespace::Unique && i.unique_base.as_deref() == Some(base))
+            .map(|i| i.name.as_str())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
     /// The base type with this exact name.
     pub fn base(&self, name: &str) -> Option<&ItemInfo> {
         self.find(name).find(|i| i.namespace == Namespace::Item)
@@ -194,6 +207,15 @@ fn contains_words(haystack: &str, needle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_uniques_on_a_base_are_listed() {
+        assert_eq!(
+            index().uniques_on("Gold Ring"),
+            ["Andvarius", "Perandus Seal", "Ventor's Gamble"]
+        );
+        assert!(index().uniques_on("No Such Base").is_empty());
+    }
 
     #[test]
     fn bases_uniques_and_gems_are_found() {

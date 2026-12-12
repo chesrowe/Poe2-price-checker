@@ -306,6 +306,13 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
     if let Some(v) = &q.base {
         let _ = writeln!(out, "  {}", v.text());
     }
+    for c in &q.could_be {
+        let price = c
+            .price
+            .as_ref()
+            .map_or("not on poe.ninja".to_owned(), ToString::to_string);
+        let _ = writeln!(out, "  could be: {} ({price})", c.name);
+    }
     for d in &s.drivers {
         let yours = if d.on_item.is_some() {
             " (yours; the search left it out)"

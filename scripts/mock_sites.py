@@ -71,6 +71,16 @@ EXCHANGE = {
     "SoulCores": "exchange_soul_cores.json",
 }
 
+# poe.ninja's unique overviews, hand-written: two of the Gold Ring's uniques,
+# for an unidentified one's "could be" list. Others are empty.
+UNIQUES = {
+    "UniqueAccessories": {"core": {"primary": "divine"}, "lines": [
+        {"name": "Andvarius", "baseType": "Gold Ring", "primaryValue": 2.5, "listingCount": 12},
+        {"name": "Perandus Seal", "baseType": "Gold Ring", "primaryValue": 0.01,
+         "listingCount": 40},
+    ]},
+}
+
 # The varied listings, in order: (seller, price, currency). A seller named
 # twice in a row at one price is one listing shown "x2".
 VARIED = [
@@ -295,7 +305,7 @@ class Mock:
                 if "/exchange/" in p:
                     name = EXCHANGE.get(kind, "exchange_currency_empty.json")
                     return self.send((ROOT / "ninja" / name).read_bytes(), trade=False)
-                return self.send({"lines": []}, trade=False)
+                return self.send(UNIQUES.get(kind, {"lines": []}), trade=False)
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))

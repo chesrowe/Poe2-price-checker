@@ -469,6 +469,59 @@ async fn a_unique_missing_from_poe_ninja_is_searched_by_name() {
 }
 
 #[tokio::test]
+async fn an_unidentified_unique_lists_the_uniques_it_could_be_with_their_prices() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    // Hand-written: two of the three uniques on a Gold Ring are priced
+    // (in divines, as poe.ninja's unique overviews are).
+    let rings = r#"{"core":{"primary":"divine"},"lines":[
+        {"name":"Perandus Seal","baseType":"Gold Ring","primaryValue":0.01,"listingCount":40},
+        {"name":"Andvarius","baseType":"Gold Ring","primaryValue":2.5,"listingCount":12},
+        {"name":"Headhunter","baseType":"Heavy Belt","primaryValue":90,"listingCount":30}]}"#;
+    Mock::given(method("GET"))
+        .and(path(UNIQUES))
+        .and(query_param("type", "UniqueAccessories"))
+        .respond_with(json(rings))
+        .expect(1)
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/stats"))
+        .respond_with(json(fixture("http/trade", "stats.json")))
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json(r#"{"id":"un","result":[],"total":0}"#))
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let ring = item(&fixture("items", "unidentified_unique_ring.txt"));
+
+    let quote = trade_quote(pricer.check(&ring).await.unwrap());
+    let could_be: Vec<(&str, Option<String>, Option<u32>)> = quote
+        .could_be
+        .iter()
+        .map(|c| {
+            (
+                c.name.as_str(),
+                c.price.as_ref().map(ToString::to_string),
+                c.listing_count,
+            )
+        })
+        .collect();
+    assert_eq!(
+        could_be,
+        [
+            ("Andvarius", Some("2.5 div".to_owned()), Some(12)),
+            ("Perandus Seal", Some("9.08 ex".to_owned()), Some(40)),
+            ("Ventor's Gamble", None, None),
+        ],
+        "dearest first; one poe.ninja doesn't price comes last"
+    );
+}
+
+#[tokio::test]
 async fn a_league_poe_ninja_doesnt_track_goes_to_the_trade_site() {
     let sites = Sites::new().await;
     Mock::given(method("GET"))

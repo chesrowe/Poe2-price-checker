@@ -1,0 +1,41 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/unidentified_unique_ring.txt
+---
+{
+  "class": "Rings",
+  "rarity": "Unique",
+  "name": "Gold Ring",
+  "base_type": "Gold Ring",
+  "item_level": 74,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": true,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "requirements": {
+    "level": 20
+  },
+  "mods": [
+    {
+      "kind": "implicit",
+      "lines": [
+        {
+          "text": "6% increased Rarity of Items found",
+          "rolls": [
+            {
+              "value": 6.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

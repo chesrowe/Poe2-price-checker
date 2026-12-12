@@ -7,5 +7,7 @@ Clipboard text of items, as the game's advanced copy (Ctrl+Alt+C) gives it.
 - `currency_exalted_stack.txt`, `unique_corrupted_headhunter.txt` and
   `rare_jewel_multiline_stat.txt` are **hand-written** to cover a currency
   stack, a corrupted unique with flavour text and a stat that spans two lines.
+  `unidentified_unique_ring.txt` (an unidentified unique Gold Ring) is
+  hand-written too.
   Their layout follows the real copies, but they should be replaced with real
   copies from the game when someone is at it (M5's checklist).

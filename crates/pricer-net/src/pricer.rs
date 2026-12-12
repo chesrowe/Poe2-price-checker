@@ -102,6 +102,18 @@ pub struct TradeQuote {
     pub note: Option<String>,
     /// For a base search (a normal item, or "Price as a base"): good or not.
     pub base: Option<pricer_core::base::Verdict>,
+    /// For an unidentified unique: the uniques it could be, with poe.ninja's
+    /// prices, dearest first.
+    pub could_be: Vec<CouldBe>,
+}
+
+/// A unique an unidentified item could turn out to be.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CouldBe {
+    pub name: String,
+    /// poe.ninja's price, when it has one.
+    pub price: Option<Money>,
+    pub listing_count: Option<u32>,
 }
 
 /// What the bulk exchange offers for a stackable.
@@ -237,7 +249,69 @@ impl Pricer {
         );
         let mut quote = self.search_in(&league, plan).await?;
         quote.note = note;
+        if item.rarity == pricer_core::item::Rarity::Unique && item.flags.unidentified {
+            quote.could_be = self.could_be(&league, item).await;
+        }
         Ok(Check::Trade(Box::new(quote)))
+    }
+
+    /// The uniques an unidentified unique could be, with poe.ninja's prices
+    /// (from the overviews for its kind, kept an hour like any other). A
+    /// failure leaves the prices out, never the check.
+    async fn could_be(&self, league: &str, item: &ParsedItem) -> Vec<CouldBe> {
+        let Some(base) = item.base_type.as_deref() else {
+            return Vec::new();
+        };
+        let names = pricer_core::items::index().uniques_on(base);
+        let mut out: Vec<CouldBe> = names
+            .iter()
+            .map(|n| CouldBe {
+                name: (*n).to_owned(),
+                price: None,
+                listing_count: None,
+            })
+            .collect();
+        let (Some(types), Some(ninja_league)) = (
+            pricer_core::route::unique_types(item),
+            self.ninja_league(league).await,
+        ) else {
+            return out;
+        };
+        let rates = self.rates_for(&ninja_league).await;
+        let mut values: Vec<Option<f64>> = vec![None; out.len()];
+        for kind in types {
+            let overview = match self.ninja.uniques(&ninja_league, kind).await {
+                Ok(o) => o,
+                Err(e) => {
+                    tracing::warn!(error = %e, kind, "no unique prices for an unidentified item");
+                    continue;
+                }
+            };
+            for (c, v) in out.iter_mut().zip(values.iter_mut()) {
+                if v.is_some() {
+                    continue;
+                }
+                if let Some(p) =
+                    price::unique_price(&overview.value, &c.name, Some(base), item.flags.corrupted)
+                {
+                    *v = Some(p.value);
+                    c.listing_count = p.listing_count;
+                    let primary = &overview.value.core.primary;
+                    c.price = rates
+                        .as_ref()
+                        .and_then(|r| r.show(p.value, &self.config.display_currency))
+                        .or_else(|| {
+                            Some(Money {
+                                amount: p.value,
+                                currency: primary.clone(),
+                            })
+                        });
+                }
+            }
+        }
+        let mut both: Vec<(CouldBe, Option<f64>)> = out.into_iter().zip(values).collect();
+        both.sort_by(|a, b| b.1.unwrap_or(-1.0).total_cmp(&a.1.unwrap_or(-1.0)));
+        both.into_iter().map(|(c, _)| c).collect()
     }
 
     /// The trade search an item would get, every filter as `build` sets it
@@ -316,6 +390,7 @@ impl Pricer {
             pricer_core::base::verdict(&plan, &summary, rates.as_ref(), self.config.good_base_min);
         Ok(TradeQuote {
             base,
+            could_be: Vec::new(),
             league: league.to_owned(),
             url: trade::search_page_url(league, &found.id),
             search_id: found.id,

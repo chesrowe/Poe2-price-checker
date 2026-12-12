@@ -101,16 +101,22 @@ const UNIQUE_TYPES: &[(&str, &[&str])] = &[
     ("map.tablet", &["UniqueTablets", "PrecursorTablets"]),
 ];
 
+/// poe.ninja's unique overviews for an item's kind (`UniqueAccessories` for
+/// a ring); `None` for a kind it has none of.
+pub fn unique_types(item: &ParsedItem) -> Option<Vec<&'static str>> {
+    category::trade_category(item)
+        .and_then(|c| {
+            UNIQUE_TYPES
+                .iter()
+                .find(|(family, _)| c.starts_with(family))
+        })
+        .map(|(_, types)| types.to_vec())
+}
+
 pub fn route(item: &ParsedItem) -> Route {
     match &item.rarity {
         Rarity::Unique if !item.flags.unidentified => {
-            let types = category::trade_category(item)
-                .and_then(|c| {
-                    UNIQUE_TYPES
-                        .iter()
-                        .find(|(family, _)| c.starts_with(family))
-                })
-                .map(|(_, types)| types.to_vec());
+            let types = unique_types(item);
             match types {
                 Some(types) => Route::Unique {
                     name: item.name.clone(),

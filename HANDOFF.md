@@ -285,6 +285,13 @@ hand is ticked in `docs/manual-checks.md`.
     through `Rates`. Normal gear (not waystones or flasks) no longer waits
     for Search (`route::waits_for_search`). Magic items get "Price as a
     base" (`base::as_base`).
+34. **Unidentified uniques** (`TradeQuote.could_be`, `Pricer::could_be`,
+    `items::uniques_on`, `route::unique_types`): every unique on the base,
+    priced from poe.ninja's unique overviews for its kind (hourly cache,
+    as any other; a failure only drops the prices), dearest first. The
+    search for an unidentified unique now sets `identified: false`.
+    Fixture `unidentified_unique_ring.txt` is hand-written; the mock serves
+    a small hand-written `UniqueAccessories` answer for it.
 
 ## Next steps
 
@@ -296,7 +303,6 @@ hand is ticked in `docs/manual-checks.md`.
    minimum for the bulk exchange (EE2's stack-size filter).
 3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
    poe2scout, poe.ninja, player complaints), best first:
-   - unidentified uniques: the uniques on that base with their prices.
    Stash search and chat commands (EE2) send more keys than Ctrl+Alt+C,
    so they break rule 1; wealth tracking needs account access (rule 7).
 4. **The rest of M6** (`docs/manual-checks.md`): the other ways the panel

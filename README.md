@@ -238,6 +238,12 @@ lately"). Hover it for the button that checks what sellers ask now: "Search
 exact rolls" for a unique, "Bulk offers" for a stackable. In Market at a
 glance, such rows' prices are grey.
 
+**Unidentified uniques:** an unidentified unique lists the uniques it could
+be (every unique on its base, from EE2's item list) with poe.ninja's price
+for each, dearest first ("not on poe.ninja" when it has none), above the
+usual search, which now looks for unidentified ones: what it sells for as
+it is. `check` prints them as `could be:` lines.
+
 **Good bases:** a normal item is priced at once as a base: its base type at
 your item level or more, with no mods. The panel says "Good base: worth
 about 39 ex to crafters" (green) when that is `good_base_min` exalted or

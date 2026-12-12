@@ -166,6 +166,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Orbs in the recorded currency answer don't.
 - [ ] The thresholds (fewer than 5 listings; under half a unit traded)
       flag the prices you'd distrust, and not ones you'd trust.
+- [x] Unidentified uniques: a hand-written unidentified Gold Ring lists
+      Andvarius, Perandus Seal and Ventor's Gamble with the mock's prices,
+      and its search asks for unidentified rings (preview, 2026-12-12).
+- [ ] A real unidentified unique: the list is right for its base, and the
+      prices match poe.ninja.
 - [x] Good bases: the normal Divine Crown is searched at once as a base
       and called good against the mock's listings; the magic maul shows
       "Price as a base" (preview, 2026-12-12).
