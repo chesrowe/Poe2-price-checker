@@ -120,6 +120,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game, the better/worse marks match what the listings' tooltips
       show next to your item (seen in mock `preview` pictures on
       2026-12-12, where listings copy the item with rolls changed).
+- [ ] In game, the tier badges on the stat filters match the tiers the
+      game's advanced copy shows (Ctrl+Alt+C), with T1 the best roll.
 - [ ] The confidence and its reason match what the listings show (few
       sellers, prices far apart, and so on).
 ## M7: release (to come)

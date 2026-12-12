@@ -28,7 +28,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 21 on `item-icons`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 22 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -157,6 +157,12 @@ hand is ticked in `docs/manual-checks.md`.
     when the counted listings' average likeness is 0.6 or less ("listings'
     rolls differ from yours"). In the mock, "worth" moved from 39.4 to 30 ex,
     the exact copies being the cheap listings there.
+22. **Tier badges** (`panel::tier_badge`): `StatFilter.tier` as EE2's
+    `FilterModifierTiers` draws it, T1 filled yellow, T2 outlined, the rest
+    grey (EE2 hides those unless "always show tier" is on), none for
+    `map.*` categories. The listing tooltip's `P1`/`S2` tiers are yellow
+    too. Assumes tier 1 is the best in PoE2's copy, as EE2 does (the low
+    dagger in `fetch_recorded.json` has P8 to P10, which fits).
 
 ## Next steps
 
@@ -168,8 +174,8 @@ hand is ticked in `docs/manual-checks.md`.
    minimum for the bulk exchange (EE2's stack-size filter).
 3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
    poe2scout, poe.ninja, player complaints), best first:
-   - mod tier badges on stat filters, and EE2's "empty prefix/suffix"
-     filter (pseudo `# Empty Prefix Modifiers`) for magic and rare items;
+   - EE2's "empty prefix/suffix" filter (pseudo `# Empty Prefix
+     Modifiers`) for magic and rare items (tier badges: done, item 22);
    - EE2's armour/evasion/ES filters at 20% quality (`item-property.ts`,
      `calc-q20.ts`); pDPS/eDPS exist already;
    - rares not searched until Search is pressed (EE2's

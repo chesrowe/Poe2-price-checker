@@ -727,8 +727,13 @@ fn listing_details(ui: &mut Ui, l: &Listing) {
             egui::Align::Center,
         );
         if let Some(tier) = &m.tier {
+            // `P1` and `S1` are the best tiers, `P2` and `S2` next (as the badges).
+            let color = match tier.get(1..) {
+                Some("1") | Some("2") => TIER_TOP,
+                _ => MUTED,
+            };
             RichText::new(format!("  {tier}"))
-                .color(MUTED)
+                .color(color)
                 .small()
                 .append_to(
                     &mut line,
@@ -889,12 +894,20 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
             ui.add(egui::DragValue::new(&mut dps.min).speed(1.0));
         });
     }
+    // Waystone and tablet tiers say little about price (EE2 hides them too).
+    let show_tiers = !plan
+        .category
+        .as_deref()
+        .is_some_and(|c| c.starts_with("map."));
     for stat in &mut plan.stats {
         // Wrapped: a long line's bounds go below it, not past the panel's edge.
         ui.horizontal_wrapped(|ui| {
             let text = stat.text.replace('\n', " / ");
             if stat.searchable() {
                 ui.checkbox(&mut stat.enabled, text);
+                if let Some(tier) = stat.tier.filter(|_| show_tiers) {
+                    tier_badge(ui, tier, stat.affix);
+                }
                 if stat.option.is_none() {
                     bound(ui, "min", &mut stat.min, stat.value);
                     bound(ui, "max", &mut stat.max, stat.value);
@@ -909,6 +922,39 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
         ui.label(RichText::new(line).color(MUTED))
             .on_hover_text("No trade stat matches this line");
     }
+}
+
+const TIER_TOP: Color32 = Color32::from_rgb(232, 196, 104);
+
+/// A mod's tier as EE2 marks it: tier 1 (the best) filled yellow, tier 2
+/// outlined yellow, the rest grey. Hovering says which affix and tier.
+fn tier_badge(ui: &mut Ui, tier: u32, affix: Option<pricer_core::item::Affix>) {
+    use pricer_core::item::Affix;
+    let (text, fill, stroke) = match tier {
+        1 => (Color32::from_gray(20), TIER_TOP, TIER_TOP),
+        2 => (TIER_TOP, Color32::TRANSPARENT, TIER_TOP),
+        _ => (MUTED, Color32::TRANSPARENT, Color32::from_gray(70)),
+    };
+    let kind = match affix {
+        Some(Affix::Prefix) => "Prefix",
+        Some(Affix::Suffix) => "Suffix",
+        _ => "Modifier",
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, stroke))
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(4, 0))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(format!("T{tier}"))
+                    .small()
+                    .strong()
+                    .color(text),
+            );
+        })
+        .response
+        .on_hover_text(format!("{kind}, tier {tier} (1 is the best)"));
 }
 
 /// A bound: blank (off) or a number; a click on "min"/"max" turns it on at the item's value.
