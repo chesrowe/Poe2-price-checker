@@ -101,7 +101,8 @@ fixtures/items/   item texts copied from the game (EE2's, plus a few hand-writte
 fixtures/http/    poe.ninja answers (recorded) and trade answers (hand-written)
 docs/             spec.md, manual-checks.md
 scripts/          mock_sites.py: stand-in trade site and poe.ninja;
-                  preview_mock.py: `preview` pictures against them
+                  preview_mock.py: `preview` pictures against them;
+                  package.ps1: the release zip
 ```
 
 `pricer-core` must stay free of I/O and async. Windows-only crates (eframe,

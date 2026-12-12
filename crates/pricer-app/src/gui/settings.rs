@@ -15,6 +15,8 @@ pub struct Settings {
     /// The session being pasted (cleared once saved).
     session_input: String,
     pub session_status: String,
+    /// What the update check found, and the release's page if newer.
+    pub update_note: Option<(String, Option<String>)>,
 }
 
 pub enum Outcome {
@@ -27,6 +29,8 @@ pub enum Outcome {
     SaveSession(String),
     /// Delete the saved POESESSID.
     ForgetSession,
+    /// Open this page (a release).
+    OpenUrl(String),
 }
 
 impl Settings {
@@ -39,6 +43,7 @@ impl Settings {
             session_saved,
             session_input: String::new(),
             session_status: String::new(),
+            update_note: None,
         }
     }
 }
@@ -75,8 +80,26 @@ pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status:
 
 fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &str) -> Outcome {
     let mut outcome = Outcome::Open;
+    if let Some((note, url)) = &s.update_note {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(note).strong());
+            if let Some(url) = url
+                && ui.button("Open the release page").clicked()
+            {
+                outcome = Outcome::OpenUrl(url.clone());
+            }
+        });
+        ui.separator();
+    }
     let c = &mut s.config;
     ui.heading("Settings");
+    if c.contact().is_none() {
+        ui.label(
+            "Welcome! Set a contact email below and press Save: the trade site and \
+             poe.ninja ask every tool for one, and nothing is sent until it is set. \
+             Then hover an item in game and press the hotkey.",
+        );
+    }
     if c.contact().is_none() {
         ui.label(
             RichText::new(

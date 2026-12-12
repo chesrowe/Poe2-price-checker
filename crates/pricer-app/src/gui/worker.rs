@@ -71,6 +71,8 @@ pub enum ToUi {
         id: u64,
         art: Option<String>,
     },
+    /// The update check's answer: the newest release, if one can be seen.
+    Update(Result<Option<pricer_core::update::Release>, String>),
     /// What live alert `alert`'s socket said.
     Live {
         alert: u64,
@@ -353,6 +355,17 @@ impl Worker {
         if let Some(old) = self.lives.lock().unwrap().insert(alert, handle) {
             old.abort();
         }
+    }
+
+    /// Asks GitHub for the newest release (one request, when asked).
+    pub fn check_update(self: &Arc<Self>, contact_email: String) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = pricer_net::update::latest(&contact_email, pricer_net::update::API_URL)
+                .await
+                .map_err(|e| e.to_string());
+            worker.send(ToUi::Update(result));
+        });
     }
 
     /// Stops live alert `alert`'s socket.

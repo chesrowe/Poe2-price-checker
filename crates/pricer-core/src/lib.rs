@@ -28,6 +28,7 @@ pub mod query;
 pub mod route;
 pub mod stats;
 pub mod trade;
+pub mod update;
 pub mod versus;
 pub mod waystone;
 

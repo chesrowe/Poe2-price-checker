@@ -138,6 +138,7 @@ struct MenuIds {
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
+    update: MenuId,
     quit: MenuId,
 }
 
@@ -197,6 +198,7 @@ impl App {
                 settings: none(),
                 reload: none(),
                 logs: none(),
+                update: none(),
                 quit: none(),
             };
             (menu, None, channel().1)
@@ -388,6 +390,28 @@ impl App {
             ToUi::HotkeyAgain => self.close(),
             ToUi::IconsReady => self.icons.forget(),
             ToUi::Market { tab, result } => self.market.answered(tab, result),
+            ToUi::Update(result) => {
+                let current = pricer_net::VERSION;
+                let note = match result {
+                    Ok(Some(r)) if pricer_core::update::is_newer(&r.tag_name, current) => (
+                        format!("Version {} is out (you have {current}).", r.tag_name),
+                        Some(r.html_url),
+                    ),
+                    Ok(Some(_)) => (format!("You have the newest version ({current})."), None),
+                    Ok(None) => (
+                        "No public release found: GitHub shows releases of a private \
+                         repository only to its members when signed in."
+                            .to_owned(),
+                        None,
+                    ),
+                    Err(e) => (format!("Couldn't check for updates: {e}"), None),
+                };
+                let config = self.config();
+                let settings = self.settings.get_or_insert_with(|| {
+                    settings::Settings::new(&config, self.session.is_some())
+                });
+                settings.update_note = Some(note);
+            }
             ToUi::Live { alert, event } => {
                 if let Some(a) = self.market.live.iter_mut().find(|a| a.id == alert) {
                     a.heard(event);
@@ -432,6 +456,9 @@ impl App {
             if let Err(e) = open::that_detached(&self.paths.log_dir) {
                 tracing::warn!(error = %e, "could not open the logs folder");
             }
+        } else if *id == self.menu.update {
+            let contact = self.config().contact_email.clone();
+            self.worker.check_update(contact);
         } else if *id == self.menu.price_clipboard {
             self.price_text(clipboard_text().unwrap_or_default());
         } else if *id == self.menu.market {
@@ -1082,6 +1109,12 @@ impl App {
                 };
                 self.settings = Some(settings);
             }
+            settings::Outcome::OpenUrl(url) => {
+                if let Err(e) = open::that_detached(&url) {
+                    tracing::warn!(error = %e, "could not open the browser");
+                }
+                self.settings = Some(settings);
+            }
             settings::Outcome::ForgetSession => {
                 let path = session::file(&self.paths.cache_dir);
                 settings.session_status = match session::forget(&path) {
@@ -1167,6 +1200,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
+    let update = MenuItem::new("Check for updates", true, None);
     let quit = MenuItem::new("Quit", true, None);
     let menu = Menu::new();
     let separator = PredefinedMenuItem::separator();
@@ -1176,6 +1210,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &settings,
         &reload,
         &logs,
+        &update,
         &separator,
         &quit,
     ]) {
@@ -1187,6 +1222,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),
+        update: update.id().clone(),
         quit: quit.id().clone(),
     };
     let (tx, rx) = channel();

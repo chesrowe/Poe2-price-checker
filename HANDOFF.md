@@ -331,6 +331,14 @@ hand is ticked in `docs/manual-checks.md`.
     one says the socket may want Cloudflare cookies, which the app won't
     fake. `preview --live` works only against a stand-in; `mock_sites.py`
     answers the socket by hand.
+40. **Release, first run, updates**: `scripts/package.ps1` (zip of the exe
+    and README in `dist/`, ignored), `.github/workflows/release.yml` (on a
+    `v*` tag: test, package, draft release via softprops/action-gh-release;
+    not run yet). First run: Settings opens with a welcome line when there's
+    no contact. Tray "Check for updates": `pricer_net::update::latest` (one
+    GET to api.github.com with the app's User-Agent, only when clicked; 404
+    is "none", as a private repository answers) and
+    `pricer_core::update::is_newer`; the note shows at the top of Settings.
 
 ## Next steps
 

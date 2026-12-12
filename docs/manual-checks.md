@@ -186,6 +186,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       not on yours, 3.1x (4 of 10)" (preview, 2026-12-12).
 - [ ] On real searches, the drivers make sense, and "Search with it" turns
       the filter on and searches.
+- [x] Packaging: `scripts/package.ps1` builds
+      `dist\poe2-pricer-0.1.0-windows-x64.zip` (the exe and README)
+      (2026-12-12). The release workflow hasn't run yet (no tag pushed).
+- [ ] "Check for updates" in the tray: with the repository private it says
+      no public release was found; with a newer public release it offers
+      the release page.
+- [ ] A fresh machine: unzip, run, Settings opens with the welcome line.
 - [x] Live alerts, offline: `preview --live` against the stand-in opens
       the socket with a cookie, the site's Origin and the app's User-Agent,
       and the three announced listings are fetched and listed in the Live

@@ -11,6 +11,7 @@ pub mod ninja;
 pub mod pricer;
 pub mod rate_limit;
 pub mod trade;
+pub mod update;
 
 pub use error::NetError;
 pub use ninja::NinjaClient;

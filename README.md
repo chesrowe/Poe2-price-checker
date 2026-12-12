@@ -20,6 +20,18 @@ The full design is [`docs/spec.md`](docs/spec.md).
 | M6 | Overlay panel, tray, settings, currency icons | works in game; some checks left |
 | M7 | Polish, release build | |
 
+## Installing
+
+Unzip `poe2-pricer-<version>-windows-x64.zip` (from a release, or made with
+`pwsh scripts\package.ps1`, which builds it into `dist\`) anywhere and run
+`poe2-pricer.exe`. The first run opens Settings: set a contact email (both
+sites ask every tool for one) and save. The tray icon's "Check for updates"
+asks GitHub for the newest release, once, when clicked; while the
+repository is private, GitHub shows its releases only to signed-in
+members, so the check says no public release was found. Pushing a tag like
+`v0.2.0` builds the zip in GitHub Actions (`release.yml`) and attaches it
+to a draft release.
+
 ## Building
 
 Rust 1.88 or newer.
