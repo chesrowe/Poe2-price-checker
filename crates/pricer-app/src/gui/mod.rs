@@ -1072,8 +1072,12 @@ impl App {
             .iter()
             .find(|a| a.search_id == quote.search_id)
         {
-            let id = a.id;
-            self.start_live(id);
+            // Already watching it: leave a running socket be (another
+            // handshake would only drop what it holds); reopen an ended one.
+            if !a.running() {
+                let id = a.id;
+                self.start_live(id);
+            }
         } else {
             let id = self.next_alert;
             self.next_alert += 1;

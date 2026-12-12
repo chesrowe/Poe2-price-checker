@@ -20,9 +20,10 @@ fn stand_in(var: &str) -> Option<String> {
     named(std::env::var(var).ok())
 }
 
-/// A variable's value as a server: none when unset or blank.
+/// A variable's value as a server, without stray spaces: none when unset
+/// or blank.
 fn named(value: Option<String>) -> Option<String> {
-    value.filter(|u| !u.trim().is_empty())
+    value.map(|u| u.trim().to_owned()).filter(|u| !u.is_empty())
 }
 
 /// Whether the trade site is a stand-in named in the environment.
@@ -458,6 +459,11 @@ mod tests {
         assert_eq!(
             named(Some("http://127.0.0.1:8765".to_owned())).as_deref(),
             Some("http://127.0.0.1:8765")
+        );
+        assert_eq!(
+            named(Some(" http://127.0.0.1:8765\n".to_owned())).as_deref(),
+            Some("http://127.0.0.1:8765"),
+            "stray spaces would make every URL unparsable"
         );
     }
 }
