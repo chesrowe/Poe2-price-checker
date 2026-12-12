@@ -137,6 +137,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       searched at once (2026-12-12).
 - [ ] In game: a rare shows its filters and Search, pressing Search finds
       listings, and a unique, a currency and a charm are still priced at once.
+- [x] Filler mods start off and are marked: the wand fixture's light radius
+      and attribute requirements show "filler" (grey tier badge) and are
+      left out of its search; six request snapshots lost exactly their
+      filler stat and nothing else (2026-12-12).
+- [ ] The filler list matches what you'd skip when pricing by hand; say
+      which mods to add or take off.
 - [x] Market at a glance's data: `market --tab Currency`, `Omens` and
       `"Soul Cores"` printed poe.ninja's prices, 1 divine = 49.8 exalted =
       20.7 chaos (live, 2026-12-12). poe.ninja's ids matched the trade

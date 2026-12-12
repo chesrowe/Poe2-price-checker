@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::category;
 use crate::config::{Config, ListingStatus};
+use crate::filler;
 use crate::item::{Affix, ModKind, ParsedItem, Rarity};
 use crate::matching::{self, MatchedStat};
 use crate::pseudo;
@@ -299,6 +300,10 @@ pub struct StatFilter {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub inverted: bool,
     pub enabled: bool,
+    /// Why this mod rarely adds to the price (`filler::reason`); such a
+    /// filter starts off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filler: Option<&'static str>,
 }
 
 impl StatFilter {
@@ -440,6 +445,7 @@ fn add_totals(plan: &mut QueryPlan, stats: &[MatchedStat], options: &QueryOption
             option: None,
             inverted: false,
             enabled: t.starts_on(stats),
+            filler: None,
         }
     });
     plan.stats.splice(0..0, filters);
@@ -511,6 +517,7 @@ fn add_empty_affixes(
             option: None,
             inverted: false,
             enabled: false,
+            filler: None,
         });
     }
 }
@@ -546,13 +553,15 @@ fn stat_filter(
             }),
         )
     };
+    let filler = filler::reason(&s.reference);
     StatFilter {
         text: s.text.clone(),
         kind: s.kind,
         mod_index: s.mod_index,
         tier: s.tier,
         affix: s.affix,
-        enabled: gear && on_by_default(s.kind) && !trade_ids.is_empty(),
+        enabled: gear && on_by_default(s.kind) && !trade_ids.is_empty() && filler.is_none(),
+        filler,
         trade_ids,
         value: s.value,
         min,
@@ -954,7 +963,7 @@ mod tests {
     #[test]
     fn dropping_the_lowest_tier_takes_its_whole_mod() {
         let mut p = plan(&format!(
-            "{BOW}{{ Prefix Modifier \"a\" (Tier: 1) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Prefix Modifier \"b\" (Tier: 4) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Suffix Modifier \"c\" (Tier: 2) }}\n15% increased Light Radius"
+            "{BOW}{{ Prefix Modifier \"a\" (Tier: 1) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Prefix Modifier \"b\" (Tier: 4) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Suffix Modifier \"c\" (Tier: 2) }}\n10% increased Attack Speed"
         ));
         assert!(p.drop_lowest_tier());
         let off: Vec<_> = p

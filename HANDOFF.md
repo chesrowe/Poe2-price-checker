@@ -29,7 +29,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 26 on `item-icons`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 27 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -215,6 +215,15 @@ hand is ticked in `docs/manual-checks.md`.
     included), and the item's picture is then taken from a listing if EE2's
     list had none. `check` (CLI) always searches; `preview --search` presses
     Search, and `preview_mock.py` passes it unless `--wait`.
+27. **Filler mods** (`filler.rs`, `StatFilter.filler`), asked for by the
+    user (light radius as the example): a short list of stat templates
+    with a reason each. `query::stat_filter` starts them off, so they
+    don't narrow the search or count in versus/likeness; the panel adds a
+    "filler" badge (reason on hover) and greys their tier badge; `query
+    --plan` and `check` print the reason. A test holds every template to
+    `stats.ndjson`. Left off the list on purpose: accuracy, mana
+    regeneration, flask/charm charges, ailment threshold, stun and freeze
+    buildup (some builds pay for them).
 
 ## Next steps
 

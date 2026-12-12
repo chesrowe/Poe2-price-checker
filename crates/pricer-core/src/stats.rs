@@ -165,6 +165,11 @@ impl StatIndex {
         self.stats.is_empty()
     }
 
+    /// Whether a stat has this canonical template (its `ref`).
+    pub fn has_reference(&self, reference: &str) -> bool {
+        self.stats.iter().any(|s| s.reference == reference)
+    }
+
     /// The stats a template could be, with the matcher that wrote it.
     pub fn lookup(&self, template: &str) -> impl Iterator<Item = (&Stat, &Matcher)> {
         self.by_template

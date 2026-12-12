@@ -75,7 +75,18 @@ a gem isn't searched straight away: the panel shows its filters and a Search
 button, so a glance at one costs no trade requests. Uniques, unidentified
 items and charms are searched at once, and poe.ninja's prices (currency,
 stackables, most uniques) show at once as before. `wait_for_search = false`
-searches everything at once; the `check` command always searches. A magic or rare armour piece gets armour, evasion and energy shield
+searches everything at once; the `check` command always searches.
+
+Filler mods are marked "filler" in the panel and start off in the search:
+light radius, attribute requirements, life or mana per enemy killed, flat
+stun threshold, flat thorns damage, knockback, and shorter freeze, shock,
+chill, ignite, poison or bleeding on you. They rarely add to a price, and
+searching for them only narrows the listings (an item with a better mod in
+that slot would be missed). They don't lower a price either: what they cost
+is the affix slot. Hover the mark for why; tick the filter to search for it
+anyway. Their tier badges are grey, as a top roll of one is worth no more.
+The list is `pricer_core::filler`, kept short: mods some builds pay for
+(accuracy, mana regeneration, charges, ailment threshold) aren't on it. A magic or rare armour piece gets armour, evasion and energy shield
 filters, on, at 20% quality as the trade site compares them (EE2's rule: a
 lower quality is scaled up to 20, never down, and a corrupted item keeps its
 own). A magic or rare item that can still be crafted on (not corrupted,

@@ -974,7 +974,10 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
             if stat.searchable() {
                 ui.checkbox(&mut stat.enabled, text);
                 if let Some(tier) = stat.tier.filter(|_| show_tiers) {
-                    tier_badge(ui, tier, stat.affix);
+                    tier_badge(ui, tier, stat.affix, stat.filler.is_some());
+                }
+                if let Some(why) = stat.filler {
+                    filler_badge(ui, why);
                 }
                 if stat.option.is_none() {
                     bound(ui, "min", &mut stat.min, stat.value);
@@ -992,13 +995,35 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan) {
     }
 }
 
+/// A muted orange: a warning, softer than BAD.
+const FILLER: Color32 = Color32::from_rgb(200, 140, 80);
+
+/// "filler" beside a mod that rarely adds to the price (`filler::reason`).
+fn filler_badge(ui: &mut Ui, why: &str) {
+    egui::Frame::new()
+        .stroke(egui::Stroke::new(1.0, FILLER))
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(4, 0))
+        .show(ui, |ui| {
+            ui.label(RichText::new("filler").small().color(FILLER));
+        })
+        .response
+        .on_hover_text(format!(
+            "{why}. Rarely adds to the price, and takes an affix slot. \
+             Off in the search: searching for it only narrows the listings."
+        ));
+}
+
 const TIER_TOP: Color32 = Color32::from_rgb(232, 196, 104);
 
 /// A mod's tier as EE2 marks it: tier 1 (the best) filled yellow, tier 2
 /// outlined yellow, the rest grey. Hovering says which affix and tier.
-fn tier_badge(ui: &mut Ui, tier: u32, affix: Option<pricer_core::item::Affix>) {
+/// A tier badge; `filler` draws it grey whatever the tier, since a top
+/// roll of a filler mod is worth no more than a low one.
+fn tier_badge(ui: &mut Ui, tier: u32, affix: Option<pricer_core::item::Affix>, filler: bool) {
     use pricer_core::item::Affix;
     let (text, fill, stroke) = match tier {
+        _ if filler => (MUTED, Color32::TRANSPARENT, Color32::from_gray(70)),
         1 => (Color32::from_gray(20), TIER_TOP, TIER_TOP),
         2 => (TIER_TOP, Color32::TRANSPARENT, TIER_TOP),
         _ => (MUTED, Color32::TRANSPARENT, Color32::from_gray(70)),

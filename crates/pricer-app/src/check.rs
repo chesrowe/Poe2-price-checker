@@ -390,9 +390,12 @@ pub fn describe_plan(out: &mut String, plan: &QueryPlan) {
             (Some(min), Some(max), _) => format!("{min}..{max}"),
             (None, None, _) => String::new(),
         };
+        let filler = s
+            .filler
+            .map_or(String::new(), |why| format!("  (filler: {why})"));
         let _ = writeln!(
             out,
-            "  [{state}] {:<56} {bound}",
+            "  [{state}] {:<56} {bound}{filler}",
             s.text.replace('\n', " / ")
         );
     }

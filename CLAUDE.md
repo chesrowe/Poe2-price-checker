@@ -63,6 +63,7 @@ crates/
     route.rs                           poe.ninja exchange / unique / trade search
     price.rs                           currency Rates, listing Summary
     estimate.rs                        the sell-price estimate and its confidence
+    filler.rs                          mods that rarely add to a price (start off)
     market.rs                          Market at a glance: tabs, boards, key rates
     versus.rs                          each listing's rolls against the item's
     config.rs                          Config, its TOML, validation
