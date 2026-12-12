@@ -209,6 +209,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       forgotten"), and saving a different session stops it too; "Reopen"
       then uses the new one. With `POE2_PRICER_TRADE_URL` set to a stand-in,
       "Live alert" ends at once saying live alerts are off for a stand-in.
+- [ ] Recent checks in the running overlay: price a rare and move the
+      mouse away before the answer comes: it is still listed. Price a magic
+      item, then "Price as a base": the list keeps the item's own price.
+- [ ] A live alert whose new listings can't be fetched (several alerts
+      firing at once, say) shows "N new listings couldn't be fetched" with
+      the reason; Reopen clears it.
 - [ ] A Market tab whose hourly refresh fails (unplug the network) keeps
       its prices with "Couldn't refresh", and the favourites' price moves
       stay listed.

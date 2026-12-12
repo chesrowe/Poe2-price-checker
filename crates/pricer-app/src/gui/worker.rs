@@ -132,12 +132,9 @@ impl Worker {
         // The same servers `check` uses: the real sites, or mocks named in the environment.
         let endpoints = crate::check::endpoints();
         let pricer = Pricer::new(config, &self.cache_dir, &endpoints)
-            .map(|p| {
-                if self.live_stand_in {
-                    p.with_live_base(endpoints.trade.clone())
-                } else {
-                    p
-                }
+            .map(|p| match live_base(self.live_stand_in, &endpoints) {
+                Some(base) => p.with_live_base(base),
+                None => p,
             })
             .map(Arc::new)
             .map_err(|e| match e {
@@ -396,5 +393,50 @@ impl Worker {
         if let Some(old) = self.task.lock().unwrap().replace(handle) {
             old.abort();
         }
+    }
+}
+
+/// Where live sockets open other than the real trade site: the stand-in,
+/// only for `preview --live` (`stand_in`); `None` keeps the Pricer's own,
+/// pathofexile.com, whatever stand-in the endpoints name.
+fn live_base(stand_in: bool, endpoints: &pricer_net::pricer::Endpoints) -> Option<String> {
+    stand_in.then(|| endpoints.trade.clone())
+}
+
+/// Whether a run is `preview --live`, the one case live sockets may open
+/// at a stand-in (with a made-up session).
+pub fn live_stand_in(job: Option<&super::Preview>) -> bool {
+    job.is_some_and(|j| j.live)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_preview_live_opens_live_sockets_at_a_stand_in() {
+        let endpoints = pricer_net::pricer::Endpoints {
+            trade: "http://127.0.0.1:8765".to_owned(),
+            ninja: "http://127.0.0.1:8765".to_owned(),
+        };
+        assert_eq!(live_base(false, &endpoints), None, "the overlay");
+        assert_eq!(
+            live_base(true, &endpoints).as_deref(),
+            Some("http://127.0.0.1:8765")
+        );
+        let job = |live| super::super::Preview {
+            text: String::new(),
+            out: std::path::PathBuf::new(),
+            hover_row: None,
+            at: (0, 0),
+            bulk: false,
+            search: false,
+            hover_filler: false,
+            live,
+            market: None,
+        };
+        assert!(!live_stand_in(None), "the overlay has no preview job");
+        assert!(!live_stand_in(Some(&job(false))));
+        assert!(live_stand_in(Some(&job(true))));
     }
 }

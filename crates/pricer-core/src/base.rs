@@ -74,7 +74,9 @@ pub fn is_base_search(plan: &QueryPlan) -> bool {
 /// item's price). A plan built that way at once (a normal item, an
 /// unidentified one) is the item's own price.
 pub fn prices_the_item(plan: &QueryPlan) -> bool {
-    !(plan.as_base && mods_off(plan))
+    // An item with no mod to search by (unidentified, say) is worth what
+    // its base is, however the search was made.
+    plan.stats.is_empty() || !(plan.as_base && mods_off(plan))
 }
 
 /// No mod, damage or defence filter is on.
@@ -157,12 +159,19 @@ mod tests {
             prices_the_item(&plan),
             "a normal item's price is its base's"
         );
-        let unidentified = plan_of("ee2_unidentified_base.txt");
+        let mut unidentified = plan_of("ee2_unidentified_base.txt");
         assert!(is_base_search(&unidentified), "searched by its base");
         assert!(
             prices_the_item(&unidentified),
             "an unidentified item's base search is its own price"
         );
+        // Even when "Price as a base" was pressed on it (after unticking
+        // the item level): it has no mods, so the base's price is its own.
+        if let Some(level) = &mut unidentified.item_level {
+            level.enabled = false;
+        }
+        assert!(as_base(&mut unidentified));
+        assert!(prices_the_item(&unidentified));
         assert_eq!(
             verdict(&plan, &summary(Some(25.0), 12), None, 10),
             Some(Verdict::Good {

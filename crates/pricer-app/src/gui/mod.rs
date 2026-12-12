@@ -186,7 +186,7 @@ impl App {
         let (tx, rx) = channel();
         // Only `preview --live` (checked to run against a stand-in, with a
         // made-up session) opens live sockets anywhere but pathofexile.com.
-        let live_stand_in = job.as_ref().is_some_and(|j| j.live);
+        let live_stand_in = worker::live_stand_in(job.as_ref());
         let worker = Worker::new(
             &config,
             paths.cache_dir.clone(),
@@ -218,7 +218,13 @@ impl App {
             tray(&ctx)
         };
         let icons = textures::Icons::new(paths.cache_dir.clone());
-        let session = session::load(&session::file(&paths.cache_dir));
+        // A preview never holds the real session (`preview --live` makes
+        // one up), so no preview path can send it to a stand-in.
+        let session = if job.is_some() {
+            None
+        } else {
+            session::load(&session::file(&paths.cache_dir))
+        };
         let history = std::fs::read_to_string(history_file(&paths))
             .map(|j| pricer_core::history::History::from_json(&j))
             .unwrap_or_default();

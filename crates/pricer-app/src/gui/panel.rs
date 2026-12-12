@@ -562,7 +562,10 @@ fn planned(
 /// "Price as a base", for a magic item: searches its base by item level,
 /// mods off (good-base detection), when the plan isn't that already.
 fn base_button(ui: &mut Ui, plan: &mut QueryPlan, searching: bool) -> Option<Action> {
-    if pricer_core::base::is_base_search(plan) || plan.item_base.is_none() {
+    // An item with no mod filters (unidentified) is priced by its base
+    // already: nothing to take off.
+    if pricer_core::base::is_base_search(plan) || plan.item_base.is_none() || plan.stats.is_empty()
+    {
         return None;
     }
     let clicked = ui

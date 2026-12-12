@@ -326,7 +326,10 @@ newly starred row starts from its price then.
 listed in Market at a glance's last tab, "Recent checks": when, what, and
 the price found (the estimate and its fair price, poe.ninja's price, or the
 lowest listing). "Check again" prices one anew; "Clear" forgets them all.
-Checking an item again replaces its old entry.
+Checking an item again replaces its old entry. A price that comes after its
+panel closed is still kept. "Price as a base" on a magic item isn't kept
+as the item's price (it is the base's); an item with no mods to search by,
+such as an unidentified one, is kept at its base's price.
 
 **Market at a glance:** while the game is in front (or one of the overlay's
 own windows is), the overlay shows a small "Market" button, on top of the
