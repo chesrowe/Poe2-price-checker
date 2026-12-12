@@ -7,6 +7,12 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use crate::data;
+use crate::item::{ParsedItem, Rarity};
+use crate::price::Listing;
+use crate::trade::art_path;
+
+/// Base types that only add rune sockets to another; they look the same.
+const BASE_PREFIXES: [&str; 2] = ["Runemastered ", "Runeforged "];
 
 /// Which list an item name belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +32,9 @@ pub struct ItemInfo {
     pub category: Option<String>,
     /// For a unique, its base type.
     pub unique_base: Option<String>,
+    /// Its picture in the game's files (`Art/2DItems/...dds`), when EE2's
+    /// list has one.
+    pub art: Option<String>,
 }
 
 pub struct ItemIndex {
@@ -47,6 +56,8 @@ struct RawItem {
     namespace: String,
     craftable: Option<RawCraftable>,
     unique: Option<RawUnique>,
+    /// A link on GGG's image server, or `%NOT_FOUND%`.
+    icon: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +88,7 @@ impl ItemIndex {
                     namespace,
                     category: raw.craftable.map(|c| c.category),
                     unique_base: raw.unique.map(|u| u.base),
+                    art: raw.icon.as_deref().and_then(art_path),
                 })
             })
             .collect();
@@ -120,6 +132,35 @@ impl ItemIndex {
         self.find(name).find(|i| i.namespace == Namespace::Item)
     }
 
+    /// The picture for an item, from EE2's list: a unique's own, else its
+    /// base type's (a Runemastered base uses the plain one).
+    pub fn art_for(&self, item: &ParsedItem) -> Option<&str> {
+        let art_named = |name: &str, unique: bool| {
+            self.find(name)
+                .filter(|i| (i.namespace == Namespace::Unique) == unique)
+                .find_map(|i| i.art.as_deref())
+        };
+        let unique = (item.rarity == Rarity::Unique)
+            .then(|| art_named(&item.name, true))
+            .flatten();
+        let base = item.base_type.as_deref().unwrap_or(&item.name);
+        let plain = BASE_PREFIXES
+            .iter()
+            .find_map(|p| base.strip_prefix(p))
+            .unwrap_or(base);
+        unique
+            .or_else(|| art_named(base, false))
+            .or_else(|| art_named(plain, false))
+    }
+
+    /// Every picture the list names, once each.
+    pub fn all_art(&self) -> Vec<&str> {
+        let mut all: Vec<&str> = self.items.iter().filter_map(|i| i.art.as_deref()).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     /// The longest base type named whole inside `text`, as in a magic item's
     /// `Crackling Temple Maul of the Brute`.
     pub fn longest_base_in(&self, text: &str) -> Option<&ItemInfo> {
@@ -128,6 +169,17 @@ impl ItemIndex {
             .map(|&i| &self.items[i])
             .find(|item| contains_words(text, &item.name))
     }
+}
+
+/// The picture for an item the list has none for, from a listing of the same
+/// item (the same unique, or the same base type) a trade search found.
+pub fn art_in_listings<'a>(item: &ParsedItem, listings: &'a [Listing]) -> Option<&'a str> {
+    let base = item.base_type.as_deref().unwrap_or(&item.name);
+    listings
+        .iter()
+        .map(|l| &l.details)
+        .find(|d| d.base_type == base && (item.rarity != Rarity::Unique || d.name == item.name))
+        .and_then(|d| d.art.as_deref())
 }
 
 /// Whether `needle` appears in `haystack` bounded by spaces or the ends.
@@ -174,6 +226,68 @@ mod tests {
         assert_eq!(base("Superior Divine Crown"), Some("Divine Crown"));
         assert_eq!(base("Sapphire Ring"), Some("Sapphire Ring"));
         assert_eq!(base("Glittering Nothing of Note"), None);
+    }
+
+    #[test]
+    fn items_have_their_pictures() {
+        let index = index();
+        let item = |text: &str| crate::parse::parse(text).unwrap();
+        let fixture = |name: &str| {
+            let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));
+            item(&std::fs::read_to_string(path).unwrap())
+        };
+        assert_eq!(
+            index.art_for(&fixture("ee2_unique_item.txt")),
+            Some("Art/2DItems/Offhand/Foci/Uniques/EternalSpark.dds"),
+            "a unique has its own"
+        );
+        assert_eq!(
+            index.art_for(&fixture("ee2_rare_item.txt")),
+            Some("Art/2DItems/Weapons/TwoHandWeapons/Bows/Basetypes/Bow05.dds"),
+            "a rare has its base's"
+        );
+        assert_eq!(
+            index.art_for(&fixture("currency_exalted_stack.txt")),
+            Some("Art/2DItems/Currency/CurrencyAddModToRare.dds")
+        );
+        let mut runed = fixture("ee2_rare_item.txt");
+        runed.base_type = Some("Runemastered Rider Bow".to_owned());
+        assert_eq!(
+            index.art_for(&runed),
+            index.art_for(&fixture("ee2_rare_item.txt")),
+            "a Runemastered base looks like the plain one"
+        );
+        assert!(index.all_art().len() > 2000);
+    }
+
+    #[test]
+    fn a_listing_of_the_same_base_lends_its_picture() {
+        let json = include_str!("../../../fixtures/http/trade/fetch_recorded.json");
+        let fetched: crate::trade::FetchResponse = serde_json::from_str(json).unwrap();
+        let results: Vec<_> = fetched.result.into_iter().flatten().collect();
+        let summary = crate::price::summarize(
+            &results,
+            10,
+            false,
+            None,
+            "exalted",
+            std::time::SystemTime::now(),
+            crate::estimate::SearchFacts::default(),
+        );
+        let mut item = crate::parse::parse(
+            "Item Class: Daggers\nRarity: Rare\nBlood Song\nGlass Shank\n--------\nItem Level: 80\n",
+        )
+        .unwrap();
+        assert_eq!(
+            art_in_listings(&item, &summary.listings),
+            Some("Art/2DItems/Weapons/OneHandWeapons/Daggers/Basetypes/Dagger01.dds")
+        );
+        item.base_type = Some("Gemini Bow".to_owned());
+        assert_eq!(
+            art_in_listings(&item, &summary.listings),
+            None,
+            "no listing of it"
+        );
     }
 
     #[test]

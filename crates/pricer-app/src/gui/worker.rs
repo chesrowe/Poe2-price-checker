@@ -10,6 +10,8 @@ use pricer_core::query::QueryPlan;
 use pricer_core::{Config, ParsedItem};
 use pricer_net::NetError;
 use pricer_net::pricer::{BulkQuote, Check, Pricer, TradeQuote};
+
+use crate::icons::ItemArt;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -53,6 +55,11 @@ pub enum ToUi {
     HotkeyAgain,
     /// The currency icons on disk were checked or written: load them again.
     IconsReady,
+    /// The check `id`'s item picture is in the cache (`None`: there is none).
+    ItemArt {
+        id: u64,
+        art: Option<String>,
+    },
 }
 
 pub struct Worker {
@@ -63,6 +70,7 @@ pub struct Worker {
     tx: Sender<ToUi>,
     ctx: egui::Context,
     cache_dir: PathBuf,
+    item_art: Arc<Mutex<ItemArt>>,
 }
 
 impl Worker {
@@ -85,6 +93,7 @@ impl Worker {
             tx,
             ctx,
             cache_dir,
+            item_art: Arc::new(Mutex::new(ItemArt::new(&config.game_dir))),
         });
         worker.reload(config);
         Ok(worker)
@@ -105,6 +114,7 @@ impl Worker {
         if let Ok(pricer) = &pricer {
             self.update_icons(Arc::clone(pricer), config.game_dir.clone());
         }
+        *self.item_art.lock().unwrap() = ItemArt::new(&config.game_dir);
         *self.pricer.lock().unwrap() = pricer;
     }
 
@@ -185,10 +195,56 @@ impl Worker {
             item: Box::new(item.clone()),
             anchor,
         });
+        // The picture, from EE2's list now, or from a listing once found.
+        let listed = pricer_core::items::index()
+            .art_for(&item)
+            .map(str::to_owned);
+        if let Some(art) = &listed {
+            self.item_art(id, art.clone());
+        }
         let worker = Arc::clone(self);
         self.spawn(async move {
             let result = pricer.check(&item).await;
+            if listed.is_none() {
+                let found = match &result {
+                    Ok(Check::Trade(q)) => {
+                        pricer_core::items::art_in_listings(&item, &q.summary.listings)
+                    }
+                    _ => None,
+                };
+                match found {
+                    Some(art) => worker.item_art(id, art.to_owned()),
+                    None => worker.send(ToUi::ItemArt { id, art: None }),
+                }
+            }
             worker.send(ToUi::Checked { id, result });
+        });
+    }
+
+    /// Extracts an item's picture beside the check (not aborted with it),
+    /// then tells the panel.
+    fn item_art(self: &Arc<Self>, id: u64, art: String) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let art_store = Arc::clone(&worker.item_art);
+            let cache_dir = worker.cache_dir.clone();
+            let wanted = art.clone();
+            let got = tokio::task::spawn_blocking(move || {
+                art_store.lock().unwrap().ensure(&cache_dir, &wanted)
+            })
+            .await;
+            let art = match got {
+                Ok(Ok(_)) => Some(art),
+                Ok(Err(e)) => {
+                    tracing::warn!(art, error = %e, "no item picture");
+                    None
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "the picture task failed");
+                    None
+                }
+            };
+            worker.send(ToUi::ItemArt { id, art });
         });
     }
 

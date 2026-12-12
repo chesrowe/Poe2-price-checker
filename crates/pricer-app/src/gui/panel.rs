@@ -65,12 +65,16 @@ pub enum Action {
 pub fn draw(
     ui: &mut Ui,
     item: Option<&ParsedItem>,
+    art: Option<&str>,
     content: &mut Content,
     icons: &mut Icons,
     force_tooltip: Option<usize>,
 ) -> Option<Action> {
     let mut action = None;
     ui.horizontal(|ui| {
+        if let Some(texture) = art.and_then(|a| icons.item(ui.ctx(), a)) {
+            item_picture(ui, &texture);
+        }
         let title = item.map_or_else(|| "poe2-pricer".to_owned(), title);
         ui.label(RichText::new(title).strong().size(15.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -111,6 +115,22 @@ pub fn draw(
         } => trade(ui, quote, plan, *searching, icons, force_tooltip),
     };
     action.or(inner)
+}
+
+/// The square an item's picture sits in, in points, and the room around it:
+/// a ring's square art fills it, a bow's tall art is as tall and half as wide.
+const PICTURE: f32 = 56.0;
+const PICTURE_PAD: f32 = 3.0;
+/// A little lighter than the panel, as the game's inventory cells are.
+const CELL: Color32 = Color32::from_rgb(30, 31, 38);
+
+fn item_picture(ui: &mut Ui, texture: &egui::TextureHandle) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(PICTURE, PICTURE), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 4.0, CELL);
+    let [w, h] = texture.resolution().map(|v| v as f32);
+    let scale = (PICTURE - 2.0 * PICTURE_PAD) / w.max(h);
+    let size = egui::vec2(w * scale, h * scale);
+    egui::Image::new(texture).paint_at(ui, egui::Rect::from_center_size(rect.center(), size));
 }
 
 fn title(item: &ParsedItem) -> String {

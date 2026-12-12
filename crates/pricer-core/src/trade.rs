@@ -411,8 +411,8 @@ impl TradeTags {
     }
 }
 
-/// The game file an image link is rendered from. The link's middle segment
-/// is base64url JSON like `[25,14,{"f":"2DItems/Currency/CurrencyAddModToRare",
+/// The game file an image link is rendered from (a full link or the path
+/// from `/gen/image/` on). The link's middle segment is base64url JSON like `[25,14,{"f":"2DItems/Currency/CurrencyAddModToRare",
 /// "scale":1,"realm":"poe2"}]`, whose `f` is the art path without `Art/` and
 /// `.dds`.
 pub fn art_path(image: &str) -> Option<String> {
@@ -420,7 +420,9 @@ pub fn art_path(image: &str) -> Option<String> {
     struct Art {
         f: String,
     }
-    let segment = image.strip_prefix("/gen/image/")?.split('/').next()?;
+    const GEN: &str = "/gen/image/";
+    let at = image.find(GEN)?;
+    let segment = image[at + GEN.len()..].split('/').next()?;
     let json = String::from_utf8(base64url(segment)?).ok()?;
     let parts: Vec<serde_json::Value> = serde_json::from_str(&json).ok()?;
     let art: Art = parts
@@ -686,6 +688,9 @@ pub struct FetchedItem {
     pub crafted_mods: Vec<ModText>,
     #[serde(default)]
     pub note: Option<String>,
+    /// The item's picture on GGG's image server.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// An item property: `name` with its `values` (`[text, display type]`).
@@ -765,6 +770,11 @@ impl ModText {
 pub struct ItemDetails {
     /// `Grim Sever, Glass Shank`, or the base alone.
     pub title: String,
+    /// The unique's name, or empty.
+    pub name: String,
+    pub base_type: String,
+    /// Its picture in the game's files, e.g. `Art/2DItems/Rings/Basetypes/SapphireRing.dds`.
+    pub art: Option<String>,
     pub properties: Vec<String>,
     /// In the game's order: enchants and runes, implicits, then the rest.
     pub mods: Vec<ModLine>,
@@ -820,6 +830,9 @@ impl FetchedItem {
             .collect();
         ItemDetails {
             title,
+            name: self.name.trim().to_owned(),
+            base_type: self.base_type.trim().to_owned(),
+            art: self.icon.as_deref().and_then(art_path),
             properties: self.properties.iter().map(Property::text).collect(),
             mods,
             corrupted: self.corrupted,

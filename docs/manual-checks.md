@@ -80,6 +80,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       right on each.
 - [x] With the cache's `icons` folder deleted, starting the overlay logs
       "currency icons extracted" and prices show currency icons.
+- [ ] In game, the panel's title shows the item's picture for a rare, a
+      unique, a gem and a currency (seen in mock `preview` pictures for ten
+      fixtures on 2026-12-12, extracted from this PC's install).
 - [ ] After a game patch, the icons are extracted again (the log says so).
 - [ ] Hovering a listing row in game shows that item's tooltip: properties,
       mods with tiers, note, seller online or offline. It closes when the

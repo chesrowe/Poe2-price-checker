@@ -74,7 +74,7 @@ crates/
     dds.rs, locate.rs                  DDS -> RGBA -> PNG; finding the install
   pricer-app/    the program `poe2-pricer`
     main.rs, check.rs                  CLI
-    icons.rs                           currency icons: game files -> cache PNGs
+    icons.rs                           currency and item icons: game files -> cache PNGs
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)

@@ -105,9 +105,17 @@ struct Shared {
     panel_up: AtomicBool,
 }
 
+/// The item's picture, as far as the worker got.
+enum Art {
+    Waiting,
+    Shown(String),
+    None,
+}
+
 struct Open {
     id: u64,
     item: Option<ParsedItem>,
+    art: Art,
     content: Content,
     anchor: Anchor,
     opened: Instant,
@@ -310,6 +318,11 @@ impl App {
             }
             ToUi::HotkeyAgain => self.close(),
             ToUi::IconsReady => self.icons.forget(),
+            ToUi::ItemArt { id, art } => {
+                if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
+                    open.art = art.map_or(Art::None, Art::Shown);
+                }
+            }
         }
     }
 
@@ -399,9 +412,14 @@ impl App {
             .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
                 frame.show(ui, |ui| {
                     ui.set_width(panel::WIDTH);
+                    let art = match &open.art {
+                        Art::Shown(art) => Some(art.as_str()),
+                        Art::Waiting | Art::None => None,
+                    };
                     panel::draw(
                         ui,
                         open.item.as_ref(),
+                        art,
                         &mut open.content,
                         &mut self.icons,
                         force_tooltip,
@@ -516,6 +534,11 @@ impl Open {
     fn new(id: u64, item: Option<ParsedItem>, content: Content, anchor: Anchor) -> Self {
         Self {
             id,
+            art: if item.is_some() {
+                Art::Waiting
+            } else {
+                Art::None
+            },
             item,
             content,
             anchor,
@@ -586,20 +609,24 @@ impl eframe::App for App {
                 *bulk = Bulk::Asking;
                 self.worker.bulk(open.id, item);
             }
-            let ready = self.open.as_ref().is_some_and(|o| match &o.content {
-                Content::Pricing => false,
-                Content::Ninja { bulk, .. } => {
-                    let stackable = o.item.as_ref().is_some_and(|i| {
-                        matches!(
-                            pricer_core::route::route(i),
-                            pricer_core::route::Route::Exchange { .. }
-                        )
-                    });
-                    !matches!(bulk, Bulk::Asking)
-                        && !(wants_bulk && stackable && matches!(bulk, Bulk::NotAsked))
-                }
-                _ => true,
-            });
+            let ready = self
+                .open
+                .as_ref()
+                .is_some_and(|o| !matches!(o.art, Art::Waiting))
+                && self.open.as_ref().is_some_and(|o| match &o.content {
+                    Content::Pricing => false,
+                    Content::Ninja { bulk, .. } => {
+                        let stackable = o.item.as_ref().is_some_and(|i| {
+                            matches!(
+                                pricer_core::route::route(i),
+                                pricer_core::route::Route::Exchange { .. }
+                            )
+                        });
+                        !matches!(bulk, Bulk::Asking)
+                            && !(wants_bulk && stackable && matches!(bulk, Bulk::NotAsked))
+                    }
+                    _ => true,
+                });
             state.step(&ctx, ready);
         }
         self.shared

@@ -158,6 +158,14 @@ they are extracted again when a patch changes the game's index. The overlay
 does this by itself when it starts; without an install it shows currency
 names instead. The standalone client (`Content.ggpk`) isn't read.
 
+The item being priced shows its picture in the panel's title, from the same
+files: EE2's item list names each base's, unique's and gem's art (a
+Runemastered or Runeforged base uses the plain one), and for an item the list
+lacks, a trade listing of the same base or unique does. Each picture is
+extracted the first time it is needed (the game's index takes about half a
+second to open, once; a picture about 10 ms) and kept in the cache's
+`icons/items` folder until a patch.
+
 What needs checking by hand, on Windows and in game, is listed in
 [docs/manual-checks.md](docs/manual-checks.md).
 

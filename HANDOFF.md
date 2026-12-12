@@ -17,6 +17,7 @@ first for the rules.
 | M6+ Listing tooltips, `preview` harness, more listings | seen in `preview` pictures, not yet in game | `main` |
 | M6+ EE2 features: seller dots, "×N", price fixing, item filters, pseudo totals, poe.ninja trends, collapse, bulk exchange | seen in mock `preview` pictures; fee rule, afk status, collapse and the exchange seen live | branch `ee2-features` |
 | M6+ Sell-price estimate with confidence | seen in mock `preview` pictures, not live or in game | `better-estimate` (off `ee2-features`) |
+| M6+ Item pictures in the panel's title | seen in mock `preview` pictures (art from this PC's install), not in game | `item-icons` (off `better-estimate`) |
 | M7 Polish, release build | not started | |
 
 `gui-wip`, `currency-icons` and `listing-tooltips` were merged into `main`
@@ -26,7 +27,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -127,6 +128,17 @@ hand is ticked in `docs/manual-checks.md`.
     `SearchFacts` (widened, relaxed: then "at least"), price fixing. All
     thresholds are constants at the top of `estimate.rs`, guessed, not
     tuned against real sales: the user should judge them in game.
+19. **Item pictures** (`items::ItemIndex::art_for`, `items::art_in_listings`,
+    `icons::ItemArt`, `ToUi::ItemArt`): EE2's `items.ndjson` has an icon
+    link for 3,618 of 4,063 entries, and the link's base64 segment names
+    the art (`trade::art_path`, which now takes full links too). 2,169 of
+    the 2,178 files it names are in the install (2026-12-12). Runemastered
+    and Runeforged bases (most of the 445 without a link) use the plain
+    base's. Otherwise a listing with the same base (and unique name) lends
+    its `icon`. The worker extracts beside the check (not aborted with it):
+    the index is opened once for every art EE2 names, and again for one it
+    doesn't. PNGs in `icons/items/`, cleared when `icons::update` sees a new
+    index stamp. `preview` waits for the picture (or its absence).
 
 ## Next steps
 
