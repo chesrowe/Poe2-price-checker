@@ -14,6 +14,9 @@ png.workspace = true
 texture2ddecoder.workspace = true
 thiserror.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-registry.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 

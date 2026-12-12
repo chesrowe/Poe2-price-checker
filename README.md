@@ -218,7 +218,12 @@ stackables names (currency, omens, soul cores, runes and the rest, about 650)
 is decoded and kept as a PNG in the cache's `icons` folder, and
 they are extracted again when a patch changes the game's index. The overlay
 does this by itself when it starts; without an install it shows currency
-names instead. The standalone client (`Content.ggpk`) isn't read.
+names instead. The install is found by itself: Steam's own folder (from
+the registry, or the usual places) and every library it lists, then a
+`SteamLibrary`, `Steam` or `Games\Steam` folder on each drive; with
+several, the one played last. Settings shows the folder found in the empty
+Game folder field; type a folder there to use another. The standalone
+client (`Content.ggpk`) isn't read.
 
 The item being priced shows its picture in the panel's title, from the same
 files: EE2's item list names each base's, unique's and gem's art (a

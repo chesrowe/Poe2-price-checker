@@ -1,6 +1,8 @@
 //! Finding the game's install folder: the one holding `Bundles2/_.index.bin`.
 //!
-//! Steam lists its library folders in `steamapps/libraryfolders.vdf`; the
+//! Steam's own folder comes from the registry (where Steam records it),
+//! then the usual places. Steam lists its library folders in
+//! `steamapps/libraryfolders.vdf`; the
 //! game is `steamapps/common/Path of Exile 2` in one of them. When several
 //! hold it, the one whose index changed last is taken (the one being played).
 //! The standalone client keeps its files in `Content.ggpk`, which isn't read.
@@ -49,25 +51,80 @@ pub fn candidates() -> Vec<PathBuf> {
         libraries.push(drive.join("Steam"));
         libraries.push(drive.join("Games").join("Steam"));
     }
-    let mut out: Vec<PathBuf> = libraries
-        .into_iter()
-        .map(|l| l.join("steamapps").join("common").join(GAME_FOLDER))
-        .collect();
-    out.dedup();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for l in libraries {
+        let game = l.join("steamapps").join("common").join(GAME_FOLDER);
+        if !out.iter().any(|o| same_folder(o, &game)) {
+            out.push(game);
+        }
+    }
     out
 }
 
 fn steam_roots() -> Vec<PathBuf> {
     if cfg!(windows) {
-        vec![
-            PathBuf::from(r"C:\Program Files (x86)\Steam"),
-            PathBuf::from(r"C:\Program Files\Steam"),
-        ]
+        let mut roots = registered_steam();
+        for usual in [r"C:\Program Files (x86)\Steam", r"C:\Program Files\Steam"] {
+            let usual = PathBuf::from(usual);
+            if !roots.iter().any(|r| same_folder(r, &usual)) {
+                roots.push(usual);
+            }
+        }
+        roots
     } else {
         std::env::var_os("HOME")
             .map(|h| vec![PathBuf::from(h).join(".local/share/Steam")])
             .unwrap_or_default()
     }
+}
+
+/// Where Steam says it is installed: the user's `SteamPath`, then the
+/// machine's `InstallPath`. Read only; a missing key is just no answer.
+#[cfg(windows)]
+fn registered_steam() -> Vec<PathBuf> {
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
+    let read = |key: &windows_registry::Key, path: &str, name: &str| {
+        key.open(path).and_then(|k| k.get_string(name)).ok()
+    };
+    let found = [
+        read(CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+        read(
+            LOCAL_MACHINE,
+            r"SOFTWARE\WOW6432Node\Valve\Steam",
+            "InstallPath",
+        ),
+        read(LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+    ];
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for dir in found.into_iter().flatten() {
+        let dir = steam_path(&dir);
+        if !dir.as_os_str().is_empty() && !roots.iter().any(|r| same_folder(r, &dir)) {
+            roots.push(dir);
+        }
+    }
+    roots
+}
+
+#[cfg(not(windows))]
+fn registered_steam() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// A path as Steam writes it in the registry (`c:/program files (x86)/steam`)
+/// in Windows' own form.
+#[cfg(any(windows, test))]
+fn steam_path(value: &str) -> PathBuf {
+    PathBuf::from(
+        value
+            .trim()
+            .trim_end_matches(['/', '\\'])
+            .replace('/', r"\"),
+    )
+}
+
+/// The same folder, as Windows sees names: letter case doesn't count.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
 }
 
 fn drives() -> Vec<PathBuf> {
@@ -118,6 +175,20 @@ mod tests {
             library_paths(vdf),
             [r"C:\Program Files (x86)\Steam", r"F:\SteamLibrary"]
         );
+    }
+
+    #[test]
+    fn steam_registry_paths_take_windows_form_and_compare_without_case() {
+        assert_eq!(
+            steam_path("c:/program files (x86)/steam/"),
+            PathBuf::from(r"c:\program files (x86)\steam")
+        );
+        assert_eq!(steam_path(r" D:\Steam\ "), PathBuf::from(r"D:\Steam"));
+        assert!(same_folder(
+            &steam_path("c:/program files (x86)/steam"),
+            Path::new(r"C:\Program Files (x86)\Steam")
+        ));
+        assert!(!same_folder(Path::new(r"C:\Steam"), Path::new(r"D:\Steam")));
     }
 
     #[test]

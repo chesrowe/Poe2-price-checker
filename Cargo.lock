@@ -3083,6 +3083,7 @@ dependencies = [
  "tempfile",
  "texture2ddecoder",
  "thiserror 2.0.21",
+ "windows-registry",
 ]
 
 [[package]]

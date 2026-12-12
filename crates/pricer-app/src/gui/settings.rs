@@ -17,6 +17,9 @@ pub struct Settings {
     pub session_status: String,
     /// What the update check found, and the release's page if newer.
     pub update_note: Option<(String, Option<String>)>,
+    /// What an empty Game folder means here: the install found, or that
+    /// none was (looked for once, when the window opens).
+    game_found: String,
 }
 
 pub enum Outcome {
@@ -44,7 +47,16 @@ impl Settings {
             session_input: String::new(),
             session_status: String::new(),
             update_note: None,
+            game_found: game_found_hint(pricer_bundle::locate::find(None).as_deref()),
         }
+    }
+}
+
+/// The grey text in an empty Game folder field.
+fn game_found_hint(found: Option<&std::path::Path>) -> String {
+    match found {
+        Some(dir) => format!("found: {}", dir.display()),
+        None => "no Steam install found: type the folder".to_owned(),
     }
 }
 
@@ -157,7 +169,7 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &
                 "Where Path of Exile 2 is installed (the folder holding Bundles2); \
                  its files give the currency icons. Empty: find the Steam install",
             );
-            ui.text_edit_singleline(&mut c.game_dir);
+            ui.add(egui::TextEdit::singleline(&mut c.game_dir).hint_text(&s.game_found));
             ui.end_row();
             ui.label("");
             ui.checkbox(
@@ -289,4 +301,23 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &
         }
     });
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_game_folder_says_what_was_found() {
+        assert_eq!(
+            game_found_hint(Some(std::path::Path::new(
+                r"F:\SteamLibrary\steamapps\common\Path of Exile 2"
+            ))),
+            r"found: F:\SteamLibrary\steamapps\common\Path of Exile 2"
+        );
+        assert_eq!(
+            game_found_hint(None),
+            "no Steam install found: type the folder"
+        );
+    }
 }
