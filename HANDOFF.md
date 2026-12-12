@@ -194,7 +194,11 @@ hand is ticked in `docs/manual-checks.md`.
     by title); a drag uses `StartDrag`, and `market::Drag` saves the place
     once the button has stayed put 0.7 s after a drag (never without one,
     so a window that sits a pixel off its place doesn't rewrite the
-    config). The market window is a normal immediate viewport, like
+    config). The button shows only while the game or one of our windows is
+    the foreground window (`win::game_or_ours_in_front`): a "front" thread
+    looks every 250 ms and wakes the UI only when that changes; a hidden
+    button's window is closed by egui and found again when it is back. The
+    market window is a normal immediate viewport, like
     Settings; the tray has "Market at a glance". `CurrencyList` now takes
     every static category, so about 650 icons are extracted (3.6 s, once).
     `tracing-subscriber`'s `tracing-log` is on, so eframe's own errors

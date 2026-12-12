@@ -187,9 +187,10 @@ extracted the first time it is needed (the game's index takes about half a
 second to open, once; a picture about 10 ms) and kept in the cache's
 `icons/items` folder until a patch.
 
-**Market at a glance:** the overlay keeps a small "Market" button on the
-screen, always on top; drag it anywhere (where it is left is saved in the
-config). It doesn't take the keyboard from the game. A click (or the tray's
+**Market at a glance:** while the game is in front (or one of the overlay's
+own windows is), the overlay shows a small "Market" button, on top of the
+game; it hides when you switch to another program. Drag it anywhere (where it
+is left is saved in the config). It doesn't take the keyboard from the game. A click (or the tray's
 "Market at a glance") opens a window with the rates between divine, exalted
 and chaos, and a tab for each poe.ninja exchange category: Currency, Omens,
 Soul Cores, Runes, Essences, Abyss, Breach, Delirium, Expedition, Fragments,

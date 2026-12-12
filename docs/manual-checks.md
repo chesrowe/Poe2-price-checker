@@ -140,6 +140,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       without a taskbar entry and with `WS_EX_NOACTIVATE`; a click on it
       opens the "Market at a glance" window, whose UI runs (2026-12-12, by
       window messages, with the display asleep: nothing drawn could be seen).
+- [x] The Market button shows only while the game (the window titled
+      `window_title`) or one of the overlay's windows is in front: absent
+      with the game not running, there with `window_title` set to the
+      window in front (2026-12-12, overlay run twice).
+- [ ] Switching from the game to another program hides the button within
+      a quarter second, and switching back shows it.
 - [ ] In game: the Market button shows over the game, clicking it doesn't
       leave the game without the keyboard until the window opens, and the
       window's tabs, filter and charts work.

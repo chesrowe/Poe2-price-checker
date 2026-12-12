@@ -104,6 +104,9 @@ struct Shared {
     config: Mutex<Config>,
     hotkey_id: AtomicU32,
     panel_up: AtomicBool,
+    /// The game (or one of our windows) is the foreground window: the
+    /// Market button shows only then.
+    game_in_front: AtomicBool,
 }
 
 /// The item's picture, as far as the worker got.
@@ -178,6 +181,7 @@ impl App {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
             panel_up: AtomicBool::new(false),
+            game_in_front: AtomicBool::new(false),
         });
 
         // A preview has no tray and no hotkey (the overlay may be running).
@@ -239,6 +243,7 @@ impl App {
             return Ok(app);
         }
         app.register_hotkey(&config.hotkey);
+        spawn_front_thread(Arc::clone(&shared), ctx.clone());
         spawn_hotkey_thread(shared, worker);
         if config.contact().is_none() {
             app.settings = Some(settings::Settings::new(&config));
@@ -674,8 +679,9 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// The Market button (unless turned off) and, when open, the market
-    /// window; asks for the tab shown when it has no answer yet.
+    /// The Market button (unless turned off, and only while the game or one
+    /// of our windows is in front) and, when open, the market window; asks
+    /// for the tab shown when it has no answer yet.
     fn show_market(&mut self, ctx: &egui::Context) {
         if let Some(tab) = self.market.wanted() {
             self.worker.market(tab);
@@ -684,7 +690,7 @@ impl App {
             return;
         }
         let config = self.config();
-        if config.market_button {
+        if config.market_button && self.shared.game_in_front.load(Ordering::Relaxed) {
             let saved = (config.market_x, config.market_y);
             let used = market::button(ctx, saved, self.market.open);
             if used.clicked {
@@ -702,6 +708,11 @@ impl App {
             if let Some(button) = self.market_button {
                 win::set_styles(button, true);
             }
+        } else {
+            // Not drawn this frame, so egui closes its window: find the new
+            // one when it is back.
+            self.market_button = None;
+            self.market.drag = market::Drag::default();
         }
         if self.market.open {
             market::window(ctx, &mut self.market, &mut self.icons);
@@ -750,6 +761,30 @@ impl App {
                 self.settings = Some(settings);
             }
         }
+    }
+}
+
+/// How often the foreground window is looked at, for the Market button.
+const FRONT_EVERY: Duration = Duration::from_millis(250);
+
+/// Watches which window is in front and wakes the UI when the game (or one
+/// of ours) comes to the front or leaves it, so the Market button follows.
+/// Frames are drawn only on a change, not each look.
+fn spawn_front_thread(shared: Arc<Shared>, ctx: egui::Context) {
+    let spawned = std::thread::Builder::new()
+        .name("front".into())
+        .spawn(move || {
+            loop {
+                let title = shared.config.lock().unwrap().window_title.clone();
+                let in_front = win::game_or_ours_in_front(&title);
+                if shared.game_in_front.swap(in_front, Ordering::Relaxed) != in_front {
+                    ctx.request_repaint();
+                }
+                std::thread::sleep(FRONT_EVERY);
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::error!(error = %e, "could not watch the foreground window; the Market button stays hidden");
     }
 }
 

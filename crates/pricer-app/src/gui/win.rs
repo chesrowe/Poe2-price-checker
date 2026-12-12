@@ -8,8 +8,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW,
-    HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    GetWindowThreadProcessId, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 /// A rectangle on the screen, in physical pixels.
@@ -63,6 +63,22 @@ pub fn foreground() -> Option<(Window, String)> {
         let title = String::from_utf16_lossy(&buf[..usize::try_from(n).unwrap_or(0)]);
         Some((Window(hwnd.0 as isize), title))
     }
+}
+
+/// Whether the foreground window is the game (titled exactly `game_title`)
+/// or one of this program's own (the panel, the market window, Settings).
+pub fn game_or_ours_in_front(game_title: &str) -> bool {
+    // SAFETY: plain Win32 queries with a valid out pointer.
+    let ours = unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid == std::process::id()
+    };
+    ours || foreground().is_some_and(|(_, title)| title == game_title)
 }
 
 pub fn cursor() -> (i32, i32) {
