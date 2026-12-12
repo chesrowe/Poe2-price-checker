@@ -169,6 +169,55 @@ async fn a_429_blocks_the_policy_until_retry_after_without_retrying() {
 }
 
 #[tokio::test]
+async fn the_next_program_knows_the_limits_this_one_used() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(
+            with_limits(ResponseTemplate::new(429), "trade-search-request-limit")
+                .insert_header("X-Rate-Limit-Ip-State", "101:10:600")
+                .insert_header("Retry-After", "600"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let disk = || Some(DiskCache::new(dir.path().join("trade")));
+    let first = HttpTradeClient::new(CONTACT, &server.uri(), disk()).unwrap();
+    first
+        .search("Standard", &request("Recurve Bow"))
+        .await
+        .unwrap_err();
+    drop(first);
+
+    // Another `check` started at once: it sends nothing, and says how long.
+    let next = HttpTradeClient::new(CONTACT, &server.uri(), disk()).unwrap();
+    let err = next
+        .search("Standard", &request("Short Bow"))
+        .await
+        .unwrap_err();
+    let NetError::RateLimited { retry_in } = err else {
+        panic!("expected RateLimited, got {err:?}")
+    };
+    assert!(retry_in > Duration::from_secs(590), "{retry_in:?}");
+    assert_eq!(next.requests_sent(), 0);
+
+    // Another site's limits are its own.
+    let other = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json("search.json"))
+        .expect(1)
+        .mount(&other)
+        .await;
+    HttpTradeClient::new(CONTACT, &other.uri(), disk())
+        .unwrap()
+        .search("Standard", &request("Short Bow"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_long_wait_is_refused_rather_than_queued() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

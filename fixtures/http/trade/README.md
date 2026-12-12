@@ -16,5 +16,10 @@ these files are **written by hand** in the shape the website's own calls return
 
 - `static.json`: `GET /api/trade2/data/static`, cut to the whole `Currency`
   category and the first two `Fragments` entries
+- `fetch_recorded.json`: `GET /api/trade2/fetch/{ids}`, two rare Glass Shanks
+  with their properties, mod tiers and sellers' online state. **Anonymised:**
+  account and character names, whisper text and stash tab names were replaced
+  (`Seller1#0001`, `Character1`, `Tab 1`...); prices, mods and times are as
+  recorded.
 
 The poe.ninja files beside them (`../ninja/`) were recorded from the live API.

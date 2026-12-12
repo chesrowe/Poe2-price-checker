@@ -6,11 +6,11 @@
 //! [`MAX_WAIT`] is refused rather than queued, and a 429 blocks the policy
 //! until its `Retry-After`. Nothing is retried.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use pricer_core::trade::{
     CurrencyList, ErrorBody, FetchResponse, FetchResult, League, LeaguesResponse, SearchResult,
@@ -23,7 +23,7 @@ use tokio::time::Instant;
 use crate::cache::{DiskCache, DiskEntry, TtlCache};
 use crate::error::NetError;
 use crate::http::{self, network};
-use crate::rate_limit::{Limiter, Rule, parse_retry_after, read_headers};
+use crate::rate_limit::{Limiter, Rule, Snapshot, parse_retry_after, read_headers};
 
 const SERVICE: &str = "the trade site";
 
@@ -48,8 +48,18 @@ pub const FETCH_BATCH: usize = 10;
 pub const LEAGUES_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 pub const STATS_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// The limiters' file in the trade cache folder, so that the next program
+/// (another `check` or `preview`) knows what this one used.
+pub const LIMITS_FILE: &str = "rate_limits.json";
+
+/// Each site's (by base URL) limiters, as [`LIMITS_FILE`] holds them.
+type SavedLimits = BTreeMap<String, BTreeMap<Policy, Snapshot>>;
+
 /// Which limits a request counts against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum Policy {
     Search,
     Fetch,
@@ -72,6 +82,48 @@ impl Policy {
     }
 }
 
+/// The limiters a program before this one left for `base`.
+fn load_limiters(disk: &DiskCache, base: &str) -> HashMap<Policy, Limiter> {
+    let Some(text) = disk.read_file(LIMITS_FILE) else {
+        return HashMap::new();
+    };
+    let saved: SavedLimits = match serde_json::from_str(&text) {
+        Ok(saved) => saved,
+        Err(e) => {
+            tracing::warn!(error = %e, "the saved rate limits can't be read; starting afresh");
+            return HashMap::new();
+        }
+    };
+    let (now, wall) = (Instant::now(), SystemTime::now());
+    saved
+        .get(base)
+        .into_iter()
+        .flatten()
+        .map(|(policy, snapshot)| (*policy, Limiter::restore(snapshot, now, wall)))
+        .collect()
+}
+
+/// Keeps `limiters` on disk for the next program; other sites' are kept.
+fn save_limiters(disk: &DiskCache, base: &str, limiters: &HashMap<Policy, Limiter>, now: Instant) {
+    let wall = SystemTime::now();
+    let mut saved: SavedLimits = disk
+        .read_file(LIMITS_FILE)
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    saved.insert(
+        base.to_owned(),
+        limiters
+            .iter()
+            .map(|(policy, limiter)| (*policy, limiter.snapshot(now, wall)))
+            .collect(),
+    );
+    let written = serde_json::to_vec(&saved)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| disk.write_file(LIMITS_FILE, &bytes));
+    if let Err(e) = written {
+        tracing::warn!(error = %e, "the rate limits could not be saved");
+    }
+}
 /// What the price check needs from the trade site.
 pub trait TradeClient {
     fn leagues(&self) -> impl Future<Output = Result<Vec<League>, NetError>> + Send;
@@ -111,10 +163,14 @@ impl HttpTradeClient {
             service: SERVICE,
             message: format!("bad base URL: {e}"),
         })?;
+        let limiters = disk
+            .as_ref()
+            .map(|d| load_limiters(d, base.as_str()))
+            .unwrap_or_default();
         Ok(Self {
             http: http::client(contact_email)?,
             base,
-            limiters: Mutex::new(HashMap::new()),
+            limiters: Mutex::new(limiters),
             searches: Mutex::new(TtlCache::new(RESULT_TTL)),
             fetches: Mutex::new(TtlCache::new(RESULT_TTL)),
             disk,
@@ -219,6 +275,9 @@ impl HttpTradeClient {
                     retry_after.unwrap_or(penalty.max(Duration::from_secs(60))),
                     now,
                 );
+            }
+            if let Some(disk) = &self.disk {
+                save_limiters(disk, self.base.as_str(), &limiters, now);
             }
         }
         if too_many {

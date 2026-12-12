@@ -461,6 +461,15 @@ pub struct Listing {
 pub struct Account {
     #[serde(default)]
     pub name: String,
+    /// Present (`{"league": ...}`) while the seller is online.
+    #[serde(default)]
+    pub online: Option<Online>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Online {
+    #[serde(default)]
+    pub league: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -486,32 +495,251 @@ pub struct FetchedItem {
     #[serde(default)]
     pub corrupted: bool,
     #[serde(default)]
+    pub properties: Vec<Property>,
+    #[serde(default)]
+    pub enchant_mods: Vec<ModText>,
+    #[serde(default)]
+    pub rune_mods: Vec<ModText>,
+    #[serde(default)]
     pub implicit_mods: Vec<ModText>,
     #[serde(default)]
+    pub fractured_mods: Vec<ModText>,
+    #[serde(default)]
     pub explicit_mods: Vec<ModText>,
+    #[serde(default)]
+    pub desecrated_mods: Vec<ModText>,
+    #[serde(default)]
+    pub crafted_mods: Vec<ModText>,
     #[serde(default)]
     pub note: Option<String>,
 }
 
-/// A mod as the fetch endpoint lists it: a plain line, or an object with one.
+/// An item property: `name` with its `values` (`[text, display type]`).
+/// `display_mode` 3 means `name` holds `{0}`-style places for the values.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Property {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub values: Vec<(String, serde_json::Value)>,
+    #[serde(default)]
+    pub display_mode: u32,
+}
+
+impl Property {
+    /// As the game shows it, markup removed: `Physical Damage: 9-18`, or
+    /// just `Dagger` for a property without values.
+    pub fn text(&self) -> String {
+        let name = plain_text(&self.name);
+        let values: Vec<&str> = self.values.iter().map(|(v, _)| v.as_str()).collect();
+        if values.is_empty() {
+            return name;
+        }
+        if self.display_mode == 3 {
+            let mut out = name;
+            for (i, v) in values.iter().enumerate() {
+                out = out.replace(&format!("{{{i}}}"), v);
+            }
+            return out;
+        }
+        format!("{name}: {}", values.join(", "))
+    }
+}
+
+/// A mod as the fetch endpoint lists it: a plain line, or an object with one
+/// and the mods behind it (each with its tier, e.g. `P8`, `S3`).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ModText {
     Text(String),
-    Rich { description: String },
+    Rich {
+        description: String,
+        #[serde(default)]
+        mods: Vec<ModInfo>,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ModInfo {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub tier: Option<String>,
 }
 
 impl ModText {
+    /// The line as sent, markup included (`Adds 5 to 11 [Physical|Physical] Damage`).
     pub fn text(&self) -> &str {
         match self {
-            Self::Text(t) | Self::Rich { description: t } => t,
+            Self::Text(t) | Self::Rich { description: t, .. } => t,
         }
     }
+
+    /// The tier of the mod behind the line (`P8`), when there is one.
+    pub fn tier(&self) -> Option<&str> {
+        match self {
+            Self::Text(_) => None,
+            Self::Rich { mods, .. } => mods.iter().find_map(|m| m.tier.as_deref()),
+        }
+    }
+}
+
+/// What a listed item is, ready to show: its name, properties and mods,
+/// markup removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ItemDetails {
+    /// `Grim Sever, Glass Shank`, or the base alone.
+    pub title: String,
+    pub properties: Vec<String>,
+    /// In the game's order: enchants and runes, implicits, then the rest.
+    pub mods: Vec<ModLine>,
+    pub corrupted: bool,
+    /// The seller's price note, e.g. `~price 1 alch`.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModLine {
+    pub text: String,
+    pub kind: ModGroup,
+    /// `P8` (prefix, tier 8), `S3` (suffix)...
+    pub tier: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ModGroup {
+    Enchant,
+    Rune,
+    Implicit,
+    Fractured,
+    Explicit,
+    Desecrated,
+    Crafted,
+}
+
+impl FetchedItem {
+    pub fn details(&self) -> ItemDetails {
+        let title = match (self.name.trim(), self.type_line.trim()) {
+            ("", base) => base.to_owned(),
+            (name, base) => format!("{name}, {base}"),
+        };
+        let groups = [
+            (ModGroup::Enchant, &self.enchant_mods),
+            (ModGroup::Rune, &self.rune_mods),
+            (ModGroup::Implicit, &self.implicit_mods),
+            (ModGroup::Fractured, &self.fractured_mods),
+            (ModGroup::Explicit, &self.explicit_mods),
+            (ModGroup::Desecrated, &self.desecrated_mods),
+            (ModGroup::Crafted, &self.crafted_mods),
+        ];
+        let mods = groups
+            .into_iter()
+            .flat_map(|(kind, lines)| {
+                lines.iter().map(move |m| ModLine {
+                    text: plain_text(m.text()),
+                    kind,
+                    tier: m.tier().map(str::to_owned),
+                })
+            })
+            .collect();
+        ItemDetails {
+            title,
+            properties: self.properties.iter().map(Property::text).collect(),
+            mods,
+            corrupted: self.corrupted,
+            note: self.note.clone().filter(|n| !n.trim().is_empty()),
+        }
+    }
+}
+
+/// The site's text without its markup: `[Physical|Physical] Damage` and
+/// `[Physical] Damage` both read `Physical Damage` (the part after `|` is
+/// what the game shows).
+pub fn plain_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let Some(close) = rest[open..].find(']').map(|c| open + c) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        let inner = &rest[open + 1..close];
+        out.push_str(inner.rsplit('|').next().unwrap_or(inner));
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_recorded_fetch_reads_with_properties_tiers_and_online_state() {
+        let json = include_str!("../../../fixtures/http/trade/fetch_recorded.json");
+        let r: FetchResponse = serde_json::from_str(json).unwrap();
+        let first = r.result[0].as_ref().unwrap();
+        assert!(first.listing.account.online.is_some());
+        let item = &first.item;
+        assert_eq!(
+            item.properties
+                .iter()
+                .map(Property::text)
+                .collect::<Vec<_>>(),
+            [
+                "Dagger",
+                "Physical Damage: 9-18",
+                "Cold Damage: 2-3",
+                "Critical Hit Chance: 15.00%",
+                "Attacks per Second: 1.85"
+            ]
+        );
+        let first_mod = &item.explicit_mods[0];
+        assert_eq!(plain_text(first_mod.text()), "Adds 5 to 11 Physical Damage");
+        assert_eq!(first_mod.tier(), Some("P8"));
+
+        let details = item.details();
+        assert_eq!(details.title, "Grim Sever, Glass Shank");
+        assert_eq!(
+            details
+                .mods
+                .iter()
+                .map(|m| (m.text.as_str(), m.kind, m.tier.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "Adds 5 to 11 Physical Damage",
+                    ModGroup::Explicit,
+                    Some("P8")
+                ),
+                ("Adds 2 to 3 Cold Damage", ModGroup::Explicit, Some("P10")),
+                ("+21 to Accuracy Rating", ModGroup::Explicit, Some("P9")),
+                ("+7 to Intelligence", ModGroup::Explicit, Some("S8")),
+            ]
+        );
+        assert_eq!(details.note, None, "an empty note is no note");
+        let second = r.result[1].as_ref().unwrap().item.details();
+        assert_eq!(second.note.as_deref(), Some("~price 1 alch"));
+    }
+
+    #[test]
+    fn markup_is_removed_and_placeholders_filled() {
+        assert_eq!(
+            plain_text("[Critical|Critical Hit] Chance"),
+            "Critical Hit Chance"
+        );
+        assert_eq!(plain_text("no markup"), "no markup");
+        assert_eq!(plain_text("[unclosed"), "[unclosed");
+        let stack = Property {
+            name: "Stack Size: {0}".into(),
+            values: vec![("3/10".into(), serde_json::Value::from(0))],
+            display_mode: 3,
+        };
+        assert_eq!(stack.text(), "Stack Size: 3/10");
+    }
 
     #[test]
     fn the_currency_list_names_each_icon_s_game_file() {

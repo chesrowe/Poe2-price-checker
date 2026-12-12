@@ -28,9 +28,12 @@ session**: it says where the work stands and what to do next.
 6. **Be gentle with poe.ninja.** Use ETags, keep answers on disk, refresh each
    one at most hourly, and send no more than about 30 requests an hour.
 7. **No credentials.** Never ask for a password or POESESSID.
-8. **Per price check:** one search, then at most two fetches of 10 (the second
-   only if the first 10 come from fewer than 7 sellers). Never more than 20
-   listings.
+8. **Per price check:** at most three searches (the first; again as
+   `available` if instant buyout finds fewer than 5; again without the
+   lowest-tier mod if nothing matches). Then fetches of 10, in order, until
+   the listings come from at least 10 sellers, never more than 100 listings
+   (EE2's ceiling). A refused or failed fetch ends the fetching; what was
+   found is kept. (The user relaxed the old 20-listing cap on 2026-12-11.)
 9. **No test reaches a live server by default.** Live checks are `#[ignore]`
    tests, run by hand with `--ignored`.
 10. **If the trade site starts answering with HTML 403 challenge pages,
@@ -75,6 +78,7 @@ data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded) and trade answers (hand-written)
 docs/             spec.md, manual-checks.md
+scripts/          mock_trade.py: a stand-in trade site for `preview`
 ```
 
 `pricer-core` must stay free of I/O and async. Windows-only crates (eframe,
@@ -91,8 +95,17 @@ cargo fmt --all -- --check                              # default rustfmt
 cargo +1.88 check --workspace --all-targets             # MSRV (rust-version = 1.88)
 cargo run -p pricer-app -- check --file fixtures/items/ee2_rare_item.txt
 cargo run --release -p pricer-app                       # the overlay (Windows)
+cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_item.txt --out panel.png --hover 0
 ```
 
+- **Looking at the panel yourself:** `preview` (Windows) prices an item with
+  the overlay's code and saves the panel as a PNG (egui's rendered frame, so
+  it works with the display asleep); `--hover N` opens listing N's tooltip.
+  Each run sends real trade requests: space the runs out, and the limiter's
+  state is kept in the cache (`trade/rate_limits.json`) between runs. Put
+  the pictures in the scratchpad, not the repo.
+  Offline: `scripts/mock_trade.py` serves the trade fixtures (see its
+  docstring); prefer it while iterating on the panel's look.
 - **Live checks**, run by hand: `POE2_PRICER_CONTACT=you@example.com cargo
   test -p pricer-net --test live -- --ignored --nocapture`.
 - **Snapshots** use insta. After an intended change, run

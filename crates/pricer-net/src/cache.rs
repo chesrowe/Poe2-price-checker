@@ -103,6 +103,16 @@ impl DiskCache {
         write_atomically(&meta_path, serde_json::to_string(&meta)?.as_bytes())
     }
 
+    /// A file of the program's own kept beside the entries (not an answer).
+    pub fn read_file(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.dir.join(name)).ok()
+    }
+
+    /// Writes one of the program's own files, whole or not at all.
+    pub fn write_file(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        fs::create_dir_all(&self.dir)?;
+        write_atomically(&self.dir.join(name), bytes)
+    }
     /// Marks an entry fetched now, keeping its body (a 304 Not Modified).
     pub fn touch(&self, key: &str, entry: &DiskEntry) -> io::Result<DiskEntry> {
         let fresh = DiskEntry {

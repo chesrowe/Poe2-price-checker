@@ -12,6 +12,7 @@
 
 mod capture;
 mod panel;
+mod preview;
 mod settings;
 mod textures;
 mod win;
@@ -35,15 +36,37 @@ use tray_icon::{TrayIcon, TrayIconBuilder};
 
 use crate::paths::Paths;
 use panel::{Action, Content};
+pub use preview::Preview;
 use win::Window;
 use worker::{Anchor, ToUi, Worker};
 
 /// Physical pixels between the cursor and the panel.
 const CURSOR_OFFSET: i32 = 16;
+/// The height, in points, the panel is laid out in (the window then fits it).
+const PANEL_ROOM: f32 = 4000.0;
 /// Where the idle panel waits.
 const IDLE_POS: i32 = -32_000;
 
 pub fn run(config: Config, paths: Paths) -> Result<()> {
+    launch(config, paths, None)
+}
+
+/// Prices `job`'s item in the panel, saves a screenshot and quits: no tray,
+/// no hotkey. Fails if no screenshot was written.
+pub fn preview(config: Config, paths: Paths, job: Preview) -> Result<()> {
+    let out = job.out.clone();
+    if out.exists() {
+        std::fs::remove_file(&out)?;
+    }
+    launch(config, paths, Some(job))?;
+    if out.is_file() {
+        Ok(())
+    } else {
+        Err(anyhow!("no screenshot was taken (the log says why)"))
+    }
+}
+
+fn launch(config: Config, paths: Paths, job: Option<Preview>) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("poe2-pricer")
@@ -67,7 +90,7 @@ pub fn run(config: Config, paths: Paths) -> Result<()> {
         "poe2-pricer",
         options,
         Box::new(move |cc| {
-            App::new(cc, config, paths)
+            App::new(cc, config, paths, job)
                 .map(|app| Box::new(app) as Box<dyn eframe::App>)
                 .map_err(Into::into)
         }),
@@ -91,6 +114,9 @@ struct Open {
     entered: bool,
     focused: bool,
     placed: Option<(i32, i32, i32, i32)>,
+    /// Room above the panel, in points, for a tooltip that doesn't fit
+    /// below it (near the screen's bottom).
+    pad: f32,
 }
 
 struct MenuIds {
@@ -118,10 +144,17 @@ struct App {
     game: Option<Window>,
     settings: Option<settings::Settings>,
     icons: textures::Icons,
+    /// `poe2-pricer preview`'s job, when that is what runs.
+    preview: Option<preview::State>,
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, config: Config, paths: Paths) -> Result<Self> {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        config: Config,
+        paths: Paths,
+        job: Option<Preview>,
+    ) -> Result<Self> {
         let ctx = cc.egui_ctx.clone();
         ctx.set_visuals(egui::Visuals::dark());
         let (tx, rx) = channel();
@@ -132,7 +165,20 @@ impl App {
             panel_up: AtomicBool::new(false),
         });
 
-        let (menu, tray, menu_rx) = tray(&ctx);
+        // A preview has no tray and no hotkey (the overlay may be running).
+        let (menu, tray, menu_rx) = if job.is_some() {
+            let none = || MenuId::new("");
+            let menu = MenuIds {
+                price_clipboard: none(),
+                settings: none(),
+                reload: none(),
+                logs: none(),
+                quit: none(),
+            };
+            (menu, None, channel().1)
+        } else {
+            tray(&ctx)
+        };
         let icons = textures::Icons::new(paths.cache_dir.clone());
         let mut app = Self {
             paths,
@@ -142,9 +188,13 @@ impl App {
             menu_rx,
             menu,
             _tray: tray,
-            hotkeys: GlobalHotKeyManager::new()
-                .inspect_err(|e| tracing::error!(error = %e, "no global hotkeys"))
-                .ok(),
+            hotkeys: if job.is_some() {
+                None
+            } else {
+                GlobalHotKeyManager::new()
+                    .inspect_err(|e| tracing::error!(error = %e, "no global hotkeys"))
+                    .ok()
+            },
             hotkey: None,
             hotkey_status: String::new(),
             window: None,
@@ -152,7 +202,17 @@ impl App {
             game: None,
             settings: None,
             icons,
+            preview: None,
         };
+        if let Some(job) = job {
+            let anchor = Anchor {
+                cursor: job.at,
+                area: win::work_area_at(job.at.0, job.at.1),
+            };
+            app.price_text_at(job.text.clone(), anchor);
+            app.preview = Some(preview::State::new(job));
+            return Ok(app);
+        }
         app.register_hotkey(&config.hotkey);
         spawn_hotkey_thread(shared, worker);
         if config.contact().is_none() {
@@ -281,6 +341,11 @@ impl App {
             cursor: (x, y),
             area: win::work_area_at(x, y),
         };
+        self.price_text_at(text, anchor);
+    }
+
+    /// Prices item text, opening the panel by `anchor`.
+    fn price_text_at(&self, text: String, anchor: Anchor) {
         match pricer_core::parse(&text) {
             Ok(item) => self.worker.check(item, anchor),
             Err(e) => self.worker.fail(
@@ -296,6 +361,8 @@ impl App {
         let Some(window) = self.window else { return };
         let ctx = ui.ctx().clone();
         let timeout = Duration::from_secs(u64::from(self.config().overlay_timeout_secs));
+        let previewing = self.preview.is_some();
+        let force_tooltip = self.preview.as_ref().and_then(|p| p.job().hover_row);
         let Some(open) = self.open.as_mut() else {
             return;
         };
@@ -306,24 +373,64 @@ impl App {
             .stroke(egui::Stroke::new(1.0, Color32::from_rgb(120, 96, 50)))
             .corner_radius(8.0)
             .inner_margin(10.0);
-        let shown = frame.show(ui, |ui| {
-            ui.set_width(panel::WIDTH);
-            panel::draw(ui, open.item.as_ref(), &mut open.content, &mut self.icons)
-        });
+        // Laid out with room to spare below, not in the window's height: the
+        // window is sized to the panel, so a panel limited by the window (the
+        // listings' scroll area shrinks to fit) would never grow.
+        let room = egui::Rect::from_min_size(
+            ui.max_rect().min + egui::vec2(0.0, open.pad),
+            egui::vec2(ui.max_rect().width(), PANEL_ROOM),
+        );
+        let shown = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+                frame.show(ui, |ui| {
+                    ui.set_width(panel::WIDTH);
+                    panel::draw(
+                        ui,
+                        open.item.as_ref(),
+                        &mut open.content,
+                        &mut self.icons,
+                        force_tooltip,
+                    )
+                })
+            })
+            .inner;
         let action = shown.inner;
 
         // Size the window to the panel and keep it by the cursor.
         let ppp = ctx.pixels_per_point();
-        let size = shown.response.rect.size() * ppp;
-        let size = (size.x.ceil() as i32 + 1, size.y.ceil() as i32 + 1);
+        let panel_rect = shown.response.rect;
+        let px = |points: f32| (points * ppp).ceil() as i32;
+        let panel_size = (px(panel_rect.width()), px(panel_rect.height()));
         let area = open.anchor.area.unwrap_or(win::Area {
             left: 0,
             top: 0,
             right: 1920,
             bottom: 1080,
         });
-        let (x, y) = win::panel_position(open.anchor.cursor, size, CURSOR_OFFSET, area);
+        // Placed by the panel alone, so a tooltip never moves it (out from
+        // under the pointer, which would close the tooltip and move it back).
+        let (x, y) = win::panel_position(open.anchor.cursor, panel_size, CURSOR_OFFSET, area);
+        // A listing's tooltip can only be drawn inside the window: the window
+        // grows down to hold it, as far as the screen goes, then up, with the
+        // panel drawn lower in it so it stays where it is on the screen.
+        let needed = panel::take_tooltip_bottom(&ctx).map(|b| px(b - panel_rect.min.y));
+        let (above, height) = match needed {
+            Some(needed) if needed > panel_size.1 => {
+                let down = needed.min(area.bottom - y).max(panel_size.1);
+                let up = (needed - down).clamp(0, (y - area.top).max(0));
+                (up, down + up)
+            }
+            _ => (0, panel_size.1),
+        };
+        let pad = above as f32 / ppp;
+        if (pad - open.pad).abs() > 0.5 {
+            // Draw this frame again with the panel where it belongs.
+            open.pad = pad;
+            ctx.request_discard("room for a listing's tooltip");
+        }
+        let (y, size) = (y - above, (panel_size.0, height));
         if open.placed != Some((x, y, size.0, size.1)) {
+            tracing::debug!(w = size.0, h = size.1, "sizing the panel's window");
             win::place(window, x, y, size.0, size.1);
             open.placed = Some((x, y, size.0, size.1));
         }
@@ -342,8 +449,9 @@ impl App {
             win::activate(window);
         }
         open.entered |= hovered;
-        let left = open.entered && !hovered && !open.focused;
-        let timed_out = !open.entered && open.opened.elapsed() >= timeout;
+        // A preview stays until its screenshot is taken.
+        let left = !previewing && open.entered && !hovered && !open.focused;
+        let timed_out = !previewing && !open.entered && open.opened.elapsed() >= timeout;
 
         if let Content::Error {
             retry_at: Some(_), ..
@@ -392,6 +500,7 @@ impl Open {
             entered: false,
             focused: false,
             placed: None,
+            pad: 0.0,
         }
     }
 }
@@ -438,6 +547,13 @@ impl eframe::App for App {
             win::set_styles(window, !self.open.as_ref().is_some_and(|o| o.focused));
         }
         self.show_panel(ui);
+        if let Some(state) = &mut self.preview {
+            let ready = self
+                .open
+                .as_ref()
+                .is_some_and(|o| !matches!(o.content, Content::Pricing));
+            state.step(&ctx, ready);
+        }
         self.shared
             .panel_up
             .store(self.open.is_some(), Ordering::Relaxed);

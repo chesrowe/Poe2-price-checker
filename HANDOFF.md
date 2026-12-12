@@ -13,17 +13,17 @@ first for the rules.
 | M4 Router, price summary, `check` | done, live prices seen | `main` |
 | M5 Hotkey + capture | works in game | `main` |
 | M6 Overlay panel, tray, settings | works in game; some checks left | `main` |
-| M6+ Currency icons from the game's files | works in game | branch `currency-icons` |
+| M6+ Currency icons from the game's files | works in game | `main` |
+| M6+ Listing tooltips, `preview` harness, more listings | seen in `preview` pictures, not yet in game | branch `listing-tooltips` |
 | M7 Polish, release build | not started | |
 
-`gui-wip` was merged into `main` and pushed on 2026-12-11; CI passed on
-Ubuntu, Windows and MSRV 1.88. `currency-icons` (local, **not pushed** at
-the time of writing) builds on Windows: 145 tests pass, 4 ignored (live),
-clippy `-D warnings` and fmt are clean; its MSRV build is unchecked (CI does
-it; no 1.88 toolchain on the PC). What has been seen by hand is ticked in
-`docs/manual-checks.md`.
+`gui-wip` and then `currency-icons` were merged into `main` and pushed on
+2026-12-11; CI passed on Ubuntu, Windows and MSRV 1.88 both times.
+`listing-tooltips` is local and not pushed: all tests pass, clippy and fmt
+are clean, the cross-platform crates build on 1.88. What has been seen by
+hand is ticked in `docs/manual-checks.md`.
 
-### What this session changed (items 1-4 on `main`, 5 on `currency-icons`)
+### What this session changed (items 1-5 on `main`, 6-9 on `listing-tooltips`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -48,15 +48,38 @@ it; no 1.88 toolchain on the PC). What has been seen by hand is ticked in
    runs it on every reload; the panel draws an icon after each amount. New
    key `game_dir`, new command `poe2-pricer icons`. Seen working in game.
    The standalone client's `Content.ggpk` isn't supported.
+6. **Listing tooltips**: hovering a listing row shows the item: title,
+   properties, mods coloured by kind with their tiers (`P8`, `S3`), corrupted,
+   the seller's note and online state (`trade::ItemDetails`, carried on
+   `price::Listing.details`). A tooltip taller than the panel grows the window.
+   Fixture `fetch_recorded.json` is a real fetch, anonymised.
+7. **More listings** (the user relaxed rule 8 on 2026-12-11): fetches of 10
+   go on until the listings come from 10 sellers, at most 100 (EE2's ceiling);
+   a failed later fetch keeps what was found.
+8. **`poe2-pricer preview`**: prices an item text with the overlay's code,
+   opens the panel, optionally forces listing N's tooltip (`--hover N`), saves
+   egui's rendered frame as a PNG and quits. Lets a session look at the panel
+   without the game. The window is now sized to the panel exactly (it was
+   1 px wider and taller, with a transparent strip).
+9. **Rate limits kept on disk** (`cache/trade/rate_limits.json`): back-to-back
+   `preview` runs got a 429 with a 600 s Fetch penalty on 2026-12-11, because
+   each new process started blind. Limiters are now saved after every trade
+   response and restored at start, penalties included, per site.
 
 ## Next steps
 
-1. **Merge `currency-icons` into `main` and push** (ask the user first),
-   then check CI, MSRV included, on all three jobs.
-2. **The rest of M6** (`docs/manual-checks.md`): the other ways the panel
+1. **The user checks the tooltips in game**, then merge `listing-tooltips`
+   into `main` and push (ask first), and check CI.
+2. **Features from EE2** the user may want (researched 2026-12-11): a status
+   dot per row (online/afk/instant buyout), merging a seller's repeated
+   listings into one row with "xN", more toggles (item level, quality,
+   sockets, corrupted, class vs base), pseudo totals, listed-within and
+   currency filters with the "price fixed" warning, poe.ninja trends, bulk
+   exchange.
+3. **The rest of M6** (`docs/manual-checks.md`): the other ways the panel
    closes, editing a filter and searching again, the tray menu, mixed-DPI
    monitors.
-3. **Decisions for the user** (below), then M7.
+4. **Decisions for the user** (below), then M7.
 
 ## Open decisions
 
@@ -64,10 +87,7 @@ it; no 1.88 toolchain on the PC). What has been seen by hand is ticked in
   from every program while the overlay runs. EE2 listens without taking
   the key (a low-level keyboard hook). Options: tell users to pick an unused
   hotkey, or switch to a hook.
-- **Searches per check.** CLAUDE.md's rule 8 says one search per check, but
-  the spec asks for two retries (the `available` fallback and dropping the
-  lowest-tier mod), so a check may now send up to three searches. The rule's
-  wording may need updating.
+
 - **Clipboard restore** wasn't confirmed in game; the user called it minor.
 - **The hotkey closes an open panel** (as the spec says), so a second item
   takes two presses. Ask whether a new press should price the new item.

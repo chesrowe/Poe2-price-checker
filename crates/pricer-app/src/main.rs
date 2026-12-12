@@ -63,6 +63,22 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Price an item in the overlay's panel and save a screenshot of it, then
+    /// quit (Windows). No game, hotkey or mouse needed.
+    Preview {
+        /// A file holding the item text the game copied (`-` for standard input).
+        #[arg(long)]
+        file: PathBuf,
+        /// The PNG to write.
+        #[arg(long)]
+        out: PathBuf,
+        /// Show this listing's tooltip, as if hovered (0 is the first row).
+        #[arg(long)]
+        hover: Option<usize>,
+        /// Where the "cursor" is, in screen pixels: the panel opens beside it.
+        #[arg(long, num_args = 2, value_names = ["X", "Y"], default_values_t = [200, 150])]
+        at: Vec<i32>,
+    },
     /// Extract the currency icons from the game's files into the cache folder.
     /// The overlay does this by itself; this shows what happens.
     Icons,
@@ -128,6 +144,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 ExitCode::FAILURE
             })
         }
+        Some(Command::Preview {
+            file,
+            out,
+            hover,
+            at,
+        }) => preview(&paths, &config_path, &file, out, hover, (at[0], at[1])),
         Some(Command::Icons) => {
             let config = load_config(&config_path)?.config;
             let pricer =
@@ -215,6 +237,43 @@ fn init_logging(log_dir: Option<&std::path::Path>) {
         .with(stderr)
         .with(file)
         .init();
+}
+
+#[cfg(windows)]
+fn preview(
+    paths: &paths::Paths,
+    config_path: &std::path::Path,
+    file: &std::path::Path,
+    out: PathBuf,
+    hover_row: Option<usize>,
+    at: (i32, i32),
+) -> Result<ExitCode> {
+    let config = load_config(config_path)?.config;
+    let text = if file.as_os_str() == "-" {
+        std::io::read_to_string(std::io::stdin()).context("reading standard input")?
+    } else {
+        std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?
+    };
+    let job = gui::Preview {
+        text,
+        out,
+        hover_row,
+        at,
+    };
+    gui::preview(config, paths.clone(), job)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(not(windows))]
+fn preview(
+    _paths: &paths::Paths,
+    _config_path: &std::path::Path,
+    _file: &std::path::Path,
+    _out: PathBuf,
+    _hover_row: Option<usize>,
+    _at: (i32, i32),
+) -> Result<ExitCode> {
+    anyhow::bail!("preview needs the Windows overlay")
 }
 
 #[cfg(windows)]

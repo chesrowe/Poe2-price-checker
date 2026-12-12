@@ -81,7 +81,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [x] With the cache's `icons` folder deleted, starting the overlay logs
       "currency icons extracted" and prices show currency icons.
 - [ ] After a game patch, the icons are extracted again (the log says so).
-
+- [ ] Hovering a listing row in game shows that item's tooltip: properties,
+      mods with tiers, note, seller online or offline. It closes when the
+      mouse leaves the row, and a tall one is not cut off.
+- [x] `poe2-pricer preview --hover 0` saves a picture of the panel with the
+      first listing's tooltip (seen 2026-12-11, display asleep too).
+- [ ] Two `check` runs in a row: the second waits for, or refuses with, the
+      limits the first used (`trade/rate_limits.json` in the cache).
 ## M7: release (to come)
 
 - [ ] The release `.exe` runs on a PC without Rust installed.

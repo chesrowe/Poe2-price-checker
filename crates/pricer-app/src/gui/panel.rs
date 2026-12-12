@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::ParsedItem;
 use pricer_core::item::Rarity;
-use pricer_core::price::{Money, age_text, amount_text};
+use pricer_core::price::{Listing, Money, age_text, amount_text};
 use pricer_core::query::QueryPlan;
 use pricer_net::pricer::{NinjaQuote, TradeQuote};
 
@@ -45,6 +45,7 @@ pub fn draw(
     item: Option<&ParsedItem>,
     content: &mut Content,
     icons: &mut Icons,
+    force_tooltip: Option<usize>,
 ) -> Option<Action> {
     let mut action = None;
     ui.horizontal(|ui| {
@@ -85,7 +86,7 @@ pub fn draw(
             quote,
             plan,
             searching,
-        } => trade(ui, quote, plan, *searching, icons),
+        } => trade(ui, quote, plan, *searching, icons, force_tooltip),
     };
     action.or(inner)
 }
@@ -104,7 +105,13 @@ const BIG: f32 = 16.0;
 
 /// An amount followed by its currency's icon (from the game's files), or
 /// the amount and the currency's short name when there is no icon.
-fn money(ui: &mut Ui, icons: &mut Icons, m: &Money, color: Color32, size: Option<f32>) {
+fn money(
+    ui: &mut Ui,
+    icons: &mut Icons,
+    m: &Money,
+    color: Color32,
+    size: Option<f32>,
+) -> egui::Response {
     let body = ui
         .style()
         .text_styles
@@ -124,11 +131,10 @@ fn money(ui: &mut Ui, icons: &mut Icons, m: &Money, color: Color32, size: Option
                     egui::Image::new(&icon).fit_to_exact_size(egui::vec2(size * 1.35, size * 1.35)),
                 )
                 .on_hover_text(&m.currency);
-            });
+            })
+            .response
         }
-        None => {
-            ui.label(text(m.to_string()));
-        }
+        None => ui.label(text(m.to_string())),
     }
 }
 
@@ -183,6 +189,7 @@ fn trade(
     plan: &mut QueryPlan,
     searching: bool,
     icons: &mut Icons,
+    force_tooltip: Option<usize>,
 ) -> Option<Action> {
     let mut action = None;
     let s = &quote.summary;
@@ -264,37 +271,144 @@ fn trade(
                 .spacing([12.0, 2.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    for l in &s.listings {
+                    for (i, l) in s.listings.iter().enumerate() {
                         let shown = l.shown.as_ref().unwrap_or(&l.price);
-                        money(ui, icons, shown, PRICE, None);
+                        let mut row = money(ui, icons, shown, PRICE, None);
                         // The listed price only when it was in another currency.
-                        match l.converted_from() {
+                        row |= match l.converted_from() {
                             Some(listed) => money(ui, icons, listed, MUTED, None),
-                            None => {
-                                ui.label("");
-                            }
-                        }
-                        ui.label(l.age.map(age_text).unwrap_or_default());
-                        ui.label(
+                            None => ui.label(""),
+                        };
+                        row |= ui.label(l.age.map(age_text).unwrap_or_default());
+                        row |= ui.label(
                             l.item_level
                                 .map(|i| format!("ilvl {i}"))
                                 .unwrap_or_default(),
                         );
                         // The last column takes the width left, so the
                         // stripes span the panel.
-                        ui.horizontal(|ui| {
-                            ui.label(if l.corrupted {
-                                RichText::new("corrupted").color(BAD)
-                            } else {
-                                RichText::new("")
-                            });
-                            ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
-                        });
+                        row |= ui
+                            .horizontal(|ui| {
+                                ui.label(if l.corrupted {
+                                    RichText::new("corrupted").color(BAD)
+                                } else {
+                                    RichText::new("")
+                                });
+                                ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
+                            })
+                            .response;
                         ui.end_row();
+                        // Hovering anywhere on the row shows the item
+                        // (`preview --hover` shows it without a mouse).
+                        let row = ui.interact(
+                            row.rect,
+                            ui.scope_id().with(("listing", i)),
+                            egui::Sense::hover(),
+                        );
+                        let rect = row.rect;
+                        if force_tooltip == Some(i) {
+                            row.show_tooltip_ui(|ui| listing_details(ui, l));
+                        } else {
+                            row.on_hover_ui(|ui| listing_details(ui, l));
+                        }
+                        note_tooltip(ui.ctx(), rect);
                     }
                 });
         });
     action
+}
+
+const IMPLICIT: Color32 = Color32::from_rgb(184, 218, 242);
+const EXPLICIT: Color32 = Color32::from_rgb(136, 136, 255);
+const FRACTURED: Color32 = Color32::from_rgb(162, 145, 98);
+const CRAFTED: Color32 = Color32::from_rgb(180, 180, 255);
+const DESECRATED: Color32 = Color32::from_rgb(214, 136, 136);
+const ONLINE: Color32 = Color32::from_rgb(120, 200, 120);
+
+/// A listed item as its tooltip shows it: name, properties, mods with their
+/// tiers, corruption, the seller's note and whether they are online.
+fn listing_details(ui: &mut Ui, l: &Listing) {
+    use pricer_core::trade::ModGroup;
+
+    let d = &l.details;
+    ui.set_max_width(380.0);
+    ui.label(RichText::new(&d.title).strong());
+    for property in &d.properties {
+        ui.label(RichText::new(property).color(MUTED).small());
+    }
+    if !d.mods.is_empty() {
+        ui.separator();
+    }
+    for m in &d.mods {
+        let color = match m.kind {
+            ModGroup::Enchant | ModGroup::Rune | ModGroup::Implicit => IMPLICIT,
+            ModGroup::Fractured => FRACTURED,
+            ModGroup::Explicit => EXPLICIT,
+            ModGroup::Desecrated => DESECRATED,
+            ModGroup::Crafted => CRAFTED,
+        };
+        // One label a line (a row of two would take a button's height).
+        let mut line = egui::text::LayoutJob::default();
+        let style = ui.style();
+        RichText::new(&m.text).color(color).append_to(
+            &mut line,
+            style,
+            egui::FontSelection::Default,
+            egui::Align::Center,
+        );
+        if let Some(tier) = &m.tier {
+            RichText::new(format!("  {tier}"))
+                .color(MUTED)
+                .small()
+                .append_to(
+                    &mut line,
+                    style,
+                    egui::FontSelection::Default,
+                    egui::Align::Center,
+                );
+        }
+        ui.label(line);
+    }
+    if d.corrupted {
+        ui.label(RichText::new("Corrupted").color(BAD));
+    }
+    ui.separator();
+    if let Some(note) = &d.note {
+        ui.label(RichText::new(note).color(MUTED).small());
+    }
+    let (status, color) = if l.online {
+        ("Seller online", ONLINE)
+    } else {
+        ("Seller offline", MUTED)
+    };
+    ui.label(RichText::new(status).color(color).small());
+    // The window is only as tall as the panel: say how tall this tooltip
+    // is, so the window can grow to hold it.
+    let height = ui.min_rect().height();
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::unique(TOOLTIP_HEIGHT), height));
+}
+
+const TOOLTIP_HEIGHT: &str = "listing tooltip height";
+const TOOLTIP_BOTTOM: &str = "listing tooltip bottom";
+/// Between a row's bottom and its tooltip's content: the gap below the
+/// pointer, the tooltip's frame, and room to spare.
+const TOOLTIP_ROOM: f32 = 40.0;
+
+/// After a row's tooltip was drawn: how far down it may reach, from the row
+/// (which doesn't move as the window grows) and the tooltip's height.
+fn note_tooltip(ctx: &egui::Context, row: egui::Rect) {
+    let id = egui::Id::unique(TOOLTIP_HEIGHT);
+    if let Some(height) = ctx.data_mut(|d| d.remove_temp::<f32>(id)) {
+        let bottom = row.max.y + height + TOOLTIP_ROOM;
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(TOOLTIP_BOTTOM), bottom));
+    }
+}
+
+/// How far down (in points) a listing tooltip drawn this frame may reach;
+/// forgets it, so the next frame starts afresh.
+pub fn take_tooltip_bottom(ctx: &egui::Context) -> Option<f32> {
+    ctx.data_mut(|d| d.remove_temp::<f32>(egui::Id::unique(TOOLTIP_BOTTOM)))
 }
 
 /// The filters, each with a checkbox and its bounds to edit.

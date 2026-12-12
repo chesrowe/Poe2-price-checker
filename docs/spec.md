@@ -162,7 +162,7 @@ X-Rate-Limit-Ip-State: 1:10:0,1:60:0,1:300:0
 
 ### Request budget per price check
 
-One search plus at most two fetches (the first 20 results). Fetch the second batch only if the first 10 have fewer than 7 distinct sellers. Never fetch more than 20 per check in v1 (EE2's ceiling is 100).
+At most three searches: the first, again as `available` when an instant-buyout search finds fewer than 5, and again without the lowest-tier mod when nothing matches. Then fetch the results 10 at a time, in order, until they come from at least 10 distinct sellers, never more than 100 listings (EE2's ceiling). A refused or failed fetch ends the fetching and keeps what was found. (Relaxed on 2026-12-11 from one search and at most 20 listings.)
 
 ## Stat matching
 

@@ -61,14 +61,25 @@ poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` rea
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --file again for more
 poe2-pricer icons                       # extract the currency icons from the game's files
+poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer                             # the overlay (Windows)
 ```
 
 The overlay: run the game in Windowed Fullscreen (nothing can be drawn over
 exclusive fullscreen), hover an item and press the hotkey. The panel opens by
 the cursor without taking the keyboard from the game; click it to edit the
-filters. The tray icon's menu has Settings, Reload data, the logs folder and
-Quit; Settings also has a box to price pasted item text without the game.
+filters. Hover a listing to see that item: its properties, its mods with their
+tiers (`P8` a prefix of tier 8, `S3` a suffix), the seller's note and whether
+they are online. The tray icon's menu has Settings, Reload data, the logs
+folder and Quit; Settings also has a box to price pasted item text without the
+game.
+
+`preview` runs the overlay's own code without the game, the hotkey or a
+mouse: it prices the item text, opens the panel, saves the panel's rendered
+frame as a PNG and quits. `--hover N` shows listing N's tooltip (0 is the
+first), `--at X Y` puts the panel by that point on the screen. It sends the
+same requests a check does, and needs no tray or hotkey, so it can run
+beside the overlay.
 
 Pass `--config <path>` to any command to use another config file, and
 `--cache-dir <path>` to keep downloaded data elsewhere. `POE2_PRICER_LOG=debug`
@@ -77,14 +88,18 @@ shows what the program does.
 How `check` prices an item: currency, stackables, uncut gems and lineage
 supports come from poe.ninja's exchange overviews, and uniques from its unique
 overviews, when poe.ninja tracks the league and has the item. Everything else,
-and anything poe.ninja lacks, is a trade search: one search, then one fetch
-of 10 listings, and a second only if those come from fewer than 7 sellers. An
+and anything poe.ninja lacks, is a trade search: one search, then fetches of 10
+listings until they come from 10 sellers (at most 100 listings). An
 instant-buyout search that finds fewer than 5 is sent again as "instant buyout
 and in person", and a search that finds nothing is tried once more without its
 lowest-tier mod.
 Listing prices are converted with poe.ninja's currency rates into
 `display_currency` (divines once a price is worth one), and each seller is
 shown once, at their cheapest. A repeated check within 5 minutes sends nothing.
+The trade site's rate limits, as its answers state them, are kept in the
+cache's `trade/rate_limits.json`, so a `check` or `preview` run straight after
+another knows what the last one used, and a penalty the site gave is waited out
+by the next run too.
 
 Currency icons come from the game's own files: the Steam install's
 `Bundles2` folder is read (never written), each icon the trade site's currency

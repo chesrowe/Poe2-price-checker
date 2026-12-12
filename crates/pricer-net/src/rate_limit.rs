@@ -17,8 +17,9 @@
 //! so tests run under `tokio::time::pause`.
 
 use std::collections::VecDeque;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 /// One limit: at most `max_hits` requests in any `period`.
@@ -91,6 +92,26 @@ fn parse_triples(text: &str) -> Option<Vec<(u32, u32, u32)>> {
 
 fn secs(s: u32) -> Duration {
     Duration::from_secs(u64::from(s))
+}
+
+fn secs_u64(s: u64) -> Duration {
+    Duration::from_secs(s)
+}
+
+/// A [`Limiter`] as kept on disk, in wall-clock time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub rules: Vec<SavedRule>,
+    pub blocked_until_unix_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedRule {
+    pub max_hits: u32,
+    pub period_secs: u64,
+    pub penalty_secs: u64,
+    /// The hits counted against this rule.
+    pub hits_unix_ms: Vec<u64>,
 }
 
 /// `Retry-After` in seconds, as GGG sends it.
@@ -244,6 +265,77 @@ impl Limiter {
 
     pub fn blocked_until(&self, now: Instant) -> Option<Instant> {
         self.blocked_until.filter(|b| *b > now)
+    }
+
+    /// The limiter as wall-clock times, to be kept on disk: a program started
+    /// next (another `check`) must not forget what this one used.
+    pub fn snapshot(&self, now: Instant, wall: SystemTime) -> Snapshot {
+        let to_wall = |t: Instant| -> u64 {
+            let at = if t >= now {
+                wall + (t - now)
+            } else {
+                wall - (now - t)
+            };
+            at.duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64
+        };
+        Snapshot {
+            rules: self
+                .rules
+                .iter()
+                .enumerate()
+                .map(|(i, rule)| SavedRule {
+                    max_hits: rule.max_hits,
+                    period_secs: rule.period.as_secs(),
+                    penalty_secs: rule.penalty.as_secs(),
+                    hits_unix_ms: self.hits_for(i).map(|h| to_wall(*h)).collect(),
+                })
+                .collect(),
+            blocked_until_unix_ms: self.blocked_until(now).map(to_wall),
+        }
+    }
+
+    /// A limiter from a [`Snapshot`]; hits too old to count are left out.
+    pub fn restore(saved: &Snapshot, now: Instant, wall: SystemTime) -> Self {
+        let wall_ms = wall
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let to_instant = |ms: u64| -> Option<Instant> {
+            if ms >= wall_ms {
+                Some(now + Duration::from_millis(ms - wall_ms))
+            } else {
+                now.checked_sub(Duration::from_millis(wall_ms - ms))
+            }
+        };
+        let rules = saved
+            .rules
+            .iter()
+            .map(|r| Rule {
+                max_hits: r.max_hits,
+                period: secs_u64(r.period_secs),
+                penalty: secs_u64(r.penalty_secs),
+            })
+            .collect();
+        let mut limiter = Self::new(rules);
+        // Every saved hit counts against its own rule only, as the server's
+        // extra hits do.
+        for (i, rule) in saved.rules.iter().enumerate() {
+            let mut hits: Vec<Instant> = rule
+                .hits_unix_ms
+                .iter()
+                .filter_map(|&ms| to_instant(ms))
+                .collect();
+            hits.sort();
+            limiter.server_only[i] = hits.into();
+        }
+        limiter.blocked_until = saved
+            .blocked_until_unix_ms
+            .and_then(to_instant)
+            .filter(|b| *b > now);
+        limiter.forget_old(now);
+        limiter
     }
 
     /// Drops hits too old to count against any rule.
@@ -491,6 +583,53 @@ mod tests {
             s(6),
             "only the two reserved count"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_restored_limiter_remembers_hits_and_penalties() {
+        let wall = SystemTime::UNIX_EPOCH + s(1_800_000_000);
+        let mut l = Limiter::default();
+        l.update(
+            &limits("3:10:60,5:300:600", "0:10:0,0:300:0"),
+            Instant::now(),
+        );
+        for _ in 0..3 {
+            l.reserve(Instant::now(), MAX_WAIT).unwrap();
+        }
+        let saved = l.snapshot(Instant::now(), wall);
+        let text = serde_json::to_string(&saved).unwrap();
+        let saved: Snapshot = serde_json::from_str(&text).unwrap();
+
+        // Another program, 4 s later.
+        advance(s(4)).await;
+        let later = wall + s(4);
+        let mut next = Limiter::restore(&saved, Instant::now(), later);
+        assert_eq!(next.rules(), l.rules());
+        assert_eq!(
+            next.wait_needed(Instant::now()),
+            s(7),
+            "the 10 s window is still full: 10 s + margin - 4 s"
+        );
+        advance(s(7)).await;
+        next.reserve(Instant::now(), MAX_WAIT).unwrap();
+        next.reserve(Instant::now(), MAX_WAIT).unwrap();
+        assert!(
+            next.reserve(Instant::now(), MAX_WAIT).is_err(),
+            "5 in the 300 s window"
+        );
+
+        // A 429's penalty outlives the program that got it.
+        l.block_for(s(600), Instant::now());
+        let saved = l.snapshot(Instant::now(), later + s(7));
+        let restored = Limiter::restore(&saved, Instant::now(), later + s(7) + s(100));
+        assert_eq!(
+            restored.wait_needed(Instant::now()),
+            s(500),
+            "600 s penalty, 100 s later"
+        );
+        // An hour on, nothing is left.
+        let restored = Limiter::restore(&saved, Instant::now(), later + s(3600));
+        assert_eq!(restored.wait_needed(Instant::now()), s(0));
     }
 
     #[tokio::test(start_paused = true)]

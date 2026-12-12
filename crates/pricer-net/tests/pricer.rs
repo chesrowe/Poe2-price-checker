@@ -249,6 +249,73 @@ async fn a_rare_is_searched_fetched_and_summed_up() {
     );
 }
 
+/// A fetch answer: one listing for each `(id, account)`, all at 5 exalted.
+fn fetch_answer(listings: &[(String, String)]) -> String {
+    let rows: Vec<String> = listings
+        .iter()
+        .map(|(id, account)| {
+            format!(
+                r#"{{"id":"{id}","listing":{{"account":{{"name":"{account}"}},"price":{{"amount":5,"currency":"exalted"}}}},"item":{{}}}}"#
+            )
+        })
+        .collect();
+    format!(r#"{{"result":[{}]}}"#, rows.join(","))
+}
+
+#[tokio::test]
+async fn fetching_goes_on_until_ten_sellers_are_found() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/stats"))
+        .respond_with(json(fixture("http/trade", "stats.json")))
+        .mount(&sites.trade)
+        .await;
+    let ids: Vec<String> = (1..=25).map(|i| format!("r{i}")).collect();
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json(format!(
+            r#"{{"id":"many","result":{},"total":25}}"#,
+            serde_json::to_string(&ids).unwrap()
+        )))
+        .mount(&sites.trade)
+        .await;
+    // Each batch holds two listings from each of five sellers.
+    for (batch, sellers) in [
+        (0, ["a", "b", "c", "d", "e"]),
+        (1, ["f", "g", "h", "i", "j"]),
+    ] {
+        let listed: Vec<(String, String)> = ids[batch * 10..batch * 10 + 10]
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.clone(), sellers[i / 2].to_owned()))
+            .collect();
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/api/trade2/fetch/{}",
+                ids[batch * 10..batch * 10 + 10].join(",")
+            )))
+            .respond_with(json(fetch_answer(&listed)))
+            .expect(1)
+            .mount(&sites.trade)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path_regex("^/api/trade2/fetch/r21,"))
+        .respond_with(json(r#"{"result":[]}"#))
+        .expect(0)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+
+    let quote = trade_quote(pricer.check(&rare()).await.unwrap());
+    assert_eq!(
+        quote.summary.listings.len(),
+        10,
+        "ten sellers after two batches, one row each; the third batch isn't fetched"
+    );
+}
+
 #[tokio::test]
 async fn a_search_that_finds_nothing_is_tried_once_without_its_lowest_tier_mod() {
     let sites = Sites::new().await;

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use pricer_core::query::QueryPlan;
 use pricer_core::{Config, ParsedItem};
 use pricer_net::NetError;
-use pricer_net::pricer::{Check, Endpoints, Pricer, TradeQuote};
+use pricer_net::pricer::{Check, Pricer, TradeQuote};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -88,7 +88,8 @@ impl Worker {
     /// Starts again from `config` (after Settings are saved, or Reload data),
     /// and brings the currency icons up to date.
     pub fn reload(self: &Arc<Self>, config: &Config) {
-        let pricer = Pricer::new(config, &self.cache_dir, &Endpoints::default())
+        // The same servers `check` uses: the real sites, or mocks named in the environment.
+        let pricer = Pricer::new(config, &self.cache_dir, &crate::check::endpoints())
             .map(Arc::new)
             .map_err(|e| match e {
                 NetError::NoContact => {

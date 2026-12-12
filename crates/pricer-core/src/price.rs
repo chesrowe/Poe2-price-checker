@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::ninja::{ExchangeOverview, ItemOverview, UniqueLine};
-use crate::trade::FetchResult;
+use crate::trade::{FetchResult, ItemDetails};
 
 /// What every currency is worth, from poe.ninja's `Currency` overview: the
 /// one table that converts a listing's price into the display currency.
@@ -157,9 +157,13 @@ pub struct Listing {
     #[serde(skip)]
     value: Option<f64>,
     pub account: String,
+    /// The seller was online when the search ran.
+    pub online: bool,
     pub age: Option<Duration>,
     pub item_level: Option<u32>,
     pub corrupted: bool,
+    /// The item itself, for a closer look.
+    pub details: ItemDetails,
 }
 
 impl Listing {
@@ -218,8 +222,10 @@ pub fn summarize(
                     .as_deref()
                     .and_then(parse_time)
                     .and_then(|t| now.duration_since(t).ok()),
+                online: r.listing.account.online.is_some(),
                 item_level: r.item.ilvl,
                 corrupted: r.item.corrupted,
+                details: r.item.details(),
             })
         })
         .collect();

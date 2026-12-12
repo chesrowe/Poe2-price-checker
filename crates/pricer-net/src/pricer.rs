@@ -1,10 +1,10 @@
 //! One price check, start to end: where the price comes from, then poe.ninja
 //! or a trade search within its budget.
 //!
-//! A trade check costs one search and one or two fetches: the second only
-//! when the first ten results come from fewer than [`DISTINCT_SELLERS`]
-//! sellers, and never more than [`MAX_LISTINGS`] listings. Two retries may
-//! add a search each:
+//! A trade check costs one search, then fetches of ten results, in order,
+//! until they come from [`TARGET_SELLERS`] sellers or [`MAX_LISTINGS`] are
+//! fetched; a fetch that fails after the first ends it, keeping what was
+//! found. Two retries may add a search each:
 //! - an instant-buyout (`securable`) search that finds fewer than
 //!   [`MIN_SECURABLE`] is sent again as `available` (the spec's fallback);
 //! - a search that finds nothing is tried once more without its lowest-tier
@@ -28,10 +28,11 @@ use crate::error::NetError;
 use crate::ninja::{self, NinjaClient};
 use crate::trade::{self, FETCH_BATCH, HttpTradeClient, TradeClient};
 
-/// The most listings fetched for one check.
-pub const MAX_LISTINGS: usize = 2 * FETCH_BATCH;
-/// Fewer sellers than this among the first batch fetch a second batch.
-pub const DISTINCT_SELLERS: usize = 7;
+/// The most listings fetched for one check (EE2's ceiling).
+pub const MAX_LISTINGS: usize = 10 * FETCH_BATCH;
+/// Fetching stops once the listings come from this many sellers (the panel
+/// shows one row a seller).
+pub const TARGET_SELLERS: usize = 10;
 /// An instant-buyout search finding fewer than this is widened to
 /// `available` (instant buyout and in person).
 pub const MIN_SECURABLE: u64 = 5;
@@ -245,15 +246,22 @@ impl Pricer {
         }
 
         let ids = &found.result[..found.result.len().min(MAX_LISTINGS)];
-        let mut results = self
-            .trade
-            .fetch(&found.id, &ids[..ids.len().min(FETCH_BATCH)])
-            .await?;
-        if ids.len() > FETCH_BATCH && sellers(&results) < DISTINCT_SELLERS {
-            match self.trade.fetch(&found.id, &ids[FETCH_BATCH..]).await {
+        let mut batches = ids.chunks(FETCH_BATCH);
+        let mut results = match batches.next() {
+            Some(first) => self.trade.fetch(&found.id, first).await?,
+            None => self.trade.fetch(&found.id, &[]).await?,
+        };
+        for batch in batches {
+            if sellers(&results) >= TARGET_SELLERS {
+                break;
+            }
+            match self.trade.fetch(&found.id, batch).await {
                 Ok(more) => results.extend(more),
-                // The first batch is still worth showing.
-                Err(e) => tracing::warn!(error = %e, "second fetch failed"),
+                // What was fetched is still worth showing.
+                Err(e) => {
+                    tracing::warn!(error = %e, "a later fetch failed; showing what was found");
+                    break;
+                }
             }
         }
 
