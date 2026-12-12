@@ -217,7 +217,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the reason; Reopen clears it.
 - [ ] A Market tab whose hourly refresh fails (unplug the network) keeps
       its prices with "Couldn't refresh", and the favourites' price moves
-      stay listed.
+      stay listed. With the network back, its "Try again" refreshes it at
+      once.
 - [x] Price-move alerts: with marks seeded in `alerts.json`, the mock's
       Chaos Orb (-46%) and Omen of Light (+30%) are listed with "Seen";
       Tacati, unmoved, isn't (preview, 2026-12-12).

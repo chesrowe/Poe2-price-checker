@@ -726,6 +726,51 @@ impl Open {
 /// stopped by them anyway).
 const CHECKED_KEPT: usize = 8;
 
+/// Why live alert can't start, checked in this order: too many already
+/// run (`running`: the others), the trade site is a stand-in, or no
+/// session is saved. `None`: it may start.
+fn live_refusal(running: usize, stand_in: bool, has_session: bool) -> Option<String> {
+    if running >= LIVE_MOST {
+        Some(format!(
+            "at most {LIVE_MOST} live alerts run at once: stop one first"
+        ))
+    } else if stand_in {
+        Some(
+            "live alerts are off while POE2_PRICER_TRADE_URL names a stand-in \
+             trade site: its searches aren't on pathofexile.com"
+                .into(),
+        )
+    } else if !has_session {
+        Some("no POESESSID saved (Settings)".into())
+    } else {
+        None
+    }
+}
+
+/// Whether "Live alert" should ask for the POESESSID: only when none is
+/// saved and the alert wouldn't be refused anyway.
+fn asks_for_session(has_session: bool, refused: bool) -> bool {
+    !has_session && !refused
+}
+
+/// Whether saving `new` replaces the session running alerts were opened
+/// with (so they stop); saving the same one again changes nothing.
+fn replaces(old: Option<&pricer_net::live::Session>, new: &pricer_net::live::Session) -> bool {
+    old != Some(new)
+}
+
+/// The recent-checks entry for an answer about `item` (the check's own,
+/// from [`CheckedItems`]); none for an item not among the latest, or one
+/// with no copied text to check again.
+fn history_entry(
+    item: Option<&ParsedItem>,
+    found: pricer_core::history::Found,
+    at: u64,
+) -> Option<pricer_core::history::Entry> {
+    let item = item.filter(|i| !i.copied.is_empty())?;
+    Some(pricer_core::history::Entry::new(item, found, at))
+}
+
 /// The latest checks' items by check id, newest last, so an answer is
 /// recorded under its own item even after its panel closed.
 #[derive(Default)]
@@ -981,23 +1026,14 @@ impl App {
 
     /// Adds a finished check to the recent checks, and saves them.
     fn record(&mut self, id: u64, found: pricer_core::history::Found) {
-        let Some(item) = self.checked_item(id) else {
-            return;
-        };
-        if item.copied.is_empty() {
-            return;
-        }
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let entry = pricer_core::history::Entry::new(&item, found, at);
+        let Some(entry) = history_entry(self.checked_items.get(id), found, at) else {
+            return;
+        };
         self.market.history.record(entry);
         self.save_history();
-    }
-
-    /// The item of check `id`, if it is among the latest.
-    fn checked_item(&self, id: u64) -> Option<ParsedItem> {
-        self.checked_items.get(id).cloned()
     }
 
     /// Adds a trade search's answer to the recent checks, unless "Price as
@@ -1016,7 +1052,7 @@ impl App {
             return;
         };
         // No point asking for the session when the alert would be refused.
-        if self.session.is_none() && !self.live_refused() {
+        if asks_for_session(self.session.is_some(), self.live_refused()) {
             // An open Settings window keeps what was typed in it.
             let config = self.config();
             let s = self
@@ -1061,29 +1097,19 @@ impl App {
             .iter()
             .filter(|a| a.id != id && a.running())
             .count();
-        let refused = self.live_refused();
+        let refusal = live_refusal(running, self.live_refused(), self.session.is_some());
+        let session = self.session.clone();
         let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) else {
             return;
         };
         // A run still going (Reopen on one that says it ended) stops first.
         self.worker.stop_live(id);
-        if running >= LIVE_MOST {
-            a.stop(Some(format!(
-                "at most {LIVE_MOST} live alerts run at once: stop one first"
-            )));
+        if let Some(why) = refusal {
+            a.stop(Some(why));
             return;
         }
-        if refused {
-            a.stop(Some(
-                "live alerts are off while POE2_PRICER_TRADE_URL names a stand-in \
-                 trade site: its searches aren't on pathofexile.com"
-                    .into(),
-            ));
-            return;
-        }
-        let Some(session) = self.session.clone() else {
-            a.stop(Some("no POESESSID saved (Settings)".into()));
-            return;
+        let Some(session) = session else {
+            return; // `live_refusal` said why already
         };
         let run = a.begin();
         self.worker.live(id, run, a.search_id.clone(), session);
@@ -1186,7 +1212,7 @@ impl App {
                     None => "That doesn't look like a POESESSID (letters and digits).".into(),
                     Some(s) => match session::save(&path, &s) {
                         Ok(()) => {
-                            if self.session.as_ref() != Some(&s) {
+                            if replaces(self.session.as_ref(), &s) {
                                 self.stop_all_live(
                                     "stopped: a new session was saved (Reopen uses it)",
                                 );
@@ -1373,6 +1399,55 @@ mod tests {
     fn item(name: &str) -> ParsedItem {
         let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));
         pricer_core::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn live_alerts_are_refused_in_order_and_ask_for_a_session_only_if_useful() {
+        assert_eq!(live_refusal(0, false, true), None);
+        let full = live_refusal(LIVE_MOST, true, false).unwrap();
+        assert!(full.contains("at most"), "too many comes first: {full}");
+        let stand_in = live_refusal(0, true, false).unwrap();
+        assert!(stand_in.contains("stand-in"), "then a stand-in: {stand_in}");
+        let none = live_refusal(LIVE_MOST - 1, false, false).unwrap();
+        assert!(none.contains("POESESSID"), "then no session: {none}");
+
+        assert!(asks_for_session(false, false));
+        assert!(!asks_for_session(false, true), "refused anyway: don't ask");
+        assert!(!asks_for_session(true, false));
+    }
+
+    #[test]
+    fn only_a_different_session_stops_running_alerts() {
+        let a = pricer_net::live::Session::new("aaa111").unwrap();
+        let b = pricer_net::live::Session::new("bbb222").unwrap();
+        assert!(!replaces(Some(&a), &a), "saved again: alerts go on");
+        assert!(replaces(Some(&a), &b));
+        assert!(replaces(None, &a));
+    }
+
+    #[test]
+    fn an_answer_is_kept_under_its_own_item_if_it_can_be_checked_again() {
+        let found = pricer_core::history::Found::Trade {
+            fast: None,
+            fair: None,
+            at_least: false,
+            lowest: None,
+            total: 0,
+        };
+        let wand = item("ee2_rare_item.txt");
+        let entry = history_entry(Some(&wand), found.clone(), 42).unwrap();
+        assert_eq!(entry.text, wand.copied);
+        assert_eq!(entry.at, 42);
+        assert!(
+            history_entry(None, found.clone(), 42).is_none(),
+            "not among the latest"
+        );
+        let mut typed = wand.clone();
+        typed.copied.clear();
+        assert!(
+            history_entry(Some(&typed), found, 42).is_none(),
+            "nothing to check again"
+        );
     }
 
     #[test]

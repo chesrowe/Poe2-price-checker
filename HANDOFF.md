@@ -355,6 +355,17 @@ hand is ticked in `docs/manual-checks.md`.
       "Price as a base"; `base::prices_the_item` keeps such answers out
       while the mod filters are off, except for unidentified items
       (`identified == Some(false)`), whose base price is their own.
+    - A board kept after a failed refresh has "Try again"
+      (`Market::retry`). "Live alert" doesn't ask for the session when it
+      would be refused (`live_refused` first). A blank
+      `POE2_PRICER_*_URL` names no stand-in (`check::named`).
+    - Tests: the App's decisions are free functions so they can be tested
+      without a window: `live_refusal` (too many, stand-in, no session, in
+      that order), `asks_for_session`, `replaces` (only a different
+      session stops alerts), `history_entry`, `CheckedItems`,
+      `market::board_age`. Live-socket tests answer fetches with generous
+      rate limits (the limiter's cautious start made them take 18 s).
+      The gui tests run only on Windows (the Windows CI job).
 40. **Release, first run, updates**: `scripts/package.ps1` (zip of the exe
     and README in `dist/`, ignored), `.github/workflows/release.yml` (on a
     `v*` tag: test, package, draft release via softprops/action-gh-release;

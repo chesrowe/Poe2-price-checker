@@ -663,7 +663,7 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             asking,
             failed,
         }) => {
-            header(ui, quote, quote.age + at.elapsed());
+            header(ui, quote, board_age(quote.age, *at, Instant::now()));
             if *asking {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -1052,6 +1052,12 @@ fn key_rates(ui: &mut Ui, icons: &mut Icons, k: &KeyRates) {
 }
 
 /// "poe.ninja, league, age · price of one · 7 days".
+/// How old a board is: poe.ninja's age for it when fetched (`fetched`),
+/// plus the time since it came (`got`).
+fn board_age(fetched: Duration, got: Instant, now: Instant) -> Duration {
+    fetched + now.saturating_duration_since(got)
+}
+
 /// The board's source and `age`: poe.ninja's age for it when fetched, plus
 /// the time since (a board is kept while it refreshes, and after a failed
 /// refresh).
@@ -1294,6 +1300,18 @@ mod tests {
         assert!(m.wanted().is_none());
         m.alert_pct = 15;
         assert_eq!(m.wanted().map(|t| t.kind), Some("Ritual"));
+    }
+
+    #[test]
+    fn a_board_ages_from_poe_ninja_s_age_plus_the_time_since() {
+        let got = Instant::now();
+        let minute = Duration::from_secs(60);
+        assert_eq!(board_age(minute, got, got), minute);
+        assert_eq!(board_age(minute, got, got + 90 * minute), 91 * minute);
+        assert_eq!(
+            age_text(board_age(Duration::ZERO, got, got + 2 * 60 * minute)),
+            "2h"
+        );
     }
 
     #[test]

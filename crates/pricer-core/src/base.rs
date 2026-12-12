@@ -166,8 +166,9 @@ mod tests {
             prices_the_item(&unidentified),
             "an unidentified item's base search is its own price"
         );
-        // Even when "Price as a base" was pressed on it (after unticking
-        // the item level): it has no mods, so the base's price is its own.
+        // Defensive: the panel doesn't offer "Price as a base" on an
+        // unidentified item, but were it pressed, it has no mods, so the
+        // base's price is its own.
         if let Some(level) = &mut unidentified.item_level {
             level.enabled = false;
         }
