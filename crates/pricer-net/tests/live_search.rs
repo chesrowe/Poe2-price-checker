@@ -46,7 +46,8 @@ async fn socket(frames: Vec<&'static str>) -> (String, Arc<Mutex<Vec<(String, St
     (base, seen)
 }
 
-async fn pricer(trade: &MockServer, live_base: &str) -> Pricer {
+/// A Pricer at the stand-ins, and its cache folder (deleted when dropped).
+async fn pricer(trade: &MockServer, live_base: &str) -> (Pricer, tempfile::TempDir) {
     let config = Config {
         contact_email: "tester@example.com".into(),
         ..Config::default()
@@ -55,11 +56,12 @@ async fn pricer(trade: &MockServer, live_base: &str) -> Pricer {
         trade: trade.uri(),
         ninja: trade.uri(),
     };
-    let cache = tempfile::tempdir().unwrap().keep();
-    Pricer::new(&config, &cache, &endpoints)
+    let cache = tempfile::tempdir().unwrap();
+    let pricer = Pricer::new(&config, cache.path(), &endpoints)
         .unwrap()
         .with_league("Conquerors of Wraeclast")
-        .with_live_base(live_base)
+        .with_live_base(live_base);
+    (pricer, cache)
 }
 
 #[tokio::test]
@@ -73,8 +75,8 @@ async fn a_stand_in_trade_site_never_gets_the_live_socket_unless_named() {
         trade: trade.uri(),
         ninja: trade.uri(),
     };
-    let cache = tempfile::tempdir().unwrap().keep();
-    let pricer = Pricer::new(&config, &cache, &endpoints).unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let pricer = Pricer::new(&config, cache.path(), &endpoints).unwrap();
     assert_eq!(
         pricer.live_base(),
         pricer_net::trade::BASE_URL,
@@ -96,7 +98,7 @@ async fn new_listings_on_the_socket_are_fetched_and_reported() {
         .mount(&trade)
         .await;
     let (base, seen) = socket(vec![r#"{"auth":true}"#, r#"{"new":["a1"]}"#]).await;
-    let pricer = pricer(&trade, &base).await;
+    let (pricer, _cache) = pricer(&trade, &base).await;
     let session = Session::new("0123456789abcdef").unwrap();
 
     let events = Mutex::new(Vec::new());
@@ -139,7 +141,7 @@ async fn new_listings_on_the_socket_are_fetched_and_reported() {
 async fn a_refused_session_ends_the_live_search_with_a_reason() {
     let trade = MockServer::start().await;
     let (base, _) = socket(vec![r#"{"auth":false}"#]).await;
-    let pricer = pricer(&trade, &base).await;
+    let (pricer, _cache) = pricer(&trade, &base).await;
     let session = Session::new("expired").unwrap();
 
     let events = Mutex::new(Vec::new());

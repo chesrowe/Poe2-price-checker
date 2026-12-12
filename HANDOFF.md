@@ -339,6 +339,22 @@ hand is ticked in `docs/manual-checks.md`.
     session, stops the alerts opened with the old one. A market tab that
     failed is asked for again after 15 minutes (`RETRY`), so one failure
     no longer ends a favourite's price-move alerts.
+    Later rounds (four independent audits, same day):
+    - Market: a tab once got keeps its board while refreshing and after a
+      failed refresh (`Loaded::Got { asking, failed }`), so favourites and
+      their moves don't blink out; the header's age adds the time since.
+    - Live: the overlay refuses live alerts while `POE2_PRICER_TRADE_URL`
+      names a stand-in; previews never load `session.dat`; the stand-in
+      choice is `worker::{live_base, live_stand_in}` (tested). Forget
+      drops the session and stops alerts even if the file can't be
+      deleted. Missed listings are counted (`LiveAlert::missed`) and
+      cleared on Reopen.
+    - Recent checks: answers are matched to their item by check id
+      (`App::checked_items`, the last 8), so late answers are kept.
+      `QueryPlan::as_base` (set by `base::as_base`, not serialized) marks
+      "Price as a base"; `base::prices_the_item` keeps such answers out
+      while the mod filters are off, except for unidentified items
+      (`identified == Some(false)`), whose base price is their own.
 40. **Release, first run, updates**: `scripts/package.ps1` (zip of the exe
     and README in `dist/`, ignored), `.github/workflows/release.yml` (on a
     `v*` tag: test, package, draft release via softprops/action-gh-release;

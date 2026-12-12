@@ -74,9 +74,10 @@ pub fn is_base_search(plan: &QueryPlan) -> bool {
 /// item's price). A plan built that way at once (a normal item, an
 /// unidentified one) is the item's own price.
 pub fn prices_the_item(plan: &QueryPlan) -> bool {
-    // An item with no mod to search by (unidentified, say) is worth what
-    // its base is, however the search was made.
-    plan.stats.is_empty() || !(plan.as_base && mods_off(plan))
+    // An unidentified item has no mods to search by: it is worth what its
+    // base is, however the search was made (`build` sets `identified` to
+    // `Some(false)` only for one).
+    plan.identified == Some(false) || !(plan.as_base && mods_off(plan))
 }
 
 /// No mod, damage or defence filter is on.
