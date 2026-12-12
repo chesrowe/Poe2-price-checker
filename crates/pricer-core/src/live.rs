@@ -79,4 +79,29 @@ mod tests {
         assert_eq!(parse("ping"), Message::Other);
         assert_eq!(parse(r#"{"result":""}"#), Message::Other);
     }
+
+    #[test]
+    fn odd_messages_are_read_leniently() {
+        // Several tokens at once; anything not a token is skipped.
+        assert_eq!(
+            parse(r#"{"count":3,"result":["t1",7,"","t2"]}"#),
+            Message::New {
+                ids: vec!["t1".into(), "t2".into()],
+                tokens: true
+            }
+        );
+        // Ids win over a result beside them; auth wins over both.
+        assert_eq!(
+            parse(r#"{"new":["a"],"result":"t"}"#),
+            Message::New {
+                ids: vec!["a".into()],
+                tokens: false
+            }
+        );
+        assert_eq!(parse(r#"{"auth":true,"new":["a"]}"#), Message::Auth(true));
+        // Not what's expected: nothing to do, never a crash.
+        for text in ["", "{", "[]", "null", r#"{"new":"a"}"#, r#"{"result":{}}"#] {
+            assert_eq!(parse(text), Message::Other, "{text}");
+        }
+    }
 }

@@ -1188,6 +1188,114 @@ mod tests {
         assert!(matches!(a.state, LiveState::Live));
     }
 
+    /// A fetched listing at `amount` exalted from `seller`.
+    fn fetched(seller: &str, amount: f64) -> pricer_core::trade::FetchResult {
+        serde_json::from_str(&format!(
+            r#"{{"id":"x","listing":{{"indexed":"2026-12-12T10:00:00Z",
+                "account":{{"name":"{seller}"}},
+                "price":{{"type":"~price","amount":{amount},"currency":"exalted"}}}},
+                "item":{{"name":"Doom Bite","typeLine":"Withered Wand"}}}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn new_listings_go_first_are_counted_and_only_the_latest_kept() {
+        use pricer_net::live::Event;
+        let mut a = LiveAlert::new(1, "t".into(), "Q".into(), "u".into());
+        let run = a.begin();
+        a.heard(run, Event::Live);
+        a.heard(run, Event::Found(vec![fetched("Old#1", 5.0)]));
+        a.heard(
+            run,
+            Event::Found(vec![fetched("New#1", 7.0), fetched("New#2", 8.0)]),
+        );
+        assert_eq!(a.unseen, 3);
+        let sellers: Vec<&str> = a.hits.iter().map(|h| h.seller.as_str()).collect();
+        assert_eq!(sellers, ["New#2", "New#1", "Old#1"], "newest first");
+        assert_eq!(a.hits[0].title, "Doom Bite, Withered Wand");
+        assert_eq!(a.hits[0].price.as_ref().map(|p| p.amount), Some(8.0));
+
+        let many: Vec<_> = (0..HITS_KEPT + 5).map(|i| fetched("S", i as f64)).collect();
+        a.heard(run, Event::Found(many));
+        assert_eq!(a.hits.len(), HITS_KEPT, "only the latest are kept");
+        assert_eq!(a.unseen, 3 + HITS_KEPT + 5, "but all are counted as news");
+
+        // The socket closes by itself: ended, no reason.
+        a.heard(run, Event::Ended(None));
+        assert!(!a.running());
+        assert!(matches!(a.state, LiveState::Ended(None)));
+    }
+
+    #[test]
+    fn the_live_tab_settles_once_each_alert_has_news_or_ended() {
+        use pricer_net::live::Event;
+        let mut m = Market::new();
+        m.tab = LIVE;
+        assert!(m.settled(), "no alerts");
+        let mut a = LiveAlert::new(1, "t".into(), "Q".into(), "u".into());
+        let run = a.begin();
+        m.live.push(a);
+        assert!(!m.settled(), "connecting, nothing yet");
+        m.live[0].heard(
+            run,
+            Event::FetchFailed {
+                listings: 1,
+                error: "rate limited".into(),
+            },
+        );
+        assert!(m.settled(), "a missed listing is news too");
+        let mut b = LiveAlert::new(2, "t".into(), "Q2".into(), "u".into());
+        b.begin();
+        b.stop(Some("refused".into()));
+        m.live.push(b);
+        assert!(m.settled(), "an ended alert is settled");
+    }
+
+    #[test]
+    fn seen_makes_today_s_prices_the_marks() {
+        let mut m = Market::new();
+        m.favourites = vec!["Ritual:omen-of-light".to_owned()];
+        m.alert_pct = 15;
+        m.baselines
+            .seen
+            .insert("Ritual:omen-of-light".to_owned(), 1.0);
+        let tab = m.wanted().unwrap();
+        m.answered(tab, Ok(omen_board(2.0)));
+        assert_eq!(m.moves.len(), 1);
+        m.baselines_changed = false;
+        m.seen();
+        assert!(m.moves.is_empty());
+        assert_eq!(m.baselines.seen["Ritual:omen-of-light"], 2.0);
+        assert!(m.baselines_changed, "saved after");
+        // Unstarring drops its mark.
+        m.favourites.clear();
+        m.recheck();
+        assert!(m.baselines.seen.is_empty());
+    }
+
+    #[test]
+    fn only_the_shown_tab_or_a_due_favourite_is_asked_for() {
+        let mut m = Market::new();
+        assert!(m.wanted().is_none(), "window shut, no alerts: nothing");
+        m.open = true;
+        m.tab = 0;
+        let first = m.wanted().expect("the shown tab, never loaded");
+        assert_eq!(first.kind, TABS[0].kind);
+        assert!(m.wanted().is_none(), "asked: not again while asking");
+        m.tab = RECENT;
+        assert!(m.wanted().is_none(), "Recent checks asks poe.ninja nothing");
+        m.tab = LIVE;
+        assert!(m.wanted().is_none(), "nor does Live");
+        // Alerts off: a favourite's tab waits for the window.
+        m.open = false;
+        m.favourites = vec!["Ritual:omen-of-light".to_owned()];
+        m.alert_pct = 0;
+        assert!(m.wanted().is_none());
+        m.alert_pct = 15;
+        assert_eq!(m.wanted().map(|t| t.kind), Some("Ritual"));
+    }
+
     #[test]
     fn listings_that_couldn_t_be_fetched_are_counted_not_lost() {
         use pricer_net::live::Event;

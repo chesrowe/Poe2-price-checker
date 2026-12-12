@@ -45,4 +45,16 @@ mod tests {
         assert!(!is_newer("v0.1.0-beta", "0.1.0"));
         assert!(!is_newer("nightly", "0.1.0"));
     }
+
+    #[test]
+    fn tags_in_other_forms_still_compare() {
+        assert!(is_newer("V0.2.0", "0.1.0"), "a capital V");
+        assert!(is_newer(" v0.1.1 ", "0.1.0"), "spaces");
+        assert!(!is_newer("v0.1", "0.1.0"), "0.1 is 0.1.0");
+        assert!(is_newer("v0.1.0.1", "0.1.0"), "a fourth number");
+        assert!(!is_newer("v0.2.0+build.5", "0.2.0"), "build metadata");
+        assert!(!is_newer("", "0.1.0"));
+        assert!(!is_newer("v1.x", "0.1.0"), "not a number");
+        assert!(!is_newer("v0.2.0", "not-a-version"));
+    }
 }

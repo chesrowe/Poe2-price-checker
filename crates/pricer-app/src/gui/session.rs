@@ -118,4 +118,27 @@ mod tests {
         assert_eq!(load(&path), None);
         forget(&path).unwrap();
     }
+
+    #[test]
+    fn a_damaged_file_is_no_session_and_saving_makes_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.dat");
+        std::fs::write(&path, b"not a DPAPI blob").unwrap();
+        assert_eq!(load(&path), None, "unreadable: as if none were saved");
+
+        let deeper = dir.path().join("new").join("session.dat");
+        let session = Session::new("abc123").unwrap();
+        save(&deeper, &session).unwrap();
+        assert_eq!(load(&deeper), Some(session));
+    }
+
+    #[test]
+    fn the_session_file_sits_beside_the_cache_folder() {
+        let cache = Path::new("C:/Users/u/AppData/Local/poe2-pricer/cache");
+        assert_eq!(
+            file(cache),
+            Path::new("C:/Users/u/AppData/Local/poe2-pricer/session.dat"),
+            "kept apart from the cached answers"
+        );
+    }
 }

@@ -155,3 +155,150 @@ async fn a_refused_session_ends_the_live_search_with_a_reason() {
         e => panic!("{e:?}"),
     }
 }
+
+/// A fetch answer with generous limits, so tests don't wait on the
+/// limiter's cautious start (one fetch every few seconds).
+fn fetch_answer(status: u16, body: &'static str) -> ResponseTemplate {
+    ResponseTemplate::new(status)
+        .set_body_raw(body, "application/json")
+        .insert_header("X-Rate-Limit-Policy", "trade-fetch-request-limit")
+        .insert_header("X-Rate-Limit-Rules", "Ip")
+        .insert_header("X-Rate-Limit-Ip", "100:10:60")
+        .insert_header("X-Rate-Limit-Ip-State", "1:10:0")
+}
+
+/// Runs a live search at the stand-in socket sending `frames`, fetching
+/// from `trade`; what it reported.
+async fn run_live(trade: &MockServer, frames: Vec<&'static str>) -> Vec<Event> {
+    let (base, _) = socket(frames).await;
+    let (pricer, _cache) = pricer(trade, &base).await;
+    let session = Session::new("0123456789abcdef").unwrap();
+    let events = Mutex::new(Vec::new());
+    pricer
+        .live("Q1", &session, |e| events.lock().unwrap().push(e))
+        .await;
+    events.into_inner().unwrap()
+}
+
+/// The fetches the trade stand-in got, as their id lists.
+async fn fetched(trade: &MockServer) -> Vec<String> {
+    trade
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter_map(|r| {
+            r.url
+                .path()
+                .strip_prefix("/api/trade2/fetch/")
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn tokens_are_fetched_one_at_a_time_and_ids_ten_at_a_time() {
+    let trade = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(fetch_answer(200, r#"{"result":[]}"#))
+        .mount(&trade)
+        .await;
+    let events = run_live(
+        &trade,
+        vec![
+            r#"{"auth":true}"#,
+            r#"{"count":2,"result":["t1","t2"]}"#,
+            r#"{"new":["i0","i1","i2","i3","i4","i5","i6","i7","i8","i9","i10","i11"]}"#,
+        ],
+    )
+    .await;
+    assert_eq!(
+        fetched(&trade).await,
+        ["t1", "t2", "i0,i1,i2,i3,i4,i5,i6,i7,i8,i9", "i10,i11"],
+        "two tokens in one fetch were refused by the site; ids go ten a fetch"
+    );
+    let found = events
+        .iter()
+        .filter(|e| matches!(e, Event::Found(_)))
+        .count();
+    assert_eq!(found, 4, "{events:?}");
+    assert!(matches!(events.first(), Some(Event::Live)), "{events:?}");
+    assert!(
+        matches!(events.last(), Some(Event::Ended(None))),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_fetch_is_counted_and_the_socket_stays_open() {
+    let trade = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/a1,a2"))
+        .respond_with(fetch_answer(500, "{}"))
+        .mount(&trade)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/b1"))
+        .respond_with(fetch_answer(200, r#"{"result":[]}"#))
+        .expect(1)
+        .mount(&trade)
+        .await;
+    let events = run_live(
+        &trade,
+        vec![
+            r#"{"auth":true}"#,
+            r#"{"new":["a1","a2"]}"#,
+            r#"{"new":["b1"]}"#,
+        ],
+    )
+    .await;
+    match events.as_slice() {
+        [
+            Event::Live,
+            Event::FetchFailed { listings: 2, .. },
+            Event::Found(_),
+            Event::Ended(None),
+        ] => {}
+        e => panic!("{e:?}"),
+    }
+    assert_eq!(
+        fetched(&trade).await,
+        ["a1,a2", "b1"],
+        "the failure isn't retried"
+    );
+}
+
+#[tokio::test]
+async fn a_challenge_page_or_a_refusal_at_the_handshake_is_said_plainly() {
+    for (status, html, says) in [
+        (403, true, "challenge page"),
+        (401, false, "fresh POESESSID"),
+        (403, false, "fresh POESESSID"),
+    ] {
+        let site = MockServer::start().await;
+        let body = if html {
+            "<html>Just a moment...</html>"
+        } else {
+            "{}"
+        };
+        let kind = if html {
+            "text/html"
+        } else {
+            "application/json"
+        };
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(status).set_body_raw(body, kind))
+            .mount(&site)
+            .await;
+        let (pricer, _cache) = pricer(&site, &site.uri()).await;
+        let session = Session::new("0123456789abcdef").unwrap();
+        let events = Mutex::new(Vec::new());
+        pricer
+            .live("Q1", &session, |e| events.lock().unwrap().push(e))
+            .await;
+        match events.into_inner().unwrap().as_slice() {
+            [Event::Ended(Some(why))] => assert!(why.contains(says), "{status}: {why}"),
+            e => panic!("{status}: {e:?}"),
+        }
+    }
+}

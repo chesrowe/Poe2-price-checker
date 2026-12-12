@@ -165,7 +165,7 @@ struct App {
     market: market::Market,
     /// The latest checks' items by check id, newest last: an answer is
     /// recorded in Recent checks even when its panel has closed.
-    checked_items: std::collections::VecDeque<(u64, ParsedItem)>,
+    checked_items: CheckedItems,
     /// The saved POESESSID, for live alerts (`session::load`).
     session: Option<pricer_net::live::Session>,
     next_alert: u64,
@@ -252,7 +252,7 @@ impl App {
             icons,
             preview: None,
             market: market::Market::new(),
-            checked_items: std::collections::VecDeque::new(),
+            checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
             market_button: None,
@@ -320,10 +320,7 @@ impl App {
     fn handle(&mut self, message: ToUi) {
         match message {
             ToUi::Started { id, item, anchor } => {
-                self.checked_items.push_back((id, (*item).clone()));
-                if self.checked_items.len() > CHECKED_KEPT {
-                    self.checked_items.pop_front();
-                }
+                self.checked_items.started(id, (*item).clone());
                 self.open = Some(Open::new(id, Some(*item), Content::Pricing, anchor));
             }
             ToUi::Checked { id, result } => {
@@ -729,6 +726,29 @@ impl Open {
 /// stopped by them anyway).
 const CHECKED_KEPT: usize = 8;
 
+/// The latest checks' items by check id, newest last, so an answer is
+/// recorded under its own item even after its panel closed.
+#[derive(Default)]
+struct CheckedItems(std::collections::VecDeque<(u64, ParsedItem)>);
+
+impl CheckedItems {
+    /// Check `id` started on `item`; the oldest beyond [`CHECKED_KEPT`] go.
+    fn started(&mut self, id: u64, item: ParsedItem) {
+        self.0.push_back((id, item));
+        while self.0.len() > CHECKED_KEPT {
+            self.0.pop_front();
+        }
+    }
+
+    fn get(&self, id: u64) -> Option<&ParsedItem> {
+        self.0
+            .iter()
+            .rev()
+            .find(|(i, _)| *i == id)
+            .map(|(_, item)| item)
+    }
+}
+
 /// How many live alerts may run at once: each holds a socket to the trade
 /// site, which allows only a few.
 const LIVE_MOST: usize = 5;
@@ -977,11 +997,7 @@ impl App {
 
     /// The item of check `id`, if it is among the latest.
     fn checked_item(&self, id: u64) -> Option<ParsedItem> {
-        self.checked_items
-            .iter()
-            .rev()
-            .find(|(i, _)| *i == id)
-            .map(|(_, item)| item.clone())
+        self.checked_items.get(id).cloned()
     }
 
     /// Adds a trade search's answer to the recent checks, unless "Price as
@@ -1348,4 +1364,33 @@ fn icon_rgba(size: u32) -> Vec<u8> {
 
 fn clipboard_text() -> Option<String> {
     arboard::Clipboard::new().ok()?.get_text().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(name: &str) -> ParsedItem {
+        let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));
+        pricer_core::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_late_answer_finds_its_own_item_among_the_latest() {
+        let wand = item("ee2_rare_item.txt");
+        let ring = item("ee2_magic_item.txt");
+        let mut c = CheckedItems::default();
+        c.started(1, wand.clone());
+        c.started(2, ring.clone());
+        // Check 1's answer comes after check 2 opened its panel.
+        assert_eq!(c.get(1), Some(&wand));
+        assert_eq!(c.get(2), Some(&ring));
+        assert_eq!(c.get(3), None, "never started");
+        for id in 3..3 + CHECKED_KEPT as u64 {
+            c.started(id, ring.clone());
+        }
+        assert_eq!(c.get(1), None, "the oldest go");
+        assert_eq!(c.0.len(), CHECKED_KEPT);
+        assert!(c.get(2 + CHECKED_KEPT as u64).is_some());
+    }
 }

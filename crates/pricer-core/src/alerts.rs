@@ -158,4 +158,35 @@ mod tests {
         assert_eq!(Baselines::from_json(&b.to_json()), b);
         assert_eq!(Baselines::from_json("x"), Baselines::default());
     }
+
+    #[test]
+    fn biggest_moves_come_first_and_unpriced_rows_are_left_alone() {
+        let mut b = Baselines::default();
+        for k in ["a", "b", "c"] {
+            b.seen.insert(k.into(), 1.0);
+        }
+        let a = row("A", 1.2);
+        let c = row("C", 0.5);
+        let mut unpriced = row("B", 3.0);
+        unpriced.divines = None;
+        let rows = vec![
+            ("a".to_owned(), &a),
+            ("b".to_owned(), &unpriced),
+            ("c".to_owned(), &c),
+        ];
+        let (moves, added) = b.moves(&rows, 15);
+        let names: Vec<&str> = moves.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["C", "A"], "-50% before +20%; no rate, no move");
+        assert!(!added);
+
+        // A new favourite with no rate gets no baseline until it has one.
+        let (_, added) = b.moves(&[("d".to_owned(), &unpriced)], 15);
+        assert!(!added && !b.seen.contains_key("d"));
+
+        // Seen marks only the moves named.
+        b.seen(&rows, &["a".to_owned()]);
+        assert_eq!(b.seen["a"], 1.2);
+        assert_eq!(b.seen["c"], 1.0, "not named: still moved");
+        assert_eq!(b.seen["b"], 1.0, "no rate: unchanged");
+    }
 }
