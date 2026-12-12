@@ -157,10 +157,14 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
             .map(|i| format!("ilvl {i}"))
             .unwrap_or_default();
         let corrupted = if l.corrupted { "corrupted" } else { "" };
+        // The listed price only when it was in another currency.
+        let listed = l
+            .converted_from()
+            .map(ToString::to_string)
+            .unwrap_or_default();
         let _ = writeln!(
             out,
-            "    {shown:>10}  {:>12}  {age:>4}  {ilvl:<8} {corrupted}",
-            l.price.to_string()
+            "    {shown:>10}  {listed:>12}  {age:>4}  {ilvl:<8} {corrupted}"
         );
     }
     let _ = writeln!(out, "  {}", q.url);

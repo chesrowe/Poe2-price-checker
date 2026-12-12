@@ -267,10 +267,12 @@ fn trade(
                     for l in &s.listings {
                         let shown = l.shown.as_ref().unwrap_or(&l.price);
                         money(ui, icons, shown, PRICE, None);
-                        if l.shown.is_some() {
-                            money(ui, icons, &l.price, MUTED, None);
-                        } else {
-                            ui.label("");
+                        // The listed price only when it was in another currency.
+                        match l.converted_from() {
+                            Some(listed) => money(ui, icons, listed, MUTED, None),
+                            None => {
+                                ui.label("");
+                            }
                         }
                         ui.label(l.age.map(age_text).unwrap_or_default());
                         ui.label(

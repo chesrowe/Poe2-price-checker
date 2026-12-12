@@ -162,6 +162,18 @@ pub struct Listing {
     pub corrupted: bool,
 }
 
+impl Listing {
+    /// The price as listed, when `shown` converted it from another currency
+    /// (so it is worth showing beside it); `None` when both are in the same
+    /// currency, or nothing was converted.
+    pub fn converted_from(&self) -> Option<&Money> {
+        self.shown
+            .as_ref()
+            .filter(|shown| shown.currency != self.price.currency)
+            .map(|_| &self.price)
+    }
+}
+
 /// The listings of a search, cheapest first, one an account.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
@@ -521,6 +533,16 @@ mod tests {
                 .map(|l| l.account.as_str())
                 .collect::<Vec<_>>(),
             ["a", "c", "b", "d"]
+        );
+        let from: Vec<Option<String>> = s
+            .listings
+            .iter()
+            .map(|l| l.converted_from().map(ToString::to_string))
+            .collect();
+        assert_eq!(
+            from,
+            [None, Some("1 annul".to_owned()), None, None],
+            "only the annul listing was converted to exalted"
         );
         assert_eq!(s.lowest.unwrap().to_string(), "40 ex");
         assert_eq!(s.median_of_5.unwrap().to_string(), "70 ex");
