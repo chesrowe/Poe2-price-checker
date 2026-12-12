@@ -316,6 +316,15 @@ impl Market {
         self.recheck();
     }
 
+    /// "Try again" on a tab whose refresh failed: it is due at once. (A
+    /// refresh only starts once the board is an hour old, so without the
+    /// failure the board is stale again.)
+    pub fn retry(&mut self, kind: &str) {
+        if let Some(Loaded::Got { failed, .. }) = self.boards.get_mut(kind) {
+            *failed = None;
+        }
+    }
+
     /// The tab to fetch now, if the one shown has no answer or a stale one
     /// (marked as asked for).
     pub fn wanted(&mut self) -> Option<&'static Tab> {
@@ -634,6 +643,7 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
     let Some(tab) = TABS.get(m.tab) else {
         return recent(ui, &m.history, &filter, height).or(used);
     };
+    let mut retry = false;
     match m.boards.get(tab.kind) {
         None | Some(Loaded::Asking) => {
             ui.horizontal(|ui| {
@@ -660,19 +670,25 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
                     ui.label(RichText::new("refreshing...").small().color(MUTED));
                 });
             } else if let Some((error, _)) = failed {
-                ui.label(
-                    RichText::new(format!(
-                        "Couldn't refresh ({error}); these are the last prices, \
-                         asked for again later"
-                    ))
-                    .small()
-                    .color(BAD),
-                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Couldn't refresh ({error}); these are the last prices, \
+                             asked for again later"
+                        ))
+                        .small()
+                        .color(BAD),
+                    );
+                    retry = ui.small_button("Try again").clicked();
+                });
             }
             let rows: Vec<(&'static Tab, &Row)> =
                 quote.board.rows.iter().map(|r| (tab, r)).collect();
-            return board(ui, &rows, &filter, &m.favourites, icons, height).or(used);
+            used = board(ui, &rows, &filter, &m.favourites, icons, height).or(used);
         }
+    }
+    if retry {
+        m.retry(tab.kind);
     }
     used
 }
@@ -1237,6 +1253,26 @@ mod tests {
         m.answered(tab, Err("poe.ninja is down".to_owned()));
         assert_eq!(m.moves.len(), 1, "a failed refresh keeps the last prices");
         assert!(m.wanted().is_none(), "not again at once");
+        // "Try again" makes it due at once: the board is an hour old (a
+        // refresh starts only then) and its refresh failed just now.
+        let got = Instant::now();
+        let failed_at = got + STALE + Duration::from_secs(2);
+        let now = failed_at + Duration::from_secs(1);
+        let mut tried = Market::new();
+        tried.boards.insert(
+            "Ritual",
+            Loaded::Got {
+                quote: omen_board(1.5),
+                at: got,
+                asking: false,
+                failed: Some(("down".to_owned(), failed_at)),
+            },
+        );
+        tried.open = true;
+        tried.tab = TABS.iter().position(|t| t.kind == "Ritual").unwrap();
+        assert!(tried.wanted_at(now).is_none(), "not before RETRY");
+        tried.retry("Ritual");
+        assert_eq!(tried.wanted_at(now).map(|t| t.kind), Some("Ritual"));
         let retry = Instant::now() + RETRY + Duration::from_secs(1);
         assert_eq!(m.wanted_at(retry).map(|t| t.kind), Some("Ritual"));
         m.answered(tab, Ok(omen_board(1.0)));

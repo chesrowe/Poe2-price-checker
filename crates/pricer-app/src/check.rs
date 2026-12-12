@@ -15,18 +15,23 @@ use pricer_net::pricer::{BulkQuote, Check, Endpoints, NinjaQuote, Pricer, TradeQ
 const TRADE_URL_VAR: &str = "POE2_PRICER_TRADE_URL";
 const NINJA_URL_VAR: &str = "POE2_PRICER_NINJA_URL";
 
-/// The two sites, or the servers the test variables name instead.
-/// Whether the trade site is a stand-in named in the environment.
-pub fn trade_is_a_stand_in() -> bool {
-    std::env::var(TRADE_URL_VAR).is_ok_and(|u| !u.is_empty())
+/// A test variable's server, if it names one (empty names none).
+fn stand_in(var: &str) -> Option<String> {
+    std::env::var(var).ok().filter(|u| !u.trim().is_empty())
 }
 
+/// Whether the trade site is a stand-in named in the environment.
+pub fn trade_is_a_stand_in() -> bool {
+    stand_in(TRADE_URL_VAR).is_some()
+}
+
+/// The two sites, or the servers the test variables name instead.
 pub fn endpoints() -> Endpoints {
     let mut endpoints = Endpoints::default();
-    if let Ok(url) = std::env::var(TRADE_URL_VAR) {
+    if let Some(url) = stand_in(TRADE_URL_VAR) {
         endpoints.trade = url;
     }
-    if let Ok(url) = std::env::var(NINJA_URL_VAR) {
+    if let Some(url) = stand_in(NINJA_URL_VAR) {
         endpoints.ninja = url;
     }
     endpoints

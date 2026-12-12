@@ -999,7 +999,8 @@ impl App {
         let Content::Trade { quote, .. } = &open.content else {
             return;
         };
-        if self.session.is_none() {
+        // No point asking for the session when the alert would be refused.
+        if self.session.is_none() && !self.live_refused() {
             // An open Settings window keeps what was typed in it.
             let config = self.config();
             let s = self
@@ -1044,6 +1045,7 @@ impl App {
             .iter()
             .filter(|a| a.id != id && a.running())
             .count();
+        let refused = self.live_refused();
         let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) else {
             return;
         };
@@ -1055,10 +1057,7 @@ impl App {
             )));
             return;
         }
-        // Searches then come from a stand-in, which the real site's socket
-        // knows nothing of; only `preview --live` opens one at the stand-in.
-        let previewing_live = self.preview.as_ref().is_some_and(|p| p.job().live);
-        if crate::check::trade_is_a_stand_in() && !previewing_live {
+        if refused {
             a.stop(Some(
                 "live alerts are off while POE2_PRICER_TRADE_URL names a stand-in \
                  trade site: its searches aren't on pathofexile.com"
@@ -1072,6 +1071,14 @@ impl App {
         };
         let run = a.begin();
         self.worker.live(id, run, a.search_id.clone(), session);
+    }
+
+    /// Live alerts are off: the trade site is a stand-in, whose searches
+    /// the real site's socket knows nothing of. Only `preview --live` opens
+    /// one at the stand-in.
+    fn live_refused(&self) -> bool {
+        let previewing_live = self.preview.as_ref().is_some_and(|p| p.job().live);
+        crate::check::trade_is_a_stand_in() && !previewing_live
     }
 
     /// Stops every running live alert, saying why: their sockets were
