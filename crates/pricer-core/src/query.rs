@@ -424,10 +424,11 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
 /// stay, to be chosen by hand). A total that starts off leaves its stats as
 /// they were, so mana or strength is still searched by its own mod.
 fn add_totals(plan: &mut QueryPlan, stats: &[MatchedStat], options: &QueryOptions) {
-    let totals: Vec<pseudo::Total> = pseudo::totals(stats)
+    let mut totals: Vec<pseudo::Total> = pseudo::totals(stats)
         .into_iter()
         .filter(|t| options.trade_stats.is_none_or(|list| list.has(t.rule.id)))
         .collect();
+    pseudo::prune_attributes(&mut totals);
     for t in totals.iter().filter(|t| t.starts_on(stats)) {
         for &i in &t.parts {
             plan.stats[i].enabled = false;

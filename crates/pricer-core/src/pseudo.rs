@@ -135,7 +135,42 @@ pub const RULES: &[Rule] = &[
         required: None,
         on: false,
     },
+    Rule {
+        id: ALL_ATTR_TOTAL,
+        text: "+# total to all Attributes",
+        parts: &[(ALL_ATTR, 1.0)],
+        required: None,
+        on: false,
+    },
 ];
+
+const ALL_ATTR_TOTAL: &str = "pseudo.pseudo_total_all_attributes";
+const SINGLE_ATTR_TOTALS: [&str; 3] = [
+    "pseudo.pseudo_total_strength",
+    "pseudo.pseudo_total_dexterity",
+    "pseudo.pseudo_total_intelligence",
+];
+
+/// EE2's attribute pruning, for the search's filters: with all three single
+/// attribute totals, equal ones say the same as the all-attributes total,
+/// so they go; unequal ones say more, so the all-attributes total goes.
+pub fn prune_attributes(totals: &mut Vec<Total>) {
+    let single: Vec<f64> = totals
+        .iter()
+        .filter(|t| SINGLE_ATTR_TOTALS.contains(&t.rule.id))
+        .map(|t| t.value)
+        .collect();
+    if single.len() != 3 {
+        return;
+    }
+    let equal = single.iter().all(|v| (v - single[0]).abs() < 1e-9);
+    let has_all = totals.iter().any(|t| t.rule.id == ALL_ATTR_TOTAL);
+    if equal && has_all {
+        totals.retain(|t| !SINGLE_ATTR_TOTALS.contains(&t.rule.id));
+    } else {
+        totals.retain(|t| t.rule.id != ALL_ATTR_TOTAL);
+    }
+}
 
 /// A pseudo stat an item has.
 #[derive(Debug, Clone, PartialEq)]
@@ -207,6 +242,41 @@ mod tests {
             .iter()
             .map(|t| (t.text(), t.parts.clone()))
             .collect()
+    }
+
+    fn pruned(mods: &str) -> Vec<String> {
+        let text = format!(
+            "Item Class: Rings\nRarity: Rare\nX\nPrismatic Ring\n--------\nItem Level: 80\n--------\n{mods}"
+        );
+        let matched = matching::match_item(&parse(&text).unwrap());
+        let mut t = totals(&matched.stats);
+        prune_attributes(&mut t);
+        t.iter().map(Total::text).collect()
+    }
+
+    #[test]
+    fn all_attributes_alone_is_one_total_of_its_own_and_three_singles() {
+        assert_eq!(
+            pruned("{ Suffix Modifier \"a\" }\n+10(9-12) to all Attributes"),
+            ["+10 total to all Attributes"],
+            "three equal singles say no more than the all-attributes total"
+        );
+        assert_eq!(
+            pruned(
+                "{ Suffix Modifier \"a\" }\n+10(9-12) to all Attributes\n{ Suffix Modifier \"b\" }\n+20(16-20) to Strength"
+            ),
+            [
+                "+30 total to Strength",
+                "+10 total to Dexterity",
+                "+10 total to Intelligence"
+            ],
+            "unequal singles say more: the all-attributes total goes"
+        );
+        assert_eq!(
+            pruned("{ Suffix Modifier \"a\" }\n+20(16-20) to Strength"),
+            ["+20 total to Strength"],
+            "fewer than three singles: nothing to prune"
+        );
     }
 
     #[test]
