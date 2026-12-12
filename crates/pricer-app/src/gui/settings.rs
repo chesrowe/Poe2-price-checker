@@ -117,6 +117,12 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &
                 .on_hover_text("How long the panel stays if the mouse never goes over it");
             ui.add(egui::DragValue::new(&mut c.overlay_timeout_secs).range(1..=120));
             ui.end_row();
+            ui.label("Game folder").on_hover_text(
+                "Where Path of Exile 2 is installed (the folder holding Bundles2); \
+                 its files give the currency icons. Empty: find the Steam install",
+            );
+            ui.text_edit_singleline(&mut c.game_dir);
+            ui.end_row();
             ui.label("");
             ui.checkbox(
                 &mut c.match_base_type,

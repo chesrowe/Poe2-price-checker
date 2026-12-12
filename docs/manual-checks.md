@@ -78,6 +78,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] The tray menu's Settings, Reload data and Quit work.
 - [ ] With monitors at different scaling, the panel is placed and sized
       right on each.
+- [x] With the cache's `icons` folder deleted, starting the overlay logs
+      "currency icons extracted" and prices show currency icons.
+- [ ] After a game patch, the icons are extracted again (the log says so).
 
 ## M7: release (to come)
 

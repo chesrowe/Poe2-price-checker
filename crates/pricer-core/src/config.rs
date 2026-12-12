@@ -29,6 +29,9 @@ pub struct Config {
     pub display_currency: String,
     /// Seconds the overlay stays up without being hovered.
     pub overlay_timeout_secs: u32,
+    /// The game's install folder (holding `Bundles2`), read for currency
+    /// icons; empty means look in the usual Steam places.
+    pub game_dir: String,
 }
 
 impl Default for Config {
@@ -44,6 +47,7 @@ impl Default for Config {
             match_base_type: false,
             display_currency: "exalted".into(),
             overlay_timeout_secs: 8,
+            game_dir: String::new(),
         }
     }
 }
@@ -73,6 +77,10 @@ const KEYS: &[(&str, &str)] = &[
     ("match_base_type", ""),
     ("display_currency", ""),
     ("overlay_timeout_secs", ""),
+    (
+        "game_dir",
+        "empty = find the Steam install (for currency icons)",
+    ),
 ];
 
 /// A config that can't be read or used.
@@ -232,6 +240,7 @@ mod tests {
             match_base_type: true,
             display_currency: "divine".into(),
             overlay_timeout_secs: 30,
+            game_dir: "D:/Games/Path of Exile 2".into(),
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
     }

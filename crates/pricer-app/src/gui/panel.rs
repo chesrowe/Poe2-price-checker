@@ -10,6 +10,8 @@ use pricer_core::price::{Money, age_text, amount_text};
 use pricer_core::query::QueryPlan;
 use pricer_net::pricer::{NinjaQuote, TradeQuote};
 
+use super::textures::Icons;
+
 pub const WIDTH: f32 = 460.0;
 const MUTED: Color32 = Color32::from_gray(140);
 const PRICE: Color32 = Color32::from_rgb(232, 196, 104);
@@ -38,7 +40,12 @@ pub enum Action {
     Close,
 }
 
-pub fn draw(ui: &mut Ui, item: Option<&ParsedItem>, content: &mut Content) -> Option<Action> {
+pub fn draw(
+    ui: &mut Ui,
+    item: Option<&ParsedItem>,
+    content: &mut Content,
+    icons: &mut Icons,
+) -> Option<Action> {
     let mut action = None;
     ui.horizontal(|ui| {
         let title = item.map_or_else(|| "poe2-pricer".to_owned(), title);
@@ -73,12 +80,12 @@ pub fn draw(ui: &mut Ui, item: Option<&ParsedItem>, content: &mut Content) -> Op
             ui.label(RichText::new(text).color(BAD));
             None
         }
-        Content::Ninja(quote) => ninja(ui, quote, item),
+        Content::Ninja(quote) => ninja(ui, quote, item, icons),
         Content::Trade {
             quote,
             plan,
             searching,
-        } => trade(ui, quote, plan, *searching),
+        } => trade(ui, quote, plan, *searching, icons),
     };
     action.or(inner)
 }
@@ -92,22 +99,55 @@ fn title(item: &ParsedItem) -> String {
     }
 }
 
-fn price(ui: &mut Ui, label: &str, money: &Money) {
+/// The size headline prices are drawn at.
+const BIG: f32 = 16.0;
+
+/// An amount followed by its currency's icon (from the game's files), or
+/// the amount and the currency's short name when there is no icon.
+fn money(ui: &mut Ui, icons: &mut Icons, m: &Money, color: Color32, size: Option<f32>) {
+    let body = ui
+        .style()
+        .text_styles
+        .get(&egui::TextStyle::Body)
+        .map_or(14.0, |f| f.size);
+    let size = size.unwrap_or(body);
+    let text = |t: String| {
+        let t = RichText::new(t).color(color).size(size);
+        if size > body { t.strong() } else { t }
+    };
+    match icons.get(ui.ctx(), &m.currency) {
+        Some(icon) => {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.label(text(amount_text(m.amount)));
+                ui.add(
+                    egui::Image::new(&icon).fit_to_exact_size(egui::vec2(size * 1.35, size * 1.35)),
+                )
+                .on_hover_text(&m.currency);
+            });
+        }
+        None => {
+            ui.label(text(m.to_string()));
+        }
+    }
+}
+
+fn price(ui: &mut Ui, label: &str, m: &Money, icons: &mut Icons) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).color(MUTED));
-        ui.label(
-            RichText::new(money.to_string())
-                .color(PRICE)
-                .size(16.0)
-                .strong(),
-        );
+        money(ui, icons, m, PRICE, Some(BIG));
     });
 }
 
-fn ninja(ui: &mut Ui, q: &NinjaQuote, item: Option<&ParsedItem>) -> Option<Action> {
-    price(ui, "each ", &q.each);
+fn ninja(
+    ui: &mut Ui,
+    q: &NinjaQuote,
+    item: Option<&ParsedItem>,
+    icons: &mut Icons,
+) -> Option<Action> {
+    price(ui, "each ", &q.each, icons);
     if let Some(stack) = &q.stack {
-        price(ui, &format!("x{}", q.stack_size), stack);
+        price(ui, &format!("x{}", q.stack_size), stack, icons);
     }
     let mut facts = Vec::new();
     if let Some(variant) = &q.price.variant {
@@ -137,26 +177,28 @@ fn age(age: Duration) -> String {
     }
 }
 
-fn trade(ui: &mut Ui, quote: &TradeQuote, plan: &mut QueryPlan, searching: bool) -> Option<Action> {
+fn trade(
+    ui: &mut Ui,
+    quote: &TradeQuote,
+    plan: &mut QueryPlan,
+    searching: bool,
+    icons: &mut Icons,
+) -> Option<Action> {
     let mut action = None;
     let s = &quote.summary;
     ui.horizontal_wrapped(|ui| {
         match &s.lowest {
             Some(lowest) => {
                 ui.label(RichText::new("lowest").color(MUTED));
-                ui.label(
-                    RichText::new(lowest.to_string())
-                        .color(PRICE)
-                        .size(16.0)
-                        .strong(),
-                );
+                money(ui, icons, lowest, PRICE, Some(BIG));
             }
             None => {
                 ui.label(RichText::new("no listings").color(BAD));
             }
         }
         if let Some(median) = &s.median_of_5 {
-            ui.label(RichText::new(format!("· median of 5: {median}")).color(MUTED));
+            ui.label(RichText::new("· median of 5:").color(MUTED));
+            money(ui, icons, median, MUTED, None);
         }
         let total = if s.inexact {
             format!("{}+", s.total)
@@ -224,15 +266,12 @@ fn trade(ui: &mut Ui, quote: &TradeQuote, plan: &mut QueryPlan, searching: bool)
                 .show(ui, |ui| {
                     for l in &s.listings {
                         let shown = l.shown.as_ref().unwrap_or(&l.price);
-                        ui.label(RichText::new(shown.to_string()).color(PRICE));
-                        ui.label(
-                            RichText::new(if l.shown.is_some() {
-                                l.price.to_string()
-                            } else {
-                                String::new()
-                            })
-                            .color(MUTED),
-                        );
+                        money(ui, icons, shown, PRICE, None);
+                        if l.shown.is_some() {
+                            money(ui, icons, &l.price, MUTED, None);
+                        } else {
+                            ui.label("");
+                        }
                         ui.label(l.age.map(age_text).unwrap_or_default());
                         ui.label(
                             l.item_level

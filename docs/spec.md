@@ -27,7 +27,7 @@ This spec is written for a coding agent. It fixes the architecture, data sources
 These rules are non-negotiable.
 
 1. **One keypress, one game action.** A hotkey press may send exactly one in-game action: the game's own copy-item shortcut (Ctrl+Alt+C). Never move the mouse, click, send more than one game command per press, or loop/repeat inputs.
-2. **No client access.** Never read or write game memory, inject code, hook DirectX, or read or modify game files. The only data paths are the clipboard and HTTPS.
+2. **No client access.** Never read or write game memory, inject code, hook DirectX, or modify game files. Game files may be read (e.g. for icons); item data still comes only from the clipboard, and prices only over HTTPS.
 3. **Only foreground PoE2.** Send the copy keystroke only when the foreground window's title is exactly `Path of Exile 2` (configurable).
 4. **Respect server rate limits.** Parse GGG's `X-Rate-Limit-*` headers on every trade response and never send a request the current state forbids. On HTTP 429, stop all trade requests until `Retry-After` expires. Never retry in a loop.
 5. **Identify the app.** Every HTTP request sends `User-Agent: poe2-pricer/<version> (contact: <email from config>)`. The app refuses to send trade requests until a contact email is configured.

@@ -275,6 +275,116 @@ impl TradeStatList {
     }
 }
 
+// ---------------------------------------------------------------- /data/static
+
+/// The trade site's currency list (`GET /api/trade2/data/static`, category
+/// `Currency`): each id prices are listed in, its name, and the game art its
+/// icon is made from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CurrencyList {
+    pub entries: Vec<CurrencyEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CurrencyEntry {
+    /// As in listings' prices, e.g. `exalted`.
+    pub id: String,
+    pub name: String,
+    /// The icon in the game's files, e.g.
+    /// `Art/2DItems/Currency/CurrencyAddModToRare.dds`, when the image link
+    /// names it.
+    pub art: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct StaticResponse {
+    #[serde(default)]
+    result: Vec<StaticCategory>,
+}
+
+#[derive(Deserialize)]
+struct StaticCategory {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    entries: Vec<StaticEntry>,
+}
+
+#[derive(Deserialize)]
+struct StaticEntry {
+    id: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    image: Option<String>,
+}
+
+impl CurrencyList {
+    /// Reads the endpoint's JSON; entries without an image are left out.
+    pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
+        let response: StaticResponse = serde_json::from_str(json)?;
+        let entries = response
+            .result
+            .into_iter()
+            .filter(|c| c.id == "Currency")
+            .flat_map(|c| c.entries)
+            .filter_map(|e| {
+                let image = e.image?;
+                Some(CurrencyEntry {
+                    art: art_path(&image),
+                    id: e.id,
+                    name: e.text,
+                })
+            })
+            .collect();
+        Ok(Self { entries })
+    }
+}
+
+/// The game file an image link is rendered from. The link's middle segment
+/// is base64url JSON like `[25,14,{"f":"2DItems/Currency/CurrencyAddModToRare",
+/// "scale":1,"realm":"poe2"}]`, whose `f` is the art path without `Art/` and
+/// `.dds`.
+pub fn art_path(image: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Art {
+        f: String,
+    }
+    let segment = image.strip_prefix("/gen/image/")?.split('/').next()?;
+    let json = String::from_utf8(base64url(segment)?).ok()?;
+    let parts: Vec<serde_json::Value> = serde_json::from_str(&json).ok()?;
+    let art: Art = parts
+        .into_iter()
+        .find_map(|p| serde_json::from_value(p).ok())?;
+    (!art.f.is_empty()).then(|| format!("Art/{}.dds", art.f))
+}
+
+/// Decodes unpadded base64url (padding, if any, is ignored).
+fn base64url(text: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut bits, mut n) = (0u32, 0u32);
+    for c in text.trim_end_matches('=').bytes() {
+        bits = (bits << 6) | value(c)?;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+            bits &= (1 << n) - 1;
+        }
+    }
+    Some(out)
+}
+
 // ---------------------------------------------------------------- responses
 //
 // Read leniently: unknown fields are ignored and missing ones take defaults,
@@ -402,6 +512,41 @@ impl ModText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_currency_list_names_each_icon_s_game_file() {
+        let json = include_str!("../../../fixtures/http/trade/static.json");
+        let list = CurrencyList::from_json(json).unwrap();
+        assert_eq!(list.entries.len(), 38, "40 entries, two without an image");
+        let find = |id: &str| list.entries.iter().find(|e| e.id == id).unwrap();
+        let exalted = find("exalted");
+        assert_eq!(exalted.name, "Exalted Orb");
+        assert_eq!(
+            exalted.art.as_deref(),
+            Some("Art/2DItems/Currency/CurrencyAddModToRare.dds")
+        );
+        assert_eq!(
+            find("chaos").art.as_deref(),
+            Some("Art/2DItems/Currency/CurrencyRerollRare.dds")
+        );
+        assert!(
+            list.entries.iter().all(|e| e.art.is_some()),
+            "every recorded image link names its art"
+        );
+        assert!(
+            !list.entries.iter().any(|e| e.name.contains("Fragment")),
+            "only the Currency category"
+        );
+    }
+
+    #[test]
+    fn odd_image_links_name_no_art() {
+        assert_eq!(art_path("https://example.com/x.png"), None);
+        assert_eq!(art_path("/gen/image/!!!/x.png"), None);
+        assert_eq!(art_path("/gen/image/W10/x.png"), None, "[] has no f");
+        assert_eq!(base64url("SGk").as_deref(), Some(&b"Hi"[..]));
+        assert_eq!(base64url("SGk=").as_deref(), Some(&b"Hi"[..]));
+    }
 
     #[test]
     fn fetch_results_read_leniently() {

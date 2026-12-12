@@ -9,18 +9,21 @@ first for the rules.
 | Milestone | State | Where |
 | --- | --- | --- |
 | M0 to M2 | done | `main` |
-| M3 Rate limiter, clients, disk cache | done, live checks pass | `main` + fix on `gui-wip` |
-| M4 Router, price summary, `check` | done, live prices seen | `main` + fix on `gui-wip` |
-| M5 Hotkey + capture | works in game | `gui-wip` |
-| M6 Overlay panel, tray, settings | works in game; some checks left | `gui-wip` |
+| M3 Rate limiter, clients, disk cache | done, live checks pass | `main` |
+| M4 Router, price summary, `check` | done, live prices seen | `main` |
+| M5 Hotkey + capture | works in game | `main` |
+| M6 Overlay panel, tray, settings | works in game; some checks left | `main` |
+| M6+ Currency icons from the game's files | works in game | branch `currency-icons` |
 | M7 Polish, release build | not started | |
 
-`gui-wip` (local, **not pushed** at the time of writing) builds on Windows:
-133 tests pass, 3 ignored (live), clippy `-D warnings` and fmt are clean.
-The 1.88 MSRV build was not run (no 1.88 toolchain on the PC): CI checks it.
-What has been seen by hand is ticked in `docs/manual-checks.md`.
+`gui-wip` was merged into `main` and pushed on 2026-12-11; CI passed on
+Ubuntu, Windows and MSRV 1.88. `currency-icons` (local, **not pushed** at
+the time of writing) builds on Windows: 145 tests pass, 4 ignored (live),
+clippy `-D warnings` and fmt are clean; its MSRV build is unchecked (CI does
+it; no 1.88 toolchain on the PC). What has been seen by hand is ticked in
+`docs/manual-checks.md`.
 
-### What this session changed on `gui-wip`
+### What this session changed (items 1-4 on `main`, 5 on `currency-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -35,11 +38,21 @@ What has been seen by hand is ticked in `docs/manual-checks.md`.
 4. **Panel**: closing with the hotkey left the empty transparent window on
    screen (now `close()` always moves it off-screen); the fill is opaque;
    listing stripes span the panel.
+5. **Currency icons from the game's files** (the user dropped the "no
+   reading game files" rule): the `pricer-bundle` crate reads the Steam
+   install's `Bundles2` (index by MurmurHash64A of the lowercased path,
+   Oodle via `oozextract`, DDS via `ddsfile` + `texture2ddecoder`). The trade
+   site's `data/static` list maps currency ids to their art paths (the image
+   link's base64 segment names the `.dds`). `icons::update` writes
+   `cache/icons/<id>.png` and re-extracts when the index changes; the worker
+   runs it on every reload; the panel draws an icon after each amount. New
+   key `game_dir`, new command `poe2-pricer icons`. Seen working in game.
+   The standalone client's `Content.ggpk` isn't supported.
 
 ## Next steps
 
-1. **Merge `gui-wip` into `main` and push** (ask the user first), then check
-   CI, MSRV included, on all three jobs.
+1. **Merge `currency-icons` into `main` and push** (ask the user first),
+   then check CI, MSRV included, on all three jobs.
 2. **The rest of M6** (`docs/manual-checks.md`): the other ways the panel
    closes, editing a filter and searching again, the tray menu, mixed-DPI
    monitors.
@@ -61,7 +74,7 @@ What has been seen by hand is ticked in `docs/manual-checks.md`.
 - **The min/max chips** in the panel's filters (a muted "min"/"max" adds the
   bound on click) work but are not obvious.
 
-## How the GUI works (gui-wip)
+## How the GUI works
 
 - **Threads:**
   - **Main:** the eframe window. Its message loop also serves the global

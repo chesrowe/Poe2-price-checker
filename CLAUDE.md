@@ -15,7 +15,8 @@ session**: it says where the work stands and what to do next.
 1. **One keypress, one game action.** The only input sent to the game is one
    Ctrl+Alt+C per hotkey press. No mouse moves, clicks, repeats or retries.
 2. **No client access.** No reading game memory, no injection, no DirectX
-   hooks, no reading game files.
+   hooks, no modifying game files. (Reading game files, e.g. for icons, is
+   allowed: the user dropped that rule on 2026-12-11.)
 3. **Send the keystroke only when the foreground window's title is exactly
    the configured title** (`window_title`, default `Path of Exile 2`).
 4. **Trade rate limits come from the server.** Read `X-Rate-Limit-*` on every
@@ -62,8 +63,12 @@ crates/
     trade.rs, ninja.rs                 HttpTradeClient, NinjaClient
     cache.rs, http.rs, error.rs        TtlCache, DiskCache, the client, NetError
     pricer.rs                          Pricer: one whole check
+  pricer-bundle/ reads the game's Steam install (Bundles2), read-only
+    bundle.rs, index.rs                Oodle bundles; the index (path hash -> file)
+    dds.rs, locate.rs                  DDS -> RGBA -> PNG; finding the install
   pricer-app/    the program `poe2-pricer`
     main.rs, check.rs                  CLI
+    icons.rs                           currency icons: game files -> cache PNGs
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)

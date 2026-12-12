@@ -5,6 +5,7 @@ mod check;
 mod config_file;
 #[cfg(windows)]
 mod gui;
+mod icons;
 mod paths;
 
 use std::path::PathBuf;
@@ -62,6 +63,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Extract the currency icons from the game's files into the cache folder.
+    /// The overlay does this by itself; this shows what happens.
+    Icons,
     /// Show the config file's path and settings, writing the defaults on first run.
     Config,
 }
@@ -123,6 +127,28 @@ fn run(cli: Cli) -> Result<ExitCode> {
             } else {
                 ExitCode::FAILURE
             })
+        }
+        Some(Command::Icons) => {
+            let config = load_config(&config_path)?.config;
+            let pricer =
+                pricer_net::pricer::Pricer::new(&config, &paths.cache_dir, &check::endpoints())
+                    .context("can't read the trade site's currency list")?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let list = runtime.block_on(pricer.currency_list())?;
+            let outcome = icons::update(&config.game_dir, &list, &paths.cache_dir)?;
+            println!("game files: {}", outcome.game_dir.display());
+            if outcome.written == 0 && outcome.failed.is_empty() {
+                println!("all {} icons are up to date", list.entries.len());
+            } else {
+                println!("{} icons written", outcome.written);
+            }
+            println!("in {}", icons::dir(&paths.cache_dir).display());
+            if !outcome.failed.is_empty() {
+                eprintln!("no icon for: {}", outcome.failed.join(", "));
+            }
+            Ok(ExitCode::SUCCESS)
         }
         Some(Command::Config) => {
             let loaded = load_config(&config_path)?;

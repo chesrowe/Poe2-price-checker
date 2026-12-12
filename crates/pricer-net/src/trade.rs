@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use pricer_core::trade::{
-    ErrorBody, FetchResponse, FetchResult, League, LeaguesResponse, SearchResult, TradeRequest,
-    TradeStatList,
+    CurrencyList, ErrorBody, FetchResponse, FetchResult, League, LeaguesResponse, SearchResult,
+    TradeRequest, TradeStatList,
 };
 use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
@@ -36,6 +36,7 @@ pub const SEARCH_PATH: &[&str] = &["api", "trade2", "search", "poe2"];
 pub const FETCH_PATH: &[&str] = &["api", "trade2", "fetch"];
 pub const LEAGUES_PATH: &[&str] = &["api", "trade2", "data", "leagues"];
 pub const STATS_PATH: &[&str] = &["api", "trade2", "data", "stats"];
+pub const STATIC_PATH: &[&str] = &["api", "trade2", "data", "static"];
 
 /// The longest a request may wait for the rate limit before it is refused.
 pub const MAX_WAIT: Duration = Duration::from_secs(10);
@@ -243,6 +244,15 @@ impl HttpTradeClient {
             });
         }
         serde_json::from_str(&body).map_err(|e| NetError::Unexpected {
+            service: SERVICE,
+            message: e.to_string(),
+        })
+    }
+
+    /// The currency list (ids, names, icon art), kept on disk like the stat list.
+    pub async fn currency_list(&self) -> Result<CurrencyList, NetError> {
+        let body = self.data("static", STATIC_PATH, STATS_MAX_AGE).await?;
+        CurrencyList::from_json(&body).map_err(|e| NetError::Unexpected {
             service: SERVICE,
             message: e.to_string(),
         })

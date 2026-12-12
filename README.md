@@ -16,7 +16,9 @@ The full design is [`docs/spec.md`](docs/spec.md).
 | M2 | Stat index, query builder, `query` command | done |
 | M3 | Rate limiter, trade and poe.ninja clients, disk cache | done |
 | M4 | Router, price summary, `check` command | done |
-| M5–M7 | Windows capture, overlay, polish (need a person on Windows with the game) | |
+| M5 | Hotkey and capture in game | done |
+| M6 | Overlay panel, tray, settings, currency icons | works in game; some checks left |
+| M7 | Polish, release build | |
 
 ## Building
 
@@ -42,12 +44,14 @@ real sites. The live checks are ignored tests, run by hand:
 
 ```sh
 POE2_PRICER_CONTACT=you@example.com cargo test -p pricer-net --test live -- --ignored --nocapture
+POE2_GAME_DIR="C:/path/to/Path of Exile 2" cargo test -p pricer-bundle --test live -- --ignored --nocapture
 ```
 
 `probe_search_paths` among them says which of the two trade search paths the
 site takes (`pricer_net::trade::SEARCH_PATH` should be the one that works).
-The trade site's responses in `fixtures/http/trade/` are written by hand (the
-site refused the build machine); poe.ninja's in `fixtures/http/ninja/` are recorded.
+Most of the trade site's responses in `fixtures/http/trade/` are written by
+hand (the site refused the build machine; its README says which are recorded);
+poe.ninja's in `fixtures/http/ninja/` are recorded.
 
 ## Using it
 
@@ -56,8 +60,15 @@ poe2-pricer config                      # show the settings, writing the default
 poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` reads stdin)
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --file again for more
-poe2-pricer                             # the overlay (Windows, M6)
+poe2-pricer icons                       # extract the currency icons from the game's files
+poe2-pricer                             # the overlay (Windows)
 ```
+
+The overlay: run the game in Windowed Fullscreen (nothing can be drawn over
+exclusive fullscreen), hover an item and press the hotkey. The panel opens by
+the cursor without taking the keyboard from the game; click it to edit the
+filters. The tray icon's menu has Settings, Reload data, the logs folder and
+Quit; Settings also has a box to price pasted item text without the game.
 
 Pass `--config <path>` to any command to use another config file, and
 `--cache-dir <path>` to keep downloaded data elsewhere. `POE2_PRICER_LOG=debug`
@@ -67,11 +78,20 @@ How `check` prices an item: currency, stackables, uncut gems and lineage
 supports come from poe.ninja's exchange overviews, and uniques from its unique
 overviews, when poe.ninja tracks the league and has the item. Everything else,
 and anything poe.ninja lacks, is a trade search: one search, then one fetch
-of 10 listings, and a second only if those come from fewer than 7 sellers. A
-search that finds nothing is tried once more without its lowest-tier mod.
+of 10 listings, and a second only if those come from fewer than 7 sellers. An
+instant-buyout search that finds fewer than 5 is sent again as "instant buyout
+and in person", and a search that finds nothing is tried once more without its
+lowest-tier mod.
 Listing prices are converted with poe.ninja's currency rates into
 `display_currency` (divines once a price is worth one), and each seller is
 shown once, at their cheapest. A repeated check within 5 minutes sends nothing.
+
+Currency icons come from the game's own files: the Steam install's
+`Bundles2` folder is read (never written), each icon the trade site's currency
+list names is decoded and kept as a PNG in the cache's `icons` folder, and
+they are extracted again when a patch changes the game's index. The overlay
+does this by itself when it starts; without an install it shows currency
+names instead. The standalone client (`Content.ggpk`) isn't read.
 
 What needs checking by hand, on Windows and in game, is listed in
 [docs/manual-checks.md](docs/manual-checks.md).
@@ -95,6 +115,7 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `match_base_type` | `false` | Add the base type to rare searches |
 | `display_currency` | `"exalted"` | Currency prices are shown in |
 | `overlay_timeout_secs` | `8` | Seconds the overlay stays without a hover |
+| `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |
 
 ## Credits
 
@@ -102,3 +123,10 @@ The stat and item data in `data/en/` come from
 [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2) (MIT, see
 [`data/LICENSE-EE2`](data/LICENSE-EE2) and [`data/SOURCE.md`](data/SOURCE.md)),
 which is also the reference this app's parsing and queries follow.
+
+Reading the game's bundles follows the format as
+[poe_data_tools](https://github.com/adamthedash/poe_data_tools) (MIT or
+Apache-2.0) reads it; the Oodle decompression is
+[oozextract](https://github.com/lvlvllvlvllvlvl/oozextract) (MIT) and the
+texture decoding [texture2ddecoder](https://github.com/UniversalGameExtraction/texture2ddecoder)
+(MIT or Apache-2.0).

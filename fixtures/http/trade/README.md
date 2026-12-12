@@ -12,4 +12,9 @@ these files are **written by hand** in the shape the website's own calls return
 - `leagues.json`: `GET /api/trade2/data/leagues`
 - `stats.json`: `GET /api/trade2/data/stats`, cut to a few entries
 
+**Recorded** from the live site (2026-12-11), unlike the files above:
+
+- `static.json`: `GET /api/trade2/data/static`, cut to the whole `Currency`
+  category and the first two `Fragments` entries
+
 The poe.ninja files beside them (`../ninja/`) were recorded from the live API.

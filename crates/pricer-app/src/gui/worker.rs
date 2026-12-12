@@ -46,6 +46,8 @@ pub enum ToUi {
     },
     /// The hotkey again while the panel is up: hide it.
     HotkeyAgain,
+    /// The currency icons on disk were checked or written: load them again.
+    IconsReady,
 }
 
 pub struct Worker {
@@ -83,8 +85,9 @@ impl Worker {
         Ok(worker)
     }
 
-    /// Starts again from `config` (after Settings are saved, or Reload data).
-    pub fn reload(&self, config: &Config) {
+    /// Starts again from `config` (after Settings are saved, or Reload data),
+    /// and brings the currency icons up to date.
+    pub fn reload(self: &Arc<Self>, config: &Config) {
         let pricer = Pricer::new(config, &self.cache_dir, &Endpoints::default())
             .map(Arc::new)
             .map_err(|e| match e {
@@ -93,7 +96,45 @@ impl Worker {
                 }
                 e => e.to_string(),
             });
+        if let Ok(pricer) = &pricer {
+            self.update_icons(Arc::clone(pricer), config.game_dir.clone());
+        }
         *self.pricer.lock().unwrap() = pricer;
+    }
+
+    /// Extracts the currency icons from the game's files if they are missing
+    /// or the game was patched; quick when they are up to date. Never in the
+    /// way of a check: it runs beside it, and a failure only means no icons.
+    fn update_icons(self: &Arc<Self>, pricer: Arc<Pricer>, game_dir: String) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let list = match pricer.currency_list().await {
+                Ok(list) => list,
+                Err(e) => return tracing::warn!(error = %e, "no currency list, so no icons"),
+            };
+            let cache_dir = worker.cache_dir.clone();
+            let updated = tokio::task::spawn_blocking(move || {
+                crate::icons::update(&game_dir, &list, &cache_dir)
+            })
+            .await;
+            match updated {
+                Ok(Ok(outcome)) => {
+                    if outcome.written > 0 {
+                        tracing::info!(
+                            written = outcome.written,
+                            game = %outcome.game_dir.display(),
+                            "currency icons extracted"
+                        );
+                    }
+                    if !outcome.failed.is_empty() {
+                        tracing::warn!(ids = ?outcome.failed, "no icon for some currencies");
+                    }
+                    worker.send(ToUi::IconsReady);
+                }
+                Ok(Err(e)) => tracing::warn!(error = %e, "no currency icons"),
+                Err(e) => tracing::warn!(error = %e, "the icon task failed"),
+            }
+        });
     }
 
     /// Forgets the trade site's league and stat lists, so they are fetched again.

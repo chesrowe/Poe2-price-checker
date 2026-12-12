@@ -13,6 +13,7 @@
 mod capture;
 mod panel;
 mod settings;
+mod textures;
 mod win;
 mod worker;
 
@@ -116,6 +117,7 @@ struct App {
     /// The game, to give the keyboard back to after the panel took it.
     game: Option<Window>,
     settings: Option<settings::Settings>,
+    icons: textures::Icons,
 }
 
 impl App {
@@ -131,6 +133,7 @@ impl App {
         });
 
         let (menu, tray, menu_rx) = tray(&ctx);
+        let icons = textures::Icons::new(paths.cache_dir.clone());
         let mut app = Self {
             paths,
             shared: Arc::clone(&shared),
@@ -148,6 +151,7 @@ impl App {
             open: None,
             game: None,
             settings: None,
+            icons,
         };
         app.register_hotkey(&config.hotkey);
         spawn_hotkey_thread(shared, worker);
@@ -230,6 +234,7 @@ impl App {
                 ));
             }
             ToUi::HotkeyAgain => self.close(),
+            ToUi::IconsReady => self.icons.forget(),
         }
     }
 
@@ -303,7 +308,7 @@ impl App {
             .inner_margin(10.0);
         let shown = frame.show(ui, |ui| {
             ui.set_width(panel::WIDTH);
-            panel::draw(ui, open.item.as_ref(), &mut open.content)
+            panel::draw(ui, open.item.as_ref(), &mut open.content, &mut self.icons)
         });
         let action = shown.inner;
 

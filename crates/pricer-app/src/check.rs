@@ -14,6 +14,18 @@ use pricer_net::pricer::{Check, Endpoints, NinjaQuote, Pricer, TradeQuote};
 const TRADE_URL_VAR: &str = "POE2_PRICER_TRADE_URL";
 const NINJA_URL_VAR: &str = "POE2_PRICER_NINJA_URL";
 
+/// The two sites, or the servers the test variables name instead.
+pub fn endpoints() -> Endpoints {
+    let mut endpoints = Endpoints::default();
+    if let Ok(url) = std::env::var(TRADE_URL_VAR) {
+        endpoints.trade = url;
+    }
+    if let Ok(url) = std::env::var(NINJA_URL_VAR) {
+        endpoints.ninja = url;
+    }
+    endpoints
+}
+
 /// Prices each item in turn with one pricer, so a repeated item is answered
 /// from the cache. Says, after each, how many requests it took.
 pub fn run(
@@ -23,14 +35,7 @@ pub fn run(
     league: Option<String>,
     json: bool,
 ) -> Result<bool> {
-    let mut endpoints = Endpoints::default();
-    if let Ok(url) = std::env::var(TRADE_URL_VAR) {
-        endpoints.trade = url;
-    }
-    if let Ok(url) = std::env::var(NINJA_URL_VAR) {
-        endpoints.ninja = url;
-    }
-    let mut pricer = Pricer::new(config, cache_dir, &endpoints).context("can't price items")?;
+    let mut pricer = Pricer::new(config, cache_dir, &endpoints()).context("can't price items")?;
     if let Some(league) = league {
         pricer = pricer.with_league(league);
     }

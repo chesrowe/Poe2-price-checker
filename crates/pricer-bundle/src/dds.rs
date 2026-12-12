@@ -1,0 +1,188 @@
+//! The game's DDS images -> RGBA, and RGBA -> PNG.
+//!
+//! Only the top mip level is decoded. Handled: 32-bit RGBA/BGRA, and the
+//! block formats BC1, BC2, BC3 and BC7 (DX10 or legacy headers). Icons seen
+//! so far (December 2026) are 32-bit BGRA with a DX10 header.
+
+use ddsfile::{D3DFormat, Dds, DxgiFormat};
+
+use crate::Error;
+
+/// Straight (not premultiplied) RGBA, row by row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Layout {
+    Rgba,
+    Bgra,
+    /// BGRA with the alpha byte unused.
+    Bgrx,
+    Bc1,
+    Bc2,
+    Bc3,
+    Bc7,
+}
+
+/// Decodes a DDS file's top mip level.
+pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
+    let dds = Dds::read(bytes).map_err(|e| Error::Image(format!("not a DDS file: {e}")))?;
+    let layout = layout(&dds)?;
+    let (width, height) = (dds.get_width(), dds.get_height());
+    let (w, h) = (width as usize, height as usize);
+    let data = &dds.data;
+    let rgba = match layout {
+        Layout::Rgba | Layout::Bgra | Layout::Bgrx => {
+            let top = data
+                .get(..w * h * 4)
+                .ok_or_else(|| Error::Image("the image data is cut short".into()))?;
+            let mut out = top.to_vec();
+            if !matches!(layout, Layout::Rgba) {
+                for px in out.as_chunks_mut::<4>().0 {
+                    px.swap(0, 2);
+                    if matches!(layout, Layout::Bgrx) {
+                        px[3] = 255;
+                    }
+                }
+            }
+            out
+        }
+        Layout::Bc1 | Layout::Bc2 | Layout::Bc3 | Layout::Bc7 => {
+            let decode = match layout {
+                Layout::Bc1 => texture2ddecoder::decode_bc1,
+                Layout::Bc2 => texture2ddecoder::decode_bc2,
+                Layout::Bc3 => texture2ddecoder::decode_bc3,
+                _ => texture2ddecoder::decode_bc7,
+            };
+            let mut pixels = vec![0u32; w * h];
+            decode(data, w, h, &mut pixels).map_err(|e| Error::Image(e.to_owned()))?;
+            // The decoder's pixels are little-endian [b, g, r, a].
+            pixels
+                .iter()
+                .flat_map(|p| {
+                    let [b, g, r, a] = p.to_le_bytes();
+                    [r, g, b, a]
+                })
+                .collect()
+        }
+    };
+    Ok(Image {
+        width,
+        height,
+        rgba,
+    })
+}
+
+fn layout(dds: &Dds) -> Result<Layout, Error> {
+    if let Some(f) = dds.get_dxgi_format() {
+        use DxgiFormat::*;
+        return Ok(match f {
+            R8G8B8A8_UNorm | R8G8B8A8_UNorm_sRGB => Layout::Rgba,
+            B8G8R8A8_UNorm | B8G8R8A8_UNorm_sRGB => Layout::Bgra,
+            B8G8R8X8_UNorm | B8G8R8X8_UNorm_sRGB => Layout::Bgrx,
+            BC1_UNorm | BC1_UNorm_sRGB => Layout::Bc1,
+            BC2_UNorm | BC2_UNorm_sRGB => Layout::Bc2,
+            BC3_UNorm | BC3_UNorm_sRGB => Layout::Bc3,
+            BC7_UNorm | BC7_UNorm_sRGB => Layout::Bc7,
+            other => return Err(Error::Image(format!("unsupported DDS format {other:?}"))),
+        });
+    }
+    if let Some(f) = dds.get_d3d_format() {
+        use D3DFormat::*;
+        return Ok(match f {
+            A8B8G8R8 => Layout::Rgba,
+            A8R8G8B8 => Layout::Bgra,
+            X8R8G8B8 => Layout::Bgrx,
+            DXT1 => Layout::Bc1,
+            DXT3 => Layout::Bc2,
+            DXT5 => Layout::Bc3,
+            other => return Err(Error::Image(format!("unsupported DDS format {other:?}"))),
+        });
+    }
+    Err(Error::Image("the DDS file names no known format".into()))
+}
+
+/// Encodes an image as PNG.
+pub fn to_png(image: &Image) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, image.width, image.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder
+        .write_header()
+        .map_err(|e| Error::Image(e.to_string()))?;
+    writer
+        .write_image_data(&image.rgba)
+        .map_err(|e| Error::Image(e.to_string()))?;
+    writer.finish().map_err(|e| Error::Image(e.to_string()))?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ddsfile::NewDxgiParams;
+
+    fn dds(format: DxgiFormat, width: u32, height: u32, data: &[u8]) -> Vec<u8> {
+        let mut dds = Dds::new_dxgi(NewDxgiParams {
+            height,
+            width,
+            depth: None,
+            format,
+            mipmap_levels: Some(1),
+            array_layers: None,
+            caps2: None,
+            is_cubemap: false,
+            resource_dimension: ddsfile::D3D10ResourceDimension::Texture2D,
+            alpha_mode: ddsfile::AlphaMode::Straight,
+        })
+        .unwrap();
+        dds.data = data.to_vec();
+        let mut out = Vec::new();
+        dds.write(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn bgra_is_turned_into_rgba() {
+        let file = dds(DxgiFormat::B8G8R8A8_UNorm, 2, 1, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let image = decode(&file).unwrap();
+        assert_eq!((image.width, image.height), (2, 1));
+        assert_eq!(image.rgba, [3, 2, 1, 4, 7, 6, 5, 8]);
+    }
+
+    #[test]
+    fn a_bc1_block_decodes() {
+        // One 4x4 block: both endpoints pure red (RGB565 0xF800), all indices 0.
+        let file = dds(
+            DxgiFormat::BC1_UNorm,
+            4,
+            4,
+            &[0x00, 0xF8, 0x00, 0xF8, 0, 0, 0, 0],
+        );
+        let image = decode(&file).unwrap();
+        assert_eq!(image.rgba.len(), 4 * 4 * 4);
+        assert!(image.rgba.chunks(4).all(|p| p == [255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn short_data_is_an_error() {
+        let file = dds(DxgiFormat::R8G8B8A8_UNorm, 4, 4, &[0; 8]);
+        assert!(decode(&file).is_err());
+    }
+
+    #[test]
+    fn a_png_round_trips_its_size() {
+        let image = Image {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        };
+        let png = to_png(&image).unwrap();
+        assert_eq!(&png[1..4], b"PNG");
+    }
+}

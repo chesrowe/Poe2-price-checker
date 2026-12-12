@@ -142,6 +142,11 @@ impl Pricer {
         self.trade.requests_sent() + self.ninja.requests_sent()
     }
 
+    /// The trade site's currency list: ids, names and icon art.
+    pub async fn currency_list(&self) -> Result<pricer_core::trade::CurrencyList, NetError> {
+        self.trade.currency_list().await
+    }
+
     /// The trade league: the one asked for, else the config's, else the
     /// current challenge league (the first that isn't Standard or hardcore).
     pub async fn league(&self) -> Result<String, NetError> {

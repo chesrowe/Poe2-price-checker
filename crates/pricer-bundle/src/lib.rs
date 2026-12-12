@@ -1,0 +1,92 @@
+//! Reads files out of Path of Exile 2's Steam install (`Bundles2/`) and
+//! decodes the game's DDS images. Read-only: nothing in the game folder is
+//! ever written.
+//!
+//! The format is the one `poe_data_tools` and LibGGPK3 read: an index bundle
+//! names every file by a hash of its path, and each file is a byte range in
+//! one Oodle-compressed bundle.
+
+#![forbid(unsafe_code)]
+
+pub mod bundle;
+pub mod dds;
+pub mod index;
+pub mod locate;
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use bundle::Bundle;
+use index::{Index, path_hash};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("unexpected game file format: {0}")]
+    Format(String),
+    #[error("could not decompress: {0}")]
+    Decompress(String),
+    #[error("not in the game's files: {0}")]
+    NotFound(String),
+    #[error("image: {0}")]
+    Image(String),
+}
+
+/// The game's files, read through the bundle index.
+pub struct GameFiles {
+    bundles_dir: PathBuf,
+    index: Index,
+}
+
+impl GameFiles {
+    /// Opens the install at `game_dir` (the folder holding `Bundles2`),
+    /// indexing every file: a second or two, and a few hundred MB.
+    pub fn open(game_dir: &Path) -> Result<Self, Error> {
+        Self::open_with(game_dir, None)
+    }
+
+    /// Opens the install for reading only `paths`: as slow, far less memory.
+    pub fn open_for(game_dir: &Path, paths: &[&str]) -> Result<Self, Error> {
+        let wanted: HashSet<u64> = paths.iter().map(|p| path_hash(p)).collect();
+        Self::open_with(game_dir, Some(&wanted))
+    }
+
+    fn open_with(game_dir: &Path, wanted: Option<&HashSet<u64>>) -> Result<Self, Error> {
+        let bundles_dir = game_dir.join("Bundles2");
+        let index_bundle = read_bundle(&bundles_dir.join("_.index.bin"), "_.index.bin")?;
+        let index = Index::parse(&index_bundle, wanted)?;
+        Ok(Self { bundles_dir, index })
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.index.files.len()
+    }
+
+    pub fn contains(&self, path: &str) -> bool {
+        self.index.files.contains_key(&path_hash(path))
+    }
+
+    /// One file's bytes, e.g. `Art/2DItems/Currency/CurrencyRerollRare.dds`.
+    pub fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let loc = self
+            .index
+            .files
+            .get(&path_hash(path))
+            .ok_or_else(|| Error::NotFound(path.to_owned()))?;
+        let name = &self.index.bundles[loc.bundle as usize];
+        let bundle = read_bundle(&self.bundles_dir.join(format!("{name}.bundle.bin")), name)?;
+        bundle.read(loc.offset as usize, loc.size as usize)
+    }
+}
+
+fn read_bundle(path: &Path, name: &str) -> Result<Bundle, Error> {
+    let data = std::fs::read(path).map_err(|source| Error::Io {
+        path: path.to_owned(),
+        source,
+    })?;
+    Bundle::parse(data, name)
+}
