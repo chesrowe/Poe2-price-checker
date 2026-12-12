@@ -16,6 +16,7 @@ first for the rules.
 | M6+ Currency icons from the game's files | works in game | `main` |
 | M6+ Listing tooltips, `preview` harness, more listings | seen in `preview` pictures, not yet in game | `main` |
 | M6+ EE2 features: seller dots, "×N", price fixing, item filters, pseudo totals, poe.ninja trends, collapse, bulk exchange | seen in mock `preview` pictures; fee rule, afk status, collapse and the exchange seen live | branch `ee2-features` |
+| M6+ Sell-price estimate with confidence | seen in mock `preview` pictures, not live or in game | `better-estimate` (off `ee2-features`) |
 | M7 Polish, release build | not started | |
 
 `gui-wip`, `currency-icons` and `listing-tooltips` were merged into `main`
@@ -25,7 +26,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -116,19 +117,47 @@ hand is ticked in `docs/manual-checks.md`.
     (`trade-exchange-request-limit`, 5 per 15 s when seen). Answers reused
     for 5 minutes. `securable`/`available` ask for online sellers (the
     exchange has no instant buyout), as EE2 does.
+18. **Sell-price estimate** (`estimate.rs`, `Summary.estimate`, which
+    replaced `median_of_5`): listings that aren't real prices get
+    `Listing.left_out` (token prices when price-fixed, the cheapest few
+    under a 3x gap with 3 listings above it, currencies without a rate);
+    the 10 cheapest left are weighed by seller state and age; "worth" is
+    the weighted median, "sells fast at" the weighted lower quarter;
+    confidence drops for few sellers, spread, stale or offline listings,
+    `SearchFacts` (widened, relaxed: then "at least"), price fixing. All
+    thresholds are constants at the top of `estimate.rs`, guessed, not
+    tuned against real sales: the user should judge them in game.
 
 ## Next steps
 
-1. **The user tries `ee2-features` in game** (`docs/manual-checks.md` lists
+1. **The user tries `ee2-features` and `better-estimate` in game** (`docs/manual-checks.md` lists
    what to look at), then merge into `main` and push (ask first), and check
    CI.
 2. **EE2 features left**: EE2's "+# total to all Attributes" pseudo and its
    attribute pruning (only matters if attribute totals start on); a stock
    minimum for the bulk exchange (EE2's stack-size filter).
-3. **The rest of M6** (`docs/manual-checks.md`): the other ways the panel
+3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
+   poe2scout, poe.ninja, player complaints), best first:
+   - a better/worse mark on each listing against the item's own rolls
+     (the item's mods and each listing's are both at hand), which would
+     also let the estimate weigh close matches more;
+   - mod tier badges on stat filters, and EE2's "empty prefix/suffix"
+     filter (pseudo `# Empty Prefix Modifiers`) for magic and rare items;
+   - EE2's armour/evasion/ES filters at 20% quality (`item-property.ts`,
+     `calc-q20.ts`); pDPS/eDPS exist already;
+   - rares not searched until Search is pressed (EE2's
+     `smartInitialSearch`), to save requests;
+   - a thin-market warning on poe.ninja prices from its volume fields
+     (check the field names live first);
+   - links out (poe2wiki, poe2db, Craft of Exile) and a waystone mod check
+     on the same single copy;
+   - unidentified uniques: the uniques on that base with their prices.
+   Stash search and chat commands (EE2) send more keys than Ctrl+Alt+C,
+   so they break rule 1; wealth tracking needs account access (rule 7).
+4. **The rest of M6** (`docs/manual-checks.md`): the other ways the panel
    closes, editing a filter and searching again, the tray menu, mixed-DPI
    monitors.
-4. **Decisions for the user** (below), then M7.
+5. **Decisions for the user** (below), then M7.
 
 ## Open decisions
 

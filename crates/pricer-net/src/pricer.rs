@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use pricer_core::bulk::{self, BulkBook};
+use pricer_core::estimate::SearchFacts;
 use pricer_core::item::ParsedItem;
 use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
@@ -283,6 +284,10 @@ impl Pricer {
             rates.as_ref(),
             &self.config.display_currency,
             SystemTime::now(),
+            SearchFacts {
+                widened,
+                relaxed: !dropped.is_empty(),
+            },
         );
         Ok(TradeQuote {
             league: league.to_owned(),

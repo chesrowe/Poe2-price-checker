@@ -1,5 +1,6 @@
 //! Whole price checks against mock servers for both sites.
 
+use pricer_core::estimate::Confidence;
 use pricer_core::{Config, ListingStatus, ParsedItem};
 use pricer_net::NetError;
 use pricer_net::pricer::{Check, Endpoints, NinjaQuote, Pricer, TradeQuote};
@@ -229,7 +230,12 @@ async fn a_rare_is_searched_fetched_and_summed_up() {
         "converted, sorted, the unpriced one left out"
     );
     assert_eq!(s.lowest.as_ref().unwrap().to_string(), "2 ex");
-    assert_eq!(s.median_of_5.as_ref().unwrap().to_string(), "229 ex");
+    let e = s.estimate.as_ref().unwrap();
+    assert_eq!(
+        (e.fast.to_string(), e.fair.to_string(), e.sellers),
+        ("3 ex".to_owned(), "3 ex".to_owned(), 4)
+    );
+    assert_eq!(e.confidence, Confidence::Low, "{:?}", e.why);
     // leagues and the currency overview; the stat list, one search, two fetches.
     assert_eq!(pricer.requests_sent(), 6);
 
@@ -517,10 +523,7 @@ async fn without_poe_ninja_prices_stay_as_listed() {
         "the site's order"
     );
     assert!(quote.summary.listings.iter().all(|l| l.shown.is_none()));
-    assert_eq!(
-        quote.summary.median_of_5, None,
-        "mixed currencies, no rates"
-    );
+    assert_eq!(quote.summary.estimate, None, "mixed currencies, no rates");
 }
 
 #[tokio::test]

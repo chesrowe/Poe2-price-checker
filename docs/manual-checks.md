@@ -50,7 +50,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [x] A unique prints poe.ninja's price, or a note that poe.ninja doesn't price
       it and a trade search by name.
 - [x] A rare prints its stat filters, the number of matches, the lowest price
-      and the median of the five lowest, a list of listings and a link that
+      and the median of the five lowest (now the estimate, below), a list of listings and a link that
       opens the same search on the trade site.
       (`ee2_rare_item.txt` matches nothing in this league; listings, lowest
       and median were seen for the unique and for items priced in game.)
@@ -111,6 +111,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       offers in exalted and divine (live, 2026-12-12).
 - [ ] In game, "Bulk offers" on a currency shows the offers, its tabs switch
       between currencies, and hovering an offer shows the seller.
+- [ ] The "worth" estimate looks right next to the trade site's listings for
+      a few items you know the price of: a rare, a unique, a gem. Listings
+      marked "not counted" are ones you'd skip too.
+- [ ] The confidence and its reason match what the listings show (few
+      sellers, prices far apart, and so on).
 ## M7: release (to come)
 
 - [ ] The release `.exe` runs on a PC without Rust installed.

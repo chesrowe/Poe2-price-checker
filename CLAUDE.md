@@ -62,6 +62,7 @@ crates/
     trade.rs, ninja.rs                 the two sites' JSON, read leniently
     route.rs                           poe.ninja exchange / unique / trade search
     price.rs                           currency Rates, listing Summary
+    estimate.rs                        the sell-price estimate and its confidence
     config.rs                          Config, its TOML, validation
   pricer-net/    the network
     rate_limit.rs                      header-driven Limiter (tokio time)

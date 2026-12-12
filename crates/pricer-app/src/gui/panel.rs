@@ -7,6 +7,7 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::ParsedItem;
 use pricer_core::bulk::BulkOffer;
 use pricer_core::config::ListingStatus;
+use pricer_core::estimate::{Confidence, Estimate};
 use pricer_core::item::Rarity;
 use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
@@ -355,6 +356,47 @@ fn age(age: Duration) -> String {
     }
 }
 
+const SURE: Color32 = Color32::from_rgb(120, 200, 120);
+const UNSURE: Color32 = Color32::from_rgb(230, 190, 90);
+
+/// The headline: what the item would likely sell for, how fast, and how sure
+/// that is (hover for why).
+fn estimate(ui: &mut Ui, icons: &mut Icons, e: &Estimate) {
+    ui.horizontal_wrapped(|ui| {
+        let worth = if e.at_least { "worth at least" } else { "worth" };
+        ui.label(RichText::new(worth).color(MUTED));
+        money(ui, icons, &e.fair, PRICE, Some(BIG));
+        if e.fast != e.fair {
+            ui.label(RichText::new("· sells fast at").color(MUTED));
+            money(ui, icons, &e.fast, PRICE, None);
+        }
+        let color = match e.confidence {
+            Confidence::High => SURE,
+            Confidence::Medium => UNSURE,
+            Confidence::Low => BAD,
+        };
+        let sellers = match e.sellers {
+            1 => "1 seller".to_owned(),
+            n => format!("{n} sellers"),
+        };
+        let mut why = format!(
+            "From the {sellers} whose prices look real; fresh listings from sellers who are there count most."
+        );
+        if !e.why.is_empty() {
+            why.push_str("\nLess sure: ");
+            why.push_str(&e.why.join(", "));
+            why.push('.');
+        }
+        // The main reason shows; the rest on hover.
+        let label = match e.why.first() {
+            Some(reason) => format!("{} confidence: {reason}", e.confidence.text()),
+            None => format!("{} confidence", e.confidence.text()),
+        };
+        ui.label(RichText::new(label).small().color(color))
+            .on_hover_text(why);
+    });
+}
+
 fn trade(
     ui: &mut Ui,
     quote: &TradeQuote,
@@ -365,19 +407,21 @@ fn trade(
 ) -> Option<Action> {
     let mut action = None;
     let s = &quote.summary;
+    if let Some(e) = &s.estimate {
+        estimate(ui, icons, e);
+    }
     ui.horizontal_wrapped(|ui| {
         match &s.lowest {
             Some(lowest) => {
                 ui.label(RichText::new("lowest").color(MUTED));
-                money(ui, icons, lowest, PRICE, Some(BIG));
+                // The headline is the estimate when there is one.
+                let size = s.estimate.is_none().then_some(BIG);
+                let color = if s.estimate.is_none() { PRICE } else { MUTED };
+                money(ui, icons, lowest, color, size);
             }
             None => {
                 ui.label(RichText::new("no listings").color(BAD));
             }
-        }
-        if let Some(median) = &s.median_of_5 {
-            ui.label(RichText::new("· median of 5:").color(MUTED));
-            money(ui, icons, median, MUTED, None);
         }
         let total = if s.inexact {
             format!("{}+", s.total)
@@ -385,6 +429,11 @@ fn trade(
             s.total.to_string()
         };
         ui.label(RichText::new(format!("· {total} matching")).color(MUTED));
+        let skipped = s.listings.iter().filter(|l| l.left_out.is_some()).count();
+        if skipped > 0 {
+            ui.label(RichText::new(format!("· {skipped} not counted")).color(MUTED))
+                .on_hover_text("Listings left out of the estimate: hover one to see why");
+        }
     });
     if let Some(note) = &quote.note {
         ui.label(RichText::new(note).color(MUTED).small());
@@ -468,7 +517,8 @@ fn trade(
                 .show(ui, |ui| {
                     for (i, l) in s.listings.iter().enumerate() {
                         let shown = l.shown.as_ref().unwrap_or(&l.price);
-                        let mut row = money(ui, icons, shown, PRICE, None);
+                        let color = if l.left_out.is_some() { MUTED } else { PRICE };
+                        let mut row = money(ui, icons, shown, color, None);
                         // The listed price only when it was in another currency.
                         row |= match l.converted_from() {
                             Some(listed) => money(ui, icons, listed, MUTED, None),
@@ -497,6 +547,9 @@ fn trade(
                                 }
                                 if l.corrupted {
                                     ui.label(RichText::new("corrupted").color(BAD));
+                                }
+                                if l.left_out.is_some() {
+                                    ui.label(RichText::new("not counted").small().color(MUTED));
                                 }
                                 ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
                             })
@@ -617,6 +670,13 @@ fn listing_details(ui: &mut Ui, l: &Listing) {
     if l.listed_times > 1 {
         ui.label(
             RichText::new(format!("Listed {} times at this price", l.listed_times))
+                .color(MUTED)
+                .small(),
+        );
+    }
+    if let Some(left) = l.left_out {
+        ui.label(
+            RichText::new(format!("Not counted in the estimate: {}", left.text()))
                 .color(MUTED)
                 .small(),
         );

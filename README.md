@@ -128,6 +128,24 @@ lowest-tier mod.
 Listing prices are converted with poe.ninja's currency rates into
 `display_currency` (divines once a price is worth one), and each seller is
 shown once, at their cheapest. A repeated check within 5 minutes sends nothing.
+
+The headline is an estimate of what the item would sell for, since the
+trade site shows asking prices, not sales:
+- **Listings that aren't real prices are left out** (dimmed, "not
+  counted", the reason in their tooltip): token prices in a lesser currency
+  when most listings look price-fixed; the cheapest few when the next one
+  up is at least three times dearer (bait or a mistake), as long as three
+  listings stay above; and a currency poe.ninja has no rate for.
+- **The ten cheapest that are left are weighed:** instant buyout counts
+  most, then a seller online, away, offline; a listing from today counts
+  more than one weeks old.
+- **"worth"** is their weighted median; **"sells fast at"** is their
+  weighted lower quarter, about the second-cheapest.
+- **The confidence** (high, medium, low) falls with fewer than six sellers,
+  prices far apart, mostly old or offline listings, a search widened to
+  in-person listings, price fixing, or a stat dropped to find anything (then
+  the item is worth "at least" that, as the listings are lesser items). The
+  main reason shows beside it, the rest on hover.
 The trade site's rate limits, as its answers state them, are kept in the
 cache's `trade/rate_limits.json`, so a `check` or `preview` run straight after
 another knows what the last one used, and a penalty the site gave is waited out

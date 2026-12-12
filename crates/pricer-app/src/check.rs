@@ -201,11 +201,32 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
     let money = |m: &Option<pricer_core::price::Money>| {
         m.as_ref().map_or("-".to_owned(), ToString::to_string)
     };
+    if let Some(e) = &s.estimate {
+        let worth = if e.at_least { "at least " } else { "" };
+        let why = if e.why.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", e.why.join(", "))
+        };
+        let _ = writeln!(
+            out,
+            "  worth {worth}{}, sells fast at {} ({} confidence{why}; {} sellers)",
+            e.fair,
+            e.fast,
+            e.confidence.text(),
+            e.sellers
+        );
+    }
+    let skipped = s.listings.iter().filter(|l| l.left_out.is_some()).count();
     let _ = writeln!(
         out,
-        "  {total} matching; lowest {}, median of the 5 lowest {}",
+        "  {total} matching; lowest {}{}",
         money(&s.lowest),
-        money(&s.median_of_5)
+        if skipped > 0 {
+            format!("; {skipped} not counted")
+        } else {
+            String::new()
+        }
     );
     if s.price_fixed {
         let _ = writeln!(
@@ -237,9 +258,13 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
             .converted_from()
             .map(ToString::to_string)
             .unwrap_or_default();
+        let left = l
+            .left_out
+            .map(|w| format!(" (not counted: {})", w.text()))
+            .unwrap_or_default();
         let _ = writeln!(
             out,
-            "    {shown:>10}  {listed:>12}  {age:>4}  {seller:<7}  {ilvl:<8} {times:<3} {corrupted}"
+            "    {shown:>10}  {listed:>12}  {age:>4}  {seller:<7}  {ilvl:<8} {times:<3} {corrupted}{left}"
         );
     }
     let _ = writeln!(out, "  {}", q.url);

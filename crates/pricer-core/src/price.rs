@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use crate::estimate::{self, Estimate, LeftOut, SearchFacts};
 use crate::ninja::{ExchangeOverview, ItemOverview, Sparkline, UniqueLine};
 use crate::trade::{FetchResult, ItemDetails};
 
@@ -169,9 +170,17 @@ pub struct Listing {
     pub corrupted: bool,
     /// The item itself, for a closer look.
     pub details: ItemDetails,
+    /// Why the estimate doesn't count it, if it doesn't.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<LeftOut>,
 }
 
 impl Listing {
+    /// The price in the primary currency, if the rates are known.
+    pub(crate) fn value(&self) -> Option<f64> {
+        self.value
+    }
+
     /// The price as listed, when `shown` converted it from another currency
     /// (so it is worth showing beside it); `None` when both are in the same
     /// currency, or nothing was converted.
@@ -205,9 +214,10 @@ impl Seller {
 /// The listings of a search, cheapest first, one an account.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
+    /// The cheapest listing, as listed (bait and mistakes included).
     pub lowest: Option<Money>,
-    /// The median of the five cheapest.
-    pub median_of_5: Option<Money>,
+    /// What the item would likely sell for, from the listings that look real.
+    pub estimate: Option<Estimate>,
     /// How many items the search matched in all.
     pub total: u64,
     /// The search matched too many to count exactly.
@@ -219,7 +229,7 @@ pub struct Summary {
 }
 
 /// The currencies real prices are asked in.
-const PRICE_CURRENCIES: [&str; 3] = ["exalted", "divine", "chaos"];
+pub(crate) const PRICE_CURRENCIES: [&str; 3] = ["exalted", "divine", "chaos"];
 /// Price fixing is called once there are this many listings...
 const FIXING_MIN_LISTINGS: usize = 8;
 /// ...and fewer than one in this many is priced in [`PRICE_CURRENCIES`].
@@ -237,7 +247,8 @@ pub fn likely_price_fixed(listings: &[Listing]) -> bool {
 
 /// Sums up fetched listings. Unpriced listings are left out, and each account
 /// keeps only its cheapest. Without `rates`, prices stay as listed, in the
-/// site's own order (it sorts by price).
+/// site's own order (it sorts by price). `facts` say how the search went,
+/// for the estimate's confidence.
 pub fn summarize(
     results: &[FetchResult],
     total: u64,
@@ -245,6 +256,7 @@ pub fn summarize(
     rates: Option<&Rates>,
     display: &str,
     now: SystemTime,
+    facts: SearchFacts,
 ) -> Summary {
     let mut listings: Vec<Listing> = results
         .iter()
@@ -272,6 +284,7 @@ pub fn summarize(
                 item_level: r.item.ilvl,
                 corrupted: r.item.corrupted,
                 details: r.item.details(),
+                left_out: None,
             })
         })
         .collect();
@@ -303,53 +316,16 @@ pub fn summarize(
     let lowest = listings
         .first()
         .map(|l| l.shown.clone().unwrap_or_else(|| l.price.clone()));
-    let median_of_5 = median(&listings[..listings.len().min(5)], rates, display);
+    let price_fixed = likely_price_fixed(&listings);
+    let estimate = estimate::estimate(&mut listings, price_fixed, facts, rates, display);
     Summary {
         lowest,
-        median_of_5,
+        estimate,
         total,
         inexact,
-        price_fixed: likely_price_fixed(&listings),
+        price_fixed,
         listings,
     }
-}
-
-fn median(cheapest: &[Listing], rates: Option<&Rates>, display: &str) -> Option<Money> {
-    let middle = |values: &[f64]| -> f64 {
-        let n = values.len();
-        if n % 2 == 1 {
-            values[n / 2]
-        } else {
-            (values[n / 2 - 1] + values[n / 2]) / 2.0
-        }
-    };
-    if cheapest.is_empty() {
-        return None;
-    }
-    if let (Some(rates), Some(values)) = (
-        rates,
-        cheapest
-            .iter()
-            .map(|l| l.value)
-            .collect::<Option<Vec<f64>>>(),
-    ) {
-        return rates.show(middle(&values), display);
-    }
-    // Without rates, only listings in one currency can be compared.
-    let currency = &cheapest[0].price.currency;
-    let mut amounts: Vec<f64> = cheapest
-        .iter()
-        .filter(|l| &l.price.currency == currency)
-        .map(|l| l.price.amount)
-        .collect();
-    if amounts.len() != cheapest.len() {
-        return None;
-    }
-    amounts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    Some(Money {
-        amount: middle(&amounts),
-        currency: currency.clone(),
-    })
 }
 
 /// The trade site's listing times, `2026-12-10T18:22:04Z` (fractions and
@@ -486,7 +462,7 @@ pub fn unique_price(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::trade::FetchResponse;
 
@@ -494,7 +470,7 @@ mod tests {
         serde_json::from_str(json).unwrap()
     }
 
-    fn rates() -> Rates {
+    pub(crate) fn rates() -> Rates {
         // A divine is 400 ex or 20 chaos; an annul is a tenth of a divine.
         Rates::from_overview(&overview(
             r#"{"core":{"primary":"divine","rates":{"exalted":400,"chaos":20},
@@ -573,7 +549,7 @@ mod tests {
         )
     }
 
-    fn fetched(listings: &[String]) -> Vec<FetchResult> {
+    pub(crate) fn fetched(listings: &[String]) -> Vec<FetchResult> {
         let json = format!(r#"{{"result":[{}]}}"#, listings.join(","));
         serde_json::from_str::<FetchResponse>(&json)
             .unwrap()
@@ -594,7 +570,15 @@ mod tests {
             listing("e", 0.0, "exalted"),
         ]);
         let now = parse_time("2026-12-10T21:00:00Z").unwrap();
-        let s = summarize(&results, 57, false, Some(&rates()), "exalted", now);
+        let s = summarize(
+            &results,
+            57,
+            false,
+            Some(&rates()),
+            "exalted",
+            now,
+            SearchFacts::default(),
+        );
         let shown: Vec<String> = s
             .listings
             .iter()
@@ -623,7 +607,7 @@ mod tests {
             "only the annul listing was converted to exalted"
         );
         assert_eq!(s.lowest.unwrap().to_string(), "40 ex");
-        assert_eq!(s.median_of_5.unwrap().to_string(), "70 ex");
+        assert!(s.estimate.is_some());
         assert_eq!(s.total, 57);
         assert_eq!(s.listings[0].age, Some(Duration::from_secs(3 * 3600)));
         assert_eq!(s.listings[0].item_level, Some(80));
@@ -665,6 +649,7 @@ mod tests {
             Some(&rates()),
             "exalted",
             SystemTime::now(),
+            SearchFacts::default(),
         );
         let rows: Vec<(&str, Seller, bool, u32)> = s
             .listings
@@ -691,7 +676,16 @@ mod tests {
                 .collect();
             l.extend((0..real).map(|i| listing(&format!("r{i}"), 30.0 + i as f64, "exalted")));
             let r = fetched(&l);
-            summarize(&r, 99, false, Some(&rates()), "exalted", SystemTime::now()).price_fixed
+            summarize(
+                &r,
+                99,
+                false,
+                Some(&rates()),
+                "exalted",
+                SystemTime::now(),
+                SearchFacts::default(),
+            )
+            .price_fixed
         };
         assert!(listings(1, 9), "one real price in ten");
         assert!(listings(2, 10), "two in twelve");
@@ -707,17 +701,41 @@ mod tests {
             listing("b", 3.0, "exalted"),
             listing("c", 9.0, "exalted"),
         ]);
-        let s = summarize(&results, 3, false, None, "exalted", SystemTime::now());
+        let s = summarize(
+            &results,
+            3,
+            false,
+            None,
+            "exalted",
+            SystemTime::now(),
+            SearchFacts::default(),
+        );
         assert_eq!(s.lowest.unwrap().to_string(), "2 ex");
-        assert_eq!(s.median_of_5.unwrap().to_string(), "3 ex");
+        assert_eq!(s.estimate.unwrap().fair.to_string(), "3 ex");
         let mixed = fetched(&[listing("a", 2.0, "exalted"), listing("b", 1.0, "divine")]);
-        let s = summarize(&mixed, 2, false, None, "exalted", SystemTime::now());
+        let s = summarize(
+            &mixed,
+            2,
+            false,
+            None,
+            "exalted",
+            SystemTime::now(),
+            SearchFacts::default(),
+        );
         assert_eq!(
-            s.median_of_5, None,
+            s.estimate, None,
             "two currencies can't be compared without rates"
         );
-        let s = summarize(&[], 0, false, None, "exalted", SystemTime::now());
-        assert_eq!((s.lowest, s.median_of_5), (None, None));
+        let s = summarize(
+            &[],
+            0,
+            false,
+            None,
+            "exalted",
+            SystemTime::now(),
+            SearchFacts::default(),
+        );
+        assert_eq!((s.lowest, s.estimate), (None, None));
     }
 
     #[test]
