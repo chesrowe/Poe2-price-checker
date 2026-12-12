@@ -646,11 +646,11 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
         }
         Some(Loaded::Got {
             quote,
+            at,
             asking,
             failed,
-            ..
         }) => {
-            header(ui, quote);
+            header(ui, quote, quote.age + at.elapsed());
             if *asking {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -1033,12 +1033,15 @@ fn key_rates(ui: &mut Ui, icons: &mut Icons, k: &KeyRates) {
 }
 
 /// "poe.ninja, league, age · price of one · 7 days".
-fn header(ui: &mut Ui, quote: &MarketQuote) {
+/// The board's source and `age`: poe.ninja's age for it when fetched, plus
+/// the time since (a board is kept while it refreshes, and after a failed
+/// refresh).
+fn header(ui: &mut Ui, quote: &MarketQuote, age: Duration) {
     ui.label(
         RichText::new(format!(
             "poe.ninja, {}, {} · price of one · 7 days",
             quote.league,
-            match age_text(quote.age).as_str() {
+            match age_text(age).as_str() {
                 "now" => "just fetched".to_owned(),
                 a => format!("{a} old"),
             }
