@@ -40,6 +40,10 @@ pub struct Config {
     pub wait_for_search: bool,
     /// Show the "Market" button, which opens "Market at a glance".
     pub market_button: bool,
+    /// Waystone mods to avoid and to want (mod templates, numbers as `#`),
+    /// for the waystone check; clicking a mod's mark in the panel moves it.
+    pub waystone_avoid: Vec<String>,
+    pub waystone_want: Vec<String>,
     /// Where the button sits on the screen (its top left, in points); drag
     /// the button to change it.
     pub market_x: i32,
@@ -63,6 +67,14 @@ impl Default for Config {
             collapse_listings: true,
             wait_for_search: true,
             market_button: true,
+            waystone_avoid: crate::waystone::AVOID
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            waystone_want: crate::waystone::WANT
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
             market_x: 16,
             market_y: 240,
         }
@@ -80,6 +92,9 @@ pub enum ListingStatus {
     Online,
     Any,
 }
+
+/// Lines longer than this aren't lined up with the others' comments.
+const ALIGN_UP_TO: usize = 40;
 
 /// The comment written beside each key in the config file, in file order.
 /// Every serialized key has exactly one row (a test holds them together).
@@ -109,6 +124,11 @@ const KEYS: &[(&str, &str)] = &[
     ("market_button", "the Market button, for Market at a glance"),
     ("market_x", "where the Market button is; drag it to move it"),
     ("market_y", ""),
+    (
+        "waystone_avoid",
+        "waystone mods marked red (click a mark in the panel)",
+    ),
+    ("waystone_want", "waystone mods marked green"),
 ];
 
 /// A config that can't be read or used.
@@ -161,9 +181,31 @@ impl Config {
                 (format!("{key} = {value}"), *comment)
             })
             .collect();
-        let width = lines.iter().map(|(l, _)| l.len()).max().unwrap_or(0);
+        // Comments line up, except after a long line (a list), which would
+        // push them all far right.
+        let width = lines
+            .iter()
+            .map(|(l, _)| l.len())
+            .filter(|&n| n <= ALIGN_UP_TO)
+            .max()
+            .unwrap_or(0);
         let mut out = String::new();
-        for (line, comment) in lines {
+        for ((line, comment), (key, _)) in lines.into_iter().zip(KEYS) {
+            // A long list goes one item a line, its comment after `[`.
+            if let Some(toml::Value::Array(items)) = table.get(*key)
+                && line.len() > ALIGN_UP_TO
+            {
+                out.push_str(&format!("{key} = ["));
+                if !comment.is_empty() {
+                    out.push_str(&format!("  # {comment}"));
+                }
+                out.push('\n');
+                for item in items {
+                    out.push_str(&format!("    {item},\n"));
+                }
+                out.push_str("]\n");
+                continue;
+            }
             if comment.is_empty() {
                 out.push_str(&line);
             } else {
@@ -272,6 +314,8 @@ mod tests {
             collapse_listings: false,
             wait_for_search: false,
             market_button: false,
+            waystone_avoid: vec!["Monsters are Armoured".into()],
+            waystone_want: Vec::new(),
             market_x: 900,
             market_y: -30,
         };

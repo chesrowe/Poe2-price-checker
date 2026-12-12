@@ -434,9 +434,13 @@ impl App {
         let timeout = Duration::from_secs(u64::from(self.config().overlay_timeout_secs));
         let previewing = self.preview.is_some();
         let force_tooltip = self.preview.as_ref().and_then(|p| p.job().hover_row);
+        let config = self.config();
         let Some(open) = self.open.as_mut() else {
             return;
         };
+        let waystone = open.item.as_ref().and_then(|i| {
+            pricer_core::waystone::check(i, &config.waystone_avoid, &config.waystone_want)
+        });
 
         let frame = egui::Frame::new()
             // Opaque: even a little see-through lets bright game text show.
@@ -476,6 +480,7 @@ impl App {
                         &mut open.content,
                         &mut self.icons,
                         force_tooltip,
+                        waystone.as_ref(),
                     )
                 })
             })
@@ -552,6 +557,16 @@ impl App {
 
         match action {
             Some(Action::Close) => self.close(),
+            Some(Action::MarkWaystone(templates, mark)) => {
+                self.change_config("waystone marks", |c| {
+                    pricer_core::waystone::remark(
+                        &mut c.waystone_avoid,
+                        &mut c.waystone_want,
+                        &templates,
+                        mark,
+                    );
+                });
+            }
             Some(Action::Open(url)) => {
                 if let Err(e) = open::that_detached(&url) {
                     tracing::warn!(error = %e, "could not open the browser");
@@ -769,15 +784,22 @@ impl App {
 
     /// Keeps where the Market button was dragged to, in the config file.
     fn save_market_position(&mut self, x: i32, y: i32) {
+        self.change_config("the Market button's place", |c| {
+            c.market_x = x;
+            c.market_y = y;
+        });
+    }
+
+    /// Changes the config (`what` names it, for the log) and saves it; an
+    /// open Settings window gets the change too.
+    fn change_config(&mut self, what: &str, change: impl Fn(&mut Config)) {
         let mut config = self.config();
-        config.market_x = x;
-        config.market_y = y;
+        change(&mut config);
         if let Err(e) = crate::config_file::save(&self.paths.config_file, &config) {
-            tracing::warn!(error = %e, "could not save the Market button's place");
+            tracing::warn!(error = %e, "could not save {what}");
         }
         if let Some(settings) = &mut self.settings {
-            settings.config.market_x = x;
-            settings.config.market_y = y;
+            change(&mut settings.config);
         }
         *self.shared.config.lock().unwrap() = config;
     }

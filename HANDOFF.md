@@ -29,7 +29,7 @@ clippy and fmt are clean, the cross-platform crates build on 1.88. It was
 built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 29 on `item-icons`)
+### What changed (items 1-9 on `main`, 10-17 on `ee2-features`, 18 on `better-estimate`, 19 to 30 on `item-icons`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -254,6 +254,15 @@ hand is ticked in `docs/manual-checks.md`.
     checked by fetching (apostrophes dropped); the wiki's is standard
     MediaWiki but its bot challenge stopped the check. EE2 has no such
     links. `ParsedItem.copied` is `#[serde(skip)]`, so no snapshot moved.
+30. **Waystone check** (`waystone.rs`, `waystone_avoid`/`waystone_want`):
+    EE2's map check, simplified to two lists of mod templates (each line
+    with numbers as `#`, `waystone::template`), so lines without a trade
+    stat still match. One row a mod (a hybrid is marked if any line is
+    listed); clicking its mark (`Mark::next`) sends
+    `Action::MarkWaystone`, which `App::change_config` saves (also used for
+    the Market button's place now). Starter lists picked from
+    `stats.ndjson`'s waystone mods (a test holds them to it). Config lists
+    longer than a line are written one item a line.
 
 ## Next steps
 
@@ -265,7 +274,6 @@ hand is ticked in `docs/manual-checks.md`.
    minimum for the bulk exchange (EE2's stack-size filter).
 3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
    poe2scout, poe.ninja, player complaints), best first:
-   - a waystone mod check on the same single copy (EE2's map check);
    - unidentified uniques: the uniques on that base with their prices.
    Stash search and chat commands (EE2) send more keys than Ctrl+Alt+C,
    so they break rule 1; wealth tracking needs account access (rule 7).

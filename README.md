@@ -212,6 +212,17 @@ extracted the first time it is needed (the game's index takes about half a
 second to open, once; a picture about 10 ms) and kept in the cache's
 `icons/items` folder until a patch.
 
+**Waystone check:** a waystone's panel starts with its mods, marked "avoid"
+(red) or "want" (green) from two lists in the config, and a summary ("2
+mods to avoid"). Which mods are dangerous depends on your build, so the
+lists are yours: click a mod's mark to move it (none, avoid, want), and the
+change is saved. A hybrid is marked as one mod. The starting lists avoid
+less recovery, fewer flask charges, Temporal Chains and Elemental Weakness
+curses, extra projectiles, elemental penetration, "no damage for 3 out of
+every 10 seconds" and more monster crit chance, and want more monster
+packs and rare monsters. In the config they're `waystone_avoid` and
+`waystone_want`: each mod line with its numbers as `#`.
+
 **Links out:** the panel's title row links the item to poe2db (mods, tiers
 and weights) and the Path of Exile 2 wiki: a unique's own page, gear's base,
 a currency's or gem's own. Gear that can still be crafted on also gets
@@ -268,6 +279,7 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `wait_for_search` | `true` | Rare, magic and normal items and gems wait for Search (EE2's smart initial search) |
 | `market_button` | `true` | Show the "Market" button (Market at a glance) |
 | `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
+| `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 
 ## Credits
 

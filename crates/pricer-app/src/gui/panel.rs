@@ -14,6 +14,7 @@ use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
 use pricer_core::route::{Route, route};
 use pricer_core::versus::{Verdict, Versus};
+use pricer_core::waystone::{Check, Mark};
 use pricer_net::pricer::{BulkQuote, NinjaQuote, TradeQuote};
 
 use super::textures::Icons;
@@ -70,6 +71,9 @@ pub enum Action {
     Open(String),
     /// Copy the item's text, then open this (Craft of Exile's import).
     CopyItemAndOpen(String),
+    /// Mark a waystone mod (by its lines' templates) to avoid, to want, or
+    /// neither.
+    MarkWaystone(Vec<String>, Option<Mark>),
     Close,
 }
 
@@ -80,6 +84,7 @@ pub fn draw(
     content: &mut Content,
     icons: &mut Icons,
     force_tooltip: Option<usize>,
+    waystone: Option<&Check>,
 ) -> Option<Action> {
     let mut action = None;
     ui.horizontal(|ui| {
@@ -112,6 +117,10 @@ pub fn draw(
         });
     });
     ui.separator();
+    if let Some(check) = waystone {
+        action = action.or(waystone_check(ui, check));
+        ui.separator();
+    }
     let inner = match content {
         Content::Pricing => {
             ui.horizontal(|ui| {
@@ -1082,6 +1091,60 @@ pub const FORCE_FILLER_TOOLTIP: &str = "force-filler-tooltip";
 fn take_forced_filler_tooltip(ctx: &egui::Context) -> bool {
     let id = egui::Id::unique(FORCE_FILLER_TOOLTIP);
     ctx.data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(false)
+}
+
+/// The waystone check: each mod with its mark, the mods to avoid in red and
+/// the ones wanted in green. A mark is a button: a click moves the mod to
+/// the next list (none, avoid, want), kept in the config.
+fn waystone_check(ui: &mut Ui, check: &Check) -> Option<Action> {
+    let mut action = None;
+    let avoid = check.count(Mark::Avoid);
+    let want = check.count(Mark::Want);
+    let summary = match (avoid, want) {
+        (0, 0) => "Waystone check: nothing marked".to_owned(),
+        (0, w) => format!("Waystone check: {w} wanted, nothing to avoid"),
+        (1, w) => format!("Waystone check: 1 mod to avoid · {w} wanted"),
+        (a, w) => format!("Waystone check: {a} mods to avoid · {w} wanted"),
+    };
+    let color = if avoid > 0 {
+        BAD
+    } else if want > 0 {
+        RISING
+    } else {
+        MUTED
+    };
+    ui.label(RichText::new(summary).strong().color(color))
+        .on_hover_text("Click a mod's mark to change it: none, avoid, want. Your marks are kept in the config (waystone_avoid, waystone_want).");
+    for line in &check.rows {
+        ui.horizontal(|ui| {
+            let (word, color) = match line.mark {
+                Some(Mark::Avoid) => ("avoid", BAD),
+                Some(Mark::Want) => ("want", RISING),
+                None => ("·", MUTED),
+            };
+            let button = egui::Button::new(RichText::new(word).small().color(color))
+                .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.6)))
+                .fill(Color32::TRANSPARENT)
+                .min_size(egui::vec2(44.0, 0.0));
+            let next = Mark::next(line.mark);
+            let hint = match next {
+                Some(Mark::Avoid) => "Click to mark this mod to avoid",
+                Some(Mark::Want) => "Click to mark this mod as wanted",
+                None => "Click to unmark this mod",
+            };
+            if ui.add(button).on_hover_text(hint).clicked() {
+                action = Some(Action::MarkWaystone(line.templates.clone(), next));
+            }
+            let text = RichText::new(&line.text);
+            let text = match line.mark {
+                Some(_) => text.color(color),
+                None => text,
+            };
+            // Wrapped: a hybrid's two lines mustn't widen the panel.
+            ui.add(egui::Label::new(text).wrap());
+        });
+    }
+    action
 }
 
 /// Room for the omen and currency icons at the start of a removal line,

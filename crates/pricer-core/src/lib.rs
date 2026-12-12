@@ -24,6 +24,7 @@ pub mod route;
 pub mod stats;
 pub mod trade;
 pub mod versus;
+pub mod waystone;
 
 pub use config::{Config, ConfigError, ListingStatus};
 pub use item::ParsedItem;
