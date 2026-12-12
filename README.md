@@ -216,11 +216,11 @@ second to open, once; a picture about 10 ms) and kept in the cache's
 (red) or "want" (green) from two lists in the config, and a summary ("2
 mods to avoid"). Which mods are dangerous depends on your build, so the
 lists are yours: click a mod's mark to move it (none, avoid, want), and the
-change is saved. A hybrid is marked as one mod. The starting lists avoid
-less recovery, fewer flask charges, Temporal Chains and Elemental Weakness
-curses, extra projectiles, elemental penetration, "no damage for 3 out of
-every 10 seconds" and more monster crit chance, and want more monster
-packs and rare monsters. In the config they're `waystone_avoid` and
+change is saved. A hybrid is marked as one mod. The starting lists,
+checked against current guides (Maxroll, Exiled Bench, ExpCarry and the
+official forum), avoid less recovery of life and energy shield, -max
+player resistances, Temporal Chains, elemental penetration and more
+monster crit chance, and want more rare monsters. In the config they're `waystone_avoid` and
 `waystone_want`: each mod line with its numbers as `#`.
 
 **Links out:** the panel's title row links the item to poe2db (mods, tiers

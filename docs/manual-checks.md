@@ -148,9 +148,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       with it (mock `preview --hover-filler` of the wand, 2026-12-12).
 - [ ] The omens do what the tooltip says in game (Dextral Annulment only
       removes a suffix, Dextral Erasure only a suffix for a Chaos Orb).
-- [x] The waystone check marks the recorded Tier 14 waystone's projectiles
-      and crit hybrid "avoid" (the hybrid as one mod) in a mock preview
-      (2026-12-12).
+- [x] The waystone check marks the recorded Tier 14 waystone's crit hybrid
+      "avoid" (as one mod) in a mock preview (2026-12-12).
 - [ ] Clicking a waystone mod's mark cycles none, avoid, want, and the
       change is in the config file and stays after a restart.
 - [ ] The starter lists suit your build; say which mods to add or drop.

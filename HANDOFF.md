@@ -260,8 +260,9 @@ hand is ticked in `docs/manual-checks.md`.
     stat still match. One row a mod (a hybrid is marked if any line is
     listed); clicking its mark (`Mark::next`) sends
     `Action::MarkWaystone`, which `App::change_config` saves (also used for
-    the Market button's place now). Starter lists picked from
-    `stats.ndjson`'s waystone mods (a test holds them to it). Config lists
+    the Market button's place now). Starter lists from
+    `stats.ndjson`'s waystone mods (a test holds them to it), trimmed on
+    2026-12-12 to what current guides flag (sources in `waystone.rs`). Config lists
     longer than a line are written one item a line.
 
 ## Next steps

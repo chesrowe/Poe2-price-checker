@@ -12,25 +12,25 @@ use serde::Serialize;
 
 use crate::item::{ModKind, ParsedItem};
 
-/// Mods many builds avoid on a waystone.
+/// Mods many builds avoid on a waystone. Checked against guides on
+/// 2026-12-12: less recovery and -max resistances are Maxroll's example
+/// "bad mods" search, and Exiled Bench (0.5.5) calls -max resistances the
+/// suffix most builds can't take; Temporal Chains is named unrunnable on
+/// the official forum; penetration and crit chance are ExpCarry's
+/// max-hit dangers for low-life and avoidance builds. Every mod is a
+/// danger to some build, so these are a start, not a verdict.
 pub const AVOID: &[&str] = &[
     "Players have #% less Recovery Rate of Life and Energy Shield",
-    "Players gain #% reduced Flask Charges",
+    "#% maximum Player Resistances",
     "Players are Cursed with Temporal Chains",
     "Players are periodically Cursed with Temporal Chains",
-    "Players are Cursed with Elemental Weakness",
-    "Players are periodically Cursed with Elemental Weakness",
-    "Players and their Minions deal no damage for 3 out of every 10 seconds",
-    "Monsters fire # additional Projectiles",
     "Monster Damage Penetrates #% Elemental Resistances",
     "Monsters have #% increased Critical Hit Chance",
 ];
 
-/// Mods most players are glad of on a waystone.
-pub const WANT: &[&str] = &[
-    "#% increased number of Monster Packs",
-    "Map has #% increased number of Rare Monsters",
-];
+/// Mods most players are glad of: more rare monsters, where the loot is
+/// (Maxroll; Mobalytics calls pack size bait except for experience).
+pub const WANT: &[&str] = &["Map has #% increased number of Rare Monsters"];
 
 /// How a waystone mod is marked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -203,13 +203,20 @@ mod tests {
         assert_eq!(
             avoided,
             [
-                "Monsters fire 2 additional Projectiles",
                 "Monsters have 293% increased Critical Hit Chance / +26% to Monster Critical Damage Bonus"
             ],
             "the crit hybrid is avoided as a whole"
         );
         assert_eq!(check.rows.len(), 4, "one row a mod");
         assert_eq!(check.count(Mark::Want), 0);
+    }
+
+    #[test]
+    fn a_negative_resistance_line_matches_its_template() {
+        assert_eq!(
+            template("-10% maximum Player Resistances"),
+            "#% maximum Player Resistances"
+        );
     }
 
     #[test]
