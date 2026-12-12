@@ -1052,6 +1052,17 @@ impl App {
             )));
             return;
         }
+        // Searches then come from a stand-in, which the real site's socket
+        // knows nothing of; only `preview --live` opens one at the stand-in.
+        let previewing_live = self.preview.as_ref().is_some_and(|p| p.job().live);
+        if crate::check::trade_is_a_stand_in() && !previewing_live {
+            a.stop(Some(
+                "live alerts are off while POE2_PRICER_TRADE_URL names a stand-in \
+                 trade site: its searches aren't on pathofexile.com"
+                    .into(),
+            ));
+            return;
+        }
         let Some(session) = self.session.clone() else {
             a.stop(Some("no POESESSID saved (Settings)".into()));
             return;

@@ -173,13 +173,20 @@ const STALE: Duration = Duration::from_secs(3600);
 const RETRY: Duration = Duration::from_secs(15 * 60);
 const ICON: f32 = 22.0;
 
-/// A tab's board, as far as it got.
+/// A tab's board, as far as it got. A board once got is kept while it is
+/// refreshed and after a refresh fails, so its favourites' rows (and price
+/// moves) don't vanish meanwhile.
 pub enum Loaded {
     Asking,
     Got {
         quote: Box<MarketQuote>,
         at: Instant,
+        /// A refresh is on its way.
+        asking: bool,
+        /// The last refresh failed: why, and when.
+        failed: Option<(String, Instant)>,
     },
+    /// Never got: the first ask failed.
     Failed {
         error: String,
         at: Instant,
@@ -240,17 +247,28 @@ impl Market {
 
     /// The worker's answer for a tab.
     pub fn answered(&mut self, tab: &'static Tab, result: Result<Box<MarketQuote>, String>) {
-        let loaded = match result {
-            Ok(quote) => Loaded::Got {
-                quote,
-                at: Instant::now(),
-            },
-            Err(error) => Loaded::Failed {
-                error,
-                at: Instant::now(),
-            },
-        };
-        self.boards.insert(tab.kind, loaded);
+        let now = Instant::now();
+        match (result, self.boards.get_mut(tab.kind)) {
+            (Ok(quote), _) => {
+                self.boards.insert(
+                    tab.kind,
+                    Loaded::Got {
+                        quote,
+                        at: now,
+                        asking: false,
+                        failed: None,
+                    },
+                );
+            }
+            (Err(error), Some(Loaded::Got { asking, failed, .. })) => {
+                *asking = false;
+                *failed = Some((error, now));
+            }
+            (Err(error), _) => {
+                self.boards
+                    .insert(tab.kind, Loaded::Failed { error, at: now });
+            }
+        }
         self.recheck();
     }
 
@@ -305,9 +323,13 @@ impl Market {
     fn wanted_at(&mut self, now: Instant) -> Option<&'static Tab> {
         let due = |tab: &Tab| match self.boards.get(tab.kind) {
             None => true,
+            Some(Loaded::Got { asking: true, .. } | Loaded::Asking) => false,
+            Some(Loaded::Got {
+                failed: Some((_, failed)),
+                ..
+            }) => now.saturating_duration_since(*failed) > RETRY,
             Some(Loaded::Got { at, .. }) => now.saturating_duration_since(*at) > STALE,
             Some(Loaded::Failed { at, .. }) => now.saturating_duration_since(*at) > RETRY,
-            Some(Loaded::Asking) => false,
         };
         let favourite_due = || self.favourite_tabs().into_iter().find(|t| due(t));
         // The tab shown (favourites: their tabs, one at a time); else, with
@@ -321,7 +343,12 @@ impl Market {
             TABS.get(self.tab).filter(|t| due(t))
         };
         let tab = shown.or_else(|| (self.alert_pct > 0).then(favourite_due).flatten())?;
-        self.boards.insert(tab.kind, Loaded::Asking);
+        match self.boards.get_mut(tab.kind) {
+            Some(Loaded::Got { asking, .. }) => *asking = true,
+            _ => {
+                self.boards.insert(tab.kind, Loaded::Asking);
+            }
+        }
         Some(tab)
     }
 
@@ -617,8 +644,28 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
                 m.boards.remove(tab.kind);
             }
         }
-        Some(Loaded::Got { quote, .. }) => {
+        Some(Loaded::Got {
+            quote,
+            asking,
+            failed,
+            ..
+        }) => {
             header(ui, quote);
+            if *asking {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("refreshing...").small().color(MUTED));
+                });
+            } else if let Some((error, _)) = failed {
+                ui.label(
+                    RichText::new(format!(
+                        "Couldn't refresh ({error}); these are the last prices, \
+                         asked for again in 15 minutes"
+                    ))
+                    .small()
+                    .color(BAD),
+                );
+            }
             let rows: Vec<(&'static Tab, &Row)> =
                 quote.board.rows.iter().map(|r| (tab, r)).collect();
             return board(ui, &rows, &filter, &m.favourites, icons, height).or(used);
@@ -1133,6 +1180,59 @@ mod tests {
         );
         assert_eq!((a.missed, a.unseen), (2, 2));
         assert_eq!(a.missed_why.as_deref(), Some("rate limited"));
+    }
+
+    /// A Ritual board with one omen worth `divines`.
+    fn omen_board(divines: f64) -> Box<MarketQuote> {
+        Box::new(MarketQuote {
+            league: "Standard".to_owned(),
+            tab: market::tab("Ritual").unwrap(),
+            board: market::Board {
+                rows: vec![Row {
+                    id: "omen-of-light".to_owned(),
+                    name: "Omen of Light".to_owned(),
+                    price: Money {
+                        amount: divines,
+                        currency: "divine".to_owned(),
+                    },
+                    divines: Some(divines),
+                    change: None,
+                    sparkline: None,
+                    volume: None,
+                    thin: false,
+                }],
+            },
+            key_rates: None,
+            age: Duration::ZERO,
+        })
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_board_and_its_moves_even_when_it_fails() {
+        let mut m = Market::new();
+        m.favourites = vec!["Ritual:omen-of-light".to_owned()];
+        m.alert_pct = 15;
+        m.baselines
+            .seen
+            .insert("Ritual:omen-of-light".to_owned(), 1.0);
+        let tab = m.wanted().unwrap();
+        m.answered(tab, Ok(omen_board(1.5)));
+        assert_eq!(m.moves.len(), 1, "it moved 50%");
+
+        // The hourly refresh: the board stays while it is asked for...
+        let later = Instant::now() + STALE + Duration::from_secs(1);
+        assert_eq!(m.wanted_at(later).map(|t| t.kind), Some("Ritual"));
+        m.recheck();
+        assert_eq!(m.moves.len(), 1, "still there while refreshing");
+        assert!(m.wanted_at(later).is_none(), "asked once");
+        // ...and after the refresh fails, until it is asked again.
+        m.answered(tab, Err("poe.ninja is down".to_owned()));
+        assert_eq!(m.moves.len(), 1, "a failed refresh keeps the last prices");
+        assert!(m.wanted().is_none(), "not again at once");
+        let retry = Instant::now() + RETRY + Duration::from_secs(1);
+        assert_eq!(m.wanted_at(retry).map(|t| t.kind), Some("Ritual"));
+        m.answered(tab, Ok(omen_board(1.0)));
+        assert!(m.moves.is_empty(), "back where it was");
     }
 
     #[test]
