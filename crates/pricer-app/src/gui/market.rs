@@ -298,10 +298,15 @@ impl Market {
     /// The tab to fetch now, if the one shown has no answer or a stale one
     /// (marked as asked for).
     pub fn wanted(&mut self) -> Option<&'static Tab> {
+        self.wanted_at(Instant::now())
+    }
+
+    /// [`Market::wanted`] as of `now`.
+    fn wanted_at(&mut self, now: Instant) -> Option<&'static Tab> {
         let due = |tab: &Tab| match self.boards.get(tab.kind) {
             None => true,
-            Some(Loaded::Got { at, .. }) => at.elapsed() > STALE,
-            Some(Loaded::Failed { at, .. }) => at.elapsed() > RETRY,
+            Some(Loaded::Got { at, .. }) => now.saturating_duration_since(*at) > STALE,
+            Some(Loaded::Failed { at, .. }) => now.saturating_duration_since(*at) > RETRY,
             Some(Loaded::Asking) => false,
         };
         let favourite_due = || self.favourite_tabs().into_iter().find(|t| due(t));
@@ -1142,14 +1147,15 @@ mod tests {
         assert!(m.wanted().is_none(), "asked once");
         m.answered(tab, Err("poe.ninja is down".to_owned()));
         assert!(m.wanted().is_none(), "not again at once");
-        let Some(Loaded::Failed { at, .. }) = m.boards.get_mut("Ritual") else {
-            panic!("the failure is kept");
-        };
-        *at = Instant::now()
-            .checked_sub(RETRY + Duration::from_secs(1))
-            .unwrap();
+        assert!(
+            matches!(m.boards.get("Ritual"), Some(Loaded::Failed { .. })),
+            "the failure is kept"
+        );
+        // Moving time on, not the failure back: an Instant can't go back
+        // past the machine's boot (a fresh CI runner).
+        let later = Instant::now() + RETRY + Duration::from_secs(1);
         assert_eq!(
-            m.wanted().map(|t| t.kind),
+            m.wanted_at(later).map(|t| t.kind),
             Some("Ritual"),
             "again after RETRY"
         );
