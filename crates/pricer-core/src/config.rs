@@ -48,6 +48,9 @@ pub struct Config {
     /// the button to change it.
     pub market_x: i32,
     pub market_y: i32,
+    /// A normal or magic item's base worth at least this many exalted orbs
+    /// is called a good base.
+    pub good_base_min: u32,
 }
 
 impl Default for Config {
@@ -77,6 +80,7 @@ impl Default for Config {
                 .collect(),
             market_x: 16,
             market_y: 240,
+            good_base_min: 10,
         }
     }
 }
@@ -124,6 +128,10 @@ const KEYS: &[(&str, &str)] = &[
     ("market_button", "the Market button, for Market at a glance"),
     ("market_x", "where the Market button is; drag it to move it"),
     ("market_y", ""),
+    (
+        "good_base_min",
+        "exalted; a base worth this is called a good base",
+    ),
     (
         "waystone_avoid",
         "waystone mods marked red (click a mark in the panel)",
@@ -318,6 +326,7 @@ mod tests {
             waystone_want: Vec::new(),
             market_x: 900,
             market_y: -30,
+            good_base_min: 25,
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
     }

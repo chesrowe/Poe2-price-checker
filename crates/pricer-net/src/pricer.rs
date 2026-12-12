@@ -100,6 +100,8 @@ pub struct TradeQuote {
     pub widened: bool,
     /// Why poe.ninja didn't price it, when it might have.
     pub note: Option<String>,
+    /// For a base search (a normal item, or "Price as a base"): good or not.
+    pub base: Option<pricer_core::base::Verdict>,
 }
 
 /// What the bulk exchange offers for a stackable.
@@ -310,7 +312,10 @@ impl Pricer {
                 relaxed: !dropped.is_empty(),
             },
         );
+        let base =
+            pricer_core::base::verdict(&plan, &summary, rates.as_ref(), self.config.good_base_min);
         Ok(TradeQuote {
+            base,
             league: league.to_owned(),
             url: trade::search_page_url(league, &found.id),
             search_id: found.id,

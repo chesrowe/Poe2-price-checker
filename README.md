@@ -70,10 +70,10 @@ poe2-pricer                             # the overlay (Windows)
 The overlay: run the game in Windowed Fullscreen (nothing can be drawn over
 exclusive fullscreen), hover an item and press the hotkey. The panel opens by
 the cursor without taking the keyboard from the game; click it to edit the
-filters. As in EE2 ("smart initial search"), a rare, magic or normal item or
-a gem isn't searched straight away: the panel shows its filters and a Search
+filters. As in EE2 ("smart initial search"), a rare or magic item or a gem
+isn't searched straight away: the panel shows its filters and a Search
 button, so a glance at one costs no trade requests. Uniques, unidentified
-items and charms are searched at once, and poe.ninja's prices (currency,
+items, charms and normal bases are searched at once, and poe.ninja's prices (currency,
 stackables, most uniques) show at once as before. `wait_for_search = false`
 searches everything at once; the `check` command always searches.
 
@@ -238,6 +238,13 @@ lately"). Hover it for the button that checks what sellers ask now: "Search
 exact rolls" for a unique, "Bulk offers" for a stackable. In Market at a
 glance, such rows' prices are grey.
 
+**Good bases:** a normal item is priced at once as a base: its base type at
+your item level or more, with no mods. The panel says "Good base: worth
+about 39 ex to crafters" (green) when that is `good_base_min` exalted or
+more, "Ordinary base (about 3 ex): fine to vendor" when less, and "Nobody
+lists this base at this item level" when no one does. A magic item gets a
+"Price as a base" button that runs the same search, mods off.
+
 **What moves the price:** after a trade search, the panel names up to four
 mods the dearer listings have and the cheaper ones don't, with how much
 more those listings ask ("Listings with it ask 3.1x as much (4 of 10)").
@@ -294,9 +301,10 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `overlay_timeout_secs` | `8` | Seconds the overlay stays without a hover |
 | `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |
 | `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |
-| `wait_for_search` | `true` | Rare, magic and normal items and gems wait for Search (EE2's smart initial search) |
+| `wait_for_search` | `true` | Rare and magic items and gems wait for Search (EE2's smart initial search) |
 | `market_button` | `true` | Show the "Market" button (Market at a glance) |
 | `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
+| `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 
 ## Credits

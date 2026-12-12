@@ -144,6 +144,9 @@ pub fn waits_for_search(item: &ParsedItem) -> bool {
     }
     match category::trade_category(item) {
         None => false,
+        // A normal base is priced at once (good-base detection,
+        // `crate::base`): its search has nothing to choose.
+        Some(c) if item.rarity == Rarity::Normal => c.starts_with("map.") || c.starts_with("flask"),
         Some(c) => c != "flask.charm",
     }
 }
@@ -198,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn rares_magic_normal_items_and_gems_wait_for_search() {
+    fn rares_magic_items_and_gems_wait_for_search() {
         let fixture = |name: &str| {
             let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));
             item(&std::fs::read_to_string(path).unwrap())
@@ -206,7 +209,6 @@ mod tests {
         for name in [
             "ee2_rare_item.txt",
             "ee2_magic_item.txt",
-            "ee2_normal_item.txt",
             "ee2_rare_map.txt",
             "rare_jewel_multiline_stat.txt",
             "ee2_meta_skill_gem.txt",
@@ -219,6 +221,9 @@ mod tests {
             "unique_corrupted_headhunter.txt",
             "ee2_unidentified_base.txt",
             "ee2_charm_quality.txt",
+            // A normal base: good-base detection prices it at once.
+            "ee2_normal_item.txt",
+            "ee2_normal_shield.txt",
             // poe.ninja prices it: no trade search to wait for.
             "currency_exalted_stack.txt",
         ] {

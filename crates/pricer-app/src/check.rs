@@ -303,6 +303,9 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
             "  most listings ask a token price in a lesser currency: likely price fixing"
         );
     }
+    if let Some(v) = &q.base {
+        let _ = writeln!(out, "  {}", v.text());
+    }
     for d in &s.drivers {
         let yours = if d.on_item.is_some() {
             " (yours; the search left it out)"

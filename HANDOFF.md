@@ -278,6 +278,13 @@ hand is ticked in `docs/manual-checks.md`.
     item has (`on_item`, an index into `plan.stats`) gets "Search with it".
     `versus::listing_stats` is shared with `compare`. The mock's listings
     from the tenth carry "14% increased Cast Speed" so previews show one.
+33. **Good bases** (`base.rs`, `TradeQuote.base`, `good_base_min`): a base
+    search (`is_base_search`: base named, item level on, every mod, DPS and
+    defence filter off) gets a `Verdict` (Good at `good_base_min` exalted
+    or more, Ordinary, Unlisted), set against the estimate's fair price
+    through `Rates`. Normal gear (not waystones or flasks) no longer waits
+    for Search (`route::waits_for_search`). Magic items get "Price as a
+    base" (`base::as_base`).
 
 ## Next steps
 

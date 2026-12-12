@@ -147,12 +147,18 @@ pub fn draw(
             None
         }
         Content::Ninja { quote, bulk } => ninja(ui, quote, bulk, item, icons),
-        Content::Planned { plan, searching } => planned(ui, plan, *searching, icons),
+        Content::Planned { plan, searching } => {
+            let magic = item.is_some_and(|i| i.rarity == Rarity::Magic);
+            planned(ui, plan, *searching, icons, magic)
+        }
         Content::Trade {
             quote,
             plan,
             searching,
-        } => trade(ui, quote, plan, *searching, icons, force_tooltip),
+        } => {
+            let magic = item.is_some_and(|i| i.rarity == Rarity::Magic);
+            trade(ui, quote, plan, *searching, icons, force_tooltip, magic)
+        }
     };
     action.or(inner)
 }
@@ -492,6 +498,7 @@ fn planned(
     plan: &mut QueryPlan,
     searching: bool,
     icons: &mut Icons,
+    magic: bool,
 ) -> Option<Action> {
     let mut action = None;
     ui.label(RichText::new("Not searched yet: check the filters, then Search.").color(MUTED))
@@ -518,11 +525,38 @@ fn planned(
         {
             action = Some(Action::Search(Box::new(plan.clone())));
         }
+        if magic && let Some(base) = base_button(ui, plan, searching) {
+            action = Some(base);
+        }
         if searching {
             ui.spinner();
         }
     });
     action
+}
+
+/// "Price as a base", for a magic item: searches its base by item level,
+/// mods off (good-base detection), when the plan isn't that already.
+fn base_button(ui: &mut Ui, plan: &mut QueryPlan, searching: bool) -> Option<Action> {
+    if pricer_core::base::is_base_search(plan) || plan.item_base.is_none() {
+        return None;
+    }
+    let clicked = ui
+        .add_enabled(!searching, egui::Button::new("Price as a base"))
+        .on_hover_text("Search for this base at your item level or more, without its mods: what crafters pay for it")
+        .clicked();
+    (clicked && pricer_core::base::as_base(plan)).then(|| Action::Search(Box::new(plan.clone())))
+}
+
+/// The good-base verdict of a base search.
+fn base_verdict(ui: &mut Ui, verdict: &pricer_core::base::Verdict) {
+    use pricer_core::base::Verdict;
+    let color = match verdict {
+        Verdict::Good { .. } => RISING,
+        Verdict::Ordinary { .. } | Verdict::Unlisted => MUTED,
+    };
+    ui.label(RichText::new(verdict.text()).strong().color(color))
+        .on_hover_text("This base, at your item level or more, with no mods; good_base_min in Settings' config sets the line");
 }
 
 /// "What moves the price": mods the dearer listings have. One the item has
@@ -570,9 +604,13 @@ fn trade(
     searching: bool,
     icons: &mut Icons,
     force_tooltip: Option<usize>,
+    magic: bool,
 ) -> Option<Action> {
     let mut action = None;
     let s = &quote.summary;
+    if let Some(v) = &quote.base {
+        base_verdict(ui, v);
+    }
     if let Some(e) = &s.estimate {
         estimate(ui, icons, e);
     }
@@ -668,6 +706,9 @@ fn trade(
         }
         if ui.button("Open on trade site").clicked() {
             action = Some(Action::Open(quote.url.clone()));
+        }
+        if magic && let Some(base) = base_button(ui, plan, searching) {
+            action = Some(base);
         }
     });
 

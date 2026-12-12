@@ -166,6 +166,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Orbs in the recorded currency answer don't.
 - [ ] The thresholds (fewer than 5 listings; under half a unit traded)
       flag the prices you'd distrust, and not ones you'd trust.
+- [x] Good bases: the normal Divine Crown is searched at once as a base
+      and called good against the mock's listings; the magic maul shows
+      "Price as a base" (preview, 2026-12-12).
+- [ ] On real bases, the verdict matches what crafters pay (try a high
+      item level base of a meta type, and a low one), and `good_base_min`
+      sits right.
 - [x] What moves the price: the wand against the mock's varied listings
       (the dearer ones carry cast speed) shows "#% increased Cast Speed,
       not on yours, 3.1x (4 of 10)" (preview, 2026-12-12).

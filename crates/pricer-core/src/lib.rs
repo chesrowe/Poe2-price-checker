@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod base;
 pub mod bulk;
 pub mod category;
 pub mod config;
