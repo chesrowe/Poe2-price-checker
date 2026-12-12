@@ -299,14 +299,14 @@ the config or the logs, and sent only to the trade site's live search;
 "Forget" deletes it and stops the alerts opened with it (so does saving a
 different session; "Reopen" uses the new one). "Live alert" again on a
 search being watched just shows it (on an ended one, it reopens it). At
-most 5 alerts run at once. Listings an alert couldn't fetch (rate limited, say) are counted on
-it, with the reason. While `POE2_PRICER_TRADE_URL` points the app at a
-stand-in trade site, live alerts are refused: searches then aren't on
-pathofexile.com. A socket that closes or
-fails isn't reopened by itself: "Reopen" does. If the site answers with a
-browser check (Cloudflare), the alert says so; the app doesn't pretend to
-be a browser. New listings are fetched like a search's, under the same
-rate limits.
+most 5 alerts run at once. Listings an alert couldn't fetch (rate limited,
+say) are counted on it, with the reason. While `POE2_PRICER_TRADE_URL`
+points the app at a stand-in trade site, live alerts are refused: searches
+then aren't on pathofexile.com. A socket that closes or fails isn't
+reopened by itself: "Reopen" does. If the site answers with a browser
+check (Cloudflare), the alert says so; the app doesn't pretend to be a
+browser. New listings are fetched like a search's, under the same rate
+limits.
 
 A Market at a glance tab keeps its last prices while it is refreshed
 ("refreshing...") and when a refresh fails (it says so, and asks again

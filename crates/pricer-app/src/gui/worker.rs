@@ -469,14 +469,17 @@ mod tests {
 
         // Stopping the outer task (Stop, Forget) stops the inner one.
         let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
+        let (started_tx, started) = tokio::sync::oneshot::channel::<()>();
         let outer = tokio::spawn(ended_even_if_it_fails(
             async move {
                 let _held = tx; // dropped when this task is aborted
+                started_tx.send(()).unwrap();
                 std::future::pending::<()>().await;
             },
             || {},
         ));
-        tokio::task::yield_now().await;
+        // The inner task is running (it holds `tx`) before the outer stops.
+        started.await.unwrap();
         outer.abort();
         let _ = outer.await;
         let closed = tokio::time::timeout(std::time::Duration::from_secs(5), &mut rx).await;
