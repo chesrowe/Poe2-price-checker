@@ -1,67 +1,67 @@
-# Hand-off: continuing on the user's Windows PC
+# Hand-off
 
-Written 2026-12-11 by the Claude session that built M0 to M4 in a Linux
-cloud container. That container could not run Windows programs or reach GGG's
-trade site (HTTP 403). The next session runs on the user's own PC, where both
-work. Read `CLAUDE.md` first for the rules.
+Updated 2026-12-11 by the session on the user's Windows PC, which took over
+from the session that built M0 to M4 in a Linux container. Read `CLAUDE.md`
+first for the rules.
 
 ## Where things stand
 
 | Milestone | State | Where |
 | --- | --- | --- |
-| M0 Workspace, CI, vendored EE2 data, config | done, CI green | `main` |
-| M1 Item parser, `parse` | done | `main` |
-| M2 Stat matching, query builder, `query` | done | `main` |
-| M3 Rate limiter, trade + poe.ninja clients, disk cache | done; **live trade check not yet run** | `main` |
-| M4 Router, price summary, `check` | done; **live trade prices not yet seen** | `main` |
-| M5 Hotkey + capture | **drafted, not compiled on Windows, never run** | branch `gui-wip` |
-| M6 Overlay panel, tray, settings | **drafted, not compiled on Windows, never run** | branch `gui-wip` |
+| M0 to M2 | done | `main` |
+| M3 Rate limiter, clients, disk cache | done, live checks pass | `main` + fix on `gui-wip` |
+| M4 Router, price summary, `check` | done, live prices seen | `main` + fix on `gui-wip` |
+| M5 Hotkey + capture | works in game | `gui-wip` |
+| M6 Overlay panel, tray, settings | works in game; some checks left | `gui-wip` |
 | M7 Polish, release build | not started | |
 
-`main` at the time of writing: 131 tests pass, 3 ignored (live), and clippy,
-fmt and the MSRV check are clean. CI passed on Ubuntu, Windows and MSRV.
+`gui-wip` (local, **not pushed** at the time of writing) builds on Windows:
+133 tests pass, 3 ignored (live), clippy `-D warnings` and fmt are clean.
+The 1.88 MSRV build was not run (no 1.88 toolchain on the PC): CI checks it.
+What has been seen by hand is ticked in `docs/manual-checks.md`.
 
-## First steps on the PC
+### What this session changed on `gui-wip`
 
-1. **Check the setup.** Rust 1.88 or newer and the MSVC build tools are
-   needed (CLAUDE.md, "Commands"). Then `cargo test --workspace` on `main`
-   should pass.
-2. **Set the contact email.** `cargo run -p pricer-app -- config` prints the
-   config's path. The user sets `contact_email` there; never write their email
-   anywhere yourself.
-3. **Run the live checks** (`docs/manual-checks.md`, sections M3 and M4). The
-   most important result: `probe_search_paths` must print HTTP 200 for
-   `api/trade2/search/poe2`. If only `api/trade2/search` works, change
-   `SEARCH_PATH` in `crates/pricer-net/src/trade.rs`. Then
-   `check --file fixtures/items/ee2_rare_item.txt` should print real listings.
-4. **Switch to `gui-wip`** and fix the four known compile errors (below).
-   Then get `cargo clippy --workspace --all-targets -- -D warnings` clean on
-   Windows.
-5. **Run the overlay:** `cargo run --release -p pricer-app`, with no
-   arguments. Then work through the M5 and M6 checks in
-   `docs/manual-checks.md` with the user, in game.
-6. **Finish.** Merge `gui-wip` into `main` once it builds and behaves, and
-   keep CI green on Linux (the GUI is `cfg(windows)` only).
+1. The draft's compile errors, plus one clippy lint.
+2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
+   one shared timeline at "now", so a 300 s window's count filled the 10 s
+   window and the second search of a check was refused for ~10 s. The
+   extras now count only against the rule that reported them (as EE2).
+   Trade responses' rate-limit headers are logged at debug.
+3. **`securable` fallback** (`pricer.rs`): the spec's fallback to
+   `available` under 5 results was missing; in this league instant buyout
+   finds almost nothing, so most checks were empty. `TradeQuote.widened`
+   marks it; CLI and panel print a line.
+4. **Panel**: closing with the hotkey left the empty transparent window on
+   screen (now `close()` always moves it off-screen); the fill is opaque;
+   listing stripes span the panel.
 
-## Known compile errors on `gui-wip`
+## Next steps
 
-Found by cross-checking for `x86_64-pc-windows-gnu`. Each is a one-line fix:
+1. **Merge `gui-wip` into `main` and push** (ask the user first), then check
+   CI, MSRV included, on all three jobs.
+2. **The rest of M6** (`docs/manual-checks.md`): the other ways the panel
+   closes, editing a filter and searching again, the tray menu, mixed-DPI
+   monitors.
+3. **Decisions for the user** (below), then M7.
 
-1. `gui/settings.rs` (about line 43): `CentralPanel::show_inside` is
-   deprecated in egui 0.38 ("Renamed to `show`"). Use
-   `egui::CentralPanel::default().show(ui, |ui| ...)`.
-2. `gui/mod.rs`, `tray()`: muda's `MenuEvent::set_event_handler` takes
-   `Option<Arc<dyn Fn(MenuEvent) + Send + Sync>>`. Wrap the closure in
-   `std::sync::Arc::new(...)` (check the exact type in muda 0.22's
-   `menu_event.rs`).
-3. `gui/mod.rs`, `menu_event()`, the Settings branch:
-   `self.settings.get_or_insert_with(|| Settings::new(&self.config()))`
-   borrows `self` twice. Read the config into a local first.
-4. Possibly more once those are fixed: the cross-check stopped at these.
-   (A fifth error, an `unsafe { } < 0` parse error in `gui/capture.rs`, was
-   already fixed.)
+## Open decisions
 
-## How the GUI draft works (gui-wip)
+- **The hotkey is swallowed system-wide.** `RegisterHotKey` takes Ctrl+D
+  from every program while the overlay runs. EE2 listens without taking
+  the key (a low-level keyboard hook). Options: tell users to pick an unused
+  hotkey, or switch to a hook.
+- **Searches per check.** CLAUDE.md's rule 8 says one search per check, but
+  the spec asks for two retries (the `available` fallback and dropping the
+  lowest-tier mod), so a check may now send up to three searches. The rule's
+  wording may need updating.
+- **Clipboard restore** wasn't confirmed in game; the user called it minor.
+- **The hotkey closes an open panel** (as the spec says), so a second item
+  takes two presses. Ask whether a new press should price the new item.
+- **The min/max chips** in the panel's filters (a muted "min"/"max" adds the
+  bound on click) work but are not obvious.
+
+## How the GUI works (gui-wip)
 
 - **Threads:**
   - **Main:** the eframe window. Its message loop also serves the global
@@ -118,30 +118,23 @@ Found by cross-checking for `x86_64-pc-windows-gnu`. Each is a one-line fix:
   one keystroke. enigo isn't a dependency.
 - **glow, not wgpu:** eframe 0.38 defaults to wgpu; glow was picked for the
   transparent window on Windows.
-- **The hotkey always closes an open panel,** as the spec says. So pricing a
-  second item while the panel is up takes two presses. Ask the user whether
-  they'd rather a new press price the new item.
+- **The hotkey always closes an open panel,** as the spec says (see "Open
+  decisions").
 - **Extra test paths:** "Price the clipboard" and the Settings test box are
   additions, for testing without the hotkey.
 
-## Risks to check first on Windows
+## Risks
 
-- **Focus:** does the panel appear without taking focus from the game? That
-  depends on `with_active(false)`, `SWP_NOACTIVATE` and `WS_EX_NOACTIVATE`
-  together.
-- **Rendering:** does the transparent glow window render with see-through
-  corners? Is the 1x1 offscreen idle window really invisible?
-- **Waking up:** does eframe still run frames when woken by
-  `request_repaint` from another thread while idle? If not, the panel never
-  appears after a hotkey press.
+Confirmed fine in game on 2026-12-11 (Windows 11, Windowed Fullscreen):
+the panel appears on the first press without taking focus; the transparent
+glow window has see-through corners and the idle window is invisible; the
+game honours the synthesized Ctrl+Alt+C and copies in about 21 ms.
+
+Still open:
+
 - **Multi-monitor and DPI:** placement mixes physical cursor coordinates with
   egui's `pixels_per_point`. Check on monitors with different scaling.
-- **The game's reaction:**
-  - Does the game honour a synthesized Ctrl+Alt+C while the user still holds
-    Ctrl?
-  - Does it copy within 500 ms?
-  - What happens when the item is copied in a non-English client? (The
-    parser handles English only.)
+- **A non-English client:** the parser handles English only.
 - **Clipboard:** an image on the clipboard can't be restored, only text.
 - **Console window:** the program is a console app, so double-clicking it
   also opens a console. That is useful while testing. For release (M7),
@@ -150,14 +143,14 @@ Found by cross-checking for `x86_64-pc-windows-gnu`. Each is a one-line fix:
 
 ## Open items
 
-- **poe.ninja has almost no PoE2 data** (December 2026): only "Early Access"
-  has exchange prices, and unique overviews are empty everywhere. So most
-  items fall back to trade searches. The code handles this; re-check when
-  poe.ninja fills in.
-- **The trade fixtures in `fixtures/http/trade/` are hand-written.** Once
-  live calls work, replace them with recordings (no personal data: account
-  names in listings are other players', so keep only a few, or anonymise
-  them).
+- **poe.ninja's PoE2 data is thin** (December 2026): "Conquerors of
+  Wraeclast" now has currency exchange prices, but uniques were not priced
+  (The Eternal Spark fell back to a trade search). The code handles this;
+  re-check when poe.ninja fills in.
+- **The trade fixtures in `fixtures/http/trade/` are hand-written.** Live
+  calls work now, so they can be replaced with recordings (no personal data:
+  account names in listings are other players', so keep only a few, or
+  anonymise them).
 - **Lineage support gem routing guesses** that the gem's name contains an
   apostrophe, and stackables' poe.ninja categories are guessed from their
   names (`route.rs`, `BY_NAME`). Check against real items.
