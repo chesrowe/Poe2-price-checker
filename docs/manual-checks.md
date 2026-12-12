@@ -88,6 +88,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       first listing's tooltip (seen 2026-12-11, display asleep too).
 - [ ] Two `check` runs in a row: the second waits for, or refuses with, the
       limits the first used (`trade/rate_limits.json` in the cache).
+- [x] An instant-buyout search's listings all carry a `fee` (shown as
+      "instant"): seen live on 2026-12-12, 7 of 7.
+- [ ] A seller away (AFK) shows an orange dot (the `afk` status is EE2's
+      reading of the API, not yet seen live).
+- [ ] The status, "listed" and "price" dropdowns open and fit inside the
+      panel in game, and Search uses what they say.
+- [ ] Pseudo totals find what the mods would: a rare ring with resistances
+      gets listings, and unticking the total and ticking a mod searches that.
+- [ ] On a price-fixed search, "Exalted or divine only" searches again and
+      the warning goes.
 ## M7: release (to come)
 
 - [ ] The release `.exe` runs on a PC without Rust installed.

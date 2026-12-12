@@ -11,6 +11,7 @@ use crate::category;
 use crate::config::{Config, ListingStatus};
 use crate::item::{Affix, ModKind, ParsedItem, Rarity};
 use crate::matching::{self, MatchedStat};
+use crate::pseudo;
 use crate::trade::*;
 
 /// What a search is built from besides the item.
@@ -356,11 +357,45 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
             plan.map_tier = item.properties.waystone_tier;
         }
         plan.dps = dps_filter(item);
+        add_totals(&mut plan, &matched.stats, options);
     } else {
         // Currency and the like: the base type is the item.
         plan.base_type = item.base_type.clone();
     }
     plan
+}
+
+/// Puts the item's pseudo totals first, on, and turns off the stats they
+/// sum (EE2 drops those; here they stay, to be chosen by hand).
+fn add_totals(plan: &mut QueryPlan, stats: &[MatchedStat], options: &QueryOptions) {
+    let totals: Vec<pseudo::Total> = pseudo::totals(stats)
+        .into_iter()
+        .filter(|t| options.trade_stats.is_none_or(|list| list.has(t.rule.id)))
+        .collect();
+    for t in &totals {
+        for &i in &t.parts {
+            plan.stats[i].enabled = false;
+        }
+    }
+    let filters = totals.iter().enumerate().map(|(n, t)| {
+        let (min, max) = bounds(t.value, 1, options.stat_range_pct, false);
+        StatFilter {
+            text: t.text(),
+            kind: ModKind::Pseudo,
+            // Apart from the item's own mods.
+            mod_index: usize::MAX - n,
+            tier: None,
+            affix: None,
+            trade_ids: vec![t.rule.id.to_owned()],
+            value: Some(t.value),
+            min,
+            max,
+            option: None,
+            inverted: false,
+            enabled: true,
+        }
+    });
+    plan.stats.splice(0..0, filters);
 }
 
 /// The mod kinds a rare's default search includes (spec: explicit, implicit,
@@ -751,7 +786,7 @@ mod tests {
     #[test]
     fn dropping_the_lowest_tier_takes_its_whole_mod() {
         let mut p = plan(&format!(
-            "{BOW}{{ Prefix Modifier \"a\" (Tier: 1) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Prefix Modifier \"b\" (Tier: 4) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Suffix Modifier \"c\" (Tier: 2) }}\n+8(5-8) to Strength"
+            "{BOW}{{ Prefix Modifier \"a\" (Tier: 1) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Prefix Modifier \"b\" (Tier: 4) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Suffix Modifier \"c\" (Tier: 2) }}\n15% increased Light Radius"
         ));
         assert!(p.drop_lowest_tier());
         let off: Vec<_> = p

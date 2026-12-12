@@ -1,5 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
+assertion_line: 210
 expression: request
 input_file: fixtures/items/ee2_new_explicit_type_definitions.txt
 ---
@@ -13,15 +14,27 @@ input_file: fixtures/items/ee2_new_explicit_type_definitions.txt
         "type": "and",
         "filters": [
           {
-            "id": "implicit.stat_3917489142",
+            "id": "pseudo.pseudo_total_elemental_resistance",
             "value": {
-              "min": 17
+              "min": 49
             }
           },
           {
-            "id": "explicit.stat_1050105434",
+            "id": "pseudo.pseudo_total_chaos_resistance",
+            "value": {
+              "min": 16
+            }
+          },
+          {
+            "id": "pseudo.pseudo_total_mana",
             "value": {
               "min": 81
+            }
+          },
+          {
+            "id": "implicit.stat_3917489142",
+            "value": {
+              "min": 17
             }
           },
           {
@@ -31,21 +44,9 @@ input_file: fixtures/items/ee2_new_explicit_type_definitions.txt
             }
           },
           {
-            "id": "fractured.stat_4220027924",
-            "value": {
-              "min": 34
-            }
-          },
-          {
             "id": "explicit.stat_124131830",
             "value": {
               "min": 3
-            }
-          },
-          {
-            "id": "desecrated.stat_378817135",
-            "value": {
-              "min": 16
             }
           }
         ]

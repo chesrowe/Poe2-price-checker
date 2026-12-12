@@ -57,6 +57,7 @@ crates/
     matching.rs                        mod lines -> trade stat ids
     category.rs                        item -> trade category
     query.rs                           ParsedItem -> QueryPlan -> TradeRequest
+    pseudo.rs                          pseudo totals (EE2's rules) over matched stats
     trade.rs, ninja.rs                 the two sites' JSON, read leniently
     route.rs                           poe.ninja exchange / unique / trade search
     price.rs                           currency Rates, listing Summary
@@ -78,7 +79,8 @@ data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded) and trade answers (hand-written)
 docs/             spec.md, manual-checks.md
-scripts/          mock_trade.py: a stand-in trade site for `preview`
+scripts/          mock_sites.py: stand-in trade site and poe.ninja;
+                  preview_mock.py: `preview` pictures against them
 ```
 
 `pricer-core` must stay free of I/O and async. Windows-only crates (eframe,
@@ -104,8 +106,14 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   Each run sends real trade requests: space the runs out, and the limiter's
   state is kept in the cache (`trade/rate_limits.json`) between runs. Put
   the pictures in the scratchpad, not the repo.
-  Offline: `scripts/mock_trade.py` serves the trade fixtures (see its
-  docstring); prefer it while iterating on the panel's look.
+  Offline (prefer it while iterating): `python scripts/preview_mock.py
+  --out-dir <scratchpad> --lists <dir> item.txt...` runs both sites' stand-ins
+  (`mock_sites.py`; scenarios `varied`, `fixed`, `recorded`, `empty`) and saves
+  a PNG per item, plus `requests.jsonl` with every request the app sent.
+  `--lists` is a folder with GGG's `stats-*.json`/`static-*.json` (copy them
+  from `%LOCALAPPDATA%\poe2-pricer\cache\trade` with Git Bash: this
+  machine's Python is sandboxed and can't see `%LOCALAPPDATA%`); without it
+  few mods match.
 - **Live checks**, run by hand: `POE2_PRICER_CONTACT=you@example.com cargo
   test -p pricer-net --test live -- --ignored --nocapture`.
 - **Snapshots** use insta. After an intended change, run

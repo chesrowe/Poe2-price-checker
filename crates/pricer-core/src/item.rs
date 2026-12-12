@@ -265,6 +265,8 @@ pub enum ModKind {
     Desecrated,
     Crafted,
     Fractured,
+    /// A trade site total over several mods ([`crate::pseudo`]); never parsed.
+    Pseudo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

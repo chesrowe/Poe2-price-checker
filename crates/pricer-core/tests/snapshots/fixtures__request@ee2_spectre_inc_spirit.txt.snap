@@ -1,5 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
+assertion_line: 210
 expression: request
 input_file: fixtures/items/ee2_spectre_inc_spirit.txt
 ---
@@ -13,15 +14,21 @@ input_file: fixtures/items/ee2_spectre_inc_spirit.txt
         "type": "and",
         "filters": [
           {
-            "id": "explicit.stat_2854751904",
+            "id": "pseudo.pseudo_total_mana",
             "value": {
-              "min": 17
+              "min": 124
             }
           },
           {
-            "id": "explicit.stat_1050105434",
+            "id": "pseudo.pseudo_total_intelligence",
             "value": {
-              "min": 75
+              "min": 25
+            }
+          },
+          {
+            "id": "explicit.stat_2854751904",
+            "value": {
+              "min": 17
             }
           },
           {
@@ -34,12 +41,6 @@ input_file: fixtures/items/ee2_spectre_inc_spirit.txt
             "id": "explicit.stat_770672621",
             "value": {
               "min": 26
-            }
-          },
-          {
-            "id": "explicit.stat_328541901",
-            "value": {
-              "min": 25
             }
           }
         ]

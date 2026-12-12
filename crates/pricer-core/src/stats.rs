@@ -63,6 +63,7 @@ pub fn kind_key(kind: ModKind) -> &'static str {
         ModKind::Desecrated => "desecrated",
         ModKind::Crafted => "crafted",
         ModKind::Fractured => "fractured",
+        ModKind::Pseudo => "pseudo",
     }
 }
 

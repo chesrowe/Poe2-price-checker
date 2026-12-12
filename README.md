@@ -70,7 +70,24 @@ exclusive fullscreen), hover an item and press the hotkey. The panel opens by
 the cursor without taking the keyboard from the game; click it to edit the
 filters. Hover a listing to see that item: its properties, its mods with their
 tiers (`P8` a prefix of tier 8, `S3` a suffix), the seller's note and whether
-they are online. The tray icon's menu has Settings, Reload data, the logs
+they are online.
+
+Each listing row has a dot by its age: blue for an instant buyout, green for
+a seller online, orange for one away (AFK), red for one offline. "×3" means
+the seller listed it three times at that price. When most listings ask a token
+price in some lesser currency (price fixing), a red line says so, with a
+button that searches exalted and divine prices only.
+
+Above the stats, the panel has the item's own filters: its base (off: the
+whole item class), item level, quality, rune sockets, gem level and
+corruption, each with a checkbox and a minimum. Below them are the listing
+status (instant buyout, instant or in person, seller online, any), how
+recently it was listed, and the currency of the price. Change any and press
+Search. Rares and other gear search pseudo totals where they have them
+(total elemental and chaos resistance, total life and mana, total strength,
+dexterity and intelligence), in place of the mods they add up, which are
+listed unticked below them. A poe.ninja price shows its change over the last
+7 days, with a small chart. The tray icon's menu has Settings, Reload data, the logs
 folder and Quit; Settings also has a box to price pasted item text without the
 game.
 
@@ -81,6 +98,12 @@ first), `--at X Y` puts the panel by that point on the screen. It sends the
 same requests a check does, and needs no tray or hotkey, so it can run
 beside the overlay.
 
+`scripts/preview_mock.py` takes pictures without sending anything to GGG or
+poe.ninja: it runs stand-ins for both sites (`scripts/mock_sites.py`, with
+made-up listings: repeated sellers, every seller state, mixed currencies, or
+price fixing) and runs `preview` for each item file against them. See its
+docstring.
+
 Pass `--config <path>` to any command to use another config file, and
 `--cache-dir <path>` to keep downloaded data elsewhere. `POE2_PRICER_LOG=debug`
 shows what the program does.
@@ -88,7 +111,8 @@ shows what the program does.
 How `check` prices an item: currency, stackables, uncut gems and lineage
 supports come from poe.ninja's exchange overviews, and uniques from its unique
 overviews, when poe.ninja tracks the league and has the item. Everything else,
-and anything poe.ninja lacks, is a trade search: one search, then fetches of 10
+and anything poe.ninja lacks, is a trade search (filters as above, defaults as
+Exiled Exchange 2 sets them): one search, then fetches of 10
 listings until they come from 10 sellers (at most 100 listings). An
 instant-buyout search that finds fewer than 5 is sent again as "instant buyout
 and in person", and a search that finds nothing is tried once more without its

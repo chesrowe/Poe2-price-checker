@@ -15,7 +15,7 @@ input_file: fixtures/items/ee2_unidentified_tier.txt
         "type": "and",
         "filters": [
           {
-            "id": "implicit.stat_4220027924",
+            "id": "pseudo.pseudo_total_elemental_resistance",
             "value": {
               "min": 21
             }

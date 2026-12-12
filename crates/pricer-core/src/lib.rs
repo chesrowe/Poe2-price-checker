@@ -13,6 +13,7 @@ pub mod ninja;
 pub mod numbers;
 pub mod parse;
 pub mod price;
+pub mod pseudo;
 pub mod query;
 pub mod route;
 pub mod stats;

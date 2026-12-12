@@ -1,5 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
+assertion_line: 210
 expression: request
 input_file: fixtures/items/ee2_armour_high_value_rare_item.txt
 ---
@@ -13,15 +14,15 @@ input_file: fixtures/items/ee2_armour_high_value_rare_item.txt
         "type": "and",
         "filters": [
           {
-            "id": "rune.stat_3523867985",
+            "id": "pseudo.pseudo_total_strength",
             "value": {
-              "min": 49
+              "min": 29
             }
           },
           {
-            "id": "explicit.stat_4080418644",
+            "id": "rune.stat_3523867985",
             "value": {
-              "min": 29
+              "min": 49
             }
           },
           {

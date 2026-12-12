@@ -247,7 +247,7 @@ Use `eframe`/`egui` 0.38 with one borderless, transparent, always-on-top viewpor
 | Rare / magic / other | Stat list with a checkbox and editable min/max per stat (unmatched lines greyed); results summary; up to 20 listings |
 | Error | One line: no item, unknown item, rate limited (with countdown), network error, API error message |
 
-The results summary is: lowest price, median of the 5 lowest, total match count, and inexact flag. Each listing row shows normalized price, original price and currency, listing age ("3h"), item level, and corrupted marker. Collapse multiple listings from one account to its cheapest.
+The results summary is: lowest price, median of the 5 lowest, total match count, and inexact flag. Each listing row shows normalized price, original price and currency, listing age ("3h"), the seller's state (instant buyout, online, away, offline), item level, and corrupted marker. Collapse multiple listings from one account to its cheapest, noting how many it listed at that price ("×N"). Flag likely price fixing (most listings in lesser currencies). Hovering a row shows the listed item.
 
 An "Open on trade site" button opens `https://www.pathofexile.com/trade2/search/poe2/{league}/{searchId}` in the default browser (`open` crate). Editing a stat and pressing "Search" runs a new search within the rate budget.
 

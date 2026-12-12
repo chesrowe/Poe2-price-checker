@@ -1,6 +1,6 @@
 # Hand-off
 
-Updated 2026-12-11 by the session on the user's Windows PC, which took over
+Updated 2026-12-12 by the session on the user's Windows PC, which took over
 from the session that built M0 to M4 in a Linux container. Read `CLAUDE.md`
 first for the rules.
 
@@ -14,16 +14,18 @@ first for the rules.
 | M5 Hotkey + capture | works in game | `main` |
 | M6 Overlay panel, tray, settings | works in game; some checks left | `main` |
 | M6+ Currency icons from the game's files | works in game | `main` |
-| M6+ Listing tooltips, `preview` harness, more listings | seen in `preview` pictures, not yet in game | branch `listing-tooltips` |
+| M6+ Listing tooltips, `preview` harness, more listings | seen in `preview` pictures, not yet in game | `main` |
+| M6+ EE2 features: seller dots, "×N", price fixing, item filters, pseudo totals, poe.ninja trends | seen in mock `preview` pictures; fee rule seen live | branch `ee2-features` |
 | M7 Polish, release build | not started | |
 
-`gui-wip` and then `currency-icons` were merged into `main` and pushed on
-2026-12-11; CI passed on Ubuntu, Windows and MSRV 1.88 both times.
-`listing-tooltips` is local and not pushed: all tests pass, clippy and fmt
-are clean, the cross-platform crates build on 1.88. What has been seen by
+`gui-wip`, `currency-icons` and `listing-tooltips` were merged into `main`
+and pushed (the last on 2026-12-12); CI passed on Ubuntu, Windows and MSRV
+1.88 each time. `ee2-features` is local and not pushed: all tests pass,
+clippy and fmt are clean, the cross-platform crates build on 1.88. It was
+built on 2026-12-12 while the user was away, checked with the mock harness. What has been seen by
 hand is ticked in `docs/manual-checks.md`.
 
-### What this session changed (items 1-5 on `main`, 6-9 on `listing-tooltips`)
+### What changed (items 1-9 on `main`, 10-15 on `ee2-features`)
 
 1. The draft's compile errors, plus one clippy lint.
 2. **Rate limiter** (`rate_limit.rs`): the server's extra hits were added to
@@ -65,17 +67,42 @@ hand is ticked in `docs/manual-checks.md`.
    `preview` runs got a 429 with a 600 s Fetch penalty on 2026-12-11, because
    each new process started blind. Limiters are now saved after every trade
    response and restored at start, penalties included, per site.
+10. **Seller dots and repeats** (`price::Listing.seller/instant/listed_times`):
+    instant buyout is a listing with a `fee` (EE2's rule; 7 of 7 live
+    instant-buyout listings had one), away is `account.online.status ==
+    "afk"` (EE2's reading, not seen live). "×N" counts the account's listings
+    at the shown price.
+11. **Price fixing** (`price::likely_price_fixed`): at least 8 listings and
+    fewer than a quarter priced in exalted, divine or chaos. EE2's own rule
+    looks at more listings than a check fetches, so this is adapted. The
+    panel's button sets `PriceIn::ExaltedDivine` and searches.
+12. **Item and trade filters** (`query::QueryPlan`): `item_base` (the base,
+    toggled into `base_type`), `item_level`, `quality`, `gem_level`,
+    `rune_sockets` (`MinFilter`), `corrupted` (`FlagFilter`, can be off),
+    `listed` (`trade_filters.indexed`), `price_in`
+    (`trade_filters.price.option`), plus the status dropdown. Defaults as
+    EE2: item level on for plain and unidentified bases; quality on past 20%
+    for non-rare gear, from 16% for gems; rune sockets off.
+13. **Pseudo totals** (`pseudo.rs`): EE2's rules for total elemental and
+    chaos resistance, life and mana (strength/intelligence count twice) and
+    each attribute. Gear searches the totals, on, and keeps the summed stats
+    in the list, off (EE2 removes them). EE2's pruning of attribute and
+    single-resistance groups is not copied.
+14. **poe.ninja trends**: `sparkline` on exchange and unique lines; the panel
+    shows the 7-day change with a small chart; `check` prints it.
+15. **Harness**: `scripts/mock_sites.py` (both sites, scenarios, request log)
+    and `scripts/preview_mock.py` (one PNG per item). On this PC the Python is
+    sandboxed and can't see `%LOCALAPPDATA%`; copy the real stat lists out
+    with Git Bash and pass `--lists`.
 
 ## Next steps
 
-1. **The user checks the tooltips in game**, then merge `listing-tooltips`
-   into `main` and push (ask first), and check CI.
-2. **Features from EE2** the user may want (researched 2026-12-11): a status
-   dot per row (online/afk/instant buyout), merging a seller's repeated
-   listings into one row with "xN", more toggles (item level, quality,
-   sockets, corrupted, class vs base), pseudo totals, listed-within and
-   currency filters with the "price fixed" warning, poe.ninja trends, bulk
-   exchange.
+1. **The user tries `ee2-features` in game** (`docs/manual-checks.md` lists
+   what to look at), then merge into `main` and push (ask first), and check
+   CI.
+2. **EE2 features left**: bulk exchange (the trade site's exchange API, for
+   currency in bulk); EE2's pruning of attribute and resistance pseudo groups;
+   "collapse listings" via the API.
 3. **The rest of M6** (`docs/manual-checks.md`): the other ways the panel
    closes, editing a filter and searching again, the tray menu, mixed-DPI
    monitors.
