@@ -1,6 +1,6 @@
 //! Whole price checks against mock servers for both sites.
 
-use pricer_core::{Config, ParsedItem};
+use pricer_core::{Config, ListingStatus, ParsedItem};
 use pricer_net::NetError;
 use pricer_net::pricer::{Check, Endpoints, NinjaQuote, Pricer, TradeQuote};
 use wiremock::matchers::{body_string_contains, method, path, path_regex, query_param};
@@ -10,6 +10,8 @@ const NINJA_LEAGUES: &str = "/poe2/api/economy/leagues";
 const EXCHANGE: &str = "/poe2/api/economy/exchange/current/overview";
 const UNIQUES: &str = "/poe2/api/economy/stash/current/item/overview";
 const SEARCH: &str = "/api/trade2/search/poe2/Standard";
+const SECURABLE: &str = r#""status":{"option":"securable"}"#;
+const AVAILABLE: &str = r#""status":{"option":"available"}"#;
 
 fn fixture(dir: &str, name: &str) -> String {
     let path = format!("{}/../../fixtures/{dir}/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -213,6 +215,7 @@ async fn a_rare_is_searched_fetched_and_summed_up() {
     );
     assert_eq!(quote.note, None, "rares never ask poe.ninja for a price");
     assert!(quote.dropped.is_empty());
+    assert!(!quote.widened, "12 instant-buyout results are enough");
     let s = &quote.summary;
     assert_eq!(s.total, 12);
     let shown: Vec<String> = s
@@ -256,15 +259,26 @@ async fn a_search_that_finds_nothing_is_tried_once_without_its_lowest_tier_mod()
         .respond_with(ResponseTemplate::new(404))
         .mount(&sites.trade)
         .await;
+    // Instant buyout finds nothing, so it is widened; that finds nothing too,
+    // so the lowest-tier mod is dropped.
     Mock::given(method("POST"))
         .and(path(SEARCH))
+        .and(body_string_contains(SECURABLE))
         .respond_with(json(r#"{"id":"none","result":[],"total":0}"#))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(AVAILABLE))
+        .respond_with(json(r#"{"id":"none2","result":[],"total":0}"#))
         .up_to_n_times(1)
         .expect(1)
         .mount(&sites.trade)
         .await;
     Mock::given(method("POST"))
         .and(path(SEARCH))
+        .and(body_string_contains(AVAILABLE))
         .respond_with(json(r#"{"id":"some","result":["b1"],"total":1}"#))
         .expect(1)
         .mount(&sites.trade)
@@ -286,6 +300,7 @@ async fn a_search_that_finds_nothing_is_tried_once_without_its_lowest_tier_mod()
 
     let quote = trade_quote(pricer.check(&rare()).await.unwrap());
     assert_eq!(quote.search_id, "some");
+    assert!(quote.widened);
     assert_eq!(
         quote.dropped,
         ["Adds 9 to 13 Cold Damage"],
@@ -293,6 +308,50 @@ async fn a_search_that_finds_nothing_is_tried_once_without_its_lowest_tier_mod()
     );
     let enabled = |p: &pricer_core::query::QueryPlan| p.stats.iter().filter(|s| s.enabled).count();
     assert_eq!(enabled(&quote.plan), enabled(&full) - 1);
+    assert_eq!(quote.summary.lowest.unwrap().to_string(), "5 ex");
+}
+
+#[tokio::test]
+async fn few_instant_buyout_results_widen_the_search_to_available() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/stats"))
+        .respond_with(json(fixture("http/trade", "stats.json")))
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(SECURABLE))
+        .respond_with(json(
+            r#"{"id":"few","result":["c1","c2","c3","c4"],"total":4}"#,
+        ))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(AVAILABLE))
+        .respond_with(json(r#"{"id":"more","result":["b1"],"total":1}"#))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/b1"))
+        .and(query_param("query", "more"))
+        .respond_with(json(
+            r#"{"result":[{"id":"b1","listing":{"account":{"name":"A#1"},"price":{"amount":5,"currency":"exalted"}},"item":{}}]}"#,
+        ))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+
+    let quote = trade_quote(pricer.check(&rare()).await.unwrap());
+    assert!(quote.widened);
+    assert_eq!(quote.plan.status, ListingStatus::Available);
+    assert_eq!(quote.search_id, "more", "the wider search's results");
+    assert!(quote.dropped.is_empty(), "the wider search found something");
     assert_eq!(quote.summary.lowest.unwrap().to_string(), "5 ex");
 }
 
@@ -316,7 +375,7 @@ async fn a_unique_missing_from_poe_ninja_is_searched_by_name() {
         .and(path(SEARCH))
         .and(body_string_contains(r#""name":"Headhunter""#))
         .respond_with(json(r#"{"id":"hh","result":[],"total":0}"#))
-        .expect(1)
+        .expect(2)
         .mount(&sites.trade)
         .await;
     let pricer = sites.pricer().with_league("Standard");
@@ -328,6 +387,7 @@ async fn a_unique_missing_from_poe_ninja_is_searched_by_name() {
         Some("not priced on poe.ninja (Standard)")
     );
     assert_eq!(quote.summary.total, 0);
+    assert!(quote.widened, "instant buyout, then available");
     assert!(
         quote.dropped.is_empty(),
         "a unique's search has no stat to drop"
@@ -353,7 +413,7 @@ async fn a_league_poe_ninja_doesnt_track_goes_to_the_trade_site() {
     Mock::given(method("POST"))
         .and(path("/api/trade2/search/poe2/My%20League%20(PL123)"))
         .respond_with(json(r#"{"id":"pl","result":[],"total":0}"#))
-        .expect(1)
+        .expect(2)
         .mount(&sites.trade)
         .await;
     let pricer = sites.pricer().with_league("My League (PL123)");

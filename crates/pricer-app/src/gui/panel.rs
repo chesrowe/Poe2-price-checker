@@ -168,6 +168,13 @@ fn trade(ui: &mut Ui, quote: &TradeQuote, plan: &mut QueryPlan, searching: bool)
     if let Some(note) = &quote.note {
         ui.label(RichText::new(note).color(MUTED).small());
     }
+    if quote.widened {
+        ui.label(
+            RichText::new("Few instant-buyout listings; searched instant buyout and in person")
+                .small()
+                .color(MUTED),
+        );
+    }
     if !quote.dropped.is_empty() {
         ui.label(
             RichText::new(format!(

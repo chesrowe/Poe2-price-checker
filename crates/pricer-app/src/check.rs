@@ -117,6 +117,12 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
         let _ = writeln!(out, "  note: {note}");
     }
     describe_plan(&mut out, &q.plan);
+    if q.widened {
+        let _ = writeln!(
+            out,
+            "  few instant-buyout listings; searched instant buyout and in person"
+        );
+    }
     if !q.dropped.is_empty() {
         let _ = writeln!(
             out,

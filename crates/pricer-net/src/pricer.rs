@@ -3,20 +3,24 @@
 //!
 //! A trade check costs one search and one or two fetches: the second only
 //! when the first ten results come from fewer than [`DISTINCT_SELLERS`]
-//! sellers, and never more than [`MAX_LISTINGS`] listings. A search that
-//! finds nothing is tried once more without its lowest-tier mod.
+//! sellers, and never more than [`MAX_LISTINGS`] listings. Two retries may
+//! add a search each:
+//! - an instant-buyout (`securable`) search that finds fewer than
+//!   [`MIN_SECURABLE`] is sent again as `available` (the spec's fallback);
+//! - a search that finds nothing is tried once more without its lowest-tier
+//!   mod.
 
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
-use pricer_core::Config;
 use pricer_core::item::ParsedItem;
 use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
 use pricer_core::route::{Route, route};
 use pricer_core::trade::FetchResult;
+use pricer_core::{Config, ListingStatus};
 use serde::Serialize;
 
 use crate::cache::DiskCache;
@@ -28,6 +32,9 @@ use crate::trade::{self, FETCH_BATCH, HttpTradeClient, TradeClient};
 pub const MAX_LISTINGS: usize = 2 * FETCH_BATCH;
 /// Fewer sellers than this among the first batch fetch a second batch.
 pub const DISTINCT_SELLERS: usize = 7;
+/// An instant-buyout search finding fewer than this is widened to
+/// `available` (instant buyout and in person).
+pub const MIN_SECURABLE: u64 = 5;
 
 /// Where the two sites are (other servers in tests).
 #[derive(Debug, Clone)]
@@ -84,6 +91,9 @@ pub struct TradeQuote {
     pub summary: Summary,
     /// The lines of the mod turned off when the first search found nothing.
     pub dropped: Vec<String>,
+    /// The instant-buyout search found too few, so `plan.status` was widened
+    /// from `securable` to `available`.
+    pub widened: bool,
     /// Why poe.ninja didn't price it, when it might have.
     pub note: Option<String>,
 }
@@ -209,6 +219,11 @@ impl Pricer {
 
     async fn search_in(&self, league: &str, mut plan: QueryPlan) -> Result<TradeQuote, NetError> {
         let mut found = self.trade.search(league, &plan.to_request()).await?;
+        let widened = plan.status == ListingStatus::Securable && found.total < MIN_SECURABLE;
+        if widened {
+            plan.status = ListingStatus::Available;
+            found = self.trade.search(league, &plan.to_request()).await?;
+        }
         let mut dropped = Vec::new();
         if found.total == 0 {
             let before: Vec<bool> = plan.stats.iter().map(|s| s.enabled).collect();
@@ -253,6 +268,7 @@ impl Pricer {
             plan,
             summary,
             dropped,
+            widened,
             note: None,
         })
     }

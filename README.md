@@ -91,7 +91,7 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `window_title` | `"Path of Exile 2"` | The copy shortcut is sent only to this window |
 | `restore_clipboard` | `true` | Put back what was on the clipboard |
 | `stat_range_pct` | `10` | How far below each rolled value a stat filter starts |
-| `listing_status` | `"securable"` | `securable`, `available`, `online` or `any` |
+| `listing_status` | `"securable"` | `securable` (instant buyout), `available` (instant buyout and in person), `online` or `any`. A `securable` search finding fewer than 5 is searched again as `available` |
 | `match_base_type` | `false` | Add the base type to rare searches |
 | `display_currency` | `"exalted"` | Currency prices are shown in |
 | `overlay_timeout_secs` | `8` | Seconds the overlay stays without a hover |
