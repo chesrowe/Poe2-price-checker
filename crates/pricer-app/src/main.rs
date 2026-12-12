@@ -66,6 +66,9 @@ enum Command {
         /// other stackables): one more request an item.
         #[arg(long)]
         bulk: bool,
+        /// With --bulk: only sellers with at least this many in stock.
+        #[arg(long, requires = "bulk")]
+        min_stock: Option<u32>,
     },
     /// Price an item in the overlay's panel and save a screenshot of it, then
     /// quit (Windows). No game, hotkey or mouse needed.
@@ -171,12 +174,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
             league,
             json,
             bulk,
+            min_stock,
         }) => {
             let config = load_config(&config_path)?.config;
             let items = file
                 .iter()
                 .map(|f| Ok((f.display().to_string(), parse_file(f)?)))
                 .collect::<Result<Vec<_>>>()?;
+            let bulk = bulk.then_some(min_stock);
             let all_ok = check::run(&config, &paths.cache_dir, &items, league, json, bulk)?;
             Ok(if all_ok {
                 ExitCode::SUCCESS

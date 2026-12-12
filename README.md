@@ -126,11 +126,15 @@ Search. Rares and other gear search pseudo totals where they have them, in
 place of the mods they add up, which are listed unticked below them. As in
 EE2, total elemental and chaos resistance and total life start ticked; total
 mana and the attribute totals are listed unticked (their mods stay ticked),
-and so is chaos resistance from a rune alone. A poe.ninja price shows its change over the last
+and so is chaos resistance from a rune alone. "+# total to all Attributes"
+adds up "to all Attributes" mods; as in EE2, an item with all three single
+attribute totals keeps it only when the three are equal (then the three go). A poe.ninja price shows its change over the last
 7 days, with a small chart. For currency, runes and other stackables,
 "Bulk offers" asks the trade site's bulk exchange (one request, only when
 pressed): what sellers ask in exalted, divine and chaos, cheapest per item
-first, with the size of one trade, their stock and whether they are online. The tray icon's menu has Settings, Reload data, the logs
+first, with the size of one trade, their stock and whether they are online.
+"min stock" under them (EE2's stack-size filter) keeps to sellers with at
+least that many; "Ask again" asks with it (`check --bulk --min-stock N`). The tray icon's menu has Settings, Reload data, the logs
 folder and Quit; Settings also has a box to price pasted item text without the
 game.
 

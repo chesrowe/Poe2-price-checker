@@ -625,6 +625,36 @@ fn no_pricer_without_a_contact() {
 }
 
 #[tokio::test]
+async fn a_stock_minimum_goes_into_the_bulk_request_and_none_is_any() {
+    let sites = Sites::new().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/static"))
+        .respond_with(json(fixture("http/trade", "static.json")))
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/trade2/exchange/poe2/Standard"))
+        .and(body_string_contains(r#""minimum":50"#))
+        .respond_with(json(fixture("http/trade", "exchange_recorded.json")))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/trade2/exchange/poe2/Standard"))
+        .respond_with(json(fixture("http/trade", "exchange_recorded.json")))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let chaos = item(
+        "Item Class: Stackable Currency\nRarity: Currency\nChaos Orb\n--------\nStack Size: 4/20\n",
+    );
+    pricer.bulk(&chaos, Some(50)).await.unwrap();
+    // 0 is "any": no minimum in the request (the second mock answers it).
+    pricer.bulk(&chaos, Some(0)).await.unwrap();
+}
+
+#[tokio::test]
 async fn bulk_offers_take_one_exchange_request_paid_in_the_other_currencies() {
     let sites = Sites::new().await;
     Mock::given(method("GET"))
@@ -650,7 +680,7 @@ async fn bulk_offers_take_one_exchange_request_paid_in_the_other_currencies() {
         "Item Class: Stackable Currency\nRarity: Currency\nChaos Orb\n--------\nStack Size: 4/20\n",
     );
 
-    let quote = pricer.bulk(&chaos).await.unwrap();
+    let quote = pricer.bulk(&chaos, None).await.unwrap();
     assert_eq!(quote.book.want, "chaos");
     assert_eq!(quote.book.total, 34);
     let currencies: Vec<&str> = quote
@@ -668,7 +698,7 @@ async fn bulk_offers_take_one_exchange_request_paid_in_the_other_currencies() {
         quote.url
     );
     // Asked again within five minutes: the answer is reused.
-    pricer.bulk(&chaos).await.unwrap();
+    pricer.bulk(&chaos, None).await.unwrap();
     assert_eq!(
         pricer.requests_sent(),
         2,
@@ -677,7 +707,7 @@ async fn bulk_offers_take_one_exchange_request_paid_in_the_other_currencies() {
 
     let unknown = item("Item Class: Stackable Currency\nRarity: Currency\nOrb of Nothing\n");
     assert!(matches!(
-        pricer.bulk(&unknown).await,
+        pricer.bulk(&unknown, None).await,
         Err(NetError::NotExchanged { .. })
     ));
 }

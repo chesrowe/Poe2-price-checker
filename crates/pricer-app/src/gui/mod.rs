@@ -308,6 +308,7 @@ impl App {
                         Ok(Check::Ninja(quote)) => Content::Ninja {
                             quote,
                             bulk: Bulk::NotAsked,
+                            min_stock: 0,
                         },
                         Ok(Check::Trade(q)) => Content::Trade {
                             plan: Box::new(q.plan.clone()),
@@ -613,11 +614,15 @@ impl App {
                 self.worker.search(open.id, *plan);
             }
             Some(Action::Bulk) => {
-                if let (Some(item), Content::Ninja { bulk, .. }) =
-                    (open.item.clone(), &mut open.content)
+                if let (
+                    Some(item),
+                    Content::Ninja {
+                        bulk, min_stock, ..
+                    },
+                ) = (open.item.clone(), &mut open.content)
                 {
                     *bulk = Bulk::Asking;
-                    self.worker.bulk(open.id, item);
+                    self.worker.bulk(open.id, item, *min_stock);
                 }
             }
             Some(Action::SearchExact) => {
@@ -733,7 +738,7 @@ impl eframe::App for App {
                 )
             {
                 *bulk = Bulk::Asking;
-                self.worker.bulk(open.id, item);
+                self.worker.bulk(open.id, item, 0);
             }
             let ready = self
                 .open

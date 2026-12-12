@@ -166,6 +166,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Orbs in the recorded currency answer don't.
 - [ ] The thresholds (fewer than 5 listings; under half a unit traded)
       flag the prices you'd distrust, and not ones you'd trust.
+- [x] Bulk stock minimum: "min stock" and "Ask again" under the mock's
+      bulk offers (preview, 2026-12-12); a minimum reaches the request
+      (wiremock test).
+- [ ] On the real exchange, a minimum keeps to the bigger sellers.
 - [x] Unidentified uniques: a hand-written unidentified Gold Ring lists
       Andvarius, Perandus Seal and Ventor's Gamble with the mock's prices,
       and its search asks for unidentified rings (preview, 2026-12-12).

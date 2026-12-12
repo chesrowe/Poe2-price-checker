@@ -30,6 +30,8 @@ pub enum Content {
     Ninja {
         quote: Box<NinjaQuote>,
         bulk: Bulk,
+        /// The bulk exchange's sellers must have at least this many (0: any).
+        min_stock: u32,
     },
     /// A trade search not sent yet: its filters, waiting for Search.
     Planned {
@@ -146,7 +148,11 @@ pub fn draw(
             ui.label(RichText::new(text).color(BAD));
             None
         }
-        Content::Ninja { quote, bulk } => ninja(ui, quote, bulk, item, icons),
+        Content::Ninja {
+            quote,
+            bulk,
+            min_stock,
+        } => ninja(ui, quote, bulk, min_stock, item, icons),
         Content::Planned { plan, searching } => {
             let magic = item.is_some_and(|i| i.rarity == Rarity::Magic);
             planned(ui, plan, *searching, icons, magic)
@@ -237,6 +243,7 @@ fn ninja(
     ui: &mut Ui,
     q: &NinjaQuote,
     bulk: &mut Bulk,
+    min_stock: &mut u32,
     item: Option<&ParsedItem>,
     icons: &mut Icons,
 ) -> Option<Action> {
@@ -284,17 +291,29 @@ fn ninja(
     if !stackable {
         return None;
     }
-    let ask = |ui: &mut Ui| {
-        ui.button("Bulk offers")
-            .on_hover_text(
-                "The trade site's bulk exchange: what sellers ask in exalted, \
-                 divine and chaos, and how many they have (one request)",
+    let ask = |ui: &mut Ui, min_stock: &mut u32, again: bool| {
+        ui.horizontal(|ui| {
+            let label = if again { "Ask again" } else { "Bulk offers" };
+            let asked = ui
+                .button(label)
+                .on_hover_text(
+                    "The trade site's bulk exchange: what sellers ask in exalted, \
+                     divine and chaos, and how many they have (one request)",
+                )
+                .clicked();
+            ui.label(RichText::new("min stock").color(MUTED));
+            ui.add(
+                egui::DragValue::new(min_stock)
+                    .range(0..=100_000)
+                    .custom_formatter(|v, _| if v == 0.0 { "any".to_owned() } else { format!("{v}") }),
             )
-            .clicked()
-            .then_some(Action::Bulk)
+            .on_hover_text("Only sellers with at least this many in stock: bigger sellers often ask a different ratio");
+            asked.then_some(Action::Bulk)
+        })
+        .inner
     };
     match bulk {
-        Bulk::NotAsked => ask(ui),
+        Bulk::NotAsked => ask(ui, min_stock, false),
         Bulk::Asking => {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -304,9 +323,12 @@ fn ninja(
         }
         Bulk::Failed(message) => {
             ui.label(RichText::new(format!("Bulk exchange: {message}")).color(BAD));
-            ask(ui)
+            ask(ui, min_stock, false)
         }
-        Bulk::Got { quote, tab } => bulk_offers(ui, quote, tab, icons),
+        Bulk::Got { quote, tab } => {
+            let shown = bulk_offers(ui, quote, tab, icons);
+            ask(ui, min_stock, true).or(shown)
+        }
     }
 }
 

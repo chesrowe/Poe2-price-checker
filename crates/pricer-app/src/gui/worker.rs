@@ -280,11 +280,11 @@ impl Worker {
     }
 
     /// Asks the bulk exchange about the check `id`'s item.
-    pub fn bulk(self: &Arc<Self>, id: u64, item: ParsedItem) {
+    pub fn bulk(self: &Arc<Self>, id: u64, item: ParsedItem, min_stock: u32) {
         let Ok(pricer) = self.pricer() else { return };
         let worker = Arc::clone(self);
         self.spawn(async move {
-            let result = pricer.bulk(&item).await.map(Box::new);
+            let result = pricer.bulk(&item, Some(min_stock)).await.map(Box::new);
             worker.send(ToUi::Bulk { id, result });
         });
     }

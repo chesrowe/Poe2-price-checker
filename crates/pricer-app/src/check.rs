@@ -101,7 +101,8 @@ pub fn run(
     items: &[(String, ParsedItem)],
     league: Option<String>,
     json: bool,
-    bulk: bool,
+    // `Some` asks the bulk exchange too, with this stock minimum.
+    bulk: Option<Option<u32>>,
 ) -> Result<bool> {
     let mut pricer = Pricer::new(config, cache_dir, &endpoints()).context("can't price items")?;
     if let Some(league) = league {
@@ -124,10 +125,10 @@ pub fn run(
             }
         }
         let stackable = matches!(route(item), Route::Exchange { .. });
-        if bulk && !stackable {
+        if bulk.is_some() && !stackable {
             eprintln!("{source}: not a stackable, so no bulk exchange");
-        } else if bulk {
-            match runtime.block_on(pricer.bulk(item)) {
+        } else if let Some(minimum) = bulk {
+            match runtime.block_on(pricer.bulk(item, minimum)) {
                 Ok(quote) if json => println!("{}", serde_json::to_string_pretty(&quote)?),
                 Ok(quote) => print!("{}", describe_bulk(&quote)),
                 Err(e) => {

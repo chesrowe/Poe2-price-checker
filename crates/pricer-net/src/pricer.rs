@@ -404,7 +404,13 @@ impl Pricer {
 
     /// The bulk exchange's offers for a stackable: one request, sent only
     /// when asked for (the overlay's button, `check --bulk`).
-    pub async fn bulk(&self, item: &ParsedItem) -> Result<BulkQuote, NetError> {
+    /// `minimum`: only sellers with at least this many in stock (EE2's
+    /// stack-size filter).
+    pub async fn bulk(
+        &self,
+        item: &ParsedItem,
+        minimum: Option<u32>,
+    ) -> Result<BulkQuote, NetError> {
         let name = match route(item) {
             Route::Exchange { name, .. } => name,
             _ => item.name.clone(),
@@ -415,7 +421,11 @@ impl Pricer {
             .id_for(&name)
             .ok_or_else(|| NetError::NotExchanged { name: name.clone() })?
             .to_owned();
-        let request = bulk::request(&want, self.config.listing_status, None);
+        let request = bulk::request(
+            &want,
+            self.config.listing_status,
+            minimum.filter(|&m| m > 0),
+        );
         let response = self.trade.exchange(&league, &request).await?;
         Ok(BulkQuote {
             url: trade::exchange_page_url(&league, &response.id),

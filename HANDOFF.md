@@ -292,15 +292,21 @@ hand is ticked in `docs/manual-checks.md`.
     search for an unidentified unique now sets `identified: false`.
     Fixture `unidentified_unique_ring.txt` is hand-written; the mock serves
     a small hand-written `UniqueAccessories` answer for it.
+35. **All-attributes total** (`pseudo.rs`): EE2's "+# total to all
+    Attributes" (`pseudo_total_all_attributes`, sums only "# to all
+    Attributes", off) and its pruning (`prune_attributes`, in
+    `query::add_totals` only, so listings' totals for `versus` keep all).
+36. **Bulk stock minimum** (`Content::Ninja.min_stock`, `Pricer::bulk(item,
+    minimum)`): a "min stock" field under the bulk offers (0 = any, not
+    sent), "Ask again"; `check --bulk --min-stock N`. The exchange cache is
+    keyed by the request body, so a new minimum is a new request.
 
 ## Next steps
 
 1. **The user tries `ee2-features` and `better-estimate` in game** (`docs/manual-checks.md` lists
    what to look at), then merge into `main` and push (ask first), and check
    CI.
-2. **EE2 features left**: EE2's "+# total to all Attributes" pseudo and its
-   attribute pruning (only matters if attribute totals start on); a stock
-   minimum for the bulk exchange (EE2's stack-size filter).
+2. **EE2 features left**: none from the old list.
 3. **Ideas from the 2026-12-12 research** (EE2's source, Sidekick,
    poe2scout, poe.ninja, player complaints), best first:
    Stash search and chat commands (EE2) send more keys than Ctrl+Alt+C,
