@@ -747,6 +747,24 @@ fn live_refusal(running: usize, stand_in: bool, has_session: bool) -> Option<Str
     }
 }
 
+/// "Live alert" pressed again on a search already watched.
+#[derive(Debug, PartialEq, Eq)]
+enum Pressed {
+    /// It ended: open it again.
+    Reopen,
+    /// It runs: leave its socket be (another handshake would only drop
+    /// what it holds) and just show it.
+    Show,
+}
+
+fn pressed_again(running: bool) -> Pressed {
+    if running {
+        Pressed::Show
+    } else {
+        Pressed::Reopen
+    }
+}
+
 /// Whether "Live alert" should ask for the POESESSID: only when none is
 /// saved and the alert wouldn't be refused anyway.
 fn asks_for_session(has_session: bool, refused: bool) -> bool {
@@ -1066,15 +1084,13 @@ impl App {
             .item
             .as_ref()
             .map_or_else(|| "a trade search".to_owned(), pricer_core::history::title);
-        if let Some(a) = self
+        let existing = self
             .market
             .live
             .iter()
-            .find(|a| a.search_id == quote.search_id)
-        {
-            // Already watching it: leave a running socket be (another
-            // handshake would only drop what it holds); reopen an ended one.
-            if !a.running() {
+            .find(|a| a.search_id == quote.search_id);
+        if let Some(a) = existing {
+            if pressed_again(a.running()) == Pressed::Reopen {
                 let id = a.id;
                 self.start_live(id);
             }
@@ -1418,6 +1434,12 @@ mod tests {
         assert!(asks_for_session(false, false));
         assert!(!asks_for_session(false, true), "refused anyway: don't ask");
         assert!(!asks_for_session(true, false));
+    }
+
+    #[test]
+    fn live_alert_again_shows_a_running_alert_and_reopens_an_ended_one() {
+        assert_eq!(pressed_again(true), Pressed::Show);
+        assert_eq!(pressed_again(false), Pressed::Reopen);
     }
 
     #[test]

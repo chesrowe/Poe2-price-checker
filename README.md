@@ -297,8 +297,9 @@ tools; it's your account and your call. It is stored encrypted for your
 Windows account (DPAPI, `session.dat` beside the cache folder), never in
 the config or the logs, and sent only to the trade site's live search;
 "Forget" deletes it and stops the alerts opened with it (so does saving a
-different session; "Reopen" uses the new one). At most 5 alerts run at
-once. Listings an alert couldn't fetch (rate limited, say) are counted on
+different session; "Reopen" uses the new one). "Live alert" again on a
+search being watched just shows it (on an ended one, it reopens it). At
+most 5 alerts run at once. Listings an alert couldn't fetch (rate limited, say) are counted on
 it, with the reason. While `POE2_PRICER_TRADE_URL` points the app at a
 stand-in trade site, live alerts are refused: searches then aren't on
 pathofexile.com. A socket that closes or

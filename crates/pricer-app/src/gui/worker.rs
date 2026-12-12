@@ -359,11 +359,26 @@ impl Worker {
         let worker = Arc::clone(self);
         let handle = self.runtime.spawn(async move {
             let sender = Arc::clone(&worker);
-            pricer
-                .live(&search_id, &session, move |event| {
-                    sender.send(ToUi::Live { alert, run, event });
-                })
-                .await;
+            let socket = async move {
+                pricer
+                    .live(&search_id, &session, move |event| {
+                        sender.send(ToUi::Live { alert, run, event });
+                    })
+                    .await;
+            };
+            // A socket that ends always says so; one whose task fails
+            // can't, so it is said for it (else the alert stays "live").
+            ended_even_if_it_fails(socket, move || {
+                worker.send(ToUi::Live {
+                    alert,
+                    run,
+                    event: pricer_net::live::Event::Ended(Some(
+                        "the live alert failed unexpectedly (see the log); Reopen tries again"
+                            .into(),
+                    )),
+                });
+            })
+            .await;
         });
         if let Some(old) = self.lives.lock().unwrap().insert(alert, handle) {
             old.abort();
@@ -396,6 +411,29 @@ impl Worker {
     }
 }
 
+/// Runs `work` as its own task and calls `failed` if that task panics.
+/// Stopping the caller (aborting its task) stops `work` too.
+async fn ended_even_if_it_fails(
+    work: impl Future<Output = ()> + Send + 'static,
+    failed: impl FnOnce(),
+) {
+    /// Aborts the inner task when the outer one is dropped (stopped).
+    struct AbortOnDrop(tokio::task::AbortHandle);
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let task = tokio::spawn(work);
+    let _stop_with_me = AbortOnDrop(task.abort_handle());
+    if let Err(e) = task.await
+        && e.is_panic()
+    {
+        tracing::error!(error = %e, "a live alert's task failed");
+        failed();
+    }
+}
+
 /// Where live sockets open other than the real trade site: the stand-in,
 /// only for `preview --live` (`stand_in`); `None` keeps the Pricer's own,
 /// pathofexile.com, whatever stand-in the endpoints name.
@@ -412,6 +450,41 @@ pub fn live_stand_in(job: Option<&super::Preview>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_failed_live_task_is_reported_and_stopping_stops_it() {
+        // It panics: `failed` is called.
+        let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Arc::clone(&failed);
+        ended_even_if_it_fails(async { panic!("socket bug") }, move || {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst)
+        })
+        .await;
+        assert!(failed.load(std::sync::atomic::Ordering::SeqCst));
+
+        // It ends: nothing more to say.
+        let mut called = false;
+        ended_even_if_it_fails(async {}, || called = true).await;
+        assert!(!called);
+
+        // Stopping the outer task (Stop, Forget) stops the inner one.
+        let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
+        let outer = tokio::spawn(ended_even_if_it_fails(
+            async move {
+                let _held = tx; // dropped when this task is aborted
+                std::future::pending::<()>().await;
+            },
+            || {},
+        ));
+        tokio::task::yield_now().await;
+        outer.abort();
+        let _ = outer.await;
+        let closed = tokio::time::timeout(std::time::Duration::from_secs(5), &mut rx).await;
+        assert!(
+            matches!(closed, Ok(Err(_))),
+            "the inner task was dropped with the outer"
+        );
+    }
 
     #[test]
     fn only_preview_live_opens_live_sockets_at_a_stand_in() {
