@@ -85,6 +85,7 @@ crates/
     versus.rs                          each listing's rolls against the item's
     client_log.rs                      Client.txt lines -> events; Session
     game_data.rs                       what's read from the game's tables (areas, exchange)
+    pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
     config.rs                          Config, its TOML, validation
   pricer-net/    the network
     rate_limit.rs                      header-driven Limiter (tokio time)
@@ -101,12 +102,14 @@ crates/
     game_log.rs                        `log`: the game's log, shown
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_data.rs                       the game's tables -> cache game/data.json, applied
+    pob.rs                             the PoB build in use: found, read again when saved; `pob`
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market button and window
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded) and trade answers (hand-written)
+fixtures/pob/     a Path of Building build (hand-written)
 docs/             spec.md, manual-checks.md
 scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   preview_mock.py: `preview` pictures against them;

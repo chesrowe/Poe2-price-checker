@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mock_sites  # noqa: E402
-from preview_mock import CONFIG, REPO  # noqa: E402
+from preview_mock import REPO, scratch_config  # noqa: E402
 
 
 def first_item(script: Path):
@@ -70,7 +70,7 @@ def main():
         if (real / name).is_dir() and not (cache / name).exists():
             shutil.copytree(real / name, cache / name)
     config = out / "config.toml"
-    config.write_text(CONFIG + (a.config or "") + "\n", encoding="utf-8")
+    config.write_text(scratch_config(a.config), encoding="utf-8")
     log = out / "requests.jsonl"
     log.unlink(missing_ok=True)
 

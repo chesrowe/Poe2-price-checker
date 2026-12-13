@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+	<Build level="90" className="Mercenary" ascendClassName="Witchhunter" targetVersion="0_1" characterLevelAutoMode="false" mainSocketGroup="1" viewMode="ITEMS">
+		<PlayerStat stat="Life" value="2450"/>
+		<PlayerStat stat="EnergyShield" value="0"/>
+		<PlayerStat stat="FireResist" value="75"/>
+		<PlayerStat stat="FireResistOverCap" value="20"/>
+		<PlayerStat stat="ColdResist" value="75"/>
+		<PlayerStat stat="ColdResistOverCap" value="30"/>
+		<PlayerStat stat="LightningResist" value="75"/>
+		<PlayerStat stat="LightningResistOverCap" value="4"/>
+		<PlayerStat stat="ChaosResist" value="-3"/>
+		<PlayerStat stat="ChaosResistOverCap" value="0"/>
+		<PlayerStat stat="Str" value="150"/>
+		<PlayerStat stat="ReqStr" value="120"/>
+		<PlayerStat stat="Dex" value="100"/>
+		<PlayerStat stat="ReqDex" value="98"/>
+		<PlayerStat stat="Int" value="40"/>
+		<PlayerStat stat="ReqInt" value="30"/>
+		<PlayerStat stat="TotalDPS" value="80218.98524461"/>
+	</Build>
+	<Import exportParty="false"/>
+	<Items activeItemSet="1" showStatDifferences="true" useSecondWeaponSet="false">
+		<Item id="11">
+			Rarity: RARE
+Grim Grasp
+Cultist Gauntlets
+Armour: 160
+Evasion: 146
+Unique ID: 0000000000000000000000000000000000000000000000000000000000000011
+Item Level: 80
+Quality: 0
+Sockets: S S
+Rune: Courtesan Mannan&apos;s Rune of Cruelty
+Rune: Courtesan Mannan&apos;s Rune of Cruelty
+LevelReq: 75
+Implicits: 1
+{enchant}{rune}30% increased Magnitude of Damaging Ailments you inflict
+100% increased Armour and Evasion
++60 to maximum Life
++38% to Cold Resistance
++30% to Fire Resistance
+{desecrated}Adds 5 to 9 Fire damage to Attacks
+Corrupted
+			<ModRange range="0.5" id="1"/>
+			<ModRange range="0.5" id="2"/>
+		</Item>
+		<Item id="13">
+			Rarity: RARE
+Storm Core
+Elegant Crossbow
+Item Level: 81
+Quality: 20
+Sockets: S S
+Rune: Greater Iron Rune
+Rune: Greater Iron Rune
+LevelReq: 78
+Implicits: 3
+{enchant}{rune}36% increased Physical Damage
+{tags:physical_damage,damage,physical,attack}{enchant}{range:1}(15-25)% increased Physical Damage
+21% chance to Pierce an Enemy
+160% increased Physical Damage
+Adds (20-30) to (40-60) Physical Damage
++6 to Level of all Attack Skills
+			<ModRange range="1" id="1"/>
+		</Item>
+		<Item id="22">
+			Rarity: RARE
+Doom Loop
+Breach Ring
+Item Level: 82
+LevelReq: 60
+Implicits: 1
+Maximum Quality is 40%
++92 to maximum Mana
++15% to all Elemental Resistances
++29 to Strength
+		</Item>
+		<Item id="5">
+			Rarity: MAGIC
+Sapphire Ring of the Penguin
+Item Level: 70
+Implicits: 1
++25% to Cold Resistance
++20 to maximum Life
+		</Item>
+		<Item id="30" variant="2">
+			Rarity: UNIQUE
+Frostbound Band
+Ruby Ring
+Variant: Before the patch
+Variant: Current
+Selected Variant: 2
+Implicits: 1
++25% to Fire Resistance
+{variant:1}+20% to Lightning Resistance
+{variant:2}+20% to Cold Resistance
++10 to Intelligence
+		</Item>
+		<ItemSet useSecondWeaponSet="false" id="1">
+			<Slot itemPbURL="" name="Gloves" itemId="11"/>
+			<Slot itemPbURL="" name="Weapon 1" itemId="13"/>
+			<Slot itemPbURL="" name="Weapon 2" itemId="0"/>
+			<Slot itemPbURL="" name="Ring 1" itemId="22"/>
+			<Slot itemPbURL="" name="Ring 2" itemId="5"/>
+			<Slot itemPbURL="" name="Ring 3" itemId="0"/>
+			<Slot itemPbURL="" name="Weapon 1 Swap" itemId="13"/>
+			<Slot itemPbURL="" name="Belt" itemId="0"/>
+		</ItemSet>
+		<ItemSet useSecondWeaponSet="nil" title="Other rings" id="2">
+			<Slot itemPbURL="" name="Ring 1" itemId="30"/>
+		</ItemSet>
+	</Items>
+	<Notes>Hand-written for poe2-pricer's tests; the names are made up.</Notes>
+</PathOfBuilding2>

@@ -1,0 +1,829 @@
+//! Path of Building builds: the gear a saved build wears, and how an item
+//! being priced compares with it.
+//!
+//! PoB saves each build as XML (`Documents\Path of Building (PoE2)\Builds`,
+//! written after a character import or an edit). Each `<Item>` holds the
+//! item as PoB's text: `Rarity:`, the name and base, `Key: value` lines,
+//! `Implicits: N`, then the mod lines, each with marks in braces
+//! (`{enchant}{rune}`, `{desecrated}`, `{range:0.5}`, `{tags:...}`). An
+//! `<ItemSet>` puts item ids in slots (`Gloves`, `Ring 1`); `<Items
+//! activeItemSet>` says which set is worn. `<PlayerStat>` holds what PoB
+//! computed for the character: life, resistances and their overcap, the
+//! attributes and their requirements.
+//!
+//! The comparison runs both items' mods through the same matching as a
+//! search ([`crate::matching`]) and adds them up per stat
+//! ([`crate::pseudo::COMPARED`]).
+
+use std::collections::BTreeMap;
+
+use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
+use serde::Serialize;
+
+use crate::category;
+use crate::item::{ModKind, ModLine, ParsedItem, ParsedMod};
+use crate::matching::{MatchedStat, match_item, match_mods};
+use crate::numbers::take_rolls;
+use crate::pseudo::COMPARED;
+
+/// A build as PoB saved it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Build {
+    pub level: Option<u32>,
+    pub class: Option<String>,
+    pub ascendancy: Option<String>,
+    /// PoB's computed stats (`Life`, `FireResistOverCap`, `ReqStr`...).
+    pub stats: BTreeMap<String, f64>,
+    pub items: BTreeMap<u32, PobItem>,
+    pub sets: Vec<ItemSet>,
+    /// The set worn (`<Items activeItemSet>`).
+    pub active_set: u32,
+}
+
+/// An item set: which item is in which slot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ItemSet {
+    pub id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Slot name and item id (0: empty), in the file's order.
+    pub slots: Vec<(String, u32)>,
+}
+
+/// An item as PoB saved it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct PobItem {
+    /// `RARE`, `UNIQUE`, `MAGIC`, `NORMAL`...
+    pub rarity: String,
+    pub name: String,
+    pub base: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_level: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quality: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub armour: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evasion: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub energy_shield: Option<u32>,
+    pub mods: Vec<ParsedMod>,
+    pub corrupted: bool,
+}
+
+impl PobItem {
+    /// `Grim Grasp, Cultist Gauntlets`; a name holding its base
+    /// (`Sapphire Ring of the Penguin`) alone.
+    pub fn title(&self) -> String {
+        if self.name.is_empty() {
+            self.base.clone()
+        } else if self.name.contains(&self.base) {
+            self.name.clone()
+        } else {
+            format!("{}, {}", self.name, self.base)
+        }
+    }
+
+    /// Every mod line, as text.
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.mods
+            .iter()
+            .flat_map(|m| m.lines.iter().map(|l| l.text.as_str()))
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum PobError {
+    #[error("not a Path of Building build: {0}")]
+    Xml(String),
+    #[error("not a Path of Building build (no <PathOfBuilding2> or <PathOfBuilding>)")]
+    NotABuild,
+}
+
+/// The attributes of an element, unescaped.
+fn attributes(e: &BytesStart<'_>) -> BTreeMap<String, String> {
+    e.attributes()
+        .flatten()
+        .filter_map(|a| {
+            let key = String::from_utf8_lossy(a.key.as_ref()).into_owned();
+            let value = a
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .ok()?;
+            Some((key, value.into_owned()))
+        })
+        .collect()
+}
+
+/// Reads a build file's text.
+pub fn read(xml: &str) -> Result<Build, PobError> {
+    let mut reader = Reader::from_str(xml);
+    let mut build = Build::default();
+    let mut root = false;
+    // The item whose text is being read: its id and the text so far.
+    let mut item: Option<(u32, Option<String>, String)> = None;
+    let mut set: Option<ItemSet> = None;
+    loop {
+        let event = reader
+            .read_event()
+            .map_err(|e| PobError::Xml(e.to_string()))?;
+        match event {
+            Event::Start(ref e) | Event::Empty(ref e) => {
+                let empty = matches!(event, Event::Empty(_));
+                let a = attributes(e);
+                let num = |k: &str| a.get(k).and_then(|v| v.parse::<u32>().ok());
+                match e.name().as_ref() {
+                    b"PathOfBuilding2" | b"PathOfBuilding" => root = true,
+                    b"Build" => {
+                        build.level = num("level");
+                        build.class = a.get("className").cloned();
+                        build.ascendancy =
+                            a.get("ascendClassName").filter(|c| *c != "None").cloned();
+                    }
+                    b"PlayerStat" => {
+                        if let (Some(stat), Some(value)) = (
+                            a.get("stat"),
+                            a.get("value").and_then(|v| v.parse::<f64>().ok()),
+                        ) {
+                            build.stats.insert(stat.clone(), value);
+                        }
+                    }
+                    b"Items" => build.active_set = num("activeItemSet").unwrap_or(1),
+                    b"Item" => {
+                        let id = num("id").unwrap_or(0);
+                        item = Some((id, a.get("variant").cloned(), String::new()));
+                    }
+                    b"ItemSet" => {
+                        set = Some(ItemSet {
+                            id: num("id").unwrap_or(0),
+                            title: a.get("title").cloned(),
+                            slots: Vec::new(),
+                        });
+                    }
+                    b"Slot" => {
+                        if let (Some(s), Some(name)) = (set.as_mut(), a.get("name")) {
+                            s.slots.push((name.clone(), num("itemId").unwrap_or(0)));
+                        }
+                    }
+                    _ => {}
+                }
+                // An empty <ItemSet/> or <Item/> has no end tag.
+                if empty {
+                    match e.name().as_ref() {
+                        b"ItemSet" => build.sets.extend(set.take()),
+                        b"Item" => item = None,
+                        _ => {}
+                    }
+                }
+            }
+            Event::Text(t) => {
+                if let Some((_, _, text)) = item.as_mut() {
+                    text.push_str(&t.decode().unwrap_or_default());
+                }
+            }
+            Event::GeneralRef(r) => {
+                if let Some((_, _, text)) = item.as_mut() {
+                    if let Ok(Some(c)) = r.resolve_char_ref() {
+                        text.push(c);
+                    } else {
+                        let name = r.decode().unwrap_or_default();
+                        text.push_str(match name.as_ref() {
+                            "amp" => "&",
+                            "lt" => "<",
+                            "gt" => ">",
+                            "apos" => "'",
+                            "quot" => "\"",
+                            _ => "",
+                        });
+                    }
+                }
+            }
+            Event::End(e) => match e.name().as_ref() {
+                b"Item" => {
+                    if let Some((id, variant, text)) = item.take()
+                        && let Some(parsed) = parse_item(&text, variant.as_deref())
+                    {
+                        build.items.insert(id, parsed);
+                    }
+                }
+                b"ItemSet" => build.sets.extend(set.take()),
+                _ => {}
+            },
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    if !root {
+        return Err(PobError::NotABuild);
+    }
+    Ok(build)
+}
+
+/// `Key: value` lines PoB writes before the mods.
+const HEADER_KEYS: &[&str] = &[
+    "Unique ID",
+    "Item Level",
+    "Quality",
+    "Sockets",
+    "Rune",
+    "LevelReq",
+    "Armour",
+    "Evasion",
+    "Energy Shield",
+    "Runic Ward",
+    "Ward",
+    "Spirit",
+    "Base Type Id",
+    "Charm Slots",
+    "League",
+    "Crafted",
+    "Prefix",
+    "Suffix",
+    "Catalyst",
+    "CatalystQuality",
+    "Talisman Tier",
+    "Radius",
+    "Limited to",
+    "Has Alt Variant",
+    "Has Alt Variant Two",
+    "Selected Variant",
+    "Selected Alt Variant",
+    "Unreleased",
+    "Requires",
+    "Item Class",
+    "Variant",
+];
+
+/// One of PoB's item texts.
+pub fn parse_item(raw: &str, variant: Option<&str>) -> Option<PobItem> {
+    let mut lines = raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .peekable();
+    let rarity = lines.next()?.strip_prefix("Rarity: ")?.trim().to_owned();
+    let mut item = PobItem {
+        rarity,
+        ..PobItem::default()
+    };
+    let first = lines.next()?.to_owned();
+    // A rare or unique has its name, then its base; others one line.
+    let two_names = matches!(item.rarity.as_str(), "RARE" | "UNIQUE" | "RELIC")
+        && lines.peek().is_some_and(|l| header(l).is_none());
+    if two_names {
+        item.name = first;
+        item.base = lines.next()?.to_owned();
+    } else {
+        item.base = base_within(&first).unwrap_or(&first).to_owned();
+        item.name = first;
+    }
+    let mut implicits: Option<usize> = None;
+    let mut seen_implicits = 0;
+    for line in lines {
+        if implicits.is_none() {
+            if let Some(n) = line.strip_prefix("Implicits: ") {
+                implicits = Some(n.trim().parse().unwrap_or(0));
+                continue;
+            }
+            if let Some((key, value)) = header(line) {
+                let num = || value.trim().parse::<u32>().ok();
+                match key {
+                    "Item Level" => item.item_level = num(),
+                    "Quality" => item.quality = num(),
+                    "Armour" => item.armour = num(),
+                    "Evasion" => item.evasion = num(),
+                    "Energy Shield" => item.energy_shield = num(),
+                    _ => {}
+                }
+                continue;
+            }
+        }
+        match line {
+            "Corrupted" => {
+                item.corrupted = true;
+                continue;
+            }
+            "Mirrored" | "Unidentified" | "Split" | "Sanctified" => continue,
+            _ => {}
+        }
+        let implicit = implicits.is_some_and(|n| seen_implicits < n);
+        if implicits.is_some() && implicit {
+            seen_implicits += 1;
+        }
+        if let Some(m) = mod_line(line, implicit, variant) {
+            item.mods.push(m);
+        }
+    }
+    Some(item)
+}
+
+/// `Item Level: 80` -> ("Item Level", "80"), for the keys PoB writes.
+fn header(line: &str) -> Option<(&str, &str)> {
+    let (key, value) = line.split_once(": ")?;
+    HEADER_KEYS.contains(&key).then_some((key, value))
+}
+
+/// The base a magic or normal item's name holds (`Sapphire Ring of the
+/// Penguin` -> `Sapphire Ring`): the longest known base in it.
+fn base_within(name: &str) -> Option<&str> {
+    let index = crate::items::index();
+    let words: Vec<(usize, &str)> = name
+        .match_indices(' ')
+        .map(|(i, _)| i + 1)
+        .chain([0])
+        .flat_map(|start| {
+            let rest = &name[start..];
+            rest.match_indices(' ')
+                .map(|(i, _)| i)
+                .chain([rest.len()])
+                .map(move |end| (start, &rest[..end]))
+        })
+        .collect();
+    words
+        .into_iter()
+        .filter(|(_, w)| index.base(w).is_some())
+        .max_by_key(|(_, w)| w.len())
+        .map(|(_, w)| w)
+}
+
+/// A mod line with its marks: the kind they say, the range applied to any
+/// `(a-b)` in it, and lines of another variant dropped.
+fn mod_line(line: &str, implicit: bool, variant: Option<&str>) -> Option<ParsedMod> {
+    let mut rest = line;
+    let mut marks = Vec::new();
+    while let Some(after) = rest.strip_prefix('{') {
+        let (mark, tail) = after.split_once('}')?;
+        marks.push(mark);
+        rest = tail;
+    }
+    let has = |m: &str| marks.contains(&m);
+    for mark in &marks {
+        if let Some(list) = mark.strip_prefix("variant:")
+            && let Some(v) = variant
+            && !list.split(',').any(|x| x.trim() == v)
+        {
+            return None;
+        }
+    }
+    let range = marks
+        .iter()
+        .find_map(|m| m.strip_prefix("range:"))
+        .and_then(|r| r.split(',').next()?.parse::<f64>().ok())
+        // PoB's default for a roll it wasn't told.
+        .unwrap_or(0.5);
+    let kind = if has("rune") {
+        ModKind::Rune
+    } else if has("enchant") {
+        ModKind::Enchant
+    } else if has("desecrated") {
+        ModKind::Desecrated
+    } else if has("fractured") {
+        ModKind::Fractured
+    } else if has("crafted") {
+        ModKind::Crafted
+    } else if implicit || has("implicit") {
+        ModKind::Implicit
+    } else {
+        ModKind::Explicit
+    };
+    let text = apply_ranges(rest, range);
+    let (text, rolls) = take_rolls(&text);
+    if text.is_empty() {
+        return None;
+    }
+    let tags = marks
+        .iter()
+        .find_map(|m| m.strip_prefix("tags:"))
+        .map(|t| t.split(',').map(str::to_owned).collect())
+        .unwrap_or_default();
+    Some(ParsedMod {
+        kind,
+        affix: None,
+        name: None,
+        tier: None,
+        rank: None,
+        tags,
+        unique: false,
+        from_corruption: false,
+        lines: vec![ModLine {
+            text,
+            rolls,
+            unscalable: false,
+            augmented: false,
+        }],
+    })
+}
+
+/// `(15-25)% increased` at range 0.5 -> `20% increased`: where in its range
+/// PoB says the roll is.
+fn apply_ranges(text: &str, range: f64) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('(') {
+        let Some(close) = rest[open..].find(')').map(|c| open + c) else {
+            break;
+        };
+        let inner = &rest[open + 1..close];
+        let parsed = split_range(inner).and_then(|(lo, hi)| {
+            let lo_v = lo.parse::<f64>().ok()?;
+            let hi_v = hi.parse::<f64>().ok()?;
+            let decimals = lo.contains('.') || hi.contains('.');
+            Some((lo_v, hi_v, decimals))
+        });
+        out.push_str(&rest[..open]);
+        match parsed {
+            Some((lo, hi, decimals)) => {
+                let v = lo + (hi - lo) * range.clamp(0.0, 1.0);
+                if decimals {
+                    out.push_str(&format!("{:.1}", v));
+                } else {
+                    out.push_str(&format!("{}", v.round()));
+                }
+            }
+            None => out.push_str(&rest[open..=close]),
+        }
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `15-25` -> ("15", "25"); `-10--5` -> ("-10", "-5").
+fn split_range(inner: &str) -> Option<(&str, &str)> {
+    let start = usize::from(inner.starts_with('-'));
+    let dash = inner[start..].find('-')? + start;
+    Some((&inner[..dash], &inner[dash + 1..]))
+}
+
+impl Build {
+    /// The worn set's items, by slot, in the file's order (swap weapons and
+    /// empty slots left out).
+    pub fn equipped(&self) -> Vec<(&str, &PobItem)> {
+        let set = self
+            .sets
+            .iter()
+            .find(|s| s.id == self.active_set)
+            .or(self.sets.first());
+        let Some(set) = set else {
+            return Vec::new();
+        };
+        set.slots
+            .iter()
+            .filter(|(slot, id)| *id != 0 && !slot.contains("Swap"))
+            .filter_map(|(slot, id)| Some((slot.as_str(), self.items.get(id)?)))
+            .collect()
+    }
+
+    pub fn stat(&self, name: &str) -> Option<f64> {
+        self.stats.get(name).copied()
+    }
+}
+
+/// The slots an item of this trade category goes in.
+pub fn slots_for(trade_category: &str) -> &'static [&'static str] {
+    match trade_category {
+        "armour.helmet" => &["Helmet"],
+        "armour.chest" => &["Body Armour"],
+        "armour.gloves" => &["Gloves"],
+        "armour.boots" => &["Boots"],
+        "armour.shield" | "armour.buckler" | "armour.focus" | "armour.quiver" => &["Weapon 2"],
+        "accessory.amulet" => &["Amulet"],
+        "accessory.ring" => &["Ring 1", "Ring 2", "Ring 3"],
+        "accessory.belt" => &["Belt"],
+        "flask" => &["Flask 1", "Flask 2"],
+        "flask.charm" => &["Charm 1", "Charm 2", "Charm 3"],
+        c if c.starts_with("weapon.") => &["Weapon 1"],
+        _ => &[],
+    }
+}
+
+/// How one stat differs: the item priced against the one worn.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Delta {
+    /// `life`, `fire res`, `armour`...
+    pub stat: &'static str,
+    pub yours: f64,
+    pub this: f64,
+    /// What it means for the character (`uncaps you by 8%`), from PoB's
+    /// stats.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl Delta {
+    pub fn change(&self) -> f64 {
+        self.this - self.yours
+    }
+
+    /// `+45 life`, `-12% fire res`.
+    pub fn text(&self) -> String {
+        let d = self.change();
+        let sign = if d >= 0.0 { "+" } else { "-" };
+        let n = d.abs();
+        let n = if n.fract().abs() < 0.05 {
+            format!("{n:.0}")
+        } else {
+            format!("{n:.1}")
+        };
+        let pct = if self.stat.ends_with(" res") || self.stat == "movement speed" {
+            "%"
+        } else {
+            ""
+        };
+        format!("{sign}{n}{pct} {}", self.stat)
+    }
+}
+
+/// The item priced against what's worn in one slot.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Yours {
+    pub slot: String,
+    pub item: PobItem,
+    /// The stats that differ, in [`COMPARED`] order after the defences.
+    pub deltas: Vec<Delta>,
+}
+
+/// The item priced against each worn item of its slot(s).
+pub fn compare(priced: &ParsedItem, build: &Build) -> Vec<Yours> {
+    let Some(category) = category::trade_category(priced) else {
+        return Vec::new();
+    };
+    let slots = slots_for(category);
+    if slots.is_empty() {
+        return Vec::new();
+    }
+    let mine = match_item(priced).stats;
+    let armour = category.starts_with("armour.");
+    let mut yours: Vec<Yours> = build
+        .equipped()
+        .into_iter()
+        .filter(|(slot, _)| slots.contains(slot))
+        .map(|(slot, worn)| {
+            let theirs = match_mods(&worn.mods).stats;
+            let mut deltas = Vec::new();
+            if armour {
+                let p = &priced.properties;
+                for (stat, this, yours) in [
+                    ("armour", p.armour, worn.armour),
+                    ("evasion", p.evasion, worn.evasion),
+                    ("energy shield", p.energy_shield, worn.energy_shield),
+                ] {
+                    let (this, yours) = (this.unwrap_or(0) as f64, yours.unwrap_or(0) as f64);
+                    if this != yours {
+                        deltas.push(Delta {
+                            stat,
+                            yours,
+                            this,
+                            note: None,
+                        });
+                    }
+                }
+            }
+            for (stat, parts) in COMPARED {
+                let (this, yours) = (sum(&mine, parts), sum(&theirs, parts));
+                if (this - yours).abs() < 0.05 {
+                    continue;
+                }
+                let mut d = Delta {
+                    stat,
+                    yours,
+                    this,
+                    note: None,
+                };
+                d.note = note(&d, build);
+                deltas.push(d);
+            }
+            Yours {
+                slot: slot.to_owned(),
+                item: worn.clone(),
+                deltas,
+            }
+        })
+        .collect();
+    // In the slots' order (`Ring 1` before `Ring 2`), not the file's.
+    yours.sort_by_key(|y| slots.iter().position(|s| *s == y.slot));
+    yours
+}
+
+fn sum(stats: &[MatchedStat], parts: &[(&str, f64)]) -> f64 {
+    stats
+        .iter()
+        .filter_map(|s| {
+            let (_, times) = parts.iter().find(|(r, _)| *r == s.reference)?;
+            Some(s.value? * times)
+        })
+        .sum()
+}
+
+/// What a loss means for the character, from PoB's stats: a resistance
+/// that drops below its cap, an attribute below what the gear needs.
+fn note(d: &Delta, build: &Build) -> Option<String> {
+    let change = d.change();
+    if change >= 0.0 {
+        return None;
+    }
+    let element = match d.stat {
+        "fire res" => Some("Fire"),
+        "cold res" => Some("Cold"),
+        "lightning res" => Some("Lightning"),
+        "chaos res" => Some("Chaos"),
+        _ => None,
+    };
+    if let Some(element) = element {
+        let over = build.stat(&format!("{element}ResistOverCap"))?;
+        let left = over + change;
+        return Some(if left >= 0.0 {
+            "still capped".to_owned()
+        } else {
+            format!("uncaps you by {:.0}%", -left)
+        });
+    }
+    let attribute = match d.stat {
+        "Str" => "Str",
+        "Dex" => "Dex",
+        "Int" => "Int",
+        _ => return None,
+    };
+    let have = build.stat(attribute)?;
+    let need = build.stat(&format!("Req{attribute}"))?;
+    (have + change < need).then(|| format!("below the {need:.0} your gear needs"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BUILD: &str = include_str!("../../../fixtures/pob/build.xml");
+
+    #[test]
+    fn a_build_reads_its_gear_and_stats() {
+        let b = read(BUILD).unwrap();
+        assert_eq!(b.level, Some(90));
+        assert_eq!(b.class.as_deref(), Some("Mercenary"));
+        assert_eq!(b.ascendancy.as_deref(), Some("Witchhunter"));
+        assert_eq!(b.stat("Life"), Some(2450.0));
+        assert_eq!(b.active_set, 1);
+        let worn: Vec<(&str, String)> = b
+            .equipped()
+            .into_iter()
+            .map(|(s, i)| (s, i.title()))
+            .collect();
+        assert_eq!(
+            worn,
+            vec![
+                ("Gloves", "Grim Grasp, Cultist Gauntlets".to_owned()),
+                ("Weapon 1", "Storm Core, Elegant Crossbow".to_owned()),
+                ("Ring 1", "Doom Loop, Breach Ring".to_owned()),
+                ("Ring 2", "Sapphire Ring of the Penguin".to_owned()),
+            ]
+        );
+        // The other set isn't worn.
+        assert_eq!(b.sets.len(), 2);
+        assert!(b.items.contains_key(&30));
+    }
+
+    #[test]
+    fn an_item_reads_its_marks_and_rolls() {
+        let b = read(BUILD).unwrap();
+        let gloves = &b.items[&11];
+        assert_eq!(gloves.rarity, "RARE");
+        assert_eq!(
+            (gloves.armour, gloves.evasion, gloves.item_level),
+            (Some(160), Some(146), Some(80))
+        );
+        assert!(gloves.corrupted);
+        let kinds: Vec<(ModKind, &str)> = gloves
+            .mods
+            .iter()
+            .map(|m| (m.kind, m.lines[0].text.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (
+                    ModKind::Rune,
+                    "30% increased Magnitude of Damaging Ailments you inflict"
+                ),
+                (ModKind::Explicit, "100% increased Armour and Evasion"),
+                (ModKind::Explicit, "+60 to maximum Life"),
+                (ModKind::Explicit, "+38% to Cold Resistance"),
+                (ModKind::Explicit, "+30% to Fire Resistance"),
+                (ModKind::Desecrated, "Adds 5 to 9 Fire damage to Attacks"),
+            ]
+        );
+        // The rune line is read without its marks.
+        let bow = &b.items[&13];
+        assert_eq!(bow.mods[0].kind, ModKind::Rune);
+        // A {range:1} template roll is at its top; one without a range at 0.5.
+        assert_eq!(bow.mods[1].lines[0].text, "25% increased Physical Damage");
+        assert_eq!(bow.mods[1].kind, ModKind::Enchant);
+        assert_eq!(bow.mods[2].kind, ModKind::Implicit);
+        assert_eq!(bow.mods[3].lines[0].text, "160% increased Physical Damage");
+        // A magic item's base is found in its name.
+        assert_eq!(b.items[&5].base, "Sapphire Ring");
+        // Lines of another variant are dropped.
+        assert!(
+            !b.items[&30]
+                .lines()
+                .any(|l| l.contains("Lightning Resistance"))
+        );
+        assert!(b.items[&30].lines().any(|l| l.contains("Cold Resistance")));
+    }
+
+    #[test]
+    fn ranges_apply_where_pob_says_the_roll_is() {
+        assert_eq!(apply_ranges("(15-25)% increased", 0.5), "20% increased");
+        assert_eq!(
+            apply_ranges("Adds (1-3) to (10-20) Fire", 1.0),
+            "Adds 3 to 20 Fire"
+        );
+        assert_eq!(apply_ranges("(0.5-1.5)% Leech", 0.0), "0.5% Leech");
+        assert_eq!(apply_ranges("(-10--5)% to Chaos", 0.0), "-10% to Chaos");
+        assert_eq!(apply_ranges("no range (here)", 0.5), "no range (here)");
+    }
+
+    #[test]
+    fn not_a_build_is_an_error() {
+        assert_eq!(read("<Other/>"), Err(PobError::NotABuild));
+        assert!(matches!(
+            read("<PathOfBuilding2><Build"),
+            Err(PobError::Xml(_)) | Ok(_)
+        ));
+    }
+
+    #[test]
+    fn slots_follow_the_trade_category() {
+        assert_eq!(slots_for("armour.gloves"), &["Gloves"]);
+        assert_eq!(slots_for("accessory.ring"), &["Ring 1", "Ring 2", "Ring 3"]);
+        assert_eq!(slots_for("weapon.crossbow"), &["Weapon 1"]);
+        assert_eq!(slots_for("armour.focus"), &["Weapon 2"]);
+        assert!(slots_for("jewel").is_empty());
+    }
+
+    fn priced(name: &str) -> ParsedItem {
+        let text = std::fs::read_to_string(format!(
+            "{}/../../fixtures/items/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        crate::parse(&text).unwrap()
+    }
+
+    #[test]
+    fn gloves_compare_with_the_gloves_worn() {
+        let b = read(BUILD).unwrap();
+        let text = "\
+Item Class: Gloves
+Rarity: Rare
+Kraken Hold
+Cultist Gauntlets
+--------
+Armour: 200
+Evasion Rating: 146
+--------
+Item Level: 81
+--------
+{ Prefix Modifier \"Hale\" (Tier: 3) — Life }
++90(80-99) to maximum Life
+{ Suffix Modifier \"of the Seal\" (Tier: 5) — Elemental, Cold, Resistance }
++20(16-20)% to Cold Resistance
+{ Suffix Modifier \"of the Squall\" (Tier: 7) — Elemental, Lightning, Resistance }
++12(11-15)% to Lightning Resistance
+{ Suffix Modifier \"of the Brute\" (Tier: 6) — Attribute }
++15(13-16) to Strength
+";
+        let item = crate::parse(text).unwrap();
+        let yours = compare(&item, &b);
+        assert_eq!(yours.len(), 1);
+        assert_eq!(yours[0].slot, "Gloves");
+        let texts: Vec<(String, Option<String>)> = yours[0]
+            .deltas
+            .iter()
+            .map(|d| (d.text(), d.note.clone()))
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                ("+40 armour".to_owned(), None),
+                ("+30 life".to_owned(), None),
+                (
+                    "-30% fire res".to_owned(),
+                    Some("uncaps you by 10%".to_owned())
+                ),
+                ("-18% cold res".to_owned(), Some("still capped".to_owned())),
+                ("+12% lightning res".to_owned(), None),
+                ("+15 Str".to_owned(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_ring_compares_with_every_ring_worn() {
+        let b = read(BUILD).unwrap();
+        let yours = compare(&priced("unidentified_unique_ring.txt"), &b);
+        let slots: Vec<&str> = yours.iter().map(|y| y.slot.as_str()).collect();
+        assert_eq!(slots, vec!["Ring 1", "Ring 2"]);
+        // Nothing to compare for an item no slot takes.
+        assert!(compare(&priced("currency_exalted_stack.txt"), &b).is_empty());
+    }
+}

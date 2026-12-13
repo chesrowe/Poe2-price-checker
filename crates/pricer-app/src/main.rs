@@ -9,6 +9,7 @@ mod game_log;
 mod gui;
 mod icons;
 mod paths;
+mod pob;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -167,6 +168,21 @@ enum Command {
         #[arg(long)]
         chat: bool,
     },
+    /// The Path of Building build the panel compares items with: its
+    /// character and gear, and with --item, how that item compares. Only
+    /// reads PoB's saved build files.
+    Pob {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// An item's text: compare it with what the build wears in its slot.
+        #[arg(long, value_name = "PATH")]
+        item: Option<PathBuf>,
+        /// Print it as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Extract the currency icons from the game's files into the cache folder.
     /// The overlay does this by itself; this shows what happens.
     Icons,
@@ -303,6 +319,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     market,
                 },
             )
+        }
+        Some(Command::Pob { file, item, json }) => {
+            let setting = load_config(&config_path)?.config.pob_build;
+            pob::run(&setting, file.as_deref(), item.as_deref(), json)?;
+            Ok(ExitCode::SUCCESS)
         }
         Some(Command::Log {
             file,

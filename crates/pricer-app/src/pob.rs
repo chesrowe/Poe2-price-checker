@@ -1,0 +1,326 @@
+//! The Path of Building build whose gear the panel compares items with:
+//! found from the config's `pob_build`, read with [`pricer_core::pob`], and
+//! read again whenever PoB saves it (its modified time changes), so a
+//! character re-imported in PoB shows on the next price check. Only read,
+//! never written; PoB's `Settings.xml` (which holds its sign-in) is never
+//! opened.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use anyhow::{Context, Result};
+use pricer_core::pob::{self, Build};
+
+/// PoB (PoE2)'s builds folder: `Documents\Path of Building (PoE2)\Builds`
+/// (Documents wherever Windows keeps it, OneDrive included).
+pub fn default_folder() -> Option<PathBuf> {
+    let docs = directories::UserDirs::new()?.document_dir()?.to_owned();
+    Some(docs.join("Path of Building (PoE2)").join("Builds"))
+}
+
+/// The most build files looked at under a folder (PoB allows subfolders).
+const MAX_FILES: usize = 2000;
+/// The most builds read to find one with gear on.
+const MAX_READ: usize = 20;
+
+/// The build files the setting names, newest first: the file itself, or
+/// every `.xml` under the folder it names, or under PoB's folder when
+/// empty.
+pub fn candidates(setting: &str) -> Vec<(PathBuf, SystemTime)> {
+    let setting = setting.trim();
+    let path = if setting.is_empty() {
+        match default_folder() {
+            Some(f) => f,
+            None => return Vec::new(),
+        }
+    } else {
+        PathBuf::from(setting)
+    };
+    let modified = |p: &Path| {
+        std::fs::metadata(p)
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH)
+    };
+    if path.is_file() {
+        let t = modified(&path);
+        return vec![(path, t)];
+    }
+    let mut found = Vec::new();
+    let mut stack = vec![path];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                stack.push(path);
+            } else if found.len() < MAX_FILES
+                && path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+            {
+                let t = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                found.push((path, t));
+            }
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.1));
+    found
+}
+
+/// Reads a build file.
+pub fn load(path: &Path) -> Result<Build> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    pob::read(&text).with_context(|| path.display().to_string())
+}
+
+/// The build in use: from a folder, the newest that wears something (a
+/// new empty build doesn't take its place). Each file is read again only
+/// when its modified time changes.
+#[derive(Default)]
+pub struct Watched {
+    read: HashMap<PathBuf, (SystemTime, Arc<Build>)>,
+    chosen: Option<PathBuf>,
+    /// Why there is none (shown in Settings), once looked for.
+    pub problem: Option<String>,
+}
+
+impl Watched {
+    /// The build the setting names, as last saved. Cheap when nothing
+    /// changed: a folder listing and the files' modified times.
+    pub fn current(&mut self, setting: &str) -> Option<Arc<Build>> {
+        let found = candidates(setting);
+        if found.is_empty() {
+            self.chosen = None;
+            self.problem = Some(if setting.trim().is_empty() {
+                "no Path of Building build found".to_owned()
+            } else {
+                format!("no build at {setting}")
+            });
+            return None;
+        }
+        let mut first_read = None;
+        let mut problem = None;
+        for (path, modified) in found.into_iter().take(MAX_READ) {
+            let build = match self.read.get(&path) {
+                Some((t, b)) if *t == modified => Arc::clone(b),
+                _ => match load(&path) {
+                    Ok(b) => {
+                        tracing::info!(build = %path.display(), "read a Path of Building build");
+                        let b = Arc::new(b);
+                        self.read.insert(path.clone(), (modified, Arc::clone(&b)));
+                        b
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = format!("{e:#}"), "could not read a PoB build");
+                        problem.get_or_insert(format!("{e:#}"));
+                        continue;
+                    }
+                },
+            };
+            if !build.equipped().is_empty() {
+                self.chosen = Some(path);
+                self.problem = None;
+                return Some(build);
+            }
+            first_read.get_or_insert((path, build));
+        }
+        // None wears anything: the newest that reads.
+        match first_read {
+            Some((path, build)) => {
+                self.chosen = Some(path);
+                self.problem = None;
+                Some(build)
+            }
+            None => {
+                self.chosen = None;
+                self.problem = problem;
+                None
+            }
+        }
+    }
+
+    /// The file in use, once read.
+    pub fn path(&self) -> Option<&Path> {
+        self.chosen.as_deref()
+    }
+}
+
+/// `poe2-pricer pob`: the build's character and gear, and with an item,
+/// how it compares.
+pub fn run(setting: &str, file: Option<&Path>, item: Option<&Path>, json: bool) -> Result<()> {
+    let (path, build) = match file {
+        Some(f) => (f.to_owned(), Arc::new(load(f)?)),
+        None => {
+            let mut watched = Watched::default();
+            let build = watched.current(setting).with_context(|| {
+                watched.problem.clone().unwrap_or_default()
+                    + ": save a build in PoB, or set pob_build (or --file)"
+            })?;
+            (watched.path().unwrap_or(Path::new("")).to_owned(), build)
+        }
+    };
+    let compared = match item {
+        Some(i) => Some(pob::compare(&crate::parse_file(i)?, &build)),
+        None => None,
+    };
+    if json {
+        let worn: Vec<_> = build
+            .equipped()
+            .into_iter()
+            .map(|(slot, item)| serde_json::json!({ "slot": slot, "item": item }))
+            .collect();
+        let out = serde_json::json!({
+            "file": path,
+            "level": build.level,
+            "class": build.class,
+            "ascendancy": build.ascendancy,
+            "stats": build.stats,
+            "equipped": worn,
+            "compared": compared,
+        });
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
+    println!("build: {}", path.display());
+    println!("{}", character(&build));
+    for (slot, item) in build.equipped() {
+        println!("  {slot:<12} {}", item.title());
+    }
+    if let Some(compared) = compared {
+        if compared.is_empty() {
+            println!("\nnothing worn to compare it with");
+        }
+        for y in compared {
+            println!("\nvs your {} ({}):", y.slot, y.item.title());
+            if y.deltas.is_empty() {
+                println!("  the same totals");
+            }
+            for d in &y.deltas {
+                match &d.note {
+                    Some(n) => println!("  {} ({n})", d.text()),
+                    None => println!("  {}", d.text()),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `level 92 Witchhunter (Mercenary) · 2450 life · res 75/75/75/-3`.
+pub fn character(build: &Build) -> String {
+    let mut parts = Vec::new();
+    let who = match (&build.ascendancy, &build.class) {
+        (Some(a), Some(c)) => format!("{a} ({c})"),
+        (None, Some(c)) => c.clone(),
+        _ => "character".to_owned(),
+    };
+    parts.push(match build.level {
+        Some(l) => format!("level {l} {who}"),
+        None => who,
+    });
+    if let Some(life) = build.stat("Life") {
+        parts.push(format!("{life:.0} life"));
+    }
+    if let Some(es) = build.stat("EnergyShield").filter(|v| *v > 0.0) {
+        parts.push(format!("{es:.0} ES"));
+    }
+    let res: Vec<String> = ["Fire", "Cold", "Lightning", "Chaos"]
+        .iter()
+        .filter_map(|e| build.stat(&format!("{e}Resist")))
+        .map(|v| format!("{v:.0}"))
+        .collect();
+    if res.len() == 4 {
+        parts.push(format!("res {}", res.join("/")));
+    }
+    parts.join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pob/build.xml");
+
+    fn touch(path: &Path, secs_from_now: u64) {
+        let t = SystemTime::now() + std::time::Duration::from_secs(secs_from_now);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_folder_s_newest_build_with_gear_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let geared = dir.path().join("geared.xml");
+        std::fs::copy(FIXTURE, &geared).unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        // Newer, but nothing worn: not chosen.
+        let empty = sub.join("new.xml");
+        std::fs::write(
+            &empty,
+            "<PathOfBuilding2><Build level=\"1\"/></PathOfBuilding2>",
+        )
+        .unwrap();
+        touch(&empty, 60);
+        std::fs::write(sub.join("notes.txt"), "not a build").unwrap();
+        let folder = dir.path().to_str().unwrap();
+        let listed: Vec<PathBuf> = candidates(folder).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(listed, vec![empty.clone(), geared.clone()]);
+        let mut w = Watched::default();
+        assert_eq!(w.current(folder).unwrap().level, Some(90));
+        assert_eq!(w.path(), Some(geared.as_path()));
+        // A file named is used even with nothing worn.
+        let mut w = Watched::default();
+        assert_eq!(w.current(empty.to_str().unwrap()).unwrap().level, Some(1));
+        assert!(candidates(&format!("{folder}/missing")).is_empty());
+    }
+
+    #[test]
+    fn the_build_is_read_again_when_it_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.xml");
+        std::fs::copy(FIXTURE, &path).unwrap();
+        let setting = path.to_str().unwrap();
+        let mut w = Watched::default();
+        let first = w.current(setting).unwrap();
+        assert_eq!(first.level, Some(90));
+        // Unchanged: the same build, not read again.
+        assert!(Arc::ptr_eq(&first, &w.current(setting).unwrap()));
+        // Saved again with another level.
+        let text = std::fs::read_to_string(FIXTURE)
+            .unwrap()
+            .replace("level=\"90\"", "level=\"91\"");
+        std::fs::write(&path, text).unwrap();
+        touch(&path, 60);
+        assert_eq!(w.current(setting).unwrap().level, Some(91));
+        // Broken: none, and why.
+        std::fs::write(&path, "<Other/>").unwrap();
+        touch(&path, 120);
+        assert!(w.current(setting).is_none());
+        assert!(
+            w.problem
+                .as_deref()
+                .unwrap()
+                .contains("not a Path of Building build")
+        );
+    }
+
+    #[test]
+    fn the_character_line() {
+        let build = load(Path::new(FIXTURE)).unwrap();
+        assert_eq!(
+            character(&build),
+            "level 90 Witchhunter (Mercenary) · 2450 life · res 75/75/75/-3"
+        );
+    }
+}

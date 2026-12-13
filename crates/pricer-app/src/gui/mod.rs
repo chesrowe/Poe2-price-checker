@@ -153,6 +153,9 @@ struct Open {
     /// pixels (above the panel, then the height): it only grows until the
     /// pointer leaves, so the window can't swing back and forth.
     room: Option<(i32, i32)>,
+    /// The item against the PoB build's gear in its slot(s): worked out
+    /// once the panel is drawn.
+    yours: Option<Vec<pricer_core::pob::Yours>>,
 }
 
 struct MenuIds {
@@ -199,6 +202,8 @@ struct App {
     market_button: Option<Window>,
     /// A click in the Market drawn in the panel, done after drawing.
     market_clicked: Option<market::MarketUse>,
+    /// The Path of Building build items are compared with.
+    pob: crate::pob::Watched,
     /// What the Settings drawn in the panel (a harness run) asked for.
     settings_clicked: Option<settings::Outcome>,
 }
@@ -291,6 +296,7 @@ impl App {
             market_button: None,
             market_clicked: None,
             settings_clicked: None,
+            pob: crate::pob::Watched::default(),
         };
         app.market.history = history;
         app.market.baselines = std::fs::read_to_string(app.paths.cache_dir.join("alerts.json"))
@@ -564,6 +570,18 @@ impl App {
         let waystone = open.item.as_ref().and_then(|i| {
             pricer_core::waystone::check(i, &config.waystone_avoid, &config.waystone_want)
         });
+        // Against the PoB build's gear, once a panel: the build is read
+        // again here when PoB has saved it since.
+        if open.yours.is_none()
+            && let Some(item) = &open.item
+        {
+            let build = self.pob.current(&config.pob_build);
+            open.yours = Some(
+                build
+                    .map(|b| pricer_core::pob::compare(item, &b))
+                    .unwrap_or_default(),
+            );
+        }
 
         let frame = egui::Frame::new()
             // Opaque: even a little see-through lets bright game text show.
@@ -619,7 +637,10 @@ impl App {
                         &mut open.content,
                         &mut self.icons,
                         force_tooltip,
-                        waystone.as_ref(),
+                        panel::Beside {
+                            waystone: waystone.as_ref(),
+                            yours: open.yours.as_deref().unwrap_or_default(),
+                        },
                     )
                 })
             })
@@ -786,6 +807,7 @@ impl Open {
             placed: None,
             pad: 0.0,
             room: None,
+            yours: None,
         }
     }
 }

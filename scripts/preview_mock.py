@@ -29,10 +29,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mock_sites  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
-CONFIG = """contact_email = "harness@example.invalid"
+# The gear "vs your ..." compares with: the hand-written build, not
+# whatever Path of Building build this machine has.
+POB_BUILD = (REPO / "fixtures" / "pob" / "build.xml").as_posix()
+CONFIG = f"""contact_email = "harness@example.invalid"
 league = "Standard"
 display_currency = "exalted"
+pob_build = "{POB_BUILD}"
 """
+
+
+def scratch_config(extra):
+    """The scratch config: CONFIG, with `extra` TOML lines replacing its
+    keys of the same name."""
+    extra = extra or ""
+    keys = {l.split("=")[0].strip() for l in extra.splitlines() if "=" in l}
+    kept = [l for l in CONFIG.splitlines() if l.split("=")[0].strip() not in keys]
+    return "\n".join(kept) + "\n" + extra + "\n"
 
 
 def main():
@@ -70,7 +83,7 @@ def main():
     if real_icons.is_dir() and not (cache / "icons").exists():
         shutil.copytree(real_icons, cache / "icons")
     config = out / "config.toml"
-    config.write_text(CONFIG + (a.config or "") + "\n", encoding="utf-8")
+    config.write_text(scratch_config(a.config), encoding="utf-8")
     log = out / "requests.jsonl"
     log.unlink(missing_ok=True)
 

@@ -20,6 +20,9 @@ pub struct Settings {
     /// What an empty Game folder means here: the install found, or that
     /// none was (looked for once, when the window opens).
     game_found: String,
+    /// The Path of Building build in use, or why there is none (looked
+    /// for once, when the window opens).
+    pob_found: String,
 }
 
 pub enum Outcome {
@@ -48,7 +51,27 @@ impl Settings {
             session_status: String::new(),
             update_note: None,
             game_found: game_found_hint(pricer_bundle::locate::find(None).as_deref()),
+            pob_found: pob_hint(&config.pob_build),
         }
+    }
+}
+
+/// The grey text under the PoB build field: the build in use and its
+/// character, or why there is none.
+fn pob_hint(setting: &str) -> String {
+    let mut watched = crate::pob::Watched::default();
+    match watched.current(setting) {
+        Some(build) => {
+            let file = watched
+                .path()
+                .and_then(|p| p.file_stem())
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            format!("using {file}: {}", crate::pob::character(&build))
+        }
+        None => watched
+            .problem
+            .unwrap_or_else(|| "no Path of Building build found".to_owned()),
     }
 }
 
@@ -175,6 +198,19 @@ pub(super) fn contents(
                  its files give the currency icons. Empty: find the Steam install",
             );
             ui.add(egui::TextEdit::singleline(&mut c.game_dir).hint_text(&s.game_found));
+            ui.end_row();
+            ui.label("PoB build").on_hover_text(
+                "The Path of Building build whose gear the panel compares items with: \
+                 a build file, or a folder (its newest build with gear). Empty: the \
+                 newest in PoB's own folder. Read again whenever PoB saves it",
+            );
+            ui.vertical(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut c.pob_build)
+                        .hint_text("newest Path of Building build"),
+                );
+                ui.label(RichText::new(&s.pob_found).small().weak());
+            });
             ui.end_row();
             ui.label("");
             ui.checkbox(

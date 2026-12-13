@@ -10,6 +10,7 @@ use pricer_core::config::ListingStatus;
 use pricer_core::estimate::{Confidence, Estimate};
 use pricer_core::filler::{Filler, Removal};
 use pricer_core::item::Rarity;
+use pricer_core::pob::Yours;
 use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
 use pricer_core::route::{Route, route};
@@ -84,6 +85,14 @@ pub enum Action {
     Close,
 }
 
+/// What the panel says about the item beside its price: the waystone
+/// check, and how it compares with the gear the PoB build wears.
+#[derive(Default)]
+pub struct Beside<'a> {
+    pub waystone: Option<&'a Check>,
+    pub yours: &'a [Yours],
+}
+
 pub fn draw(
     ui: &mut Ui,
     item: Option<&ParsedItem>,
@@ -91,8 +100,9 @@ pub fn draw(
     content: &mut Content,
     icons: &mut Icons,
     force_tooltip: Option<usize>,
-    waystone: Option<&Check>,
+    beside: Beside<'_>,
 ) -> Option<Action> {
+    let Beside { waystone, yours } = beside;
     let mut action = None;
     ui.horizontal(|ui| {
         if let Some(texture) = art.and_then(|a| icons.item(ui.ctx(), a)) {
@@ -126,6 +136,12 @@ pub fn draw(
     ui.separator();
     if let Some(check) = waystone {
         action = action.or(waystone_check(ui, check));
+        ui.separator();
+    }
+    if !yours.is_empty() {
+        for y in yours {
+            versus_worn(ui, y);
+        }
         ui.separator();
     }
     let inner = match content {
@@ -1256,6 +1272,66 @@ fn take_forced_filler_tooltip(ctx: &egui::Context) -> bool {
 /// The waystone check: each mod with its mark, the mods to avoid in red and
 /// the ones wanted in green. A mark is a button: a click moves the mod to
 /// the next list (none, avoid, want), kept in the config.
+/// "vs your Gloves (Grim Grasp): +40 armour · -30% fire res (uncaps you
+/// by 10%)": the item against what the Path of Building build wears there.
+/// The worn item's name shows its mods when hovered.
+fn versus_worn(ui: &mut Ui, y: &Yours) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 1.0);
+        ui.label(
+            RichText::new(format!("vs your {}", y.slot))
+                .small()
+                .color(MUTED),
+        );
+        ui.label(RichText::new(y.item.title()).small())
+            .on_hover_ui(|ui| {
+                ui.label(RichText::new(y.item.title()).strong());
+                ui.label(
+                    RichText::new("in your Path of Building build")
+                        .small()
+                        .color(MUTED),
+                );
+                ui.separator();
+                for m in &y.item.mods {
+                    let color = match m.kind {
+                        pricer_core::item::ModKind::Implicit
+                        | pricer_core::item::ModKind::Rune
+                        | pricer_core::item::ModKind::Enchant => IMPLICIT,
+                        pricer_core::item::ModKind::Desecrated => DESECRATED,
+                        pricer_core::item::ModKind::Fractured => FRACTURED,
+                        pricer_core::item::ModKind::Crafted => CRAFTED,
+                        _ => EXPLICIT,
+                    };
+                    for line in &m.lines {
+                        ui.label(RichText::new(&line.text).color(color));
+                    }
+                }
+                if y.item.corrupted {
+                    ui.label(RichText::new("Corrupted").color(BAD));
+                }
+            });
+        if y.deltas.is_empty() {
+            ui.label(RichText::new("· the same totals").small().color(MUTED));
+        }
+        for (i, d) in y.deltas.iter().enumerate() {
+            let sep = if i == 0 { ":" } else { "·" };
+            ui.label(RichText::new(sep).small().color(MUTED));
+            // Each piece whole on a line: "-18% cold res" never splits.
+            let whole =
+                |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend);
+            let color = if d.change() >= 0.0 { RISING } else { BAD };
+            ui.add(whole(RichText::new(d.text()).small().color(color)));
+            if let Some(note) = &d.note {
+                let warn = note.starts_with("uncaps") || note.starts_with("below");
+                let color = if warn { BAD } else { MUTED };
+                ui.add(whole(
+                    RichText::new(format!("({note})")).small().color(color),
+                ));
+            }
+        }
+    });
+}
+
 fn waystone_check(ui: &mut Ui, check: &Check) -> Option<Action> {
     let mut action = None;
     let avoid = check.count(Mark::Avoid);

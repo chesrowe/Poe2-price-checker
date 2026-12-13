@@ -302,6 +302,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] A harness run beside the running overlay: neither disturbs the other
       (the harness has no tray or hotkey, and never takes the keyboard).
 
+- [x] "vs your <slot>" from a Path of Building build (2026-12-13): `pob`
+      read the user's real build (14 items worn, 92 of 94 mod lines
+      matched) and skipped a newer build with no gear; a test ring
+      compared with both rings, with resistance caps from PoB's stats; in
+      a mock harness run the panel showed it and the worn item's mods on
+      hover, Settings named the build, and a build edited mid-run showed
+      on the next price check.
+- [ ] In game: re-import the character in PoB, save, price an item of a
+      changed slot: the panel shows the new gear.
+
 ## M7: release (to come)
 
 - [ ] The release `.exe` runs on a PC without Rust installed.

@@ -3094,6 +3094,7 @@ version = "0.1.0"
 dependencies = [
  "insta",
  "proptest",
+ "quick-xml",
  "regex",
  "serde",
  "serde_json",

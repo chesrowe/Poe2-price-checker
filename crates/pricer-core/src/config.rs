@@ -56,6 +56,10 @@ pub struct Config {
     /// A normal or magic item's base worth at least this many exalted orbs
     /// is called a good base.
     pub good_base_min: u32,
+    /// The Path of Building build whose gear the panel compares items
+    /// with: a build file, or a folder (its newest build); empty means the
+    /// newest build in PoB's own folder.
+    pub pob_build: String,
 }
 
 impl Default for Config {
@@ -88,6 +92,7 @@ impl Default for Config {
             good_base_min: 10,
             market_favourites: Vec::new(),
             alert_move_pct: 15,
+            pob_build: String::new(),
         }
     }
 }
@@ -146,6 +151,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "good_base_min",
         "exalted; a base worth this is called a good base",
+    ),
+    (
+        "pob_build",
+        "PoB build (file or folder) to compare gear with; empty = newest",
     ),
     (
         "waystone_avoid",
@@ -344,6 +353,7 @@ mod tests {
             good_base_min: 25,
             market_favourites: vec!["Ritual:omen-of-light".into()],
             alert_move_pct: 0,
+            pob_build: "D:/PoB/Builds/Bleed.xml".into(),
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
     }

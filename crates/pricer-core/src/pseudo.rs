@@ -54,6 +54,71 @@ const LIFE: &str = "# to maximum Life";
 const MANA: &str = "# to maximum Mana";
 const CHAOS_TOTAL: &str = "pseudo.pseudo_total_chaos_resistance";
 
+/// The stats "vs yours" adds up to compare an item with the one worn
+/// ([`crate::pob`]), each from the stats that give it: a pair of
+/// resistances counts for both, all resistances for each.
+pub const COMPARED: &[(&str, &[(&str, f64)])] = &[
+    ("life", &[(LIFE, 1.0)]),
+    ("mana", &[(MANA, 1.0)]),
+    (
+        "fire res",
+        &[
+            (FIRE, 1.0),
+            (ALL_ELE, 1.0),
+            (ALL_RES, 1.0),
+            (FIRE_COLD, 1.0),
+            (FIRE_LIGHTNING, 1.0),
+            (FIRE_CHAOS, 1.0),
+        ],
+    ),
+    (
+        "cold res",
+        &[
+            (COLD, 1.0),
+            (ALL_ELE, 1.0),
+            (ALL_RES, 1.0),
+            (FIRE_COLD, 1.0),
+            (COLD_LIGHTNING, 1.0),
+            (COLD_CHAOS, 1.0),
+        ],
+    ),
+    (
+        "lightning res",
+        &[
+            (LIGHTNING, 1.0),
+            (ALL_ELE, 1.0),
+            (ALL_RES, 1.0),
+            (FIRE_LIGHTNING, 1.0),
+            (COLD_LIGHTNING, 1.0),
+            (LIGHTNING_CHAOS, 1.0),
+        ],
+    ),
+    (
+        "chaos res",
+        &[
+            (CHAOS, 1.0),
+            (ALL_RES, 1.0),
+            (FIRE_CHAOS, 1.0),
+            (COLD_CHAOS, 1.0),
+            (LIGHTNING_CHAOS, 1.0),
+        ],
+    ),
+    (
+        "Str",
+        &[(STR, 1.0), (ALL_ATTR, 1.0), (STR_DEX, 1.0), (STR_INT, 1.0)],
+    ),
+    (
+        "Dex",
+        &[(DEX, 1.0), (ALL_ATTR, 1.0), (STR_DEX, 1.0), (DEX_INT, 1.0)],
+    ),
+    (
+        "Int",
+        &[(INT, 1.0), (ALL_ATTR, 1.0), (STR_INT, 1.0), (DEX_INT, 1.0)],
+    ),
+    ("spirit", &[("# to Spirit", 1.0)]),
+    ("movement speed", &[("#% increased Movement Speed", 1.0)]),
+];
+
 pub const RULES: &[Rule] = &[
     Rule {
         id: "pseudo.pseudo_total_elemental_resistance",
