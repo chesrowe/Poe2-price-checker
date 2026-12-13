@@ -7,6 +7,7 @@ pub mod alerts;
 pub mod base;
 pub mod bulk;
 pub mod category;
+pub mod client_log;
 pub mod config;
 pub mod data;
 pub mod drivers;

@@ -83,6 +83,7 @@ crates/
     live.rs                            the live-search socket's messages
     waystone.rs                        the waystone check: mods to avoid / want
     versus.rs                          each listing's rolls against the item's
+    client_log.rs                      Client.txt lines -> events; Session
     config.rs                          Config, its TOML, validation
   pricer-net/    the network
     rate_limit.rs                      header-driven Limiter (tokio time)
@@ -92,8 +93,10 @@ crates/
   pricer-bundle/ reads the game's Steam install (Bundles2), read-only
     bundle.rs, index.rs                Oodle bundles; the index (path hash -> file)
     dds.rs, locate.rs                  DDS -> RGBA -> PNG; finding the install
+    client_log.rs                      finding and tailing logs/Client.txt
   pricer-app/    the program `poe2-pricer`
     main.rs, check.rs                  CLI
+    game_log.rs                        `log`: the game's log, shown
     icons.rs                           currency and item icons: game files -> cache PNGs
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,

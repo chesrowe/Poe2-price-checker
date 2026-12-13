@@ -3,6 +3,7 @@
 
 mod check;
 mod config_file;
+mod game_log;
 #[cfg(windows)]
 mod gui;
 mod icons;
@@ -126,6 +127,28 @@ enum Command {
         /// Show at most this many items.
         #[arg(long, default_value_t = 25)]
         top: usize,
+    },
+    /// What the game's log (Client.txt) says lately: areas entered,
+    /// level-ups, deaths, whispers and buyers, trades, rewards, NPC speech.
+    /// Only read and shown; nothing is sent to the game.
+    Log {
+        /// The log file (default: the configured install's, else the newest
+        /// install's).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Show this many of the latest events.
+        #[arg(long, default_value_t = 30)]
+        last: usize,
+        /// Keep showing new events as the game writes them (Ctrl+C stops).
+        #[arg(long)]
+        follow: bool,
+        /// Print events as JSON lines.
+        #[arg(long)]
+        json: bool,
+        /// Show public chat too (global, trade, party, guild); whispers
+        /// are always shown.
+        #[arg(long)]
+        chat: bool,
     },
     /// Extract the currency icons from the game's files into the cache folder.
     /// The overlay does this by itself; this shows what happens.
@@ -258,6 +281,28 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     market,
                 },
             )
+        }
+        Some(Command::Log {
+            file,
+            last,
+            follow,
+            json,
+            chat,
+        }) => {
+            let game_dir = if file.is_some() {
+                String::new()
+            } else {
+                load_config(&config_path)?.config.game_dir
+            };
+            game_log::run(game_log::Args {
+                file,
+                game_dir,
+                last,
+                follow,
+                json,
+                chat,
+            })?;
+            Ok(ExitCode::SUCCESS)
         }
         Some(Command::Icons) => {
             let config = load_config(&config_path)?.config;

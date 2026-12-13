@@ -77,6 +77,7 @@ poe2-pricer query --file item.txt       # the trade search it would send; --plan
 poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
 poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
 poe2-pricer icons                       # extract the currency icons from the game's files
+poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
 poe2-pricer                             # the overlay (Windows)
@@ -355,6 +356,20 @@ it, and a box filters by name. A tab asks poe.ninja once when first shown and
 again when its answer is an hour old (answers are kept on disk, as for
 prices). `market_button = false` hides the button; the tray item still opens
 the window.
+
+**The game's log:** `poe2-pricer log` reads the game's own log,
+`logs/Client.txt` in the install (the configured `game_dir`'s, else the most
+recently written one found, Steam or standalone), and lists what happened
+lately: areas entered with their level, level-ups, deaths, buyers' whispers
+read back (item, price, league, stash tab and spot), trades accepted,
+rewards (skill points, spirit, resistances), passives allocated and NPC and
+boss lines, then where you are now (area, act). `--follow` keeps showing new
+events as the game writes them, `--chat` adds public chat, `--json` prints
+JSON lines. GGG allows overlays to read the log; the app only shows what it
+reads, never sends anything to the game because of it, and doesn't write
+chat or other players' names to its own log. This is the groundwork for an
+act checklist, a buyer panel and a map tracker; the overlay doesn't use it
+yet.
 
 What needs checking by hand, on Windows and in game, is listed in
 [docs/manual-checks.md](docs/manual-checks.md).

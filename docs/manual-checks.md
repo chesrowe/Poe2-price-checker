@@ -250,6 +250,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       20.7 chaos (live, 2026-12-12). poe.ninja's ids matched the trade
       site's for every omen, soul core, rune and currency recorded, so each
       row has its icon.
+- [x] `log` read this machine's Client.txt (found in the Steam library on
+      F:, 51.6 MB): areas with names and levels, level-ups, deaths, AFK,
+      passives, NPC and boss speakers (all real NPCs in the last 2 MB),
+      one player's local chat told apart from NPC speech, and "now" in
+      Clearfell Encampment, act 1 (2026-12-13, the game closed).
+- [ ] `log --follow` while playing: entering an area prints it and a new
+      "now" line; a buyer's whisper prints as BUYER with the item, price
+      and stash spot; leaving the game running for hours keeps up.
 - [x] The Forgemarks tab: `market --tab Forgemarks` listed poe.ninja's 17
       Forgemarks and Bloodmarks, and `check` priced a stack of Sovereign Iron
       from that board (live, 2026-12-13). Their icons in the window are

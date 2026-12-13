@@ -1,6 +1,6 @@
 //! Reads files out of Path of Exile 2's Steam install (`Bundles2/`) and
-//! decodes the game's DDS images. Read-only: nothing in the game folder is
-//! ever written.
+//! decodes the game's DDS images, and follows its log (`client_log`).
+//! Read-only: nothing in the game folder is ever written.
 //!
 //! The format is the one `poe_data_tools` and LibGGPK3 read: an index bundle
 //! names every file by a hash of its path, and each file is a byte range in
@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bundle;
+pub mod client_log;
 pub mod dds;
 pub mod index;
 pub mod locate;

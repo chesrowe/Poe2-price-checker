@@ -1,0 +1,210 @@
+//! `poe2-pricer log`: what the game's log says lately, and (with
+//! `--follow`) as it happens. Only shown: nothing is sent to the game, and
+//! nothing read is written anywhere.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use pricer_bundle::client_log::{self, Tail};
+use pricer_core::client_log::{Channel, Event, Line, Session, buy_request, parse_line};
+
+/// How often `--follow` looks for new lines.
+const POLL: Duration = Duration::from_millis(500);
+
+/// How far back the tail read at start goes.
+const TAIL_BYTES: u64 = 2 * 1024 * 1024;
+
+pub struct Args {
+    /// The log file; `None`: the configured install's, else the newest found.
+    pub file: Option<PathBuf>,
+    /// `game_dir` from the config (empty: look for the install).
+    pub game_dir: String,
+    pub last: usize,
+    pub follow: bool,
+    pub json: bool,
+    /// Show public chat too (global, trade, party, guild, local); whispers
+    /// always.
+    pub chat: bool,
+}
+
+pub fn run(args: Args) -> Result<()> {
+    let log = match args.file {
+        Some(file) => file,
+        None => {
+            let configured = (!args.game_dir.is_empty()).then(|| Path::new(&args.game_dir));
+            client_log::find(configured).with_context(|| match configured {
+                Some(dir) => format!("no logs/Client.txt in {}", dir.display()),
+                None => "no Path of Exile 2 log found: set game_dir in the config, or give --file"
+                    .to_owned(),
+            })?
+        }
+    };
+    let lines: Vec<Line> = client_log::last_lines(&log, TAIL_BYTES)
+        .with_context(|| format!("can't read {}", log.display()))?
+        .iter()
+        .filter_map(|l| parse_line(l))
+        .collect();
+    let mut session = Session::default();
+    let shown: Vec<&Line> = lines
+        .iter()
+        .filter(|l| step(&mut session, l, args.chat))
+        .collect();
+    if !args.json {
+        println!("log: {}", log.display());
+    }
+    for line in &shown[shown.len().saturating_sub(args.last)..] {
+        print_line(line, args.json);
+    }
+    if !args.json {
+        println!("{}", where_now(&session));
+    }
+    if !args.follow {
+        return Ok(());
+    }
+    let mut tail = Tail::from_end(&log)?;
+    loop {
+        std::thread::sleep(POLL);
+        for text in tail.poll()? {
+            if let Some(line) = parse_line(&text)
+                && step(&mut session, &line, args.chat)
+            {
+                print_line(&line, args.json);
+                if !args.json && matches!(line.event, Event::AreaNamed { .. }) {
+                    println!("{}", where_now(&session));
+                }
+            }
+        }
+    }
+}
+
+/// Applies `line` to the session; whether to show it. Public chat shows
+/// only with `chat`, and an area's name only the first time it comes (the
+/// game repeats it while the player is there).
+fn step(session: &mut Session, line: &Line, chat: bool) -> bool {
+    let unnamed = session.area.as_ref().is_some_and(|a| a.name.is_none());
+    session.apply(line);
+    match line.event {
+        Event::AreaNamed { .. } => unnamed,
+        _ => chat || !public_chat(line),
+    }
+}
+
+fn public_chat(line: &Line) -> bool {
+    matches!(
+        line.event,
+        Event::Chat {
+            channel: Channel::Global
+                | Channel::Trade
+                | Channel::Party
+                | Channel::Guild
+                | Channel::Local,
+            ..
+        }
+    )
+}
+
+fn print_line(line: &Line, json: bool) {
+    if json {
+        if let Ok(text) = serde_json::to_string(line) {
+            println!("{text}");
+        }
+        return;
+    }
+    let time = line
+        .time
+        .map(|t| format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second))
+        .unwrap_or_default();
+    println!("{time}  {}", describe(&line.event));
+}
+
+/// One event in words.
+pub fn describe(event: &Event) -> String {
+    match event {
+        Event::GameStarted => "game started".into(),
+        Event::AreaGenerated { id, level } => format!("entered {id} (level {level})"),
+        Event::AreaNamed { name } => format!("  ({name})"),
+        Event::LevelUp { name, class, level } => format!("{name} ({class}) reached level {level}"),
+        Event::Slain { name } => format!("{name} died"),
+        Event::Joined { name } => format!("{name} joined the area"),
+        Event::Left { name } => format!("{name} left the area"),
+        Event::Chat {
+            channel: Channel::WhisperFrom,
+            name,
+            text,
+        } => match buy_request(text) {
+            Some(r) => {
+                let mut s = format!("BUYER {name} wants {}", r.item);
+                if let Some(count) = r.count {
+                    s = format!("BUYER {name} wants {count} {}", r.item);
+                }
+                if let Some(p) = &r.price {
+                    s += &format!(" for {} {}", p.amount, p.currency);
+                }
+                s += &format!(" in {}", r.league);
+                if let Some(spot) = &r.stash {
+                    s += &format!(
+                        " (tab \"{}\", left {}, top {})",
+                        spot.tab, spot.left, spot.top
+                    );
+                }
+                if !r.note.is_empty() {
+                    s += &format!(": {}", r.note);
+                }
+                s
+            }
+            None => format!("whisper from {name}: {text}"),
+        },
+        Event::Chat {
+            channel,
+            name,
+            text,
+        } => {
+            let channel = match channel {
+                Channel::Global => "global",
+                Channel::Trade => "trade",
+                Channel::Party => "party",
+                Channel::Guild => "guild",
+                Channel::WhisperFrom => "whisper from",
+                Channel::WhisperTo => "whisper to",
+                Channel::Local => "local",
+            };
+            if name.is_empty() {
+                format!("[{channel}] {text}")
+            } else {
+                format!("[{channel}] {name}: {text}")
+            }
+        }
+        Event::TradeAccepted => "trade accepted".into(),
+        Event::TradeCancelled => "trade cancelled".into(),
+        Event::Afk { on } => format!("AFK {}", if *on { "on" } else { "off" }),
+        Event::SkillPoints { count, kind } => format!("+{count} {kind} skill point(s)"),
+        Event::Bonus { name, text } => format!("{name} got {text}"),
+        Event::PassiveAllocated { name, .. } => format!("allocated {name}"),
+        Event::PassiveUnallocated { name, .. } => format!("unallocated {name}"),
+        Event::Speech { speaker, text } => format!("{speaker}: \"{text}\""),
+        Event::Disconnected { reason } => format!("disconnected: {reason}"),
+        Event::Notice { text } => text.clone(),
+    }
+}
+
+/// Where the player is, in a line.
+fn where_now(s: &Session) -> String {
+    let Some(area) = &s.area else {
+        return "now: no area entered yet in the log's tail".into();
+    };
+    let mut out = format!(
+        "now: {} ({}, level {}, {:?})",
+        area.name.as_deref().unwrap_or("?"),
+        area.id,
+        area.level,
+        area.kind()
+    );
+    if let Some(act) = s.act {
+        out += &format!(", campaign act {act}");
+    }
+    if let Some(t) = area.entered {
+        out += &format!(", since {t}");
+    }
+    out
+}
