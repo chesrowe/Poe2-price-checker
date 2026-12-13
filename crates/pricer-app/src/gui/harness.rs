@@ -47,6 +47,19 @@
 //!                                     // the app's state (as `state` dumps it) at a JSON
 //!                                     // pointer: "equals", "contains" (text, any case)
 //!                                     // or "exists" (true/false)
+//!   {"expect_log": "calculations are ready"},  // a log line (info and up) holds this
+//!   {"expect_no_log": "WARN"},        // no log line so far holds this
+//!   {"log": "log.txt"},               // the log lines so far
+//!   {"config": {"pob_build": ""}},    // config keys changed in the running app (not on
+//!                                     // disk), checked as a config file is
+//!   // The stand-in sites (only under harness_mock.py / harness_suite.py):
+//!   {"mock": {"faults": [{"on": "/search", "status": 429, "retry_after": 30, "times": 1}]}},
+//!                                     // answer as told from now on: faults (status,
+//!                                     // retry_after, html, delay_ms, times), scenario,
+//!                                     // results, forget (the requests seen so far)
+//!   {"expect_requests": {"method": "POST", "path": "/search", "max": 3}},
+//!                                     // the requests the app sent: method, path and body
+//!                                     // ("contains") filter; count, min or max
 //!   "settings"                        // the Settings, drawn in the panel (a session is never saved)
 //! ]
 //! ```
@@ -175,6 +188,129 @@ pub enum Step {
     ExpectNoText(String),
     /// Fails unless the app's state (as `state` dumps it) holds this.
     ExpectState(StateCheck),
+    /// Changes config keys in the running app (not on disk), checked as a
+    /// config file is: `{"config": {"pob_build": "", "league": "Standard"}}`.
+    Config(serde_json::Map<String, serde_json::Value>),
+    /// Tells the stand-in sites how to answer from now on (only under
+    /// `harness_mock.py`/`harness_suite.py`): `scenario`, `results`,
+    /// `forget` (the requests seen so far) and `faults` (see `mock_sites.py`).
+    Mock(serde_json::Map<String, serde_json::Value>),
+    /// Fails unless the requests the stand-in has seen match.
+    ExpectRequests(RequestCheck),
+    /// Fails unless a log line (info and up, since the run began) holds this.
+    ExpectLog(String),
+    /// Fails if a log line so far holds this.
+    ExpectNoLog(String),
+    /// Writes the log lines so far to a file.
+    Log(PathBuf),
+}
+
+/// A check on what the app sent the stand-in sites: the requests of a
+/// method, whose path holds `path` and whose body holds `contains`, number
+/// `count`, at least `min`, at most `max`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestCheck {
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    contains: Option<String>,
+    #[serde(default)]
+    count: Option<usize>,
+    #[serde(default)]
+    min: Option<usize>,
+    #[serde(default)]
+    max: Option<usize>,
+}
+
+impl RequestCheck {
+    /// The requests it counts, and whether their number holds.
+    fn holds(&self, requests: &[serde_json::Value]) -> (usize, bool) {
+        let n = requests
+            .iter()
+            .filter(|r| {
+                let method = r["method"].as_str().unwrap_or_default();
+                let path = r["path"].as_str().unwrap_or_default();
+                self.method
+                    .as_ref()
+                    .is_none_or(|m| m.eq_ignore_ascii_case(method))
+                    && self.path.as_ref().is_none_or(|p| path.contains(p.as_str()))
+                    && self
+                        .contains
+                        .as_ref()
+                        .is_none_or(|c| r["body"].to_string().contains(c.as_str()))
+            })
+            .count();
+        let ok = self.count.is_none_or(|c| n == c)
+            && self.min.is_none_or(|m| n >= m)
+            && self.max.is_none_or(|m| n <= m);
+        (n, ok)
+    }
+
+    fn wanted(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(c) = self.count {
+            parts.push(format!("exactly {c}"));
+        }
+        if let Some(m) = self.min {
+            parts.push(format!("at least {m}"));
+        }
+        if let Some(m) = self.max {
+            parts.push(format!("at most {m}"));
+        }
+        parts.join(", ")
+    }
+}
+
+/// The stand-in sites' address (`POE2_PRICER_TRADE_URL`, set by the mock
+/// runners): only a local one.
+fn stand_in() -> Result<String, String> {
+    let url = std::env::var("POE2_PRICER_TRADE_URL").map_err(|_| {
+        "no stand-in sites: run the script with harness_mock.py or harness_suite.py".to_owned()
+    })?;
+    let host = url
+        .strip_prefix("http://")
+        .unwrap_or(&url)
+        .trim_end_matches('/');
+    if !(host.starts_with("127.0.0.1:") || host.starts_with("localhost:")) {
+        return Err(format!("the stand-in at {url} isn't on this machine"));
+    }
+    Ok(host.to_owned())
+}
+
+/// One call to the stand-in's own API (`/__mock/...`): its JSON answer.
+fn mock_call(
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    use std::io::Read;
+    let host = stand_in()?;
+    let fail = |e: std::io::Error| format!("the stand-in at {host}: {e}");
+    let mut stream = std::net::TcpStream::connect(&host).map_err(fail)?;
+    let wait = Some(Duration::from_secs(5));
+    stream.set_read_timeout(wait).map_err(fail)?;
+    stream.set_write_timeout(wait).map_err(fail)?;
+    let body = body.map(|b| b.to_string()).unwrap_or_default();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.0\r\nHost: {host}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .map_err(fail)?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).map_err(fail)?;
+    let (head, text) = answer
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| "the stand-in's answer has no body".to_owned())?;
+    let status = head.split_whitespace().nth(1).unwrap_or_default();
+    if status != "200" {
+        return Err(format!("the stand-in said {status}: {}", text.trim()));
+    }
+    serde_json::from_str(text).map_err(|e| format!("the stand-in's answer: {e}"))
 }
 
 /// A check on the app's state: the value at a JSON pointer
@@ -438,6 +574,31 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>> {
         {
             bail!("step {i}: the check names no text");
         }
+        if let Step::ExpectLog(t) | Step::ExpectNoLog(t) = step
+            && t.trim().is_empty()
+        {
+            bail!("step {i}: the check names no text");
+        }
+        if let Step::ExpectRequests(c) = step
+            && c.count.is_none()
+            && c.min.is_none()
+            && c.max.is_none()
+        {
+            bail!("step {i}: the request check needs count, min or max");
+        }
+        if let Step::Config(keys) = step {
+            if keys.is_empty() {
+                bail!("step {i}: the config step names no key");
+            }
+            if let Some((key, _)) = keys.iter().find(|(_, v)| v.is_object() || v.is_null()) {
+                bail!("step {i}: {key} isn't a value a config key takes");
+            }
+        }
+        if let Step::Mock(change) = step
+            && change.is_empty()
+        {
+            bail!("step {i}: the mock step changes nothing");
+        }
         if let Step::ExpectState(c) = step {
             if !(c.path.is_empty() || c.path.starts_with('/')) {
                 bail!("step {i}: a state path is a JSON pointer, like /panel/kind");
@@ -671,6 +832,7 @@ impl Harness {
         std::fs::create_dir_all(out_dir)
             .with_context(|| format!("creating {}", out_dir.display()))?;
         let transcript = File::create(out_dir.join("transcript.jsonl"))?;
+        crate::log_capture::start();
         let outcome: Outcome = Arc::default();
         let harness = Harness {
             steps,
@@ -772,6 +934,10 @@ impl Harness {
         let _ = std::fs::write(
             self.out_dir.join("failed-tree.json"),
             serde_json::to_vec_pretty(&self.widgets).unwrap_or_default(),
+        );
+        let _ = std::fs::write(
+            self.out_dir.join("failed-log.txt"),
+            crate::log_capture::lines().join("\n"),
         );
         let _ = std::fs::write(
             self.out_dir.join("failed-state.json"),
@@ -1080,6 +1246,87 @@ impl Harness {
                     Err(e) => self.fail(app, ctx, e),
                 }
             }
+            Step::Config(keys) => {
+                let text: String = keys.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+                match app.config().with_toml(&text) {
+                    Ok(parsed) if parsed.unknown_keys.is_empty() => {
+                        app.set_config(parsed.config);
+                        let names: Vec<&str> = keys.keys().map(String::as_str).collect();
+                        self.next(&names.join(", "));
+                    }
+                    Ok(parsed) => {
+                        let why = format!("no config key {}", parsed.unknown_keys.join(", "));
+                        self.fail(app, ctx, why);
+                    }
+                    Err(e) => self.fail(app, ctx, format!("config: {e}")),
+                }
+            }
+            Step::Mock(change) => {
+                let change = serde_json::Value::Object(change);
+                match mock_call("POST", "/__mock/set", Some(&change)) {
+                    Ok(_) => self.next(&change.to_string()),
+                    Err(e) => self.fail(app, ctx, e),
+                }
+            }
+            Step::ExpectRequests(check) => {
+                // Asked of the stand-in a few times a second, not each frame.
+                if self.phase > 0 && self.moved.elapsed() < Duration::from_millis(200) {
+                    return;
+                }
+                self.phase = 1;
+                self.moved = Instant::now();
+                let requests = match mock_call("GET", "/__mock/requests", None) {
+                    Ok(v) => v["requests"].as_array().cloned().unwrap_or_default(),
+                    Err(e) => return self.fail(app, ctx, e),
+                };
+                match check.holds(&requests) {
+                    (n, true) => self.next(&format!("{n} matched")),
+                    (n, false) if elapsed > FIND_TIMEOUT => {
+                        let paths: Vec<String> = requests
+                            .iter()
+                            .map(|r| format!("{} {}", r["method"], r["path"]))
+                            .collect();
+                        let why = format!(
+                            "{n} requests matched, wanted {}; seen: {}",
+                            check.wanted(),
+                            paths.join(", ")
+                        );
+                        self.fail(app, ctx, why);
+                    }
+                    _ => {}
+                }
+            }
+            Step::ExpectLog(text) => {
+                let lower = text.to_lowercase();
+                let found = crate::log_capture::lines()
+                    .into_iter()
+                    .find(|l| l.to_lowercase().contains(&lower));
+                match found {
+                    Some(line) => self.next(&line),
+                    None if elapsed > FIND_TIMEOUT => {
+                        self.fail(app, ctx, format!("no log line holds {text:?}"));
+                    }
+                    None => {}
+                }
+            }
+            Step::ExpectNoLog(text) => {
+                let lower = text.to_lowercase();
+                match crate::log_capture::lines()
+                    .into_iter()
+                    .find(|l| l.to_lowercase().contains(&lower))
+                {
+                    None => self.next(""),
+                    Some(line) => self.fail(app, ctx, format!("the log says {line:?}")),
+                }
+            }
+            Step::Log(path) => {
+                let path = self.path(&path);
+                let lines = crate::log_capture::lines();
+                match std::fs::write(&path, lines.join("\n")) {
+                    Ok(()) => self.next(&format!("{} lines -> {}", lines.len(), path.display())),
+                    Err(e) => self.fail(app, ctx, e.to_string()),
+                }
+            }
             Step::ExpectState(check) => {
                 let mut dump = state(app);
                 dump["links_opened"] = json!(self.opened);
@@ -1321,6 +1568,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_request_check_counts_what_it_names() {
+        let seen = [
+            json!({"method": "POST", "path": "/api/trade2/search/poe2/S", "body": {"q": "pseudo_total_life"}}),
+            json!({"method": "GET", "path": "/api/trade2/fetch/L0,L1", "body": null}),
+            json!({"method": "POST", "path": "/api/trade2/search/poe2/S", "body": {"q": "other"}}),
+        ];
+        let check = |text: &str| -> RequestCheck { serde_json::from_str(text).unwrap() };
+        assert_eq!(
+            check(r#"{"path": "/search", "count": 2}"#).holds(&seen),
+            (2, true)
+        );
+        assert_eq!(
+            check(r#"{"method": "get", "max": 1}"#).holds(&seen),
+            (1, true)
+        );
+        assert_eq!(
+            check(r#"{"path": "/search", "contains": "pseudo_total_life", "min": 2}"#).holds(&seen),
+            (1, false)
+        );
+        assert_eq!(check(r#"{"max": 2}"#).holds(&seen), (3, false));
+    }
+
+    #[test]
     fn a_state_check_holds_or_says_what_is_there() {
         let state = json!({"panel": {"kind": "pricing", "pob": {"slots": [{"slot": "Ring 1"}]}}});
         let check = |text: &str| -> StateCheck { serde_json::from_str(text).unwrap() };
@@ -1375,6 +1645,15 @@ mod tests {
         assert!(parse_script(r#"[{"expect_state": {"path": "a", "exists": true}}]"#).is_err());
         assert!(parse_script(r#"[{"expect_state": {"path": "/a", "equls": 1}}]"#).is_err());
         assert!(parse_script(r#"[{"expect_state": {"path": "/a", "equals": 1}}]"#).is_ok());
+        assert!(parse_script(r#"[{"expect_log": ""}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_requests": {"path": "/search"}}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_requests": {"pth": "/s", "max": 1}}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_requests": {"path": "/s", "max": 3}}]"#).is_ok());
+        assert!(parse_script(r#"[{"config": {}}]"#).is_err());
+        assert!(parse_script(r#"[{"config": {"league": {"a": 1}}}]"#).is_err());
+        assert!(parse_script(r#"[{"config": {"league": "Standard"}}]"#).is_ok());
+        assert!(parse_script(r#"[{"mock": {}}]"#).is_err());
+        assert!(parse_script(r#"[{"mock": {"scenario": "empty"}}]"#).is_ok());
         assert!(parse_script(r#"[{"click": {"role": "Button", "nth": 2}}]"#).is_ok());
         assert!(parse_script(r#"[{"click": {"role": "textinput"}}]"#).is_ok());
         // The names are accesskit's own, as the tree gives them.

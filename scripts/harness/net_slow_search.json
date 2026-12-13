@@ -1,0 +1,49 @@
+{
+  "about": "A slow trade site: 1.5 s into a 2.5 s search the panel still shows it searching, then the listings.",
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "mock": {
+        "faults": [
+          {
+            "on": "/search",
+            "delay_ms": 2500,
+            "times": 1
+          }
+        ]
+      }
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait_ms": 1500
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/searching",
+        "equals": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/searching",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "trade"
+      }
+    }
+  ]
+}

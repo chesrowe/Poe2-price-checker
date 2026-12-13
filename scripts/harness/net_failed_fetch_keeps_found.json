@@ -1,0 +1,14 @@
+{
+  "about": "Rule 8: a failed fetch ends the fetching, and the listings found before it are kept.",
+  "steps": [
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"click": "one a seller"},
+    {"mock": {"forget": true, "results": 40, "faults": [{"on": "/fetch/", "status": 500, "after": 1}]}},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "trade"}},
+    {"expect_state": {"path": "/panel/content/quote/summary/listings/0", "exists": true}},
+    {"expect_requests": {"method": "GET", "path": "/fetch/", "count": 2}}
+  ]
+}

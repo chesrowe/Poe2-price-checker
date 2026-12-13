@@ -1,0 +1,12 @@
+{
+  "about": "Rule 8: nothing found makes the check search again, three searches at most.",
+  "steps": [
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"mock": {"forget": true, "results": 0}},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "trade"}},
+    {"expect_requests": {"method": "POST", "path": "/search", "min": 2, "max": 3}}
+  ]
+}

@@ -383,6 +383,12 @@ impl App {
         self.shared.config.lock().unwrap().clone()
     }
 
+    /// Uses this config from now on, in memory (a harness `config` step).
+    fn set_config(&mut self, config: Config) {
+        *self.shared.config.lock().unwrap() = config.clone();
+        self.worker.reload(&config);
+    }
+
     fn handle(&mut self, message: ToUi) {
         match message {
             ToUi::Started { id, item, anchor } => {

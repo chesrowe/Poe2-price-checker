@@ -8,6 +8,7 @@ mod game_log;
 #[cfg(windows)]
 mod gui;
 mod icons;
+mod log_capture;
 mod paths;
 mod pob;
 #[cfg(windows)]
@@ -445,16 +446,20 @@ fn load_config(path: &std::path::Path) -> Result<config_file::Loaded> {
 /// the logs folder: warnings and up for commands, info for the overlay,
 /// unless `POE2_PRICER_LOG` says otherwise.
 fn init_logging(log_dir: Option<&std::path::Path>) {
+    use tracing_subscriber::Layer;
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
 
     let default = if log_dir.is_some() { "info" } else { "warn" };
-    let filter = tracing_subscriber::EnvFilter::try_from_env(LOG_VAR)
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default));
+    let filter = || {
+        tracing_subscriber::EnvFilter::try_from_env(LOG_VAR)
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default))
+    };
     let stderr = tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)
         .without_time()
-        .with_target(false);
+        .with_target(false)
+        .with_filter(filter());
     let file = log_dir.and_then(|dir| {
         std::fs::create_dir_all(dir).ok()?;
         let file = std::fs::OpenOptions::new()
@@ -465,13 +470,17 @@ fn init_logging(log_dir: Option<&std::path::Path>) {
         Some(
             tracing_subscriber::fmt::layer()
                 .with_writer(std::sync::Mutex::new(file))
-                .with_target(false),
+                .with_target(false)
+                .with_filter(filter()),
         )
     });
+    // What a harness run checks: info and up, whatever the console shows
+    // (kept only once a run starts).
+    let capture = log_capture::Capture.with_filter(tracing_subscriber::filter::LevelFilter::INFO);
     tracing_subscriber::registry()
-        .with(filter)
         .with(stderr)
         .with(file)
+        .with(capture)
         .init();
 }
 

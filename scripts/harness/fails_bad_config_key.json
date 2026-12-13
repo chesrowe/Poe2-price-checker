@@ -1,0 +1,7 @@
+{
+  "about": "A config step naming no real key fails, saying so.",
+  "fails": {"step": 0, "with": "no config key pob_bild"},
+  "steps": [
+    {"config": {"pob_bild": ""}}
+  ]
+}

@@ -180,7 +180,16 @@ and type (widgets are named by their text, or by role for text boxes), take
 pictures, dump every widget with its place, dump the app's state as JSON,
 and check what shows (`expect`, `expect_text`, `expect_gone`,
 `expect_no_text`, `expect_opened`) and what the app holds (`expect_state`,
-a JSON pointer into the state dump: equals, contains or exists). The steps are listed at the top of
+a JSON pointer into the state dump: equals, contains or exists) and logs
+(`expect_log`, `expect_no_log`). A `config` step changes settings in the
+running app (checked like the config file, not saved). Run against the
+stand-in sites, a `mock` step makes them answer as told from then on (a 429
+with Retry-After, a 403 challenge page, a server error, a slow answer, no
+results, after letting some requests through) and `expect_requests` checks
+what the app sent (method, path, body; a count, a minimum, a maximum): the
+suite uses them to check the trade rules (no request during a rate-limit
+wait, at most three searches a check, a failed fetch keeping what was
+found). The steps are listed at the top of
 `crates/pricer-app/src/gui/harness.rs`. Input goes to the app alone: the
 Windows cursor doesn't move and the window never takes the keyboard. A
 hover or click acts only on a widget egui has under the pointer: one

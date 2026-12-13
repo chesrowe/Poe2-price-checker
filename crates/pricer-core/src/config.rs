@@ -209,6 +209,17 @@ impl Config {
         })
     }
 
+    /// This config with some keys set from TOML text (`key = value` lines),
+    /// checked as a whole file would be.
+    pub fn with_toml(&self, text: &str) -> Result<Parsed, ConfigError> {
+        let mut table = toml::Table::try_from(self).expect("a Config always serializes");
+        let changes: toml::Table =
+            toml::from_str(text).map_err(|e| ConfigError::Syntax(e.message().to_owned()))?;
+        table.extend(changes);
+        let text = toml::to_string(&table).expect("a table always serializes");
+        Config::from_toml(&text)
+    }
+
     /// The config as the file's text: one `key = value` line each, in [`KEYS`]
     /// order, with its comment.
     pub fn to_toml(&self) -> String {
@@ -314,6 +325,24 @@ pub fn is_valid_contact(email: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_are_changed_and_checked_like_a_file() {
+        let base = Config::default();
+        let changed = base
+            .with_toml("pob_build = \"D:/b.xml\"\nwindow_title = \"Other\"")
+            .unwrap();
+        assert_eq!(changed.config.pob_build, "D:/b.xml");
+        assert_eq!(changed.config.window_title, "Other");
+        assert_eq!(changed.config.league, base.league);
+        assert!(changed.unknown_keys.is_empty());
+        assert_eq!(
+            base.with_toml("no_such_key = 1").unwrap().unknown_keys,
+            ["no_such_key"]
+        );
+        assert!(base.with_toml("pob_build = 3").is_err());
+        assert!(base.with_toml("pob_build = ").is_err());
+    }
 
     #[test]
     fn keys_name_every_serialized_setting_once() {

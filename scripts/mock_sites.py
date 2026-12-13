@@ -39,6 +39,13 @@ says `{"auth":true}`, announces three listings (`{"new":["L0","L1","L2"]}`)
 and closes after a few seconds. The log says whether a cookie came, never
 what it was.
 
+A harness script steers it while it runs, through its own API (never
+logged, never faulted): `POST /__mock/set` changes the scenario, the number
+of results, forgets the requests seen, or sets faults (a status such as 429
+with Retry-After, a 403 challenge page, a delay; for requests whose path
+holds a text, after letting some through, a number of times: see
+`Mock.control`); `GET /__mock/requests` lists the requests seen.
+
 poe.ninja serves `fixtures/http/ninja`: its leagues, the Currency, Runes,
 UncutGems, Ritual (omens) and SoulCores exchange overviews, and empty answers
 for the rest.
@@ -220,16 +227,69 @@ class Mock:
         self.priced_in = None
         # The item text being priced: listings copy its mods (see the docstring).
         self.like = None
+        # Every request the app sent, for `GET /__mock/requests`.
+        self.seen = []
+        # Answers to give instead (see `control`).
+        self.faults = []
+
+    def control(self, change):
+        """`POST /__mock/set`, from a harness script's `mock` step: any of
+        `scenario`, `results`, `forget` (true: the requests seen so far are
+        forgotten) and `faults`, a list replacing the faults set before:
+        `{"on": "/search", "method": "POST", "status": 429,
+        "retry_after": 30, "html": false, "delay_ms": 0, "after": 0,
+        "times": 1}`. A fault answers requests whose path holds `on` (and of
+        `method`, if given), the first `after` of them let through, then
+        `times` times (always if none), with `status` after
+        `delay_ms`; a 429 says `retry_after` in Retry-After and the rate
+        limit state; `html` sends a page instead of JSON (a challenge)."""
+        with self.lock:
+            if "scenario" in change:
+                if change["scenario"] not in SCENARIOS:
+                    raise ValueError(f"unknown scenario {change['scenario']!r}")
+                self.scenario = change["scenario"]
+                if self.scenario == "empty":
+                    self.results = 0
+            if "results" in change:
+                self.results = int(change["results"])
+            if change.get("forget"):
+                self.seen = []
+            if "faults" in change:
+                faults = []
+                for f in change["faults"]:
+                    unknown = set(f) - {"on", "method", "status", "retry_after", "html",
+                                        "delay_ms", "after", "times"}
+                    if unknown or "on" not in f:
+                        raise ValueError(f"a fault needs \"on\", and knows no {sorted(unknown)}")
+                    faults.append(dict(f))
+                self.faults = faults
+
+    def fault_for(self, method, path):
+        """The fault that answers this request, if any (one use taken)."""
+        with self.lock:
+            for f in self.faults:
+                if f["on"] in path and f.get("method", method) == method:
+                    if f.get("after", 0) > 0:
+                        f["after"] -= 1
+                        continue
+                    if "times" in f:
+                        if f["times"] <= 0:
+                            continue
+                        f["times"] -= 1
+                    return dict(f)
+        return None
 
     def note(self, method, path, body):
-        if not self.log:
-            return
-        with self.lock, self.log.open("a", encoding="utf-8") as f:
-            try:
-                body = json.loads(body) if body else None
-            except ValueError:
-                body = body.decode("utf-8", "replace")
-            f.write(json.dumps({"method": method, "path": path, "body": body}) + "\n")
+        try:
+            body = json.loads(body) if body else None
+        except ValueError:
+            body = body.decode("utf-8", "replace") if isinstance(body, bytes) else body
+        entry = {"method": method, "path": path, "body": body}
+        with self.lock:
+            self.seen.append(entry)
+            if self.log:
+                with self.log.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(entry) + "\n")
 
     def fetch(self, ids):
         recorded = json.loads((ROOT / "trade" / "fetch_recorded.json").read_bytes())
@@ -284,6 +344,57 @@ class Mock:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def faulted(self, method):
+                """Answers with a fault set by a script, if one matches."""
+                f = mock.fault_for(method, self.path)
+                if not f:
+                    return False
+                time.sleep(f.get("delay_ms", 0) / 1000)
+                status = f.get("status", 200)
+                if status == 200:
+                    return False  # only a delay
+                if f.get("html"):
+                    data = b"<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>"
+                    self.send_response(status)
+                    self.send_header("Content-Type", "text/html; charset=UTF-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return True
+                data = json.dumps({"error": {"code": 3 if status == 429 else 1,
+                                             "message": f"mock fault {status}"}}).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("X-Rate-Limit-Policy", "mock")
+                self.send_header("X-Rate-Limit-Rules", "Ip")
+                self.send_header("X-Rate-Limit-Ip", "100:10:60")
+                if status == 429:
+                    wait = int(f.get("retry_after", 60))
+                    self.send_header("Retry-After", str(wait))
+                    self.send_header("X-Rate-Limit-Ip-State", f"101:10:{wait}")
+                else:
+                    self.send_header("X-Rate-Limit-Ip-State", "1:10:0")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return True
+
+            def mock_api(self, method):
+                """The harness's own requests: never noted, never faulted."""
+                p = self.path.split("?")[0]
+                if method == "GET" and p == "/__mock/requests":
+                    with mock.lock:
+                        seen = list(mock.seen)
+                    return self.send({"requests": seen}, trade=False)
+                if method == "POST" and p == "/__mock/set":
+                    body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                    try:
+                        mock.control(json.loads(body))
+                    except (ValueError, TypeError, KeyError) as e:
+                        return self.send({"error": str(e)}, 400, trade=False)
+                    return self.send({"ok": True}, trade=False)
+                return self.send({"error": "no such mock call"}, 404, trade=False)
+
             def query(self):
                 if "?" not in self.path:
                     return {}
@@ -292,9 +403,13 @@ class Mock:
 
             def do_GET(self):
                 p = self.path.split("?")[0]
+                if p.startswith("/__mock/"):
+                    return self.mock_api("GET")
                 if "/api/trade2/live/" in p:
                     return self.live()
                 mock.note("GET", self.path, b"")
+                if self.faulted("GET"):
+                    return
                 if p.startswith("/poe2/api/economy/"):
                     return self.ninja(p)
                 if p.endswith("/data/leagues"):
@@ -351,8 +466,12 @@ class Mock:
                 return self.send(UNIQUES.get(kind, {"lines": []}), trade=False)
 
             def do_POST(self):
+                if self.path.startswith("/__mock/"):
+                    return self.mock_api("POST")
                 body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
                 mock.note("POST", self.path, body)
+                if self.faulted("POST"):
+                    return
                 if "/exchange/" in self.path:
                     return self.send(mock.exchange(body))
                 collapse = False

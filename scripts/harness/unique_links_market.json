@@ -1,21 +1,68 @@
 {
   "about": "A unique priced from poe.ninja; its poe2db link noted, not opened; the Market's Omens tab filtered; the Settings.",
   "steps": [
-    {"price": "../../fixtures/items/ee2_unique_item.txt"},
-    {"wait": "ready"},
-    {"expect_state": {"path": "/panel/item/name", "equals": "The Eternal Spark"}},
-    {"click": "poe2db"},
-    {"expect_opened": "poe2db.tw"},
-    {"market": "Omens"},
-    {"wait": "ready"},
-    {"expect_state": {"path": "/market/tab_name", "equals": "Omens"}},
-    {"click": {"role": "TextInput"}},
-    {"type": "light"},
-    {"expect_state": {"path": "/market/filter", "equals": "light"}},
-    {"shot": "omens.png"},
+    {
+      "price": "../../fixtures/items/ee2_unique_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/item/name",
+        "equals": "The Eternal Spark"
+      }
+    },
+    {
+      "click": "poe2db"
+    },
+    {
+      "expect_opened": "poe2db.tw"
+    },
+    {
+      "market": "Omens"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/market/tab_name",
+        "equals": "Omens"
+      }
+    },
+    {
+      "click": {
+        "role": "TextInput"
+      }
+    },
+    {
+      "type": "light"
+    },
+    {
+      "expect_state": {
+        "path": "/market/filter",
+        "equals": "light"
+      }
+    },
+    {
+      "shot": "omens.png"
+    },
     "settings",
-    {"wait": "ready"},
-    {"expect_state": {"path": "/panel/content/kind", "equals": "settings"}},
-    {"expect": "Save"}
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "settings"
+      }
+    },
+    {
+      "expect": "Save"
+    },
+    {
+      "expect_no_log": "ERROR"
+    }
   ]
 }

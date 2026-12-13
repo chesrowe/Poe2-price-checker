@@ -1,0 +1,12 @@
+{
+  "about": "A server error on the search is an error in the panel, not retried.",
+  "steps": [
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"mock": {"forget": true, "faults": [{"on": "/search", "status": 500}]}},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "error"}},
+    {"expect_requests": {"method": "POST", "path": "/search", "count": 1}}
+  ]
+}

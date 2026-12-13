@@ -1,0 +1,10 @@
+{
+  "about": "A config step in the running app: pob_build naming no file, the gear comparison goes.",
+  "steps": [
+    {"config": {"pob_build": "Z:/no/such/build.xml"}},
+    {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
+    {"wait": "ready"},
+    {"expect_no_text": "vs your Gloves"},
+    {"expect_state": {"path": "/panel/yours/0", "exists": false}}
+  ]
+}

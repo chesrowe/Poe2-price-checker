@@ -1,22 +1,71 @@
 {
   "about": "A rare: its search plan, filters changed by click and by typing, then the search and its listings.",
-  "needs": ["lists"],
+  "needs": [
+    "lists"
+  ],
   "steps": [
-    {"price": "../../fixtures/items/ee2_rare_item.txt"},
-    {"wait": "ready"},
-    {"expect_state": {"path": "/panel/content/kind", "equals": "planned"}},
-    {"expect_text": "Not searched yet"},
-    {"click": "+57 to Accuracy Rating"},
-    {"click": "15% increased Light Radius"},
-    {"click": {"label": "52.0", "nth": 0}},
-    {"key": "ctrl+a"},
-    {"type": "60"},
-    {"key": "Enter"},
-    {"click": "Search"},
-    {"wait": "ready"},
-    {"expect_state": {"path": "/panel/content/kind", "equals": "trade"}},
-    {"expect_state": {"path": "/panel/content/quote/summary/listings", "exists": true}},
-    {"expect_no_text": "Not searched yet"},
-    {"shot": "results.png"}
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "planned"
+      }
+    },
+    {
+      "expect_text": "Not searched yet"
+    },
+    {
+      "click": "+57 to Accuracy Rating"
+    },
+    {
+      "click": "15% increased Light Radius"
+    },
+    {
+      "click": {
+        "label": "52.0",
+        "nth": 0
+      }
+    },
+    {
+      "key": "ctrl+a"
+    },
+    {
+      "type": "60"
+    },
+    {
+      "key": "Enter"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "trade"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/quote/summary/listings",
+        "exists": true
+      }
+    },
+    {
+      "expect_no_text": "Not searched yet"
+    },
+    {
+      "shot": "results.png"
+    },
+    {
+      "expect_no_log": "ERROR"
+    }
   ]
 }
