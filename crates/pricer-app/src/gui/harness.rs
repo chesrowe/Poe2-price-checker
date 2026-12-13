@@ -9,8 +9,9 @@
 //! the panel. The Windows cursor isn't moved and the window never takes the
 //! foreground. Widgets are found by their label through egui's AccessKit
 //! tree (`App::output_hook`), so a script says `{"click": "Search"}`, not
-//! coordinates. Only the main window (the panel, and the Market drawn in
-//! it) can be driven: the Settings window is a viewport of its own.
+//! coordinates. Only the main window can be driven: the panel, and the
+//! Market and Settings the `market` and `settings` steps draw in it (the
+//! tray's Settings window is a viewport of its own, out of reach).
 //!
 //! A script is a JSON array of steps (or `{"steps": [...]}`); each step is
 //! an object with one key, or a bare word. A widget is named by its text
@@ -40,6 +41,7 @@
 //!   {"expect_text": "3.19 div"},      // fails unless some label or value holds this
 //!   {"expect_gone": "Searching"},     // fails while a widget with this text shows
 //!   {"expect_opened": "poe2db.tw"},   // fails unless the app opened a link holding this
+//!                                     // (since the last expect_opened)
 //!   "settings"                        // the Settings, drawn in the panel (a session is never saved)
 //! ]
 //! ```
@@ -59,7 +61,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use eframe::egui::{self, accesskit};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -68,7 +70,9 @@ use super::panel::{Bulk, Content};
 use super::{Anchor, App, Art, Open, win};
 
 /// How long a wait, or the search for a widget to act on, may take.
-const WAIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// `wait ready` includes Path of Building's answer: its helper may start,
+/// load the build and answer first (90 + 60 + 30 s at worst).
+const WAIT_TIMEOUT: Duration = Duration::from_secs(200);
 const FIND_TIMEOUT: Duration = Duration::from_secs(10);
 /// After a hover, egui's tooltip delay and a frame or two.
 const HOVER_SETTLE: Duration = Duration::from_millis(800);
@@ -84,34 +88,39 @@ const AFTER_INPUT_FRAMES: u32 = 3;
 #[serde(untagged)]
 pub enum Target {
     Label(String),
-    Spec {
-        label: Option<String>,
-        role: Option<String>,
-        /// The nth match, top to bottom (0 is the first).
-        #[serde(default)]
-        nth: usize,
-    },
+    Spec(Spec),
+}
+
+/// A target by its parts: a misspelt key is an error, not "any widget".
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spec {
+    label: Option<String>,
+    role: Option<String>,
+    /// The nth match, top to bottom (0 is the first).
+    #[serde(default)]
+    nth: usize,
 }
 
 impl Target {
     fn text(&self) -> Option<&str> {
         match self {
             Target::Label(l) => Some(l),
-            Target::Spec { label, .. } => label.as_deref(),
+            Target::Spec(spec) => spec.label.as_deref(),
         }
     }
 
     fn role(&self) -> Option<&str> {
         match self {
             Target::Label(_) => None,
-            Target::Spec { role, .. } => role.as_deref(),
+            Target::Spec(spec) => spec.role.as_deref(),
         }
     }
 
     fn nth(&self) -> usize {
         match self {
             Target::Label(_) => 0,
-            Target::Spec { nth, .. } => *nth,
+            Target::Spec(spec) => spec.nth,
         }
     }
 
@@ -166,12 +175,226 @@ enum ScriptFile {
     Wrapped { steps: Vec<Step> },
 }
 
+/// AccessKit 0.25's role names (`accesskit::Role`, as `{:?}` writes them):
+/// a target's role must be one, or a misspelt one would match nothing.
+const ROLES: &[&str] = &[
+    "Unknown",
+    "TextRun",
+    "Cell",
+    "Label",
+    "Image",
+    "Link",
+    "Row",
+    "ListItem",
+    "ListMarker",
+    "TreeItem",
+    "ListBoxOption",
+    "MenuItem",
+    "MenuListOption",
+    "Paragraph",
+    "GenericContainer",
+    "CheckBox",
+    "RadioButton",
+    "TextInput",
+    "Button",
+    "DefaultButton",
+    "Pane",
+    "RowHeader",
+    "ColumnHeader",
+    "RowGroup",
+    "List",
+    "Table",
+    "LayoutTableCell",
+    "LayoutTableRow",
+    "LayoutTable",
+    "Switch",
+    "Menu",
+    "MultilineTextInput",
+    "SearchInput",
+    "DateInput",
+    "DateTimeInput",
+    "WeekInput",
+    "MonthInput",
+    "TimeInput",
+    "EmailInput",
+    "NumberInput",
+    "PasswordInput",
+    "PhoneNumberInput",
+    "UrlInput",
+    "Abbr",
+    "Alert",
+    "AlertDialog",
+    "Application",
+    "Article",
+    "Audio",
+    "Banner",
+    "Blockquote",
+    "Canvas",
+    "Caption",
+    "Caret",
+    "Code",
+    "ColorWell",
+    "ComboBox",
+    "EditableComboBox",
+    "Complementary",
+    "Comment",
+    "ContentDeletion",
+    "ContentInsertion",
+    "ContentInfo",
+    "Definition",
+    "DescriptionList",
+    "Details",
+    "Dialog",
+    "DisclosureTriangle",
+    "Document",
+    "EmbeddedObject",
+    "Emphasis",
+    "Feed",
+    "FigureCaption",
+    "Figure",
+    "Footer",
+    "Form",
+    "Grid",
+    "GridCell",
+    "Group",
+    "Header",
+    "Heading",
+    "Iframe",
+    "IframePresentational",
+    "ImeCandidate",
+    "Keyboard",
+    "Legend",
+    "LineBreak",
+    "ListBox",
+    "Log",
+    "Main",
+    "Mark",
+    "Marquee",
+    "Math",
+    "MenuBar",
+    "MenuItemCheckBox",
+    "MenuItemRadio",
+    "MenuListPopup",
+    "Meter",
+    "Navigation",
+    "Note",
+    "PluginObject",
+    "ProgressIndicator",
+    "RadioGroup",
+    "Region",
+    "RootWebArea",
+    "Ruby",
+    "RubyAnnotation",
+    "ScrollBar",
+    "ScrollView",
+    "Search",
+    "Section",
+    "SectionFooter",
+    "SectionHeader",
+    "Slider",
+    "SpinButton",
+    "Splitter",
+    "Status",
+    "Strong",
+    "Suggestion",
+    "SvgRoot",
+    "Tab",
+    "TabList",
+    "TabPanel",
+    "Term",
+    "Time",
+    "Timer",
+    "TitleBar",
+    "Toolbar",
+    "Tooltip",
+    "Tree",
+    "TreeGrid",
+    "Video",
+    "WebView",
+    "Window",
+    "PdfActionableHighlight",
+    "PdfRoot",
+    "GraphicsDocument",
+    "GraphicsObject",
+    "GraphicsSymbol",
+    "DocAbstract",
+    "DocAcknowledgements",
+    "DocAfterword",
+    "DocAppendix",
+    "DocBackLink",
+    "DocBiblioEntry",
+    "DocBibliography",
+    "DocBiblioRef",
+    "DocChapter",
+    "DocColophon",
+    "DocConclusion",
+    "DocCover",
+    "DocCredit",
+    "DocCredits",
+    "DocDedication",
+    "DocEndnote",
+    "DocEndnotes",
+    "DocEpigraph",
+    "DocEpilogue",
+    "DocErrata",
+    "DocExample",
+    "DocFootnote",
+    "DocForeword",
+    "DocGlossary",
+    "DocGlossRef",
+    "DocIndex",
+    "DocIntroduction",
+    "DocNoteRef",
+    "DocNotice",
+    "DocPageBreak",
+    "DocPageFooter",
+    "DocPageHeader",
+    "DocPageList",
+    "DocPart",
+    "DocPreface",
+    "DocPrologue",
+    "DocPullquote",
+    "DocQna",
+    "DocSubtitle",
+    "DocTip",
+    "DocToc",
+    "ListGrid",
+    "Terminal",
+];
+
 /// Reads a script: a JSON array of steps, or `{"steps": [...]}`.
 pub fn parse_script(text: &str) -> Result<Vec<Step>> {
     let file: ScriptFile = serde_json::from_str(text).context("not a harness script")?;
-    Ok(match file {
+    let steps = match file {
         ScriptFile::Steps(s) | ScriptFile::Wrapped { steps: s } => s,
-    })
+    };
+    // A target that would match any widget is a mistake in the script.
+    for (i, step) in steps.iter().enumerate() {
+        if let Step::ExpectText(t) | Step::ExpectOpened(t) = step
+            && t.trim().is_empty()
+        {
+            bail!("step {i}: the check names no text");
+        }
+        let target = match step {
+            Step::WaitFor(t)
+            | Step::Hover(t)
+            | Step::Click(t)
+            | Step::Expect(t)
+            | Step::ExpectGone(t) => t,
+            _ => continue,
+        };
+        let empty_text = target.text().is_some_and(|t| t.trim().is_empty());
+        let nothing = target.text().is_none() && target.role().is_none();
+        if empty_text || nothing {
+            bail!("step {i}: the target names no text or role");
+        }
+        if let Some(role) = target.role()
+            && !ROLES.iter().any(|r| r.eq_ignore_ascii_case(role))
+        {
+            bail!("step {i}: no widget role {role:?} (e.g. Button, Label, TextInput, CheckBox)");
+        }
+    }
+    Ok(steps)
 }
 
 /// One widget from egui's AccessKit tree.
@@ -188,6 +411,10 @@ pub struct Widget {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub toggled: Option<bool>,
     pub clickable: bool,
+    /// Its AccessKit node id (egui's widget id): to tell it is the one
+    /// under the pointer.
+    #[serde(skip)]
+    pub node: u64,
 }
 
 impl Widget {
@@ -235,7 +462,7 @@ pub fn widgets(update: &accesskit::TreeUpdate) -> Vec<Widget> {
     let mut out: Vec<Widget> = update
         .nodes
         .iter()
-        .map(|(_, node)| Widget {
+        .map(|(id, node)| Widget {
             role: format!("{:?}", node.role()),
             label: node.label().map(str::to_owned).filter(|l| !l.is_empty()),
             value: node.value().map(str::to_owned).filter(|v| !v.is_empty()),
@@ -245,6 +472,7 @@ pub fn widgets(update: &accesskit::TreeUpdate) -> Vec<Widget> {
             enabled: !node.is_disabled(),
             toggled: node.toggled().map(|t| t == accesskit::Toggled::True),
             clickable: node.supports_action(accesskit::Action::Click),
+            node: id.0,
         })
         .filter(|w| w.label.is_some() || w.value.is_some() || w.clickable)
         .collect();
@@ -346,10 +574,20 @@ pub struct Harness {
     queue: VecDeque<Vec<egui::Event>>,
     /// The latest frame's widgets.
     widgets: Vec<Widget>,
+    /// Frames still to see before `widgets` show a new screen (a price,
+    /// the Market or the Settings opened): a step reading widgets waits.
+    stale: u32,
+    /// When the pointer was last moved (a hover settles from then).
+    moved: Instant,
+    /// The widget a hover or click is aimed at, once the pointer moves.
+    aim: u64,
     pointer: egui::Pos2,
     shot: Option<(Receiver<Arc<egui::ColorImage>>, PathBuf)>,
     /// Links the app would have opened in the browser, oldest first.
     opened: Vec<String>,
+    /// How many of them an `expect_opened` already looked at: a check sees
+    /// only links opened since the last one.
+    opened_seen: usize,
     accesskit_on: bool,
     done: bool,
 }
@@ -376,9 +614,13 @@ impl Harness {
             frames: 0,
             queue: VecDeque::new(),
             widgets: Vec::new(),
+            stale: 0,
+            moved: Instant::now(),
+            aim: 0,
             pointer: egui::pos2(-100.0, -100.0),
             shot: None,
             opened: Vec::new(),
+            opened_seen: 0,
             accesskit_on: false,
             done: false,
         };
@@ -410,6 +652,7 @@ impl Harness {
     pub(super) fn observe(&mut self, output: &egui::FullOutput) {
         if let Some(update) = &output.platform_output.accesskit_update {
             self.widgets = widgets(update);
+            self.stale = self.stale.saturating_sub(1);
         }
     }
 
@@ -453,6 +696,8 @@ impl Harness {
 
     fn fail(&mut self, app: &App, ctx: &egui::Context, why: String) {
         self.log(false, &why);
+        // The failure picture gets its own wait.
+        self.step_started = Instant::now();
         let _ = std::fs::write(
             self.out_dir.join("failed-tree.json"),
             serde_json::to_vec_pretty(&self.widgets).unwrap_or_default(),
@@ -501,6 +746,12 @@ impl Harness {
                 }
                 Err(_) if self.step_started.elapsed() > WAIT_TIMEOUT => {
                     self.shot = None;
+                    if self.done {
+                        // The failure picture never came either: close.
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        return;
+                    }
+                    self.step_started = Instant::now();
                     self.fail(app, ctx, "no screenshot came".into());
                 }
                 Err(_) => {}
@@ -521,12 +772,29 @@ impl Harness {
         }
         self.frames += 1;
         let elapsed = self.step_started.elapsed();
+        let reads_widgets = matches!(
+            step,
+            Step::WaitFor(_)
+                | Step::Hover(_)
+                | Step::Click(_)
+                | Step::Tree(_)
+                | Step::Expect(_)
+                | Step::ExpectText(_)
+                | Step::ExpectGone(_)
+        );
+        if reads_widgets && self.stale > 0 {
+            if elapsed > FIND_TIMEOUT {
+                self.fail(app, ctx, "the screen never redrew".to_owned());
+            }
+            return;
+        }
         match step {
             Step::Price(path) => {
                 let path = self.input_path(&path);
                 match std::fs::read_to_string(&path) {
                     Ok(text) => {
                         app.price_text_at(text, self.anchor());
+                        self.stale = AFTER_INPUT_FRAMES;
                         self.next(&path.display().to_string());
                     }
                     Err(e) => self.fail(app, ctx, format!("reading {}: {e}", path.display())),
@@ -534,6 +802,7 @@ impl Harness {
             }
             Step::PriceText(text) => {
                 app.price_text_at(text, self.anchor());
+                self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
             Step::Market(tab) => match market_tab(&tab) {
@@ -541,6 +810,7 @@ impl Harness {
                     app.market.open = true;
                     app.market.tab = index;
                     app.open = Some(Open::new(0, None, Content::Market, self.anchor()));
+                    self.stale = AFTER_INPUT_FRAMES;
                     self.next("");
                 }
                 None => self.fail(app, ctx, format!("no market tab {tab:?}")),
@@ -550,6 +820,7 @@ impl Harness {
                 let config = app.config();
                 app.settings = Some(super::settings::Settings::new(&config, session_saved));
                 app.open = Some(Open::new(0, None, Content::Settings, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
             Step::Wait(what) => {
@@ -597,15 +868,60 @@ impl Harness {
                     let Some(at) = widget.centre() else {
                         return self.fail(app, ctx, format!("{} has no place", target.label()));
                     };
-                    self.point(at, click);
+                    // A disabled target may be enabled a frame later: wait
+                    // as for one not shown yet.
+                    if click && !widget.enabled {
+                        if elapsed > FIND_TIMEOUT {
+                            self.fail(
+                                app,
+                                ctx,
+                                format!("{} is disabled: a click does nothing", target.label()),
+                            );
+                        }
+                        return;
+                    }
+                    // The pointer first; the button only once egui has it
+                    // over this widget, topmost (not one scrolled out of view, or
+                    // covered).
+                    self.point(at, false);
+                    self.aim = widget.node;
+                    self.moved = Instant::now();
                     self.phase = 1;
+                    self.frames = 0;
+                    return;
+                }
+                if self.phase == 1 {
+                    if self.frames <= AFTER_INPUT_FRAMES {
+                        return;
+                    }
+                    let aim = self.aim;
+                    let over = ctx.interaction_snapshot(|s| {
+                        s.hovered.iter().any(|id| id.accesskit_id().0 == aim)
+                    });
+                    if !over {
+                        if self.frames > AFTER_INPUT_FRAMES * 4 {
+                            let why = format!(
+                                "{} isn't under the pointer at {:.0},{:.0} (scrolled out of \
+                                 view, or covered): scroll it into view first",
+                                target.label(),
+                                self.pointer.x,
+                                self.pointer.y
+                            );
+                            self.fail(app, ctx, why);
+                        }
+                        return;
+                    }
+                    if click {
+                        self.press();
+                    }
+                    self.phase = 2;
                     self.frames = 0;
                     return;
                 }
                 let settled = if click {
                     self.frames > AFTER_INPUT_FRAMES
                 } else {
-                    elapsed >= HOVER_SETTLE
+                    self.moved.elapsed() >= HOVER_SETTLE
                 };
                 if settled {
                     let note = format!("at {:.0},{:.0}", self.pointer.x, self.pointer.y);
@@ -731,14 +1047,12 @@ impl Harness {
                 }
             }
             Step::ExpectOpened(text) => {
-                match self
-                    .opened
-                    .iter()
-                    .rev()
-                    .find(|u| u.contains(&text))
-                    .cloned()
-                {
-                    Some(url) => self.next(&url),
+                let fresh = &self.opened[self.opened_seen.min(self.opened.len())..];
+                match fresh.iter().rev().find(|u| u.contains(&text)).cloned() {
+                    Some(url) => {
+                        self.opened_seen = self.opened.len();
+                        self.next(&url);
+                    }
                     None if elapsed > FIND_TIMEOUT => {
                         let why = format!("no link holding {text:?} opened: {:?}", self.opened);
                         self.fail(app, ctx, why);
@@ -769,15 +1083,21 @@ impl Harness {
         self.pointer = at;
         self.queue.push_back(vec![egui::Event::PointerMoved(at)]);
         if click {
-            let button = |pressed| egui::Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            self.queue.push_back(vec![button(true)]);
-            self.queue.push_back(vec![button(false)]);
+            self.press();
         }
+    }
+
+    /// A left click where the pointer is.
+    fn press(&mut self) {
+        let at = self.pointer;
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.queue.push_back(vec![button(true)]);
+        self.queue.push_back(vec![button(false)]);
     }
 
     /// The run's result: `Ok` when every step passed.
@@ -928,6 +1248,28 @@ mod tests {
         let wrapped = parse_script(r#"{"steps": [{"wait_ms": 5}]}"#).unwrap();
         assert!(matches!(wrapped[0], Step::WaitMs(5)));
         assert!(parse_script(r#"[{"fly": 1}]"#).is_err());
+        // A target that would match anything is refused.
+        assert!(parse_script(r#"[{"click": {"lable": "Search"}}]"#).is_err());
+        assert!(parse_script(r#"[{"expect": {}}]"#).is_err());
+        assert!(parse_script(r#"[{"expect": ""}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_text": " "}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_opened": ""}]"#).is_err());
+        assert!(parse_script(r#"[{"click": {"role": "Button", "nth": 2}}]"#).is_ok());
+        assert!(parse_script(r#"[{"click": {"role": "textinput"}}]"#).is_ok());
+        // The names are accesskit's own, as the tree gives them.
+        for role in [
+            accesskit::Role::Button,
+            accesskit::Role::TextInput,
+            accesskit::Role::CheckBox,
+            accesskit::Role::Label,
+            accesskit::Role::ComboBox,
+        ] {
+            assert!(ROLES.contains(&format!("{role:?}").as_str()), "{role:?}");
+        }
+        assert!(
+            parse_script(r#"[{"expect_gone": {"label": "Search", "role": "Buton"}}]"#).is_err()
+        );
+        assert!(parse_script(r#"[{"expect_gone": {"role": ""}}]"#).is_err());
     }
 
     fn widget(role: &str, label: Option<&str>, value: Option<&str>, y: f32) -> Widget {
@@ -939,6 +1281,7 @@ mod tests {
             enabled: true,
             toggled: None,
             clickable: true,
+            node: 0,
         }
     }
 
@@ -953,10 +1296,12 @@ mod tests {
             widget("CheckBox", Some("search more"), None, 50.0),
             widget("TextInput", None, None, 60.0),
         ];
-        let spec = |label: Option<&str>, role: Option<&str>, nth| Target::Spec {
-            label: label.map(Into::into),
-            role: role.map(Into::into),
-            nth,
+        let spec = |label: Option<&str>, role: Option<&str>, nth| {
+            Target::Spec(Spec {
+                label: label.map(Into::into),
+                role: role.map(Into::into),
+                nth,
+            })
         };
         let y = |t: Target| find(&ws, &t).and_then(|w| w.bounds).map(|b| b[1]);
         assert_eq!(y(Target::Label("Search".into())), Some(20.0));

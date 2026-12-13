@@ -97,7 +97,7 @@ impl PobItem {
 pub enum PobError {
     #[error("not a Path of Building build: {0}")]
     Xml(String),
-    #[error("not a Path of Building build (no <PathOfBuilding2> or <PathOfBuilding>)")]
+    #[error("not a Path of Building build (no <PathOfBuilding2> with a <Build>)")]
     NotABuild,
 }
 
@@ -120,6 +120,8 @@ pub fn read(xml: &str) -> Result<Build, PobError> {
     let mut reader = Reader::from_str(xml);
     let mut build = Build::default();
     let mut root = false;
+    // PoB's own Settings.xml has the same root: a build has a <Build>.
+    let mut has_build = false;
     // The item whose text is being read: its id and the text so far.
     let mut item: Option<(u32, Option<String>, String)> = None;
     let mut set: Option<ItemSet> = None;
@@ -134,7 +136,8 @@ pub fn read(xml: &str) -> Result<Build, PobError> {
                 let num = |k: &str| a.get(k).and_then(|v| v.parse::<u32>().ok());
                 match e.name().as_ref() {
                     b"PathOfBuilding2" | b"PathOfBuilding" => root = true,
-                    b"Build" => {
+                    b"Build" if root => {
+                        has_build = true;
                         build.level = num("level");
                         build.class = a.get("className").cloned();
                         build.ascendancy =
@@ -213,7 +216,7 @@ pub fn read(xml: &str) -> Result<Build, PobError> {
             _ => {}
         }
     }
-    if !root {
+    if !root || !has_build {
         return Err(PobError::NotABuild);
     }
     Ok(build)
@@ -324,26 +327,28 @@ fn header(line: &str) -> Option<(&str, &str)> {
 }
 
 /// The base a magic or normal item's name holds (`Sapphire Ring of the
-/// Penguin` -> `Sapphire Ring`): the longest known base in it.
+/// Penguin` -> `Sapphire Ring`): the longest known base in it. Only runs of
+/// a few words are tried, in a name of game length (a build file can hold
+/// any text: a long one would cost cubic time).
 fn base_within(name: &str) -> Option<&str> {
+    const MAX_NAME: usize = 200;
+    const MAX_WORDS: usize = 6;
+    if name.len() > MAX_NAME {
+        return None;
+    }
     let index = crate::items::index();
-    let words: Vec<(usize, &str)> = name
-        .match_indices(' ')
-        .map(|(i, _)| i + 1)
-        .chain([0])
+    let starts = std::iter::once(0).chain(name.match_indices(' ').map(|(i, _)| i + 1));
+    starts
         .flat_map(|start| {
             let rest = &name[start..];
             rest.match_indices(' ')
                 .map(|(i, _)| i)
                 .chain([rest.len()])
-                .map(move |end| (start, &rest[..end]))
+                .take(MAX_WORDS)
+                .map(move |end| &rest[..end])
         })
-        .collect();
-    words
-        .into_iter()
-        .filter(|(_, w)| index.base(w).is_some())
-        .max_by_key(|(_, w)| w.len())
-        .map(|(_, w)| w)
+        .filter(|w| index.base(w).is_some())
+        .max_by_key(|w| w.len())
 }
 
 /// A mod line with its marks: the kind they say, the range applied to any
@@ -615,6 +620,9 @@ fn sum(stats: &[MatchedStat], parts: &[(&str, f64)]) -> f64 {
         .sum()
 }
 
+/// The resistance cap a build has unless something raises it.
+const RES_CAP: f64 = 75.0;
+
 /// What a loss means for the character, from PoB's stats: a resistance
 /// that drops below its cap, an attribute below what the gear needs.
 fn note(d: &Delta, build: &Build) -> Option<String> {
@@ -630,7 +638,13 @@ fn note(d: &Delta, build: &Build) -> Option<String> {
         _ => None,
     };
     if let Some(element) = element {
+        // PoB's over-cap stat is 0 at the cap and below it alike: below
+        // (the resistance short of the usual 75% cap), there's no cap to
+        // lose, so nothing to say.
         let over = build.stat(&format!("{element}ResistOverCap"))?;
+        if over <= 0.0 && build.stat(&format!("{element}Resist"))? < RES_CAP {
+            return None;
+        }
         let left = over + change;
         return Some(if left >= 0.0 {
             "still capped".to_owned()
@@ -868,12 +882,30 @@ mod tests {
     }
 
     #[test]
+    fn a_base_is_found_in_a_name_quickly_even_a_long_one() {
+        assert_eq!(
+            base_within("Sapphire Ring of the Penguin"),
+            Some("Sapphire Ring")
+        );
+        assert_eq!(base_within("Glinting Sapphire Ring"), Some("Sapphire Ring"));
+        assert_eq!(base_within("Nothing Known"), None);
+        // A name no game item has: given up on, at once.
+        let long = "a ".repeat(4000) + "Sapphire Ring";
+        let started = std::time::Instant::now();
+        assert_eq!(base_within(&long), None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
     fn not_a_build_is_an_error() {
         assert_eq!(read("<Other/>"), Err(PobError::NotABuild));
-        assert!(matches!(
-            read("<PathOfBuilding2><Build"),
-            Err(PobError::Xml(_)) | Ok(_)
-        ));
+        // PoB's Settings.xml: the same root, no build.
+        assert_eq!(
+            read("<PathOfBuilding2><Mode mode=\"LIST\"/><Accounts/></PathOfBuilding2>"),
+            Err(PobError::NotABuild)
+        );
+        assert!(read("<PathOfBuilding2><Build level=\"1\"").is_err());
+        assert!(read("<PathOfBuilding2><Build level=\"1\"/></PathOfBuilding2>").is_ok());
     }
 
     #[test]
@@ -940,6 +972,28 @@ Item Level: 81
                 ("+15 Str".to_owned(), None),
             ]
         );
+    }
+
+    #[test]
+    fn a_resistance_below_its_cap_is_never_uncapped() {
+        let mut b = read(BUILD).unwrap();
+        let less = |stat| Delta {
+            stat,
+            yours: 20.0,
+            this: 5.0,
+            note: None,
+        };
+        // The fixture's chaos res is -3%: no cap to lose.
+        assert_eq!(note(&less("chaos res"), &b), None);
+        // Exactly at the cap: any loss uncaps.
+        b.stats.insert("FireResistOverCap".into(), 0.0);
+        assert_eq!(
+            note(&less("fire res"), &b).as_deref(),
+            Some("uncaps you by 15%")
+        );
+        // Below it: nothing.
+        b.stats.insert("FireResist".into(), 60.0);
+        assert_eq!(note(&less("fire res"), &b), None);
     }
 
     #[test]

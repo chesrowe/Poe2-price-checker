@@ -13,12 +13,14 @@
 //! it may write and remove files only there, and the network library is
 //! never loaded.
 
+use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -39,7 +41,9 @@ pub fn find(setting: &str) -> Result<PathBuf> {
     let dir = if setting.trim().is_empty() {
         default_dir().context("no AppData folder")?
     } else {
-        PathBuf::from(setting.trim())
+        // Absolute: the helper starts in it, and PoB loads from it.
+        std::path::absolute(setting.trim())
+            .with_context(|| format!("the PoB install {}", setting.trim()))?
     };
     if !dir.join("Launch.lua").is_file() || !dir.join("lua51.dll").is_file() {
         bail!(
@@ -139,6 +143,8 @@ impl WideNul for std::ffi::OsStr {
 const START_TIMEOUT: Duration = Duration::from_secs(90);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const COMPARE_TIMEOUT: Duration = Duration::from_secs(30);
+/// PoB's printed lines kept to explain a stop.
+const KEEP_PRINTED: usize = 6;
 
 /// Don't open a console window for the helper.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -148,6 +154,12 @@ pub struct Calc {
     child: Child,
     stdin: ChildStdin,
     lines: Receiver<String>,
+    /// PoB's last few printed lines: why it stopped, if it did.
+    printed: Arc<Mutex<VecDeque<String>>>,
+    /// Stopped by us (a late answer): not to be used again.
+    stopped: bool,
+    /// The install it runs (the setting as given, to tell a change).
+    pub install: String,
     /// The build loaded, by file and modified time.
     loaded: Option<(PathBuf, SystemTime)>,
     pub build: Option<CalcBuild>,
@@ -173,28 +185,43 @@ impl Calc {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .context("starting the Path of Building helper")?;
+        // Bound to this program: if it ends while PoB is stuck, Windows
+        // ends the helper too.
+        if let Err(e) = bind_to_us(&child) {
+            tracing::warn!(error = %e, "the PoB helper isn't bound to the app");
+        }
         let stdin = child.stdin.take().context("no helper stdin")?;
         let stdout = child.stdout.take().context("no helper stdout")?;
         let stderr = child.stderr.take().context("no helper stderr")?;
         let (tx, lines) = channel();
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
+            for line in lossy_lines(stdout) {
                 if tx.send(line).is_err() {
                     break;
                 }
             }
         });
-        // What PoB prints, in our log.
+        // What PoB prints, in our log; the last lines kept for errors.
+        let printed = Arc::new(Mutex::new(VecDeque::new()));
+        let kept = Arc::clone(&printed);
         std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            for line in lossy_lines(stderr) {
                 tracing::debug!(target: "pob", "{line}");
+                if let Ok(mut kept) = kept.lock() {
+                    if kept.len() == KEEP_PRINTED {
+                        kept.pop_front();
+                    }
+                    kept.push_back(line);
+                }
             }
         });
         let mut calc = Calc {
             child,
             stdin,
             lines,
+            printed,
+            stopped: false,
+            install: String::new(),
             loaded: None,
             build: None,
         };
@@ -209,16 +236,42 @@ impl Calc {
         let line = match self.lines.recv_timeout(timeout) {
             Ok(line) => line,
             Err(RecvTimeoutError::Timeout) => {
-                let _ = self.child.kill();
+                self.stop();
                 bail!("no answer within {}s", timeout.as_secs());
             }
             Err(RecvTimeoutError::Disconnected) => {
+                // Its output closed: it is ending, or must be made to.
+                let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                while matches!(self.child.try_wait(), Ok(None))
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                let _ = self.child.kill();
                 let status = self.child.wait().ok();
-                bail!("the helper stopped ({status:?}); its log is at debug level");
+                self.stopped = true;
+                // The reader may still hold the last lines for a moment.
+                std::thread::sleep(Duration::from_millis(100));
+                let printed = self
+                    .printed
+                    .lock()
+                    .map(|p| p.iter().cloned().collect::<Vec<_>>().join("\n"))
+                    .unwrap_or_default();
+                let status = status.map(|s| s.to_string()).unwrap_or_default();
+                if printed.is_empty() {
+                    bail!("the helper stopped ({status})");
+                }
+                bail!("the helper stopped ({status}): {printed}");
             }
         };
-        let v: Value = serde_json::from_str(&line)
-            .with_context(|| format!("not an answer: {}", short(&line)))?;
+        let v: Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(_) => {
+                // Out of step with its answers: not to be trusted again.
+                self.stop();
+                bail!("not an answer: {}", short(&line));
+            }
+        };
         if v["ok"].as_bool() != Some(true) {
             bail!(
                 "{}",
@@ -240,6 +293,9 @@ impl Calc {
 
     /// Loads the build file, unless it's the one loaded and unchanged.
     pub fn load(&mut self, path: &Path) -> Result<&CalcBuild> {
+        // PoB runs in its own folder: a relative path would mean another file.
+        let path =
+            &std::path::absolute(path).with_context(|| format!("the build {}", path.display()))?;
         let modified = std::fs::metadata(path)
             .and_then(|m| m.modified())
             .with_context(|| format!("reading {}", path.display()))?;
@@ -270,16 +326,21 @@ impl Calc {
         serde_json::from_value(v["slots"].clone()).context("PoB's item answer")
     }
 
-    /// Whether the helper still runs.
+    /// Whether the helper still runs and can be used.
     pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        !self.stopped && matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn stop(&mut self) {
+        self.stopped = true;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
 impl Drop for Calc {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.stop();
     }
 }
 
@@ -315,12 +376,14 @@ impl Service {
             .name("pob-calc".into())
             .spawn(move || {
                 let mut calc: Option<Calc> = None;
-                let mut failed: Option<(String, std::time::Instant, String)> = None;
+                let mut memo = Memo::default();
                 while let Ok(mut job) = rx.recv() {
                     while let Ok(newer) = rx.try_recv() {
                         job = newer;
                     }
-                    let result = run(&mut calc, &mut failed, &job);
+                    let result = run(&mut calc, &mut memo, &job, &|job: &Job| {
+                        find(&job.pob_dir).and_then(|dir| Calc::start(&dir, &job.calc_dir))
+                    });
                     if let Err(e) = &result {
                         tracing::warn!(error = %e, "Path of Building's calculation");
                     }
@@ -341,11 +404,39 @@ impl Service {
     }
 }
 
+/// Failures not to repeat: a start that failed lately for an install, and
+/// a build file whose load stopped the helper (until the file changes).
+#[derive(Default)]
+struct Memo {
+    failed_start: Option<(String, std::time::Instant, String)>,
+    /// The build file, its modified time and the install it stopped.
+    bad_build: Option<(PathBuf, SystemTime, String, String)>,
+}
+
+/// Does one job, starting the helper first (with `start`) if it isn't
+/// running, unless that failed lately for the same install or the build
+/// stopped it last time.
 fn run(
     calc: &mut Option<Calc>,
-    failed: &mut Option<(String, std::time::Instant, String)>,
+    memo: &mut Memo,
     job: &Job,
+    start: &dyn Fn(&Job) -> Result<Calc>,
 ) -> Result<CalcAnswer, String> {
+    let modified = std::fs::metadata(&job.build)
+        .and_then(|m| m.modified())
+        .ok();
+    if let (Some((path, at, install, e)), Some(t)) = (memo.bad_build.as_ref(), modified)
+        && *path == job.build
+        && *at == t
+        && *install == job.pob_dir
+    {
+        return Err(e.clone());
+    }
+    let failed = &mut memo.failed_start;
+    // The install setting changed: the old helper gives way.
+    if calc.as_ref().is_some_and(|c| c.install != job.pob_dir) {
+        *calc = None;
+    }
     if !calc.as_mut().is_some_and(Calc::alive) {
         *calc = None;
         if let Some((dir, at, e)) = failed.as_ref()
@@ -354,9 +445,10 @@ fn run(
         {
             return Err(e.clone());
         }
-        let started = find(&job.pob_dir).and_then(|dir| Calc::start(&dir, &job.calc_dir));
+        let started = start(job);
         match started {
-            Ok(c) => {
+            Ok(mut c) => {
+                c.install = job.pob_dir.clone();
                 tracing::info!("Path of Building's calculations are ready");
                 *calc = Some(c);
                 *failed = None;
@@ -371,19 +463,73 @@ fn run(
     let Some(c) = calc.as_mut() else {
         return Err("no helper".to_owned());
     };
-    let answer = (|| {
-        let build = c.load(&job.build)?.clone();
-        let slots = match &job.item {
-            Some(item) => c.compare(item)?,
-            None => Vec::new(),
-        };
-        anyhow::Ok(CalcAnswer { build, slots })
-    })();
-    let dead = answer.is_err() && !c.alive();
-    if dead {
+    let build = match c.load(&job.build) {
+        Ok(b) => b.clone(),
+        Err(e) => {
+            let e = format!("{e:#}");
+            if !c.alive() {
+                *calc = None;
+                // The build stopped PoB (too long, or worse): not tried
+                // again until it's saved again.
+                if let Some(t) = modified {
+                    memo.bad_build = Some((job.build.clone(), t, job.pob_dir.clone(), e.clone()));
+                }
+            }
+            return Err(e);
+        }
+    };
+    let slots = match &job.item {
+        Some(item) => c.compare(item),
+        None => Ok(Vec::new()),
+    };
+    if slots.is_err() && !c.alive() {
         *calc = None;
     }
-    answer.map_err(|e| format!("{e:#}"))
+    slots
+        .map(|slots| CalcAnswer { build, slots })
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Puts the helper in a job that ends with this program: the job's handle
+/// is ours alone and closes when we exit, killing what's in it.
+fn bind_to_us(child: &Child) -> Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+    let job = our_job().context("no job object")?;
+    // SAFETY: both handles are valid: the job's is kept for the program's
+    // life, the child's is owned by `child` for the duration of the call.
+    unsafe { AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())) }
+        .context("assigning the helper to the job")
+}
+
+/// The program's one kill-on-close job, made on first use.
+fn our_job() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    static JOB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    let job = JOB.get_or_init(|| {
+        // SAFETY: plain Win32 calls; the info struct outlives the call and
+        // its size is passed. The handle is kept (never closed) for the
+        // life of the program, as the job's kill-on-close needs.
+        unsafe {
+            let job = CreateJobObjectW(None, windows::core::PCWSTR::null()).ok()?;
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            )
+            .ok()?;
+            Some(job.0 as usize)
+        }
+    });
+    job.map(|j| HANDLE(j as *mut c_void))
 }
 
 /// The program to run as the helper: this one (its `pob-calc` mode). A
@@ -405,7 +551,29 @@ fn helper_exe() -> Result<PathBuf> {
 /// A path as PoB's Lua wants it: no `\\?\` prefix, forward slashes.
 fn plain(path: &Path) -> String {
     let s = path.to_string_lossy();
-    s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\\', "/")
+    let s = match s.strip_prefix(r"\\?\UNC\") {
+        // A network share: \\server\share.
+        Some(share) => format!(r"\\{share}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_owned(),
+    };
+    s.replace('\\', "/")
+}
+
+/// A pipe's lines, a bad byte or a stray `\r` no reason to stop reading.
+fn lossy_lines(pipe: impl std::io::Read) -> impl Iterator<Item = String> {
+    let mut reader = BufReader::new(pipe);
+    std::iter::from_fn(move || {
+        let mut buf = Vec::new();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => {
+                while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                    buf.pop();
+                }
+                Some(String::from_utf8_lossy(&buf).into_owned())
+            }
+        }
+    })
 }
 
 fn short(s: &str) -> String {
@@ -423,6 +591,20 @@ mod tests {
             "C:/Users/x/cache/pob-calc"
         );
         assert_eq!(plain(Path::new(r"D:\a b\c.xml")), "D:/a b/c.xml");
+        assert_eq!(
+            plain(Path::new(r"\\?\UNC\server\share\cache")),
+            "//server/share/cache"
+        );
+    }
+
+    #[test]
+    fn a_bad_byte_doesn_t_stop_the_reading() {
+        let pipe: &[u8] = b"{\"ok\":true}\r\nname \xff\xfe here\nlast";
+        let lines: Vec<String> = lossy_lines(pipe).collect();
+        assert_eq!(
+            lines,
+            ["{\"ok\":true}", "name \u{fffd}\u{fffd} here", "last"]
+        );
     }
 
     #[test]
@@ -442,21 +624,137 @@ mod tests {
         assert!(find(d).unwrap_err().to_string().contains("start it once"));
     }
 
+    fn job(id: u64, dir: &Path, item: bool) -> Job {
+        Job {
+            id,
+            pob_dir: dir.to_string_lossy().into_owned(),
+            calc_dir: dir.join("calc"),
+            build: dir.join("b.xml"),
+            item: item.then(|| "Rarity: Rare".to_owned()),
+        }
+    }
+
     #[test]
-    fn no_install_fails_fast_and_is_not_tried_again_at_once() {
+    fn a_failed_start_is_remembered_not_tried_again_in_a_loop() {
+        let dir = tempfile::tempdir().unwrap();
+        let starts = std::cell::Cell::new(0);
+        let start = |_: &Job| -> Result<Calc> {
+            starts.set(starts.get() + 1);
+            bail!("no Path of Building here")
+        };
+        let (mut calc, mut memo) = (None, Memo::default());
+        let first = run(&mut calc, &mut memo, &job(1, dir.path(), true), &start);
+        assert_eq!(first.unwrap_err(), "no Path of Building here");
+        let again = run(&mut calc, &mut memo, &job(2, dir.path(), true), &start);
+        assert_eq!(again.unwrap_err(), "no Path of Building here");
+        assert_eq!(starts.get(), 1);
+        // Another install folder is tried at once.
+        let other = tempfile::tempdir().unwrap();
+        let _ = run(&mut calc, &mut memo, &job(3, other.path(), true), &start);
+        assert_eq!(starts.get(), 2);
+        // And the same one again, once the wait is over.
+        if let Some((_, at, _)) = memo.failed_start.as_mut() {
+            *at = at.checked_sub(RETRY_AFTER).unwrap_or(*at);
+        }
+        let _ = run(&mut calc, &mut memo, &job(4, other.path(), true), &start);
+        assert_eq!(starts.get(), 3);
+    }
+
+    /// A "helper" that is gone at once: every request to it fails and
+    /// leaves it dead, as a build that stops PoB would.
+    fn dead_helper(install: &Path) -> Calc {
+        let mut child = Command::new("cmd")
+            .args(["/c", "exit 0"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let _ = child.wait();
+        let (_, lines) = channel();
+        Calc {
+            child,
+            stdin,
+            lines,
+            printed: Arc::default(),
+            stopped: false,
+            install: install.to_string_lossy().into_owned(),
+            loaded: None,
+            build: None,
+        }
+    }
+
+    #[test]
+    fn a_build_that_stops_pob_is_not_loaded_again_until_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let j = job(1, dir.path(), true);
+        std::fs::write(&j.build, "<PathOfBuilding2/>").unwrap();
+        let starts = std::cell::Cell::new(0);
+        let start = |job: &Job| -> Result<Calc> {
+            starts.set(starts.get() + 1);
+            Ok(dead_helper(Path::new(&job.pob_dir)))
+        };
+        let mut memo = Memo::default();
+        let mut calc = None;
+        // The helper started dies on the load.
+        assert!(run(&mut calc, &mut memo, &j, &start).is_err());
+        assert_eq!(starts.get(), 1);
+        assert!(calc.is_none());
+        // Unchanged: answered from memory, no new helper.
+        assert!(run(&mut calc, &mut memo, &job(2, dir.path(), true), &start).is_err());
+        assert_eq!(starts.get(), 1);
+        // The file saved again, same install: tried again.
+        let later = SystemTime::now() + Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&j.build)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(run(&mut calc, &mut memo, &job(3, dir.path(), true), &start).is_err());
+        assert_eq!(starts.get(), 2);
+        // Remembered again, unchanged since: not tried.
+        assert!(run(&mut calc, &mut memo, &job(4, dir.path(), true), &start).is_err());
+        assert_eq!(starts.get(), 2);
+        // Another install: tried, without the file changing.
+        let other = tempfile::tempdir().unwrap();
+        let mut moved = job(5, other.path(), true);
+        moved.build = j.build.clone();
+        let _ = run(&mut calc, &mut memo, &moved, &start);
+        assert_eq!(starts.get(), 3);
+    }
+
+    #[test]
+    fn a_helper_is_bound_to_the_app() {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::IsProcessInJob;
+        let mut child = Command::new("cmd")
+            .args(["/c", "ping -n 5 127.0.0.1 >nul"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        bind_to_us(&child).unwrap();
+        let mut inside = windows::core::BOOL(0);
+        // SAFETY: the child's handle is valid while `child` lives.
+        // In our job, not just any (a test runner may run in one).
+        let job = our_job().unwrap();
+        unsafe { IsProcessInJob(HANDLE(child.as_raw_handle()), Some(job), &mut inside) }.unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(inside.as_bool());
+    }
+
+    #[test]
+    fn the_service_answers_each_panel_and_wakes_it() {
         let (wake_tx, wake_rx) = channel();
         let service = Service::new(move || {
             let _ = wake_tx.send(());
         });
         let none = tempfile::tempdir().unwrap();
-        let job = |id| Job {
-            id,
-            pob_dir: none.path().to_string_lossy().into_owned(),
-            calc_dir: none.path().join("calc"),
-            build: none.path().join("b.xml"),
-            item: Some("Rarity: Rare".to_owned()),
-        };
-        service.ask(job(7));
+        service.ask(job(7, none.path(), true));
         let (id, answer) = service
             .answers
             .recv_timeout(Duration::from_secs(10))
@@ -464,19 +762,8 @@ mod tests {
         assert_eq!(id, 7);
         assert!(answer.unwrap_err().contains("no Path of Building"));
         assert!(wake_rx.recv_timeout(Duration::from_secs(5)).is_ok());
-        // The failure is remembered, not tried again in a loop.
-        service.ask(job(8));
-        let (id, answer) = service
-            .answers
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap();
-        assert_eq!(id, 8);
-        assert!(answer.is_err());
         // A warm-up (no item) sends nothing back.
-        service.ask(Job {
-            item: None,
-            ..job(9)
-        });
+        service.ask(job(9, none.path(), false));
         assert!(
             service
                 .answers
@@ -497,6 +784,12 @@ mod tests {
         let mut watched = crate::pob::Watched::default();
         watched.current("").unwrap();
         let path = watched.path().unwrap().to_owned();
+        // A broken build first: an error, and the helper still works after.
+        let broken = cache.path().join("broken.xml");
+        std::fs::write(&broken, "<PathOfBuilding2><Build level=\"1\"").unwrap();
+        let err = calc.load(&broken).map(|_| ()).unwrap_err();
+        println!("broken build: {err:#}");
+        assert!(calc.alive());
         let b = calc.load(&path).unwrap().clone();
         println!("{b:?}");
         let ring = "Item Class: Rings\nRarity: Rare\nTest Coil\nRuby Ring\n--------\nItem Level: 80\n--------\n+25% to Fire Resistance (implicit)\n--------\n+80 to maximum Life\n+30% to Cold Resistance\n";

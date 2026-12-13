@@ -14,8 +14,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-/// Give up when no answer has come by then.
-const TIMEOUT: Duration = Duration::from_secs(60);
+/// Give up when no answer has come by then: long enough for Path of
+/// Building's helper to start, load the build and answer (90 + 60 + 30 s at
+/// worst).
+const TIMEOUT: Duration = Duration::from_secs(200);
 /// After the answer, let the window be sized, placed and drawn.
 const SETTLE: Duration = Duration::from_millis(1000);
 const SETTLE_FRAMES: u32 = 10;

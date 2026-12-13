@@ -32,15 +32,27 @@ function print(...)
 	stderr:write(table.concat(parts, "\t"), "\n")
 end
 
--- Writing, removing and spawning, kept to our own folder.
+-- Writing, removing and spawning, kept to our own folder: a path is
+-- inside when it starts with the folder and climbs nowhere (no `..`).
 local function inside(path)
 	local p = tostring(path):gsub("\\", "/")
+	for part in p:gmatch("[^/]+") do
+		if part == ".." then return false end
+	end
 	return p:sub(1, #SANDBOX + 1):lower() == (SANDBOX .. "/"):lower()
 end
 local raw_open = io.open
 io.open = function(path, mode)
 	mode = mode or "r"
-	if mode:find("[wa+]") and not inside(path) then
+	-- PoB's settings (its sign-in) outside our folder: never opened, even
+	-- to read (a portable or dev PoB looks for them beside itself).
+	local name = tostring(path):gsub("\\", "/"):match("([^/]*)$") or ""
+	if name:lower():match("^settings%.xml") and not inside(path) then
+		return nil, "poe2-pricer: PoB's own settings are never read"
+	end
+	-- Outside the folder only plain reading: no writing, and none of the C
+	-- runtime's other flags (`D` deletes the file when it is closed).
+	if not mode:match("^r[bt]?$") and not inside(path) then
 		return nil, "poe2-pricer: writing outside its folder is refused: " .. tostring(path)
 	end
 	return raw_open(path, mode)
@@ -58,8 +70,38 @@ os.rename = function(from, to)
 	end
 	return raw_rename(from, to)
 end
+local raw_output = io.output
+io.output = function(file)
+	if type(file) == "string" and not inside(file) then
+		error("poe2-pricer: writing outside its folder is refused: " .. file)
+	end
+	return raw_output(file)
+end
 os.execute = nil
 io.popen = nil
+-- Native code: only the two modules PoB's calculations use, from PoB's
+-- own folder (the working folder); no other DLL is loaded, LuaJIT's FFI
+-- stays out, and so do sockets.
+local raw_loadlib = package.loadlib
+local NATIVE = { ["lua-utf8"] = "luaopen_utf8", lzip = "luaopen_lzip" }
+for name, open in pairs(NATIVE) do
+	package.preload[name] = function()
+		local loader, err = raw_loadlib("./" .. name .. ".dll", open)
+		if not loader then error("poe2-pricer: loading " .. name .. ": " .. tostring(err)) end
+		return loader(name)
+	end
+end
+package.loadlib = nil
+package.cpath = ""
+-- The searchers for native modules go too (a cpath set again finds none).
+package.loaders[4] = nil
+package.loaders[3] = nil
+package.loaded.ffi = nil
+package.preload.ffi = nil
+-- What could reach the guarded functions' originals (upvalues, the
+-- registry) goes; PoB uses none of the debug library.
+debug = { traceback = debug.traceback, getinfo = debug.getinfo }
+package.loaded.debug = debug
 os.exit = function()
 	error("poe2-pricer: os.exit refused")
 end
@@ -180,6 +222,9 @@ local l_require = require
 function require(name)
 	-- The network library is never loaded: nothing here goes online.
 	if name == "lcurl.safe" or name == "lcurl" then return nil end
+	if name == "ffi" or name == "socket" or name:match("^socket%.") then
+		error("poe2-pricer: module " .. name .. " is refused")
+	end
 	return l_require(name)
 end
 
@@ -195,8 +240,31 @@ dofile("Launch.lua")
 __mainObject__.continuousIntegrationMode = nil
 runCallback("OnInit")
 runCallback("OnFrame")
+-- PoB's error prompt as one line: "Error:" and the key help dropped.
+local function prompt_text(msg)
+	local text = StripEscapes(msg)
+	text = text:gsub("^%s*Error:%s*", "")
+	text = text:gsub("%s*Press Enter.*$", "")
+	text = text:gsub("%s*\n%s*", " ")
+	return text
+end
+
+-- PoB's own error first: it says why better than anything after it.
+-- (These start-up replies are prefixed "Path of Building didn't start" by
+-- the program.)
 if __mainObject__.promptMsg then
-	reply({ ok = false, error = "Path of Building didn't start: " .. StripEscapes(__mainObject__.promptMsg) })
+	reply({ ok = false, error = prompt_text(__mainObject__.promptMsg) })
+	return
+end
+local userPath = __mainObject__.main and __mainObject__.main.userPath
+if not userPath then
+	reply({ ok = false, error = "no main module" })
+	return
+end
+-- PoB keeps its settings and builds in our folder, or it doesn't run (a
+-- portable or dev install would use its own folder, or a drive's root).
+if not inside(userPath .. "x") then
+	reply({ ok = false, error = "use an installed PoB: this one (portable or dev) keeps its settings beside itself" })
 	return
 end
 
@@ -207,7 +275,8 @@ end
 -- The stat a build's damage is told by, and its value, from an output.
 local DPS_STATS = { "FullDPS", "CombinedDPS", "TotalDPS", "TotalDotDPS", "TotalDot", "AverageDamage" }
 local function headline(output, minion)
-	local out = minion and output.Minion or output
+	local out = output
+	if minion then out = output.Minion end
 	if not out then return nil end
 	for _, stat in ipairs(DPS_STATS) do
 		local v = out[stat]
@@ -234,13 +303,17 @@ local ops = {}
 
 function ops.load(req)
 	local f, err = raw_open(req.path, "r")
-	if not f then error("can't read " .. tostring(req.path) .. ": " .. tostring(err)) end
+	if not f then error("can't read " .. tostring(req.path) .. ": " .. tostring(err), 0) end
 	local xml = f:read("*a")
 	f:close()
+	-- An earlier error's prompt stays until a key dismisses it, and none
+	-- ever will here: clear it, or every load after would fail with it.
+	__mainObject__.promptMsg = nil
+	__mainObject__.promptFunc = nil
 	__mainObject__.main:SetMode("BUILD", false, req.name or "", xml)
 	runCallback("OnFrame")
 	if __mainObject__.promptMsg then
-		error(StripEscapes(__mainObject__.promptMsg))
+		error(prompt_text(__mainObject__.promptMsg), 0)
 	end
 	local b = build()
 	local base = b.calcsTab.mainOutput
@@ -273,7 +346,7 @@ function ops.compare(req)
 	local itemsTab = b.itemsTab
 	local item = new("Item", req.item)
 	if not item.base then
-		error("Path of Building couldn't read the item")
+		error("Path of Building couldn't read the item", 0)
 	end
 	item:NormaliseQuality()
 	item:BuildModList()
@@ -299,7 +372,10 @@ function ops.compare(req)
 					lines[#lines + 1] = { text = text, good = good }
 				end
 			end
-			local _, new_dps = headline(output, minion)
+			-- The same stat as before, even if it fell to nothing.
+			local after = output
+			if minion then after = output.Minion end
+			local new_dps = base_stat and after and after[base_stat] or nil
 			slots[#slots + 1] = {
 				slot = slot.slotName,
 				replacing = worn and worn.name or nil,

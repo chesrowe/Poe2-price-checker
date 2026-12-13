@@ -22,6 +22,8 @@ pub fn default_folder() -> Option<PathBuf> {
 
 /// The most build files looked at under a folder (PoB allows subfolders).
 const MAX_FILES: usize = 2000;
+/// Folder entries looked at, at most (a setting naming a whole drive).
+const MAX_ENTRIES: usize = 50_000;
 /// The most builds read to find one with gear on.
 const MAX_READ: usize = 20;
 
@@ -44,24 +46,41 @@ pub fn candidates(setting: &str) -> Vec<(PathBuf, SystemTime)> {
             .unwrap_or(SystemTime::UNIX_EPOCH)
     };
     if path.is_file() {
+        if is_pob_settings(&path) {
+            return Vec::new();
+        }
         let t = modified(&path);
         return vec![(path, t)];
     }
     let mut found = Vec::new();
+    let mut seen = 0usize;
     let mut stack = vec![path];
-    while let Some(dir) = stack.pop() {
+    'walk: while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
-        for entry in entries.flatten() {
+        let entries: Vec<_> = entries.flatten().collect();
+        // A folder holding PoB's Settings.xml is PoB's own: its loose files
+        // (copies of the settings a sync left, like `Settings-PC.xml`) are
+        // never builds; only its folders (Builds) are looked in.
+        let pob_s_own = entries.iter().any(|e| settings_named(&e.path()));
+        for entry in entries {
+            seen += 1;
+            if seen > MAX_ENTRIES {
+                break 'walk;
+            }
             let path = entry.path();
             let Ok(meta) = entry.metadata() else { continue };
             if meta.is_dir() {
                 stack.push(path);
-            } else if found.len() < MAX_FILES
+            } else if !pob_s_own
                 && path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+                // By name (a walk sees each file's own name); a link's
+                // target too.
+                && !settings_named(&path)
+                && !(meta.file_type().is_symlink() && is_pob_settings(&path))
             {
                 let t = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
                 found.push((path, t));
@@ -69,11 +88,37 @@ pub fn candidates(setting: &str) -> Vec<(PathBuf, SystemTime)> {
         }
     }
     found.sort_by_key(|f| std::cmp::Reverse(f.1));
+    found.truncate(MAX_FILES);
     found
+}
+
+/// PoB's own settings file (it holds PoB's sign-in): never a build, never
+/// opened, even when the setting names PoB's folder or the file itself.
+fn is_pob_settings(path: &Path) -> bool {
+    // The name as given, then as the file system resolves it (a link; no
+    // data is read for that).
+    settings_named(path) || std::fs::canonicalize(path).is_ok_and(|p| settings_named(&p))
+}
+
+/// Named Settings.xml, as Windows spells it more ways: a trailing dot or
+/// space, a `::$DATA` stream. (No 8.3 alias exists: the name already fits.)
+fn settings_named(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| {
+        let n = n.to_string_lossy();
+        let n = n.split(':').next().unwrap_or_default();
+        n.trim_end_matches(['.', ' '])
+            .eq_ignore_ascii_case("Settings.xml")
+    })
 }
 
 /// Reads a build file.
 pub fn load(path: &Path) -> Result<Build> {
+    if is_pob_settings(path) {
+        anyhow::bail!(
+            "{} is Path of Building's settings file, not a build (it is never read)",
+            path.display()
+        );
+    }
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     pob::read(&text).with_context(|| path.display().to_string())
@@ -84,7 +129,9 @@ pub fn load(path: &Path) -> Result<Build> {
 /// when its modified time changes.
 #[derive(Default)]
 pub struct Watched {
-    read: HashMap<PathBuf, (SystemTime, Arc<Build>)>,
+    /// Each file read, by its modified time: the build, or why it isn't
+    /// one (not read again until it changes).
+    read: HashMap<PathBuf, (SystemTime, Result<Arc<Build>, String>)>,
     chosen: Option<PathBuf>,
     /// Why there is none (shown in Settings), once looked for.
     pub problem: Option<String>,
@@ -107,21 +154,26 @@ impl Watched {
         let mut first_read = None;
         let mut problem = None;
         for (path, modified) in found.into_iter().take(MAX_READ) {
-            let build = match self.read.get(&path) {
-                Some((t, b)) if *t == modified => Arc::clone(b),
-                _ => match load(&path) {
+            let fresh = self.read.get(&path).is_some_and(|(t, _)| *t == modified);
+            if !fresh {
+                let read = match load(&path) {
                     Ok(b) => {
                         tracing::info!(build = %path.display(), "read a Path of Building build");
-                        let b = Arc::new(b);
-                        self.read.insert(path.clone(), (modified, Arc::clone(&b)));
-                        b
+                        Ok(Arc::new(b))
                     }
                     Err(e) => {
                         tracing::warn!(error = format!("{e:#}"), "could not read a PoB build");
-                        problem.get_or_insert(format!("{e:#}"));
-                        continue;
+                        Err(format!("{e:#}"))
                     }
-                },
+                };
+                self.read.insert(path.clone(), (modified, read));
+            }
+            let build = match &self.read[&path].1 {
+                Ok(b) => Arc::clone(b),
+                Err(e) => {
+                    problem.get_or_insert(e.clone());
+                    continue;
+                }
             };
             if !build.equipped().is_empty() {
                 self.chosen = Some(path);
@@ -151,8 +203,6 @@ impl Watched {
     }
 }
 
-/// `poe2-pricer pob`: the build's character and gear, and with an item,
-/// how it compares.
 /// Where Path of Building's calculations run from (`pob --dps`).
 pub struct CalcPlace {
     /// The config's `pob_dir` (empty: the usual install).
@@ -161,6 +211,8 @@ pub struct CalcPlace {
     pub calc_dir: PathBuf,
 }
 
+/// `poe2-pricer pob`: the build's character and gear, and with an item,
+/// how it compares (and with `calc`, what PoB's own calculation says).
 pub fn run(
     setting: &str,
     file: Option<&Path>,
@@ -378,6 +430,39 @@ mod tests {
                 .unwrap()
                 .contains("not a Path of Building build")
         );
+    }
+
+    #[test]
+    fn pob_s_settings_file_is_never_a_build() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("Builds")).unwrap();
+        let build = dir.path().join("Builds").join("b.xml");
+        std::fs::copy(FIXTURE, &build).unwrap();
+        // Newer, and built like a build: still left out, never opened.
+        let settings = dir.path().join("SETTINGS.xml");
+        std::fs::copy(FIXTURE, &settings).unwrap();
+        touch(&settings, 60);
+        // A sync's copy of it, beside it: left out too.
+        let copy = dir.path().join("Settings-DESKTOP.xml");
+        std::fs::copy(FIXTURE, &copy).unwrap();
+        touch(&copy, 90);
+        let folder = dir.path().to_str().unwrap();
+        let listed: Vec<PathBuf> = candidates(folder).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(listed, vec![build]);
+        assert!(candidates(settings.to_str().unwrap()).is_empty());
+        // Nor by another spelling, nor through `--file`.
+        let s = settings.to_str().unwrap();
+        let mut others = vec![s.to_owned()];
+        if cfg!(windows) {
+            others.extend([format!("{s}."), format!("{s} "), format!("{s}::$DATA")]);
+        }
+        for other in others {
+            assert!(candidates(&other).is_empty(), "{other}");
+            let err = load(Path::new(&other)).unwrap_err().to_string();
+            assert!(err.contains("settings file"), "{other}: {err}");
+        }
+        let err = load(&settings).unwrap_err().to_string();
+        assert!(err.contains("settings file"), "{err}");
     }
 
     #[test]

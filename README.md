@@ -181,10 +181,15 @@ pictures, dump every widget with its place, dump the app's state as JSON,
 and check what shows (`expect`, `expect_text`, `expect_gone`,
 `expect_opened`). The steps are listed at the top of
 `crates/pricer-app/src/gui/harness.rs`. Input goes to the app alone: the
-Windows cursor doesn't move and the window never takes the keyboard. Links
+Windows cursor doesn't move and the window never takes the keyboard. A
+hover or click acts only on a widget egui has under the pointer: one
+scrolled out of view fails the step until a `scroll` brings it in. Links
 are noted, not opened; a session is never saved or forgotten. Each step's
 result goes to `transcript.jsonl`; a failing step saves `failed.png`, the
-widgets and the state, and the command exits non-zero.
+widgets and the state, and the command exits non-zero. Run on its own,
+`harness` uses your real config and cache, so a script that clicks Save in
+the Settings or changes the Market's favourites changes them for real; give
+`--config` and `--cache-dir` to keep a run apart.
 `scripts/harness_mock.py` runs a script against the stand-in sites with a
 scratch config and cache. `scripts/fake_client_log.py` appends lines in the
 game's log format (a short session, or lines of your own) for `log --follow`

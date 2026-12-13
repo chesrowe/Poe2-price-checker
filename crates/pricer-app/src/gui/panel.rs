@@ -1285,9 +1285,6 @@ fn take_forced_filler_tooltip(ctx: &egui::Context) -> bool {
     ctx.data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(false)
 }
 
-/// The waystone check: each mod with its mark, the mods to avoid in red and
-/// the ones wanted in green. A mark is a button: a click moves the mod to
-/// the next list (none, avoid, want), kept in the config.
 /// "vs your Gloves (Grim Grasp): +40 armour · -30% fire res (uncaps you
 /// by 10%)": the item against what the Path of Building build wears there.
 /// The worn item's name shows its mods when hovered.
@@ -1436,6 +1433,9 @@ fn pob_slot(ui: &mut Ui, answer: &CalcAnswer, s: &CalcSlot) {
     });
 }
 
+/// The waystone check: each mod with its mark, the mods to avoid in red and
+/// the ones wanted in green. A mark is a button: a click moves the mod to
+/// the next list (none, avoid, want), kept in the config.
 fn waystone_check(ui: &mut Ui, check: &Check) -> Option<Action> {
     let mut action = None;
     let avoid = check.count(Mark::Avoid);
