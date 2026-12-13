@@ -266,11 +266,15 @@ fn ask_pob(
 
 #[cfg(not(windows))]
 fn ask_pob(
-    _place: &CalcPlace,
+    place: &CalcPlace,
     _build: &Path,
     _item_text: &str,
 ) -> Result<(pob::CalcBuild, Vec<pob::CalcSlot>)> {
-    anyhow::bail!("Path of Building's calculations need Windows")
+    anyhow::bail!(
+        "Path of Building's calculations need Windows (PoB install {:?}, folder {})",
+        place.pob_dir,
+        place.calc_dir.display()
+    )
 }
 
 /// `level 92 Witchhunter (Mercenary) · 2450 life · res 75/75/75/-3`.
