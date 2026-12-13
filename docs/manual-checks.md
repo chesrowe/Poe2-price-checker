@@ -329,6 +329,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In the running overlay: PoB starts in the background at launch (the
       log says "Path of Building's calculations are ready"), and the first
       price check's DPS line comes without the start-up wait.
+- [x] A worthless item (2026-12-13, harness, the `fixed` stand-in): a
+      Glass Shank of item level 3 says "Worthless: ... Vendor it." with its
+      1-regal listings counted; an item-level-80 rare with the same listings
+      still says "likely price fixing". In game the user saw a level 1
+      Basket Trap called price-fixed before this.
+- [ ] In game: a campaign item (an act 1 drop) priced: "Worthless", no
+      price-fixing line.
 - [x] After a PoB update (2026-12-13, 0.23.1 to 0.25.0, PoE2 1.0): the
       build loaded and the stats read as before, but trying an item on
       failed with PoB's own error ("Extra argument passed to new()"): 0.25

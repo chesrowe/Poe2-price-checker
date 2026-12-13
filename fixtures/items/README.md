@@ -12,5 +12,8 @@ Clipboard text of items, as the game's advanced copy (Ctrl+Alt+C) gives it.
   `rare_ruby_ring.txt` and `rare_cultist_gauntlets.txt` are hand-written for
   the harness suite (`scripts/harness/`): a ring and gloves to set against
   the gear of `fixtures/pob/build.xml`.
+  `magic_low_level_dagger.txt` (a Glass Shank of Success, item level 3) is
+  hand-written from a screenshot of the user's game: a campaign item the
+  panel should call worthless, not price-fixed.
   Their layout follows the real copies, but they should be replaced with real
   copies from the game when someone is at it (M5's checklist).

@@ -1,0 +1,12 @@
+Item Class: Daggers
+Rarity: Magic
+Glass Shank of Success
+--------
+Physical Damage: 4-7
+Critical Hit Chance: 15.00%
+Attacks per Second: 1.85
+--------
+Item Level: 3
+--------
+{ Suffix Modifier "of Success" (Tier: 8) — Life }
+Gain 4(4-6) Life per enemy killed

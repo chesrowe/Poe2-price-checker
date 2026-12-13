@@ -315,6 +315,10 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
             String::new()
         }
     );
+    if s.worthless {
+        let text = pricer_core::price::worthless_text(Some(&q.plan));
+        let _ = writeln!(out, "  {text}");
+    }
     if s.price_fixed {
         let _ = writeln!(
             out,

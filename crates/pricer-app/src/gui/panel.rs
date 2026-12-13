@@ -749,6 +749,13 @@ fn trade(
                 .color(MUTED),
         );
     }
+    if s.worthless {
+        ui.label(
+            RichText::new(pricer_core::price::worthless_text(Some(plan)))
+                .small()
+                .color(UNSURE),
+        );
+    }
     if s.price_fixed && plan.price_in == PriceIn::Any {
         ui.horizontal_wrapped(|ui| {
             ui.label(

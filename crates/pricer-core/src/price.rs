@@ -229,6 +229,10 @@ pub struct Summary {
     /// Most listings ask for a token amount of some lesser currency: likely
     /// price fixing, which a filter on exalted and divine prices avoids.
     pub price_fixed: bool,
+    /// A low-level item, not a unique, most of whose listings ask the least
+    /// anyone asks: worth nothing much (not price fixing, which it isn't
+    /// then called).
+    pub worthless: bool,
     /// Mods the dearer listings have and the cheaper ones don't.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drivers: Vec<crate::drivers::Driver>,
@@ -240,6 +244,48 @@ pub(crate) const PRICE_CURRENCIES: [&str; 3] = ["exalted", "divine", "chaos"];
 const FIXING_MIN_LISTINGS: usize = 8;
 /// ...and fewer than one in this many is priced in [`PRICE_CURRENCIES`].
 const FIXING_SHARE: usize = 4;
+
+/// Below this item level an item rolls only low tiers (the early
+/// campaign), so a floor price is what it's worth.
+pub const WORTHLESS_BELOW_ILVL: u32 = 45;
+/// The floor: listings asking at most this many exalted orbs.
+const FLOOR_EXALTED: f64 = 2.0;
+
+/// Whether the item is worth nothing much: low-level, not a unique, and at
+/// least three in four of its (at least [`FIXING_MIN_LISTINGS`]) listings
+/// ask no more than the floor.
+fn worthless(
+    listings: &[Listing],
+    plan: Option<&crate::query::QueryPlan>,
+    rates: Option<&Rates>,
+) -> bool {
+    let low = plan.is_some_and(|p| {
+        p.rarity != Some("unique")
+            && p.item_level
+                .as_ref()
+                .is_some_and(|f| f.value < WORTHLESS_BELOW_ILVL)
+    });
+    let Some(floor) = rates.and_then(|r| r.to_primary(FLOOR_EXALTED, "exalted")) else {
+        return false;
+    };
+    let cheap = listings
+        .iter()
+        .filter(|l| l.value.is_some_and(|v| v <= floor * 1.0001))
+        .count();
+    low && listings.len() >= FIXING_MIN_LISTINGS && cheap * 4 >= listings.len() * 3
+}
+
+/// What the panel and `check` say of a [`Summary::worthless`] item.
+pub fn worthless_text(plan: Option<&crate::query::QueryPlan>) -> String {
+    let level = plan
+        .and_then(|p| p.item_level.as_ref())
+        .map(|f| format!(" (item level {})", f.value))
+        .unwrap_or_default();
+    format!(
+        "Worthless: a low-level item{level}, and most listings ask the least anyone asks. \
+         Vendor it."
+    )
+}
 
 /// Whether listings look price-fixed (adapted from EE2's
 /// `isLikelyPriceFixed`, which looks at more listings than a check fetches).
@@ -328,8 +374,10 @@ pub fn summarize(
             l.versus = Some(crate::versus::compare(plan, &l.details));
         }
     }
-    let price_fixed = likely_price_fixed(&listings);
     let plan = facts.plan;
+    let worthless = worthless(&listings, plan, rates);
+    // Token prices on a worthless item are its price, not price fixing.
+    let price_fixed = likely_price_fixed(&listings) && !worthless;
     let estimate = estimate::estimate(&mut listings, price_fixed, facts, rates, display);
     let drivers = plan.map_or_else(Vec::new, |p| crate::drivers::drivers(p, &listings));
     Summary {
@@ -338,6 +386,7 @@ pub fn summarize(
         total,
         inexact,
         price_fixed,
+        worthless,
         drivers,
         listings,
     }
@@ -791,6 +840,66 @@ pub(crate) mod tests {
             "a's 50 ex listing is a third one, at another price"
         );
         assert!(!s.price_fixed);
+    }
+
+    #[test]
+    fn a_low_level_item_at_the_floor_is_worthless_not_price_fixed() {
+        use crate::query::{MinFilter, QueryPlan};
+        // An augmentation at 1.2 exalted: the least anyone asks.
+        let rates = Rates::from_overview(&overview(
+            r#"{"core":{"primary":"divine","rates":{"exalted":400,"chaos":20},
+                "items":[{"id":"divine","name":"Divine Orb"},{"id":"exalted","name":"Exalted Orb"}]},
+                "lines":[{"id":"aug","primaryValue":0.003}],
+                "items":[{"id":"aug","name":"Orb of Augmentation"}]}"#,
+        ))
+        .unwrap();
+        let tokens: Vec<String> = (0..10)
+            .map(|i| listing(&format!("t{i}"), 1.0, "aug"))
+            .collect();
+        let r = fetched(&tokens);
+        let path = format!(
+            "{}/../../fixtures/items/ee2_wand_rare_item.txt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let item = crate::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let options =
+            crate::query::QueryOptions::from_config(&crate::config::Config::default(), None);
+        let base = crate::query::build(&item, &options);
+        let plan = |ilvl: u32, rarity: Option<&'static str>| QueryPlan {
+            item_level: Some(MinFilter {
+                value: ilvl,
+                min: ilvl,
+                enabled: true,
+            }),
+            rarity,
+            ..base.clone()
+        };
+        let summary = |plan: &QueryPlan| {
+            summarize(
+                &r,
+                427,
+                false,
+                Some(&rates),
+                "exalted",
+                SystemTime::now(),
+                SearchFacts {
+                    plan: Some(plan),
+                    ..SearchFacts::default()
+                },
+            )
+        };
+        let low = summary(&plan(1, None));
+        assert!(low.worthless && !low.price_fixed);
+        // Its token prices are its price: counted, not left out.
+        assert!(low.listings.iter().all(|l| l.left_out.is_none()));
+        assert!(low.estimate.is_some());
+        let high = summary(&plan(80, None));
+        assert!(
+            !high.worthless && high.price_fixed,
+            "a high-level item: price fixing"
+        );
+        let unique = summary(&plan(1, Some("unique")));
+        assert!(!unique.worthless, "a low-level unique can be worth a lot");
     }
 
     #[test]

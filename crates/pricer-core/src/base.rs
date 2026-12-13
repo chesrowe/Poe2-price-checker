@@ -148,6 +148,7 @@ mod tests {
             inexact: false,
             listings: Vec::new(),
             price_fixed: false,
+            worthless: false,
             drivers: Vec::new(),
         }
     }

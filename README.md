@@ -238,6 +238,10 @@ trade site shows asking prices, not sales:
   when most listings look price-fixed; the cheapest few when the next one
   up is at least three times dearer (bait or a mistake), as long as three
   listings stay above; and a currency poe.ninja has no rate for.
+- **A worthless item isn't price fixing:** a low-level item (item level
+  under 45, not a unique) whose listings mostly ask the least anyone asks
+  (2 exalted or less) is called worthless ("Vendor it"), and those cheap
+  listings are its price, counted, not left out.
 - **The ten cheapest that are left are weighed:** instant buyout counts
   most, then a seller online, away, offline; a listing from today counts
   more than one weeks old; and a listing whose rolls are like yours counts

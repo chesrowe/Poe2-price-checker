@@ -172,7 +172,10 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   `--no-pob` skips the ones needing PoB). Run it after changing the panel,
   the Settings, the Market or the harness, and add a script there for a
   new feature or a harness fix (`"fails"` for a check that must catch
-  something). `scripts/fake_client_log.py --out <scratchpad>/Client.txt`
+  something). While the user's overlay runs from `target/release`, its exe
+  is locked: build test copies with `CARGO_TARGET_DIR=target/harness` and
+  pass `--exe target/harness/release/poe2-pricer.exe` (never stop the
+  user's overlay). `scripts/fake_client_log.py --out <scratchpad>/Client.txt`
   feeds `log --follow --file`.
 - **PoB's calculations**, run by hand with PoB installed and a build saved:
   `cargo build -p pricer-app && cargo test -p pricer-app

@@ -1,0 +1,53 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/magic_low_level_dagger.txt
+---
+{
+  "class": "Daggers",
+  "rarity": "Magic",
+  "name": "Glass Shank of Success",
+  "base_type": "Glass Shank",
+  "item_level": 3,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "physical_damage": {
+      "min": 4,
+      "max": 7
+    },
+    "critical_hit_chance": 15.0,
+    "attacks_per_second": 1.85
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Success",
+      "tier": 8,
+      "tags": [
+        "Life"
+      ],
+      "lines": [
+        {
+          "text": "Gain 4 Life per enemy killed",
+          "rolls": [
+            {
+              "value": 4.0,
+              "min": 4.0,
+              "max": 6.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

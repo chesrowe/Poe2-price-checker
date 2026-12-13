@@ -744,9 +744,19 @@ impl CalcSlot {
         Some(format!(
             "{sign}{:.1}% DPS ({} -> {})",
             pct.abs(),
-            thousands(self.dps_before?),
-            thousands(self.dps_after?)
+            dps_number(self.dps_before?),
+            dps_number(self.dps_after?)
         ))
+    }
+}
+
+/// A DPS as the panel shows it: `143,455`, but with decimals while it is
+/// small (a new character's `0.55`, `12.3`), so a change still shows.
+pub fn dps_number(v: f64) -> String {
+    match v.abs() {
+        a if a < 10.0 => format!("{v:.2}"),
+        a if a < 100.0 => format!("{v:.1}"),
+        _ => thousands(v),
     }
 }
 
@@ -879,6 +889,9 @@ mod tests {
         assert_eq!(none.dps_text(), None);
         assert_eq!(thousands(-1234567.6), "-1,234,568");
         assert_eq!(thousands(999.0), "999");
+        assert_eq!(dps_number(0.5525), "0.55");
+        assert_eq!(dps_number(12.34), "12.3");
+        assert_eq!(dps_number(262654.6), "262,655");
     }
 
     #[test]
