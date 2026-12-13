@@ -311,6 +311,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       on the next price check.
 - [ ] In game: re-import the character in PoB, save, price an item of a
       changed slot: the panel shows the new gear.
+- [x] PoB's own DPS numbers (2026-12-13): `pob --item --dps` and a harness
+      run against the installed PoB and the user's real build: a test ring
+      came out at -6.8% Full DPS in Ring 1 and -3.8% in Ring 2, with PoB's
+      full tooltip lines on hover; first answer about 4 s (PoB starting),
+      the next item 43 ms. Nothing was written in PoB's install or the
+      user's PoB folder. The live ignored test passes.
+- [ ] In the running overlay: PoB starts in the background at launch (the
+      log says "Path of Building's calculations are ready"), and the first
+      price check's DPS line comes without the start-up wait.
+- [ ] After a PoB update: the DPS line still comes, or the panel says what
+      failed.
 
 ## M7: release (to come)
 

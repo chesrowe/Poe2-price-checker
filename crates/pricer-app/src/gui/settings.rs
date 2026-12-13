@@ -23,6 +23,9 @@ pub struct Settings {
     /// The Path of Building build in use, or why there is none (looked
     /// for once, when the window opens).
     pob_found: String,
+    /// The Path of Building install whose calculations give DPS, or why
+    /// there is none.
+    pob_install: String,
 }
 
 pub enum Outcome {
@@ -52,6 +55,10 @@ impl Settings {
             update_note: None,
             game_found: game_found_hint(pricer_bundle::locate::find(None).as_deref()),
             pob_found: pob_hint(&config.pob_build),
+            pob_install: match crate::pob_calc::find(&config.pob_dir) {
+                Ok(dir) => format!("found: {}", dir.display()),
+                Err(e) => format!("{e:#}"),
+            },
         }
     }
 }
@@ -211,6 +218,14 @@ pub(super) fn contents(
                 );
                 ui.label(RichText::new(&s.pob_found).small().weak());
             });
+            ui.end_row();
+            ui.label("PoB install").on_hover_text(
+                "Path of Building's folder: its own calculations say how an item \
+                 changes your build's DPS, life and defences. It runs without its \
+                 window, offline, and never sees your PoB settings. Empty: the \
+                 usual install",
+            );
+            ui.add(egui::TextEdit::singleline(&mut c.pob_dir).hint_text(&s.pob_install));
             ui.end_row();
             ui.label("");
             ui.checkbox(

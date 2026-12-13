@@ -60,6 +60,10 @@ pub struct Config {
     /// with: a build file, or a folder (its newest build); empty means the
     /// newest build in PoB's own folder.
     pub pob_build: String,
+    /// Path of Building's install folder, whose own calculations say how an
+    /// item changes the build's DPS; empty means the usual one
+    /// (`%APPDATA%\Path of Building Community (PoE2)`).
+    pub pob_dir: String,
 }
 
 impl Default for Config {
@@ -93,6 +97,7 @@ impl Default for Config {
             market_favourites: Vec::new(),
             alert_move_pct: 15,
             pob_build: String::new(),
+            pob_dir: String::new(),
         }
     }
 }
@@ -155,6 +160,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "pob_build",
         "PoB build (file or folder) to compare gear with; empty = newest",
+    ),
+    (
+        "pob_dir",
+        "PoB's install folder, for its DPS numbers; empty = the usual one",
     ),
     (
         "waystone_avoid",
@@ -354,6 +363,7 @@ mod tests {
             market_favourites: vec!["Ritual:omen-of-light".into()],
             alert_move_pct: 0,
             pob_build: "D:/PoB/Builds/Bleed.xml".into(),
+            pob_dir: "D:/PoB".into(),
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
     }

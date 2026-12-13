@@ -809,7 +809,7 @@ fn ready(app: &App) -> bool {
     let Some(open) = &app.open else {
         return false;
     };
-    if matches!(open.art, Art::Waiting) {
+    if matches!(open.art, Art::Waiting) || matches!(open.pob, Some(super::panel::PobCalc::Asking)) {
         return false;
     }
     match &open.content {
@@ -865,6 +865,13 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "item": o.item,
             "route": o.item.as_ref().map(|i| format!("{:?}", pricer_core::route::route(i))),
             "content": content,
+            "yours": o.yours,
+            "pob": match &o.pob {
+                None => json!(null),
+                Some(super::panel::PobCalc::Asking) => json!("asking"),
+                Some(super::panel::PobCalc::Got(a)) => json!(a),
+                Some(super::panel::PobCalc::Failed(e)) => json!({ "failed": e }),
+            },
             "window": o.placed,
             "focused": o.focused,
             "art": match &o.art {

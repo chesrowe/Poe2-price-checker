@@ -10,7 +10,7 @@ use pricer_core::config::ListingStatus;
 use pricer_core::estimate::{Confidence, Estimate};
 use pricer_core::filler::{Filler, Removal};
 use pricer_core::item::Rarity;
-use pricer_core::pob::Yours;
+use pricer_core::pob::{CalcAnswer, CalcSlot, Yours};
 use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
 use pricer_core::route::{Route, route};
@@ -85,12 +85,21 @@ pub enum Action {
     Close,
 }
 
+/// Path of Building's own answer for the item, as the panel has it.
+pub enum PobCalc {
+    Asking,
+    Got(Box<CalcAnswer>),
+    Failed(String),
+}
+
 /// What the panel says about the item beside its price: the waystone
-/// check, and how it compares with the gear the PoB build wears.
+/// check, how it compares with the gear the PoB build wears, and what
+/// PoB's own calculation says.
 #[derive(Default)]
 pub struct Beside<'a> {
     pub waystone: Option<&'a Check>,
     pub yours: &'a [Yours],
+    pub pob: Option<&'a PobCalc>,
 }
 
 pub fn draw(
@@ -102,7 +111,11 @@ pub fn draw(
     force_tooltip: Option<usize>,
     beside: Beside<'_>,
 ) -> Option<Action> {
-    let Beside { waystone, yours } = beside;
+    let Beside {
+        waystone,
+        yours,
+        pob,
+    } = beside;
     let mut action = None;
     ui.horizontal(|ui| {
         if let Some(texture) = art.and_then(|a| icons.item(ui.ctx(), a)) {
@@ -138,9 +151,12 @@ pub fn draw(
         action = action.or(waystone_check(ui, check));
         ui.separator();
     }
-    if !yours.is_empty() {
+    if !yours.is_empty() || pob.is_some() {
         for y in yours {
             versus_worn(ui, y);
+        }
+        if let Some(pob) = pob {
+            pob_says(ui, pob);
         }
         ui.separator();
     }
@@ -1328,6 +1344,94 @@ fn versus_worn(ui: &mut Ui, y: &Yours) {
                     RichText::new(format!("({note})")).small().color(color),
                 ));
             }
+        }
+    });
+}
+
+/// "PoB, Ring 1: -6.8% DPS (253,606 -> 236,280) · +23 Total Life": Path of
+/// Building's own calculation for each slot the item could go in; the
+/// line's tooltip has all PoB's changes, as its item tooltip lists them.
+fn pob_says(ui: &mut Ui, pob: &PobCalc) {
+    let small = |t: &str| RichText::new(t).small();
+    match pob {
+        PobCalc::Asking => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(small("Path of Building is working out your DPS...").color(MUTED));
+            });
+        }
+        PobCalc::Failed(e) => {
+            let short: String = e.lines().next().unwrap_or(e).chars().take(90).collect();
+            ui.label(small(&format!("Path of Building: {short}")).color(MUTED))
+                .on_hover_text(e);
+        }
+        PobCalc::Got(answer) => {
+            if answer.slots.is_empty() {
+                ui.label(small("Path of Building: no slot of your build takes it").color(MUTED));
+            }
+            for s in &answer.slots {
+                pob_slot(ui, answer, s);
+            }
+        }
+    }
+}
+
+fn pob_slot(ui: &mut Ui, answer: &CalcAnswer, s: &CalcSlot) {
+    let whole = |text: RichText| egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend);
+    let row = ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 1.0);
+        ui.label(
+            RichText::new(format!("PoB, {}", s.slot))
+                .small()
+                .color(MUTED),
+        );
+        match (s.dps_text(), s.dps_change_pct()) {
+            (Some(text), Some(pct)) => {
+                let color = if pct.abs() < 0.05 {
+                    MUTED
+                } else if pct > 0.0 {
+                    RISING
+                } else {
+                    BAD
+                };
+                ui.add(whole(RichText::new(text).small().strong().color(color)));
+            }
+            _ if s.lines.is_empty() => {
+                ui.label(RichText::new("no change").small().color(MUTED));
+            }
+            _ => {}
+        }
+        for l in s.key_lines() {
+            ui.label(RichText::new("·").small().color(MUTED));
+            let color = if l.good { RISING } else { BAD };
+            ui.add(whole(RichText::new(&l.text).small().color(color)));
+        }
+    });
+    row.response.on_hover_ui(|ui| {
+        let skill = answer.build.skill.as_deref().unwrap_or("the main skill");
+        let replacing = s
+            .replacing
+            .as_deref()
+            .map(|r| format!(" (replacing {r})"))
+            .unwrap_or_default();
+        ui.label(RichText::new(format!("Equipping this in {}{replacing}", s.slot)).strong());
+        let whose = if answer.build.minion {
+            ", its minion"
+        } else {
+            ""
+        };
+        ui.label(
+            RichText::new(format!("Path of Building, for {skill}{whose}"))
+                .small()
+                .color(MUTED),
+        );
+        ui.separator();
+        if s.lines.is_empty() {
+            ui.label("No change.");
+        }
+        for l in &s.lines {
+            let color = if l.good { RISING } else { BAD };
+            ui.label(RichText::new(&l.text).color(color));
         }
     });
 }

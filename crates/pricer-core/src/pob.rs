@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::category;
 use crate::item::{ModKind, ModLine, ParsedItem, ParsedMod};
@@ -649,6 +649,107 @@ fn note(d: &Delta, build: &Build) -> Option<String> {
     (have + change < need).then(|| format!("below the {need:.0} your gear needs"))
 }
 
+/// What Path of Building's own calculation says about a build
+/// (`poe2-pricer pob-calc`, run with the installed PoB).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CalcBuild {
+    /// The main skill PoB's build has selected.
+    #[serde(default)]
+    pub skill: Option<String>,
+    /// The main skill is a minion's: its numbers are the minion's.
+    #[serde(default)]
+    pub minion: bool,
+    /// The damage stat the build is told by (`FullDPS`, `CombinedDPS`...).
+    #[serde(default)]
+    pub dps_stat: Option<String>,
+    #[serde(default)]
+    pub dps: Option<f64>,
+    #[serde(default)]
+    pub life: Option<f64>,
+    #[serde(default)]
+    pub energy_shield: Option<f64>,
+    #[serde(default)]
+    pub ehp: Option<f64>,
+}
+
+/// Path of Building's answer for one slot the item could go in: what
+/// equipping it there gives, as PoB's own item tooltip says it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CalcSlot {
+    pub slot: String,
+    /// The item worn there now.
+    #[serde(default)]
+    pub replacing: Option<String>,
+    #[serde(default)]
+    pub dps_stat: Option<String>,
+    #[serde(default)]
+    pub dps_before: Option<f64>,
+    #[serde(default)]
+    pub dps_after: Option<f64>,
+    /// PoB's comparison lines (`+5,123.4 Total DPS (+4.2%)`), better or not.
+    #[serde(default)]
+    pub lines: Vec<CalcLine>,
+}
+
+/// Path of Building's whole answer for an item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CalcAnswer {
+    pub build: CalcBuild,
+    pub slots: Vec<CalcSlot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CalcLine {
+    pub text: String,
+    pub good: bool,
+}
+
+impl CalcSlot {
+    /// The damage change in percent, when PoB gave both numbers.
+    pub fn dps_change_pct(&self) -> Option<f64> {
+        let (before, after) = (self.dps_before?, self.dps_after?);
+        (before > 0.0).then(|| (after / before - 1.0) * 100.0)
+    }
+
+    /// PoB's lines worth a glance beside the DPS: life and effective HP.
+    pub fn key_lines(&self) -> impl Iterator<Item = &CalcLine> {
+        self.lines.iter().filter(|l| {
+            l.text.contains("Total Life")
+                || l.text.contains("Effective Hit Pool")
+                || l.text.contains("Total Energy Shield")
+        })
+    }
+
+    /// `+4.2% DPS (143,455 -> 149,480)`, or `DPS unchanged`.
+    pub fn dps_text(&self) -> Option<String> {
+        let pct = self.dps_change_pct()?;
+        if pct.abs() < 0.05 {
+            return Some("DPS unchanged".to_owned());
+        }
+        let sign = if pct > 0.0 { "+" } else { "-" };
+        Some(format!(
+            "{sign}{:.1}% DPS ({} -> {})",
+            pct.abs(),
+            thousands(self.dps_before?),
+            thousands(self.dps_after?)
+        ))
+    }
+}
+
+/// `143455.2` -> `143,455`.
+pub fn thousands(v: f64) -> String {
+    let n = v.round() as i64;
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -740,6 +841,30 @@ mod tests {
         assert_eq!(apply_ranges("(0.5-1.5)% Leech", 0.0), "0.5% Leech");
         assert_eq!(apply_ranges("(-10--5)% to Chaos", 0.0), "-10% to Chaos");
         assert_eq!(apply_ranges("no range (here)", 0.5), "no range (here)");
+    }
+
+    #[test]
+    fn pob_s_answers_read_and_say_the_dps_change() {
+        let slots: Vec<CalcSlot> = serde_json::from_str(
+            r#"[{"slot":"Ring 1","replacing":"Doom Loop","dps_stat":"CombinedDPS",
+                 "dps_before":143455.2,"dps_after":149480.0,
+                 "lines":[{"text":"+6,024.8 Combined DPS (+4.2%)","good":true}]},
+                {"slot":"Ring 2","dps_before":1000,"dps_after":1000.2}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            slots[0].dps_text().as_deref(),
+            Some("+4.2% DPS (143,455 -> 149,480)")
+        );
+        assert_eq!(slots[1].dps_text().as_deref(), Some("DPS unchanged"));
+        assert!(slots[1].lines.is_empty() && slots[1].replacing.is_none());
+        let none = CalcSlot {
+            dps_before: None,
+            ..slots[1].clone()
+        };
+        assert_eq!(none.dps_text(), None);
+        assert_eq!(thousands(-1234567.6), "-1,234,568");
+        assert_eq!(thousands(999.0), "999");
     }
 
     #[test]

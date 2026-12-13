@@ -156,6 +156,8 @@ struct Open {
     /// The item against the PoB build's gear in its slot(s): worked out
     /// once the panel is drawn.
     yours: Option<Vec<pricer_core::pob::Yours>>,
+    /// Path of Building's own calculation for the item, once asked.
+    pob: Option<panel::PobCalc>,
 }
 
 struct MenuIds {
@@ -204,6 +206,8 @@ struct App {
     market_clicked: Option<market::MarketUse>,
     /// The Path of Building build items are compared with.
     pob: crate::pob::Watched,
+    /// Path of Building's own calculations (a helper process).
+    calc: crate::pob_calc::Service,
     /// What the Settings drawn in the panel (a harness run) asked for.
     settings_clicked: Option<settings::Outcome>,
 }
@@ -297,6 +301,10 @@ impl App {
             market_clicked: None,
             settings_clicked: None,
             pob: crate::pob::Watched::default(),
+            calc: {
+                let waker = ctx.clone();
+                crate::pob_calc::Service::new(move || waker.request_repaint())
+            },
         };
         app.market.history = history;
         app.market.baselines = std::fs::read_to_string(app.paths.cache_dir.join("alerts.json"))
@@ -323,6 +331,19 @@ impl App {
             return Ok(app);
         }
         app.register_hotkey(&config.hotkey);
+        // Get Path of Building started and the build loaded now, so the
+        // first price check doesn't wait for it.
+        if app.pob.current(&config.pob_build).is_some()
+            && let Some(path) = app.pob.path()
+        {
+            app.calc.ask(crate::pob_calc::Job {
+                id: 0,
+                pob_dir: config.pob_dir.clone(),
+                calc_dir: app.paths.cache_dir.join("pob-calc"),
+                build: path.to_owned(),
+                item: None,
+            });
+        }
         spawn_front_thread(Arc::clone(&shared), ctx.clone());
         spawn_hotkey_thread(shared, worker);
         if config.contact().is_none() {
@@ -578,9 +599,23 @@ impl App {
             let build = self.pob.current(&config.pob_build);
             open.yours = Some(
                 build
-                    .map(|b| pricer_core::pob::compare(item, &b))
+                    .as_ref()
+                    .map(|b| pricer_core::pob::compare(item, b))
                     .unwrap_or_default(),
             );
+            // And PoB's own calculation, for an item a slot of the build takes.
+            let slotted = pricer_core::category::trade_category(item)
+                .is_some_and(|c| !pricer_core::pob::slots_for(c).is_empty());
+            if let (true, Some(path)) = (slotted && build.is_some(), self.pob.path()) {
+                open.pob = Some(panel::PobCalc::Asking);
+                self.calc.ask(crate::pob_calc::Job {
+                    id: open.id,
+                    pob_dir: config.pob_dir.clone(),
+                    calc_dir: self.paths.cache_dir.join("pob-calc"),
+                    build: path.to_owned(),
+                    item: Some(item.copied.clone()),
+                });
+            }
         }
 
         let frame = egui::Frame::new()
@@ -640,6 +675,7 @@ impl App {
                         panel::Beside {
                             waystone: waystone.as_ref(),
                             yours: open.yours.as_deref().unwrap_or_default(),
+                            pob: open.pob.as_ref(),
                         },
                     )
                 })
@@ -808,6 +844,7 @@ impl Open {
             pad: 0.0,
             room: None,
             yours: None,
+            pob: None,
         }
     }
 }
@@ -999,6 +1036,14 @@ impl eframe::App for App {
         if self.preview.as_ref().is_some_and(|p| p.job().hover_filler) {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique(panel::FORCE_FILLER_TOOLTIP), true));
         }
+        while let Ok((id, answer)) = self.calc.answers.try_recv() {
+            if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
+                open.pob = Some(match answer {
+                    Ok(a) => panel::PobCalc::Got(Box::new(a)),
+                    Err(e) => panel::PobCalc::Failed(e),
+                });
+            }
+        }
         self.show_panel(ui);
         if let Some(used) = self.market_clicked.take() {
             self.market_use(used);
@@ -1048,6 +1093,10 @@ impl eframe::App for App {
                 .open
                 .as_ref()
                 .is_some_and(|o| !matches!(o.art, Art::Waiting))
+                && !self
+                    .open
+                    .as_ref()
+                    .is_some_and(|o| matches!(o.pob, Some(panel::PobCalc::Asking)))
                 && self.open.as_ref().is_some_and(|o| match &o.content {
                     Content::Market => self.market.settled(),
                     Content::Planned { .. } => !wants_search,

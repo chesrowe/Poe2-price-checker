@@ -10,6 +10,8 @@ mod gui;
 mod icons;
 mod paths;
 mod pob;
+#[cfg(windows)]
+mod pob_calc;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -182,6 +184,18 @@ enum Command {
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
+        /// With --item: also ask the installed Path of Building how the
+        /// item changes the build's DPS, life and defences (Windows).
+        #[arg(long, requires = "item")]
+        dps: bool,
+    },
+    /// Path of Building's calculations, for the overlay and `pob --dps`:
+    /// runs the installed PoB without its window, answering on standard
+    /// input and output (Windows).
+    #[command(hide = true)]
+    PobCalc {
+        #[arg(long)]
+        pob_dir: PathBuf,
     },
     /// Extract the currency icons from the game's files into the cache folder.
     /// The overlay does this by itself; this shows what happens.
@@ -320,9 +334,32 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 },
             )
         }
-        Some(Command::Pob { file, item, json }) => {
-            let setting = load_config(&config_path)?.config.pob_build;
-            pob::run(&setting, file.as_deref(), item.as_deref(), json)?;
+        Some(Command::Pob {
+            file,
+            item,
+            json,
+            dps,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            let calc = dps.then(|| pob::CalcPlace {
+                pob_dir: config.pob_dir.clone(),
+                calc_dir: paths.cache_dir.join("pob-calc"),
+            });
+            pob::run(
+                &config.pob_build,
+                file.as_deref(),
+                item.as_deref(),
+                json,
+                calc,
+            )?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::PobCalc { pob_dir }) => {
+            #[cfg(windows)]
+            pob_calc::host(&pob_dir)?;
+            #[cfg(not(windows))]
+            anyhow::bail!("pob-calc needs Windows ({})", pob_dir.display());
+            #[cfg(windows)]
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Log {

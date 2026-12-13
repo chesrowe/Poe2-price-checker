@@ -153,7 +153,21 @@ impl Watched {
 
 /// `poe2-pricer pob`: the build's character and gear, and with an item,
 /// how it compares.
-pub fn run(setting: &str, file: Option<&Path>, item: Option<&Path>, json: bool) -> Result<()> {
+/// Where Path of Building's calculations run from (`pob --dps`).
+pub struct CalcPlace {
+    /// The config's `pob_dir` (empty: the usual install).
+    pub pob_dir: String,
+    /// Where PoB keeps its settings for us.
+    pub calc_dir: PathBuf,
+}
+
+pub fn run(
+    setting: &str,
+    file: Option<&Path>,
+    item: Option<&Path>,
+    json: bool,
+    calc: Option<CalcPlace>,
+) -> Result<()> {
     let (path, build) = match file {
         Some(f) => (f.to_owned(), Arc::new(load(f)?)),
         None => {
@@ -165,9 +179,11 @@ pub fn run(setting: &str, file: Option<&Path>, item: Option<&Path>, json: bool) 
             (watched.path().unwrap_or(Path::new("")).to_owned(), build)
         }
     };
-    let compared = match item {
-        Some(i) => Some(pob::compare(&crate::parse_file(i)?, &build)),
-        None => None,
+    let parsed = item.map(crate::parse_file).transpose()?;
+    let compared = parsed.as_ref().map(|i| pob::compare(i, &build));
+    let pob_says = match (calc, &parsed) {
+        (Some(place), Some(item)) => Some(ask_pob(&place, &path, &item.copied)?),
+        _ => None,
     };
     if json {
         let worn: Vec<_> = build
@@ -183,6 +199,7 @@ pub fn run(setting: &str, file: Option<&Path>, item: Option<&Path>, json: bool) 
             "stats": build.stats,
             "equipped": worn,
             "compared": compared,
+            "pob": pob_says.as_ref().map(|(b, slots)| serde_json::json!({ "build": b, "slots": slots })),
         });
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
@@ -209,7 +226,51 @@ pub fn run(setting: &str, file: Option<&Path>, item: Option<&Path>, json: bool) 
             }
         }
     }
+    if let Some((b, slots)) = pob_says {
+        let skill = b.skill.as_deref().unwrap_or("the main skill");
+        let whose = if b.minion { " (its minion)" } else { "" };
+        println!("\nPath of Building, for {skill}{whose}:");
+        if slots.is_empty() {
+            println!("  no slot takes it");
+        }
+        for s in slots {
+            let replacing = s
+                .replacing
+                .as_deref()
+                .map(|r| format!(", replacing {r}"))
+                .unwrap_or_default();
+            let dps = s.dps_text().map(|d| format!(": {d}")).unwrap_or_default();
+            println!("  in {}{replacing}{dps}", s.slot);
+            for line in &s.lines {
+                println!("    {}", line.text);
+            }
+        }
+    }
     Ok(())
+}
+
+/// Path of Building's own answer for the item: its build summary and each
+/// slot's changes.
+#[cfg(windows)]
+fn ask_pob(
+    place: &CalcPlace,
+    build: &Path,
+    item_text: &str,
+) -> Result<(pob::CalcBuild, Vec<pob::CalcSlot>)> {
+    let dir = crate::pob_calc::find(&place.pob_dir)?;
+    let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
+    let b = calc.load(build)?.clone();
+    let slots = calc.compare(item_text)?;
+    Ok((b, slots))
+}
+
+#[cfg(not(windows))]
+fn ask_pob(
+    _place: &CalcPlace,
+    _build: &Path,
+    _item_text: &str,
+) -> Result<(pob::CalcBuild, Vec<pob::CalcSlot>)> {
+    anyhow::bail!("Path of Building's calculations need Windows")
 }
 
 /// `level 92 Witchhunter (Mercenary) · 2450 life · res 75/75/75/-3`.

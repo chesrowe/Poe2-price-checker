@@ -79,6 +79,7 @@ poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja catego
 poe2-pricer icons                       # extract the currency icons from the game's files
 poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
 poe2-pricer pob --item item.txt         # your Path of Building gear, and how an item compares
+poe2-pricer pob --item item.txt --dps   # and Path of Building's own DPS numbers for it (Windows)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
 poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
@@ -377,6 +378,22 @@ anywhere: only the build files are read, and PoB's own settings (which hold
 its sign-in) are never opened. Settings shows which build is in use;
 `poe2-pricer pob` lists its gear.
 
+**DPS, from Path of Building itself:** with PoB installed, the panel also
+shows what PoB's own calculation says the item does in each slot it could
+go in: "PoB, Ring 1: -6.8% DPS (253,606 -> 236,280) · +23 Total Life
+(+1.2%)", for the main skill your build has selected (Full DPS when the
+build uses it). Hover the line for every change PoB lists, as its item
+tooltip does. The app runs your installed PoB without its window, in a
+helper process (`poe2-pricer pob-calc`, started when the overlay starts),
+with PoB's own Lua runtime: nothing of PoB is shipped, and when PoB updates
+itself the numbers follow. The helper is offline (PoB's network library is
+never loaded), keeps PoB's settings in the app's cache folder (your own PoB
+settings, which hold its sign-in, are never read), and lets PoB write files
+only there. The first answer takes a few seconds while PoB starts; later
+ones a fraction of a second. If PoB isn't installed, or a PoB update
+changes what the app uses, the panel says so and the rest works as before.
+`poe2-pricer pob --item item.txt --dps` prints the same in the terminal.
+
 **Market at a glance:** while the game is in front (or one of the overlay's
 own windows is), the overlay shows a small "Market" button, on top of the
 game; it hides when you switch to another program. Drag it anywhere (where it
@@ -451,6 +468,7 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
+| `pob_dir` | `""` | Path of Building's install folder, for its DPS numbers; empty = `%APPDATA%\Path of Building Community (PoE2)` |
 | `pob_build` | `""` | The Path of Building build to compare gear with: a build file, or a folder (its newest build with gear); empty = the newest in PoB's folder |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 
@@ -467,3 +485,8 @@ Apache-2.0) reads it; the Oodle decompression is
 [oozextract](https://github.com/lvlvllvlvllvlvl/oozextract) (MIT) and the
 texture decoding [texture2ddecoder](https://github.com/UniversalGameExtraction/texture2ddecoder)
 (MIT or Apache-2.0).
+
+The DPS numbers are [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)'s
+own calculation, run from the user's installed copy; the driver that runs
+it without a window (`crates/pricer-app/src/pob_calc/driver.lua`) is adapted
+from PoB's `HeadlessWrapper.lua` and `_SimpleGraphic.def.lua` (MIT).

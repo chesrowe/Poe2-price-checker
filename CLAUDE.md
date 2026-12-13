@@ -103,6 +103,8 @@ crates/
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_data.rs                       the game's tables -> cache game/data.json, applied
     pob.rs                             the PoB build in use: found, read again when saved; `pob`
+    pob_calc/ (Windows)                PoB's own DPS numbers: `pob-calc` helper on PoB's
+                                       lua51.dll, driver.lua (adapted from PoB, MIT), Service
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market button and window
@@ -160,6 +162,11 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   script.json`. Start a new screen with a `tree` step to see what can be
   targeted. `scripts/fake_client_log.py --out <scratchpad>/Client.txt`
   feeds `log --follow --file`.
+- **PoB's calculations**, run by hand with PoB installed and a build saved:
+  `cargo build -p pricer-app && cargo test -p pricer-app
+  the_installed_pob_answers -- --ignored --nocapture`. The helper keeps
+  PoB to `<cache>/pob-calc` (writes, its Settings.xml); never point it at
+  the user's own PoB settings.
 - **Live checks**, run by hand: `POE2_PRICER_CONTACT=you@example.com cargo
   test -p pricer-net --test live -- --ignored --nocapture`.
 - **Snapshots** use insta. After an intended change, run
