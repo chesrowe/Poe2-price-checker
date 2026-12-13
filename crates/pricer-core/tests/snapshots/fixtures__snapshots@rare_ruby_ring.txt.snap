@@ -1,0 +1,87 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/rare_ruby_ring.txt
+---
+{
+  "class": "Rings",
+  "rarity": "Rare",
+  "name": "Test Coil",
+  "base_type": "Ruby Ring",
+  "item_level": 80,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "mods": [
+    {
+      "kind": "implicit",
+      "tags": [
+        "Elemental",
+        "Fire",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+25% to Fire Resistance",
+          "rolls": [
+            {
+              "value": 25.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Hale",
+      "tier": 3,
+      "tags": [
+        "Life"
+      ],
+      "lines": [
+        {
+          "text": "+80 to maximum Life",
+          "rolls": [
+            {
+              "value": 80.0,
+              "min": 70.0,
+              "max": 89.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Seal",
+      "tier": 5,
+      "tags": [
+        "Elemental",
+        "Cold",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+30% to Cold Resistance",
+          "rolls": [
+            {
+              "value": 30.0,
+              "min": 26.0,
+              "max": 30.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

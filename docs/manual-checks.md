@@ -297,6 +297,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       opened; the Market's filter narrowed Omens to Omen of Light; in the
       Settings drawn in the panel, Save session was refused (no
       `session.dat`) and Save wrote the scratch config.
+- [x] The harness suite (`harness_suite.py`, 2026-12-13): all 11 scripts
+      ended as they say (6 pass, including PoB's DPS against the installed
+      PoB; 4 fail where they name; 1 refused), in about a minute; its judge
+      told right outcomes from wrong ones on hand-made cases.
 - [x] `fake_client_log.py` lines read in `log`, and `log --follow` showed
       lines appended while it ran (2026-12-13).
 - [ ] A harness run beside the running overlay: neither disturbs the other

@@ -1,0 +1,8 @@
+{
+  "about": "A misspelt role would match nothing: the script is refused before it runs.",
+  "refused": "no widget role \"Buton\"",
+  "steps": [
+    "settings",
+    {"expect_gone": {"label": "Search", "role": "Buton"}}
+  ]
+}

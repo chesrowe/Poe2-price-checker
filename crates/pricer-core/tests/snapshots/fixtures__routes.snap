@@ -30,6 +30,8 @@ ee2_unidentified_base.txt: Trade
 ee2_unidentified_tier.txt: Trade
 ee2_unique_item.txt: Unique { name: "The Eternal Spark", base: Some("Crystal Focus"), types: ["UniqueArmours"] }
 ee2_wand_rare_item.txt: Trade
+rare_cultist_gauntlets.txt: Trade
 rare_jewel_multiline_stat.txt: Trade
+rare_ruby_ring.txt: Trade
 unidentified_unique_ring.txt: Trade
 unique_corrupted_headhunter.txt: Unique { name: "Headhunter", base: Some("Heavy Belt"), types: ["UniqueAccessories"] }

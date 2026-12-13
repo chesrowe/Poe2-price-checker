@@ -1,0 +1,15 @@
+{
+  "about": "Gloves against the gloves fixtures/pob/build.xml wears: the changes, a resistance it uncaps, the worn item on hover; the build named in the Settings.",
+  "steps": [
+    {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/yours/0/slot", "equals": "Gloves"}},
+    {"expect_text": "vs your Gloves"},
+    {"expect_text": "uncaps you by 10%"},
+    {"hover": "Grim Grasp, Cultist Gauntlets"},
+    {"shot": "gloves-hover.png"},
+    "settings",
+    {"wait": "ready"},
+    {"expect_text": "using build: level 90 Witchhunter"}
+  ]
+}

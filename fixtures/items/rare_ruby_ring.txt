@@ -1,0 +1,14 @@
+Item Class: Rings
+Rarity: Rare
+Test Coil
+Ruby Ring
+--------
+Item Level: 80
+--------
+{ Implicit Modifier — Elemental, Fire, Resistance }
++25% to Fire Resistance (implicit)
+--------
+{ Prefix Modifier "Hale" (Tier: 3) — Life }
++80(70-89) to maximum Life
+{ Suffix Modifier "of the Seal" (Tier: 5) — Elemental, Cold, Resistance }
++30(26-30)% to Cold Resistance

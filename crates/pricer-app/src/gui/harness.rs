@@ -42,12 +42,17 @@
 //!   {"expect_gone": "Searching"},     // fails while a widget with this text shows
 //!   {"expect_opened": "poe2db.tw"},   // fails unless the app opened a link holding this
 //!                                     // (since the last expect_opened)
+//!   {"expect_no_text": "Searching"},  // fails while some label or value holds this
+//!   {"expect_state": {"path": "/panel/pob/slots/0/slot", "equals": "Ring 1"}},
+//!                                     // the app's state (as `state` dumps it) at a JSON
+//!                                     // pointer: "equals", "contains" (text, any case)
+//!                                     // or "exists" (true/false)
 //!   "settings"                        // the Settings, drawn in the panel (a session is never saved)
 //! ]
 //! ```
 //!
-//! A widget's bounds aren't clipped by a scroll area: scroll it into view
-//! before acting on it.
+//! A hover or click acts only on a widget egui has under the pointer: one
+//! scrolled out of view fails the step until a `scroll` brings it in.
 //!
 //! Each step's result goes to `transcript.jsonl` in the output folder; a
 //! failing step stops the script, saves `failed.png` and `failed-tree.json`,
@@ -166,6 +171,64 @@ pub enum Step {
     /// Fails unless the app tried to open a link holding this (the harness
     /// notes links instead of opening a browser).
     ExpectOpened(String),
+    /// Fails while some label or value holds this text.
+    ExpectNoText(String),
+    /// Fails unless the app's state (as `state` dumps it) holds this.
+    ExpectState(StateCheck),
+}
+
+/// A check on the app's state: the value at a JSON pointer
+/// (`/panel/pob/slots/0/slot`) equals a value, holds a text (any case),
+/// or exists (or not).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateCheck {
+    path: String,
+    #[serde(default)]
+    equals: Option<serde_json::Value>,
+    #[serde(default)]
+    contains: Option<String>,
+    #[serde(default)]
+    exists: Option<bool>,
+}
+
+impl StateCheck {
+    /// Whether the state holds it; else what is there instead.
+    fn holds(&self, state: &serde_json::Value) -> Result<(), String> {
+        let found = state.pointer(&self.path);
+        let shown = || found.map_or("nothing".to_owned(), short_json);
+        if let Some(want) = self.exists
+            && found.is_some() != want
+        {
+            return Err(format!("{} is {}", self.path, shown()));
+        }
+        if let Some(want) = &self.equals
+            && found != Some(want)
+        {
+            return Err(format!("{} is {}, not {want}", self.path, shown()));
+        }
+        if let Some(want) = &self.contains {
+            let text = match found {
+                Some(serde_json::Value::String(t)) => t.clone(),
+                Some(v) => v.to_string(),
+                None => String::new(),
+            };
+            if !text.to_lowercase().contains(&want.to_lowercase()) {
+                return Err(format!("{} is {}, without {want:?}", self.path, shown()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A value for a message, cut short.
+fn short_json(v: &serde_json::Value) -> String {
+    let text = v.to_string();
+    if text.chars().count() > 120 {
+        text.chars().take(120).collect::<String>() + "..."
+    } else {
+        text
+    }
 }
 
 #[derive(Deserialize)]
@@ -370,10 +433,18 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>> {
     };
     // A target that would match any widget is a mistake in the script.
     for (i, step) in steps.iter().enumerate() {
-        if let Step::ExpectText(t) | Step::ExpectOpened(t) = step
+        if let Step::ExpectText(t) | Step::ExpectOpened(t) | Step::ExpectNoText(t) = step
             && t.trim().is_empty()
         {
             bail!("step {i}: the check names no text");
+        }
+        if let Step::ExpectState(c) = step {
+            if !(c.path.is_empty() || c.path.starts_with('/')) {
+                bail!("step {i}: a state path is a JSON pointer, like /panel/kind");
+            }
+            if c.equals.is_none() && c.contains.is_none() && c.exists.is_none() {
+                bail!("step {i}: the state check needs equals, contains or exists");
+            }
         }
         let target = match step {
             Step::WaitFor(t)
@@ -781,6 +852,7 @@ impl Harness {
                 | Step::Expect(_)
                 | Step::ExpectText(_)
                 | Step::ExpectGone(_)
+                | Step::ExpectNoText(_)
         );
         if reads_widgets && self.stale > 0 {
             if elapsed > FIND_TIMEOUT {
@@ -1008,6 +1080,32 @@ impl Harness {
                     Err(e) => self.fail(app, ctx, e),
                 }
             }
+            Step::ExpectState(check) => {
+                let mut dump = state(app);
+                dump["links_opened"] = json!(self.opened);
+                match check.holds(&dump) {
+                    Ok(()) => self.next(&check.path),
+                    Err(why) if elapsed > FIND_TIMEOUT => self.fail(app, ctx, why),
+                    Err(_) => {}
+                }
+            }
+            Step::ExpectNoText(text) => {
+                let lower = text.to_lowercase();
+                let shown = self
+                    .widgets
+                    .iter()
+                    .flat_map(Widget::texts)
+                    .find(|t| t.to_lowercase().contains(&lower))
+                    .map(str::to_owned);
+                match shown {
+                    None if self.frames > AFTER_INPUT_FRAMES => self.next(""),
+                    None => {}
+                    Some(t) if elapsed > FIND_TIMEOUT => {
+                        self.fail(app, ctx, format!("{text:?} still shows: {t:?}"));
+                    }
+                    Some(_) => {}
+                }
+            }
             Step::State(path) => {
                 let path = self.path(&path);
                 let mut dump = state(app);
@@ -1223,6 +1321,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_state_check_holds_or_says_what_is_there() {
+        let state = json!({"panel": {"kind": "pricing", "pob": {"slots": [{"slot": "Ring 1"}]}}});
+        let check = |text: &str| -> StateCheck { serde_json::from_str(text).unwrap() };
+        let ok = |c: &StateCheck| c.holds(&state).is_ok();
+        assert!(ok(&check(
+            r#"{"path": "/panel/pob/slots/0/slot", "equals": "Ring 1"}"#
+        )));
+        assert!(ok(&check(r#"{"path": "/panel/kind", "contains": "PRIC"}"#)));
+        assert!(ok(&check(r#"{"path": "/panel/pob", "exists": true}"#)));
+        assert!(ok(&check(r#"{"path": "/panel/market", "exists": false}"#)));
+        let why = check(r#"{"path": "/panel/kind", "equals": "market"}"#)
+            .holds(&state)
+            .unwrap_err();
+        assert!(why.contains("\"pricing\""), "{why}");
+        assert!(!ok(&check(r#"{"path": "/nope", "contains": "x"}"#)));
+    }
+
+    #[test]
     fn scripts_read_both_forms() {
         let steps = parse_script(
             r#"[{"price": "a.txt"}, {"wait": "ready"}, {"click": "Search"},
@@ -1254,6 +1370,11 @@ mod tests {
         assert!(parse_script(r#"[{"expect": ""}]"#).is_err());
         assert!(parse_script(r#"[{"expect_text": " "}]"#).is_err());
         assert!(parse_script(r#"[{"expect_opened": ""}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_no_text": ""}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_state": {"path": "/a"}}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_state": {"path": "a", "exists": true}}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_state": {"path": "/a", "equls": 1}}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_state": {"path": "/a", "equals": 1}}]"#).is_ok());
         assert!(parse_script(r#"[{"click": {"role": "Button", "nth": 2}}]"#).is_ok());
         assert!(parse_script(r#"[{"click": {"role": "textinput"}}]"#).is_ok());
         // The names are accesskit's own, as the tree gives them.

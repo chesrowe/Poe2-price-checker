@@ -42,22 +42,16 @@ def first_item(script: Path):
     return None
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("script", type=Path, help="the harness script (JSON)")
-    ap.add_argument("--out-dir", type=Path, required=True)
-    ap.add_argument("--scenario", choices=mock_sites.SCENARIOS, default="varied")
-    ap.add_argument("--results", type=int, default=20, help="listings a search finds")
-    ap.add_argument("--at", type=int, nargs=2, default=[200, 150], metavar=("X", "Y"))
-    ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
-    ap.add_argument("--config", help="extra config lines (TOML) for the scratch config")
-    ap.add_argument("--timeout", type=int, default=600, help="seconds for the whole run")
-    ap.add_argument("--exe", type=Path, default=REPO / "target" / "release" / "poe2-pricer.exe")
-    a = ap.parse_args()
+DEFAULT_EXE = REPO / "target" / "release" / "poe2-pricer.exe"
 
-    if not a.exe.exists():
-        sys.exit(f"{a.exe} not found: run `cargo build --release -p pricer-app` first")
-    out = a.out_dir.resolve()
+
+def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150),
+        lists=None, config=None, timeout=600, exe=DEFAULT_EXE):
+    """Runs one script against the stand-in sites, its output in `out`:
+    the finished process (returncode, stdout, stderr)."""
+    if not exe.exists():
+        sys.exit(f"{exe} not found: run `cargo build --release -p pricer-app` first")
+    out = out.resolve()
     if out == REPO or REPO in out.parents:
         sys.exit("put --out-dir outside the repository")
     cache = out / "cache"
@@ -69,29 +63,48 @@ def main():
     for name in ("icons", "game"):
         if (real / name).is_dir() and not (cache / name).exists():
             shutil.copytree(real / name, cache / name)
-    config = out / "config.toml"
-    config.write_text(scratch_config(a.config), encoding="utf-8")
+    config_file = out / "config.toml"
+    config_file.write_text(scratch_config(config), encoding="utf-8")
     log = out / "requests.jsonl"
     log.unlink(missing_ok=True)
+    (out / "transcript.jsonl").unlink(missing_ok=True)
 
-    server = mock_sites.start(results=a.results, scenario=a.scenario, log=log, lists=a.lists)
-    like = first_item(a.script)
+    server = mock_sites.start(results=results, scenario=scenario, log=log, lists=lists)
+    like = first_item(script)
     if like:
         server.mock.like = like
     url = f"http://127.0.0.1:{server.server_port}"
     env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url)
-    cmd = [str(a.exe), "--config", str(config), "--cache-dir", str(cache), "harness",
-           "--script", str(a.script.resolve()), "--out-dir", str(out), "--at", *map(str, a.at)]
+    cmd = [str(exe), "--config", str(config_file), "--cache-dir", str(cache), "harness",
+           "--script", str(script.resolve()), "--out-dir", str(out), "--at", *map(str, at)]
     try:
-        run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=a.timeout)
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
     finally:
         server.shutdown()
-    sys.stdout.write(run.stdout)
-    if run.returncode != 0:
-        sys.stderr.write(run.stderr)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("script", type=Path, help="the harness script (JSON)")
+    ap.add_argument("--out-dir", type=Path, required=True)
+    ap.add_argument("--scenario", choices=mock_sites.SCENARIOS, default="varied")
+    ap.add_argument("--results", type=int, default=20, help="listings a search finds")
+    ap.add_argument("--at", type=int, nargs=2, default=[200, 150], metavar=("X", "Y"))
+    ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
+    ap.add_argument("--config", help="extra config lines (TOML) for the scratch config")
+    ap.add_argument("--timeout", type=int, default=600, help="seconds for the whole run")
+    ap.add_argument("--exe", type=Path, default=DEFAULT_EXE)
+    a = ap.parse_args()
+
+    done = run(a.script, a.out_dir, scenario=a.scenario, results=a.results, at=a.at,
+               lists=a.lists, config=a.config, timeout=a.timeout, exe=a.exe)
+    sys.stdout.write(done.stdout)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr)
+    out = a.out_dir.resolve()
     print(f"transcript: {out / 'transcript.jsonl'}")
-    print(f"requests: {log}")
-    sys.exit(run.returncode)
+    print(f"requests: {out / 'requests.jsonl'}")
+    sys.exit(done.returncode)
 
 
 if __name__ == "__main__":

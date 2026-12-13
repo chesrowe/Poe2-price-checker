@@ -1,0 +1,119 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/rare_cultist_gauntlets.txt
+---
+{
+  "class": "Gloves",
+  "rarity": "Rare",
+  "name": "Kraken Hold",
+  "base_type": "Cultist Gauntlets",
+  "item_level": 81,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "armour": 200,
+    "evasion": 146
+  },
+  "requirements": {
+    "level": 70
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Hale",
+      "tier": 3,
+      "tags": [
+        "Life"
+      ],
+      "lines": [
+        {
+          "text": "+90 to maximum Life",
+          "rolls": [
+            {
+              "value": 90.0,
+              "min": 80.0,
+              "max": 99.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Seal",
+      "tier": 5,
+      "tags": [
+        "Elemental",
+        "Cold",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+20% to Cold Resistance",
+          "rolls": [
+            {
+              "value": 20.0,
+              "min": 16.0,
+              "max": 20.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Squall",
+      "tier": 7,
+      "tags": [
+        "Elemental",
+        "Lightning",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+12% to Lightning Resistance",
+          "rolls": [
+            {
+              "value": 12.0,
+              "min": 11.0,
+              "max": 15.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Brute",
+      "tier": 6,
+      "tags": [
+        "Attribute"
+      ],
+      "lines": [
+        {
+          "text": "+15 to Strength",
+          "rolls": [
+            {
+              "value": 15.0,
+              "min": 13.0,
+              "max": 16.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

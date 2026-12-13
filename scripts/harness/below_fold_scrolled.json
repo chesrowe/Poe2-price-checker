@@ -1,0 +1,10 @@
+{
+  "about": "A button below the Settings' fold is clicked once a scroll brings it in.",
+  "steps": [
+    "settings",
+    {"wait": "ready"},
+    {"move_to": [200, 300]},
+    {"scroll": [0, -800]},
+    {"click": "Clear"}
+  ]
+}

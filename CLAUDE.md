@@ -116,6 +116,8 @@ docs/             spec.md, manual-checks.md
 scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   preview_mock.py: `preview` pictures against them;
                   harness_mock.py: a `harness` script against them;
+                  harness_suite.py: every script in harness/, each
+                  checked to pass, fail where it says, or be refused;
                   fake_client_log.py: lines in Client.txt's format;
                   package.ps1: the release zip
 ```
@@ -160,7 +162,14 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   (`output_hook`); the Settings and Market are drawn in the panel. Offline:
   `python scripts/harness_mock.py --out-dir <scratchpad> --lists <dir>
   script.json`. Start a new screen with a `tree` step to see what can be
-  targeted. `scripts/fake_client_log.py --out <scratchpad>/Client.txt`
+  targeted. Check what holds with `expect_*` steps, `expect_state` (a JSON
+  pointer into the `state` dump) above all, not by reading pictures.
+  **The suite:** `python scripts/harness_suite.py --out-dir <scratchpad>
+  --lists <dir>` runs every script in `scripts/harness/` (about a minute;
+  `--no-pob` skips the ones needing PoB). Run it after changing the panel,
+  the Settings, the Market or the harness, and add a script there for a
+  new feature or a harness fix (`"fails"` for a check that must catch
+  something). `scripts/fake_client_log.py --out <scratchpad>/Client.txt`
   feeds `log --follow --file`.
 - **PoB's calculations**, run by hand with PoB installed and a build saved:
   `cargo build -p pricer-app && cargo test -p pricer-app

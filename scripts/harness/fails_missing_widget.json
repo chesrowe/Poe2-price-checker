@@ -1,0 +1,9 @@
+{
+  "about": "A check for a widget that isn't there fails, with a picture, the widgets and the state.",
+  "fails": {"step": 2, "with": "no widget \"No such button\""},
+  "steps": [
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"expect": "No such button"}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "about": "Path of Building's own numbers (the installed PoB): a ring in both ring slots, its full list on hover; then gloves, and the ring's lines gone.",
+  "needs": ["pob"],
+  "steps": [
+    {"price": "../../fixtures/items/rare_ruby_ring.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/pob/slots/0/slot", "equals": "Ring 1"}},
+    {"expect_state": {"path": "/panel/pob/slots/1/slot", "equals": "Ring 2"}},
+    {"expect_state": {"path": "/panel/pob/build/dps", "exists": true}},
+    {"expect_text": "PoB, Ring 1"},
+    {"hover": "PoB, Ring 1"},
+    {"expect_text": "Path of Building, for"},
+    {"shot": "ring-hover.png"},
+    {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
+    {"wait": "ready"},
+    {"expect_text": "PoB, Gloves"},
+    {"expect_no_text": "PoB, Ring 1"}
+  ]
+}

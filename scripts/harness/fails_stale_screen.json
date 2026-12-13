@@ -1,0 +1,10 @@
+{
+  "about": "A check right after a new price sees the new panel, not the last one's text.",
+  "fails": {"step": 3, "with": "no text \"vs your Ring 1\""},
+  "steps": [
+    {"price": "../../fixtures/items/rare_ruby_ring.txt"},
+    {"wait": "ready"},
+    {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
+    {"expect_text": "vs your Ring 1"}
+  ]
+}

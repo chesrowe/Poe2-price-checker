@@ -1,0 +1,123 @@
+"""Runs every harness script in `scripts/harness/` against the stand-in sites
+and checks each ended as it says it should (Windows).
+
+    cargo build --release -p pricer-app
+    python scripts/harness_suite.py --out-dir <scratch> --lists <dir> [name...]
+
+A suite script is a harness script in its `{"steps": [...]}` form, with
+keys of its own beside the steps:
+
+    "about":    what it shows (printed when it doesn't end as it should)
+    "needs":    ["lists"] (GGG's stat lists: run with --lists) or ["pob"]
+                (the installed Path of Building: skipped with --no-pob)
+    "fails":    {"step": 3, "with": "text"}: it must fail at that step, the
+                failure's note holding the text (a check that must catch
+                something)
+    "refused":  "text": the harness must refuse the script before it runs,
+                saying this
+    "scenario": the stand-in's scenario (varied, fixed, recorded, empty)
+    "config":   extra config lines (TOML) for the scratch config
+
+Without "fails" or "refused" a script must pass. Each script's pictures,
+dumps and transcript go to `<out-dir>/<name>/`. Exits non-zero if any
+script didn't end as it should. Put the out-dir outside the repository.
+"""
+import argparse
+import json
+import shutil
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from harness_mock import DEFAULT_EXE, run  # noqa: E402
+from preview_mock import REPO  # noqa: E402
+
+SUITE = REPO / "scripts" / "harness"
+
+
+def transcript(out: Path):
+    """The steps the run logged, in order."""
+    path = out / "transcript.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def judge(meta: dict, done, steps: list) -> str | None:
+    """Why the run didn't end as the script says, or None if it did."""
+    failed = next((s for s in steps if not s.get("ok")), None)
+    said = done.stdout + done.stderr
+    if "refused" in meta:
+        if done.returncode == 0 or steps:
+            return "should have been refused, but ran"
+        if meta["refused"] not in said:
+            return f"refused, but not saying {meta['refused']!r}: {said.strip()[-300:]}"
+        return None
+    if "fails" in meta:
+        want = meta["fails"]
+        if failed is None:
+            return f"should fail at step {want['step']}, but every step passed"
+        if failed["step"] != want["step"] or want["with"] not in failed.get("note", ""):
+            return (f"should fail at step {want['step']} with {want['with']!r}, "
+                    f"failed at step {failed['step']}: {failed.get('note', '')}")
+        return None
+    if done.returncode != 0:
+        if failed:
+            return f"step {failed['step']} {failed.get('action')}: {failed.get('note', '')}"
+        return f"exit {done.returncode}: {said.strip()[-300:]}"
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("names", nargs="*", help="only these scripts (file names without .json)")
+    ap.add_argument("--out-dir", type=Path, required=True)
+    ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
+    ap.add_argument("--no-pob", action="store_true", help="skip scripts that need Path of Building")
+    ap.add_argument("--exe", type=Path, default=DEFAULT_EXE)
+    a = ap.parse_args()
+
+    out_root = a.out_dir.resolve()
+    if out_root == REPO or REPO in out_root.parents:
+        sys.exit("put --out-dir outside the repository")
+    scripts = sorted(SUITE.glob("*.json"))
+    if a.names:
+        scripts = [s for s in scripts if s.stem in a.names]
+        missing = set(a.names) - {s.stem for s in scripts}
+        if missing:
+            sys.exit(f"no such script: {', '.join(sorted(missing))}")
+
+    bad, skipped = [], []
+    for script in scripts:
+        meta = json.loads(script.read_text(encoding="utf-8"))
+        needs = set(meta.get("needs", []))
+        if "lists" in needs and not a.lists:
+            skipped.append((script.stem, "needs --lists"))
+            continue
+        if "pob" in needs and a.no_pob:
+            skipped.append((script.stem, "needs Path of Building"))
+            continue
+        out = out_root / script.stem
+        # This run's output only: the folder is the suite's own.
+        shutil.rmtree(out, ignore_errors=True)
+        started = time.monotonic()
+        done = run(script, out, scenario=meta.get("scenario", "varied"), lists=a.lists,
+                   config=meta.get("config"), exe=a.exe)
+        why = judge(meta, done, transcript(out))
+        took = time.monotonic() - started
+        mark = "ok  " if why is None else "BAD "
+        print(f"{mark} {script.stem:<28} {took:5.1f}s  {why or ''}".rstrip(), flush=True)
+        if why is not None:
+            bad.append(script.stem)
+            print(f"     {meta.get('about', '')}")
+            print(f"     output: {out}")
+    for name, why in skipped:
+        print(f"skip {name:<28}        {why}")
+    print(f"\n{len(scripts) - len(bad) - len(skipped)} as they should, "
+          f"{len(bad)} not, {len(skipped)} skipped")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

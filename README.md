@@ -179,7 +179,8 @@ item, open the Market or Settings, wait for the answer, hover, click, scroll
 and type (widgets are named by their text, or by role for text boxes), take
 pictures, dump every widget with its place, dump the app's state as JSON,
 and check what shows (`expect`, `expect_text`, `expect_gone`,
-`expect_opened`). The steps are listed at the top of
+`expect_no_text`, `expect_opened`) and what the app holds (`expect_state`,
+a JSON pointer into the state dump: equals, contains or exists). The steps are listed at the top of
 `crates/pricer-app/src/gui/harness.rs`. Input goes to the app alone: the
 Windows cursor doesn't move and the window never takes the keyboard. A
 hover or click acts only on a widget egui has under the pointer: one
@@ -191,7 +192,10 @@ widgets and the state, and the command exits non-zero. Run on its own,
 the Settings or changes the Market's favourites changes them for real; give
 `--config` and `--cache-dir` to keep a run apart.
 `scripts/harness_mock.py` runs a script against the stand-in sites with a
-scratch config and cache. `scripts/fake_client_log.py` appends lines in the
+scratch config and cache. `scripts/harness_suite.py --out-dir <dir>
+--lists <dir>` runs every script in `scripts/harness/` that way and checks
+each ended as it says: passed, failed at the step it names (a check that
+must catch something), or refused before running. `scripts/fake_client_log.py` appends lines in the
 game's log format (a short session, or lines of your own) for `log --follow`
 to read.
 

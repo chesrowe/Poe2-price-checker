@@ -9,5 +9,8 @@ Clipboard text of items, as the game's advanced copy (Ctrl+Alt+C) gives it.
   stack, a corrupted unique with flavour text and a stat that spans two lines.
   `unidentified_unique_ring.txt` (an unidentified unique Gold Ring) is
   hand-written too.
+  `rare_ruby_ring.txt` and `rare_cultist_gauntlets.txt` are hand-written for
+  the harness suite (`scripts/harness/`): a ring and gloves to set against
+  the gear of `fixtures/pob/build.xml`.
   Their layout follows the real copies, but they should be replaced with real
   copies from the game when someone is at it (M5's checklist).

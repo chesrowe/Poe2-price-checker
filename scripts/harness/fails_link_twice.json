@@ -1,0 +1,11 @@
+{
+  "about": "expect_opened sees only links opened since the last one: a second check without a click fails.",
+  "fails": {"step": 4, "with": "no link holding"},
+  "steps": [
+    {"price": "../../fixtures/items/ee2_unique_item.txt"},
+    {"wait": "ready"},
+    {"click": "poe2db"},
+    {"expect_opened": "poe2db"},
+    {"expect_opened": "poe2db"}
+  ]
+}

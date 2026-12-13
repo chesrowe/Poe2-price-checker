@@ -1,0 +1,20 @@
+Item Class: Gloves
+Rarity: Rare
+Kraken Hold
+Cultist Gauntlets
+--------
+Armour: 200
+Evasion Rating: 146
+--------
+Requires: Level 70
+--------
+Item Level: 81
+--------
+{ Prefix Modifier "Hale" (Tier: 3) — Life }
++90(80-99) to maximum Life
+{ Suffix Modifier "of the Seal" (Tier: 5) — Elemental, Cold, Resistance }
++20(16-20)% to Cold Resistance
+{ Suffix Modifier "of the Squall" (Tier: 7) — Elemental, Lightning, Resistance }
++12(11-15)% to Lightning Resistance
+{ Suffix Modifier "of the Brute" (Tier: 6) — Attribute }
++15(13-16) to Strength
