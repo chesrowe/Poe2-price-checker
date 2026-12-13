@@ -11,6 +11,7 @@
 //! running and shows again without the window library activating it.
 
 mod capture;
+mod harness;
 mod market;
 mod panel;
 mod preview;
@@ -37,6 +38,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder};
 
 use crate::paths::Paths;
+pub use harness::Harness;
 use panel::{Action, Bulk, Content};
 pub use preview::Preview;
 use win::Window;
@@ -50,7 +52,19 @@ const PANEL_ROOM: f32 = 4000.0;
 const IDLE_POS: i32 = -32_000;
 
 pub fn run(config: Config, paths: Paths) -> Result<()> {
-    launch(config, paths, None)
+    launch(config, paths, None, None)
+}
+
+/// Runs a harness script against the overlay (no tray, no hotkey); fails
+/// if a step failed or the script didn't finish.
+pub fn harness(
+    config: Config,
+    paths: Paths,
+    harness: Harness,
+    outcome: harness::Outcome,
+) -> Result<()> {
+    launch(config, paths, None, Some(harness))?;
+    Harness::result(&outcome)
 }
 
 /// Prices `job`'s item in the panel, saves a screenshot and quits: no tray,
@@ -60,7 +74,7 @@ pub fn preview(config: Config, paths: Paths, job: Preview) -> Result<()> {
     if out.exists() {
         std::fs::remove_file(&out)?;
     }
-    launch(config, paths, Some(job))?;
+    launch(config, paths, Some(job), None)?;
     if out.is_file() {
         Ok(())
     } else {
@@ -68,7 +82,12 @@ pub fn preview(config: Config, paths: Paths, job: Preview) -> Result<()> {
     }
 }
 
-fn launch(config: Config, paths: Paths, job: Option<Preview>) -> Result<()> {
+fn launch(
+    config: Config,
+    paths: Paths,
+    job: Option<Preview>,
+    harness: Option<Harness>,
+) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("poe2-pricer")
@@ -92,7 +111,7 @@ fn launch(config: Config, paths: Paths, job: Option<Preview>) -> Result<()> {
         "poe2-pricer",
         options,
         Box::new(move |cc| {
-            App::new(cc, config, paths, job)
+            App::new(cc, config, paths, job, harness)
                 .map(|app| Box::new(app) as Box<dyn eframe::App>)
                 .map_err(Into::into)
         }),
@@ -165,6 +184,8 @@ struct App {
     icons: textures::Icons,
     /// `poe2-pricer preview`'s job, when that is what runs.
     preview: Option<preview::State>,
+    /// `poe2-pricer harness`'s script, when that is what runs.
+    harness: Option<Harness>,
     /// "Market at a glance": its window's state.
     market: market::Market,
     /// The latest checks' items by check id, newest last: an answer is
@@ -176,6 +197,10 @@ struct App {
     /// The Market button's window, once found (to keep it from taking the
     /// keyboard from the game).
     market_button: Option<Window>,
+    /// A click in the Market drawn in the panel, done after drawing.
+    market_clicked: Option<market::MarketUse>,
+    /// What the Settings drawn in the panel (a harness run) asked for.
+    settings_clicked: Option<settings::Outcome>,
 }
 
 impl App {
@@ -184,8 +209,11 @@ impl App {
         config: Config,
         paths: Paths,
         job: Option<Preview>,
+        harness: Option<Harness>,
     ) -> Result<Self> {
         let ctx = cc.egui_ctx.clone();
+        // A preview or a harness run: no tray, no hotkey, no saved session.
+        let scripted = job.is_some() || harness.is_some();
         ctx.set_visuals(egui::Visuals::dark());
         let (tx, rx) = channel();
         // Only `preview --live` (checked to run against a stand-in, with a
@@ -206,7 +234,7 @@ impl App {
         });
 
         // A preview has no tray and no hotkey (the overlay may be running).
-        let (menu, tray, menu_rx) = if job.is_some() {
+        let (menu, tray, menu_rx) = if scripted {
             let none = || MenuId::new("");
             let menu = MenuIds {
                 price_clipboard: none(),
@@ -224,7 +252,7 @@ impl App {
         let icons = textures::Icons::new(paths.cache_dir.clone());
         // A preview never holds the real session (`preview --live` makes
         // one up), so no preview path can send it to a stand-in.
-        let session = if job.is_some() {
+        let session = if scripted {
             None
         } else {
             session::load(&session::file(&paths.cache_dir))
@@ -240,7 +268,7 @@ impl App {
             menu_rx,
             menu,
             _tray: tray,
-            hotkeys: if job.is_some() {
+            hotkeys: if scripted {
                 None
             } else {
                 GlobalHotKeyManager::new()
@@ -255,11 +283,14 @@ impl App {
             settings: None,
             icons,
             preview: None,
+            harness: None,
             market: market::Market::new(),
             checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
             market_button: None,
+            market_clicked: None,
+            settings_clicked: None,
         };
         app.market.history = history;
         app.market.baselines = std::fs::read_to_string(app.paths.cache_dir.join("alerts.json"))
@@ -279,6 +310,10 @@ impl App {
                 None => app.price_text_at(job.text.clone(), anchor),
             }
             app.preview = Some(preview::State::new(job));
+            return Ok(app);
+        }
+        if harness.is_some() {
+            app.harness = harness;
             return Ok(app);
         }
         app.register_hotkey(&config.hotkey);
@@ -492,7 +527,8 @@ impl App {
 
     /// Prices item text given by hand (the clipboard, or Settings' test box).
     fn price_text(&self, text: String) {
-        let (x, y) = win::cursor();
+        // A harness run opens panels where its script says, not by the mouse.
+        let (x, y) = self.harness.as_ref().map_or_else(win::cursor, Harness::at);
         let anchor = Anchor {
             cursor: (x, y),
             area: win::work_area_at(x, y),
@@ -517,7 +553,9 @@ impl App {
         let Some(window) = self.window else { return };
         let ctx = ui.ctx().clone();
         let timeout = Duration::from_secs(u64::from(self.config().overlay_timeout_secs));
-        let previewing = self.preview.is_some();
+        // A preview or harness run keeps the panel up without a pointer.
+        let previewing = self.preview.is_some() || self.harness.is_some();
+        let harnessed = self.harness.is_some();
         let force_tooltip = self.preview.as_ref().and_then(|p| p.job().hover_row);
         let config = self.config();
         let Some(open) = self.open.as_mut() else {
@@ -551,7 +589,23 @@ impl App {
                                 .size(15.0),
                         );
                         ui.separator();
-                        let _ = market::contents(ui, &mut self.market, &mut self.icons, 560.0);
+                        self.market_clicked =
+                            market::contents(ui, &mut self.market, &mut self.icons, 560.0);
+                        return None;
+                    }
+                    if matches!(open.content, Content::Settings) {
+                        if let Some(s) = self.settings.as_mut() {
+                            egui::ScrollArea::vertical()
+                                .max_height(SETTINGS_HEIGHT)
+                                .show(ui, |ui| {
+                                    self.settings_clicked = Some(settings::contents(
+                                        ui,
+                                        s,
+                                        &self.paths,
+                                        &self.hotkey_status,
+                                    ));
+                                });
+                        }
                         return None;
                     }
                     let art = match &open.art {
@@ -622,8 +676,11 @@ impl App {
         });
         if pressed && hovered && !open.focused {
             open.focused = true;
-            win::set_styles(window, false);
-            win::activate(window);
+            // A harness drives egui only: the window never takes the foreground.
+            if !harnessed {
+                win::set_styles(window, false);
+                win::activate(window);
+            }
         }
         open.entered |= hovered;
         // A preview stays until its screenshot is taken.
@@ -653,6 +710,12 @@ impl App {
                         mark,
                     );
                 });
+            }
+            // A harness run notes the link (and the copy) instead.
+            Some(Action::Open(url) | Action::CopyItemAndOpen(url)) if harnessed => {
+                if let Some(harness) = &mut self.harness {
+                    harness.opened(url);
+                }
             }
             Some(Action::Open(url)) => {
                 if let Err(e) = open::that_detached(&url) {
@@ -908,12 +971,16 @@ impl eframe::App for App {
         }
 
         if let Some(window) = self.window {
-            win::set_styles(window, !self.open.as_ref().is_some_and(|o| o.focused));
+            let focused = self.open.as_ref().is_some_and(|o| o.focused);
+            win::set_styles(window, self.harness.is_some() || !focused);
         }
         if self.preview.as_ref().is_some_and(|p| p.job().hover_filler) {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique(panel::FORCE_FILLER_TOOLTIP), true));
         }
         self.show_panel(ui);
+        if let Some(used) = self.market_clicked.take() {
+            self.market_use(used);
+        }
         // `preview --live` (a stand-in site only) presses "Live alert" with a
         // made-up session once the trade search is in, then shows the Live tab.
         if self.preview.as_ref().is_some_and(|p| p.job().live)
@@ -977,6 +1044,10 @@ impl eframe::App for App {
                 });
             state.step(&ctx, ready);
         }
+        if let Some(mut harness) = self.harness.take() {
+            harness.frame(self, &ctx);
+            self.harness = Some(harness);
+        }
         self.show_market(&ctx);
         self.shared
             .panel_up
@@ -987,6 +1058,18 @@ impl eframe::App for App {
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let Some(harness) = &mut self.harness {
+            harness.inject(raw_input);
+        }
+    }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        if let Some(harness) = &mut self.harness {
+            harness.observe(output);
+        }
     }
 }
 
@@ -1007,7 +1090,8 @@ impl App {
             self.worker.market(tab);
         }
         self.save_baselines();
-        if self.preview.is_some() {
+        // A preview or harness run shows the Market in the panel.
+        if self.preview.is_some() || self.harness.is_some() {
             return;
         }
         // Alerts look again at the favourites' prices every hour: wake up
@@ -1041,43 +1125,51 @@ impl App {
             self.market_button = None;
             self.market.drag = market::Drag::default();
         }
-        if self.market.open {
-            match market::window(ctx, &mut self.market, &mut self.icons) {
-                Some(market::MarketUse::CheckAgain(text)) => self.price_text(text),
-                Some(market::MarketUse::Clear) => {
-                    self.market.history = Default::default();
-                    self.save_history();
-                }
-                Some(market::MarketUse::Seen) => self.market.seen(),
-                Some(market::MarketUse::StopLive(id)) => {
-                    self.worker.stop_live(id);
-                    if let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) {
-                        a.stop(None);
-                    }
-                }
-                Some(market::MarketUse::RestartLive(id)) => self.start_live(id),
-                Some(market::MarketUse::RemoveLive(id)) => {
-                    self.worker.stop_live(id);
-                    self.market.live.retain(|a| a.id != id);
-                }
-                Some(market::MarketUse::Open(url)) => {
-                    if let Err(e) = open::that_detached(&url) {
-                        tracing::warn!(error = %e, "could not open the browser");
-                    }
-                }
-                Some(market::MarketUse::ToggleFavourite(key)) => {
-                    self.change_config("the market favourites", |c| {
-                        if let Some(at) = c.market_favourites.iter().position(|k| *k == key) {
-                            c.market_favourites.remove(at);
-                        } else {
-                            c.market_favourites.push(key.clone());
-                        }
-                    });
-                }
-                None => {}
-            }
+        if self.market.open
+            && let Some(used) = market::window(ctx, &mut self.market, &mut self.icons)
+        {
+            self.market_use(used);
         }
         self.save_baselines();
+    }
+
+    /// Does what a click in the Market asked for.
+    fn market_use(&mut self, used: market::MarketUse) {
+        match used {
+            market::MarketUse::CheckAgain(text) => self.price_text(text),
+            market::MarketUse::Clear => {
+                self.market.history = Default::default();
+                self.save_history();
+            }
+            market::MarketUse::Seen => self.market.seen(),
+            market::MarketUse::StopLive(id) => {
+                self.worker.stop_live(id);
+                if let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) {
+                    a.stop(None);
+                }
+            }
+            market::MarketUse::RestartLive(id) => self.start_live(id),
+            market::MarketUse::RemoveLive(id) => {
+                self.worker.stop_live(id);
+                self.market.live.retain(|a| a.id != id);
+            }
+            market::MarketUse::Open(url) => {
+                if let Some(harness) = &mut self.harness {
+                    harness.opened(url);
+                } else if let Err(e) = open::that_detached(&url) {
+                    tracing::warn!(error = %e, "could not open the browser");
+                }
+            }
+            market::MarketUse::ToggleFavourite(key) => {
+                self.change_config("the market favourites", |c| {
+                    if let Some(at) = c.market_favourites.iter().position(|k| *k == key) {
+                        c.market_favourites.remove(at);
+                    } else {
+                        c.market_favourites.push(key.clone());
+                    }
+                });
+            }
+        }
     }
 
     /// Adds a finished check to the recent checks, and saves them.
@@ -1242,8 +1334,22 @@ impl App {
         let Some(mut settings) = self.settings.take() else {
             return;
         };
-        let outcome = settings::show(ctx, &mut settings, &self.paths, &self.hotkey_status);
+        // A harness run draws the Settings in the panel.
+        let outcome = if self.harness.is_some() {
+            self.settings_clicked
+                .take()
+                .unwrap_or(settings::Outcome::Open)
+        } else {
+            settings::show(ctx, &mut settings, &self.paths, &self.hotkey_status)
+        };
         match outcome {
+            // A harness run never stores or deletes a session.
+            settings::Outcome::SaveSession(_) | settings::Outcome::ForgetSession
+                if self.harness.is_some() =>
+            {
+                settings.session_status = "Not in a harness run.".into();
+                self.settings = Some(settings);
+            }
             settings::Outcome::Open => self.settings = Some(settings),
             settings::Outcome::Closed => {}
             settings::Outcome::Saved(config) => {
@@ -1285,7 +1391,9 @@ impl App {
                 self.settings = Some(settings);
             }
             settings::Outcome::OpenUrl(url) => {
-                if let Err(e) = open::that_detached(&url) {
+                if let Some(harness) = &mut self.harness {
+                    harness.opened(url);
+                } else if let Err(e) = open::that_detached(&url) {
                     tracing::warn!(error = %e, "could not open the browser");
                 }
                 self.settings = Some(settings);
@@ -1311,6 +1419,9 @@ impl App {
         }
     }
 }
+
+/// The most the Settings drawn in the panel (a harness run) take, in points.
+const SETTINGS_HEIGHT: f32 = 640.0;
 
 /// How often the foreground window is looked at, for the Market button.
 const FRONT_EVERY: Duration = Duration::from_millis(250);

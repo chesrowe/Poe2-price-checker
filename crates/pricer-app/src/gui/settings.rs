@@ -90,7 +90,12 @@ pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status:
     )
 }
 
-fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &str) -> Outcome {
+pub(super) fn contents(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    paths: &Paths,
+    hotkey_status: &str,
+) -> Outcome {
     let mut outcome = Outcome::Open;
     if let Some((note, url)) = &s.update_note {
         ui.horizontal_wrapped(|ui| {

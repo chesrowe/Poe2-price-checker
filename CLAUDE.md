@@ -110,6 +110,8 @@ fixtures/http/    poe.ninja answers (recorded) and trade answers (hand-written)
 docs/             spec.md, manual-checks.md
 scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   preview_mock.py: `preview` pictures against them;
+                  harness_mock.py: a `harness` script against them;
+                  fake_client_log.py: lines in Client.txt's format;
                   package.ps1: the release zip
 ```
 
@@ -144,6 +146,17 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   from `%LOCALAPPDATA%\poe2-pricer\cache\trade` with Git Bash: this
   machine's Python is sandboxed and can't see `%LOCALAPPDATA%`); without it
   few mods match.
+- **Driving the overlay yourself:** `harness` (Windows, `gui/harness.rs`)
+  runs a JSON script of steps against the real app: price, market,
+  settings, wait, hover, click (by a widget's text, or role and nth), scroll,
+  type, key, shot, tree (every widget: role, text, bounds; `.txt` to read),
+  state (the app's state as JSON), and expect checks. Input is injected into
+  egui (`raw_input_hook`) and widgets are read from its AccessKit tree
+  (`output_hook`); the Settings and Market are drawn in the panel. Offline:
+  `python scripts/harness_mock.py --out-dir <scratchpad> --lists <dir>
+  script.json`. Start a new screen with a `tree` step to see what can be
+  targeted. `scripts/fake_client_log.py --out <scratchpad>/Client.txt`
+  feeds `log --follow --file`.
 - **Live checks**, run by hand: `POE2_PRICER_CONTACT=you@example.com cargo
   test -p pricer-net --test live -- --ignored --nocapture`.
 - **Snapshots** use insta. After an intended change, run

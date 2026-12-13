@@ -80,6 +80,7 @@ poe2-pricer icons                       # extract the currency icons from the ga
 poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
+poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
 poe2-pricer                             # the overlay (Windows)
 ```
 
@@ -169,6 +170,23 @@ poe.ninja: it runs stand-ins for both sites (`scripts/mock_sites.py`, with
 made-up listings: repeated sellers, every seller state, mixed currencies, or
 price fixing) and runs `preview` for each item file against them. See its
 docstring.
+
+`harness` drives the overlay from a script, for testing it without the
+game, a mouse or a keyboard. The script is a JSON list of steps: price an
+item, open the Market or Settings, wait for the answer, hover, click, scroll
+and type (widgets are named by their text, or by role for text boxes), take
+pictures, dump every widget with its place, dump the app's state as JSON,
+and check what shows (`expect`, `expect_text`, `expect_gone`,
+`expect_opened`). The steps are listed at the top of
+`crates/pricer-app/src/gui/harness.rs`. Input goes to the app alone: the
+Windows cursor doesn't move and the window never takes the keyboard. Links
+are noted, not opened; a session is never saved or forgotten. Each step's
+result goes to `transcript.jsonl`; a failing step saves `failed.png`, the
+widgets and the state, and the command exits non-zero.
+`scripts/harness_mock.py` runs a script against the stand-in sites with a
+scratch config and cache. `scripts/fake_client_log.py` appends lines in the
+game's log format (a short session, or lines of your own) for `log --follow`
+to read.
 
 Pass `--config <path>` to any command to use another config file, and
 `--cache-dir <path>` to keep downloaded data elsewhere. `POE2_PRICER_LOG=debug`

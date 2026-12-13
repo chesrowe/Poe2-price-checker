@@ -48,8 +48,11 @@ pub enum Content {
         message: String,
         retry_at: Option<Instant>,
     },
-    /// "Market at a glance" in the panel (only `preview --market` does this).
+    /// "Market at a glance" in the panel (only `preview --market` and the
+    /// harness do this).
     Market,
+    /// The Settings in the panel (only the harness does this).
+    Settings,
 }
 
 /// The bulk exchange's offers for a stackable priced by poe.ninja.
@@ -133,8 +136,8 @@ pub fn draw(
             });
             None
         }
-        // Drawn by the app itself (`market::contents`).
-        Content::Market => None,
+        // Drawn by the app itself (`market::contents`, `settings::contents`).
+        Content::Market | Content::Settings => None,
         Content::Error { message, retry_at } => {
             let text = match retry_at {
                 Some(at) => {

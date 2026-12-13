@@ -107,24 +107,47 @@ impl State {
     }
 
     fn save(&self, image: &egui::ColorImage) -> Result<(), String> {
-        let [width, height] = image.resolution();
-        let rgba = image
-            .pixels()
-            .iter()
-            .flat_map(|c| c.to_srgba_unmultiplied())
-            .collect();
-        let image = pricer_bundle::dds::Image {
-            width: width as u32,
-            height: height as u32,
-            rgba,
-        };
-        let png = pricer_bundle::dds::to_png(&image).map_err(|e| e.to_string())?;
-        std::fs::write(&self.job.out, png)
-            .map_err(|e| format!("writing {}: {e}", self.job.out.display()))
+        save_png(image, &self.job.out, false)
     }
 
     fn finish(&mut self, ctx: &egui::Context) {
         self.done = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
+}
+
+/// Writes egui's rendered frame as a PNG; `trim` drops the fully
+/// see-through rows above and below what was drawn.
+pub(super) fn save_png(
+    image: &egui::ColorImage,
+    out: &std::path::Path,
+    trim: bool,
+) -> Result<(), String> {
+    let [width, height] = image.resolution();
+    let mut rgba: Vec<u8> = image
+        .pixels()
+        .iter()
+        .flat_map(|c| c.to_srgba_unmultiplied())
+        .collect();
+    let mut rows = 0..height;
+    if trim && width > 0 {
+        let drawn = |y: &usize| {
+            rgba[y * width * 4..(y + 1) * width * 4]
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .any(|&a| a > 0)
+        };
+        let first = (0..height).find(drawn).unwrap_or(0);
+        let last = (0..height).rev().find(drawn).map_or(height, |y| y + 1);
+        rows = first..last.max(first);
+        rgba = rgba[rows.start * width * 4..rows.end * width * 4].to_vec();
+    }
+    let image = pricer_bundle::dds::Image {
+        width: width as u32,
+        height: rows.len() as u32,
+        rgba,
+    };
+    let png = pricer_bundle::dds::to_png(&image).map_err(|e| e.to_string())?;
+    std::fs::write(out, png).map_err(|e| format!("writing {}: {e}", out.display()))
 }

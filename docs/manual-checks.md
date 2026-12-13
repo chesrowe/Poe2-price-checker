@@ -291,6 +291,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] The Settings window draws (it, and the market window, are extra
       windows like the panel; their drawing has only been seen in `preview`
       pictures, not on a screen).
+- [x] `harness` drives the panel offline (`harness_mock.py`, 2026-12-13):
+      ticking mods, typing a minimum and pressing Search sent a search with
+      them; hovering a listing showed its tooltip; poe2db was noted, not
+      opened; the Market's filter narrowed Omens to Omen of Light; in the
+      Settings drawn in the panel, Save session was refused (no
+      `session.dat`) and Save wrote the scratch config.
+- [x] `fake_client_log.py` lines read in `log`, and `log --follow` showed
+      lines appended while it ran (2026-12-13).
+- [ ] A harness run beside the running overlay: neither disturbs the other
+      (the harness has no tray or hotkey, and never takes the keyboard).
+
 ## M7: release (to come)
 
 - [ ] The release `.exe` runs on a PC without Rust installed.

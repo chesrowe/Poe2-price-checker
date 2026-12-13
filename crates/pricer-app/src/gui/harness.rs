@@ -1,0 +1,990 @@
+//! `poe2-pricer harness`: runs a script of steps against the real overlay,
+//! offline or not: price an item, open the Market, wait, hover, click,
+//! type, take pictures, dump the widgets and the app's state, and check
+//! what is shown. For driving and inspecting the overlay without the game,
+//! the hotkey or a mouse.
+//!
+//! Input is injected into egui (`App::raw_input_hook`): the real code sees
+//! pointer moves, clicks, keys and text, as from a mouse and keyboard over
+//! the panel. The Windows cursor isn't moved and the window never takes the
+//! foreground. Widgets are found by their label through egui's AccessKit
+//! tree (`App::output_hook`), so a script says `{"click": "Search"}`, not
+//! coordinates. Only the main window (the panel, and the Market drawn in
+//! it) can be driven: the Settings window is a viewport of its own.
+//!
+//! A script is a JSON array of steps (or `{"steps": [...]}`); each step is
+//! an object with one key, or a bare word. A widget is named by its text
+//! (a label or a value: exactly, else any holding it, in any case), by its
+//! role, or both:
+//!
+//! ```json
+//! [
+//!   {"price": "item.txt"},            // open the panel on an item (path from the script's folder)
+//!   {"price_text": "Item Class: ..."},
+//!   {"market": "Omens"},              // Market at a glance at a tab (or Recent, Favourites, Live)
+//!   {"wait": "ready"},                // until the panel has its answer
+//!   {"wait_for": "Search"},           // until a widget with this text shows
+//!   {"wait_ms": 500},
+//!   {"hover": "Gain 75 Life"},        // the pointer onto a widget, then the tooltip's delay
+//!   {"click": "Search"},              // or {"click": {"label": "x", "nth": 1}}
+//!   {"click": {"role": "TextInput", "nth": 2}},  // text boxes have no label: by role
+//!   {"move_to": [40, 60]}, {"click_at": [40, 60]},
+//!   {"scroll": [0, -120]},            // the wheel, where the pointer is (negative: down)
+//!   {"type": "divine"}, {"key": "Enter"}, {"key": "ctrl+a"},
+//!   {"shot": "panel.png"},            // the window's rendered frame
+//!   {"tree": "widgets.json"},         // every labelled or clickable widget: role, label, value, bounds
+//!                                     // (`.txt`: one line a widget, easier to read)
+//!   {"state": "state.json"},          // the app's own state: item, content, plan, quotes, market
+//!   // The checks pass once they hold, and fail if they don't within 10 s:
+//!   {"expect": "Search"},             // fails unless a widget with this text shows
+//!   {"expect_text": "3.19 div"},      // fails unless some label or value holds this
+//!   {"expect_gone": "Searching"},     // fails while a widget with this text shows
+//!   {"expect_opened": "poe2db.tw"},   // fails unless the app opened a link holding this
+//!   "settings"                        // the Settings, drawn in the panel (a session is never saved)
+//! ]
+//! ```
+//!
+//! A widget's bounds aren't clipped by a scroll area: scroll it into view
+//! before acting on it.
+//!
+//! Each step's result goes to `transcript.jsonl` in the output folder; a
+//! failing step stops the script, saves `failed.png` and `failed-tree.json`,
+//! and makes the command exit non-zero.
+
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow};
+use eframe::egui::{self, accesskit};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::panel::{Bulk, Content};
+use super::{Anchor, App, Art, Open, win};
+
+/// How long a wait, or the search for a widget to act on, may take.
+const WAIT_TIMEOUT: Duration = Duration::from_secs(60);
+const FIND_TIMEOUT: Duration = Duration::from_secs(10);
+/// After a hover, egui's tooltip delay and a frame or two.
+const HOVER_SETTLE: Duration = Duration::from_millis(800);
+/// egui scrolls smoothly: the wheel's motion takes this long to end.
+const SCROLL_SETTLE: Duration = Duration::from_millis(400);
+/// Frames to let injected input be handled before the next step.
+const AFTER_INPUT_FRAMES: u32 = 3;
+
+/// A widget to act on: by its text (a label or value: exact first, else
+/// any holding it, in any case), its role (`TextInput`, `CheckBox`...), or
+/// both; the nth match top to bottom.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum Target {
+    Label(String),
+    Spec {
+        label: Option<String>,
+        role: Option<String>,
+        /// The nth match, top to bottom (0 is the first).
+        #[serde(default)]
+        nth: usize,
+    },
+}
+
+impl Target {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Target::Label(l) => Some(l),
+            Target::Spec { label, .. } => label.as_deref(),
+        }
+    }
+
+    fn role(&self) -> Option<&str> {
+        match self {
+            Target::Label(_) => None,
+            Target::Spec { role, .. } => role.as_deref(),
+        }
+    }
+
+    fn nth(&self) -> usize {
+        match self {
+            Target::Label(_) => 0,
+            Target::Spec { nth, .. } => *nth,
+        }
+    }
+
+    /// For messages: `"Search"`, `TextInput`, `"min" (Button) #2`.
+    fn label(&self) -> String {
+        let mut out = match (self.text(), self.role()) {
+            (Some(t), Some(r)) => format!("{t:?} ({r})"),
+            (Some(t), None) => format!("{t:?}"),
+            (None, Some(r)) => r.to_owned(),
+            (None, None) => "any widget".to_owned(),
+        };
+        if self.nth() > 0 {
+            out += &format!(" #{}", self.nth());
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    Price(PathBuf),
+    PriceText(String),
+    Market(String),
+    /// The Settings, drawn in the panel.
+    Settings,
+    Wait(String),
+    WaitFor(Target),
+    WaitMs(u64),
+    Hover(Target),
+    Click(Target),
+    MoveTo([f32; 2]),
+    ClickAt([f32; 2]),
+    Scroll([f32; 2]),
+    Type(String),
+    Key(String),
+    Shot(PathBuf),
+    Tree(PathBuf),
+    State(PathBuf),
+    Expect(Target),
+    ExpectText(String),
+    ExpectGone(Target),
+    /// Fails unless the app tried to open a link holding this (the harness
+    /// notes links instead of opening a browser).
+    ExpectOpened(String),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ScriptFile {
+    Steps(Vec<Step>),
+    Wrapped { steps: Vec<Step> },
+}
+
+/// Reads a script: a JSON array of steps, or `{"steps": [...]}`.
+pub fn parse_script(text: &str) -> Result<Vec<Step>> {
+    let file: ScriptFile = serde_json::from_str(text).context("not a harness script")?;
+    Ok(match file {
+        ScriptFile::Steps(s) | ScriptFile::Wrapped { steps: s } => s,
+    })
+}
+
+/// One widget from egui's AccessKit tree.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Widget {
+    pub role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// min x, min y, max x, max y, in points of the window.
+    pub bounds: Option<[f32; 4]>,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toggled: Option<bool>,
+    pub clickable: bool,
+}
+
+impl Widget {
+    fn centre(&self) -> Option<egui::Pos2> {
+        self.bounds
+            .map(|[x0, y0, x1, y1]| egui::pos2((x0 + x1) / 2.0, (y0 + y1) / 2.0))
+    }
+
+    /// `Button* "Search" [11,520 88,540]`: the role (`*` if it takes a
+    /// click, `-` if disabled), label, value, toggle state and bounds.
+    pub fn line(&self) -> String {
+        let mut out = self.role.clone();
+        if self.clickable {
+            out.push('*');
+        }
+        if !self.enabled {
+            out.push('-');
+        }
+        if let Some(l) = &self.label {
+            out += &format!(" {l:?}");
+        }
+        if let Some(v) = &self.value {
+            out += &format!(" value={v:?}");
+        }
+        if let Some(t) = self.toggled {
+            out += if t { " [on]" } else { " [off]" };
+        }
+        if let Some([x0, y0, x1, y1]) = self.bounds {
+            out += &format!(" [{x0:.0},{y0:.0} {x1:.0},{y1:.0}]");
+        }
+        out
+    }
+
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        self.label
+            .as_deref()
+            .into_iter()
+            .chain(self.value.as_deref())
+    }
+}
+
+/// The widgets of one AccessKit update worth knowing: labelled, valued or
+/// clickable, top to bottom.
+pub fn widgets(update: &accesskit::TreeUpdate) -> Vec<Widget> {
+    let mut out: Vec<Widget> = update
+        .nodes
+        .iter()
+        .map(|(_, node)| Widget {
+            role: format!("{:?}", node.role()),
+            label: node.label().map(str::to_owned).filter(|l| !l.is_empty()),
+            value: node.value().map(str::to_owned).filter(|v| !v.is_empty()),
+            bounds: node
+                .bounds()
+                .map(|r| [r.x0 as f32, r.y0 as f32, r.x1 as f32, r.y1 as f32]),
+            enabled: !node.is_disabled(),
+            toggled: node.toggled().map(|t| t == accesskit::Toggled::True),
+            clickable: node.supports_action(accesskit::Action::Click),
+        })
+        .filter(|w| w.label.is_some() || w.value.is_some() || w.clickable)
+        .collect();
+    out.sort_by(|a, b| {
+        let key = |w: &Widget| w.bounds.map_or((f32::MAX, f32::MAX), |b| (b[1], b[0]));
+        key(a)
+            .partial_cmp(&key(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    out
+}
+
+/// The widgets a target names: exact labels if any, else labels or values
+/// holding it (any case); the nth of them.
+pub fn find<'a>(widgets: &'a [Widget], target: &Target) -> Option<&'a Widget> {
+    let of_role: Vec<&Widget> = widgets
+        .iter()
+        // Text shows twice (a Label and its TextRun): keep the Label.
+        .filter(|w| w.role != "TextRun")
+        .filter(|w| target.role().is_none_or(|r| w.role.eq_ignore_ascii_case(r)))
+        .collect();
+    let Some(want) = target.text() else {
+        return of_role.get(target.nth()).copied();
+    };
+    let exact: Vec<&Widget> = of_role
+        .iter()
+        .copied()
+        .filter(|w| w.texts().any(|t| t == want))
+        .collect();
+    let matches = if exact.is_empty() {
+        let lower = want.to_lowercase();
+        of_role
+            .into_iter()
+            .filter(|w| w.texts().any(|t| t.to_lowercase().contains(&lower)))
+            .collect()
+    } else {
+        exact
+    };
+    matches.get(target.nth()).copied()
+}
+
+/// "ctrl+shift+a" -> the key and its modifiers.
+pub fn parse_key(text: &str) -> Option<(egui::Key, egui::Modifiers)> {
+    let mut modifiers = egui::Modifiers::NONE;
+    let mut key = None;
+    for part in text.split('+') {
+        match part.trim().to_lowercase().as_str() {
+            "ctrl" | "control" => {
+                modifiers.ctrl = true;
+                modifiers.command = true;
+            }
+            "shift" => modifiers.shift = true,
+            "alt" => modifiers.alt = true,
+            other => {
+                let name = match other {
+                    "enter" | "return" => "Enter".to_owned(),
+                    "esc" | "escape" => "Escape".to_owned(),
+                    "tab" => "Tab".to_owned(),
+                    "space" => "Space".to_owned(),
+                    "backspace" => "Backspace".to_owned(),
+                    "delete" => "Delete".to_owned(),
+                    "up" => "ArrowUp".to_owned(),
+                    "down" => "ArrowDown".to_owned(),
+                    "left" => "ArrowLeft".to_owned(),
+                    "right" => "ArrowRight".to_owned(),
+                    s if s.len() == 1 => s.to_uppercase(),
+                    s => {
+                        let mut c = s.chars();
+                        c.next()
+                            .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                            .unwrap_or_default()
+                    }
+                };
+                key = Some(egui::Key::from_name(&name)?);
+            }
+        }
+    }
+    key.map(|k| (k, modifiers))
+}
+
+/// How a run ended: `Ok` or the failing step's message.
+pub type Outcome = Arc<Mutex<Option<Result<(), String>>>>;
+
+pub struct Harness {
+    steps: Vec<Step>,
+    /// Relative paths in steps are from here (the script's folder).
+    base: PathBuf,
+    out_dir: PathBuf,
+    at: (i32, i32),
+    transcript: File,
+    outcome: Outcome,
+    i: usize,
+    step_started: Instant,
+    /// The step's own progress (what it has queued, a widget it found...).
+    phase: u32,
+    /// Frames since the step's input was queued.
+    frames: u32,
+    /// Input to inject, one batch a frame.
+    queue: VecDeque<Vec<egui::Event>>,
+    /// The latest frame's widgets.
+    widgets: Vec<Widget>,
+    pointer: egui::Pos2,
+    shot: Option<(Receiver<Arc<egui::ColorImage>>, PathBuf)>,
+    /// Links the app would have opened in the browser, oldest first.
+    opened: Vec<String>,
+    accesskit_on: bool,
+    done: bool,
+}
+
+impl Harness {
+    pub fn new(script: &Path, out_dir: &Path, at: (i32, i32)) -> Result<(Harness, Outcome)> {
+        let text = std::fs::read_to_string(script)
+            .with_context(|| format!("reading {}", script.display()))?;
+        let steps = parse_script(&text).with_context(|| script.display().to_string())?;
+        std::fs::create_dir_all(out_dir)
+            .with_context(|| format!("creating {}", out_dir.display()))?;
+        let transcript = File::create(out_dir.join("transcript.jsonl"))?;
+        let outcome: Outcome = Arc::default();
+        let harness = Harness {
+            steps,
+            base: script.parent().map(Path::to_owned).unwrap_or_default(),
+            out_dir: out_dir.to_owned(),
+            at,
+            transcript,
+            outcome: Arc::clone(&outcome),
+            i: 0,
+            step_started: Instant::now(),
+            phase: 0,
+            frames: 0,
+            queue: VecDeque::new(),
+            widgets: Vec::new(),
+            pointer: egui::pos2(-100.0, -100.0),
+            shot: None,
+            opened: Vec::new(),
+            accesskit_on: false,
+            done: false,
+        };
+        Ok((harness, outcome))
+    }
+
+    /// Adds the next batch of queued input to this frame's.
+    pub(super) fn inject(&mut self, raw: &mut egui::RawInput) {
+        // egui keeps the keyboard only in a focused window; the panel is
+        // driven without taking the foreground.
+        raw.focused = true;
+        if let Some(batch) = self.queue.pop_front() {
+            raw.events.extend(batch);
+        }
+    }
+
+    /// A link the app would have opened (a harness run opens no browser).
+    pub(super) fn opened(&mut self, url: String) {
+        tracing::info!(%url, "harness: a link was clicked");
+        self.opened.push(url);
+    }
+
+    /// Where panels open (the script's "cursor").
+    pub(super) fn at(&self) -> (i32, i32) {
+        self.at
+    }
+
+    /// Keeps the frame's widgets, to find targets in.
+    pub(super) fn observe(&mut self, output: &egui::FullOutput) {
+        if let Some(update) = &output.platform_output.accesskit_update {
+            self.widgets = widgets(update);
+        }
+    }
+
+    fn path(&self, p: &Path) -> PathBuf {
+        if p.is_absolute() {
+            p.to_owned()
+        } else {
+            self.out_dir.join(p)
+        }
+    }
+
+    fn input_path(&self, p: &Path) -> PathBuf {
+        if p.is_absolute() {
+            p.to_owned()
+        } else {
+            self.base.join(p)
+        }
+    }
+
+    fn log(&mut self, ok: bool, note: &str) {
+        let step = self.steps.get(self.i).map(|s| format!("{s:?}"));
+        let line = json!({
+            "step": self.i,
+            "action": step,
+            "ok": ok,
+            "ms": self.step_started.elapsed().as_millis() as u64,
+            "note": note,
+        });
+        let _ = writeln!(self.transcript, "{line}");
+        let mark = if ok { "ok  " } else { "FAIL" };
+        println!("{mark} {:>3} {} {note}", self.i, step.unwrap_or_default());
+    }
+
+    fn next(&mut self, note: &str) {
+        self.log(true, note);
+        self.i += 1;
+        self.phase = 0;
+        self.frames = 0;
+        self.step_started = Instant::now();
+    }
+
+    fn fail(&mut self, app: &App, ctx: &egui::Context, why: String) {
+        self.log(false, &why);
+        let _ = std::fs::write(
+            self.out_dir.join("failed-tree.json"),
+            serde_json::to_vec_pretty(&self.widgets).unwrap_or_default(),
+        );
+        let _ = std::fs::write(
+            self.out_dir.join("failed-state.json"),
+            serde_json::to_vec_pretty(&state(app)).unwrap_or_default(),
+        );
+        *self.outcome.lock().unwrap() = Some(Err(format!("step {}: {why}", self.i)));
+        // One last picture, then close.
+        self.request_shot(ctx, self.out_dir.join("failed.png"));
+        self.done = true;
+    }
+
+    fn request_shot(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let (tx, rx) = channel();
+        let waker = ctx.clone();
+        ctx.request_screenshot(move |image| {
+            let _ = tx.send(image);
+            waker.request_repaint();
+        });
+        self.shot = Some((rx, path));
+    }
+
+    /// Runs the current step as far as it goes this frame.
+    pub(super) fn frame(&mut self, app: &mut App, ctx: &egui::Context) {
+        ctx.request_repaint();
+        if !self.accesskit_on {
+            ctx.enable_accesskit();
+            self.accesskit_on = true;
+        }
+        if let Some((rx, path)) = &self.shot {
+            match rx.try_recv() {
+                Ok(image) => {
+                    let saved = super::preview::save_png(&image, path, true);
+                    let path = path.clone();
+                    self.shot = None;
+                    if self.done {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        return;
+                    }
+                    match saved {
+                        Ok(()) => self.next(&path.display().to_string()),
+                        Err(e) => self.fail(app, ctx, e),
+                    }
+                }
+                Err(_) if self.step_started.elapsed() > WAIT_TIMEOUT => {
+                    self.shot = None;
+                    self.fail(app, ctx, "no screenshot came".into());
+                }
+                Err(_) => {}
+            }
+            return;
+        }
+        if self.done {
+            return;
+        }
+        let Some(step) = self.steps.get(self.i).cloned() else {
+            *self.outcome.lock().unwrap() = Some(Ok(()));
+            self.done = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        };
+        if !self.queue.is_empty() {
+            return;
+        }
+        self.frames += 1;
+        let elapsed = self.step_started.elapsed();
+        match step {
+            Step::Price(path) => {
+                let path = self.input_path(&path);
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => {
+                        app.price_text_at(text, self.anchor());
+                        self.next(&path.display().to_string());
+                    }
+                    Err(e) => self.fail(app, ctx, format!("reading {}: {e}", path.display())),
+                }
+            }
+            Step::PriceText(text) => {
+                app.price_text_at(text, self.anchor());
+                self.next("");
+            }
+            Step::Market(tab) => match market_tab(&tab) {
+                Some(index) => {
+                    app.market.open = true;
+                    app.market.tab = index;
+                    app.open = Some(Open::new(0, None, Content::Market, self.anchor()));
+                    self.next("");
+                }
+                None => self.fail(app, ctx, format!("no market tab {tab:?}")),
+            },
+            Step::Settings => {
+                let session_saved = app.session.is_some();
+                let config = app.config();
+                app.settings = Some(super::settings::Settings::new(&config, session_saved));
+                app.open = Some(Open::new(0, None, Content::Settings, self.anchor()));
+                self.next("");
+            }
+            Step::Wait(what) => {
+                if what != "ready" {
+                    return self.fail(
+                        app,
+                        ctx,
+                        format!("can't wait for {what:?} (only \"ready\")"),
+                    );
+                }
+                // Ready for a few frames running: the widgets seen come
+                // from the frame before.
+                self.phase = if ready(app) { self.phase + 1 } else { 0 };
+                if self.phase > AFTER_INPUT_FRAMES {
+                    self.next("");
+                } else if elapsed > WAIT_TIMEOUT {
+                    self.fail(app, ctx, format!("not ready within {WAIT_TIMEOUT:?}"));
+                }
+            }
+            Step::WaitFor(target) => {
+                if find(&self.widgets, &target).is_some() {
+                    self.next("");
+                } else if elapsed > WAIT_TIMEOUT {
+                    self.fail(
+                        app,
+                        ctx,
+                        format!("no {} within {WAIT_TIMEOUT:?}", target.label()),
+                    );
+                }
+            }
+            Step::WaitMs(ms) => {
+                if elapsed >= Duration::from_millis(ms) {
+                    self.next("");
+                }
+            }
+            Step::Hover(target) | Step::Click(target) => {
+                let click = matches!(self.steps[self.i], Step::Click(_));
+                if self.phase == 0 {
+                    let Some(widget) = find(&self.widgets, &target).cloned() else {
+                        if elapsed > FIND_TIMEOUT {
+                            self.fail(app, ctx, format!("no widget {}", target.label()));
+                        }
+                        return;
+                    };
+                    let Some(at) = widget.centre() else {
+                        return self.fail(app, ctx, format!("{} has no place", target.label()));
+                    };
+                    self.point(at, click);
+                    self.phase = 1;
+                    self.frames = 0;
+                    return;
+                }
+                let settled = if click {
+                    self.frames > AFTER_INPUT_FRAMES
+                } else {
+                    elapsed >= HOVER_SETTLE
+                };
+                if settled {
+                    let note = format!("at {:.0},{:.0}", self.pointer.x, self.pointer.y);
+                    self.next(&note);
+                }
+            }
+            Step::MoveTo([x, y]) | Step::ClickAt([x, y]) => {
+                let click = matches!(self.steps[self.i], Step::ClickAt(_));
+                if self.phase == 0 {
+                    self.point(egui::pos2(x, y), click);
+                    self.phase = 1;
+                    self.frames = 0;
+                } else if self.frames > AFTER_INPUT_FRAMES {
+                    self.next("");
+                }
+            }
+            Step::Scroll([dx, dy]) => {
+                if self.phase == 0 {
+                    // The wheel scrolls what is under the pointer: onto the
+                    // window first if it was never put anywhere.
+                    if self.pointer.x < 0.0 {
+                        self.point(egui::pos2(100.0, 100.0), false);
+                    }
+                    self.queue.push_back(vec![egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(dx, dy),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Wheel,
+                        modifiers: egui::Modifiers::NONE,
+                    }]);
+                    self.phase = 1;
+                    self.frames = 0;
+                } else if elapsed >= SCROLL_SETTLE {
+                    self.next("");
+                }
+            }
+            Step::Type(text) => {
+                if self.phase == 0 {
+                    self.queue.push_back(vec![egui::Event::Text(text)]);
+                    self.phase = 1;
+                    self.frames = 0;
+                } else if self.frames > AFTER_INPUT_FRAMES {
+                    self.next("");
+                }
+            }
+            Step::Key(name) => {
+                if self.phase == 0 {
+                    let Some((key, modifiers)) = parse_key(&name) else {
+                        return self.fail(app, ctx, format!("no key {name:?}"));
+                    };
+                    let event = |pressed| egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    };
+                    self.queue.push_back(vec![event(true)]);
+                    self.queue.push_back(vec![event(false)]);
+                    self.phase = 1;
+                    self.frames = 0;
+                } else if self.frames > AFTER_INPUT_FRAMES {
+                    self.next("");
+                }
+            }
+            Step::Shot(path) => {
+                let path = self.path(&path);
+                self.request_shot(ctx, path);
+            }
+            Step::Tree(path) => {
+                let path = self.path(&path);
+                // `.txt`: one line a widget, for reading; else JSON.
+                let bytes = if path.extension().is_some_and(|e| e == "txt") {
+                    let lines: Vec<String> = self.widgets.iter().map(Widget::line).collect();
+                    Ok(lines.join("\n").into_bytes())
+                } else {
+                    serde_json::to_vec_pretty(&self.widgets).map_err(|e| e.to_string())
+                };
+                match bytes.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+                    Ok(()) => {
+                        let note = format!("{} widgets -> {}", self.widgets.len(), path.display());
+                        self.next(&note);
+                    }
+                    Err(e) => self.fail(app, ctx, e),
+                }
+            }
+            Step::State(path) => {
+                let path = self.path(&path);
+                let mut dump = state(app);
+                dump["links_opened"] = json!(self.opened);
+                let bytes = serde_json::to_vec_pretty(&dump).unwrap_or_default();
+                match std::fs::write(&path, bytes) {
+                    Ok(()) => self.next(&path.display().to_string()),
+                    Err(e) => self.fail(app, ctx, e.to_string()),
+                }
+            }
+            // Each check passes once it holds, and fails if it doesn't within
+            // FIND_TIMEOUT (the widgets seen are a frame old).
+            Step::Expect(target) => match find(&self.widgets, &target) {
+                Some(w) => {
+                    let note = w.label.clone().or(w.value.clone()).unwrap_or_default();
+                    self.next(&note);
+                }
+                None if elapsed > FIND_TIMEOUT => {
+                    self.fail(app, ctx, format!("no widget {}", target.label()));
+                }
+                None => {}
+            },
+            Step::ExpectText(text) => {
+                let lower = text.to_lowercase();
+                let found = self
+                    .widgets
+                    .iter()
+                    .flat_map(Widget::texts)
+                    .find(|t| t.to_lowercase().contains(&lower))
+                    .map(str::to_owned);
+                match found {
+                    Some(t) => self.next(&t),
+                    None if elapsed > FIND_TIMEOUT => {
+                        self.fail(app, ctx, format!("no text {text:?} shown"));
+                    }
+                    None => {}
+                }
+            }
+            Step::ExpectOpened(text) => {
+                match self
+                    .opened
+                    .iter()
+                    .rev()
+                    .find(|u| u.contains(&text))
+                    .cloned()
+                {
+                    Some(url) => self.next(&url),
+                    None if elapsed > FIND_TIMEOUT => {
+                        let why = format!("no link holding {text:?} opened: {:?}", self.opened);
+                        self.fail(app, ctx, why);
+                    }
+                    None => {}
+                }
+            }
+            Step::ExpectGone(target) => match find(&self.widgets, &target) {
+                None if self.frames > AFTER_INPUT_FRAMES => self.next(""),
+                None => {}
+                Some(_) if elapsed > FIND_TIMEOUT => {
+                    self.fail(app, ctx, format!("{} still shows", target.label()));
+                }
+                Some(_) => {}
+            },
+        }
+    }
+
+    fn anchor(&self) -> Anchor {
+        Anchor {
+            cursor: self.at,
+            area: win::work_area_at(self.at.0, self.at.1),
+        }
+    }
+
+    /// Moves the pointer to `at` (and clicks there), one event a frame.
+    fn point(&mut self, at: egui::Pos2, click: bool) {
+        self.pointer = at;
+        self.queue.push_back(vec![egui::Event::PointerMoved(at)]);
+        if click {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.queue.push_back(vec![button(true)]);
+            self.queue.push_back(vec![button(false)]);
+        }
+    }
+
+    /// The run's result: `Ok` when every step passed.
+    pub fn result(outcome: &Outcome) -> Result<()> {
+        match outcome.lock().unwrap().clone() {
+            Some(Ok(())) => Ok(()),
+            Some(Err(e)) => Err(anyhow!(e)),
+            None => Err(anyhow!("the harness stopped before the script ended")),
+        }
+    }
+}
+
+/// A Market tab by name: a category, Recent, Favourites or Live.
+fn market_tab(name: &str) -> Option<usize> {
+    let tabs = pricer_core::market::TABS;
+    match name.to_lowercase().as_str() {
+        "recent" => Some(super::market::RECENT),
+        "favourites" | "favorites" => Some(super::market::FAVOURITES),
+        "live" => Some(super::market::LIVE),
+        _ => tabs
+            .iter()
+            .position(|t| Some(t) == pricer_core::market::tab(name)),
+    }
+}
+
+/// Whether the panel has its answer: the item's picture is in (or isn't
+/// coming) and nothing is being asked for.
+fn ready(app: &App) -> bool {
+    let Some(open) = &app.open else {
+        return false;
+    };
+    if matches!(open.art, Art::Waiting) {
+        return false;
+    }
+    match &open.content {
+        Content::Pricing => false,
+        Content::Planned { searching, .. } | Content::Trade { searching, .. } => !searching,
+        Content::Ninja { bulk, .. } => !matches!(bulk, Bulk::Asking),
+        Content::Market => app.market.settled(),
+        Content::Settings | Content::Error { .. } => true,
+    }
+}
+
+/// The app's state as JSON: what the panel shows, and the Market's.
+pub(super) fn state(app: &App) -> serde_json::Value {
+    let panel = app.open.as_ref().map(|o| {
+        let content = match &o.content {
+            Content::Pricing => json!({ "kind": "pricing" }),
+            Content::Ninja {
+                quote,
+                bulk,
+                min_stock,
+            } => json!({
+                "kind": "ninja",
+                "quote": quote,
+                "bulk": match bulk {
+                    Bulk::NotAsked => json!("not asked"),
+                    Bulk::Asking => json!("asking"),
+                    Bulk::Got { quote, tab } => json!({ "quote": quote, "tab": tab }),
+                    Bulk::Failed(e) => json!({ "failed": e }),
+                },
+                "min_stock": min_stock,
+            }),
+            Content::Planned { plan, searching } => json!({
+                "kind": "planned",
+                "plan": plan,
+                "searching": searching,
+            }),
+            Content::Trade {
+                quote,
+                plan,
+                searching,
+            } => json!({
+                "kind": "trade",
+                "quote": quote,
+                "plan": plan,
+                "searching": searching,
+            }),
+            Content::Error { message, .. } => json!({ "kind": "error", "message": message }),
+            Content::Market => json!({ "kind": "market" }),
+            Content::Settings => json!({ "kind": "settings" }),
+        };
+        json!({
+            "check": o.id,
+            "item": o.item,
+            "route": o.item.as_ref().map(|i| format!("{:?}", pricer_core::route::route(i))),
+            "content": content,
+            "window": o.placed,
+            "focused": o.focused,
+            "art": match &o.art {
+                Art::Waiting => json!("waiting"),
+                Art::Shown(a) => json!(a),
+                Art::None => json!(null),
+            },
+        })
+    });
+    let m = &app.market;
+    json!({
+        "panel": panel,
+        "market": {
+            "open": m.open,
+            "tab": m.tab,
+            "tab_name": pricer_core::market::TABS.get(m.tab).map(|t| t.label),
+            "filter": m.filter,
+            "favourites": m.favourites,
+            "boards": m.boards.keys().collect::<Vec<_>>(),
+            "live_alerts": m.live.len(),
+            "recent_checks": m.history.entries.len(),
+        },
+        "settings_open": app.settings.is_some(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scripts_read_both_forms() {
+        let steps = parse_script(
+            r#"[{"price": "a.txt"}, {"wait": "ready"}, {"click": "Search"},
+                {"click": {"label": "Copy", "nth": 1}}, {"key": "ctrl+a"},
+                {"click_at": [3, 4]}, {"shot": "x.png"}, {"expect_text": "div"},
+                {"click": {"role": "TextInput"}}, "settings"]"#,
+        )
+        .unwrap();
+        assert_eq!(steps.len(), 10);
+        let Step::Click(copy) = &steps[3] else {
+            panic!("{:?}", steps[3])
+        };
+        assert_eq!(
+            (copy.text(), copy.role(), copy.nth()),
+            (Some("Copy"), None, 1)
+        );
+        assert!(matches!(steps[5], Step::ClickAt([x, y]) if x == 3.0 && y == 4.0));
+        let Step::Click(input) = &steps[8] else {
+            panic!("{:?}", steps[8])
+        };
+        assert_eq!(input.label(), "TextInput");
+        assert!(matches!(steps[9], Step::Settings));
+        let wrapped = parse_script(r#"{"steps": [{"wait_ms": 5}]}"#).unwrap();
+        assert!(matches!(wrapped[0], Step::WaitMs(5)));
+        assert!(parse_script(r#"[{"fly": 1}]"#).is_err());
+    }
+
+    fn widget(role: &str, label: Option<&str>, value: Option<&str>, y: f32) -> Widget {
+        Widget {
+            role: role.into(),
+            label: label.map(Into::into),
+            value: value.map(Into::into),
+            bounds: Some([0.0, y, 10.0, y + 10.0]),
+            enabled: true,
+            toggled: None,
+            clickable: true,
+        }
+    }
+
+    #[test]
+    fn targets_match_exact_text_first_then_any_holding_it() {
+        let ws = vec![
+            widget("Button", Some("Search exact"), None, 0.0),
+            widget("Button", Some("Search"), None, 20.0),
+            widget("TextRun", None, Some("12h"), 30.0),
+            widget("Label", None, Some("12h"), 30.0),
+            widget("Label", None, Some("2h"), 40.0),
+            widget("CheckBox", Some("search more"), None, 50.0),
+            widget("TextInput", None, None, 60.0),
+        ];
+        let spec = |label: Option<&str>, role: Option<&str>, nth| Target::Spec {
+            label: label.map(Into::into),
+            role: role.map(Into::into),
+            nth,
+        };
+        let y = |t: Target| find(&ws, &t).and_then(|w| w.bounds).map(|b| b[1]);
+        assert_eq!(y(Target::Label("Search".into())), Some(20.0));
+        assert_eq!(y(Target::Label("exact".into())), Some(0.0));
+        // A value counts, exactly: "2h" isn't "12h".
+        assert_eq!(y(Target::Label("2h".into())), Some(40.0));
+        // Any case, holding it; the nth; TextRuns skipped.
+        assert_eq!(y(spec(Some("MORE"), None, 0)), Some(50.0));
+        assert_eq!(y(spec(Some("earch "), None, 1)), Some(50.0));
+        assert_eq!(y(spec(Some("h"), Some("Label"), 1)), Some(40.0));
+        // By role, with or without text.
+        assert_eq!(y(spec(None, Some("textinput"), 0)), Some(60.0));
+        assert_eq!(y(spec(Some("search"), Some("CheckBox"), 0)), Some(50.0));
+        assert_eq!(y(spec(None, Some("Slider"), 0)), None);
+        assert_eq!(y(Target::Label("Nope".into())), None);
+        assert_eq!(ws[1].centre(), Some(egui::pos2(5.0, 25.0)));
+        assert_eq!(
+            spec(Some("min"), Some("Button"), 2).label(),
+            "\"min\" (Button) #2"
+        );
+    }
+
+    #[test]
+    fn keys_read_with_their_modifiers() {
+        let (key, m) = parse_key("ctrl+a").unwrap();
+        assert_eq!(key, egui::Key::A);
+        assert!(m.ctrl && m.command && !m.shift);
+        assert_eq!(parse_key("Enter").unwrap().0, egui::Key::Enter);
+        assert_eq!(parse_key("esc").unwrap().0, egui::Key::Escape);
+        assert_eq!(
+            parse_key("shift+tab").unwrap(),
+            (egui::Key::Tab, egui::Modifiers::SHIFT)
+        );
+        assert_eq!(parse_key("down").unwrap().0, egui::Key::ArrowDown);
+        assert!(parse_key("ctrl+").is_none());
+        assert!(parse_key("nosuchkey").is_none());
+    }
+}

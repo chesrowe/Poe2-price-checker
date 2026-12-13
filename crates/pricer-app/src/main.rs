@@ -111,6 +111,22 @@ enum Command {
         #[arg(long)]
         market: Option<String>,
     },
+    /// Run a script of steps against the overlay (Windows): price items,
+    /// open the Market, hover, click, type, take pictures, dump the widgets
+    /// and the app's state, check what shows. The steps are listed in
+    /// `crates/pricer-app/src/gui/harness.rs`; `scripts/harness_mock.py`
+    /// runs a script offline against the stand-in sites.
+    Harness {
+        /// The script: a JSON array of steps.
+        #[arg(long)]
+        script: PathBuf,
+        /// Where pictures, dumps and `transcript.jsonl` go.
+        #[arg(long)]
+        out_dir: PathBuf,
+        /// Where the "cursor" is, in screen pixels: panels open beside it.
+        #[arg(long, num_args = 2, value_names = ["X", "Y"], default_values_t = [200, 150])]
+        at: Vec<i32>,
+    },
     /// "Market at a glance": what poe.ninja says each item of a category is
     /// worth, and the rates between divine, exalted and chaos.
     Market {
@@ -237,6 +253,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             check::market(&config, &paths.cache_dir, tab, league, json, top)?;
             Ok(ExitCode::SUCCESS)
         }
+        Some(Command::Harness {
+            script,
+            out_dir,
+            at,
+        }) => harness(&paths, &config_path, &script, &out_dir, (at[0], at[1])),
         Some(Command::Preview {
             file,
             out,
@@ -441,6 +462,32 @@ fn preview(
     };
     gui::preview(config, paths.clone(), job)?;
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(windows)]
+fn harness(
+    paths: &paths::Paths,
+    config_path: &std::path::Path,
+    script: &std::path::Path,
+    out_dir: &std::path::Path,
+    at: (i32, i32),
+) -> Result<ExitCode> {
+    let config = load_config(config_path)?.config;
+    game_data::load_and_apply(&config.game_dir, &paths.cache_dir);
+    let (harness, outcome) = gui::Harness::new(script, out_dir, at)?;
+    gui::harness(config, paths.clone(), harness, outcome)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(not(windows))]
+fn harness(
+    _paths: &paths::Paths,
+    _config_path: &std::path::Path,
+    _script: &std::path::Path,
+    _out_dir: &std::path::Path,
+    _at: (i32, i32),
+) -> Result<ExitCode> {
+    anyhow::bail!("harness needs the Windows overlay")
 }
 
 #[cfg(not(windows))]
