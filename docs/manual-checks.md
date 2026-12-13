@@ -329,8 +329,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In the running overlay: PoB starts in the background at launch (the
       log says "Path of Building's calculations are ready"), and the first
       price check's DPS line comes without the start-up wait.
-- [ ] After a PoB update: the DPS line still comes, or the panel says what
-      failed.
+- [x] After a PoB update (2026-12-13, 0.23.1 to 0.25.0, PoE2 1.0): the
+      build loaded and the stats read as before, but trying an item on
+      failed with PoB's own error ("Extra argument passed to new()"): 0.25
+      builds objects as `new("Item"):Item(raw)`. The driver now uses that
+      when the old form is refused, and reads the weapon set as 0.25 keeps
+      it (a number; 1.0 added a third set). After the fix: the live ignored
+      test passes, the suite passes, and a bow replaces the active set's
+      crossbow. Check this again after each PoB update.
 
 ## M7: release (to come)
 

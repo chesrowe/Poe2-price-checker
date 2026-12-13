@@ -341,10 +341,29 @@ local function recorder()
 	return t
 end
 
+-- An item from its text. PoB 0.25 builds objects as new("Item"):Item(raw)
+-- and refuses the older new("Item", raw), which earlier versions need.
+local function new_item(raw)
+	local ok, item = pcall(new, "Item", raw)
+	if ok then
+		return item
+	end
+	if tostring(item):find("Extra argument passed to new", 1, true) then
+		return new("Item"):Item(raw)
+	end
+	error(item, 0)
+end
+
+-- The weapon set in use: a number in PoB 0.25 (1.0 added a third), a flag
+-- for the second before.
+local function weapon_set(itemSet)
+	return tonumber(itemSet.weaponSet) or (itemSet.useSecondWeaponSet and 2 or 1)
+end
+
 function ops.compare(req)
 	local b = build()
 	local itemsTab = b.itemsTab
-	local item = new("Item", req.item)
+	local item = new_item(req.item)
 	if not item.base then
 		error("Path of Building couldn't read the item", 0)
 	end
@@ -357,7 +376,7 @@ function ops.compare(req)
 	local slots = setmetatable({}, { __jsontype = "array" })
 	for slotName, slot in pairs(itemsTab.slots) do
 		local active = not slot.weaponSet
-			or slot.weaponSet == (itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1)
+			or slot.weaponSet == weapon_set(itemsTab.activeItemSet)
 		if itemsTab:IsItemValidForSlot(item, slotName) and not slot.inactive and active and slot.shown() then
 			local worn = itemsTab.items[slot.selItemId]
 			local output = calcFunc({ repSlotName = slot.slotName, repItem = item })
