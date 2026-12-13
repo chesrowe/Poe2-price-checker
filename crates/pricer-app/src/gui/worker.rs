@@ -146,6 +146,12 @@ impl Worker {
         if let Ok(pricer) = &pricer {
             self.update_icons(Arc::clone(pricer), config.game_dir.clone());
         }
+        // The exchange's categories route stackables once read; until then
+        // (and without them) stackables are routed by name.
+        let (game_dir, cache_dir) = (config.game_dir.clone(), self.cache_dir.clone());
+        self.runtime.spawn_blocking(move || {
+            crate::game_data::load_and_apply(&game_dir, &cache_dir);
+        });
         *self.item_art.lock().unwrap() = ItemArt::new(&config.game_dir);
         *self.pricer.lock().unwrap() = pricer;
     }

@@ -102,7 +102,7 @@ impl ItemArt {
 }
 
 /// The install `game_dir` names, or the Steam install found.
-fn install(game_dir: &str) -> Result<PathBuf> {
+pub(crate) fn install(game_dir: &str) -> Result<PathBuf> {
     let configured = Some(game_dir.trim())
         .filter(|d| !d.is_empty())
         .map(Path::new);
@@ -204,7 +204,7 @@ pub fn update(game_dir: &str, list: &CurrencyList, cache_dir: &Path) -> Result<O
 
 /// Which index the icons come from: the install, and the index's size and
 /// modification time.
-fn stamp(game_dir: &Path) -> Result<String> {
+pub(crate) fn stamp(game_dir: &Path) -> Result<String> {
     let index = game_dir.join("Bundles2").join("_.index.bin");
     let meta = std::fs::metadata(&index).with_context(|| format!("reading {}", index.display()))?;
     let modified = meta
@@ -220,7 +220,7 @@ fn stamp(game_dir: &Path) -> Result<String> {
     ))
 }
 
-fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))

@@ -371,6 +371,22 @@ chat or other players' names to its own log. This is the groundwork for an
 act checklist, a buyer panel and a map tracker; the overlay doesn't use it
 yet.
 
+**The game's data tables:** the app reads a few of the game's own tables
+from the Steam install, once after each patch (about a second), and keeps
+them in the cache as `game/data.json`:
+- every area's name, act and level, so the log shows "entered The Grelwood"
+  rather than `G1_4`;
+- every item the in-game Currency Exchange trades, with its category. A
+  stackable is looked up on poe.ninja under the exchange's category first
+  (Forgemarks under "Conquerors", Alloys under Verisium), then by words in
+  its name as before, so a new league's currency is priced from its first
+  day.
+
+GGG publishes no layout for these tables. Each read checks rows whose values
+are known (`G1_town` is act 1's town, Clearfell Encampment; the Orb of
+Augmentation is Currency). When a patch moves a column, the app says so in
+its log and carries on as before: routing by name, area ids in the log.
+
 What needs checking by hand, on Windows and in game, is listed in
 [docs/manual-checks.md](docs/manual-checks.md).
 

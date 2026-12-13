@@ -1,12 +1,17 @@
 //! Where an item's price comes from: poe.ninja's exchange overviews for
 //! stackables, its unique overviews for uniques, the trade search for the rest.
 //!
-//! poe.ninja's 15 exchange types don't follow the game's item classes, so a
-//! stackable's types are guessed from its name, most likely first. Each type
-//! is one request an hour at most, and an item on none of them falls back to
-//! a trade search.
+//! poe.ninja's 15 exchange types don't follow the game's item classes. A
+//! stackable's types come first from the in-game Currency Exchange's own
+//! category for it (read from the game's files: [`use_exchange`]), then
+//! from words in its name, most likely first. Each type is one request an
+//! hour at most, and an item on none of them falls back to a trade search.
+
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
 
 use crate::category;
+use crate::game_data::ExchangeItem;
 use crate::item::{ParsedItem, Rarity};
 use crate::items::{self, Namespace};
 
@@ -97,6 +102,84 @@ const BY_NAME: &[(&[&str], &[&str])] = &[
     ),
 ];
 
+/// The Currency Exchange's (category, subcategory) -> poe.ninja's types,
+/// first match wins (a `None` subcategory matches any).
+const BY_CATEGORY: &[(&str, Option<&str>, &[&str])] = &[
+    ("Currency", None, &["Currency"]),
+    ("Essences", None, &["Essences"]),
+    ("Delirium", None, &["Delirium"]),
+    (
+        "Breach",
+        Some("Pinnacle Fragments"),
+        &["Fragments", "Breach"],
+    ),
+    ("Breach", None, &["Breach", "Fragments"]),
+    ("Abyss", Some("Pinnacle Fragments"), &["Fragments", "Abyss"]),
+    // poe.ninja lists the Abyss omens with the others (seen 2026-12-13).
+    ("Abyss", Some("Omens"), &["Ritual", "Abyss"]),
+    ("Abyss", None, &["Abyss"]),
+    ("Atziri's Temple", Some("Soul Cores"), &["SoulCores"]),
+    ("Atziri's Temple", None, &["Currency"]),
+    ("Fragments", None, &["Fragments"]),
+    ("Runes", None, &["Runes"]),
+    (
+        "Ritual",
+        Some("Pinnacle Fragments"),
+        &["Fragments", "Ritual"],
+    ),
+    ("Ritual", None, &["Ritual"]),
+    ("Soul Cores", None, &["SoulCores"]),
+    ("Idols", None, &["Idols"]),
+    ("Uncut Gems", None, &["UncutGems"]),
+    ("Expedition", Some("Verisium"), &["Verisium"]),
+    ("Expedition", Some("Alloys"), &["Verisium"]),
+    ("Expedition", None, &["Expedition"]),
+    ("Gems", None, &["LineageSupportGems"]),
+    ("Conquerors", None, &["Forgemarks"]),
+];
+
+/// The exchange's items by name -> their poe.ninja types.
+type Known = HashMap<String, &'static [&'static str]>;
+
+static EXCHANGE: RwLock<Option<Arc<Known>>> = RwLock::new(None);
+
+/// poe.ninja's types for an exchange category; `None` for one this table
+/// doesn't know (a new league's).
+pub fn ninja_types(category: &str, subcategory: &str) -> Option<&'static [&'static str]> {
+    BY_CATEGORY
+        .iter()
+        .find(|(c, s, _)| *c == category && s.is_none_or(|s| s == subcategory))
+        .map(|(_, _, types)| *types)
+}
+
+/// Routes stackables by the Currency Exchange's categories from now on
+/// (the game's `currencyexchange` table). Returns the categories with no
+/// poe.ninja type, whose items stay routed by name.
+pub fn use_exchange(items: &[ExchangeItem]) -> Vec<(String, String)> {
+    let mut known = Known::new();
+    let mut unknown: Vec<(String, String)> = Vec::new();
+    for i in items {
+        match ninja_types(&i.category, &i.subcategory) {
+            Some(types) => {
+                known.insert(i.name.clone(), types);
+            }
+            None => {
+                let pair = (i.category.clone(), i.subcategory.clone());
+                if !unknown.contains(&pair) {
+                    unknown.push(pair);
+                }
+            }
+        }
+    }
+    *EXCHANGE.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(known));
+    unknown
+}
+
+fn known_types(name: &str) -> Option<&'static [&'static str]> {
+    let known = EXCHANGE.read().unwrap_or_else(|e| e.into_inner()).clone()?;
+    known.get(name).copied()
+}
+
 /// EE2's categories that poe.ninja keeps under Fragments.
 const FRAGMENT_CATEGORIES: &[&str] = &[
     "MapFragment",
@@ -182,6 +265,22 @@ fn exchange_types(item: &ParsedItem) -> Vec<&'static str> {
     {
         return vec!["UncutGems"];
     }
+    with_known(known_types(&item.name), guessed_types(item))
+}
+
+/// The exchange's types first, then the guessed ones not among them.
+fn with_known(known: Option<&[&'static str]>, guessed: Vec<&'static str>) -> Vec<&'static str> {
+    let mut types: Vec<&'static str> = known.unwrap_or_default().to_vec();
+    for t in guessed {
+        if !types.contains(&t) {
+            types.push(t);
+        }
+    }
+    types
+}
+
+/// The types an item's name suggests.
+fn guessed_types(item: &ParsedItem) -> Vec<&'static str> {
     if let Some((_, types)) = BY_NAME
         .iter()
         .find(|(words, _)| words.iter().any(|w| item.name.contains(w)))
@@ -252,6 +351,62 @@ mod tests {
         ] {
             assert!(!waits_for_search(&fixture(name)), "{name} doesn't wait");
         }
+    }
+
+    #[test]
+    fn the_exchange_s_category_comes_before_the_name_s_guess() {
+        assert_eq!(
+            ninja_types("Conquerors", "Currency"),
+            Some(&["Forgemarks"][..])
+        );
+        assert_eq!(ninja_types("Expedition", "Alloys"), Some(&["Verisium"][..]));
+        assert_eq!(
+            ninja_types("Expedition", "Fluxes"),
+            Some(&["Expedition"][..])
+        );
+        assert_eq!(
+            ninja_types("Breach", "Pinnacle Fragments"),
+            Some(&["Fragments", "Breach"][..])
+        );
+        assert_eq!(ninja_types("Next League", "Currency"), None);
+
+        assert_eq!(
+            ninja_types("Abyss", "Omens"),
+            Some(&["Ritual", "Abyss"][..])
+        );
+        // The exchange's types lead; the name's guesses follow.
+        assert_eq!(
+            with_known(Some(&["Abyss"]), vec!["Ritual", "Abyss"]),
+            ["Abyss", "Ritual"]
+        );
+        // A new league's currency with no words for it: the category alone.
+        assert_eq!(
+            with_known(Some(&["Forgemarks"]), vec!["Currency"]),
+            ["Forgemarks", "Currency"]
+        );
+        assert_eq!(with_known(None, vec!["Currency"]), ["Currency"]);
+    }
+
+    #[test]
+    fn the_game_s_exchange_list_routes_by_category() {
+        // Made-up names, so the other tests' routes don't change.
+        let item = |name: &str, category: &str| ExchangeItem {
+            name: name.into(),
+            category: category.into(),
+            subcategory: "Currency".into(),
+        };
+        let unknown = use_exchange(&[
+            item("Testing Ingot", "Conquerors"),
+            item("Testing Token", "Next League"),
+            item("Testing Coin", "Next League"),
+        ]);
+        assert_eq!(unknown, [("Next League".to_owned(), "Currency".to_owned())]);
+        let types = |name| match currency(name) {
+            Route::Exchange { types, .. } => types,
+            other => panic!("{name}: {other:?}"),
+        };
+        assert_eq!(types("Testing Ingot"), ["Forgemarks", "Currency"]);
+        assert_eq!(types("Testing Token"), ["Currency"]);
     }
 
     #[test]

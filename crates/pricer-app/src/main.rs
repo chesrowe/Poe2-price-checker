@@ -3,6 +3,7 @@
 
 mod check;
 mod config_file;
+mod game_data;
 mod game_log;
 #[cfg(windows)]
 mod gui;
@@ -289,14 +290,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
             json,
             chat,
         }) => {
-            let game_dir = if file.is_some() {
-                String::new()
-            } else {
-                load_config(&config_path)?.config.game_dir
-            };
+            let game_dir = load_config(&config_path)?.config.game_dir;
+            // Area names and acts; without them the log shows area ids.
+            let game = game_data::load(&game_dir, &paths.cache_dir)
+                .inspect_err(|e| tracing::warn!(error = format!("{e:#}"), "no game data"))
+                .ok()
+                .map(|l| l.data);
             game_log::run(game_log::Args {
                 file,
                 game_dir,
+                game,
                 last,
                 follow,
                 json,
@@ -415,6 +418,7 @@ fn preview(
     args: PreviewArgs,
 ) -> Result<ExitCode> {
     let config = load_config(config_path)?.config;
+    game_data::load_and_apply(&config.game_dir, &paths.cache_dir);
     let text = match &args.file {
         None => String::new(),
         Some(file) if file.as_os_str() == "-" => {

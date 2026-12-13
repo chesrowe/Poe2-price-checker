@@ -1,5 +1,6 @@
 //! Reads files out of Path of Exile 2's Steam install (`Bundles2/`) and
-//! decodes the game's DDS images, and follows its log (`client_log`).
+//! decodes the game's DDS images and data tables (`dat`, `tables`), and
+//! follows its log (`client_log`).
 //! Read-only: nothing in the game folder is ever written.
 //!
 //! The format is the one `poe_data_tools` and LibGGPK3 read: an index bundle
@@ -10,9 +11,11 @@
 
 pub mod bundle;
 pub mod client_log;
+pub mod dat;
 pub mod dds;
 pub mod index;
 pub mod locate;
+pub mod tables;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

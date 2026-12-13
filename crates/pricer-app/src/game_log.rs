@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use pricer_bundle::client_log::{self, Tail};
 use pricer_core::client_log::{Channel, Event, Line, Session, buy_request, parse_line};
+use pricer_core::game_data::GameData;
 
 /// How often `--follow` looks for new lines.
 const POLL: Duration = Duration::from_millis(500);
@@ -20,6 +21,8 @@ pub struct Args {
     pub file: Option<PathBuf>,
     /// `game_dir` from the config (empty: look for the install).
     pub game_dir: String,
+    /// The game's tables, for area names; `None`: area ids only.
+    pub game: Option<GameData>,
     pub last: usize,
     pub follow: bool,
     pub json: bool,
@@ -48,16 +51,16 @@ pub fn run(args: Args) -> Result<()> {
     let mut session = Session::default();
     let shown: Vec<&Line> = lines
         .iter()
-        .filter(|l| step(&mut session, l, args.chat))
+        .filter(|l| step(&mut session, l, args.chat, args.game.as_ref()))
         .collect();
     if !args.json {
         println!("log: {}", log.display());
     }
     for line in &shown[shown.len().saturating_sub(args.last)..] {
-        print_line(line, args.json);
+        print_line(line, args.json, args.game.as_ref());
     }
     if !args.json {
-        println!("{}", where_now(&session));
+        println!("{}", where_now(&session, args.game.as_ref()));
     }
     if !args.follow {
         return Ok(());
@@ -67,11 +70,11 @@ pub fn run(args: Args) -> Result<()> {
         std::thread::sleep(POLL);
         for text in tail.poll()? {
             if let Some(line) = parse_line(&text)
-                && step(&mut session, &line, args.chat)
+                && step(&mut session, &line, args.chat, args.game.as_ref())
             {
-                print_line(&line, args.json);
+                print_line(&line, args.json, args.game.as_ref());
                 if !args.json && matches!(line.event, Event::AreaNamed { .. }) {
-                    println!("{}", where_now(&session));
+                    println!("{}", where_now(&session, args.game.as_ref()));
                 }
             }
         }
@@ -80,9 +83,14 @@ pub fn run(args: Args) -> Result<()> {
 
 /// Applies `line` to the session; whether to show it. Public chat shows
 /// only with `chat`, and an area's name only the first time it comes (the
-/// game repeats it while the player is there).
-fn step(session: &mut Session, line: &Line, chat: bool) -> bool {
-    let unnamed = session.area.as_ref().is_some_and(|a| a.name.is_none());
+/// game repeats it while the player is there) and only when `game` didn't
+/// name the area already.
+fn step(session: &mut Session, line: &Line, chat: bool, game: Option<&GameData>) -> bool {
+    // An area the game's tables name was named when it was entered.
+    let unnamed = session
+        .area
+        .as_ref()
+        .is_some_and(|a| a.name.is_none() && game.and_then(|g| g.area(&a.id)).is_none());
     session.apply(line);
     match line.event {
         Event::AreaNamed { .. } => unnamed,
@@ -104,7 +112,7 @@ fn public_chat(line: &Line) -> bool {
     )
 }
 
-fn print_line(line: &Line, json: bool) {
+fn print_line(line: &Line, json: bool, game: Option<&GameData>) {
     if json {
         if let Ok(text) = serde_json::to_string(line) {
             println!("{text}");
@@ -115,14 +123,17 @@ fn print_line(line: &Line, json: bool) {
         .time
         .map(|t| format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second))
         .unwrap_or_default();
-    println!("{time}  {}", describe(&line.event));
+    println!("{time}  {}", describe(&line.event, game));
 }
 
-/// One event in words.
-pub fn describe(event: &Event) -> String {
+/// One event in words; `game` names areas.
+pub fn describe(event: &Event, game: Option<&GameData>) -> String {
     match event {
         Event::GameStarted => "game started".into(),
-        Event::AreaGenerated { id, level } => format!("entered {id} (level {level})"),
+        Event::AreaGenerated { id, level } => match game.and_then(|g| g.area(id)) {
+            Some(area) => format!("entered {} ({id}, level {level})", area.name),
+            None => format!("entered {id} (level {level})"),
+        },
         Event::AreaNamed { name } => format!("  ({name})"),
         Event::LevelUp { name, class, level } => format!("{name} ({class}) reached level {level}"),
         Event::Slain { name } => format!("{name} died"),
@@ -189,13 +200,17 @@ pub fn describe(event: &Event) -> String {
 }
 
 /// Where the player is, in a line.
-fn where_now(s: &Session) -> String {
+fn where_now(s: &Session, game: Option<&GameData>) -> String {
     let Some(area) = &s.area else {
         return "now: no area entered yet in the log's tail".into();
     };
+    let name = area
+        .name
+        .as_deref()
+        .or_else(|| Some(game?.area(&area.id)?.name.as_str()))
+        .unwrap_or("?");
     let mut out = format!(
-        "now: {} ({}, level {}, {:?})",
-        area.name.as_deref().unwrap_or("?"),
+        "now: {name} ({}, level {}, {:?})",
         area.id,
         area.level,
         area.kind()

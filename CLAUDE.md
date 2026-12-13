@@ -84,6 +84,7 @@ crates/
     waystone.rs                        the waystone check: mods to avoid / want
     versus.rs                          each listing's rolls against the item's
     client_log.rs                      Client.txt lines -> events; Session
+    game_data.rs                       what's read from the game's tables (areas, exchange)
     config.rs                          Config, its TOML, validation
   pricer-net/    the network
     rate_limit.rs                      header-driven Limiter (tokio time)
@@ -94,10 +95,12 @@ crates/
     bundle.rs, index.rs                Oodle bundles; the index (path hash -> file)
     dds.rs, locate.rs                  DDS -> RGBA -> PNG; finding the install
     client_log.rs                      finding and tailing logs/Client.txt
+    dat.rs, tables.rs                  .datc64 tables; the layouts read, checked on known rows
   pricer-app/    the program `poe2-pricer`
     main.rs, check.rs                  CLI
     game_log.rs                        `log`: the game's log, shown
     icons.rs                           currency and item icons: game files -> cache PNGs
+    game_data.rs                       the game's tables -> cache game/data.json, applied
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market button and window
@@ -175,7 +178,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   container with 403.
 - **Keep one source of truth.**
   - Currency conversion lives only in `price::Rates`.
-  - Routing lives only in `route.rs`.
+  - Routing lives only in `route.rs` (the exchange category -> poe.ninja
+    type table too).
   - Config keys and their comments live only in `config::KEYS`.
 - **Commits:**
   - Stage files by name.

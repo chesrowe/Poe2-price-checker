@@ -258,6 +258,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] `log --follow` while playing: entering an area prints it and a new
       "now" line; a buyer's whisper prints as BUYER with the item, price
       and stash spot; leaving the game running for hours keeps up.
+- [x] The game's data tables (`cargo test -p pricer-bundle --test live --
+      --ignored`): 558 areas and 725 Currency Exchange items in 46
+      categories, read in about a second (release) and cached; G1_4 is The
+      Grelwood, act 1. `check` priced Architect's Orb (Currency), Breachlord
+      Sac (Fragments), Crimson Iron (Forgemarks), Runic Alloy (Verisium) and
+      Omen of Light (Omens) by the exchange's categories; Sacred Bloom and
+      Starlit Ore aren't on poe.ninja and went to a trade search
+      (2026-12-13).
+- [ ] After the next patch: the tables are read again (the log says "read
+      the game's data tables"), or, if GGG moved a column, the log says
+      which table changed and prices still work.
 - [x] The Forgemarks tab: `market --tab Forgemarks` listed poe.ninja's 17
       Forgemarks and Bloodmarks, and `check` priced a stack of Sovereign Iron
       from that board (live, 2026-12-13). Their icons in the window are

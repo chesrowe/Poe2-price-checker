@@ -13,6 +13,7 @@ pub mod data;
 pub mod drivers;
 pub mod estimate;
 pub mod filler;
+pub mod game_data;
 pub mod history;
 pub mod item;
 pub mod items;

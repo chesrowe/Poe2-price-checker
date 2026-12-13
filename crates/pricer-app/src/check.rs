@@ -121,6 +121,7 @@ pub fn run(
     bulk: Option<Option<u32>>,
 ) -> Result<bool> {
     let mut pricer = Pricer::new(config, cache_dir, &endpoints()).context("can't price items")?;
+    crate::game_data::load_and_apply(&config.game_dir, cache_dir);
     if let Some(league) = league {
         pricer = pricer.with_league(league);
     }

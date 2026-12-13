@@ -35,3 +35,47 @@ fn a_currency_icon_is_read() {
         println!("wrote {}", PathBuf::from(out).display());
     }
 }
+
+#[test]
+#[ignore = "reads the game's files"]
+fn the_data_tables_read_with_their_layouts() {
+    let started = Instant::now();
+    let files = GameFiles::open_for(&game_dir(), pricer_bundle::tables::ALL).unwrap();
+    let data = pricer_bundle::tables::read(&files).unwrap();
+    println!(
+        "{} areas, {} exchange items in {:?}",
+        data.areas.len(),
+        data.exchange.len(),
+        started.elapsed()
+    );
+    let grelwood = data.area("G1_4").unwrap();
+    assert_eq!((grelwood.name.as_str(), grelwood.act), ("The Grelwood", 1));
+    for id in [
+        "G2_town",
+        "G3_town",
+        "G4_town",
+        "G5_town",
+        "MapSpiderWoods",
+        "HideoutShoreline",
+    ] {
+        let a = data.area(id).unwrap();
+        println!(
+            "{id}: {} (act {}, level {}, town {})",
+            a.name, a.act, a.level, a.town
+        );
+    }
+    let mut categories: Vec<(&str, &str)> = data
+        .exchange
+        .iter()
+        .map(|i| (i.category.as_str(), i.subcategory.as_str()))
+        .collect();
+    categories.sort_unstable();
+    categories.dedup();
+    println!("{} categories: {categories:?}", categories.len());
+    let iron = data
+        .exchange
+        .iter()
+        .find(|i| i.name == "Crimson Iron")
+        .unwrap();
+    println!("Crimson Iron: {} / {}", iron.category, iron.subcategory);
+}
