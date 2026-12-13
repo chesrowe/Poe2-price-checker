@@ -1,7 +1,7 @@
 //! Where an item's price comes from: poe.ninja's exchange overviews for
 //! stackables, its unique overviews for uniques, the trade search for the rest.
 //!
-//! poe.ninja's 14 exchange types don't follow the game's item classes, so a
+//! poe.ninja's 15 exchange types don't follow the game's item classes, so a
 //! stackable's types are guessed from its name, most likely first. Each type
 //! is one request an hour at most, and an item on none of them falls back to
 //! a trade search.
@@ -40,6 +40,23 @@ const BY_NAME: &[(&[&str], &[&str])] = &[
         &["Breach", "Fragments"],
     ),
     (&["Verisium", "Alloy", "Crest of"], &["Verisium"]),
+    // Forgemarks & Bloodmarks: the trade site's list of them has these.
+    (
+        &[
+            "Crimson ",
+            "Sanguine Iron",
+            "Sovereign Iron",
+            "Scarlet Hide",
+            "Incurable Hide",
+            "Undying Hide",
+            "Vermilion Gold",
+            "Auric Gold",
+            "Eternal Gold",
+            "Bloodstone",
+            "Bloodvial",
+        ],
+        &["Forgemarks"],
+    ),
     (
         &["Liquid ", "Distilled", "Simulacrum Splinter"],
         &["Delirium"],
@@ -254,5 +271,18 @@ mod tests {
         assert_eq!(types("Preserved Jawbone"), ["Abyss"]);
         assert_eq!(types("Ancient Crisis Fragment"), ["Fragments"]);
         assert_eq!(types("Fox Idol"), ["Idols"]);
+        for name in [
+            "Crimson Iron",
+            "Sovereign Iron",
+            "Undying Hide",
+            "Crimson Leather",
+            "Auric Gold",
+            "Crimson Silver",
+            "Raw Bloodstone",
+            "Bloodstone of Sevira",
+            "Bloodvial of Komaki",
+        ] {
+            assert_eq!(types(name), ["Forgemarks"], "{name}");
+        }
     }
 }

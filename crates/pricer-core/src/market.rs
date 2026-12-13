@@ -41,6 +41,10 @@ pub const TABS: &[Tab] = &[
         label: "Abyss",
     },
     Tab {
+        kind: "Forgemarks",
+        label: "Forgemarks",
+    },
+    Tab {
         kind: "Breach",
         label: "Breach",
     },

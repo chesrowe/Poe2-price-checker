@@ -15,7 +15,10 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    Ctrl+Alt+C per hotkey press. No mouse moves, clicks, repeats or retries.
 2. **No client access.** No reading game memory, no injection, no DirectX
    hooks, no modifying game files. (Reading game files, e.g. for icons, is
-   allowed: the user dropped that rule on 2026-12-11.)
+   allowed: the user dropped that rule on 2026-12-11, and on 2026-12-13
+   confirmed it stays, knowing GGG's developer docs ban tools that
+   "interact with the game or game files": this is a personal-use app
+   that isn't distributed. Don't raise it again or plan around it.)
 3. **Send the keystroke only when the foreground window's title is exactly
    the configured title** (`window_title`, default `Path of Exile 2`).
 4. **Trade rate limits come from the server.** Read `X-Rate-Limit-*` on every

@@ -5,6 +5,9 @@ over it, in an always-on-top overlay. It copies the item's text with the game's
 own shortcut, parses it, and prices it from poe.ninja (currency, uniques) or the
 official trade site (everything else). Personal use only.
 
+This product isn't affiliated with or endorsed by Grinding Gear Games in any
+way.
+
 The full design is [`docs/spec.md`](docs/spec.md).
 
 ## Status
@@ -345,8 +348,8 @@ game; it hides when you switch to another program. Drag it anywhere (where it
 is left is saved in the config). It doesn't take the keyboard from the game. A click (or the tray's
 "Market at a glance") opens a window with the rates between divine, exalted
 and chaos, and a tab for each poe.ninja exchange category: Currency, Omens,
-Soul Cores, Runes, Essences, Abyss, Breach, Delirium, Expedition, Fragments,
-Idols, Uncut Gems and Verisium. Each lists what one of an item is worth,
+Soul Cores, Runes, Essences, Abyss, Forgemarks (Forgemarks & Bloodmarks),
+Breach, Delirium, Expedition, Fragments, Idols, Uncut Gems and Verisium. Each lists what one of an item is worth,
 dearest first, with its icon, its change over the week and a small chart of
 it, and a box filters by name. A tab asks poe.ninja once when first shown and
 again when its answer is an hour old (answers are kept on disk, as for

@@ -250,6 +250,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       20.7 chaos (live, 2026-12-12). poe.ninja's ids matched the trade
       site's for every omen, soul core, rune and currency recorded, so each
       row has its icon.
+- [x] The Forgemarks tab: `market --tab Forgemarks` listed poe.ninja's 17
+      Forgemarks and Bloodmarks, and `check` priced a stack of Sovereign Iron
+      from that board (live, 2026-12-13). Their icons in the window are
+      unchecked.
 - [x] The Market button's window is made where the config says, on top,
       without a taskbar entry and with `WS_EX_NOACTIVATE`; a click on it
       opens the "Market at a glance" window, whose UI runs (2026-12-12, by

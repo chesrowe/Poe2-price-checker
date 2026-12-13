@@ -218,6 +218,7 @@ fn contents(ui: &mut egui::Ui, s: &mut Settings, paths: &Paths, hotkey_status: &
     ui.label(RichText::new(hotkey_status).small());
     ui.label(RichText::new(format!("Config: {}", paths.config_file.display())).small());
     ui.label(RichText::new(format!("Logs: {}", paths.log_dir.display())).small());
+    ui.label(RichText::new(crate::NOT_AFFILIATED).small().weak());
 
     ui.separator();
     ui.heading("Live search alerts");

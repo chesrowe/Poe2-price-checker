@@ -14,11 +14,16 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
+/// GGG's developer docs ask third-party tools to say this.
+pub const NOT_AFFILIATED: &str =
+    "This product isn't affiliated with or endorsed by Grinding Gear Games in any way.";
+
 #[derive(Debug, Parser)]
 #[command(
     name = "poe2-pricer",
     version,
-    about = "Price-check Path of Exile 2 items"
+    about = "Price-check Path of Exile 2 items",
+    after_help = NOT_AFFILIATED
 )]
 struct Cli {
     /// Use this config file instead of the standard one.
@@ -108,8 +113,8 @@ enum Command {
     /// worth, and the rates between divine, exalted and chaos.
     Market {
         /// The category: Currency, Omens, "Soul Cores", Runes, Essences,
-        /// Abyss, Breach, Delirium, Expedition, Fragments, Idols, "Uncut
-        /// Gems" or Verisium.
+        /// Abyss, Forgemarks, Breach, Delirium, Expedition, Fragments,
+        /// Idols, "Uncut Gems" or Verisium.
         #[arg(long, default_value = "Currency")]
         tab: String,
         /// Trade league (default: the config's, else the current challenge league).

@@ -21,6 +21,7 @@ pub const EXCHANGE_TYPES: &[&str] = &[
     "Delirium",
     "Breach",
     "Verisium",
+    "Forgemarks",
 ];
 
 /// The unique item overview categories.
