@@ -223,8 +223,8 @@ pub struct Market {
     /// Only rows whose name holds this.
     pub filter: String,
     pub boards: HashMap<&'static str, Loaded>,
-    /// The button being dragged.
-    pub drag: Drag,
+    /// The button, while it is being dragged.
+    pub grab: Option<super::win::Grab>,
 }
 
 impl Market {
@@ -244,7 +244,7 @@ impl Market {
             history: History::default(),
             filter: String::new(),
             boards: HashMap::new(),
-            drag: Drag::default(),
+            grab: None,
         }
     }
 
@@ -423,62 +423,11 @@ impl Market {
 #[derive(Default)]
 pub struct ButtonUse {
     pub clicked: bool,
-    /// A drag began (the window manager moves it from here).
+    /// A drag began: the app moves the window from here (`win::Grab`).
     pub drag_started: bool,
-    /// Where the button's window is now (points).
-    pub at: Option<(i32, i32)>,
-}
-
-/// How long a dragged button must stay put before its place is saved.
-const SETTLED: Duration = Duration::from_millis(700);
-/// A drag that hasn't moved the button by then is let go.
-const DRAG_GIVE_UP: Duration = Duration::from_secs(10);
-
-/// Follows a drag of the button until it stops, then says where it ended:
-/// one save a drag, and none for a window that merely sits a little off
-/// its configured place.
-#[derive(Default)]
-pub struct Drag {
-    /// Where the button was last seen and since when, while a drag is on.
-    seen: Option<((i32, i32), Instant)>,
-    started: Option<Instant>,
-}
-
-impl Drag {
-    /// Feeds one frame; returns the place to save once a drag has settled
-    /// somewhere new.
-    pub fn step(
-        &mut self,
-        used: &ButtonUse,
-        saved: (i32, i32),
-        now: Instant,
-    ) -> Option<(i32, i32)> {
-        if used.drag_started {
-            self.started = Some(now);
-            self.seen = used.at.map(|at| (at, now));
-            return None;
-        }
-        let started = self.started?;
-        let at = used.at?;
-        match self.seen {
-            Some((seen, since)) if seen == at => {
-                if at != saved && now.duration_since(since) >= SETTLED {
-                    *self = Self::default();
-                    return Some(at);
-                }
-                if now.duration_since(started) >= DRAG_GIVE_UP {
-                    *self = Self::default();
-                }
-            }
-            _ => self.seen = Some((at, now)),
-        }
-        None
-    }
-
-    /// A drag is being followed (keep drawing frames to see it settle).
-    pub fn active(&self) -> bool {
-        self.started.is_some()
-    }
+    /// The button window's pixels per point, to save where it is dropped
+    /// in points.
+    pub ppp: f32,
 }
 
 /// The "Market" button: its own small always-on-top window at `at`. A click
@@ -547,15 +496,10 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) ->
                             Color32::WHITE,
                         );
                     }
-                    if response.drag_started() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                        used.drag_started = true;
-                    }
+                    used.drag_started = response.drag_started();
                     used.clicked = response.clicked();
                 });
-            used.at = ctx
-                .input(|i| i.viewport().outer_rect)
-                .map(|r| (r.min.x.round() as i32, r.min.y.round() as i32));
+            used.ppp = ctx.pixels_per_point();
             used
         },
     )
@@ -1167,13 +1111,6 @@ fn board(
 mod tests {
     use super::*;
 
-    fn frame(at: (i32, i32)) -> ButtonUse {
-        ButtonUse {
-            at: Some(at),
-            ..Default::default()
-        }
-    }
-
     #[test]
     fn news_from_a_stopped_or_replaced_run_is_dropped() {
         use pricer_net::live::Event;
@@ -1429,64 +1366,5 @@ mod tests {
             Some("Ritual"),
             "again after RETRY"
         );
-    }
-
-    #[test]
-    fn a_drag_is_saved_once_where_it_settles() {
-        let t0 = Instant::now();
-        let ms = |n| t0 + Duration::from_millis(n);
-        let saved = (16, 240);
-        let mut drag = Drag::default();
-        let start = ButtonUse {
-            drag_started: true,
-            at: Some(saved),
-            ..Default::default()
-        };
-        assert_eq!(drag.step(&start, saved, ms(0)), None);
-        assert_eq!(drag.step(&frame((100, 300)), saved, ms(100)), None);
-        assert_eq!(drag.step(&frame((400, 500)), saved, ms(200)), None);
-        assert_eq!(
-            drag.step(&frame((400, 500)), saved, ms(500)),
-            None,
-            "not settled yet"
-        );
-        assert_eq!(
-            drag.step(&frame((400, 500)), saved, ms(950)),
-            Some((400, 500))
-        );
-        assert!(!drag.active());
-        assert_eq!(
-            drag.step(&frame((400, 500)), saved, ms(5000)),
-            None,
-            "once a drag"
-        );
-    }
-
-    #[test]
-    fn a_window_sitting_off_its_place_is_not_saved_without_a_drag() {
-        let t0 = Instant::now();
-        let mut drag = Drag::default();
-        for n in 0..50 {
-            let now = t0 + Duration::from_millis(n * 100);
-            assert_eq!(drag.step(&frame((17, 241)), (16, 240), now), None);
-        }
-    }
-
-    #[test]
-    fn a_drag_that_ends_where_it_began_saves_nothing_and_is_let_go() {
-        let t0 = Instant::now();
-        let saved = (16, 240);
-        let mut drag = Drag::default();
-        let start = ButtonUse {
-            drag_started: true,
-            at: Some(saved),
-            ..Default::default()
-        };
-        drag.step(&start, saved, t0);
-        for n in 1..=110 {
-            let now = t0 + Duration::from_millis(n * 100);
-            assert_eq!(drag.step(&frame(saved), saved, now), None);
-        }
-        assert!(!drag.active());
     }
 }

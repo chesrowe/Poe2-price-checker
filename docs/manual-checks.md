@@ -94,7 +94,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game: drag the panel by its title row (picture, name, or the room
       before the links): it follows, and the next check opens it where it
       was dropped (saved in the config). The harness can't drag a real
-      window, so this is unchecked.
+      window, so this is unchecked. (Since 2026-12-13 the app moves the
+      window itself while the button is held, as for the Market button
+      below; the log says "dragging" and "dropped".)
 - [ ] In game: the hotkey over another item with the panel up prices it in
       the same panel (before, the hotkey closed it).
 - [ ] Unticking a stat and pressing Search searches again.
@@ -310,7 +312,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       leave the game without the keyboard until the window opens, and the
       window's tabs, filter and charts work.
 - [ ] Dragging the button moves it, and it comes back there after a restart
-      (`market_x`, `market_y` in the config).
+      (`market_x`, `market_y` in the config). On 2026-12-13 the user found
+      it didn't move at all: it asked Windows to move it (egui's
+      `StartDrag`), which for a window that never takes the keyboard
+      seemingly never began, and winit then ignores every later drag (its
+      `dragging` flag is cleared only when a move ends). Now the app moves
+      it itself, following the cursor while the button is held; the log
+      says "dragging" when a drag starts and "dropped" where it ends. If it
+      still doesn't move and the log has no "dragging", egui never saw the
+      drag start.
 - [ ] The Settings window draws (it, and the market window, are extra
       windows like the panel; their drawing has only been seen in `preview`
       pictures, not on a screen).

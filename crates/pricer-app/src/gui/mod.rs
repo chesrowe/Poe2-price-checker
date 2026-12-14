@@ -204,8 +204,8 @@ struct App {
     market_button: Option<Window>,
     /// A click in the Market drawn in the panel, done after drawing.
     market_clicked: Option<market::MarketUse>,
-    /// The panel's title being dragged, followed until it settles.
-    panel_drag: market::Drag,
+    /// The panel, while its title is being dragged.
+    panel_grab: Option<win::Grab>,
     /// The Path of Building build items are compared with.
     pob: crate::pob::Watched,
     /// Path of Building's own calculations (a helper process).
@@ -300,7 +300,7 @@ impl App {
             next_alert: 1,
             market_button: None,
             market_clicked: None,
-            panel_drag: market::Drag::default(),
+            panel_grab: None,
             settings_clicked: None,
             pob: crate::pob::Watched::default(),
             calc: {
@@ -725,28 +725,26 @@ impl App {
             ctx.request_discard("room for a listing's tooltip");
         }
         let (y, size) = (y - above, (panel_size.0, height));
-        // Dragged by its title: the window manager moves it, and where it
-        // settles is saved (and the panel opens there from then on).
-        let drag_started = panel::take_drag(&ctx) && !harnessed;
-        if drag_started {
-            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        // Dragged by its title: it follows the cursor while the button is
+        // held, and where it is let go is saved (the panel opens there from
+        // then on). Not placed meanwhile, nor in the frame it is dropped:
+        // the next frame places it from the saved place.
+        if panel::take_drag(&ctx) && !harnessed {
+            self.panel_grab = win::Grab::start(window, "the panel");
         }
-        let at = ctx.input(|i| i.viewport().outer_rect).map(|r| {
-            let px = |v: f32| (v * ppp).round() as i32;
-            (px(r.min.x), px(r.min.y) + above)
-        });
-        let used = market::ButtonUse {
-            clicked: false,
-            drag_started,
-            at,
+        let dragging = match self.panel_grab.as_ref().map(win::Grab::follow) {
+            None => false,
+            Some(win::Grabbed::Moving(_)) => {
+                ctx.request_repaint();
+                true
+            }
+            Some(win::Grabbed::Dropped((x, y))) => {
+                self.panel_grab = None;
+                self.save_panel_position((x, y + above));
+                ctx.request_repaint();
+                true
+            }
         };
-        if let Some(moved) = self.panel_drag.step(&used, saved, Instant::now()) {
-            self.save_panel_position(moved);
-        }
-        let dragging = self.panel_drag.active();
-        if dragging {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        }
         let Some(open) = self.open.as_mut() else {
             return;
         };
@@ -1211,14 +1209,24 @@ impl App {
             if used.clicked {
                 self.market.open = !self.market.open;
             }
-            if let Some((x, y)) = self.market.drag.step(&used, saved, Instant::now()) {
-                self.save_market_position(x, y);
-            }
-            if self.market.drag.active() {
-                ctx.request_repaint_after(Duration::from_millis(200));
-            }
             if self.market_button.is_none() {
                 self.market_button = win::find(market::BUTTON_TITLE);
+            }
+            // Dragged: it follows the cursor while the button is held, and
+            // where it is let go is saved (in points, as the config keeps it).
+            if used.drag_started
+                && let Some(button) = self.market_button
+            {
+                self.market.grab = win::Grab::start(button, "the Market button");
+            }
+            match self.market.grab.as_ref().map(win::Grab::follow) {
+                None => {}
+                Some(win::Grabbed::Moving(_)) => ctx.request_repaint(),
+                Some(win::Grabbed::Dropped((x, y))) => {
+                    self.market.grab = None;
+                    let points = |v: i32| (v as f32 / used.ppp.max(0.1)).round() as i32;
+                    self.save_market_position(points(x), points(y));
+                }
             }
             if let Some(button) = self.market_button {
                 win::set_styles(button, true);
@@ -1227,7 +1235,7 @@ impl App {
             // Not drawn this frame, so egui closes its window: find the new
             // one when it is back.
             self.market_button = None;
-            self.market.drag = market::Drag::default();
+            self.market.grab = None;
         }
         if self.market.open
             && let Some(used) = market::window(ctx, &mut self.market, &mut self.icons)

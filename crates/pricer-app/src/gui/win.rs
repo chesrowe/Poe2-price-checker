@@ -6,9 +6,11 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW,
-    GetWindowThreadProcessId, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetForegroundWindow,
+    FindWindowW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST,
+    SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
     SetWindowLongPtrW, SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
@@ -152,6 +154,96 @@ pub fn place(window: Window, x: i32, y: i32, width: i32, height: i32) {
     }
 }
 
+/// A window's top left corner.
+pub fn window_at(window: Window) -> Option<(i32, i32)> {
+    let mut r = RECT::default();
+    // SAFETY: a valid out-pointer.
+    unsafe { GetWindowRect(window.hwnd(), &mut r) }.ok()?;
+    Some((r.left, r.top))
+}
+
+/// Moves a window, keeping its size and place in the z-order.
+fn move_to(window: Window, (x, y): (i32, i32)) {
+    // SAFETY: a window this process owns.
+    let _ = unsafe {
+        SetWindowPos(
+            window.hwnd(),
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+        )
+    };
+}
+
+/// Whether the primary mouse button (the left, unless swapped) is down.
+fn primary_button_down() -> bool {
+    // SAFETY: plain Win32 queries.
+    unsafe {
+        let vk = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+            VK_RBUTTON
+        } else {
+            VK_LBUTTON
+        };
+        GetAsyncKeyState(i32::from(vk.0)) < 0
+    }
+}
+
+/// A window moved by hand: it follows the cursor while the primary button
+/// is held. The app moves it itself rather than asking Windows to
+/// (egui's `StartDrag`): for these windows, which never take the keyboard,
+/// Windows' move never began, and winit then ignored every later drag.
+pub struct Grab {
+    window: Window,
+    /// The cursor and the window's corner when the drag began.
+    cursor: (i32, i32),
+    origin: (i32, i32),
+}
+
+/// Where a grabbed window is after a [`Grab::follow`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grabbed {
+    /// Still held: here for now.
+    Moving((i32, i32)),
+    /// Let go here.
+    Dropped((i32, i32)),
+}
+
+impl Grab {
+    /// Starts moving `window` with the cursor (None if it can't be read).
+    /// `what` names it in the log.
+    pub fn start(window: Window, what: &str) -> Option<Self> {
+        let grab = Self {
+            window,
+            cursor: cursor(),
+            origin: window_at(window)?,
+        };
+        tracing::info!(what, at = ?grab.origin, "dragging");
+        Some(grab)
+    }
+
+    /// Moves the window by as much as the cursor has moved since the start,
+    /// and says whether the button is still held.
+    pub fn follow(&self) -> Grabbed {
+        let at = dragged_to(self.origin, self.cursor, cursor());
+        move_to(self.window, at);
+        if primary_button_down() {
+            Grabbed::Moving(at)
+        } else {
+            tracing::info!(?at, "dropped");
+            Grabbed::Dropped(at)
+        }
+    }
+}
+
+/// Where a window that was at `origin` goes when the cursor moves from
+/// `from` to `to`.
+fn dragged_to(origin: (i32, i32), from: (i32, i32), to: (i32, i32)) -> (i32, i32) {
+    (origin.0 + to.0 - from.0, origin.1 + to.1 - from.1)
+}
+
 /// Gives a window the keyboard (the panel once clicked, the game after).
 pub fn activate(window: Window) {
     // SAFETY: plain Win32 call; failure only means the focus stays.
@@ -169,6 +261,14 @@ pub fn keep_inside(at: (i32, i32), size: (i32, i32), area: Area) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grabbed_window_moves_as_far_as_the_cursor() {
+        assert_eq!(dragged_to((16, 240), (40, 250), (340, 650)), (316, 640));
+        assert_eq!(dragged_to((16, 240), (40, 250), (40, 250)), (16, 240));
+        // Onto a screen left of the main one.
+        assert_eq!(dragged_to((16, 240), (40, 250), (-1500, 100)), (-1524, 90));
+    }
 
     #[test]
     fn a_saved_place_is_kept_on_the_screen() {
