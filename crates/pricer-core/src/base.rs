@@ -149,7 +149,7 @@ mod tests {
             listings: Vec::new(),
             price_fixed: false,
             worthless: false,
-            floor_sellers: 0,
+            worthless_why: None,
             drivers: Vec::new(),
         }
     }

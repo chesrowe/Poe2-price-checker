@@ -316,7 +316,7 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
         }
     );
     if s.worthless {
-        let text = pricer_core::price::worthless_text(s.floor_sellers, Some(&q.plan));
+        let text = pricer_core::price::worthless_text(s.worthless_why, Some(&q.plan));
         let _ = writeln!(out, "  {text}");
     }
     if s.price_fixed {

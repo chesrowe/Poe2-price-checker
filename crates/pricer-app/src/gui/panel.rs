@@ -905,7 +905,7 @@ fn trade(
     if s.worthless {
         ui.label(
             RichText::new(pricer_core::price::worthless_text(
-                s.floor_sellers,
+                s.worthless_why,
                 Some(plan),
             ))
             .small()

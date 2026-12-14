@@ -229,18 +229,32 @@ pub struct Summary {
     /// Most listings ask for a token amount of some lesser currency: likely
     /// price fixing, which a filter on exalted and divine prices avoids.
     pub price_fixed: bool,
-    /// Worth nothing much, and not price fixing (which it isn't then
-    /// called): a low-level item, not a unique, most of whose listings ask
-    /// the least anyone asks; or any item several sellers offer for one
-    /// Transmutation or Augmentation ([`Summary::floor_sellers`]).
+    /// Worth nothing much: it won't sell, so vendor it ([`Summary::worthless_why`]).
     pub worthless: bool,
-    /// How many sellers ask the floor (one Transmutation, Augmentation, or
-    /// less); counted when they make the item worthless, else 0.
-    pub floor_sellers: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worthless_why: Option<Worthless>,
     /// Mods the dearer listings have and the cheaper ones don't.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drivers: Vec<crate::drivers::Driver>,
 }
+
+/// Why an item is worthless.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum Worthless {
+    /// A low-level item, not a unique, most of whose listings ask the least
+    /// anyone asks (and so not price fixing, which it isn't then called).
+    LowLevel,
+    /// Several sellers offer it for one Transmutation or Augmentation, at
+    /// any level: nobody wants it.
+    Floor { sellers: usize },
+    /// Its estimate is [`UNSELLABLE_EXALTED`] or less: in the endgame an
+    /// item worth that never actually sells (the user, 2026-12-14).
+    Unsellable,
+}
+
+/// An item whose fair price is at most this many exalted orbs won't sell.
+pub const UNSELLABLE_EXALTED: f64 = 1.0;
 
 /// The currencies real prices are asked in.
 pub(crate) const PRICE_CURRENCIES: [&str; 3] = ["exalted", "divine", "chaos"];
@@ -304,12 +318,20 @@ fn worthless(
 }
 
 /// What the panel and `check` say of a [`Summary::worthless`] item.
-pub fn worthless_text(floor_sellers: usize, plan: Option<&crate::query::QueryPlan>) -> String {
-    if floor_sellers > 0 {
-        return format!(
-            "Worthless: {floor_sellers} sellers ask one Transmutation or Augmentation \
-             (or less). Vendor it."
-        );
+pub fn worthless_text(why: Option<Worthless>, plan: Option<&crate::query::QueryPlan>) -> String {
+    match why {
+        Some(Worthless::Floor { sellers }) => {
+            return format!(
+                "Worthless: {sellers} sellers ask one Transmutation or Augmentation \
+                 (or less). Vendor it."
+            );
+        }
+        Some(Worthless::Unsellable) => {
+            return "Worthless: worth about an exalted or less, and items at that price \
+                    don't sell. Vendor it."
+                .to_owned();
+        }
+        Some(Worthless::LowLevel) | None => {}
     }
     let level = plan
         .and_then(|p| p.item_level.as_ref())
@@ -319,6 +341,26 @@ pub fn worthless_text(floor_sellers: usize, plan: Option<&crate::query::QueryPla
         "Worthless: a low-level item{level}, and most listings ask the least anyone asks. \
          Vendor it."
     )
+}
+
+/// Whether an estimate is too low to sell: its fair price at most
+/// [`UNSELLABLE_EXALTED`]. Not when it is only a lower bound (a stat was
+/// dropped to find listings, so the item may be worth more).
+fn unsellable(estimate: &Estimate, rates: Option<&Rates>) -> bool {
+    if estimate.at_least {
+        return false;
+    }
+    let fair = &estimate.fair;
+    let (Some(rates), true) = (rates, fair.amount.is_finite()) else {
+        return fair.currency == "exalted" && fair.amount <= UNSELLABLE_EXALTED;
+    };
+    match (
+        rates.to_primary(fair.amount, &fair.currency),
+        rates.to_primary(UNSELLABLE_EXALTED, "exalted"),
+    ) {
+        (Some(fair), Some(limit)) => fair <= limit * 1.0001,
+        _ => false,
+    }
 }
 
 /// Whether listings look price-fixed (adapted from EE2's
@@ -409,11 +451,27 @@ pub fn summarize(
         }
     }
     let plan = facts.plan;
-    let floor_sellers = floor_sellers(&listings);
-    let worthless = floor_sellers > 0 || worthless(&listings, plan, rates);
+    let sellers = floor_sellers(&listings);
+    let mut worthless_why = if sellers > 0 {
+        Some(Worthless::Floor { sellers })
+    } else if worthless(&listings, plan, rates) {
+        Some(Worthless::LowLevel)
+    } else {
+        None
+    };
     // Token prices on a worthless item are its price, not price fixing.
-    let price_fixed = likely_price_fixed(&listings) && !worthless;
-    let estimate = estimate::estimate(&mut listings, price_fixed, worthless, facts, rates, display);
+    let price_fixed = likely_price_fixed(&listings) && worthless_why.is_none();
+    let estimate = estimate::estimate(
+        &mut listings,
+        price_fixed,
+        worthless_why.is_some(),
+        facts,
+        rates,
+        display,
+    );
+    if worthless_why.is_none() && estimate.as_ref().is_some_and(|e| unsellable(e, rates)) {
+        worthless_why = Some(Worthless::Unsellable);
+    }
     let drivers = plan.map_or_else(Vec::new, |p| crate::drivers::drivers(p, &listings));
     Summary {
         lowest,
@@ -421,8 +479,8 @@ pub fn summarize(
         total,
         inexact,
         price_fixed,
-        worthless,
-        floor_sellers,
+        worthless: worthless_why.is_some(),
+        worthless_why,
         drivers,
         listings,
     }
@@ -939,9 +997,41 @@ pub(crate) mod tests {
         ] {
             let s = summary(&plan);
             assert!(s.worthless && !s.price_fixed, "{what}");
-            assert_eq!(s.floor_sellers, 10, "{what}");
-            assert!(worthless_text(s.floor_sellers, Some(&plan)).contains("10 sellers"));
+            assert_eq!(
+                s.worthless_why,
+                Some(Worthless::Floor { sellers: 10 }),
+                "{what}"
+            );
+            assert!(worthless_text(s.worthless_why, Some(&plan)).contains("10 sellers"));
         }
+    }
+
+    #[test]
+    fn an_item_worth_an_exalted_or_less_is_unsellable() {
+        let priced = |amounts: &[f64]| {
+            let l: Vec<String> = amounts
+                .iter()
+                .enumerate()
+                .map(|(i, a)| listing(&format!("s{i}"), *a, "exalted"))
+                .collect();
+            let r = fetched(&l);
+            summarize(
+                &r,
+                9,
+                false,
+                Some(&rates()),
+                "exalted",
+                SystemTime::now(),
+                SearchFacts::default(),
+            )
+        };
+        // Endgame gear "worth" an exalted never actually sells.
+        let one = priced(&[1.0, 1.0, 1.0, 1.0, 2.0, 3.0]);
+        assert_eq!(one.worthless_why, Some(Worthless::Unsellable));
+        assert!(one.worthless);
+        assert!(worthless_text(one.worthless_why, None).contains("don't sell"));
+        let five = priced(&[4.0, 5.0, 5.0, 6.0, 7.0]);
+        assert!(!five.worthless, "{:?}", five.estimate);
     }
 
     #[test]
@@ -965,15 +1055,17 @@ pub(crate) mod tests {
         // Three at the floor and three dearer: worthless, and the cheap ones
         // are the price, not "far below the next listings".
         let s = floor(3, 3);
-        assert!(s.worthless && s.floor_sellers == 3);
+        assert_eq!(s.worthless_why, Some(Worthless::Floor { sellers: 3 }));
         assert!(
             s.listings.iter().all(|l| l.left_out.is_none()),
             "{:?}",
             s.listings
         );
-        // Two, or three among ten dearer: not enough to call it.
-        assert!(!floor(2, 1).worthless);
-        assert!(!floor(3, 10).worthless);
+        // Two, or three among ten dearer: not enough to call it the floor.
+        let floor_rule = |s: Summary| matches!(s.worthless_why, Some(Worthless::Floor { .. }));
+        assert!(!floor_rule(floor(2, 1)));
+        assert!(!floor_rule(floor(3, 10)));
+        assert!(!floor(3, 10).worthless, "the dearer ones are the price");
         // Two transmutes each isn't the floor.
         let two: Vec<String> = (0..5)
             .map(|i| listing(&format!("t{i}"), 2.0, "transmute"))
@@ -988,7 +1080,7 @@ pub(crate) mod tests {
             SystemTime::now(),
             SearchFacts::default(),
         );
-        assert_eq!(s.floor_sellers, 0);
+        assert!(!floor_rule(s));
     }
 
     #[test]
