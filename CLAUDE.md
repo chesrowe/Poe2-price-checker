@@ -137,8 +137,8 @@ scripts/          mock_sites.py: stand-in trade site and poe.ninja;
 
 `pricer-core` must stay free of I/O and async. Windows-only crates (eframe,
 global-hotkey, tray-icon, windows, arboard, open) are dependencies of
-`pricer-app` under `[target.'cfg(windows)'.dependencies]` only, so Linux CI
-keeps building the rest.
+`pricer-app` under `[target.'cfg(windows)'.dependencies]` only, so the
+rest still builds on Linux (and `check`, `parse` and `query` run there).
 
 ## Commands
 
@@ -217,9 +217,11 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
 - **Milestones** (spec, "Milestones"): M0 to M7. Each ends with `cargo test
   --workspace` and clippy `-D warnings` passing. Then stop and report to the
   user before starting the next.
-- **CI** (`.github/workflows/ci.yml`): fmt, clippy, test and build on Ubuntu
-  and Windows, plus an MSRV check. CI's stable clippy can be newer than the
-  local one and flag new lints: check CI after every push.
+- **No CI** (the user removed it on 2026-12-14: not worth it for this
+  project yet). The checks above run locally before each commit. Only
+  `.github/workflows/release.yml` is left: it runs when a `v*` tag is
+  pushed. Code outside `gui/` that only the overlay calls needs
+  `#[cfg_attr(not(windows), allow(dead_code))]` to keep a Linux build clean.
 - **Tests sit beside what they test.**
   - Parser and query changes get fixture snapshots.
   - Network code is tested against wiremock, never live.

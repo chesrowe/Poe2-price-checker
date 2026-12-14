@@ -1,6 +1,6 @@
 # Manual checks
 
-What CI can't check: the live sites, and milestones M5 to M7 need Windows
+What the tests can't check: the live sites, and milestones M5 to M7 need Windows
 and the game. Each check says what should happen; anything else is a bug to
 report with the command's output. A ticked box was seen on 2026-12-11 on
 Windows 11 in the "Conquerors of Wraeclast" league; a note says how far.
