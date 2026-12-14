@@ -329,6 +329,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In the running overlay: PoB starts in the background at launch (the
       log says "Path of Building's calculations are ready"), and the first
       price check's DPS line comes without the start-up wait.
+- [ ] In game: click the panel's ticks, Search and the Market tabs: the game
+      keeps the keyboard (WASD or skills still work with the panel open);
+      click a min box, type, click a tick: the keyboard is the game's again.
+      (Before, any click on the panel took the keyboard until it closed.
+      Checked in the harness only: it never moves the real foreground.)
 - [x] A worthless item (2026-12-13, harness, the `fixed` stand-in): a
       Glass Shank of item level 3 says "Worthless: ... Vendor it." with its
       1-regal listings counted; an item-level-80 rare with the same listings

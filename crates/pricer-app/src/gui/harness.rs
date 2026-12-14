@@ -1539,6 +1539,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             },
             "window": o.placed,
             "focused": o.focused,
+            "keyboard": o.keyboard,
             "art": match &o.art {
                 Art::Waiting => json!("waiting"),
                 Art::Shown(a) => json!(a),

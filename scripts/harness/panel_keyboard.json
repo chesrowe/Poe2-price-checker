@@ -1,0 +1,18 @@
+{
+  "about": "A click keeps the panel open without taking the game's keyboard; typing in a box takes it, and it goes back to the game as soon as no box is typed in.",
+  "steps": [
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"click": "one a seller"},
+    {"expect_state": {"path": "/panel/focused", "equals": true}},
+    {"expect_state": {"path": "/panel/keyboard", "equals": false}},
+    {"click": {"role": "SpinButton", "nth": 1}},
+    {"expect_state": {"path": "/panel/keyboard", "equals": true}},
+    {"key": "ctrl+a"},
+    {"type": "95"},
+    {"click": "one a seller"},
+    {"expect_state": {"path": "/panel/keyboard", "equals": false}},
+    {"expect_state": {"path": "/panel/focused", "equals": true}},
+    {"expect_state": {"path": "/panel/content/plan/dps/min", "equals": 95.0}}
+  ]
+}

@@ -88,8 +88,10 @@ poe2-pricer                             # the overlay (Windows)
 
 The overlay: run the game in Windowed Fullscreen (nothing can be drawn over
 exclusive fullscreen), hover an item and press the hotkey. The panel opens by
-the cursor without taking the keyboard from the game; click it to edit the
-filters. As in EE2 ("smart initial search"), a rare or magic item or a gem
+the cursor without taking the keyboard from the game. Clicking it (a tick, a
+button, a tab) keeps it open when the pointer leaves, and still leaves the
+game the keyboard; only typing in a box (a min or max) takes it, and it goes
+back to the game as soon as you click anything that isn't a box. As in EE2 ("smart initial search"), a rare or magic item or a gem
 isn't searched straight away: the panel shows its filters and a Search
 button, so a glance at one costs no trade requests. Uniques, unidentified
 items, charms and normal bases are searched at once, and poe.ninja's prices (currency,

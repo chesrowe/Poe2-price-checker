@@ -144,7 +144,11 @@ struct Open {
     anchor: Anchor,
     opened: Instant,
     entered: bool,
+    /// Clicked: it stays when the pointer leaves.
     focused: bool,
+    /// It has the keyboard, taken from the game while a text box is being
+    /// typed in (and given back the moment none is).
+    keyboard: bool,
     placed: Option<(i32, i32, i32, i32)>,
     /// Room above the panel, in points, for a tooltip that doesn't fit
     /// below it (near the screen's bottom).
@@ -524,7 +528,7 @@ impl App {
         if let Some(window) = self.window {
             win::place(window, IDLE_POS, IDLE_POS, 1, 1);
         }
-        if open.focused
+        if open.keyboard
             && let Some(game) = self.game
         {
             win::activate(game);
@@ -729,7 +733,9 @@ impl App {
             open.placed = Some((x, y, size.0, size.1));
         }
 
-        // The panel takes the keyboard only once clicked.
+        // A click keeps the panel open; it takes the keyboard (and the
+        // foreground) from the game only while a text box is typed in, so
+        // buttons, ticks and tabs leave the game in front.
         let (hovered, pressed, escape) = ctx.input(|i| {
             (
                 i.pointer.hover_pos().is_some(),
@@ -737,12 +743,20 @@ impl App {
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        if pressed && hovered && !open.focused {
+        if pressed && hovered {
             open.focused = true;
+        }
+        let typing = ctx.text_edit_focused();
+        if typing != open.keyboard {
+            open.keyboard = typing;
             // A harness drives egui only: the window never takes the foreground.
             if !harnessed {
-                win::set_styles(window, false);
-                win::activate(window);
+                win::set_styles(window, !typing);
+                match (typing, self.game) {
+                    (true, _) => win::activate(window),
+                    (false, Some(game)) => win::activate(game),
+                    (false, None) => {}
+                }
             }
         }
         open.entered |= hovered;
@@ -846,6 +860,7 @@ impl Open {
             opened: Instant::now(),
             entered: false,
             focused: false,
+            keyboard: false,
             placed: None,
             pad: 0.0,
             room: None,
@@ -1036,8 +1051,8 @@ impl eframe::App for App {
         }
 
         if let Some(window) = self.window {
-            let focused = self.open.as_ref().is_some_and(|o| o.focused);
-            win::set_styles(window, self.harness.is_some() || !focused);
+            let keyboard = self.open.as_ref().is_some_and(|o| o.keyboard);
+            win::set_styles(window, self.harness.is_some() || !keyboard);
         }
         if self.preview.as_ref().is_some_and(|p| p.job().hover_filler) {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique(panel::FORCE_FILLER_TOOLTIP), true));
