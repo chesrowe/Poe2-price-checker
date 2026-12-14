@@ -31,6 +31,15 @@ cargo test -p pricer-net --test live -- --ignored --nocapture
       (Both answer 200; `SEARCH_PATH` stays.)
 - [x] No HTTP 403 "challenge page" error. If one appears, open
       pathofexile.com/trade2 in a browser once and try again; report it if it stays.
+- [ ] (2026-12-13) In game the user got a 600 s wait after about 10 checks,
+      with nothing else open. Not traced: the log wasn't at hand. The
+      limits recorded that morning have no 600 s penalty, and the app's own
+      pacing can't ask for more than about 300 s under them, so it was most
+      likely the site's penalty. Since then the app keeps a tenth spare under
+      every limit, tells a penalty from its own pacing, and logs the site's
+      limits with a 429. If it happens again: the panel's wording says which
+      it was, and `Select-String -Path "$env:LOCALAPPDATA\poe2-pricer\logs\poe2-pricer.log"
+      -Pattern "429"` shows what the site said.
 
 ## M4: `check` against the live sites
 

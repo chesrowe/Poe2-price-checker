@@ -31,6 +31,20 @@ pub struct Rule {
     pub penalty: Duration,
 }
 
+impl Rule {
+    /// The hits this program allows itself in a window: a tenth (at least
+    /// one) under the server's limit, so a hit counted differently (a clock,
+    /// the trade website opened in a browser) can't earn a penalty, which
+    /// lasts minutes. A rule of one or two hits is kept as it is.
+    pub fn usable_hits(&self) -> u32 {
+        if self.max_hits <= 2 {
+            self.max_hits
+        } else {
+            self.max_hits - (self.max_hits / 10).max(1)
+        }
+    }
+}
+
 /// A rule's use as the server counts it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuleState {
@@ -135,6 +149,9 @@ pub const INITIAL_RULE: Rule = Rule {
 pub struct Limited {
     /// How long until it could.
     pub retry_in: Duration,
+    /// The server blocked the policy (a 429 or a penalty it reported), as
+    /// opposed to this program pacing itself under the rules.
+    pub penalty: bool,
 }
 
 /// One policy's limits and the requests counted against them.
@@ -150,6 +167,9 @@ pub struct Limiter {
     /// stack per rule for the same reason).
     server_only: Vec<VecDeque<Instant>>,
     blocked_until: Option<Instant>,
+    /// Keep a spare tenth under each rule ([`Rule::usable_hits`]): for a
+    /// server's rules, not a budget this program sets itself.
+    spare: bool,
 }
 
 impl Default for Limiter {
@@ -165,6 +185,16 @@ impl Limiter {
             rules,
             hits: VecDeque::new(),
             blocked_until: None,
+            spare: true,
+        }
+    }
+
+    /// A budget this program sets itself (poe.ninja's hourly one): its
+    /// rules are kept exactly, with nothing spare.
+    pub fn exact(rules: Vec<Rule>) -> Self {
+        Self {
+            spare: false,
+            ..Self::new(rules)
         }
     }
 
@@ -208,7 +238,12 @@ impl Limiter {
                         && t.saturating_duration_since(**h) < window
                 })
                 .count();
-            near < rule.max_hits as usize
+            let usable = if self.spare {
+                rule.usable_hits()
+            } else {
+                rule.max_hits
+            };
+            near < usable as usize
         })
     }
 
@@ -217,7 +252,13 @@ impl Limiter {
     pub fn reserve(&mut self, now: Instant, max_wait: Duration) -> Result<Duration, Limited> {
         let wait = self.wait_needed(now);
         if wait > max_wait {
-            return Err(Limited { retry_in: wait });
+            let penalty = self
+                .blocked_until(now)
+                .is_some_and(|b| b - now + max_wait >= wait);
+            return Err(Limited {
+                retry_in: wait,
+                penalty,
+            });
         }
         let at = now + wait;
         let pos = self.hits.partition_point(|h| *h <= at);
@@ -459,7 +500,10 @@ mod tests {
         // a third would wait twice as long: still within 10 s? 12 > 10, refused.
         assert_eq!(
             l.reserve(Instant::now(), MAX_WAIT),
-            Err(Limited { retry_in: s(12) })
+            Err(Limited {
+                retry_in: s(12),
+                penalty: false
+            })
         );
         advance(s(6)).await;
         assert_eq!(l.wait_needed(Instant::now()), s(6));
@@ -472,33 +516,38 @@ mod tests {
             &limits("8:10:60,15:60:120", "0:10:0,0:60:0"),
             Instant::now(),
         );
-        // 8 fit in the first 10 s window at once.
-        for _ in 0..8 {
+        // 7 fit in the first 10 s window at once (8 less the spare one).
+        for _ in 0..7 {
             assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
         }
-        // The 9th waits for the 10 s window (+ margin) to pass.
+        // The 8th waits for the 10 s window (+ margin) to pass.
         assert_eq!(l.wait_needed(Instant::now()), s(11));
         advance(s(11)).await;
         for _ in 0..7 {
             assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
         }
-        // 15 sent within 60 s: now the 60 s window is full, until the first hits age out.
+        // 14 sent within 60 s (15 less the spare one): now the 60 s window is
+        // full, until the first hits age out.
         assert_eq!(
             l.wait_needed(Instant::now()),
             s(50),
-            "61 s after the first 8, 11 s from start"
+            "61 s after the first 7, 11 s from start"
         );
         assert_eq!(
             l.reserve(Instant::now(), MAX_WAIT),
-            Err(Limited { retry_in: s(50) })
+            Err(Limited {
+                retry_in: s(50),
+                penalty: false
+            })
         );
     }
 
     #[tokio::test(start_paused = true)]
     async fn the_server_s_count_is_caught_up_with_never_down() {
         let mut l = Limiter::default();
-        // Another program used 7 of 8 in the last 10 s.
-        l.update(&limits("8:10:60", "7:10:0"), Instant::now());
+        // Another program used 6 of 8 in the last 10 s: one more fits (one
+        // is kept spare).
+        l.update(&limits("8:10:60", "6:10:0"), Instant::now());
         assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
         assert_eq!(l.wait_needed(Instant::now()), s(11));
         // A response that counts fewer than we did changes nothing.
@@ -521,22 +570,24 @@ mod tests {
         assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
         assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
         assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
-        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
-        // The 10 s window is full now (5 of ours).
+        // The 10 s window is full now (4 of ours: 5 less the spare one).
         assert_eq!(l.wait_needed(Instant::now()), s(11));
 
-        // The 300 s window still counts the server's extra hits: 8 + 4 more
-        // of ours = 12; 18 more fit before 30.
+        // The 300 s window still counts the server's extra hits: 8 + 3 more
+        // of ours = 11; 16 more fit before 27 (30 less three spare).
         let mut l = Limiter::default();
         l.update(
-            &limits(rules, "0:10:0,0:60:0,29:300:0,29:21600:0"),
+            &limits(rules, "0:10:0,0:60:0,26:300:0,26:21600:0"),
             Instant::now(),
         );
         assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
         assert_eq!(
             l.reserve(Instant::now(), MAX_WAIT),
-            Err(Limited { retry_in: s(301) }),
-            "30 of 30 in the 300 s window"
+            Err(Limited {
+                retry_in: s(301),
+                penalty: false
+            }),
+            "27 of 30 in the 300 s window: three kept spare"
         );
     }
 
@@ -546,7 +597,10 @@ mod tests {
         l.update(&limits("8:10:60", "9:10:60"), Instant::now());
         assert_eq!(
             l.reserve(Instant::now(), MAX_WAIT),
-            Err(Limited { retry_in: s(60) })
+            Err(Limited {
+                retry_in: s(60),
+                penalty: true
+            })
         );
         advance(s(59)).await;
         assert_eq!(l.wait_needed(Instant::now()), s(1));
@@ -561,7 +615,10 @@ mod tests {
         l.block_for(s(30), Instant::now());
         assert_eq!(
             l.reserve(Instant::now(), MAX_WAIT),
-            Err(Limited { retry_in: s(30) })
+            Err(Limited {
+                retry_in: s(30),
+                penalty: true
+            })
         );
         assert!(l.blocked_until(Instant::now()).is_some());
         advance(s(30)).await;
@@ -590,7 +647,7 @@ mod tests {
         let wall = SystemTime::UNIX_EPOCH + s(1_800_000_000);
         let mut l = Limiter::default();
         l.update(
-            &limits("3:10:60,5:300:600", "0:10:0,0:300:0"),
+            &limits("4:10:60,6:300:600", "0:10:0,0:300:0"),
             Instant::now(),
         );
         for _ in 0..3 {
@@ -615,7 +672,7 @@ mod tests {
         next.reserve(Instant::now(), MAX_WAIT).unwrap();
         assert!(
             next.reserve(Instant::now(), MAX_WAIT).is_err(),
-            "5 in the 300 s window"
+            "5 in the 300 s window (6 less the spare one)"
         );
 
         // A 429's penalty outlives the program that got it.
@@ -630,6 +687,49 @@ mod tests {
         // An hour on, nothing is left.
         let restored = Limiter::restore(&saved, Instant::now(), later + s(3600));
         assert_eq!(restored.wait_needed(Instant::now()), s(0));
+    }
+
+    #[test]
+    fn a_tenth_of_each_rule_is_kept_spare() {
+        let usable = |max_hits| {
+            Rule {
+                max_hits,
+                period: s(10),
+                penalty: s(60),
+            }
+            .usable_hits()
+        };
+        // The trade site's own rules (December 2026).
+        assert_eq!(usable(5), 4);
+        assert_eq!(usable(15), 14);
+        assert_eq!(usable(30), 27);
+        assert_eq!(usable(50), 45);
+        assert_eq!(usable(600), 540);
+        // One or two hits are kept as they are (one a 5 s, before any answer).
+        assert_eq!(usable(1), 1);
+        assert_eq!(usable(2), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_penalty_is_told_from_pacing() {
+        let mut l = Limiter::default();
+        l.update(&limits("5:10:60", "4:10:0"), Instant::now());
+        // 4 of 5 used, the fifth kept spare: pacing, not a penalty.
+        assert_eq!(
+            l.reserve(Instant::now(), MAX_WAIT),
+            Err(Limited {
+                retry_in: s(11),
+                penalty: false
+            })
+        );
+        l.block_for(s(600), Instant::now());
+        assert_eq!(
+            l.reserve(Instant::now(), MAX_WAIT),
+            Err(Limited {
+                retry_in: s(600),
+                penalty: true
+            })
+        );
     }
 
     #[tokio::test(start_paused = true)]

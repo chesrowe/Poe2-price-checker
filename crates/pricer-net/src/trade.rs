@@ -59,6 +59,21 @@ pub const LIMITS_FILE: &str = "rate_limits.json";
 /// Each site's (by base URL) limiters, as [`LIMITS_FILE`] holds them.
 type SavedLimits = BTreeMap<String, BTreeMap<Policy, Snapshot>>;
 
+/// A refusal from a limiter, as the error it is: the server's penalty
+/// still running, or this program pacing itself.
+pub(crate) fn limited(l: crate::rate_limit::Limited, service: &'static str) -> NetError {
+    if l.penalty {
+        NetError::Penalized {
+            service,
+            retry_in: l.retry_in,
+        }
+    } else {
+        NetError::RateLimited {
+            retry_in: l.retry_in,
+        }
+    }
+}
+
 /// Which limits a request counts against.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
@@ -224,9 +239,7 @@ impl HttpTradeClient {
                 .or_insert_with(|| policy.initial_limiter());
             limiter
                 .reserve(Instant::now(), MAX_WAIT)
-                .map_err(|l| NetError::RateLimited {
-                    retry_in: l.retry_in,
-                })?
+                .map_err(|l| limited(l, SERVICE))?
         };
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
@@ -292,8 +305,18 @@ impl HttpTradeClient {
             let retry_in = self.limiters.lock().unwrap()[&policy]
                 .blocked_until(Instant::now())
                 .map_or(Duration::ZERO, |b| b - Instant::now());
-            tracing::warn!(?policy, ?retry_in, "rate limited (429)");
-            return Err(NetError::RateLimited { retry_in });
+            // All the server said, so a penalty can be traced afterwards.
+            tracing::warn!(
+                ?policy,
+                ?retry_in,
+                ?retry_after,
+                ?limits,
+                "rate limited (429)"
+            );
+            return Err(NetError::Penalized {
+                service: SERVICE,
+                retry_in,
+            });
         }
 
         let (status, body) = http::read_body(SERVICE, response).await?;

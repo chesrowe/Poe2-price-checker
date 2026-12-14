@@ -148,21 +148,25 @@ async fn a_429_blocks_the_policy_until_retry_after_without_retrying() {
         .search("Standard", &request("Recurve Bow"))
         .await
         .unwrap_err();
-    let NetError::RateLimited { retry_in } = err else {
-        panic!("expected RateLimited, got {err:?}")
+    // The site's own penalty, told apart from the app's pacing.
+    let NetError::Penalized { retry_in, .. } = err else {
+        panic!("expected Penalized, got {err:?}")
     };
     assert!(
         retry_in > Duration::from_secs(50) && retry_in <= Duration::from_secs(60),
         "{retry_in:?}"
     );
-    assert_eq!(err.to_string(), "rate limited, try again in 59s");
+    assert_eq!(
+        err.to_string(),
+        "the trade site blocked requests for 59s: it counted too many; nothing more is sent until then"
+    );
 
     // Nothing more goes out while blocked, not even a different search.
     let err = trade
         .search("Standard", &request("Short Bow"))
         .await
         .unwrap_err();
-    assert!(matches!(err, NetError::RateLimited { .. }), "{err:?}");
+    assert!(matches!(err, NetError::Penalized { .. }), "{err:?}");
     assert_eq!(trade.requests_sent(), 1);
     // Other policies are not blocked.
     assert_eq!(trade.wait_needed(Policy::Fetch), Duration::ZERO);
@@ -196,8 +200,8 @@ async fn the_next_program_knows_the_limits_this_one_used() {
         .search("Standard", &request("Short Bow"))
         .await
         .unwrap_err();
-    let NetError::RateLimited { retry_in } = err else {
-        panic!("expected RateLimited, got {err:?}")
+    let NetError::Penalized { retry_in, .. } = err else {
+        panic!("expected Penalized, got {err:?}")
     };
     assert!(retry_in > Duration::from_secs(590), "{retry_in:?}");
     assert_eq!(next.requests_sent(), 0);

@@ -1520,7 +1520,9 @@ pub(super) fn state(app: &App) -> serde_json::Value {
                 "plan": plan,
                 "searching": searching,
             }),
-            Content::Error { message, .. } => json!({ "kind": "error", "message": message }),
+            Content::Error {
+                message, blocked, ..
+            } => json!({ "kind": "error", "message": message, "blocked": blocked }),
             Content::Market => json!({ "kind": "market" }),
             Content::Settings => json!({ "kind": "settings" }),
         };

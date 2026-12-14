@@ -6,8 +6,20 @@ use std::time::Duration;
 pub enum NetError {
     #[error("set contact_email in the config before searching the trade site")]
     NoContact,
+    /// This program is pacing itself under the server's limits (rule 4: a
+    /// wait over 10 s is refused, not queued). Nothing was sent.
     #[error("rate limited, try again in {}s", .retry_in.as_secs().max(1))]
     RateLimited { retry_in: Duration },
+    /// The server itself blocked requests (a 429, or a penalty it reported):
+    /// a request broke one of its limits. Nothing more is sent until it ends.
+    #[error(
+        "{service} blocked requests for {}s: it counted too many; nothing more is sent until then",
+        .retry_in.as_secs().max(1)
+    )]
+    Penalized {
+        service: &'static str,
+        retry_in: Duration,
+    },
     /// The server answered with an `error` object (even on HTTP 200).
     #[error("{service} error {code}: {message}")]
     Api {

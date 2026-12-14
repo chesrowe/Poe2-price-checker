@@ -1,19 +1,86 @@
 {
-  "about": "Rule 4: a 429 stops the searching until Retry-After has passed; the panel says how long, and no request goes out meanwhile.",
+  "about": "Rule 4: a 429 stops the searching until Retry-After has passed; the panel says the site blocked requests and for how long, and no request goes out meanwhile.",
   "steps": [
-    {"price": "../../fixtures/items/ee2_rare_item.txt"},
-    {"wait": "ready"},
-    {"mock": {"forget": true, "faults": [{"on": "/search", "status": 429, "retry_after": 30, "times": 1}]}},
-    {"click": "Search"},
-    {"wait": "ready"},
-    {"expect_state": {"path": "/panel/content/kind", "equals": "error"}},
-    {"expect_state": {"path": "/panel/content/message", "contains": "rate limited, try again in"}},
-    {"expect_requests": {"method": "POST", "path": "/search", "count": 1}},
-    {"price": "../../fixtures/items/ee2_rare_item.txt"},
-    {"wait": "ready"},
-    {"click": "Search"},
-    {"wait": "ready"},
-    {"expect_state": {"path": "/panel/content/message", "contains": "rate limited"}},
-    {"expect_requests": {"method": "POST", "path": "/search", "count": 1}}
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "mock": {
+        "forget": true,
+        "faults": [
+          {
+            "on": "/search",
+            "status": 429,
+            "retry_after": 30,
+            "times": 1
+          }
+        ]
+      }
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "error"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/message",
+        "contains": "blocked requests for"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/blocked",
+        "equals": true
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "count": 1
+      }
+    },
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/message",
+        "contains": "blocked requests for"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/blocked",
+        "equals": true
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "count": 1
+      }
+    }
   ]
 }

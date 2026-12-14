@@ -263,7 +263,13 @@ trade site shows asking prices, not sales:
 The trade site's rate limits, as its answers state them, are kept in the
 cache's `trade/rate_limits.json`, so a `check` or `preview` run straight after
 another knows what the last one used, and a penalty the site gave is waited out
-by the next run too.
+by the next run too. The app keeps a tenth under each of the site's limits (at
+least one request), so a request counted differently (the trade website opened
+in a browser counts against the same limits) can't earn a penalty, which lasts
+minutes. Two waits can show: "Rate limited, try again in N s" is the app pacing
+itself (nothing was sent, the site is fine); "The trade site blocked requests
+... nothing is sent for N s" is the site's own penalty, logged with everything
+the site said about its limits.
 
 Currency icons come from the game's own files: the Steam install's
 `Bundles2` folder is read (never written), each icon the trade site's list of

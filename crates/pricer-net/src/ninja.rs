@@ -69,7 +69,7 @@ impl NinjaClient {
             http: http::client(contact_email)?,
             base,
             disk,
-            budget: Mutex::new(Limiter::new(vec![hour])),
+            budget: Mutex::new(Limiter::exact(vec![hour])),
             sent: AtomicU64::new(0),
         })
     }
@@ -155,9 +155,7 @@ impl NinjaClient {
             .lock()
             .unwrap()
             .reserve(Instant::now(), Duration::ZERO)
-            .map_err(|l| NetError::RateLimited {
-                retry_in: l.retry_in,
-            })?;
+            .map_err(|l| crate::trade::limited(l, SERVICE))?;
 
         let mut url = self.base.clone();
         url.path_segments_mut()

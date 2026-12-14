@@ -476,6 +476,7 @@ impl App {
                     Content::Error {
                         message,
                         retry_at: None,
+                        blocked: false,
                     },
                     anchor,
                 ));
@@ -1024,10 +1025,17 @@ fn error_content(e: &NetError) -> Content {
         NetError::RateLimited { retry_in } => Content::Error {
             message: e.to_string(),
             retry_at: Some(Instant::now() + *retry_in),
+            blocked: false,
+        },
+        NetError::Penalized { retry_in, .. } => Content::Error {
+            message: e.to_string(),
+            retry_at: Some(Instant::now() + *retry_in),
+            blocked: true,
         },
         e => Content::Error {
             message: e.to_string(),
             retry_at: None,
+            blocked: false,
         },
     }
 }

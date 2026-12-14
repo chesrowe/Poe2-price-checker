@@ -48,6 +48,9 @@ pub enum Content {
     Error {
         message: String,
         retry_at: Option<Instant>,
+        /// The site itself blocked requests (a penalty), as opposed to the
+        /// app pacing itself under its limits.
+        blocked: bool,
     },
     /// "Market at a glance" in the panel (only `preview --market` and the
     /// harness do this).
@@ -179,11 +182,20 @@ pub fn draw(
         }
         // Drawn by the app itself (`market::contents`, `settings::contents`).
         Content::Market | Content::Settings => None,
-        Content::Error { message, retry_at } => {
+        Content::Error {
+            message,
+            retry_at,
+            blocked,
+        } => {
             let text = match retry_at {
                 Some(at) => {
                     let left = at.saturating_duration_since(Instant::now()).as_secs();
-                    if left > 0 {
+                    if left > 0 && *blocked {
+                        format!(
+                            "The trade site blocked requests (it counted too many): \
+                             nothing is sent for {left}s"
+                        )
+                    } else if left > 0 {
                         format!("Rate limited, try again in {left}s")
                     } else {
                         "You can try again now.".to_owned()
