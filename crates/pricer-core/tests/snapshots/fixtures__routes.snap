@@ -32,6 +32,7 @@ ee2_unique_item.txt: Unique { name: "The Eternal Spark", base: Some("Crystal Foc
 ee2_wand_rare_item.txt: Trade
 magic_low_level_dagger.txt: Trade
 rare_cultist_gauntlets.txt: Trade
+rare_es_chest_low_quality.txt: Trade
 rare_jewel_multiline_stat.txt: Trade
 rare_ruby_ring.txt: Trade
 unidentified_unique_ring.txt: Trade

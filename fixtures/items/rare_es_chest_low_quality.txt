@@ -1,0 +1,22 @@
+Item Class: Body Armours
+Rarity: Rare
+Gloom Shroud
+Silk Robe
+--------
+Quality: +5% (augmented)
+Energy Shield: 310 (augmented)
+--------
+Requires: Level 65, 117 Int
+--------
+Sockets: S S
+--------
+Item Level: 79
+--------
+18% increased Energy Shield (rune)
+--------
+{ Prefix Modifier "Seraphim's" (Tier: 3) — Defences }
+62(56-67)% increased Energy Shield
+{ Prefix Modifier "Hale" (Tier: 3) — Life }
++90(80-99) to maximum Life
+{ Suffix Modifier "of the Seal" (Tier: 5) — Elemental, Cold, Resistance }
++20(16-20)% to Cold Resistance

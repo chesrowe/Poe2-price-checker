@@ -239,6 +239,41 @@ async fn defences_at_quality_20() {
             .iter()
             .filter(|p| p.starts_with("Quality") || p.starts_with("Energy Shield"))
             .collect();
-        println!("{shown:?} -> extended es {:?}", d.es);
+        // The item's own "increased Energy Shield" lines, and what each
+        // formula predicts: quality alone (x1.2/(1+q)), or quality added to
+        // the item's increased (EE2's propAt20Quality).
+        let increased: Vec<String> = [
+            &r.item.rune_mods,
+            &r.item.implicit_mods,
+            &r.item.explicit_mods,
+        ]
+        .into_iter()
+        .flatten()
+        .map(|m| m.text().to_owned())
+        .filter(|t| t.contains("increased") && t.contains("Energy Shield"))
+        .collect();
+        let number = |p: &str| -> Option<f64> {
+            p.split(|c: char| !c.is_ascii_digit())
+                .find(|s| !s.is_empty())?
+                .parse()
+                .ok()
+        };
+        let q = shown
+            .iter()
+            .find(|p| p.starts_with("Quality"))
+            .and_then(|p| number(p))
+            .unwrap_or(0.0);
+        let es = shown
+            .iter()
+            .find(|p| p.starts_with("Energy Shield"))
+            .and_then(|p| number(p));
+        let inc: f64 = increased.iter().filter_map(|t| number(t)).sum();
+        let plain = es.map(|e| (e / (1.0 + q / 100.0) * 1.2).round());
+        let with_inc =
+            es.map(|e| (e / (1.0 + (inc + q) / 100.0) * (1.0 + (inc + 20.0) / 100.0)).round());
+        println!(
+            "{shown:?} {increased:?} -> extended es {:?}; quality alone {plain:?}, with increased {with_inc:?}",
+            d.es
+        );
     }
 }

@@ -15,5 +15,9 @@ Clipboard text of items, as the game's advanced copy (Ctrl+Alt+C) gives it.
   `magic_low_level_dagger.txt` (a Glass Shank of Success, item level 3) is
   hand-written from a screenshot of the user's game: a campaign item the
   panel should call worthless, not price-fixed.
+  `rare_es_chest_low_quality.txt` (a Silk Robe at 5% quality with 80% local
+  increased Energy Shield) is hand-written for the energy shield filter at
+  20% quality: the trade site scales by quality alone, ignoring the item's
+  own "increased" (checked live on 2026-12-14), so its minimum is 319.
   Their layout follows the real copies, but they should be replaced with real
   copies from the game when someone is at it (M5's checklist).

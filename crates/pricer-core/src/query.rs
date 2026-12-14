@@ -717,6 +717,13 @@ pub fn weapon_dps(item: &ParsedItem) -> Option<(f64, f64)> {
 /// A defence at 20% quality, as EE2 works it out: quality multiplies the
 /// rest, so the value is scaled from the item's quality to 20 (never down;
 /// an item that can't be changed keeps its own).
+///
+/// The item's own "increased Energy Shield" (or Armour, Evasion) mods are
+/// left out on purpose. In the game quality adds to them, but the trade
+/// site's filter value (`extended.es`) is the shown value x 1.2 / (1 + q)
+/// regardless: checked live on 2026-12-14 (`defences_at_quality_20`), e.g.
+/// 302 ES at 5% with 101% increased is 345 on the site, not 324. The
+/// filter must match the site's number.
 pub fn at_quality_20(value: f64, quality: u32, modifiable: bool) -> f64 {
     let q = f64::from(quality);
     let target = if modifiable { q.max(20.0) } else { q };

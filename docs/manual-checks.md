@@ -202,6 +202,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       live on 2026-12-12 (`defences_at_quality_20`), ten chests at 2% to
       10% quality had `extended.es` equal to their energy shield / (1 +
       q/100) x 1.2, give or take 1 (170 ES at 10% is 185).
+      Again on 2026-12-14, printing each chest's mods: the site ignores the
+      item's own "increased Energy Shield" (302 ES at 5% with 101% increased
+      is 345, quality alone; counting the mod would give 324). So the
+      audit's "defence at 20% quality" finding was wrong: nothing to fix.
 - [ ] Ticking "Empty Suffix Modifiers" on a rare with an open suffix and
       pressing Search finds listings with room for a suffix (check one on
       the trade site).

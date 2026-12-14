@@ -1,0 +1,114 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/rare_es_chest_low_quality.txt
+---
+{
+  "class": "Body Armours",
+  "rarity": "Rare",
+  "name": "Gloom Shroud",
+  "base_type": "Silk Robe",
+  "item_level": 79,
+  "quality": {
+    "value": 5
+  },
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "energy_shield": 310,
+    "sockets": "S S",
+    "rune_sockets": 2
+  },
+  "requirements": {
+    "level": 65,
+    "int": 117
+  },
+  "mods": [
+    {
+      "kind": "rune",
+      "lines": [
+        {
+          "text": "18% increased Energy Shield",
+          "rolls": [
+            {
+              "value": 18.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Seraphim's",
+      "tier": 3,
+      "tags": [
+        "Defences"
+      ],
+      "lines": [
+        {
+          "text": "62% increased Energy Shield",
+          "rolls": [
+            {
+              "value": 62.0,
+              "min": 56.0,
+              "max": 67.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Hale",
+      "tier": 3,
+      "tags": [
+        "Life"
+      ],
+      "lines": [
+        {
+          "text": "+90 to maximum Life",
+          "rolls": [
+            {
+              "value": 90.0,
+              "min": 80.0,
+              "max": 99.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Seal",
+      "tier": 5,
+      "tags": [
+        "Elemental",
+        "Cold",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+20% to Cold Resistance",
+          "rolls": [
+            {
+              "value": 20.0,
+              "min": 16.0,
+              "max": 20.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
