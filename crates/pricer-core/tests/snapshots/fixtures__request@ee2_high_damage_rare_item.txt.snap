@@ -27,13 +27,7 @@ input_file: fixtures/items/ee2_high_damage_rare_item.txt
           {
             "id": "explicit.stat_1509134228",
             "value": {
-              "min": 156
-            }
-          },
-          {
-            "id": "explicit.stat_1509134228",
-            "value": {
-              "min": 71
+              "min": 226
             }
           },
           {

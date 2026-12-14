@@ -82,6 +82,22 @@ async fn a_stand_in_trade_site_never_gets_the_live_socket_unless_named() {
         pricer_net::trade::BASE_URL,
         "the session goes only to the real trade site"
     );
+    // Searches at a stand-in with the socket at the real site: the session
+    // would go to the stand-in with the token fetches, so nothing opens.
+    let events = Mutex::new(Vec::new());
+    let session = Session::new("0123456789abcdef").unwrap();
+    pricer
+        .live("Q1", &session, |e| events.lock().unwrap().push(e))
+        .await;
+    match events.into_inner().unwrap().as_slice() {
+        [Event::Ended(Some(why))] => assert!(why.contains("real trade site"), "{why}"),
+        e => panic!("{e:?}"),
+    }
+    assert!(
+        trade.received_requests().await.unwrap().is_empty(),
+        "nothing went to the stand-in"
+    );
+
     let pricer = pricer.with_live_base(trade.uri());
     assert_eq!(pricer.live_base(), trade.uri());
 }

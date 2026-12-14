@@ -194,6 +194,16 @@ impl Pricer {
         report: impl Fn(crate::live::Event) + Send,
     ) {
         let ended = |e: NetError| crate::live::Event::Ended(Some(e.to_string()));
+        // The session goes with the token fetches too, through the trade
+        // client: with the socket at the real site but searches at a
+        // stand-in, it would go to the stand-in (rule 7). Tests and `preview`
+        // name both.
+        let real = |u: &str| u.trim_end_matches('/') == trade::BASE_URL.trim_end_matches('/');
+        if real(&self.live_base) && !real(self.trade.base()) {
+            return report(crate::live::Event::Ended(Some(
+                "live alerts need the real trade site, not a stand-in".into(),
+            )));
+        }
         let league = match self.league().await {
             Ok(league) => league,
             Err(e) => return report(ended(e)),

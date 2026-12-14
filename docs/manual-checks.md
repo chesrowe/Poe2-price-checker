@@ -85,6 +85,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the keys go). Saving `Ctrl+Alt+C` as the hotkey is refused.
 - [ ] Gloves or a helmet with accuracy or attack speed find listings (they
       searched the weapons-only `(Local)` stat until 2026-12-14).
+- [ ] Press Ctrl+D and keep Ctrl held, then press D again: the second press
+      prices again (since 2026-12-14 a held Ctrl isn't let go by the copy).
+      Holding Shift through the press says so and sends nothing.
+- [ ] A taken or mistyped hotkey in Settings isn't saved, and the old one
+      still works.
 
 ## M6: the overlay
 

@@ -6,6 +6,9 @@ use std::time::Duration;
 pub enum NetError {
     #[error("set contact_email in the config before searching the trade site")]
     NoContact,
+    /// The app couldn't set up its clients (why, as the app says it).
+    #[error("{0}")]
+    NotReady(String),
     /// This program is pacing itself under the server's limits (rule 4: a
     /// wait over 10 s is refused, not queued). Nothing was sent.
     #[error("rate limited, try again in {}s", .retry_in.as_secs().max(1))]

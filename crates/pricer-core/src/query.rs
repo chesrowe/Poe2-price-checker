@@ -319,7 +319,8 @@ impl StatFilter {
 
 /// Builds the default search for an item.
 pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
-    let matched = matching::match_item(item);
+    let mut matched = matching::match_item(item);
+    matched.stats = sum_repeats(matched.stats);
     let category = category::trade_category(item);
     let local = category::local_stats(category);
     let unique = item.rarity == Rarity::Unique;
@@ -417,11 +418,53 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         }
         add_totals(&mut plan, &matched.stats, options);
         add_empty_affixes(&mut plan, item, category, options);
+        if item.rarity == Rarity::Normal {
+            // A normal item is priced as its base: its implicit (and a total
+            // made of it) is the base's own, and on it would also match
+            // magic and rare items with the stat, and hide the good-base
+            // verdict. They stay listed, to be turned on by hand.
+            for s in &mut plan.stats {
+                s.enabled = false;
+            }
+        }
     } else {
         // Currency and the like: the base type is the item.
         plan.base_type = item.base_type.clone();
     }
     plan
+}
+
+/// One stat on two mods of a kind (a hybrid "Physical Damage and Accuracy"
+/// prefix beside a plain "Physical Damage" one) is one filter, its values
+/// summed: the trade site sums them too, so two filters would each ask for
+/// only a part. The merged stat keeps the first mod's place and the better
+/// tier; its text is both lines.
+fn sum_repeats(stats: Vec<MatchedStat>) -> Vec<MatchedStat> {
+    let mut out: Vec<MatchedStat> = Vec::with_capacity(stats.len());
+    for s in stats {
+        let same = out.iter_mut().find(|o| {
+            !s.trade_ids.is_empty()
+                && !s.option
+                && !o.option
+                && o.kind == s.kind
+                && o.trade_ids == s.trade_ids
+                && o.value.is_some()
+                && s.value.is_some()
+        });
+        match same {
+            Some(o) => {
+                o.text = format!("{}\n{}", o.text, s.text);
+                o.value = o.value.zip(s.value).map(|(a, b)| a + b);
+                o.range = o.range.zip(s.range).map(|(a, b)| (a.0 + b.0, a.1 + b.1));
+                o.tier = match (o.tier, s.tier) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
+            None => out.push(s),
+        }
+    }
+    out
 }
 
 /// Puts the item's pseudo totals first, on as EE2 starts them, and turns
@@ -564,13 +607,21 @@ fn stat_filter(
         )
     };
     let filler = filler::of(&s.reference, s.value, &s.text, item, s.mod_index);
+    // A downside ("-10% to Chaos Resistance", where more is better) isn't
+    // what the item is wanted for, and on it would leave out every listing
+    // without the stat at all.
+    let downside = s.value.is_some_and(|v| v * f64::from(s.better) < 0.0);
     StatFilter {
         text: s.text.clone(),
         kind: s.kind,
         mod_index: s.mod_index,
         tier: s.tier,
         affix: s.affix,
-        enabled: gear && on_by_default(s.kind) && !trade_ids.is_empty() && filler.is_none(),
+        enabled: gear
+            && on_by_default(s.kind)
+            && !trade_ids.is_empty()
+            && filler.is_none()
+            && !downside,
         filler,
         trade_ids,
         value: s.value,
@@ -964,6 +1015,57 @@ mod tests {
     }
 
     #[test]
+    fn a_normal_item_is_searched_as_its_base() {
+        let ring = "Item Class: Rings\nRarity: Normal\nSapphire Ring\n--------\n\
+                    Item Level: 80\n--------\n{ Implicit Modifier }\n+25(20-30)% to Cold Resistance (implicit)";
+        let p = plan(ring);
+        assert!(!p.stats.is_empty(), "the implicit is listed");
+        assert!(
+            p.stats.iter().all(|s| !s.enabled),
+            "its implicit and totals start off: {:?}",
+            p.stats
+        );
+        assert!(crate::base::is_base_search(&p));
+    }
+
+    #[test]
+    fn a_downside_starts_off() {
+        let p = plan(&format!(
+            "{BOW}{{ Suffix Modifier \"x\" }}\n-10(-15--5)% to Chaos Resistance"
+        ));
+        let chaos = p
+            .stats
+            .iter()
+            .find(|s| s.text.contains("Chaos Resistance") && s.kind == ModKind::Explicit)
+            .unwrap();
+        assert!(!chaos.enabled, "{chaos:?}");
+    }
+
+    #[test]
+    fn a_stat_on_two_mods_is_one_filter_of_their_sum() {
+        let path = format!(
+            "{}/../../fixtures/items/ee2_high_damage_rare_item.txt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let p = plan(&std::fs::read_to_string(path).unwrap());
+        let phys: Vec<&StatFilter> = p
+            .stats
+            .iter()
+            .filter(|s| s.kind == ModKind::Explicit && s.text.contains("increased Physical Damage"))
+            .collect();
+        // 173% (a hybrid prefix) and 78% (a plain one): the site sums them.
+        assert_eq!(phys.len(), 1, "{phys:?}");
+        assert_eq!(phys[0].value, Some(251.0));
+        assert!(phys[0].min.is_some_and(|m| m > 200.0), "{:?}", phys[0].min);
+        // The rune's 36% is a mod of its own kind: apart.
+        assert!(
+            p.stats
+                .iter()
+                .any(|s| s.kind == ModKind::Rune && s.value == Some(36.0))
+        );
+    }
+
+    #[test]
     fn armour_takes_the_local_id_only_for_its_defences() {
         let list = TradeStatList::from_json(
             r##"{"result":[{"entries":[
@@ -1023,7 +1125,7 @@ mod tests {
     #[test]
     fn dropping_the_lowest_tier_takes_its_whole_mod() {
         let mut p = plan(&format!(
-            "{BOW}{{ Prefix Modifier \"a\" (Tier: 1) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Prefix Modifier \"b\" (Tier: 4) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Suffix Modifier \"c\" (Tier: 2) }}\n10% increased Attack Speed"
+            "{BOW}{{ Prefix Modifier \"a\" (Tier: 1) }}\nAdds 5(4-6) to 10(9-11) Fire Damage\n{{ Prefix Modifier \"b\" (Tier: 4) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Suffix Modifier \"c\" (Tier: 2) }}\n10% increased Attack Speed"
         ));
         assert!(p.drop_lowest_tier());
         let off: Vec<_> = p

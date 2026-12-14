@@ -37,12 +37,6 @@ input_file: fixtures/items/ee2_rare_map_fake_all_props.txt
             }
           },
           {
-            "id": "explicit.stat_2549889921",
-            "value": {
-              "min": -36
-            }
-          },
-          {
             "id": "explicit.stat_1879340377",
             "value": {
               "min": 33

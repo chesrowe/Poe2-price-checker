@@ -19,12 +19,6 @@ input_file: fixtures/items/ee2_fractured_item_no_mod_marked.txt
             }
           },
           {
-            "id": "implicit.stat_3398402065",
-            "value": {
-              "min": -55
-            }
-          },
-          {
             "id": "explicit.stat_1940865751",
             "value": {
               "min": 41
@@ -33,13 +27,7 @@ input_file: fixtures/items/ee2_fractured_item_no_mod_marked.txt
           {
             "id": "explicit.stat_1509134228",
             "value": {
-              "min": 121
-            }
-          },
-          {
-            "id": "explicit.stat_1509134228",
-            "value": {
-              "min": 49
+              "min": 170
             }
           },
           {

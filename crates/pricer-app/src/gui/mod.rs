@@ -365,37 +365,50 @@ impl App {
         Ok(app)
     }
 
-    fn register_hotkey(&mut self, text: &str) {
+    /// Makes `text` the hotkey. The old one is let go only once the new one
+    /// works: a typo, or a hotkey another program holds, leaves the old in
+    /// place (and says why). Whether the new one is in place.
+    fn register_hotkey(&mut self, text: &str) -> bool {
+        let ok = self.try_hotkey(text);
+        tracing::info!("{}", self.hotkey_status);
+        ok
+    }
+
+    fn try_hotkey(&mut self, text: &str) -> bool {
         let Some(manager) = &self.hotkeys else {
             self.hotkey_status = "Global hotkeys are unavailable.".into();
-            return;
+            return false;
         };
-        if let Some(old) = self.hotkey.take() {
-            let _ = manager.unregister(old);
-        }
         // Windows fires a hotkey on injected keys too: as the copy keys, each
         // copy would press it again, without end (rule 1).
         if pricer_core::config::is_copy_keys(text) {
             self.hotkey_status =
                 format!("Hotkey {text} can't be used: it is the copy keys the app sends.");
-            return;
+            return false;
         }
-        match text.parse::<HotKey>() {
-            Ok(hotkey) => match manager.register(hotkey) {
-                Ok(()) => {
-                    self.shared.hotkey_id.store(hotkey.id(), Ordering::Relaxed);
-                    self.hotkey = Some(hotkey);
-                    self.hotkey_status = format!("Hotkey {text} is ready.");
-                }
-                Err(e) => {
-                    self.hotkey_status = format!(
-                        "Hotkey {text} could not be registered (in use by another program?): {e}"
-                    )
-                }
-            },
-            Err(e) => self.hotkey_status = format!("Hotkey {text:?} is not understood: {e}"),
+        let hotkey = match text.parse::<HotKey>() {
+            Ok(hotkey) => hotkey,
+            Err(e) => {
+                self.hotkey_status = format!("Hotkey {text:?} is not understood: {e}");
+                return false;
+            }
+        };
+        // The same keys written another way: already in place.
+        if self.hotkey.is_some_and(|old| old.id() == hotkey.id()) {
+            self.hotkey_status = format!("Hotkey {text} is ready.");
+            return true;
         }
-        tracing::info!("{}", self.hotkey_status);
+        if let Err(e) = manager.register(hotkey) {
+            self.hotkey_status =
+                format!("Hotkey {text} could not be registered (in use by another program?): {e}");
+            return false;
+        }
+        if let Some(old) = self.hotkey.replace(hotkey) {
+            let _ = manager.unregister(old);
+        }
+        self.shared.hotkey_id.store(hotkey.id(), Ordering::Relaxed);
+        self.hotkey_status = format!("Hotkey {text} is ready.");
+        true
     }
 
     fn config(&self) -> Config {
@@ -1514,16 +1527,22 @@ impl App {
             settings::Outcome::Open => self.settings = Some(settings),
             settings::Outcome::Closed => {}
             settings::Outcome::Saved(config) => {
-                if let Err(e) = crate::config_file::save(&self.paths.config_file, &config) {
+                let old_hotkey = self.config().hotkey;
+                let hotkey_changed = config.hotkey != old_hotkey;
+                // A hotkey that can't be used isn't saved: the old one stays,
+                // in the app and in the file.
+                if hotkey_changed && self.hotkeys.is_some() && !self.register_hotkey(&config.hotkey)
+                {
+                    settings.status = format!("Not saved. {}", self.hotkey_status);
+                } else if let Err(e) = crate::config_file::save(&self.paths.config_file, &config) {
                     settings.status = format!("Could not save: {e:#}");
+                    if hotkey_changed {
+                        self.register_hotkey(&old_hotkey);
+                    }
                 } else {
-                    let hotkey_changed = config.hotkey != self.config().hotkey;
                     let look_changed = config.game_look != self.config().game_look;
                     *self.shared.config.lock().unwrap() = (*config).clone();
                     self.worker.reload(&config);
-                    if hotkey_changed {
-                        self.register_hotkey(&config.hotkey);
-                    }
                     if look_changed {
                         self.refresh_look(ctx);
                     }

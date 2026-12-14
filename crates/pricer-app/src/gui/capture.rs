@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_MENU, VK_SHIFT,
+    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_C, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 
 use super::win::{self, Window};
@@ -33,6 +33,9 @@ pub enum CaptureError {
     NothingCopied,
     Clipboard(String),
     Keystroke,
+    /// Shift or Win was still held: with it the game would see another
+    /// combination, so nothing was sent.
+    KeysHeld,
 }
 
 impl std::fmt::Display for CaptureError {
@@ -44,6 +47,10 @@ impl std::fmt::Display for CaptureError {
             Self::NothingCopied => write!(f, "no item under the cursor"),
             Self::Clipboard(e) => write!(f, "clipboard: {e}"),
             Self::Keystroke => write!(f, "could not send the copy shortcut"),
+            Self::KeysHeld => write!(
+                f,
+                "Shift or Win was still held, so nothing was sent: let go of them and press the hotkey again"
+            ),
         }
     }
 }
@@ -59,7 +66,7 @@ pub fn capture(
     if title != window_title {
         return Err(CaptureError::NotTheGame(title));
     }
-    wait_released(hotkey_vk);
+    wait_released(hotkey_vk)?;
 
     let mut clipboard =
         arboard::Clipboard::new().map_err(|e| CaptureError::Clipboard(e.to_string()))?;
@@ -75,7 +82,7 @@ pub fn capture(
         Some((_, title)) => return Err(CaptureError::NotTheGame(title)),
         None => return Err(CaptureError::NotTheGame(String::new())),
     }
-    send_copy()?;
+    send_copy(key_down(VK_CONTROL), key_down(VK_MENU))?;
 
     let started = Instant::now();
     let mut text = None;
@@ -107,21 +114,54 @@ fn key_down(vk: VIRTUAL_KEY) -> bool {
     (unsafe { GetAsyncKeyState(i32::from(vk.0)) }) < 0
 }
 
-/// Waits (briefly) until the hotkey's main key and Shift are up, so the game
-/// gets exactly Ctrl+Alt+C.
-fn wait_released(hotkey_vk: Option<u16>) {
+/// Shift or Win held: either would make the copy another combination.
+fn other_modifier_held() -> bool {
+    key_down(VK_SHIFT) || key_down(VK_LWIN) || key_down(VK_RWIN)
+}
+
+/// Waits (briefly) until the hotkey's main key, Shift and Win are up, so the
+/// game gets exactly Ctrl+Alt+C. Shift or Win still held then is an error:
+/// nothing is sent rather than another combination.
+fn wait_released(hotkey_vk: Option<u16>) -> Result<(), CaptureError> {
     let started = Instant::now();
-    while started.elapsed() < RELEASE_WAIT {
-        let held = hotkey_vk.is_some_and(|vk| key_down(VIRTUAL_KEY(vk))) || key_down(VK_SHIFT);
-        if !held {
-            return;
+    loop {
+        let main = hotkey_vk.is_some_and(|vk| key_down(VIRTUAL_KEY(vk)));
+        let other = other_modifier_held();
+        if !main && !other {
+            return Ok(());
+        }
+        if started.elapsed() >= RELEASE_WAIT {
+            return if other {
+                Err(CaptureError::KeysHeld)
+            } else {
+                Ok(())
+            };
         }
         sleep(POLL);
     }
 }
 
-/// Ctrl+Alt+C, once, as one input: Ctrl and Alt down, C down and up, Alt and Ctrl up.
-fn send_copy() -> Result<(), CaptureError> {
+/// The key presses for Ctrl+Alt+C, leaving out the modifiers already held.
+fn copy_keys(ctrl_held: bool, alt_held: bool) -> Vec<(VIRTUAL_KEY, bool)> {
+    let mut down = Vec::new();
+    if !ctrl_held {
+        down.push(VK_CONTROL);
+    }
+    if !alt_held {
+        down.push(VK_MENU);
+    }
+    let mut keys: Vec<(VIRTUAL_KEY, bool)> = down.iter().map(|&vk| (vk, false)).collect();
+    keys.push((VK_C, false));
+    keys.push((VK_C, true));
+    keys.extend(down.iter().rev().map(|&vk| (vk, true)));
+    keys
+}
+
+/// Ctrl+Alt+C, once, as one input: Ctrl and Alt down, C down and up, Alt and
+/// Ctrl up. A Ctrl or Alt the user still holds (from a hotkey like Ctrl+D)
+/// isn't pressed and let go again: that would leave it up for the game while
+/// the user holds it, and the next press of D would reach the game as d.
+fn send_copy(ctrl_held: bool, alt_held: bool) -> Result<(), CaptureError> {
     let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -138,14 +178,10 @@ fn send_copy() -> Result<(), CaptureError> {
             },
         },
     };
-    let inputs = [
-        key(VK_CONTROL, false),
-        key(VK_MENU, false),
-        key(VK_C, false),
-        key(VK_C, true),
-        key(VK_MENU, true),
-        key(VK_CONTROL, true),
-    ];
+    let inputs = copy_keys(ctrl_held, alt_held)
+        .into_iter()
+        .map(|(vk, up)| key(vk, up))
+        .collect::<Vec<_>>();
     // SAFETY: a valid array of keyboard inputs and its element size.
     let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
     if sent as usize == inputs.len() {
@@ -168,5 +204,34 @@ pub fn main_key_vk(hotkey: &str) -> Option<u16> {
             .filter(|n| (1..=24).contains(n))
             .map(|n| 0x6F + n),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_modifiers_are_neither_pressed_nor_let_go() {
+        let names = |keys: Vec<(VIRTUAL_KEY, bool)>| -> Vec<String> {
+            keys.into_iter()
+                .map(|(vk, up)| {
+                    let name = match vk {
+                        VK_CONTROL => "ctrl",
+                        VK_MENU => "alt",
+                        VK_C => "c",
+                        _ => "?",
+                    };
+                    format!("{name}{}", if up { "^" } else { "v" })
+                })
+                .collect()
+        };
+        assert_eq!(
+            names(copy_keys(false, false)),
+            ["ctrlv", "altv", "cv", "c^", "alt^", "ctrl^"]
+        );
+        // Ctrl still held from Ctrl+D: the game sees it held throughout.
+        assert_eq!(names(copy_keys(true, false)), ["altv", "cv", "c^", "alt^"]);
+        assert_eq!(names(copy_keys(true, true)), ["cv", "c^"]);
     }
 }

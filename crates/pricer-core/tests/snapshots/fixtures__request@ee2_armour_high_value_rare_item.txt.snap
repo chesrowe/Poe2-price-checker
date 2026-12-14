@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_armour_high_value_rare_item.txt
 ---
@@ -42,13 +41,13 @@ input_file: fixtures/items/ee2_armour_high_value_rare_item.txt
           {
             "id": "explicit.stat_1062208444",
             "value": {
-              "min": 93
+              "min": 130
             }
           },
           {
             "id": "explicit.stat_2866361420",
             "value": {
-              "min": 93
+              "min": 130
             }
           }
         ]
@@ -69,26 +68,6 @@ input_file: fixtures/items/ee2_armour_high_value_rare_item.txt
             "id": "explicit.stat_809229260",
             "value": {
               "min": 63
-            }
-          }
-        ]
-      },
-      {
-        "type": "count",
-        "value": {
-          "min": 1
-        },
-        "filters": [
-          {
-            "id": "explicit.stat_1062208444",
-            "value": {
-              "min": 37
-            }
-          },
-          {
-            "id": "explicit.stat_2866361420",
-            "value": {
-              "min": 37
             }
           }
         ]

@@ -89,6 +89,19 @@ fn read_number(b: &[u8], i: usize) -> Option<(usize, f64)> {
     if j == digits {
         return None;
     }
+    // Thousands separators, as the game writes numbers from 1,000 up: a
+    // comma and exactly three digits, then no more.
+    let group = |at: usize| {
+        b.get(at) == Some(&b',')
+            && b.get(at + 1..at + 4)
+                .is_some_and(|d| d.iter().all(u8::is_ascii_digit))
+            && !b.get(at + 4).is_some_and(u8::is_ascii_digit)
+    };
+    if j - digits <= 3 {
+        while group(j) {
+            j += 4;
+        }
+    }
     if b.get(j) == Some(&b'.') && b.get(j + 1).is_some_and(u8::is_ascii_digit) {
         j += 1;
         while b.get(j).is_some_and(u8::is_ascii_digit) {
@@ -96,7 +109,11 @@ fn read_number(b: &[u8], i: usize) -> Option<(usize, f64)> {
         }
     }
     // All ASCII, so always UTF-8.
-    let value = std::str::from_utf8(&b[i..j]).ok()?.parse().ok()?;
+    let value = std::str::from_utf8(&b[i..j])
+        .ok()?
+        .replace(',', "")
+        .parse()
+        .ok()?;
     Some((j, value))
 }
 
@@ -185,6 +202,30 @@ mod tests {
             take_rolls("Passives in Radius of Wicked Ward() can be Allocated").0,
             "Passives in Radius of Wicked Ward can be Allocated"
         );
+    }
+
+    #[test]
+    fn thousands_separators_are_part_of_the_number() {
+        assert_eq!(
+            take_rolls("+1,500(1,200-1,600) to maximum Life"),
+            (
+                "+1,500 to maximum Life".into(),
+                vec![roll(1500.0, Some((1200.0, 1600.0)))]
+            )
+        );
+        assert_eq!(
+            take_rolls("Adds 1(1-2) to 1,200(1,100-1,300) Lightning Damage").1,
+            [
+                roll(1.0, Some((1.0, 2.0))),
+                roll(1200.0, Some((1100.0, 1300.0)))
+            ]
+        );
+        let found: Vec<f64> = numbers("1,234,567 and 5,10 and 12,3456")
+            .iter()
+            .map(|n| n.value)
+            .collect();
+        // Only a comma and exactly three digits is a separator.
+        assert_eq!(found, [1_234_567.0, 5.0, 10.0, 12.0, 3456.0]);
     }
 
     #[test]

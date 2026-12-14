@@ -346,6 +346,11 @@ impl HttpTradeClient {
         })
     }
 
+    /// The site this client talks to.
+    pub fn base(&self) -> &str {
+        self.base.as_str()
+    }
+
     /// How many requests this client has sent.
     pub fn requests_sent(&self) -> u64 {
         self.sent.load(Ordering::Relaxed)

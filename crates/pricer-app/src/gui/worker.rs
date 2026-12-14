@@ -319,7 +319,14 @@ impl Worker {
 
     /// Runs an edited search for the check `id`.
     pub fn search(self: &Arc<Self>, id: u64, plan: QueryPlan) {
-        let Ok(pricer) = self.pricer() else { return };
+        // Without a pricer the panel still hears back, or it would spin on.
+        let pricer = match self.pricer() {
+            Ok(p) => p,
+            Err(e) => {
+                let result = Err(NetError::NotReady(e));
+                return self.send(ToUi::Searched { id, result });
+            }
+        };
         let worker = Arc::clone(self);
         self.spawn(async move {
             let result = pricer.search(plan).await.map(Box::new);
@@ -329,7 +336,13 @@ impl Worker {
 
     /// Asks the bulk exchange about the check `id`'s item.
     pub fn bulk(self: &Arc<Self>, id: u64, item: ParsedItem, min_stock: u32) {
-        let Ok(pricer) = self.pricer() else { return };
+        let pricer = match self.pricer() {
+            Ok(p) => p,
+            Err(e) => {
+                let result = Err(NetError::NotReady(e));
+                return self.send(ToUi::Bulk { id, result });
+            }
+        };
         let worker = Arc::clone(self);
         self.spawn(async move {
             let result = pricer.bulk(&item, Some(min_stock)).await.map(Box::new);
@@ -352,7 +365,13 @@ impl Worker {
 
     /// A unique's trade search with every stat it can search for on.
     pub fn search_exact(self: &Arc<Self>, id: u64, item: ParsedItem) {
-        let Ok(pricer) = self.pricer() else { return };
+        let pricer = match self.pricer() {
+            Ok(p) => p,
+            Err(e) => {
+                let result = Err(NetError::NotReady(e));
+                return self.send(ToUi::Searched { id, result });
+            }
+        };
         let worker = Arc::clone(self);
         self.spawn(async move {
             let mut plan = pricer.plan(&item).await;
