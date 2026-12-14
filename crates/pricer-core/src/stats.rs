@@ -119,18 +119,38 @@ struct RawTrade {
     inverted: bool,
 }
 
+/// Whether the trade site counts a stat by its "reduced"/"less" wording:
+/// the stat's reference (the site's own text) is the negated wording of an
+/// "increased"/"more" pair, so "30% reduced" is +30 there, not -30. EE2's
+/// data marks only some of these `inverted` ("#% less Damage" is, "#% less
+/// maximum Life" isn't); the site stores all of them positive (checked live
+/// on 2026-12-14 for chill on you, less maximum Life and a waystone's less
+/// recovery: `min 1` finds them, `max -1` finds none).
+fn counted_as_reduced(raw: &RawStat) -> bool {
+    let wording = |negate: bool| {
+        raw.matchers
+            .iter()
+            .filter(move |m| m.negate == negate)
+            .map(|m| m.string.as_str())
+    };
+    raw.reference.contains('#')
+        && wording(true).any(|w| w == raw.reference)
+        && wording(false).next().is_some()
+        && !wording(false).any(|w| w == raw.reference)
+}
+
 impl StatIndex {
     /// Builds an index from EE2's ndjson; lines that don't parse are skipped.
     pub fn from_ndjson(ndjson: &str) -> Self {
         let stats: Vec<Stat> = data::lines(ndjson)
             .filter_map(|line| serde_json::from_str::<RawStat>(line).ok())
             .map(|raw| Stat {
+                inverted: raw.trade.inverted || counted_as_reduced(&raw),
                 reference: raw.reference,
                 better: raw.better.signum(),
                 dp: raw.dp,
                 trade_ids: raw.trade.ids.unwrap_or_default(),
                 option: raw.trade.option,
-                inverted: raw.trade.inverted,
                 matchers: raw
                     .matchers
                     .into_iter()
@@ -187,6 +207,34 @@ mod tests {
     #[test]
     fn every_stat_is_read() {
         assert!(index().len() > 2500, "{}", index().len());
+    }
+
+    #[test]
+    fn stats_the_site_counts_by_their_reduced_wording_are_inverted() {
+        let inverted = |reference: &str| {
+            index()
+                .stats
+                .iter()
+                .find(|s| s.reference == reference)
+                .unwrap_or_else(|| panic!("{reference}"))
+                .inverted
+        };
+        // Marked in EE2's data, and not.
+        assert!(inverted("#% less Damage"));
+        assert!(inverted("#% reduced Charm Charges used"));
+        assert!(inverted("#% reduced Effect of Chill on you"));
+        assert!(inverted("#% less maximum Life"));
+        assert!(inverted(
+            "Players have #% less Recovery Rate of Life and Energy Shield"
+        ));
+        // Counted by their "increased" wording, or with no pair: as they are.
+        assert!(!inverted("#% increased Accuracy Rating"));
+        assert!(!inverted("#% faster Curse Activation"));
+        assert!(!inverted(
+            "Damage of Enemies Hitting you is Unlucky while you are on Low Life"
+        ));
+        let count = index().stats.iter().filter(|s| s.inverted).count();
+        assert_eq!(count, 20, "the four EE2 marks and sixteen more");
     }
 
     #[test]

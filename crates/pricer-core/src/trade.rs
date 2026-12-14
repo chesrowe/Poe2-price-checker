@@ -662,9 +662,29 @@ pub struct Listing {
 pub struct Account {
     #[serde(default)]
     pub name: String,
-    /// Present (`{"league": ...}`) while the seller is online.
-    #[serde(default)]
+    /// Present (`{"league": ...}`) while the seller is online; the site
+    /// sends `false` (or nothing) for one who's offline.
+    #[serde(default, deserialize_with = "online_or_not")]
     pub online: Option<Online>,
+}
+
+/// `{"league": ...}` online, `false` or `null` offline (`true`, never seen,
+/// as online with nothing known).
+fn online_or_not<'de, D>(d: D) -> Result<Option<Online>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Flag(bool),
+        State(Online),
+    }
+    Ok(match Option::<Either>::deserialize(d)? {
+        None | Some(Either::Flag(false)) => None,
+        Some(Either::Flag(true)) => Some(Online::default()),
+        Some(Either::State(online)) => Some(online),
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -1065,6 +1085,20 @@ mod tests {
         );
         assert!(r.result[2].as_ref().unwrap().listing.price.is_none());
         assert!(r.result[3].is_none(), "one garbled listing, not the fetch");
+    }
+
+    #[test]
+    fn an_offline_seller_is_online_false() {
+        // The site's own shape for a seller who's offline (seen live on
+        // 2026-12-14, with status "any"): `false`, not an object or null.
+        let json = r#"{"result":[{"id":"a","listing":{"account":{"name":"x","online":false},
+            "price":{"type":"~price","amount":3,"currency":"exalted"}},"item":{}}]}"#;
+        let r: FetchResponse = serde_json::from_str(json).unwrap();
+        let a = r.result[0]
+            .as_ref()
+            .expect("an offline seller's listing reads");
+        assert_eq!(a.listing.account.online, None);
+        assert_eq!(a.listing.account.name, "x");
     }
 
     #[test]

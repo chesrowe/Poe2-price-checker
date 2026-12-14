@@ -66,9 +66,32 @@ pub fn run(args: Args) -> Result<()> {
         return Ok(());
     }
     let mut tail = Tail::from_end(&log)?;
+    // A log that can't be read for a while (deleted, replaced, locked by
+    // another program) is waited for, as `tail -F` would: said once, and
+    // read from its start when it's back.
+    let mut unreadable = false;
     loop {
         std::thread::sleep(POLL);
-        for text in tail.poll()? {
+        let texts = match tail.poll() {
+            Ok(texts) => {
+                if std::mem::take(&mut unreadable) {
+                    eprintln!("log: reading {} again", log.display());
+                }
+                texts
+            }
+            Err(e) => {
+                if !std::mem::replace(&mut unreadable, true) {
+                    eprintln!("log: can't read {} ({e}); waiting for it", log.display());
+                }
+                // Gone: whatever comes back in its place is a new log, read
+                // from its start (it may already be longer than the old one).
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    tail = Tail::from(&log, 0);
+                }
+                continue;
+            }
+        };
+        for text in texts {
             if let Some(line) = parse_line(&text)
                 && step(&mut session, &line, args.chat, args.game.as_ref())
             {

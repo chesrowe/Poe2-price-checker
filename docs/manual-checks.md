@@ -206,6 +206,19 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       item's own "increased Energy Shield" (302 ES at 5% with 101% increased
       is 345, quality alone; counting the mod would give 324). So the
       audit's "defence at 20% quality" finding was wrong: nothing to fix.
+- [x] "Reduced"/"less" stats the site words that way are stored positive:
+      live on 2026-12-14 (`reduced_stats_are_counted_which_way_round`),
+      `min 1` finds 2,781 helmets with "reduced Effect of Chill on you", 91
+      Diamonds with "less maximum Life" and 9,812 waystones with "Players
+      have #% less Recovery Rate"; `max -1` finds none of them. The app now
+      sends all 20 such stats positive (EE2 marked 4).
+- [x] A stat the game writes on two lines is matched whole: live on
+      2026-12-14 (`a_two_line_unique_stat_finds_its_unique`), Gravebind
+      Rope Cuffs rebuilt from a listing, every filter on: 0 found when its
+      "20% increased Rarity ... / Your other Modifiers to Rarity ... do not
+      apply" took the ordinary rarity id, 657 since.
+- [x] An offline seller's listing reads (`"online": false`, seen in the
+      same check): 2 of 5 fetched listings read before, 5 of 5 since.
 - [ ] Ticking "Empty Suffix Modifiers" on a rare with an open suffix and
       pressing Search finds listings with room for a suffix (check one on
       the trade site).

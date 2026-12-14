@@ -76,17 +76,23 @@ pub fn match_mods(mods: &[ParsedMod]) -> Matched {
     for (mod_index, m) in mods.iter().enumerate() {
         let mut start = 0;
         while start < m.lines.len() {
-            // The shortest run of lines from `start` that is a stat.
-            let found = (start..(start + MAX_JOINED_LINES).min(m.lines.len())).find_map(|end| {
-                let lines = &m.lines[start..=end];
-                let text = lines
-                    .iter()
-                    .map(|l| l.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let rolls: Vec<Roll> = lines.iter().flat_map(|l| l.rolls.iter().copied()).collect();
-                find(index, &text, &rolls, m.kind).map(|found| (end, text, found))
-            });
+            // The longest run of lines from `start` that is a stat: a stat
+            // the game writes on two lines is that stat, even when its first
+            // line alone is another ("#% increased Rarity of Items found" /
+            // "Your other Modifiers to Rarity ... do not apply").
+            let found = (start..(start + MAX_JOINED_LINES).min(m.lines.len()))
+                .rev()
+                .find_map(|end| {
+                    let lines = &m.lines[start..=end];
+                    let text = lines
+                        .iter()
+                        .map(|l| l.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let rolls: Vec<Roll> =
+                        lines.iter().flat_map(|l| l.rolls.iter().copied()).collect();
+                    find(index, &text, &rolls, m.kind).map(|found| (end, text, found))
+                });
             match found {
                 Some((end, text, found)) => {
                     out.stats
@@ -308,6 +314,24 @@ mod tests {
         );
         assert_eq!(s.reference, "Adds # to # Lightning Damage");
         assert_eq!((s.value, s.range), (Some(43.5), Some((31.5, 47.0))));
+    }
+
+    #[test]
+    fn a_two_line_stat_beats_its_first_line_alone() {
+        // Gravebind Rope Cuffs' mod: its first line alone is the ordinary
+        // rarity stat, whose ids the unique's listings don't carry (a live
+        // search with its filter on found none of them, 2026-12-14).
+        let s = one(
+            "{ Unique Modifier }\n20(15-25)% increased Rarity of Items found\nYour other Modifiers to Rarity of Items found do not apply",
+        );
+        assert_eq!(
+            s.trade_ids,
+            ["explicit.stat_1602191394", "explicit.stat_2261942307"]
+        );
+        assert_eq!((s.value, s.range), (Some(20.0), Some((15.0, 25.0))));
+        // A one-line rarity mod is still the ordinary stat.
+        let s = one("{ Suffix Modifier \"x\" }\n20(15-25)% increased Rarity of Items found");
+        assert_eq!(s.trade_ids[0], "explicit.stat_3917489142");
     }
 
     #[test]

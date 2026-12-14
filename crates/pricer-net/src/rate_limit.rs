@@ -212,6 +212,14 @@ impl Limiter {
         }
     }
 
+    /// This limiter kept exactly, with nothing spare (a restored [`Self::exact`]).
+    pub fn into_exact(self) -> Self {
+        Self {
+            spare: false,
+            ..self
+        }
+    }
+
     /// Hits counted against `rule` (an index into `rules`): ours and the
     /// server's extra ones.
     fn hits_for(&self, rule: usize) -> impl Iterator<Item = &Instant> {

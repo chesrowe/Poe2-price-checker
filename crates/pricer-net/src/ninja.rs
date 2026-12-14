@@ -5,9 +5,10 @@
 //! `If-None-Match`. No more than [`HOURLY_BUDGET`] requests go out an hour:
 //! past that, or when poe.ninja fails, an old answer is used if there is one.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pricer_core::ninja::{ExchangeOverview, ItemOverview, NinjaLeague};
 use reqwest::{StatusCode, Url};
@@ -17,7 +18,7 @@ use tokio::time::Instant;
 use crate::cache::{DiskCache, DiskEntry};
 use crate::error::NetError;
 use crate::http::{self, network};
-use crate::rate_limit::{Limiter, Rule};
+use crate::rate_limit::{Limiter, Rule, Snapshot};
 
 const SERVICE: &str = "poe.ninja";
 
@@ -27,6 +28,12 @@ pub const BASE_URL: &str = "https://poe.ninja";
 pub const MAX_AGE: Duration = Duration::from_secs(60 * 60);
 /// The most requests sent to poe.ninja in an hour.
 pub const HOURLY_BUDGET: u32 = 30;
+/// After a failed answer, how long before the same one is asked for again.
+pub const FAILED_WAIT: Duration = Duration::from_secs(10 * 60);
+/// The hourly budget's use, kept for the next run (in the cache folder).
+const BUDGET_FILE: &str = "budget.json";
+/// When each answer last failed (unix seconds), kept for the next run.
+const FAILURES_FILE: &str = "failures.json";
 
 /// An answer and how old it is.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,13 +72,70 @@ impl NinjaClient {
             period: Duration::from_secs(60 * 60),
             penalty: Duration::ZERO,
         };
+        // What the runs before this one used of the hour (a `check` is a run
+        // of its own): the budget is the program's, not one run's.
+        let budget = disk
+            .read_file(BUDGET_FILE)
+            .and_then(|text| serde_json::from_str::<Snapshot>(&text).ok())
+            .map(|saved| Limiter::restore(&saved, Instant::now(), SystemTime::now()).into_exact())
+            .filter(|l| l.rules() == [hour])
+            .unwrap_or_else(|| Limiter::exact(vec![hour]));
         Ok(Self {
             http: http::client(contact_email)?,
             base,
             disk,
-            budget: Mutex::new(Limiter::exact(vec![hour])),
+            budget: Mutex::new(budget),
             sent: AtomicU64::new(0),
         })
+    }
+
+    /// Keeps the budget's use for the next run (written outside the lock).
+    fn keep_budget(&self) {
+        let snapshot = self
+            .budget
+            .lock()
+            .unwrap()
+            .snapshot(Instant::now(), SystemTime::now());
+        let json = serde_json::to_vec(&snapshot).expect("a snapshot always serializes");
+        if let Err(e) = self.disk.write_file(BUDGET_FILE, &json) {
+            tracing::warn!(error = %e, "could not keep poe.ninja's budget");
+        }
+    }
+
+    /// How long until `key` may be asked for again, if it failed lately.
+    fn failed_wait(&self, key: &str) -> Option<Duration> {
+        let failed_at = *self.failures().get(key)?;
+        let since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .saturating_sub(Duration::from_secs(failed_at));
+        FAILED_WAIT.checked_sub(since).filter(|d| !d.is_zero())
+    }
+
+    fn failures(&self) -> BTreeMap<String, u64> {
+        self.disk
+            .read_file(FAILURES_FILE)
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// Notes that `key` failed now (`failed`), or that it answered.
+    fn note_failure(&self, key: &str, failed: bool) {
+        let mut failures = self.failures();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        // Old notes go; a key that answered goes.
+        failures.retain(|_, at| now.saturating_sub(*at) < FAILED_WAIT.as_secs());
+        if failed {
+            failures.insert(key.to_owned(), now);
+        } else if failures.remove(key).is_none() {
+            return;
+        }
+        let json = serde_json::to_vec(&failures).expect("a map always serializes");
+        if let Err(e) = self.disk.write_file(FAILURES_FILE, &json) {
+            tracing::warn!(error = %e, "could not keep poe.ninja's failures");
+        }
     }
 
     /// How many requests this client has sent.
@@ -131,7 +195,29 @@ impl NinjaClient {
         {
             return Ok(value);
         }
-        match self.refresh(key, path, query, cached.as_ref()).await {
+        // Failed a moment ago: not asked again yet (it would fail again, and
+        // use up the hour's budget the other answers need).
+        let refreshed = match self.failed_wait(key) {
+            Some(retry_in) => Err(NetError::FailedRecently {
+                service: SERVICE,
+                retry_in,
+            }),
+            None => {
+                let refreshed = self.refresh(key, path, query, cached.as_ref()).await;
+                // Not for a request poe.ninja never got (the budget refused
+                // it, or no connection opened): with the network back, "Try
+                // again" asks at once.
+                let asked = !matches!(
+                    &refreshed,
+                    Err(NetError::RateLimited { .. } | NetError::Unreachable { .. })
+                );
+                if asked {
+                    self.note_failure(key, refreshed.is_err());
+                }
+                refreshed
+            }
+        };
+        match refreshed {
             Ok(entry) => read(&entry),
             Err(e) => match cached.as_ref().map(read) {
                 // An old answer beats none.
@@ -151,11 +237,15 @@ impl NinjaClient {
         query: &[(&str, &str)],
         cached: Option<&DiskEntry>,
     ) -> Result<DiskEntry, NetError> {
-        self.budget
-            .lock()
-            .unwrap()
-            .reserve(Instant::now(), Duration::ZERO)
-            .map_err(|l| crate::trade::limited(l, SERVICE))?;
+        let reserved_at = {
+            let mut budget = self.budget.lock().unwrap();
+            let now = Instant::now();
+            let wait = budget
+                .reserve(now, Duration::ZERO)
+                .map_err(|l| crate::trade::limited(l, SERVICE))?;
+            now + wait
+        };
+        self.keep_budget();
 
         let mut url = self.base.clone();
         url.path_segments_mut()
@@ -174,7 +264,20 @@ impl NinjaClient {
             request = request.header(reqwest::header::IF_NONE_MATCH, etag);
         }
         self.sent.fetch_add(1, Ordering::Relaxed);
-        let response = request.send().await.map_err(network(SERVICE))?;
+        let response = match request.send().await {
+            Ok(response) => response,
+            // No connection opened (the network is down): nothing reached
+            // poe.ninja, so it doesn't count against the hour.
+            Err(e) if e.is_connect() => {
+                self.budget.lock().unwrap().cancel(reserved_at);
+                self.keep_budget();
+                return Err(NetError::Unreachable {
+                    service: SERVICE,
+                    message: e.without_url().to_string(),
+                });
+            }
+            Err(e) => return Err(network(SERVICE)(e)),
+        };
 
         if response.status() == StatusCode::NOT_MODIFIED
             && let Some(cached) = cached

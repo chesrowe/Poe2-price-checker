@@ -90,6 +90,9 @@ pub struct Worker {
     ctx: egui::Context,
     cache_dir: PathBuf,
     item_art: Arc<Mutex<ItemArt>>,
+    /// A game folder for `item_art` that came while it was busy: taken up
+    /// by the next picture task ([`point_item_art`]).
+    item_art_next: Arc<Mutex<Option<String>>>,
     /// The live alerts' tasks, to stop them.
     lives: Mutex<std::collections::HashMap<u64, JoinHandle<()>>>,
     /// `preview --live`: live sockets go to the stand-in trade site (with
@@ -119,6 +122,7 @@ impl Worker {
             ctx,
             cache_dir,
             item_art: Arc::new(Mutex::new(ItemArt::new(&config.game_dir))),
+            item_art_next: Arc::new(Mutex::new(None)),
             lives: Mutex::new(std::collections::HashMap::new()),
             live_stand_in,
         });
@@ -171,10 +175,7 @@ impl Worker {
                 Err(e) => tracing::warn!(error = %e, "no game fonts or tooltip art"),
             },
         );
-        // A panic while extracting art (a damaged game file) mustn't make every
-        // later Settings save panic too: the art is only a cache.
-        *self.item_art.lock().unwrap_or_else(PoisonError::into_inner) =
-            ItemArt::new(&config.game_dir);
+        point_item_art(&self.item_art, &self.item_art_next, &config.game_dir);
         *self.pricer.lock().unwrap() = pricer;
     }
 
@@ -293,13 +294,16 @@ impl Worker {
         let worker = Arc::clone(self);
         self.runtime.spawn(async move {
             let art_store = Arc::clone(&worker.item_art);
+            let next = Arc::clone(&worker.item_art_next);
             let cache_dir = worker.cache_dir.clone();
             let wanted = art.clone();
             let got = tokio::task::spawn_blocking(move || {
-                art_store
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .ensure(&cache_dir, &wanted)
+                let mut store = art_store.lock().unwrap_or_else(PoisonError::into_inner);
+                // A Settings save while the last picture was being made.
+                if let Some(game_dir) = next.lock().unwrap_or_else(PoisonError::into_inner).take() {
+                    store.point_at(&game_dir);
+                }
+                store.ensure(&cache_dir, &wanted)
             })
             .await;
             let art = match got {
@@ -493,9 +497,48 @@ pub fn live_stand_in(job: Option<&super::Preview>) -> bool {
     job.is_some_and(|j| j.live)
 }
 
+/// Points the picture extractor at `game_dir` without waiting for it: a
+/// picture being made holds it for an index load (seconds in a debug
+/// build), and the caller is the UI thread saving the Settings. Busy, the
+/// change is left for the next picture task. A panic while extracting (a
+/// damaged game file) left it poisoned: it starts afresh, as only a cache.
+fn point_item_art(store: &Mutex<ItemArt>, next: &Mutex<Option<String>>, game_dir: &str) {
+    match store.try_lock() {
+        Ok(mut art) => art.point_at(game_dir),
+        Err(std::sync::TryLockError::Poisoned(p)) => *p.into_inner() = ItemArt::new(game_dir),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            *next.lock().unwrap_or_else(PoisonError::into_inner) = Some(game_dir.to_owned());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_settings_save_doesnt_wait_for_a_picture_being_made() {
+        let store = Arc::new(Mutex::new(ItemArt::new("")));
+        let next = Mutex::new(None);
+        // A picture being made: the extractor is held for a while.
+        let (held_tx, held) = std::sync::mpsc::channel();
+        let holder = Arc::clone(&store);
+        let making = std::thread::spawn(move || {
+            let _art = holder.lock().unwrap();
+            held_tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        });
+        held.recv().unwrap();
+        let started = std::time::Instant::now();
+        point_item_art(&store, &next, r"D:\Games\PoE2");
+        assert!(
+            started.elapsed().as_millis() < 100,
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(next.lock().unwrap().as_deref(), Some(r"D:\Games\PoE2"));
+        making.join().unwrap();
+    }
 
     #[tokio::test]
     async fn a_failed_live_task_is_reported_and_stopping_stops_it() {

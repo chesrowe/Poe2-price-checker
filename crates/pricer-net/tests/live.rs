@@ -277,3 +277,163 @@ async fn defences_at_quality_20() {
         );
     }
 }
+
+/// Which way round the trade site counts "reduced"/"less" stats that EE2's
+/// data doesn't mark inverted: a search for each with `min 1` and with
+/// `max -1`, and a few of the listings found. If "30% reduced" is stored as
+/// +30, only `min 1` finds them, and the app's negative filter misses them.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn reduced_stats_are_counted_which_way_round() {
+    use pricer_core::trade::{Choice, Range, StatFilterJson, StatGroup, StatGroupKind};
+    let trade = HttpTradeClient::new(&contact(), trade::BASE_URL, None).unwrap();
+    let item = pricer_core::parse(
+        "Item Class: Rings\nRarity: Rare\nX\nRuby Ring\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"a\" }\n+40 to maximum Life\n",
+    )
+    .unwrap();
+    let base = build(&item, &QueryOptions::from_config(&Config::default(), None)).to_request();
+    for (id, what) in [
+        ("explicit.stat_1478653032", "reduced Effect of Chill on you"),
+        ("explicit.stat_1633735772", "less maximum Life"),
+        (
+            "explicit.stat_4181072906",
+            "less Recovery Rate of Life and Energy Shield",
+        ),
+    ] {
+        for (min, max) in [(Some(1.0), None), (None, Some(-1.0))] {
+            let mut request = base.clone();
+            request.query.status = Choice::new("any");
+            request.query.type_ = None;
+            request.query.filters = Default::default();
+            request.query.stats = vec![StatGroup {
+                kind: StatGroupKind::And,
+                value: None,
+                filters: vec![StatFilterJson {
+                    id: id.to_owned(),
+                    value: Some(Range::new(min, max)),
+                }],
+            }];
+            let found = trade.search(&league(), &request).await.unwrap();
+            println!("{what}: min {min:?} max {max:?} -> total {}", found.total);
+            if found.total == 0 {
+                continue;
+            }
+            let ids: Vec<String> = found.result.iter().take(3).cloned().collect();
+            for r in trade.fetch(&found.id, &ids).await.unwrap() {
+                let lines: Vec<String> = [&r.item.implicit_mods, &r.item.explicit_mods]
+                    .into_iter()
+                    .flatten()
+                    .map(|m| m.text().to_owned())
+                    .filter(|t| {
+                        let t = t.to_lowercase();
+                        t.contains("chill")
+                            || t.contains("maximum life")
+                            || t.contains("recovery rate")
+                    })
+                    .collect();
+                println!("    {} {lines:?}", r.item.details().title);
+            }
+        }
+    }
+}
+
+/// A unique whose mod is two lines ("#% increased Rarity of Items found" /
+/// "Your other Modifiers to Rarity of Items found do not apply"): found by
+/// its own stat id, rebuilt as a copy, and searched with every filter on.
+/// The search must find the unique again.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn a_two_line_unique_stat_finds_its_unique() {
+    use pricer_core::trade::{Choice, Range, StatFilterJson, StatGroup, StatGroupKind};
+    let trade = HttpTradeClient::new(&contact(), trade::BASE_URL, None).unwrap();
+    let ring = pricer_core::parse(
+        "Item Class: Rings\nRarity: Rare\nX\nRuby Ring\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"a\" }\n+40 to maximum Life\n",
+    )
+    .unwrap();
+    let mut request =
+        build(&ring, &QueryOptions::from_config(&Config::default(), None)).to_request();
+    request.query.status = Choice::new("any");
+    request.query.type_ = None;
+    request.query.filters = Default::default();
+    request.query.stats = vec![StatGroup {
+        kind: StatGroupKind::And,
+        value: None,
+        filters: vec![StatFilterJson {
+            id: "explicit.stat_1602191394".into(),
+            value: Some(Range::new(Some(1.0), None)),
+        }],
+    }];
+    let found = trade.search(&league(), &request).await.unwrap();
+    println!("by its own id: total {}", found.total);
+    let ids: Vec<String> = found.result.iter().take(5).cloned().collect();
+    let fetched = trade.fetch(&found.id, &ids).await.unwrap();
+    println!("fetched {} of {}", fetched.len(), ids.len());
+    // Any the site sent that didn't read: why (each read on its own).
+    if fetched.len() < ids.len() {
+        let raw: serde_json::Value = pricer_net::http::client(&contact())
+            .unwrap()
+            .get(format!(
+                "{}/api/trade2/fetch/{}?query={}",
+                trade::BASE_URL,
+                ids.join(","),
+                found.id
+            ))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        for entry in raw["result"].as_array().into_iter().flatten() {
+            match serde_json::from_value::<pricer_core::trade::FetchResult>(entry.clone()) {
+                Ok(r) => println!("  read: {}", r.id),
+                Err(e) if entry.is_null() => println!("  null from the site ({e})"),
+                Err(e) => println!("  unreadable: {e}"),
+            }
+        }
+    }
+    let listing = fetched.into_iter().next().expect("a listing");
+    let item = &listing.item;
+    let lines: Vec<String> = item
+        .explicit_mods
+        .iter()
+        .map(|m| m.text().to_owned())
+        .collect();
+    println!("{} {}: {lines:?}", item.name, item.type_line);
+    // As the game copies it (the mod's bracket marks are the site's).
+    let plain = |t: &str| {
+        let mut out = String::new();
+        let mut rest = t;
+        while let Some(start) = rest.find('[') {
+            out.push_str(&rest[..start]);
+            let end = rest[start..].find(']').map_or(rest.len(), |e| start + e);
+            let inner = &rest[start + 1..end];
+            out.push_str(inner.rsplit('|').next().unwrap_or(inner));
+            rest = rest.get(end + 1..).unwrap_or("");
+        }
+        out + rest
+    };
+    let text = format!(
+        "Item Class: Gloves\nRarity: Unique\n{}\n{}\n--------\nItem Level: 80\n--------\n{{ Unique Modifier }}\n{}\n",
+        item.name,
+        item.type_line,
+        lines
+            .iter()
+            .map(|l| plain(l))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let parsed = pricer_core::parse(&text).unwrap();
+    let mut plan = build(
+        &parsed,
+        &QueryOptions::from_config(&Config::default(), None),
+    );
+    for s in &mut plan.stats {
+        s.enabled = true;
+        println!("  filter {:?} {:?} on {:?}", s.text, s.min, s.trade_ids);
+    }
+    let mut request = plan.to_request();
+    request.query.status = Choice::new("any");
+    let again = trade.search(&league(), &request).await.unwrap();
+    println!("the rebuilt unique, every filter on: total {}", again.total);
+}

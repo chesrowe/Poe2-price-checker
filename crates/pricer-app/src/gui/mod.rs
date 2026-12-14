@@ -1447,7 +1447,7 @@ impl App {
 
     /// Saves the alerts' baselines when they changed.
     fn save_baselines(&mut self) {
-        if !std::mem::take(&mut self.market.baselines_changed) {
+        if !std::mem::take(&mut self.market.baselines_changed) || self.paths.user_data_read_only {
             return;
         }
         let path = self.paths.cache_dir.join("alerts.json");
@@ -1460,6 +1460,9 @@ impl App {
     }
 
     fn save_history(&self) {
+        if self.paths.user_data_read_only {
+            return;
+        }
         let path = history_file(&self.paths);
         let written =
             crate::config_file::write_atomically(&path, self.market.history.to_json().as_bytes());
@@ -1490,9 +1493,12 @@ impl App {
         let mut config = before.clone();
         change(&mut config);
         // Over the file as it is: a key edited by hand meanwhile stays.
-        match crate::config_file::save_merged(&self.paths.config_file, &before, &config) {
-            Ok(saved) => config = saved,
-            Err(e) => tracing::warn!(error = %e, "could not save {what}"),
+        // (Not at all in a preview or harness run on the user's own config.)
+        if !self.paths.config_read_only {
+            match crate::config_file::save_merged(&self.paths.config_file, &before, &config) {
+                Ok(saved) => config = saved,
+                Err(e) => tracing::warn!(error = %e, "could not save {what}"),
+            }
         }
         if let Some(settings) = &mut self.settings {
             change(&mut settings.config);
@@ -1544,8 +1550,13 @@ impl App {
                     // Over the file as it is: a key edited by hand meanwhile, and
                     // not changed here, stays.
                     let before = self.config();
-                    match crate::config_file::save_merged(&self.paths.config_file, &before, &config)
-                    {
+                    let saved = if self.paths.config_read_only {
+                        // A preview or harness run on the user's own config.
+                        Ok((*config).clone())
+                    } else {
+                        crate::config_file::save_merged(&self.paths.config_file, &before, &config)
+                    };
+                    match saved {
                         Err(e) => {
                             settings.status = format!("Could not save: {e:#}");
                             if hotkey_changed {

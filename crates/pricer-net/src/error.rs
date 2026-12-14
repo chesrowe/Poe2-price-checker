@@ -13,6 +13,13 @@ pub enum NetError {
     /// wait over 10 s is refused, not queued). Nothing was sent.
     #[error("rate limited, try again in {}s", .retry_in.as_secs().max(1))]
     RateLimited { retry_in: Duration },
+    /// The same request failed a moment ago: it isn't sent again until
+    /// `retry_in` has passed (a failing answer mustn't use up the budget).
+    #[error("{service} failed a moment ago; try again in {}s", .retry_in.as_secs().max(1))]
+    FailedRecently {
+        service: &'static str,
+        retry_in: Duration,
+    },
     /// The server itself blocked requests (a 429, or a penalty it reported):
     /// a request broke one of its limits. Nothing more is sent until it ends.
     #[error(
@@ -37,6 +44,12 @@ pub enum NetError {
         "{service} blocked the request with a challenge page (HTTP 403); try again later or open the site in a browser"
     )]
     Challenged { service: &'static str },
+    /// No connection could be opened: nothing was sent.
+    #[error("can't reach {service}: {message}")]
+    Unreachable {
+        service: &'static str,
+        message: String,
+    },
     #[error("network error talking to {service}: {message}")]
     Network {
         service: &'static str,

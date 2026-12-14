@@ -267,6 +267,85 @@ async fn no_more_than_the_hourly_budget_goes_out() {
 }
 
 #[tokio::test]
+async fn a_failed_answer_isnt_asked_for_again_at_once_even_by_the_next_run() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    let ninja = s.client();
+    assert!(ninja.exchange("Early Access", "Currency").await.is_err());
+    // Every price check after wants it again: not one more request for a
+    // while, from this run or the next (a new client on the same cache).
+    for _ in 0..5 {
+        let err = ninja
+            .exchange("Early Access", "Currency")
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("try again"), "{err}");
+    }
+    let next_run = s.client();
+    assert!(next_run.exchange("Early Access", "Currency").await.is_err());
+    assert_eq!(ninja.requests_sent() + next_run.requests_sent(), 1);
+}
+
+#[tokio::test]
+async fn with_no_connection_nothing_is_remembered_or_counted() {
+    // A port nothing listens on: the network is "unplugged".
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let dir = tempfile::tempdir().unwrap();
+    let disk = DiskCache::new(dir.path().join("ninja"));
+    let ninja =
+        NinjaClient::new(CONTACT, &format!("http://127.0.0.1:{port}"), disk.clone()).unwrap();
+    // Each is tried (the network may be back): not refused as failed a
+    // moment ago. (Two: Windows takes about 2 s to refuse each.)
+    for _ in 0..2 {
+        let err = ninja
+            .exchange("Early Access", "Currency")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, NetError::Unreachable { .. }), "{err:?}");
+    }
+    // And neither counts against the hour's budget, as kept for the next run.
+    let kept: pricer_net::rate_limit::Snapshot =
+        serde_json::from_str(&disk.read_file("budget.json").unwrap()).unwrap();
+    assert!(
+        kept.rules.iter().all(|r| r.hits_unix_ms.is_empty()),
+        "{kept:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_hourly_budget_carries_over_to_the_next_run() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(json("exchange_currency_empty.json"))
+        .expect(u64::from(HOURLY_BUDGET))
+        .mount(&s.server)
+        .await;
+    let first = s.client();
+    for i in 0..HOURLY_BUDGET {
+        first
+            .exchange(&format!("League {i}"), "Currency")
+            .await
+            .unwrap();
+    }
+    let err = s
+        .client()
+        .exchange("One too many", "Currency")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, NetError::RateLimited { .. }), "{err:?}");
+}
+
+#[tokio::test]
 async fn the_trade_league_is_found_by_name() {
     let s = Setup::new().await;
     Mock::given(method("GET"))

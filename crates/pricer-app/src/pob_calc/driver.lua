@@ -79,14 +79,17 @@ io.output = function(file)
 end
 os.execute = nil
 io.popen = nil
--- Native code: only the two modules PoB's calculations use, from PoB's
--- own folder (the working folder); no other DLL is loaded, LuaJIT's FFI
--- stays out, and so do sockets.
+-- Native code: only the two modules PoB's calculations use; no other DLL
+-- is loaded, LuaJIT's FFI stays out, and so do sockets. They're asked for
+-- by bare name: the app has loaded its copies of them already (PoB's own
+-- files stay unloaded, so PoB's updater can replace them), and Windows
+-- hands back a loaded module of that name. Without a copy, the search
+-- finds PoB's own (the working folder).
 local raw_loadlib = package.loadlib
 local NATIVE = { ["lua-utf8"] = "luaopen_utf8", lzip = "luaopen_lzip" }
 for name, open in pairs(NATIVE) do
 	package.preload[name] = function()
-		local loader, err = raw_loadlib("./" .. name .. ".dll", open)
+		local loader, err = raw_loadlib(name .. ".dll", open)
 		if not loader then error("poe2-pricer: loading " .. name .. ": " .. tostring(err)) end
 		return loader(name)
 	end

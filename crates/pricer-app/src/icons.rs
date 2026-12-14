@@ -8,10 +8,10 @@
 //! `icons/source.txt` records which install and index they came from; when
 //! the index changes (a patch), they are extracted again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use pricer_bundle::{GameFiles, dds, locate};
 use pricer_core::trade::CurrencyList;
 
@@ -54,6 +54,11 @@ pub fn item_file(cache_dir: &Path, art: &str) -> PathBuf {
 pub struct ItemArt {
     game_dir: String,
     files: Option<GameFiles>,
+    /// Pictures a fresh index didn't have: not looked for again (each look
+    /// opens the index) until the index changes, after a patch.
+    missing: HashSet<String>,
+    /// The install and index stamp `missing` holds for.
+    missing_in: Option<(PathBuf, String)>,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -63,7 +68,26 @@ impl ItemArt {
         Self {
             game_dir: game_dir.to_owned(),
             files: None,
+            missing: HashSet::new(),
+            missing_in: None,
         }
+    }
+
+    /// Points at the install `game_dir` names: a fresh start if it changed,
+    /// nothing otherwise (the index already loaded is kept).
+    pub fn point_at(&mut self, game_dir: &str) {
+        if self.game_dir != game_dir {
+            *self = Self::new(game_dir);
+        }
+    }
+
+    /// Whether `art` was missing from the index as it still is.
+    fn known_missing(&self, art: &str) -> bool {
+        self.missing.contains(art)
+            && self
+                .missing_in
+                .as_ref()
+                .is_some_and(|(dir, at)| stamp(dir).is_ok_and(|now| &now == at))
     }
 
     /// Makes sure the picture `art` is in the cache, and gives its file.
@@ -72,8 +96,16 @@ impl ItemArt {
         if file.is_file() {
             return Ok(file);
         }
-        // An index opened before a patch may point at old bundles.
-        let png = self.png(art).or_else(|_| {
+        if self.known_missing(art) {
+            bail!("{art} isn't in the game's files");
+        }
+        // An index opened before a patch may point at old bundles: a
+        // picture it lists that won't read is tried once with a fresh one.
+        // (One a fresh index doesn't list is missing: no second look.)
+        let png = self.png(art).or_else(|e| {
+            if self.missing.contains(art) {
+                return Err(e);
+            }
             self.files = None;
             self.png(art)
         })?;
@@ -90,10 +122,20 @@ impl ItemArt {
             let game_dir = install(&self.game_dir)?;
             let mut wanted = pricer_core::items::index().all_art();
             wanted.push(art);
-            self.files =
-                Some(GameFiles::open_for(&game_dir, &wanted).with_context(|| {
-                    format!("reading the game's index in {}", game_dir.display())
-                })?);
+            let files = GameFiles::open_for(&game_dir, &wanted)
+                .with_context(|| format!("reading the game's index in {}", game_dir.display()))?;
+            // What was missing from an older index may be there now.
+            let at = stamp(&game_dir).unwrap_or_default();
+            if self.missing_in.as_ref().is_none_or(|(_, was)| *was != at) {
+                self.missing.clear();
+            }
+            self.missing_in = Some((game_dir, at));
+            let listed = files.contains(art);
+            self.files = Some(files);
+            if !listed {
+                self.missing.insert(art.to_owned());
+                bail!("{art} isn't in the game's files");
+            }
         }
         let files = self.files.as_ref().context("no index")?;
         let bytes = files.read(art)?;
@@ -254,6 +296,27 @@ mod tests {
             item_file(cache, "Art/../../evil.dds"),
             cache.join("icons").join("items").join("Art_______evil.png")
         );
+    }
+
+    /// With the game installed (run by hand, `--ignored`): a picture the
+    /// game doesn't have is looked for once, not on every check.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn a_missing_picture_is_looked_for_once() {
+        let cache = tempfile::tempdir().unwrap();
+        let mut art = ItemArt::new("");
+        let missing = "Art/2DItems/NoSuchThing/Nowhere.dds";
+        let started = std::time::Instant::now();
+        assert!(art.ensure(cache.path(), missing).is_err());
+        let first = started.elapsed();
+        let started = std::time::Instant::now();
+        assert!(art.ensure(cache.path(), missing).is_err());
+        let again = started.elapsed();
+        println!("first {first:?}, again {again:?}");
+        assert!(again.as_millis() < 50, "asked again: {again:?}");
+        // A picture it has still comes (one index for both).
+        let ring = "Art/2DItems/Rings/Basetypes/SapphireRing.dds";
+        assert!(art.ensure(cache.path(), ring).is_ok());
     }
 
     #[test]

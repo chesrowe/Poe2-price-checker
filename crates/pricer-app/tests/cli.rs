@@ -154,7 +154,18 @@ async fn check_prices_from_poe_ninja_and_a_repeat_costs_nothing() {
 
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
-    std::fs::write(&config, "contact_email = \"tester@example.com\"\n").unwrap();
+    // A game folder with no game in it: the test doesn't read whatever
+    // install this machine has (its tables only name areas and items).
+    let no_game = dir.path().join("no-game");
+    std::fs::create_dir(&no_game).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "contact_email = \"tester@example.com\"\ngame_dir = {:?}\n",
+            no_game.to_str().unwrap()
+        ),
+    )
+    .unwrap();
     let item = dir.path().join("chaos.txt");
     std::fs::write(
         &item,

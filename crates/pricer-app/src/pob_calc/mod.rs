@@ -76,11 +76,31 @@ pub fn host(dir: &Path) -> Result<()> {
     use windows::core::{PCSTR, PCWSTR};
 
     std::env::set_current_dir(dir).with_context(|| format!("entering {}", dir.display()))?;
-    let dll: Vec<u16> = dir.join("lua51.dll").as_os_str().encode_wide_nul();
-    // SAFETY: a valid, nul-terminated path; the altered search path finds
-    // the DLL's own dependencies beside it.
-    let lib = unsafe { LoadLibraryExW(PCWSTR(dll.as_ptr()), None, LOAD_WITH_ALTERED_SEARCH_PATH) }
-        .context("loading Path of Building's lua51.dll")?;
+    // PoB's DLLs are loaded from copies of ours: a loaded DLL can't be
+    // written, and PoB's updater retries writing each updated file until it
+    // can, so it would hang while this helper runs.
+    let calc_dir = std::env::var_os("POE2_PRICER_CALC_DIR")
+        .map(PathBuf::from)
+        .context("POE2_PRICER_CALC_DIR is not set")?;
+    let native = native_copies(dir, &calc_dir.join("native"))?;
+    let load = |path: &Path| {
+        let wide: Vec<u16> = path.as_os_str().encode_wide_nul();
+        // SAFETY: a valid, nul-terminated path; the altered search path
+        // finds the DLL's own dependencies (lua51.dll) beside it.
+        unsafe { LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_WITH_ALTERED_SEARCH_PATH) }
+    };
+    let lib = load(&native.join("lua51.dll")).context("loading Path of Building's lua51.dll")?;
+    // The native modules the driver asks for by bare name (and zlib, which
+    // lzip asks for so): loaded now, so that name finds these copies
+    // already in memory, not PoB's files.
+    for name in &NATIVE_FILES[1..] {
+        let copy = native.join(name);
+        if copy.is_file()
+            && let Err(e) = load(&copy)
+        {
+            eprintln!("poe2-pricer: loading the copy of {name}: {e}");
+        }
+    }
     macro_rules! sym {
         ($name:literal, $t:ty) => {{
             // SAFETY: a nul-terminated name; the symbol is LuaJIT's C API
@@ -125,6 +145,55 @@ pub fn host(dir: &Path) -> Result<()> {
         close(l);
         result
     }
+}
+
+/// PoB's DLLs the helper loads: LuaJIT first, then zlib (lzip's own
+/// dependency, found by name once loaded), then the native modules PoB's
+/// calculations use.
+const NATIVE_FILES: [&str; 4] = ["lua51.dll", "z.dll", "lua-utf8.dll", "lzip.dll"];
+
+/// Copies of PoB's [`NATIVE_FILES`] under `root`, in a folder named for the
+/// originals' sizes and times: a PoB update gets new copies, and a copy
+/// another helper has loaded is never written over. Older folders go when
+/// nothing holds them.
+fn native_copies(pob_dir: &Path, root: &Path) -> Result<PathBuf> {
+    let stamp: Vec<String> = NATIVE_FILES
+        .iter()
+        .filter_map(|name| {
+            let meta = std::fs::metadata(pob_dir.join(name)).ok()?;
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs());
+            Some(format!("{}-{modified}", meta.len()))
+        })
+        .collect();
+    let name = stamp.join("_");
+    let dir = root.join(&name);
+    for file in NATIVE_FILES {
+        let (from, to) = (pob_dir.join(file), dir.join(file));
+        if !from.is_file() || to.is_file() {
+            continue;
+        }
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        // Whole or not at all: another helper may start meanwhile.
+        let part = dir.join(format!("{file}.{}.part", std::process::id()));
+        std::fs::copy(&from, &part).with_context(|| format!("copying {}", from.display()))?;
+        if let Err(e) = std::fs::rename(&part, &to) {
+            let _ = std::fs::remove_file(&part);
+            if !to.is_file() {
+                return Err(e).with_context(|| format!("copying {}", from.display()));
+            }
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for old in entries.flatten().filter(|e| e.file_name() != name.as_str()) {
+            // Fails while another helper has its copies loaded: kept then.
+            let _ = std::fs::remove_dir_all(old.path());
+        }
+    }
+    Ok(dir)
 }
 
 trait WideNul {
@@ -774,6 +843,35 @@ mod tests {
                 .recv_timeout(Duration::from_millis(300))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn pobs_dlls_are_copied_once_and_again_after_an_update() {
+        let pob = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().join("native");
+        for name in NATIVE_FILES {
+            std::fs::write(pob.path().join(name), name).unwrap();
+        }
+        let first = native_copies(pob.path(), &root).unwrap();
+        for name in NATIVE_FILES {
+            assert_eq!(std::fs::read_to_string(first.join(name)).unwrap(), name);
+        }
+        assert_eq!(native_copies(pob.path(), &root).unwrap(), first, "kept");
+
+        // PoB updated lua51.dll: new copies in a folder of their own, and the
+        // old folder goes (nothing holds it here).
+        std::fs::write(pob.path().join("lua51.dll"), "lua51.dll, newer").unwrap();
+        let second = native_copies(pob.path(), &root).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(
+            std::fs::read_to_string(second.join("lua51.dll")).unwrap(),
+            "lua51.dll, newer"
+        );
+        assert!(!first.exists());
+        // No part-copies left.
+        let left: Vec<_> = std::fs::read_dir(&second).unwrap().flatten().collect();
+        assert_eq!(left.len(), NATIVE_FILES.len(), "{left:?}");
     }
 
     /// The real thing, with the installed PoB and its newest build: run by

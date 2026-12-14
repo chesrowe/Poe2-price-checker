@@ -1116,6 +1116,32 @@ mod tests {
     }
 
     #[test]
+    fn reduced_and_less_stats_go_to_the_site_as_positive_numbers() {
+        // The site stores "30% reduced Effect of Chill on you" as +30 and
+        // "15% less maximum Life" as +15 (live, 2026-12-14: `min 1` finds
+        // them, `max -1` finds none), though EE2's data doesn't mark these
+        // inverted.
+        let sent = |line: &str| {
+            let p = plan(&format!(
+                "Item Class: Helmets\nRarity: Rare\nX\nHorned Crown\n--------\nItem Level: 80\n--------\n{{ Suffix Modifier \"a\" }}\n{line}"
+            ));
+            let s = &p.stats[0];
+            assert!(s.inverted, "{line}");
+            stat_json(&s.trade_ids[0], s).value
+        };
+        // Lower chill is better: at least 27% reduced.
+        assert_eq!(
+            sent("30(26-30)% reduced Effect of Chill on you"),
+            Some(Range::new(Some(27.0), None))
+        );
+        // Less life is worse: at most 16% less (15 x 1.1, whole numbers).
+        assert_eq!(
+            sent("15% less maximum Life"),
+            Some(Range::new(None, Some(16.0)))
+        );
+    }
+
+    #[test]
     fn option_stats_put_the_option_in_the_id() {
         let p = plan(
             "Item Class: Amulets\nRarity: Rare\nX\nGold Amulet\n--------\nAllocates Cooked (enchant)",

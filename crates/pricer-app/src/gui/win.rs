@@ -2,7 +2,7 @@
 //! cursor, the monitor's work area, and the panel's styles and placement.
 //! Coordinates are physical pixels throughout.
 
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
@@ -11,8 +11,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, 
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON,
-    SM_CYICON, SM_CYSMICON, SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW, SM_CXICON,
+    SM_CXSMICON, SM_CYICON, SM_CYSMICON, SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WM_SETICON,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
@@ -47,15 +47,32 @@ impl Window {
     }
 }
 
+/// The exe's icon (resource 1) at `w` x `h`, shared: Windows keeps one
+/// copy per size and hands it back each time, so asking again (each time
+/// the Market opens) holds no more handles. Not one to destroy.
+fn exe_icon(w: i32, h: i32) -> Option<HANDLE> {
+    // SAFETY: the module of this process.
+    let module = unsafe { GetModuleHandleW(None) }.ok()?;
+    // SAFETY: resource 1 is build.rs's icon (MAKEINTRESOURCE), at a size
+    // Windows draws icons at (LR_SHARED is for those).
+    unsafe {
+        LoadImageW(
+            Some(HINSTANCE(module.0)),
+            windows::core::PCWSTR(std::ptr::without_provenance(1)),
+            IMAGE_ICON,
+            w,
+            h,
+            LR_DEFAULTCOLOR | LR_SHARED,
+        )
+    }
+    .ok()
+}
+
 /// Gives `window` the exe's own icon (resource 1, drawn at every size) at
 /// the sizes Windows draws window icons at on this screen, instead of the
 /// one 32 px picture eframe gives every window, which Windows stretches.
 /// Gives whether it was set.
 pub fn use_exe_icon(window: Window) -> bool {
-    // SAFETY: the module of this process.
-    let Ok(module) = (unsafe { GetModuleHandleW(None) }) else {
-        return false;
-    };
     let mut set = false;
     for (which, cx, cy) in [
         (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
@@ -63,18 +80,7 @@ pub fn use_exe_icon(window: Window) -> bool {
     ] {
         // SAFETY: plain calls; resource 1 is build.rs's icon (MAKEINTRESOURCE).
         let (w, h) = unsafe { (GetSystemMetrics(cx), GetSystemMetrics(cy)) };
-        // SAFETY: as above.
-        let icon = unsafe {
-            LoadImageW(
-                Some(HINSTANCE(module.0)),
-                windows::core::PCWSTR(std::ptr::without_provenance(1)),
-                IMAGE_ICON,
-                w,
-                h,
-                LR_DEFAULTCOLOR,
-            )
-        };
-        if let Ok(icon) = icon {
+        if let Some(icon) = exe_icon(w, h) {
             tracing::debug!(?which, w, h, "the exe's icon set");
             // SAFETY: a window of ours and an icon handle that stays loaded.
             unsafe {
@@ -313,6 +319,30 @@ pub fn keep_inside(at: (i32, i32), size: (i32, i32), area: Area) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// USER handles this process holds now.
+    fn user_handles() -> u32 {
+        use windows::Win32::System::Threading::{
+            GR_USEROBJECTS, GetCurrentProcess, GetGuiResources,
+        };
+        // SAFETY: plain queries of this process.
+        unsafe { GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS) }
+    }
+
+    #[test]
+    fn the_exe_icon_is_loaded_once_however_often_it_is_asked_for() {
+        let before = user_handles();
+        let first = exe_icon(32, 32);
+        assert!(first.is_some(), "the test exe has the icon too");
+        for _ in 0..50 {
+            assert_eq!(exe_icon(32, 32), first, "the same shared icon");
+        }
+        assert!(
+            user_handles() <= before + 1,
+            "{before} -> {} USER handles",
+            user_handles()
+        );
+    }
 
     #[test]
     fn a_grabbed_window_moves_as_far_as_the_cursor() {

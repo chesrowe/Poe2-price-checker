@@ -157,7 +157,9 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   it works with the display asleep); `--hover N` opens listing N's tooltip.
   Each run sends real trade requests: space the runs out, and the limiter's
   state is kept in the cache (`trade/rate_limits.json`) between runs. Put
-  the pictures in the scratchpad, not the repo.
+  the pictures in the scratchpad, not the repo. A `preview` or `harness`
+  run on the user's own files (no `--config` / `--cache-dir`) keeps their
+  config, recent checks and price-move marks in memory, never written.
   Offline (prefer it while iterating): `python scripts/preview_mock.py
   --out-dir <scratchpad> --lists <dir> item.txt...` runs both sites' stand-ins
   (`mock_sites.py`; scenarios `varied`, `fixed`, `recorded`, `empty`) and saves

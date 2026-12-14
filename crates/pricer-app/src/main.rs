@@ -237,6 +237,15 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     let mut paths = paths::Paths::discover()?;
+    // A preview or harness run (pictures, scripted clicks) mustn't change
+    // the user's own config, recent checks or marks: on the default files
+    // those stay in memory.
+    let trial = matches!(
+        cli.command,
+        Some(Command::Preview { .. } | Command::Harness { .. })
+    );
+    paths.config_read_only = trial && cli.config.is_none();
+    paths.user_data_read_only = trial && cli.cache_dir.is_none();
     if let Some(path) = cli.config {
         paths.config_file = path;
     }
