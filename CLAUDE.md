@@ -108,6 +108,9 @@ crates/
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market button and window
+    assets/, build.rs                  the icon: poe2-pricer.ico, put into the exe
+                                       on Windows (embed-resource); icon-32.png
+                                       for the tray and windows
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded) and trade answers (hand-written)
@@ -119,6 +122,7 @@ scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   harness_suite.py: every script in harness/, each
                   checked to pass, fail where it says, or be refused;
                   fake_client_log.py: lines in Client.txt's format;
+                  draw_icon.py: draws the icon (Pillow), every size;
                   package.ps1: the release zip
 ```
 

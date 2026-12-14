@@ -70,6 +70,15 @@ impl Icons {
 
 /// An 8-bit RGBA PNG, as `icons::update` writes them.
 fn decode_png(bytes: &[u8]) -> Result<egui::ColorImage, String> {
+    let ([width, height], rgba) = png_rgba(bytes)?;
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [width as usize, height as usize],
+        &rgba,
+    ))
+}
+
+/// An 8-bit RGBA PNG's size and pixels, unmultiplied.
+pub(super) fn png_rgba(bytes: &[u8]) -> Result<([u32; 2], Vec<u8>), String> {
     let mut reader = png::Decoder::new(Cursor::new(bytes))
         .read_info()
         .map_err(|e| e.to_string())?;
@@ -85,8 +94,5 @@ fn decode_png(bytes: &[u8]) -> Result<egui::ColorImage, String> {
         ));
     }
     buf.truncate(info.buffer_size());
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
-        [info.width as usize, info.height as usize],
-        &buf,
-    ))
+    Ok(([info.width, info.height], buf))
 }

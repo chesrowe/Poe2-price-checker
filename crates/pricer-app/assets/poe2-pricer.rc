@@ -1,0 +1,2 @@
+// The exe's icon, as Explorer and the taskbar show it. Drawn by scripts/draw_icon.py.
+1 ICON "poe2-pricer.ico"

@@ -1653,22 +1653,12 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     (ids, tray, rx)
 }
 
-/// A bronze coin: the app's icon, drawn rather than shipped.
+/// The app's icon at 32 px for the tray and the windows, as RGBA: the
+/// exe's own icon (assets/, drawn by scripts/draw_icon.py) at that size.
 fn icon_rgba(size: u32) -> Vec<u8> {
-    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
-    let c = (size as f32 - 1.0) / 2.0;
-    for y in 0..size {
-        for x in 0..size {
-            let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt() / c;
-            let (r, g, b, a) = match d {
-                d if d <= 0.62 => (232, 186, 96, 255),
-                d if d <= 0.8 => (176, 122, 52, 255),
-                d if d <= 1.0 => (110, 72, 30, 255),
-                _ => (0, 0, 0, 0),
-            };
-            rgba.extend_from_slice(&[r, g, b, a]);
-        }
-    }
+    let (at, rgba) = textures::png_rgba(include_bytes!("../../assets/icon-32.png"))
+        .expect("the icon in assets/ is an 8-bit RGBA PNG");
+    assert_eq!(at, [size; 2], "assets/icon-32.png");
     rgba
 }
 
@@ -1683,6 +1673,14 @@ mod tests {
     fn item(name: &str) -> ParsedItem {
         let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));
         pricer_core::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_tray_icon_is_the_exes_icon_at_32_px() {
+        let rgba = icon_rgba(32);
+        assert_eq!(rgba.len(), 32 * 32 * 4);
+        assert_eq!(rgba[3], 0, "a transparent corner");
+        assert_eq!(rgba[(16 * 32 + 10) * 4 + 3], 255, "an opaque coin");
     }
 
     #[test]
