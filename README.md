@@ -380,7 +380,14 @@ most 5 alerts run at once. Listings an alert couldn't fetch (rate limited,
 say) are counted on it, with the reason. While `POE2_PRICER_TRADE_URL`
 points the app at a stand-in trade site, live alerts are refused: searches
 then aren't on pathofexile.com. A socket that closes or fails isn't
-reopened by itself: "Reopen" does. If the site answers with a browser
+reopened by itself: "Reopen" does. The socket connects as searches do (the site's IPv6
+and IPv4 addresses tried together, so a PC with a broken IPv6 route still
+connects); each stage, reaching the site, securing the connection and the
+site accepting the search, has its own time limit and says which one failed.
+The log has a line when an alert opens, is accepted and ends (with why),
+never the session. A POESESSID can be pasted as the cookie
+(`POESESSID=...`) or in quotes; one saved on another PC or Windows account
+can't be opened here (DPAPI), and Settings says so. If the site answers with a browser
 check (Cloudflare), the alert says so; the app doesn't pretend to be a
 browser. New listings are fetched like a search's, under the same rate
 limits.

@@ -8,6 +8,7 @@
 //! challenge page (Cloudflare) is reported, never worked around (rule 10).
 
 use std::fmt;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,9 +28,16 @@ use crate::trade::TradeClient;
 const SERVICE: &str = "the trade site's live search";
 /// The live search's path, before the league and the search id.
 const LIVE_PATH: &[&str] = &["api", "trade2", "live", "poe2"];
-/// The handshake must be done by then: one the site doesn't accept can
-/// hang rather than fail.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Each stage of opening the socket must be done by then: reaching the
+/// site, securing the connection, and the site accepting the live search
+/// (one it doesn't accept can hang rather than fail).
+const STAGE_TIMEOUT: Duration = Duration::from_secs(12);
+/// How long one of the site's addresses may take to connect before the
+/// next is tried beside it (reqwest's own wait, "happy eyeballs"): an
+/// address that hangs, as IPv6 does on some networks, then doesn't hold
+/// the others up. Searches go through reqwest, so without this a PC could
+/// search fine and still not open a live search.
+const NEXT_ADDRESS_AFTER: Duration = Duration::from_millis(300);
 /// A ping this often keeps the socket open.
 const PING_EVERY: Duration = Duration::from_secs(25);
 /// The site the socket says it comes from.
@@ -41,9 +49,19 @@ pub struct Session(String);
 
 impl Session {
     /// A session id as pasted; `None` when it is empty or holds anything
-    /// but the characters a cookie value can.
+    /// but the characters a cookie value can. Pasted as the cookie (`POESESSID=...`,
+    /// as some browsers copy it) or in quotes, the value is taken out.
     pub fn new(id: &str) -> Option<Self> {
         let id = id.trim();
+        let id = ["POESESSID=", "POESESSID:", "POESESSID"]
+            .iter()
+            .find_map(|name| {
+                id.get(..name.len())
+                    .filter(|p| p.eq_ignore_ascii_case(name))
+                    .map(|_| &id[name.len()..])
+            })
+            .unwrap_or(id);
+        let id = id.trim().trim_matches(|c| c == '"' || c == '\'').trim();
         let ok = !id.is_empty() && id.len() <= 256 && id.bytes().all(|b| b.is_ascii_alphanumeric());
         ok.then(|| Self(id.to_owned()))
     }
@@ -111,22 +129,27 @@ pub async fn run<T: TradeClient>(
     fetch: &T,
     report: impl Fn(Event) + Send,
 ) {
-    let socket = match tokio::time::timeout(
-        HANDSHAKE_TIMEOUT,
-        connect(base, user_agent, session, league, search_id),
-    )
-    .await
-    {
-        Ok(Ok(socket)) => socket,
-        Ok(Err(e)) => return report(Event::Ended(Some(e.to_string()))),
-        Err(_) => {
-            return report(Event::Ended(Some(
-                "the trade site didn't answer the live search in time (an expired session \
-                 can do that: paste a fresh POESESSID)"
-                    .into(),
-            )));
+    // What happens is logged (never the session), so a live search that
+    // doesn't work on some PC can be read from its log.
+    let report = |event: Event| {
+        match &event {
+            Event::Live => tracing::info!(search_id, "live search accepted"),
+            Event::Found(found) => {
+                tracing::debug!(search_id, listings = found.len(), "live search found")
+            }
+            Event::FetchFailed { listings, error } => {
+                tracing::warn!(search_id, listings, %error, "live search couldn't fetch");
+            }
+            Event::Ended(None) => tracing::info!(search_id, "live search closed by the site"),
+            Event::Ended(Some(why)) => tracing::warn!(search_id, %why, "live search ended"),
         }
+        report(event);
     };
+    let socket = match connect(base, user_agent, session, league, search_id).await {
+        Ok(socket) => socket,
+        Err(e) => return report(Event::Ended(Some(e.to_string()))),
+    };
+    tracing::info!(search_id, "live search open");
     let (mut write, mut read) = socket.split();
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
@@ -144,7 +167,14 @@ pub async fn run<T: TradeClient>(
                     Some(Ok(tungstenite::Message::Text(text))) => text,
                     Some(Ok(_)) => continue,
                 };
-                match live::parse(&text) {
+                let message = live::parse(&text);
+                if message == Message::Other {
+                    // Not a listing (a keep-alive, or a form not known yet):
+                    // its start, to learn what the site sends.
+                    let start: String = text.chars().take(120).collect();
+                    tracing::debug!(search_id, %start, "live search said something else");
+                }
+                match message {
                     Message::Auth(true) => report(Event::Live),
                     Message::Auth(false) => {
                         return report(Event::Ended(Some(
@@ -198,24 +228,46 @@ async fn connect(
     headers.insert("User-Agent", value(user_agent)?);
     headers.insert("Origin", value(ORIGIN)?);
 
-    let tcp = TcpStream::connect((host.as_str(), port))
+    let late = |stage: &str| network(format!("{stage} took over {}s", STAGE_TIMEOUT.as_secs()));
+    let tcp = tokio::time::timeout(STAGE_TIMEOUT, reach(&host, port))
         .await
-        .map_err(|e| network(e.to_string()))?;
+        .map_err(|_| {
+            late(
+                "reaching the site (searches reach it, so a firewall, VPN or proxy may be \
+                  stopping this kind of connection)",
+            )
+        })?
+        .map_err(|e| network(format!("couldn't reach the site: {e}")))?;
     let stream: Box<dyn Io> = if url.scheme() == "wss" {
         use rustls_platform_verifier::ConfigVerifierExt;
         let config = tokio_rustls::rustls::ClientConfig::with_platform_verifier()
             .map_err(|e| network(e.to_string()))?;
         let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host.clone())
             .map_err(|e| network(e.to_string()))?;
-        let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
-            .connect(name, tcp)
-            .await
-            .map_err(|e| network(e.to_string()))?;
+        let tls = tokio::time::timeout(
+            STAGE_TIMEOUT,
+            tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name, tcp),
+        )
+        .await
+        .map_err(|_| late("securing the connection"))?
+        .map_err(|e| network(format!("couldn't secure the connection: {e}")))?;
         Box::new(tls)
     } else {
         Box::new(tcp)
     };
-    match tokio_tungstenite::client_async(request, stream).await {
+    let handshake = tokio::time::timeout(
+        STAGE_TIMEOUT,
+        tokio_tungstenite::client_async(request, stream),
+    )
+    .await
+    .map_err(|_| {
+        network(format!(
+            "the site didn't accept the live search within {}s (an expired session can do \
+             that: log in on the site and paste a fresh POESESSID)",
+            STAGE_TIMEOUT.as_secs()
+        ))
+    })?;
+    match handshake {
         Ok((socket, _)) => Ok(socket),
         Err(tungstenite::Error::Http(response)) => {
             let status = response.status().as_u16();
@@ -233,9 +285,12 @@ async fn connect(
                         "the session was refused: log in on the site and paste a fresh POESESSID"
                             .into(),
                 },
-                429 => NetError::Status {
+                404 => NetError::Api {
                     service: SERVICE,
-                    status,
+                    code: 404,
+                    message: "the search is gone from the trade site (searches expire): \
+                              search again, then Live alert"
+                        .into(),
                 },
                 _ => NetError::Status {
                     service: SERVICE,
@@ -247,9 +302,107 @@ async fn connect(
     }
 }
 
+/// Connects to `host`: its addresses, IPv6 and IPv4 in turn, each given
+/// [`NEXT_ADDRESS_AFTER`] before the next is tried beside it; the first
+/// to connect is used and the others dropped.
+async fn reach(host: &str, port: u16) -> Result<TcpStream, String> {
+    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|e| format!("couldn't look up {host}: {e}"))?
+        .collect();
+    if addresses.is_empty() {
+        return Err(format!("{host} has no address"));
+    }
+    first_to_connect(interleaved(addresses)).await
+}
+
+/// Tries `addresses` in order, each given [`NEXT_ADDRESS_AFTER`] before the
+/// next starts beside it; the first connection made, or the last error.
+async fn first_to_connect(addresses: Vec<SocketAddr>) -> Result<TcpStream, String> {
+    let mut queue = addresses.into_iter();
+    let mut tries = tokio::task::JoinSet::new();
+    let mut last = String::new();
+    loop {
+        if let Some(address) = queue.next() {
+            tries.spawn(async move {
+                TcpStream::connect(address)
+                    .await
+                    .map_err(|e| format!("{address}: {e}"))
+            });
+        }
+        let more = queue.len() > 0;
+        tokio::select! {
+            done = tries.join_next() => match done {
+                // Every address tried, and failed.
+                None => return Err(last),
+                Some(Ok(Ok(tcp))) => return Ok(tcp),
+                Some(Ok(Err(e))) => last = e,
+                Some(Err(e)) => last = e.to_string(),
+            },
+            () = tokio::time::sleep(NEXT_ADDRESS_AFTER), if more => {}
+        }
+    }
+}
+
+/// Addresses alternating IPv6 and IPv4, IPv6 first (RFC 8305's order).
+fn interleaved(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let (v6, v4): (Vec<_>, Vec<_>) = addresses.into_iter().partition(SocketAddr::is_ipv6);
+    let mut out = Vec::with_capacity(v6.len() + v4.len());
+    let (mut v6, mut v4) = (v6.into_iter(), v4.into_iter());
+    loop {
+        match (v6.next(), v4.next()) {
+            (None, None) => return out,
+            (a, b) => out.extend(a.into_iter().chain(b)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addresses_alternate_ipv6_and_ipv4() {
+        let a = |s: &str| s.parse::<SocketAddr>().unwrap();
+        let mixed = vec![
+            a("1.1.1.1:443"),
+            a("2.2.2.2:443"),
+            a("3.3.3.3:443"),
+            a("[::1]:443"),
+        ];
+        assert_eq!(
+            interleaved(mixed),
+            [
+                a("[::1]:443"),
+                a("1.1.1.1:443"),
+                a("2.2.2.2:443"),
+                a("3.3.3.3:443")
+            ]
+        );
+        assert!(interleaved(Vec::new()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_address_that_hangs_doesn_t_hold_up_one_that_answers() {
+        // A listener that answers, and an address that never does (a
+        // non-routable one, as a broken IPv6 route looks): the first is
+        // reached in well under the stage's time.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+        let started = std::time::Instant::now();
+        let hung: SocketAddr = format!("10.255.255.1:{port}").parse().unwrap();
+        let good: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+        let tcp = first_to_connect(vec![hung, good]).await.unwrap();
+        assert_eq!(tcp.peer_addr().unwrap(), good);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        let refused: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        assert!(first_to_connect(vec![refused]).await.is_err());
+    }
 
     #[test]
     fn the_socket_url_follows_the_site_s_scheme_and_encodes_the_league() {
@@ -279,5 +432,19 @@ mod tests {
         let s = Session::new(" 0123abcdef \n").unwrap();
         assert_eq!(s.expose(), "0123abcdef");
         assert_eq!(format!("{s:?}"), "Session(hidden)");
+        // As browsers copy the cookie: its name, a colon, quotes.
+        for pasted in [
+            "POESESSID=abc123",
+            "poesessid: abc123",
+            "\"abc123\"",
+            " 'abc123' ",
+        ] {
+            assert_eq!(
+                Session::new(pasted).map(|s| s.0),
+                Some("abc123".to_owned()),
+                "{pasted}"
+            );
+        }
+        assert!(Session::new("POESESSID=").is_none());
     }
 }

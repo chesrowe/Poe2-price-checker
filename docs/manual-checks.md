@@ -110,6 +110,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       unique, a gem and a currency (seen in mock `preview` pictures for ten
       fixtures on 2026-12-12, extracted from this PC's install).
 - [ ] After a game patch, the icons are extracted again (the log says so).
+- [ ] Live alerts on a second PC (the user had trouble on 2026-12-14; what
+      happened not yet known). Since then: the socket tries the site's IPv6
+      and IPv4 addresses together (it tried them one at a time, so a hung
+      IPv6 route ran out the 15 s and blamed the session, while searches,
+      through reqwest, worked); each stage has its own limit and message;
+      a gone search says so (404); the log notes each alert's open,
+      acceptance and end. Not handled: a PC that reaches the site only
+      through a proxy (the socket connects directly). If it fails again:
+      the alert's message in the Live tab, and
+      `Select-String -Path "$env:LOCALAPPDATA\poe2-pricer\logs\poe2-pricer.log" -Pattern "live search|POESESSID"`.
 - [ ] The tray icon and the Market window's taskbar icon are sharp at your
       screen scaling (2026-12-14: they load the exe's icon at the size
       Windows asks, 24 and 48 px on this PC at 150%, from an .ico drawn at 18

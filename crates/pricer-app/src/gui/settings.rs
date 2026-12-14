@@ -15,6 +15,9 @@ pub struct Settings {
     /// The session being pasted (cleared once saved).
     session_input: String,
     pub session_status: String,
+    /// A session file this Windows account can't open is there (looked at
+    /// once, when first drawn; `None` again after a save or Forget).
+    pub session_unreadable: Option<bool>,
     /// What the update check found, and the release's page if newer.
     pub update_note: Option<(String, Option<String>)>,
     /// What an empty Game folder means here: the install found, or that
@@ -52,6 +55,7 @@ impl Settings {
             session_saved,
             session_input: String::new(),
             session_status: String::new(),
+            session_unreadable: None,
             update_note: None,
             game_found: game_found_hint(pricer_bundle::locate::find(None).as_deref()),
             pob_found: pob_hint(&config.pob_build),
@@ -326,6 +330,21 @@ pub(super) fn contents(
     });
     if !s.session_status.is_empty() {
         ui.label(RichText::new(&s.session_status).small());
+    }
+    // Looked at once while the Settings are open (it decrypts the file).
+    let unreadable = !s.session_saved
+        && *s.session_unreadable.get_or_insert_with(|| {
+            super::session::unreadable(&super::session::file(&paths.cache_dir))
+        });
+    if unreadable {
+        ui.label(
+            RichText::new(
+                "A POESESSID is saved, but this Windows account can't open it (it was saved on \
+                 another PC or account): paste it again.",
+            )
+            .small()
+            .color(egui::Color32::from_rgb(232, 196, 104)),
+        );
     }
 
     super::look::separator(ui);

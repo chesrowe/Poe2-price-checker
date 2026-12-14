@@ -26,8 +26,26 @@ pub fn save(path: &Path, session: &Session) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The saved session, if there is one this Windows account can open.
+/// The saved session, if there is one this Windows account can open. One
+/// that can't be (saved on another PC or Windows account: DPAPI ties it to
+/// the account) is logged, and counts as none.
 pub fn load(path: &Path) -> Option<Session> {
+    let session = open(path);
+    if session.is_none() && path.is_file() {
+        tracing::warn!(
+            file = %path.display(),
+            "the saved POESESSID can't be opened on this Windows account; paste it again"
+        );
+    }
+    session
+}
+
+/// Whether a session file is there that this Windows account can't open.
+pub fn unreadable(path: &Path) -> bool {
+    path.is_file() && open(path).is_none()
+}
+
+fn open(path: &Path) -> Option<Session> {
     let sealed = std::fs::read(path).ok()?;
     let plain = unprotect(&sealed).ok()?;
     Session::new(std::str::from_utf8(&plain).ok()?)
@@ -116,6 +134,7 @@ mod tests {
         assert_eq!(load(&path), Some(session));
         forget(&path).unwrap();
         assert_eq!(load(&path), None);
+        assert!(!unreadable(&path), "no file: nothing to say");
         forget(&path).unwrap();
     }
 
@@ -125,6 +144,7 @@ mod tests {
         let path = dir.path().join("session.dat");
         std::fs::write(&path, b"not a DPAPI blob").unwrap();
         assert_eq!(load(&path), None, "unreadable: as if none were saved");
+        assert!(unreadable(&path), "but said to be there");
 
         let deeper = dir.path().join("new").join("session.dat");
         let session = Session::new("abc123").unwrap();

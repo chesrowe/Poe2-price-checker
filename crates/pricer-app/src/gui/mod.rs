@@ -1544,6 +1544,7 @@ impl App {
                             }
                             self.session = Some(s);
                             settings.session_saved = true;
+                            settings.session_unreadable = None;
                             "Saved, encrypted for your Windows account.".into()
                         }
                         Err(e) => format!("Could not save it: {e:#}"),
@@ -1567,6 +1568,7 @@ impl App {
                 settings.session_status = match session::forget(&path) {
                     Ok(()) => {
                         settings.session_saved = false;
+                        settings.session_unreadable = None;
                         "Forgotten; live alerts using it are stopped.".into()
                     }
                     Err(e) => format!(

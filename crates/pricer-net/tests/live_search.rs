@@ -274,6 +274,7 @@ async fn a_challenge_page_or_a_refusal_at_the_handshake_is_said_plainly() {
         (403, true, "challenge page"),
         (401, false, "fresh POESESSID"),
         (403, false, "fresh POESESSID"),
+        (404, false, "search again"),
     ] {
         let site = MockServer::start().await;
         let body = if html {

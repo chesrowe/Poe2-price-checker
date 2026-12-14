@@ -118,6 +118,11 @@ impl LiveAlert {
         match event {
             Event::Live => self.state = LiveState::Live,
             Event::Found(found) => {
+                // Listings came: the socket is live, whether or not the site
+                // said so first.
+                if matches!(self.state, LiveState::Connecting) {
+                    self.state = LiveState::Live;
+                }
                 for r in found {
                     let price = r.listing.price.as_ref().map(|p| Money {
                         amount: p.amount,
@@ -1185,6 +1190,20 @@ mod tests {
         // The socket closes by itself: ended, no reason.
         a.heard(run, Event::Ended(None));
         assert!(!a.running());
+        assert!(matches!(a.state, LiveState::Ended(None)));
+    }
+
+    #[test]
+    fn listings_make_an_alert_live_even_if_the_site_never_said_so() {
+        use pricer_net::live::Event;
+        let mut a = LiveAlert::new(1, "t".into(), "Q".into(), "u".into());
+        let run = a.begin();
+        assert!(matches!(a.state, LiveState::Connecting));
+        a.heard(run, Event::Found(vec![fetched("S#1", 1.0)]));
+        assert!(matches!(a.state, LiveState::Live));
+        // An ended alert's late listings don't revive it.
+        a.stop(None);
+        a.heard(a.run, Event::Found(vec![fetched("S#2", 1.0)]));
         assert!(matches!(a.state, LiveState::Ended(None)));
     }
 
