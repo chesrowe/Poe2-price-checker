@@ -41,7 +41,8 @@ cargo test -p pricer-net --test live -- --ignored --nocapture
       else used the trade site on that IP. Since then: a tenth spare under
       every rule, each request counted from its answer, a penalty told from
       pacing in the panel, a 429 logged with every limit the site sent, and
-      a "trade search" log line per check with its requests. If it happens
+      a "trade search" log line per check with its requests. On 2026-12-14
+      the user reported no rate limit since, playing with those changes. If it happens
       again: `Select-String -Path "$env:LOCALAPPDATA\poe2-pricer\logs\poe2-pricer.log"
       -Pattern "429|trade search"`.
 
@@ -319,7 +320,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game: the Market button shows over the game, clicking it doesn't
       leave the game without the keyboard until the window opens, and the
       window's tabs, filter and charts work.
-- [ ] Dragging the button moves it, and it comes back there after a restart
+- [x] Dragging the button moves it (the user, in game, 2026-12-14, with
+      579076b). Not reported: that it comes back there after a restart
       (`market_x`, `market_y` in the config). On 2026-12-13 the user found
       it didn't move at all: it asked Windows to move it (egui's
       `StartDrag`), which for a window that never takes the keyboard
@@ -328,7 +330,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       it itself, following the cursor while the button is held; the log
       says "dragging" when a drag starts and "dropped" where it ends. If it
       still doesn't move and the log has no "dragging", egui never saw the
-      drag start.
+      drag start. (The panel's title drag got the same fix; not reported yet.)
 - [ ] The Settings window draws (it, and the market window, are extra
       windows like the panel; their drawing has only been seen in `preview`
       pictures, not on a screen).
