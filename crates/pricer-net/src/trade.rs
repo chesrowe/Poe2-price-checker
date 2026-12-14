@@ -232,15 +232,17 @@ impl HttpTradeClient {
         url: Url,
         body: Option<String>,
     ) -> Result<T, NetError> {
-        let wait = {
+        let reserved_at = {
             let mut limiters = self.limiters.lock().unwrap();
             let limiter = limiters
                 .entry(policy)
                 .or_insert_with(|| policy.initial_limiter());
-            limiter
-                .reserve(Instant::now(), MAX_WAIT)
+            let now = Instant::now();
+            now + limiter
+                .reserve(now, MAX_WAIT)
                 .map_err(|l| limited(l, SERVICE))?
         };
+        let wait = reserved_at.saturating_duration_since(Instant::now());
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
@@ -254,7 +256,13 @@ impl HttpTradeClient {
                 .body(body);
         }
         self.sent.fetch_add(1, Ordering::Relaxed);
-        let response = request.send().await.map_err(network(SERVICE))?;
+        let response = request.send().await;
+        // Counted from the answer (or the failure), not the reservation: see
+        // `Limiter::settle`. A failed request may still have arrived.
+        if let Some(limiter) = self.limiters.lock().unwrap().get_mut(&policy) {
+            limiter.settle(reserved_at, Instant::now());
+        }
+        let response = response.map_err(network(SERVICE))?;
 
         let headers = response.headers();
         let limits = read_headers(|name| {

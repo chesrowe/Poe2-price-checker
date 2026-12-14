@@ -266,6 +266,23 @@ impl Limiter {
         Ok(wait)
     }
 
+    /// A request reserved for `reserved_at` was answered at `now`: its hit is
+    /// counted from `now` instead. The server counted it on arrival, at some
+    /// time between the two, so its window there ends no later than ours; a
+    /// slow request (a new connection, a busy site) can't make the next one
+    /// early. Nothing changes if no hit was reserved for `reserved_at`.
+    pub fn settle(&mut self, reserved_at: Instant, now: Instant) {
+        if now <= reserved_at {
+            return;
+        }
+        let Some(pos) = self.hits.iter().position(|h| *h == reserved_at) else {
+            return;
+        };
+        self.hits.remove(pos);
+        let pos = self.hits.partition_point(|h| *h <= now);
+        self.hits.insert(pos, now);
+    }
+
     /// Takes a response's limits: the server's rules replace ours, our counts
     /// catch up with the server's, and an active penalty blocks.
     pub fn update(&mut self, limits: &ServerLimits, now: Instant) {
@@ -687,6 +704,27 @@ mod tests {
         // An hour on, nothing is left.
         let restored = Limiter::restore(&saved, Instant::now(), later + s(3600));
         assert_eq!(restored.wait_needed(Instant::now()), s(0));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_answer_counts_from_when_it_came() {
+        let mut l = Limiter::default();
+        l.update(&limits("2:10:60", "0:10:0"), Instant::now());
+        let sent = Instant::now();
+        assert_eq!(l.reserve(sent, MAX_WAIT), Ok(s(0)));
+        // The answer takes 3 s: the server may have counted the request as
+        // late as that, so its window is taken from then.
+        advance(s(3)).await;
+        l.settle(sent, Instant::now());
+        assert_eq!(l.reserve(Instant::now(), MAX_WAIT), Ok(s(0)));
+        assert_eq!(
+            l.wait_needed(Instant::now()),
+            s(11),
+            "10 s + margin from the answer, not 8 s from the reservation"
+        );
+        // A time no hit was reserved for changes nothing.
+        l.settle(sent + s(1), Instant::now() + s(5));
+        assert_eq!(l.wait_needed(Instant::now()), s(11));
     }
 
     #[test]

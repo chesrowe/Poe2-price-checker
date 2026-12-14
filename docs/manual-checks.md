@@ -31,15 +31,19 @@ cargo test -p pricer-net --test live -- --ignored --nocapture
       (Both answer 200; `SEARCH_PATH` stays.)
 - [x] No HTTP 403 "challenge page" error. If one appears, open
       pathofexile.com/trade2 in a browser once and try again; report it if it stays.
-- [ ] (2026-12-13) In game the user got a 600 s wait after about 10 checks,
-      with nothing else open. Not traced: the log wasn't at hand. The
-      limits recorded that morning have no 600 s penalty, and the app's own
-      pacing can't ask for more than about 300 s under them, so it was most
-      likely the site's penalty. Since then the app keeps a tenth spare under
-      every limit, tells a penalty from its own pacing, and logs the site's
-      limits with a 429. If it happens again: the panel's wording says which
-      it was, and `Select-String -Path "$env:LOCALAPPDATA\poe2-pricer\logs\poe2-pricer.log"
-      -Pattern "429"` shows what the site said.
+- [ ] (2026-12-13) In game the user got a 429 on a fetch with Retry-After
+      600 after about 16 checks in 5 minutes. From their log and
+      `rate_limits.json`: in those 5 minutes the app sent 21 searches and 9
+      fetches (the last 59 s before), far under every rule; the rules after
+      the 429 were unchanged (no 600 s penalty in them). The site counted
+      about 28 searches from that connection over the session that the app
+      never sent (catch-up entries at 00:10:17 and 01:18:26), so something
+      else used the trade site on that IP. Since then: a tenth spare under
+      every rule, each request counted from its answer, a penalty told from
+      pacing in the panel, a 429 logged with every limit the site sent, and
+      a "trade search" log line per check with its requests. If it happens
+      again: `Select-String -Path "$env:LOCALAPPDATA\poe2-pricer\logs\poe2-pricer.log"
+      -Pattern "429|trade search"`.
 
 ## M4: `check` against the live sites
 

@@ -396,3 +396,30 @@ async fn an_unreachable_server_is_a_network_error() {
         .unwrap_err();
     assert!(matches!(err, NetError::Network { .. }), "{err:?}");
 }
+
+#[tokio::test]
+async fn a_slow_answer_starts_the_window_when_it_comes() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(
+            json("search.json")
+                .insert_header("X-Rate-Limit-Policy", "trade-search-request-limit")
+                .insert_header("X-Rate-Limit-Rules", "Ip")
+                .insert_header("X-Rate-Limit-Ip", "1:2:60")
+                .insert_header("X-Rate-Limit-Ip-State", "1:2:0")
+                .set_delay(Duration::from_millis(1500)),
+        )
+        .mount(&server)
+        .await;
+    let trade = client(&server);
+    trade
+        .search("Standard", &request("Recurve Bow"))
+        .await
+        .unwrap();
+    // The site may have counted the search as late as its answer, 1.5 s
+    // after it was sent: the next waits 2 s + margin from the answer, not
+    // from the send (which would leave about 1.5 s).
+    let wait = trade.wait_needed(Policy::Search);
+    assert!(wait > Duration::from_millis(2800), "{wait:?}");
+}

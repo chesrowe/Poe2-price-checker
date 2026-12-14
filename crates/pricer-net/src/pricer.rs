@@ -378,6 +378,7 @@ impl Pricer {
     }
 
     async fn search_in(&self, league: &str, mut plan: QueryPlan) -> Result<TradeQuote, NetError> {
+        let sent_before = self.trade.requests_sent();
         let mut found = self.trade.search(league, &plan.to_request()).await?;
         let widened = plan.status == ListingStatus::Securable && found.total < MIN_SECURABLE;
         if widened {
@@ -419,6 +420,15 @@ impl Pricer {
             }
         }
 
+        // What each check cost the trade site's limits, so a penalty can be
+        // traced from the log (other checks running beside it count too).
+        tracing::info!(
+            requests = self.trade.requests_sent() - sent_before,
+            listings = results.len(),
+            sellers = sellers(&results),
+            total = found.total,
+            "trade search"
+        );
         let rates = self.rates(league).await;
         let summary = price::summarize(
             &results,
