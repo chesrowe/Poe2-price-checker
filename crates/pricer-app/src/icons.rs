@@ -220,10 +220,9 @@ pub(crate) fn stamp(game_dir: &Path) -> Result<String> {
     ))
 }
 
+/// A cache file, written whole or not at all.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))
+    crate::config_file::write_atomically(path, bytes)
 }
 
 #[cfg(test)]

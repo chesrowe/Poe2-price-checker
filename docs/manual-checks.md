@@ -80,6 +80,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [x] With another window focused, the hotkey sends nothing to it.
       ("hotkey ignored: the game isn't the foreground window" in the log.)
 - [ ] What was on the clipboard before is back afterwards. (Not confirmed.)
+      Since 2026-12-14 every format held in memory is kept, not only text:
+      copy an image (or files in Explorer), price an item, then paste: the
+      image (or files) should come back. The save and restore of text and a
+      binary format was checked on this PC (`cargo test -p pricer-app
+      text_and_binary_formats_come_back -- --ignored`).
 - [ ] Alt-Tab away right after pressing the hotkey: nothing is copied in the
       other window (since 2026-12-14 the window is checked again just before
       the keys go). Saving `Ctrl+Alt+C` as the hotkey is refused.
@@ -300,6 +305,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Over a few hours of the overlay running, a favourite's tab is asked
       for about hourly (the log), the Market button's dot appears on a
       move, and "Seen" clears it.
+- [ ] Since 2026-12-14 moves are measured in the display currency and tied
+      to the league: on the first run the old marks start again (no alert);
+      a day when only the divine moves flags nothing.
+- [ ] Edit `config.toml` by hand while the overlay runs (say `league`),
+      then drag the Market button: the edit is still in the file.
+- [ ] A live alert on a busy search: with many new listings at once, the
+      socket stays open (pings go on while they're fetched); past 20
+      waiting, the rest are counted as not fetched.
 - [x] Favourites and converter: three starred rows from three tabs show
       in the Favourites tab, each tab fetched; stars drawn (the fonts have
       no star glyph); the converter shows 1 divine in exalted (preview,

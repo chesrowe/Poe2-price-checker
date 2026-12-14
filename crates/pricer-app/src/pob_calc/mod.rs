@@ -306,8 +306,12 @@ impl Calc {
         if !current || self.build.is_none() {
             self.loaded = None;
             let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+            // Read here and sent whole: LuaJIT would open the path in the
+            // ANSI code page, which can't name a folder like "Документы".
+            let xml = std::fs::read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?;
             let v = self.ask(
-                json!({ "op": "load", "path": plain(path), "name": name }),
+                json!({ "op": "load", "path": plain(path), "xml": xml, "name": name }),
                 LOAD_TIMEOUT,
             )?;
             self.build = Some(serde_json::from_value(v).context("PoB's build answer")?);
@@ -790,7 +794,15 @@ mod tests {
         let err = calc.load(&broken).map(|_| ()).unwrap_err();
         println!("broken build: {err:#}");
         assert!(calc.alive());
+        // The same build in a folder whose name the ANSI code page can't
+        // spell: read by the app and sent whole, so PoB loads it too.
+        let odd = cache.path().join("Документы ビルド");
+        std::fs::create_dir_all(&odd).unwrap();
+        let copy = odd.join("build.xml");
+        std::fs::copy(&path, &copy).unwrap();
+        let from_odd = calc.load(&copy).unwrap().clone();
         let b = calc.load(&path).unwrap().clone();
+        assert_eq!(from_odd, b, "the same build either way");
         println!("{b:?}");
         let ring = "Item Class: Rings\nRarity: Rare\nTest Coil\nRuby Ring\n--------\nItem Level: 80\n--------\n+25% to Fire Resistance (implicit)\n--------\n+80 to maximum Life\n+30% to Cold Resistance\n";
         let slots = calc.compare(ring).unwrap();

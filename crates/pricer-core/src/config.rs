@@ -218,9 +218,23 @@ impl Config {
             .filter(|k| !KEYS.iter().any(|(key, _)| key == k) && !RETIRED.contains(&k.as_str()))
             .cloned()
             .collect();
-        let config: Config = table
-            .try_into()
-            .map_err(|e: toml::de::Error| ConfigError::Syntax(e.message().to_owned()))?;
+        let config: Config = table.clone().try_into().map_err(|e: toml::de::Error| {
+            // Serde's message doesn't name the key ("invalid type: string,
+            // expected u32"): the key that fails alone is the one.
+            let culprit = KEYS.iter().map(|(key, _)| *key).find(|key| {
+                table.get(*key).is_some_and(|value| {
+                    let alone = toml::Table::from_iter([((*key).to_owned(), value.clone())]);
+                    alone.try_into::<Config>().is_err()
+                })
+            });
+            match culprit {
+                Some(key) => ConfigError::Invalid {
+                    key,
+                    problem: e.message().to_owned(),
+                },
+                None => ConfigError::Syntax(e.message().to_owned()),
+            }
+        })?;
         config.validate()?;
         Ok(Parsed {
             config,
@@ -237,6 +251,27 @@ impl Config {
         table.extend(changes);
         let text = toml::to_string(&table).expect("a table always serializes");
         Config::from_toml(&text)
+    }
+
+    /// `after`'s changes from `before`, made to `on_disk`: the keys this
+    /// program changed take its values, every other key keeps what the file
+    /// holds (it may have been edited by hand since the program read it).
+    pub fn merged(before: &Config, after: &Config, on_disk: &Config) -> Config {
+        let table = |c: &Config| toml::Table::try_from(c).expect("a Config always serializes");
+        let (before, wanted) = (table(before), table(after));
+        let mut out = table(on_disk);
+        for (key, value) in &wanted {
+            if before.get(key) != Some(value) {
+                out.insert(key.clone(), value.clone());
+            }
+        }
+        // A key this program cleared (an option set to none) goes too.
+        for key in before.keys().filter(|k| !wanted.contains_key(*k)) {
+            out.remove(key);
+        }
+        toml::Value::Table(out)
+            .try_into()
+            .unwrap_or_else(|_| after.clone())
     }
 
     /// The config as the file's text: one `key = value` line each, in [`KEYS`]
@@ -479,6 +514,47 @@ overlay_timeout_secs = 8
     }
 
     #[test]
+    fn a_value_of_the_wrong_kind_names_its_key() {
+        let e =
+            Config::from_toml("league = \"Standard\"\nalert_move_pct = \"lots\"\n").unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                ConfigError::Invalid {
+                    key: "alert_move_pct",
+                    ..
+                }
+            ),
+            "{e}"
+        );
+        assert!(e.to_string().starts_with("alert_move_pct: "), "{e}");
+    }
+
+    #[test]
+    fn a_save_keeps_keys_edited_by_hand_meanwhile() {
+        let before = Config::default();
+        // The app moved the Market button...
+        let after = Config {
+            market_x: 300,
+            ..before.clone()
+        };
+        // ...while the file got a league by hand.
+        let on_disk = Config {
+            league: "Standard".into(),
+            ..before.clone()
+        };
+        let saved = Config::merged(&before, &after, &on_disk);
+        assert_eq!(saved.market_x, 300, "the app's change");
+        assert_eq!(saved.league, "Standard", "the hand edit");
+        // A key both changed: the app's value.
+        let both = Config {
+            league: "Hardcore".into(),
+            ..before.clone()
+        };
+        assert_eq!(Config::merged(&before, &both, &on_disk).league, "Hardcore");
+    }
+
+    #[test]
     fn the_copy_keys_are_refused_as_the_hotkey() {
         for copy in ["Ctrl+Alt+C", "alt + control + KeyC", "CmdOrCtrl+Option+c"] {
             assert!(is_copy_keys(copy), "{copy}");
@@ -513,11 +589,21 @@ overlay_timeout_secs = 8
                 ..
             }
         ));
+        // Values of the wrong kind name their key too.
         assert!(matches!(
             err("listing_status = \"cheap\""),
-            ConfigError::Syntax(_)
+            ConfigError::Invalid {
+                key: "listing_status",
+                ..
+            }
         ));
-        assert!(matches!(err("stat_range_pct = -1"), ConfigError::Syntax(_)));
+        assert!(matches!(
+            err("stat_range_pct = -1"),
+            ConfigError::Invalid {
+                key: "stat_range_pct",
+                ..
+            }
+        ));
         assert!(matches!(err("not toml at all"), ConfigError::Syntax(_)));
     }
 

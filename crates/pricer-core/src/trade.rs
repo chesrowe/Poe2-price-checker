@@ -614,8 +614,24 @@ where
 /// `GET /api/trade2/fetch/{ids}?query={id}`.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct FetchResponse {
-    #[serde(default)]
+    /// One listing that can't be read is `None`, like one the site left
+    /// out: the rest of the fetch is kept.
+    #[serde(default, deserialize_with = "each_or_none")]
     pub result: Vec<Option<FetchResult>>,
+}
+
+/// A list read item by item: one that doesn't fit is `None`, not the
+/// whole list's failure.
+fn each_or_none<'de, D, T>(d: D) -> Result<Vec<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let values: Vec<serde_json::Value> = Vec::deserialize(d)?;
+    Ok(values
+        .into_iter()
+        .map(|v| serde_json::from_value(v).ok())
+        .collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -1027,7 +1043,8 @@ mod tests {
             "price":{"type":"~price","amount":3,"currency":"exalted"},"whisper":"hi"},
             "item":{"ilvl":80,"corrupted":true,"explicitMods":["+5 to Strength",{"description":"+6 to Dexterity","hash":"h"}],
             "typeLine":"Rider Bow","somethingNew":1}},
-            {"id":"b","listing":{},"item":{}}]}"#;
+            {"id":"b","listing":{},"item":{}},
+            {"id":"c","listing":{"price":"oops"},"item":{"ilvl":"high"}}]}"#;
         let r: FetchResponse = serde_json::from_str(json).unwrap();
         assert!(r.result[0].is_none());
         let a = r.result[1].as_ref().unwrap();
@@ -1047,6 +1064,7 @@ mod tests {
             ["+5 to Strength", "+6 to Dexterity"]
         );
         assert!(r.result[2].as_ref().unwrap().listing.price.is_none());
+        assert!(r.result[3].is_none(), "one garbled listing, not the fetch");
     }
 
     #[test]

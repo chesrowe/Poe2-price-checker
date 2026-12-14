@@ -413,7 +413,10 @@ tab an hour, the same answers the window uses). A favourite that moved
 and the hourly look off) is listed at the top of Market at a glance,
 "Price moves since you last looked", and the Market button shows how many
 in a red dot. "Seen" clears them: today's prices become the new mark. A
-newly starred row starts from its price then.
+newly starred row starts from its price then. Prices are measured in your
+display currency, so the divine's own moves don't flag every favourite, and
+a new league starts every mark again (so does the first run of this
+version: marks saved before it had no currency).
 
 **Recent checks:** the last 50 items you priced, newest first, are kept
 (in `history.json` in the cache folder, so they last between runs) and
@@ -509,6 +512,10 @@ What needs checking by hand, on Windows and in game, is listed in
 written with the defaults on first run. Set `contact_email` before using trade
 searches: it goes in every request's User-Agent, and the app sends no trade
 request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
+You can edit the file while the overlay runs: when the overlay saves (the
+Settings, or a dragged Market button) it changes only the keys it changed,
+over the file as it is then. A value of the wrong kind is reported with its
+key (`alert_move_pct: invalid type …`).
 
 | Key | Default | Meaning |
 | --- | --- | --- |

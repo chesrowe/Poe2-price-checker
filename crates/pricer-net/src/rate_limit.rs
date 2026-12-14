@@ -68,7 +68,13 @@ pub fn read_headers(header: impl Fn(&str) -> Option<String>) -> Option<ServerLim
     let mut rules = Vec::new();
     for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
         let name = name.to_ascii_lowercase();
-        let limits = parse_triples(&header(&format!("x-rate-limit-{name}"))?)?;
+        // A rule without (or with a garbled) header is left out alone: the
+        // others, and their penalties, still count.
+        let Some(limits) = header(&format!("x-rate-limit-{name}")).and_then(|h| parse_triples(&h))
+        else {
+            tracing::warn!(rule = %name, "a rate-limit rule without its limits");
+            continue;
+        };
         let states = header(&format!("x-rate-limit-{name}-state")).and_then(|s| parse_triples(&s));
         for (i, (max_hits, period, penalty)) in limits.into_iter().enumerate() {
             let rule = Rule {
@@ -128,10 +134,18 @@ pub struct SavedRule {
     pub hits_unix_ms: Vec<u64>,
 }
 
-/// `Retry-After` in seconds, as GGG sends it.
+/// `Retry-After` in seconds, as GGG sends it (at most a day: a bigger one
+/// is garbled, and mustn't overflow the clock).
 pub fn parse_retry_after(value: &str) -> Option<Duration> {
-    value.trim().parse::<u64>().ok().map(Duration::from_secs)
+    value
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .map(|s| Duration::from_secs(s).min(LONGEST_WAIT))
 }
+
+/// The longest any wait the server asks for is kept.
+pub const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Added to every period: the server's clock and ours, and the request's
 /// time in flight, differ (EE2's `apiLatencySeconds`).
@@ -311,18 +325,20 @@ impl Limiter {
                 .count() as u32;
             // The server saw more than we did (another program, or a restart):
             // count its hits as made just now, against this rule only.
-            for _ in counted..state.hits {
+            // (A count past the rule's limit adds nothing: it is spent.)
+            for _ in counted..state.hits.min(rule.max_hits.saturating_add(1)) {
                 self.server_only[i].push_back(now);
             }
             if !state.penalty_left.is_zero() {
-                self.block_until(now + state.penalty_left);
+                self.block_for(state.penalty_left, now);
             }
         }
     }
 
     /// Blocks the policy for `duration` (a 429's `Retry-After`).
     pub fn block_for(&mut self, duration: Duration, now: Instant) {
-        self.block_until(now + duration);
+        let duration = duration.min(LONGEST_WAIT);
+        self.block_until(now.checked_add(duration).unwrap_or(now));
     }
 
     fn block_until(&mut self, until: Instant) {
@@ -511,6 +527,41 @@ mod tests {
         );
         assert_eq!(parse_retry_after(" 42 "), Some(s(42)));
         assert_eq!(parse_retry_after("soon"), None);
+    }
+
+    #[test]
+    fn one_garbled_rule_leaves_the_others() {
+        let l = read_headers(headers(&[
+            ("X-Rate-Limit-Rules", "Ip,Account"),
+            ("X-Rate-Limit-Ip", "8:10:60"),
+            ("X-Rate-Limit-Ip-State", "9:10:60"),
+        ]))
+        .unwrap();
+        assert_eq!(l.rules.len(), 1, "Account has no header; Ip stays");
+        let mut limiter = Limiter::default();
+        let now = Instant::now();
+        limiter.update(&l, now);
+        assert_eq!(
+            limiter.blocked_until(now),
+            Some(now + s(60)),
+            "its penalty too"
+        );
+    }
+
+    #[test]
+    fn a_huge_wait_is_capped_not_an_overflow() {
+        assert_eq!(
+            parse_retry_after("18446744073709551615"),
+            Some(LONGEST_WAIT)
+        );
+        let mut l = Limiter::default();
+        let now = Instant::now();
+        l.block_for(Duration::MAX, now);
+        assert_eq!(l.blocked_until(now), Some(now + LONGEST_WAIT));
+        // A hit count far past the limit is the limit spent, not 4 billion hits.
+        let huge = limits("8:10:0", "4000000000:10:0");
+        l.update(&huge, now);
+        assert!(l.server_only[0].len() <= 9);
     }
 
     #[tokio::test(start_paused = true)]

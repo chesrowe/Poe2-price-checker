@@ -91,6 +91,11 @@ pub struct Row {
     /// What one is worth in divine orbs, for converting (needs the rates).
     #[serde(skip)]
     pub divines: Option<f64>,
+    /// What one is worth in the display currency itself, never switched to
+    /// divines (needs the rates): price-move alerts are measured in it, so
+    /// the divine's own moves don't move every favourite.
+    #[serde(skip)]
+    pub value: Option<Money>,
     /// The change over the last week, in percent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<f64>,
@@ -155,6 +160,8 @@ pub fn board(overview: &ExchangeOverview, rates: Option<&Rates>, display: &str) 
                     let v = r.to_primary(l.primary_value, primary)?;
                     Some(r.from_primary(v, "divine")?.amount)
                 }),
+                value: rates
+                    .and_then(|r| r.from_primary(r.to_primary(l.primary_value, primary)?, display)),
                 change: l.sparkline.as_ref().and_then(|s| s.total_change),
                 sparkline: l.sparkline.clone(),
                 volume: l.volume_primary_value.map(show),

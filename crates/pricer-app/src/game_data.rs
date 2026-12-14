@@ -14,6 +14,10 @@ use crate::icons;
 
 const FILE: &str = "data.json";
 
+/// Bumped when the way a table is read changes: the cache is read again
+/// from the game's files then, not only after a patch.
+const LAYOUT: &str = "1";
+
 /// What `data.json` holds: the tables, and which install and index they
 /// came from.
 #[derive(Serialize, Deserialize)]
@@ -37,7 +41,13 @@ pub fn file(cache_dir: &Path) -> PathBuf {
 /// found), from the cache when it is of the same index.
 pub fn load(game_dir: &str, cache_dir: &Path) -> Result<Loaded> {
     let game_dir = icons::install(game_dir)?;
-    let source = icons::stamp(&game_dir)?;
+    // The index, and what this build reads from it: a new table or layout
+    // makes the cache stale too.
+    let source = format!(
+        "{}layout {LAYOUT}: {}\n",
+        icons::stamp(&game_dir)?,
+        tables::ALL.join(", ")
+    );
     let path = file(cache_dir);
     let cached: Option<Cached> = std::fs::read(&path)
         .ok()

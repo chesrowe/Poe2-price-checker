@@ -70,7 +70,8 @@ pub fn capture(
 
     let mut clipboard =
         arboard::Clipboard::new().map_err(|e| CaptureError::Clipboard(e.to_string()))?;
-    let previous = clipboard.get_text().ok();
+    // Every format, not just text: an image or copied files come back too.
+    let previous = if restore { super::clip::save() } else { None };
     // SAFETY: a plain query.
     let before = unsafe { GetClipboardSequenceNumber() };
 
@@ -86,22 +87,34 @@ pub fn capture(
 
     let started = Instant::now();
     let mut text = None;
+    let mut changed = false;
     while started.elapsed() < COPY_WAIT {
         sleep(POLL);
         // SAFETY: a plain query.
-        if unsafe { GetClipboardSequenceNumber() } != before {
-            // The game may still be writing; give it a moment.
-            sleep(POLL);
+        changed = changed || unsafe { GetClipboardSequenceNumber() } != before;
+        if changed {
+            // The game may still have the clipboard open: tried until it
+            // can be read, within the wait.
             text = clipboard.get_text().ok();
-            break;
+            if text.is_some() {
+                break;
+            }
         }
     }
     tracing::debug!(elapsed = ?started.elapsed(), copied = text.is_some(), "clipboard");
-    if restore
-        && let Some(previous) = previous
-        && let Err(e) = clipboard.set_text(previous)
-    {
-        tracing::warn!(error = %e, "could not restore the clipboard");
+    match previous {
+        Some(previous) => {
+            if previous.incomplete {
+                tracing::info!(
+                    "part of the clipboard (a GDI format, or over 64 MB) couldn't be kept"
+                );
+            }
+            if let Err(e) = super::clip::restore(&previous) {
+                tracing::warn!(error = %e, "could not restore the clipboard");
+            }
+        }
+        None if restore => tracing::warn!("the clipboard couldn't be read, so it isn't put back"),
+        None => {}
     }
     let text = text
         .filter(|t| !t.trim().is_empty())

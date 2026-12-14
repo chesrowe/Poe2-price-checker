@@ -87,13 +87,21 @@ pub enum Policy {
     Exchange,
     /// The league and stat lists.
     Data,
+    /// Fetches with the user's session (live alerts' tokens). Kept apart
+    /// from anonymous fetches: GGG may add an `Account` rule to these
+    /// answers, which an anonymous fetch's rules would otherwise replace.
+    /// The `Ip` rule both count against is kept in step by the server's
+    /// state headers.
+    SessionFetch,
 }
 
 impl Policy {
     fn initial_limiter(self) -> Limiter {
         match self {
             // Until the server says otherwise, EE2's one per 5 s.
-            Policy::Search | Policy::Fetch | Policy::Exchange => Limiter::default(),
+            Policy::Search | Policy::Fetch | Policy::SessionFetch | Policy::Exchange => {
+                Limiter::default()
+            }
             // Start-up reads two lists; don't make it wait 5 s between them.
             Policy::Data => Limiter::new(vec![Rule {
                 max_hits: 4,
@@ -632,7 +640,7 @@ impl TradeClient for HttpTradeClient {
             .append_pair("query", search_id)
             .append_pair("realm", "poe2");
         let response: FetchResponse = self
-            .send_as(Policy::Fetch, Method::GET, url, None, Some(session))
+            .send_as(Policy::SessionFetch, Method::GET, url, None, Some(session))
             .await?;
         Ok(response.result.into_iter().flatten().collect())
     }

@@ -22,7 +22,6 @@ pub struct Settings {
     pub update_note: Option<(String, Option<String>)>,
     /// What an empty Game folder means here: the install found, or that
     /// none was (looked for once, when the window opens).
-    game_found: String,
     /// The Path of Building build in use, or why there is none (looked
     /// for once, when the window opens).
     pob_found: String,
@@ -57,7 +56,6 @@ impl Settings {
             session_status: String::new(),
             session_unreadable: None,
             update_note: None,
-            game_found: game_found_hint(pricer_bundle::locate::find(None).as_deref()),
             pob_found: pob_hint(&config.pob_build),
             pob_install: match crate::pob_calc::find(&config.pob_dir) {
                 Ok(dir) => format!("found: {}", dir.display()),
@@ -87,6 +85,28 @@ fn pob_hint(setting: &str) -> String {
 }
 
 /// The grey text in an empty Game folder field.
+/// The game's install as found, looked for once (`look_for_game`): every
+/// drive is tried, and a disconnected network drive can take seconds, which
+/// the Settings mustn't wait on.
+static GAME_FOUND: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Starts looking for the game's install, beside the app (at its start).
+pub fn look_for_game() {
+    std::thread::spawn(|| {
+        let _ = GAME_FOUND.set(game_found_hint(
+            pricer_bundle::locate::find(None).as_deref(),
+        ));
+    });
+}
+
+/// The grey text under the game folder field.
+fn game_found() -> String {
+    GAME_FOUND
+        .get()
+        .cloned()
+        .unwrap_or_else(|| "looking for the game's install...".to_owned())
+}
+
 fn game_found_hint(found: Option<&std::path::Path>) -> String {
     match found {
         Some(dir) => format!("found: {}", dir.display()),
@@ -207,7 +227,7 @@ pub(super) fn contents(
                 "Where Path of Exile 2 is installed (the folder holding Bundles2); \
                  its files give the currency icons. Empty: find the Steam install",
             );
-            ui.add(egui::TextEdit::singleline(&mut c.game_dir).hint_text(&s.game_found));
+            ui.add(egui::TextEdit::singleline(&mut c.game_dir).hint_text(game_found()));
             ui.end_row();
             ui.label("PoB build").on_hover_text(
                 "The Path of Building build whose gear the panel compares items with: \

@@ -307,7 +307,16 @@ impl Market {
     pub fn recheck(&mut self) {
         self.baselines.keep_only(&self.favourites);
         let rows = Self::favourite_rows(&self.boards, &self.favourites);
-        let (moves, added) = self.baselines.moves(&rows, self.alert_pct);
+        // The league the boards are of (all are asked of the same one).
+        let league = self
+            .boards
+            .values()
+            .find_map(|b| match b {
+                Loaded::Got { quote, .. } => Some(quote.league.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let (moves, added) = self.baselines.moves(&rows, self.alert_pct, &league);
         self.moves = moves;
         self.baselines_changed |= added;
     }
@@ -1237,16 +1246,17 @@ mod tests {
         let mut m = Market::new();
         m.favourites = vec!["Ritual:omen-of-light".to_owned()];
         m.alert_pct = 15;
+        m.baselines.league = "Standard".to_owned();
         m.baselines
             .seen
-            .insert("Ritual:omen-of-light".to_owned(), 1.0);
+            .insert("Ritual:omen-of-light".to_owned(), divines(1.0));
         let tab = m.wanted().unwrap();
         m.answered(tab, Ok(omen_board(2.0)));
         assert_eq!(m.moves.len(), 1);
         m.baselines_changed = false;
         m.seen();
         assert!(m.moves.is_empty());
-        assert_eq!(m.baselines.seen["Ritual:omen-of-light"], 2.0);
+        assert_eq!(m.baselines.seen["Ritual:omen-of-light"], divines(2.0));
         assert!(m.baselines_changed, "saved after");
         // Unstarring drops its mark.
         m.favourites.clear();
@@ -1306,6 +1316,13 @@ mod tests {
         assert_eq!((a.missed, a.missed_why), (0, None), "Reopen starts afresh");
     }
 
+    fn divines(amount: f64) -> Money {
+        Money {
+            amount,
+            currency: "divine".to_owned(),
+        }
+    }
+
     /// A Ritual board with one omen worth `divines`.
     fn omen_board(divines: f64) -> Box<MarketQuote> {
         Box::new(MarketQuote {
@@ -1320,6 +1337,7 @@ mod tests {
                         currency: "divine".to_owned(),
                     },
                     divines: Some(divines),
+                    value: None,
                     change: None,
                     sparkline: None,
                     volume: None,
@@ -1336,9 +1354,10 @@ mod tests {
         let mut m = Market::new();
         m.favourites = vec!["Ritual:omen-of-light".to_owned()];
         m.alert_pct = 15;
+        m.baselines.league = "Standard".to_owned();
         m.baselines
             .seen
-            .insert("Ritual:omen-of-light".to_owned(), 1.0);
+            .insert("Ritual:omen-of-light".to_owned(), divines(1.0));
         let tab = m.wanted().unwrap();
         m.answered(tab, Ok(omen_board(1.5)));
         assert_eq!(m.moves.len(), 1, "it moved 50%");

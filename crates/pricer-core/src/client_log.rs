@@ -330,6 +330,12 @@ fn chat(message: &str) -> Option<Event> {
         (channel, chars.as_str())
     };
     let (name, text) = rest.split_once(": ")?;
+    // `<GUILD> Name`: the guild's tag isn't part of the name (a whisper
+    // back goes to the name alone).
+    let name = match name.strip_prefix('<').and_then(|r| r.split_once("> ")) {
+        Some((_, bare)) if !bare.is_empty() => bare,
+        _ => name,
+    };
     Some(Event::Chat {
         channel,
         name: name.to_owned(),
@@ -378,11 +384,17 @@ static BUY_LISTED: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
-static BUY_UNPRICED: LazyLock<Regex> = LazyLock::new(|| {
+// Unpriced, the item is cut at its last " in " (an item may be named
+// "… in …"; a league isn't): before the stash part when there is one, so
+// a tab name or a note with " in " doesn't count.
+static BUY_UNPRICED_STASH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"^Hi, I would like to buy your (.+?) in (.+?)(?: \(stash tab "(.*?)"; position: left (\d+), top (\d+)\)(?: (.*))?)?\.?$"#,
+        r#"^Hi, I would like to buy your (.+) in ([^()"]+?) \(stash tab "(.*?)"; position: left (\d+), top (\d+)\)(?: (.*))?$"#,
     )
     .unwrap()
+});
+static BUY_UNPRICED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^Hi, I would like to buy your (.+) in ([^()"]+?)\.?$"#).unwrap()
 });
 static BULK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -418,7 +430,10 @@ pub fn buy_request(text: &str) -> Option<BuyRequest> {
         });
         (c, price, 4)
     } else {
-        (BUY_UNPRICED.captures(text)?, None, 2)
+        let c = BUY_UNPRICED_STASH
+            .captures(text)
+            .or_else(|| BUY_UNPRICED.captures(text))?;
+        (c, None, 2)
     };
     let group = |i: usize| c.get(league + i).map(|m| m.as_str());
     let stash = match (group(1), group(2), group(3)) {
@@ -793,6 +808,21 @@ mod tests {
         let r = buy_request("Hi, I would like to buy your Ruby Ring in Standard (stash tab \"x\"; position: left 3, top 7)").unwrap();
         assert_eq!((r.item.as_str(), r.price), ("Ruby Ring", None));
 
+        // Unpriced, an item named "… in …", a tab and a note with " in ".
+        let r = buy_request("Hi, I would like to buy your Blood in the Eyes Hunter Hood in Standard (stash tab \"dump in here\"; position: left 3, top 7) I'm in town").unwrap();
+        assert_eq!(r.item, "Blood in the Eyes Hunter Hood");
+        assert_eq!(r.league, "Standard");
+        assert_eq!(r.stash.unwrap().tab, "dump in here");
+        assert_eq!(r.note, "I'm in town");
+        let r = buy_request(
+            "Hi, I would like to buy your Blood in the Eyes Hunter Hood in Rise of the Abyssal",
+        )
+        .unwrap();
+        assert_eq!(
+            (r.item.as_str(), r.league.as_str()),
+            ("Blood in the Eyes Hunter Hood", "Rise of the Abyssal")
+        );
+
         let r = buy_request("Hi, I would like to buy your Blood in the Eyes Hunter Hood listed for 5 chaos in Standard (stash tab \"x\"; position: left 3, top 7)").unwrap();
         assert_eq!(r.item, "Blood in the Eyes Hunter Hood");
         assert_eq!(r.league, "Standard");
@@ -812,6 +842,20 @@ mod tests {
             buy_request("Hi there, I would like to buy you pariah's embrace"),
             None
         );
+    }
+
+    #[test]
+    fn a_guild_tag_isnt_part_of_the_name() {
+        let chat = |m: &str| match chat(m) {
+            Some(Event::Chat { name, text, .. }) => (name, text),
+            e => panic!("{e:?}"),
+        };
+        assert_eq!(
+            chat("@From <GUILD> SomeBuyer: hi"),
+            ("SomeBuyer".into(), "hi".into())
+        );
+        assert_eq!(chat("&<ABC> Mate: gg"), ("Mate".into(), "gg".into()));
+        assert_eq!(chat("#Plain: hello"), ("Plain".into(), "hello".into()));
     }
 
     #[test]

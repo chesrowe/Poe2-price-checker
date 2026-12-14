@@ -279,6 +279,44 @@ async fn tokens_are_fetched_one_at_a_time_and_ids_ten_at_a_time() {
 }
 
 #[tokio::test]
+async fn a_burst_past_the_queue_is_reported_not_fetched() {
+    let trade = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(fetch_answer(200, r#"{"result":[]}"#))
+        .mount(&trade)
+        .await;
+    // 25 tokens at once: each is a fetch of its own, paced by the limits.
+    let events = run_live(
+        &trade,
+        vec![
+            r#"{"auth":true}"#,
+            r#"{"count":25,"result":["t0","t1","t2","t3","t4","t5","t6","t7","t8","t9","t10","t11","t12","t13","t14","t15","t16","t17","t18","t19","t20","t21","t22","t23","t24"]}"#,
+        ],
+    )
+    .await;
+    assert_eq!(
+        fetched(&trade).await.len(),
+        20,
+        "the first 20 wait their turn"
+    );
+    let failed: usize = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::FetchFailed { listings, error } => {
+                assert!(error.contains("not fetched"), "{error}");
+                Some(*listings)
+            }
+            _ => None,
+        })
+        .sum();
+    assert_eq!(failed, 5, "{events:?}");
+    assert!(
+        matches!(events.last(), Some(Event::Ended(None))),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_failed_fetch_is_counted_and_the_socket_stays_open() {
     let trade = MockServer::start().await;
     Mock::given(method("GET"))

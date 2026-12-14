@@ -45,14 +45,35 @@ pub fn save(path: &Path, config: &Config) -> Result<()> {
     write_atomically(path, config.to_toml().as_bytes())
 }
 
+/// Saves what this program changed (`before` -> `after`) over the file as
+/// it is now, so a key edited by hand while the program ran is kept. A file
+/// that can't be read (gone, or broken) is written from `after`. Returns
+/// what was saved, which the program uses from then on.
+pub fn save_merged(path: &Path, before: &Config, after: &Config) -> Result<Config> {
+    let on_disk = fs::read_to_string(path)
+        .ok()
+        .and_then(|text| Config::from_toml(&text).ok())
+        .map(|parsed| parsed.config);
+    let config = match on_disk {
+        Some(disk) => Config::merged(before, after, &disk),
+        None => after.clone(),
+    };
+    save(path, &config)?;
+    Ok(config)
+}
+
 /// Writes `bytes` to `path` the same safe way: a temporary file beside it
 /// (`<name>.tmp`), flushed to disk, then renamed over the old one.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
+    // A name of its own (this process, this write): two writers of one
+    // file, or of `a.png` and `a.json`, never share a temp file.
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
+    tmp.push(format!(".{}-{n}.tmp", std::process::id()));
     let tmp = std::path::PathBuf::from(tmp);
     let mut file = fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
     file.write_all(bytes)?;
@@ -95,7 +116,36 @@ mod tests {
         save(&path, &config).unwrap();
         save(&path, &config).unwrap(); // over an existing file too
         assert_eq!(load_or_create(&path).unwrap().config, config);
-        assert!(!path.with_extension("toml.tmp").exists());
+        let left: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "no temp file is left: {left:?}");
+    }
+
+    #[test]
+    fn a_merged_save_keeps_the_files_own_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let running = Config::default();
+        save(&path, &running).unwrap();
+        // Edited by hand while the app runs.
+        let text = fs::read_to_string(&path).unwrap();
+        let text = text.replace("league = \"\"", "league = \"Standard\"");
+        assert!(text.contains("league = \"Standard\""), "{text}");
+        fs::write(&path, text).unwrap();
+        // The app saves a change of its own.
+        let changed = Config {
+            market_y: 120,
+            ..running.clone()
+        };
+        let saved = save_merged(&path, &running, &changed).unwrap();
+        assert_eq!((saved.league.as_str(), saved.market_y), ("Standard", 120));
+        assert_eq!(load_or_create(&path).unwrap().config, saved);
+        // A broken file: written from the app's config.
+        fs::write(&path, "league = [").unwrap();
+        assert_eq!(save_merged(&path, &running, &changed).unwrap(), changed);
     }
 
     #[test]

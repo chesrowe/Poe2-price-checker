@@ -113,7 +113,9 @@ crates/
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market button and window; look.rs:
-                                       the game's look (game_look)
+                                       the game's look (game_look); clip.rs:
+                                       the clipboard, every format, kept
+                                       and put back around a copy
     assets/, build.rs                  the icon: poe2-pricer.ico, put into the exe
                                        on Windows (embed-resource), every size
                                        Windows asks for; the tray and windows

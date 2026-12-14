@@ -8,6 +8,7 @@
 //! again by itself (rule 4: no retry loops); the overlay offers to. A
 //! challenge page (Cloudflare) is reported, never worked around (rule 10).
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -121,7 +122,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 /// Runs a live search until its socket closes or fails, calling `report`
 /// with what happens. `base` is the trade site (or a stand-in), `fetch`
 /// the client its listings are fetched with.
-pub async fn run<T: TradeClient>(
+pub async fn run<T: TradeClient + Sync>(
     base: &str,
     user_agent: &str,
     session: &Session,
@@ -154,17 +155,56 @@ pub async fn run<T: TradeClient>(
     let (mut write, mut read) = socket.split();
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
+    // Fetches wait here and run one at a time beside the socket, which is
+    // read and pinged meanwhile: a burst of new listings (each token is a
+    // fetch, paced by the rate limits) mustn't starve it until the site
+    // drops it.
+    let mut queue: VecDeque<(Vec<String>, bool)> = VecDeque::new();
+    let mut current: Option<Fetching<'_>> = None;
+    // The socket has ended (why, if not closed by the site): what was
+    // announced is still fetched, then the end is reported.
+    let mut ended: Option<Option<String>> = None;
     loop {
+        if current.is_none()
+            && let Some((chunk, tokens)) = queue.pop_front()
+        {
+            current = Some(Box::pin(async move {
+                let fetched = if tokens {
+                    fetch.fetch_live(search_id, &chunk[0], session).await
+                } else {
+                    fetch.fetch(search_id, &chunk).await
+                };
+                (chunk.len(), fetched)
+            }));
+        }
+        if current.is_none()
+            && let Some(why) = ended.take()
+        {
+            return report(Event::Ended(why));
+        }
         tokio::select! {
-            _ = ping.tick() => {
-                if let Err(e) = write.send(tungstenite::Message::Ping(Vec::new().into())).await {
-                    return report(Event::Ended(Some(format!("the live search stopped: {e}"))));
+            (listings, fetched) = async { current.as_mut().expect("guarded").await }, if current.is_some() => {
+                current = None;
+                match fetched {
+                    Ok(found) => report(Event::Found(found)),
+                    Err(e) => report(Event::FetchFailed { listings, error: e.to_string() }),
                 }
             }
-            frame = read.next() => {
+            _ = ping.tick(), if ended.is_none() => {
+                if let Err(e) = write.send(tungstenite::Message::Ping(Vec::new().into())).await {
+                    ended = Some(Some(format!("the live search stopped: {e}")));
+                }
+            }
+            frame = read.next(), if ended.is_none() => {
                 let text = match frame {
-                    None | Some(Ok(tungstenite::Message::Close(_))) => return report(Event::Ended(None)),
-                    Some(Err(e)) => return report(Event::Ended(Some(format!("the live search stopped: {e}")))),
+                    None | Some(Ok(tungstenite::Message::Close(_))) => {
+                        ended = Some(None);
+                        continue;
+                    }
+                    Some(Err(e)) => {
+                        ended = Some(Some(format!("the live search stopped: {e}")));
+                        continue;
+                    }
                     Some(Ok(tungstenite::Message::Text(text))) => text,
                     Some(Ok(_)) => continue,
                 };
@@ -187,17 +227,15 @@ pub async fn run<T: TradeClient>(
                         // session they were sent to (fetch_live); ids ten, anonymous.
                         let batch = if tokens { 1 } else { 10 };
                         for chunk in ids.chunks(batch) {
-                            let fetched = if tokens {
-                                fetch.fetch_live(search_id, &chunk[0], session).await
-                            } else {
-                                fetch.fetch(search_id, chunk).await
-                            };
-                            match fetched {
-                                Ok(found) => report(Event::Found(found)),
-                                Err(e) => report(Event::FetchFailed {
+                            if queue.len() >= QUEUED_MOST {
+                                // Fetching them all would take minutes; the
+                                // trade site shows them.
+                                report(Event::FetchFailed {
                                     listings: chunk.len(),
-                                    error: e.to_string(),
-                                }),
+                                    error: format!("over {QUEUED_MOST} fetches waiting: not fetched"),
+                                });
+                            } else {
+                                queue.push_back((chunk.to_vec(), tokens));
                             }
                         }
                     }
@@ -207,6 +245,15 @@ pub async fn run<T: TradeClient>(
         }
     }
 }
+
+/// A fetch under way: how many listings it asks for, and its answer.
+type Fetching<'a> = std::pin::Pin<
+    Box<dyn Future<Output = (usize, Result<Vec<FetchResult>, NetError>)> + Send + 'a>,
+>;
+
+/// The most fetches waiting at once; past it, new listings are reported as
+/// not fetched.
+const QUEUED_MOST: usize = 20;
 
 /// Opens the socket: TCP, TLS for `wss`, then the handshake with the
 /// session cookie, the app's User-Agent (rule 5) and the site's Origin.

@@ -11,6 +11,7 @@
 //! running and shows again without the window library activating it.
 
 mod capture;
+mod clip;
 mod harness;
 mod look;
 mod market;
@@ -338,6 +339,8 @@ impl App {
             app.preview = Some(preview::State::new(job));
             return Ok(app);
         }
+        // The Settings' hint for the game folder, found beside the app.
+        settings::look_for_game();
         if harness.is_some() {
             app.harness = harness;
             return Ok(app);
@@ -1483,10 +1486,13 @@ impl App {
     /// Changes the config (`what` names it, for the log) and saves it; an
     /// open Settings window gets the change too.
     fn change_config(&mut self, what: &str, change: impl Fn(&mut Config)) {
-        let mut config = self.config();
+        let before = self.config();
+        let mut config = before.clone();
         change(&mut config);
-        if let Err(e) = crate::config_file::save(&self.paths.config_file, &config) {
-            tracing::warn!(error = %e, "could not save {what}");
+        // Over the file as it is: a key edited by hand meanwhile stays.
+        match crate::config_file::save_merged(&self.paths.config_file, &before, &config) {
+            Ok(saved) => config = saved,
+            Err(e) => tracing::warn!(error = %e, "could not save {what}"),
         }
         if let Some(settings) = &mut self.settings {
             change(&mut settings.config);
@@ -1534,19 +1540,29 @@ impl App {
                 if hotkey_changed && self.hotkeys.is_some() && !self.register_hotkey(&config.hotkey)
                 {
                     settings.status = format!("Not saved. {}", self.hotkey_status);
-                } else if let Err(e) = crate::config_file::save(&self.paths.config_file, &config) {
-                    settings.status = format!("Could not save: {e:#}");
-                    if hotkey_changed {
-                        self.register_hotkey(&old_hotkey);
-                    }
                 } else {
-                    let look_changed = config.game_look != self.config().game_look;
-                    *self.shared.config.lock().unwrap() = (*config).clone();
-                    self.worker.reload(&config);
-                    if look_changed {
-                        self.refresh_look(ctx);
+                    // Over the file as it is: a key edited by hand meanwhile, and
+                    // not changed here, stays.
+                    let before = self.config();
+                    match crate::config_file::save_merged(&self.paths.config_file, &before, &config)
+                    {
+                        Err(e) => {
+                            settings.status = format!("Could not save: {e:#}");
+                            if hotkey_changed {
+                                self.register_hotkey(&old_hotkey);
+                            }
+                        }
+                        Ok(saved) => {
+                            let look_changed = saved.game_look != before.game_look;
+                            *self.shared.config.lock().unwrap() = saved.clone();
+                            self.worker.reload(&saved);
+                            if look_changed {
+                                self.refresh_look(ctx);
+                            }
+                            settings.config = saved;
+                            settings.status = format!("Saved. {}", self.hotkey_status);
+                        }
                     }
-                    settings.status = format!("Saved. {}", self.hotkey_status);
                 }
                 self.settings = Some(settings);
             }

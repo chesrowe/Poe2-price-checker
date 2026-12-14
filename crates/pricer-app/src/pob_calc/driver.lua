@@ -7,7 +7,7 @@
 --
 -- It answers one JSON object a line on standard input, one JSON object a
 -- line on standard output:
---   {"op":"load","path":"<build.xml>"}  -> {"ok":true,"skill":...,"main":{...}}
+--   {"op":"load","path":"<build.xml>","xml":"<its text>"} -> {"ok":true,"skill":...,"main":{...}}
 --   {"op":"compare","item":"<copy>"}    -> {"ok":true,"slots":[...]}
 -- Anything PoB prints goes to standard error. Files may be written and
 -- removed only under POE2_PRICER_CALC_DIR (PoB's settings live there, not
@@ -302,10 +302,16 @@ end
 local ops = {}
 
 function ops.load(req)
-	local f, err = raw_open(req.path, "r")
-	if not f then error("can't read " .. tostring(req.path) .. ": " .. tostring(err), 0) end
-	local xml = f:read("*a")
-	f:close()
+	-- The build's text comes in the request (read by the app: LuaJIT opens
+	-- paths in the ANSI code page, which can't name every folder); a path
+	-- alone is read here.
+	local xml = req.xml
+	if not xml then
+		local f, err = raw_open(req.path, "r")
+		if not f then error("can't read " .. tostring(req.path) .. ": " .. tostring(err), 0) end
+		xml = f:read("*a")
+		f:close()
+	end
 	-- An earlier error's prompt stays until a key dismisses it, and none
 	-- ever will here: clear it, or every load after would fail with it.
 	__mainObject__.promptMsg = nil
