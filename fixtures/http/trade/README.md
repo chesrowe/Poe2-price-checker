@@ -7,7 +7,8 @@ these files are **written by hand** in the shape the website's own calls return
 
 - `search.json`: `POST /api/trade2/search/poe2/{league}`
 - `fetch.json`: `GET /api/trade2/fetch/{ids}?query={id}`, one entry `null`
-  (a listing gone since the search)
+  (a listing gone since the search). Prices are whole amounts, as the site
+  takes no fractions (it once had a listing at 0.5 divine, now 2 chaos)
 - `error_body.json`: an error object, which the site can send with HTTP 200
 - `leagues.json`: `GET /api/trade2/data/leagues`
 - `stats.json`: `GET /api/trade2/data/stats`, cut to a few entries

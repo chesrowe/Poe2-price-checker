@@ -97,7 +97,8 @@ UNIQUES = {
 }
 
 # The varied listings, in order: (seller, price, currency). A seller named
-# twice in a row at one price is one listing shown "x2".
+# twice in a row at one price is one listing shown "x2". Amounts are whole:
+# the trade site takes no fractions (it rounds 4.5 divines off).
 VARIED = [
     ("Ada", 20, "exalted"),
     ("Ada", 20, "exalted"),
@@ -105,9 +106,9 @@ VARIED = [
     ("Cy", 30, "exalted"),
     ("Cy", 30, "exalted"),
     ("Cy", 30, "exalted"),
-    ("Dee", 0.01, "divine"),
+    ("Dee", 1, "divine"),
     ("Eli", 45, "exalted"),
-    ("Fen", 0.0125, "annul"),
+    ("Fen", 1, "annul"),
     ("Gus", 60, "exalted"),
     ("Hal", 75, "exalted"),
     ("Ivy", 90, "exalted"),

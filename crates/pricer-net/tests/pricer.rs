@@ -226,7 +226,7 @@ async fn a_rare_is_searched_fetched_and_summed_up() {
         .collect();
     assert_eq!(
         shown,
-        ["2 ex", "3 ex", "454 ex", "1 div"],
+        ["2 ex", "3 ex", "358 ex", "1 div"],
         "converted, sorted, the unpriced one left out"
     );
     assert_eq!(s.lowest.as_ref().unwrap().to_string(), "2 ex");
@@ -570,11 +570,7 @@ async fn without_poe_ninja_prices_stay_as_listed() {
         .iter()
         .map(|l| l.price.to_string())
         .collect();
-    assert_eq!(
-        listed,
-        ["3 ex", "0.5 div", "2 ex", "1 div"],
-        "the site's order"
-    );
+    assert_eq!(listed, ["3 ex", "2 c", "2 ex", "1 div"], "the site's order");
     assert!(quote.summary.listings.iter().all(|l| l.shown.is_none()));
     assert_eq!(quote.summary.estimate, None, "mixed currencies, no rates");
 }
