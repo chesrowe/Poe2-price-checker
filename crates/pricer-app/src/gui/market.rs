@@ -527,10 +527,25 @@ pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<
     )
 }
 
+/// The name of tab `tab`, as its button says.
+fn tab_name(tab: usize) -> &'static str {
+    match tab {
+        RECENT => "Recent checks",
+        FAVOURITES => "Favourites",
+        LIVE => "Live",
+        i => TABS.get(i).map_or("Market at a glance", |t| t.label),
+    }
+}
+
 /// The market's contents: in its window, or in the panel for `preview`.
 /// The list is at most `height` tall (it fills its window otherwise).
 pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> Option<MarketUse> {
     let mut used = None;
+    // Dressed as currency, in the game's look: its header bar names the tab.
+    super::look::set_dress(ui.ctx(), None);
+    if super::look::current(ui.ctx()).is_some() {
+        super::look::heading(ui, tab_name(m.tab));
+    }
     if !m.moves.is_empty() {
         used = moves(ui, &m.moves, m.alert_pct);
     }
@@ -573,7 +588,7 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             .hint_text("Filter by name")
             .desired_width(f32::INFINITY),
     );
-    ui.separator();
+    super::look::separator(ui);
     let filter = m.filter.to_lowercase();
     if m.tab == LIVE {
         for a in &mut m.live {
@@ -723,7 +738,7 @@ fn live(ui: &mut Ui, alerts: &[LiveAlert], icons: &mut Icons, height: f32) -> Op
                             ui.end_row();
                         }
                     });
-                ui.separator();
+                super::look::separator(ui);
             }
         });
     used

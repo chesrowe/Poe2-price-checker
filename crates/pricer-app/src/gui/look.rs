@@ -3,9 +3,10 @@
 //! cache. Without them (not extracted yet, no install, or `game_look` off)
 //! the panel keeps egui's fonts and plain lines.
 //!
-//! The art is loaded once ([`load`]) and handed to each frame through the
-//! context ([`set_frame`]), so the panel's functions draw a separator in the
-//! item's colours without being handed anything.
+//! The art is loaded once ([`load`]) and handed to what is drawn through the
+//! context ([`set_art`], [`set_dress`]), so the panel's and the Market's
+//! functions draw a separator in the item's colours (the Market's: currency)
+//! without being handed anything.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -139,43 +140,55 @@ pub fn dress(rarity: &Rarity) -> Dress {
     }
 }
 
-/// What a frame draws with: the art, and the item's dress.
+/// What is drawn with: the art, and the dress of what is shown.
 #[derive(Clone)]
 struct Frame {
     art: Arc<Art>,
     dress: Dress,
 }
 
-fn frame_id() -> egui::Id {
-    egui::Id::unique("game look")
+fn art_id() -> egui::Id {
+    egui::Id::unique("game look art")
 }
 
-/// Hands this frame the art (when loaded) and the item's dress; with no
-/// item, the plain currency dress.
-pub fn set_frame(ctx: &egui::Context, art: Option<&Arc<Art>>, item: Option<&ParsedItem>) {
+fn dress_id() -> egui::Id {
+    egui::Id::unique("game look dress")
+}
+
+/// Hands the art to everything drawn from now on (none: the plain look).
+pub fn set_art(ctx: &egui::Context, art: Option<&Arc<Art>>) {
     ctx.data_mut(|d| {
         if let Some(art) = art {
-            let frame = Frame {
-                art: Arc::clone(art),
-                dress: dress(item.map_or(&Rarity::Currency, |i| &i.rarity)),
-            };
-            d.insert_temp(frame_id(), frame);
+            d.insert_temp(art_id(), Arc::clone(art));
         } else {
-            d.remove::<Frame>(frame_id());
+            d.remove::<Arc<Art>>(art_id());
         }
     });
 }
 
-fn frame(ctx: &egui::Context) -> Option<Frame> {
-    ctx.data(|d| d.get_temp::<Frame>(frame_id()))
+/// Dresses what is drawn next for `item` (none: as currency, the Market's).
+pub fn set_dress(ctx: &egui::Context, item: Option<&ParsedItem>) {
+    let dress = dress(item.map_or(&Rarity::Currency, |i| &i.rarity));
+    ctx.data_mut(|d| d.insert_temp(dress_id(), dress));
 }
 
-/// The item's dress, when the game's art is drawn this frame.
+fn frame(ctx: &egui::Context) -> Option<Frame> {
+    ctx.data(|d| {
+        Some(Frame {
+            art: d.get_temp::<Arc<Art>>(art_id())?,
+            dress: d
+                .get_temp::<Dress>(dress_id())
+                .unwrap_or(dress(&Rarity::Currency)),
+        })
+    })
+}
+
+/// The dress of what is drawn, when the game's art is there.
 pub fn current(ctx: &egui::Context) -> Option<Dress> {
     frame(ctx).map(|f| f.dress)
 }
 
-/// A line between sections: the game's, in the item's colours, or egui's.
+/// A line between sections: the game's, in the dress's colours, or egui's.
 pub fn separator(ui: &mut Ui) {
     let Some(f) = frame(ui.ctx()) else {
         ui.separator();
@@ -191,6 +204,25 @@ pub fn separator(ui: &mut Ui) {
     egui::Image::new(texture).paint_at(ui, line);
 }
 
+/// A one-line header bar across the width, `text` centred in it in the
+/// dress's colour (the Market's title row). Without the art, a plain
+/// heading.
+pub fn heading(ui: &mut Ui, text: &str) {
+    let Some(f) = frame(ui.ctx()) else {
+        ui.label(egui::RichText::new(text).strong().size(15.0));
+        return;
+    };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), egui::Sense::hover());
+    let Some(room) = paint_bar(ui, f.dress.bar, rect) else {
+        return;
+    };
+    let font = egui::FontId::new(17.0, small_caps());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, f.dress.colour);
+    let at = room.center() - galley.size() / 2.0;
+    ui.painter_at(room).galley(at, galley, f.dress.colour);
+}
 /// Paints the header bar `kind` across `rect`: its ends at their own
 /// shape, its middle stretched between them. Gives the room between the
 /// ends' ornaments.

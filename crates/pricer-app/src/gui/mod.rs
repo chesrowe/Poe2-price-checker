@@ -655,7 +655,8 @@ impl App {
                                 .strong()
                                 .size(15.0),
                         );
-                        ui.separator();
+                        look::set_dress(ui.ctx(), None);
+                        look::separator(ui);
                         self.market_clicked =
                             market::contents(ui, &mut self.market, &mut self.icons, 560.0);
                         return None;
@@ -679,7 +680,7 @@ impl App {
                         Art::Shown(art) => Some(art.as_str()),
                         Art::Waiting | Art::None => None,
                     };
-                    look::set_frame(ui.ctx(), self.look.as_ref(), open.item.as_ref());
+                    look::set_dress(ui.ctx(), open.item.as_ref());
                     panel::draw(
                         ui,
                         open.item.as_ref(),
@@ -1469,6 +1470,7 @@ impl App {
         let on = self.config().game_look;
         let fonts = look::set_fonts(ctx, &self.paths.cache_dir, on);
         self.look = look::load(ctx, &self.paths.cache_dir, on);
+        look::set_art(ctx, self.look.as_ref());
         tracing::debug!(on, fonts, art = self.look.is_some(), "game look");
     }
 

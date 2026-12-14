@@ -1,5 +1,5 @@
 {
-  "about": "The game's look: a unique's name in the game's header bar (read from its files), still named in one line for the harness; game_look off, the plain title row.",
+  "about": "The game's look: a unique's name in the game's header bar (read from its files), still named in one line for the harness; the Market in the currency dress; game_look off, the plain title row.",
   "needs": ["game"],
   "steps": [
     {"price": "../../fixtures/items/ee2_unique_item.txt"},
@@ -9,6 +9,12 @@
     {"click": "wiki"},
     {"expect_opened": "poe2wiki.net"},
     {"shot": "game-look.png"},
+    {"market": "Omens"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/game_look/art", "equals": true}},
+    {"shot": "market-look.png"},
+    {"price": "../../fixtures/items/ee2_unique_item.txt"},
+    {"wait": "ready"},
     {"config": {"game_look": false}},
     {"wait_ms": 300},
     {"expect_state": {"path": "/game_look/art", "equals": false}},
