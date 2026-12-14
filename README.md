@@ -372,7 +372,9 @@ browser): paste it in Settings' "Live search alerts". Anyone with it can
 act as you on pathofexile.com, and GGG's terms don't allow giving it to
 tools; it's your account and your call. It is stored encrypted for your
 Windows account (DPAPI, `session.dat` beside the cache folder), never in
-the config or the logs, and sent only to the trade site's live search;
+the config or the logs, and sent only to the trade site's live search (the
+socket, and the fetch of each listing it announces, which the site refuses
+without the session that received it);
 "Forget" deletes it and stops the alerts opened with it (so does saving a
 different session; "Reopen" uses the new one). "Live alert" again on a
 search being watched just shows it (on an ended one, it reopens it). At

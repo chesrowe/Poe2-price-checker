@@ -35,9 +35,12 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    personal-use tool, knowing GGG's terms don't allow sharing it). It is
    stored encrypted with Windows DPAPI in its own file (`session.dat`),
    never in the config, a log, a test or a fixture; it is sent only to the
-   trade site's live-search socket; live searches open only when the user
-   asks, never reopen by themselves, and stop at a few at once. Everything
-   else (searches, fetches) stays anonymous.
+   trade site's live-search socket and with the fetch of each token that
+   socket announces (the site refuses a token fetched without the session
+   it was sent to: "Token is invalid"; the user allowed this on
+   2026-12-14); live searches open only when the user asks, never reopen by
+   themselves, and stop at a few at once. Everything else (searches,
+   fetches) stays anonymous.
 8. **Per price check:** at most three searches (the first; again as
    `available` if instant buyout finds fewer than 5; again without the
    lowest-tier mod if nothing matches). Then fetches of 10, in order, until

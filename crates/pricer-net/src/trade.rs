@@ -24,6 +24,7 @@ use tokio::time::Instant;
 use crate::cache::{DiskCache, DiskEntry, TtlCache};
 use crate::error::NetError;
 use crate::http::{self, network};
+use crate::live::Session;
 use crate::rate_limit::{Limiter, Rule, Snapshot, parse_retry_after, read_headers};
 
 const SERVICE: &str = "the trade site";
@@ -160,6 +161,17 @@ pub trait TradeClient {
         search_id: &str,
         ids: &[String],
     ) -> impl Future<Output = Result<Vec<FetchResult>, NetError>> + Send;
+    /// Fetches a live alert's token as [`Self::fetch`] does, but with the
+    /// user's session and `realm=poe2`: the site refuses a token fetched
+    /// without the session it was sent to ("Token is invalid", seen
+    /// 2026-12-14; PoE2 live tools send it too). The user allowed this use
+    /// of the POESESSID on 2026-12-14 (rule 7); nothing else sends it.
+    fn fetch_live(
+        &self,
+        search_id: &str,
+        token: &str,
+        session: &Session,
+    ) -> impl Future<Output = Result<Vec<FetchResult>, NetError>> + Send;
 }
 
 pub struct HttpTradeClient {
@@ -225,12 +237,26 @@ impl HttpTradeClient {
     }
 
     /// Sends one request under `policy`'s limits and reads the JSON answer.
+    /// Anonymous: no cookie (rule 7).
     async fn send<T: DeserializeOwned>(
         &self,
         policy: Policy,
         method: Method,
         url: Url,
         body: Option<String>,
+    ) -> Result<T, NetError> {
+        self.send_as(policy, method, url, body, None).await
+    }
+
+    /// [`Self::send`], with the user's session as a cookie when given: only
+    /// for a live alert's token fetch ([`TradeClient::fetch_live`]).
+    async fn send_as<T: DeserializeOwned>(
+        &self,
+        policy: Policy,
+        method: Method,
+        url: Url,
+        body: Option<String>,
+        session: Option<&Session>,
     ) -> Result<T, NetError> {
         let reserved_at = {
             let mut limiters = self.limiters.lock().unwrap();
@@ -254,6 +280,17 @@ impl HttpTradeClient {
             request = request
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body);
+        }
+        if let Some(session) = session {
+            let mut cookie =
+                reqwest::header::HeaderValue::from_str(&format!("POESESSID={}", session.expose()))
+                    .map_err(|_| NetError::Unexpected {
+                        service: SERVICE,
+                        message: "the session can't go in a cookie".into(),
+                    })?;
+            // Kept out of any debug print of the request.
+            cookie.set_sensitive(true);
+            request = request.header(reqwest::header::COOKIE, cookie);
         }
         self.sent.fetch_add(1, Ordering::Relaxed);
         let response = request.send().await;
@@ -480,6 +517,23 @@ impl TradeClient for HttpTradeClient {
         let results: Vec<FetchResult> = response.result.into_iter().flatten().collect();
         self.fetches.lock().unwrap().insert(key, results.clone());
         Ok(results)
+    }
+
+    async fn fetch_live(
+        &self,
+        search_id: &str,
+        token: &str,
+        session: &Session,
+    ) -> Result<Vec<FetchResult>, NetError> {
+        // A token is new each time: nothing to reuse, nothing kept.
+        let mut url = self.url(FETCH_PATH, &[token]);
+        url.query_pairs_mut()
+            .append_pair("query", search_id)
+            .append_pair("realm", "poe2");
+        let response: FetchResponse = self
+            .send_as(Policy::Fetch, Method::GET, url, None, Some(session))
+            .await?;
+        Ok(response.result.into_iter().flatten().collect())
     }
 }
 

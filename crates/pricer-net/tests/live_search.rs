@@ -227,6 +227,39 @@ async fn tokens_are_fetched_one_at_a_time_and_ids_ten_at_a_time() {
         matches!(events.last(), Some(Event::Ended(None))),
         "{events:?}"
     );
+
+    // A token is fetched with the session it was sent to and realm=poe2
+    // (the site refuses it otherwise); ids, like every other fetch, are
+    // fetched anonymously.
+    for request in trade.received_requests().await.unwrap() {
+        let path = request.url.path().to_owned();
+        let cookie = request
+            .headers
+            .get("cookie")
+            .map(|v| v.to_str().unwrap().to_owned());
+        let realm = request
+            .url
+            .query_pairs()
+            .find(|(k, _)| k == "realm")
+            .map(|(_, v)| v.into_owned());
+        let query = request
+            .url
+            .query_pairs()
+            .find(|(k, _)| k == "query")
+            .map(|(_, v)| v.into_owned());
+        assert_eq!(query.as_deref(), Some("Q1"), "{path}");
+        if path.ends_with("/t1") || path.ends_with("/t2") {
+            assert_eq!(
+                cookie.as_deref(),
+                Some("POESESSID=0123456789abcdef"),
+                "{path}"
+            );
+            assert_eq!(realm.as_deref(), Some("poe2"), "{path}");
+        } else {
+            assert_eq!(cookie, None, "{path}: ids go without the session");
+            assert_eq!(realm, None, "{path}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -1,7 +1,8 @@
 //! Live search alerts: the trade site's live-search socket for a search,
 //! opened with the user's own POESESSID (the user's decision, 2026-12-12;
 //! see CLAUDE.md rule 7), and the new listings it announces, fetched
-//! through the trade client (so under its rate limits).
+//! through the trade client (so under its rate limits): a token with the
+//! same session, as the site requires (the user's decision, 2026-12-14).
 //!
 //! The socket is opened once. When it closes or fails it is not opened
 //! again by itself (rule 4: no retry loops); the overlay offers to. A
@@ -182,10 +183,16 @@ pub async fn run<T: TradeClient>(
                         )));
                     }
                     Message::New { ids, tokens } => {
-                        // Tokens one a fetch (two in one were refused), ids ten.
+                        // Tokens one a fetch (two in one were refused), with the
+                        // session they were sent to (fetch_live); ids ten, anonymous.
                         let batch = if tokens { 1 } else { 10 };
                         for chunk in ids.chunks(batch) {
-                            match fetch.fetch(search_id, chunk).await {
+                            let fetched = if tokens {
+                                fetch.fetch_live(search_id, &chunk[0], session).await
+                            } else {
+                                fetch.fetch(search_id, chunk).await
+                            };
+                            match fetched {
                                 Ok(found) => report(Event::Found(found)),
                                 Err(e) => report(Event::FetchFailed {
                                     listings: chunk.len(),

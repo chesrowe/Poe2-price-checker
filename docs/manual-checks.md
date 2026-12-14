@@ -110,6 +110,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       unique, a gem and a currency (seen in mock `preview` pictures for ten
       fixtures on 2026-12-12, extracted from this PC's install).
 - [ ] After a game patch, the icons are extracted again (the log says so).
+- [ ] A live alert's new listing is fetched and shown. On 2026-12-14 the
+      alert opened but its listing was refused ("Token is invalid"): tokens
+      were fetched without the session. Now each is fetched with it and
+      `realm=poe2`, as other PoE2 live tools do; not yet seen working.
 - [ ] Live alerts on a second PC (the user had trouble on 2026-12-14; what
       happened not yet known). Since then: the socket tries the site's IPv6
       and IPv4 addresses together (it tried them one at a time, so a hung
