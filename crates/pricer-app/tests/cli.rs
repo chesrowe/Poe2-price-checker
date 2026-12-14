@@ -36,12 +36,12 @@ fn config_writes_the_defaults_once_then_reads_the_file() {
 fn a_broken_config_fails_with_its_path() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
-    std::fs::write(&path, "overlay_timeout_secs = 0\n").unwrap();
+    std::fs::write(&path, "stat_range_pct = 101\n").unwrap();
     let out = pricer(&["config", "--config", path.to_str().unwrap()]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("config.toml") && stderr.contains("overlay_timeout_secs"),
+        stderr.contains("config.toml") && stderr.contains("stat_range_pct"),
         "{stderr}"
     );
 }

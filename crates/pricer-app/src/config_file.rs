@@ -111,7 +111,7 @@ mod tests {
             save(
                 &path,
                 &Config {
-                    overlay_timeout_secs: 0,
+                    stat_range_pct: 101,
                     ..Config::default()
                 }
             )

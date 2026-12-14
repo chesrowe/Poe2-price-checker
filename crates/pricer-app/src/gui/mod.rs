@@ -45,7 +45,6 @@ use win::Window;
 use worker::{Anchor, ToUi, Worker};
 
 /// Physical pixels between the cursor and the panel.
-const CURSOR_OFFSET: i32 = 16;
 /// The height, in points, the panel is laid out in (the window then fits it).
 const PANEL_ROOM: f32 = 4000.0;
 /// Where the idle panel waits.
@@ -123,7 +122,6 @@ fn launch(
 struct Shared {
     config: Mutex<Config>,
     hotkey_id: AtomicU32,
-    panel_up: AtomicBool,
     /// The game (or one of our windows) is the foreground window: the
     /// Market button shows only then.
     game_in_front: AtomicBool,
@@ -142,9 +140,7 @@ struct Open {
     art: Art,
     content: Content,
     anchor: Anchor,
-    opened: Instant,
-    entered: bool,
-    /// Clicked: it stays when the pointer leaves.
+    /// Clicked (the harness checks this; the panel closes only by its x).
     focused: bool,
     /// It has the keyboard, taken from the game while a text box is being
     /// typed in (and given back the moment none is).
@@ -208,6 +204,8 @@ struct App {
     market_button: Option<Window>,
     /// A click in the Market drawn in the panel, done after drawing.
     market_clicked: Option<market::MarketUse>,
+    /// The panel's title being dragged, followed until it settles.
+    panel_drag: market::Drag,
     /// The Path of Building build items are compared with.
     pob: crate::pob::Watched,
     /// Path of Building's own calculations (a helper process).
@@ -242,7 +240,6 @@ impl App {
         let shared = Arc::new(Shared {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
-            panel_up: AtomicBool::new(false),
             game_in_front: AtomicBool::new(false),
         });
 
@@ -303,6 +300,7 @@ impl App {
             next_alert: 1,
             market_button: None,
             market_clicked: None,
+            panel_drag: market::Drag::default(),
             settings_clicked: None,
             pob: crate::pob::Watched::default(),
             calc: {
@@ -316,7 +314,6 @@ impl App {
             .unwrap_or_default();
         if let Some(job) = job {
             let anchor = Anchor {
-                cursor: job.at,
                 area: win::work_area_at(job.at.0, job.at.1),
             };
             match job.market {
@@ -483,7 +480,6 @@ impl App {
                     anchor,
                 ));
             }
-            ToUi::HotkeyAgain => self.close(),
             ToUi::IconsReady => self.icons.forget(),
             ToUi::Market { tab, result } => self.market.answered(tab, result),
             ToUi::Update(result) => {
@@ -567,7 +563,6 @@ impl App {
         // A harness run opens panels where its script says, not by the mouse.
         let (x, y) = self.harness.as_ref().map_or_else(win::cursor, Harness::at);
         let anchor = Anchor {
-            cursor: (x, y),
             area: win::work_area_at(x, y),
         };
         self.price_text_at(text, anchor);
@@ -589,9 +584,6 @@ impl App {
     fn show_panel(&mut self, ui: &mut egui::Ui) {
         let Some(window) = self.window else { return };
         let ctx = ui.ctx().clone();
-        let timeout = Duration::from_secs(u64::from(self.config().overlay_timeout_secs));
-        // A preview or harness run keeps the panel up without a pointer.
-        let previewing = self.preview.is_some() || self.harness.is_some();
         let harnessed = self.harness.is_some();
         let force_tooltip = self.preview.as_ref().and_then(|p| p.job().hover_row);
         let config = self.config();
@@ -646,7 +638,8 @@ impl App {
                 frame.show(ui, |ui| {
                     ui.set_width(panel::WIDTH);
                     if matches!(open.content, Content::Market) {
-                        ui.label(
+                        panel::drag_title(
+                            ui,
                             egui::RichText::new("Market at a glance")
                                 .strong()
                                 .size(15.0),
@@ -693,20 +686,24 @@ impl App {
             .inner;
         let action = shown.inner;
 
-        // Size the window to the panel and keep it by the cursor.
+        // Size the window to the panel, at its saved place.
         let ppp = ctx.pixels_per_point();
         let panel_rect = shown.response.rect;
         let px = |points: f32| (points * ppp).ceil() as i32;
         let panel_size = (px(panel_rect.width()), px(panel_rect.height()));
-        let area = open.anchor.area.unwrap_or(win::Area {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1080,
-        });
+        let saved = (config.panel_x, config.panel_y);
+        let area = win::work_area_at(saved.0, saved.1)
+            .or(open.anchor.area)
+            .unwrap_or(win::Area {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            });
         // Placed by the panel alone, so a tooltip never moves it (out from
-        // under the pointer, which would close the tooltip and move it back).
-        let (x, y) = win::panel_position(open.anchor.cursor, panel_size, CURSOR_OFFSET, area);
+        // under the pointer, which would close the tooltip and move it back);
+        // kept on the screen nearest its saved place.
+        let (x, y) = win::keep_inside(saved, panel_size, area);
         // A listing's tooltip can only be drawn inside the window: the window
         // grows down to hold it, as far as the screen goes, then up, with the
         // panel drawn lower in it so it stays where it is on the screen.
@@ -727,7 +724,32 @@ impl App {
             ctx.request_discard("room for a listing's tooltip");
         }
         let (y, size) = (y - above, (panel_size.0, height));
-        if open.placed != Some((x, y, size.0, size.1)) {
+        // Dragged by its title: the window manager moves it, and where it
+        // settles is saved (and the panel opens there from then on).
+        let drag_started = panel::take_drag(&ctx) && !harnessed;
+        if drag_started {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        let at = ctx.input(|i| i.viewport().outer_rect).map(|r| {
+            let px = |v: f32| (v * ppp).round() as i32;
+            (px(r.min.x), px(r.min.y) + above)
+        });
+        let used = market::ButtonUse {
+            clicked: false,
+            drag_started,
+            at,
+        };
+        if let Some(moved) = self.panel_drag.step(&used, saved, Instant::now()) {
+            self.save_panel_position(moved);
+        }
+        let dragging = self.panel_drag.active();
+        if dragging {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if !dragging && open.placed != Some((x, y, size.0, size.1)) {
             tracing::debug!(w = size.0, h = size.1, "sizing the panel's window");
             win::place(window, x, y, size.0, size.1);
             open.placed = Some((x, y, size.0, size.1));
@@ -736,13 +758,8 @@ impl App {
         // A click keeps the panel open; it takes the keyboard (and the
         // foreground) from the game only while a text box is typed in, so
         // buttons, ticks and tabs leave the game in front.
-        let (hovered, pressed, escape) = ctx.input(|i| {
-            (
-                i.pointer.hover_pos().is_some(),
-                i.pointer.any_pressed(),
-                i.key_pressed(egui::Key::Escape),
-            )
-        });
+        let (hovered, pressed) =
+            ctx.input(|i| (i.pointer.hover_pos().is_some(), i.pointer.any_pressed()));
         if pressed && hovered {
             open.focused = true;
         }
@@ -759,19 +776,12 @@ impl App {
                 }
             }
         }
-        open.entered |= hovered;
-        // A preview stays until its screenshot is taken.
-        let left = !previewing && open.entered && !hovered && !open.focused;
-        let timed_out = !previewing && !open.entered && open.opened.elapsed() >= timeout;
 
         if let Content::Error {
             retry_at: Some(_), ..
         }
         | Content::Pricing = open.content
         {
-            ctx.request_repaint_after(Duration::from_millis(250));
-        }
-        if !open.entered {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
 
@@ -839,7 +849,6 @@ impl App {
                     self.worker.search_exact(open.id, item);
                 }
             }
-            None if escape || left || timed_out => self.close(),
             None => {}
         }
     }
@@ -857,8 +866,6 @@ impl Open {
             item,
             content,
             anchor,
-            opened: Instant::now(),
-            entered: false,
             focused: false,
             keyboard: false,
             placed: None,
@@ -1141,9 +1148,6 @@ impl eframe::App for App {
             self.harness = Some(harness);
         }
         self.show_market(&ctx);
-        self.shared
-            .panel_up
-            .store(self.open.is_some(), Ordering::Relaxed);
 
         self.show_settings(&ctx);
     }
@@ -1401,6 +1405,13 @@ impl App {
     }
 
     /// Keeps where the Market button was dragged to, in the config file.
+    fn save_panel_position(&mut self, (x, y): (i32, i32)) {
+        self.change_config("the panel's place", |c| {
+            c.panel_x = x;
+            c.panel_y = y;
+        });
+    }
+
     fn save_market_position(&mut self, x: i32, y: i32) {
         self.change_config("the Market button's place", |c| {
             c.market_x = x;
@@ -1548,15 +1559,11 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
                 if event.id() != shared.hotkey_id.load(Ordering::Relaxed) || event.state() != HotKeyState::Pressed {
                     continue;
                 }
-                if shared.panel_up.load(Ordering::Relaxed) {
-                    worker.hotkey_again();
-                    continue;
-                }
                 let config = shared.config.lock().unwrap().clone();
                 let started = Instant::now();
                 match capture::capture(&config.window_title, capture::main_key_vk(&config.hotkey), config.restore_clipboard) {
                     Ok(captured) => {
-                        let anchor = Anchor { cursor: captured.cursor, area: win::work_area_of(captured.game) };
+                        let anchor = Anchor { area: win::work_area_of(captured.game) };
                         match pricer_core::parse(&captured.text) {
                             Ok(item) => {
                                 tracing::info!(elapsed = ?started.elapsed(), name = %item.name, "captured");
@@ -1570,7 +1577,7 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
                     }
                     Err(e) => {
                         let (x, y) = win::cursor();
-                        worker.fail(Anchor { cursor: (x, y), area: win::work_area_at(x, y) }, e.to_string());
+                        worker.fail(Anchor { area: win::work_area_at(x, y) }, e.to_string());
                     }
                 }
             }

@@ -117,14 +117,17 @@ pub fn draw(
         pob,
     } = beside;
     let mut action = None;
+    // The title row moves the panel: its picture, its name and the room
+    // between the name and the links.
     ui.horizontal(|ui| {
         if let Some(texture) = art.and_then(|a| icons.item(ui.ctx(), a)) {
-            item_picture(ui, &texture);
+            let picture = item_picture(ui, &texture);
+            drag_handle(ui, picture);
         }
         let title = item.map_or_else(|| "poe2-pricer".to_owned(), title);
-        ui.label(RichText::new(title).strong().size(15.0));
+        drag_title(ui, RichText::new(title).strong().size(15.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("x").on_hover_text("Close (Esc)").clicked() {
+            if ui.small_button("x").on_hover_text("Close").clicked() {
                 action = Some(Action::Close);
             }
             // Right to left: the last link sits next to the x.
@@ -143,6 +146,12 @@ pub fn draw(
                         Action::Open(link.url)
                     });
                 }
+            }
+            // The room left between the links and the name.
+            let room = ui.available_rect_before_wrap();
+            if room.width() > 0.0 {
+                let response = ui.allocate_rect(room, egui::Sense::drag());
+                drag_handle(ui, response);
             }
         });
     });
@@ -213,13 +222,43 @@ const PICTURE_PAD: f32 = 3.0;
 /// A little lighter than the panel, as the game's inventory cells are.
 const CELL: Color32 = Color32::from_rgb(30, 31, 38);
 
-fn item_picture(ui: &mut Ui, texture: &egui::TextureHandle) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(PICTURE, PICTURE), egui::Sense::hover());
+/// Remembered for the frame: a drag began on one of the panel's handles.
+const DRAG_ASKED: &str = "panel drag asked";
+
+/// Makes `response` a handle that moves the panel (a grab cursor; a drag
+/// on it is noted for [`take_drag`]).
+pub fn drag_handle(ui: &Ui, response: egui::Response) {
+    let response = response.on_hover_cursor(egui::CursorIcon::Grab);
+    if response.drag_started() {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::unique(DRAG_ASKED), true));
+    }
+}
+
+/// A heading that moves the panel when dragged (not selectable text).
+pub fn drag_title(ui: &mut Ui, text: RichText) {
+    let label = egui::Label::new(text)
+        .selectable(false)
+        .sense(egui::Sense::drag());
+    let response = ui.add(label);
+    drag_handle(ui, response);
+}
+
+/// Whether a drag began on a handle this frame (asked once).
+pub fn take_drag(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique(DRAG_ASKED)))
+        .unwrap_or(false)
+}
+
+fn item_picture(ui: &mut Ui, texture: &egui::TextureHandle) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(PICTURE, PICTURE), egui::Sense::drag());
     ui.painter().rect_filled(rect, 4.0, CELL);
     let [w, h] = texture.resolution().map(|v| v as f32);
     let scale = (PICTURE - 2.0 * PICTURE_PAD) / w.max(h);
     let size = egui::vec2(w * scale, h * scale);
     egui::Image::new(texture).paint_at(ui, egui::Rect::from_center_size(rect.center(), size));
+    response
 }
 
 fn title(item: &ParsedItem) -> String {

@@ -19,10 +19,10 @@ use eframe::egui;
 
 use super::win::Area;
 
-/// Where a check was asked for: the panel opens there.
+/// Where a check was asked for: the screen's work area, for a panel whose
+/// saved place is on no screen.
 #[derive(Debug, Clone, Copy)]
 pub struct Anchor {
-    pub cursor: (i32, i32),
     pub area: Option<Area>,
 }
 
@@ -57,8 +57,6 @@ pub enum ToUi {
         anchor: Anchor,
         message: String,
     },
-    /// The hotkey again while the panel is up: hide it.
-    HotkeyAgain,
     /// The currency icons on disk were checked or written: load them again.
     IconsReady,
     /// A "Market at a glance" tab's answer.
@@ -215,10 +213,6 @@ impl Worker {
             anchor,
             message: message.into(),
         });
-    }
-
-    pub fn hotkey_again(&self) {
-        self.send(ToUi::HotkeyAgain);
     }
 
     /// Prices an item, cancelling the check before it if it is still running.

@@ -139,7 +139,7 @@ pub(super) fn contents(
         ui.separator();
     }
     let c = &mut s.config;
-    ui.heading("Settings");
+    super::panel::drag_title(ui, egui::RichText::new("Settings").heading());
     if c.contact().is_none() {
         ui.label(
             "Welcome! Set a contact email below and press Save: the trade site and \
@@ -195,10 +195,6 @@ pub(super) fn contents(
             ui.label("Display currency")
                 .on_hover_text("A trade site currency id: exalted, chaos, divine...");
             ui.text_edit_singleline(&mut c.display_currency);
-            ui.end_row();
-            ui.label("Panel timeout (s)")
-                .on_hover_text("How long the panel stays if the mouse never goes over it");
-            ui.add(egui::DragValue::new(&mut c.overlay_timeout_secs).range(1..=120));
             ui.end_row();
             ui.label("Game folder").on_hover_text(
                 "Where Path of Exile 2 is installed (the folder holding Bundles2); \

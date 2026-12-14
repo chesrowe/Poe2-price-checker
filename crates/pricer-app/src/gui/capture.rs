@@ -23,7 +23,6 @@ const POLL: Duration = Duration::from_millis(10);
 pub struct Captured {
     pub text: String,
     pub game: Window,
-    pub cursor: (i32, i32),
 }
 
 #[derive(Debug)]
@@ -60,7 +59,6 @@ pub fn capture(
     if title != window_title {
         return Err(CaptureError::NotTheGame(title));
     }
-    let cursor = win::cursor();
     wait_released(hotkey_vk);
 
     let mut clipboard =
@@ -93,7 +91,7 @@ pub fn capture(
     let text = text
         .filter(|t| !t.trim().is_empty())
         .ok_or(CaptureError::NothingCopied)?;
-    Ok(Captured { text, game, cursor })
+    Ok(Captured { text, game })
 }
 
 fn key_down(vk: VIRTUAL_KEY) -> bool {

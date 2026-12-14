@@ -158,15 +158,30 @@ pub fn activate(window: Window) {
     let _ = unsafe { SetForegroundWindow(window.hwnd()) };
 }
 
-/// Where the panel goes: right of the cursor, or left of it if there is no
-/// room, inside `area`.
-pub fn panel_position(cursor: (i32, i32), size: (i32, i32), offset: i32, area: Area) -> (i32, i32) {
+/// `at` moved as little as it takes for a `size` window to fit in `area`.
+pub fn keep_inside(at: (i32, i32), size: (i32, i32), area: Area) -> (i32, i32) {
     let (w, h) = size;
-    let mut x = cursor.0 + offset;
-    if x + w > area.right {
-        x = cursor.0 - offset - w;
-    }
-    let x = x.clamp(area.left, (area.right - w).max(area.left));
-    let y = cursor.1.clamp(area.top, (area.bottom - h).max(area.top));
+    let x = at.0.clamp(area.left, (area.right - w).max(area.left));
+    let y = at.1.clamp(area.top, (area.bottom - h).max(area.top));
     (x, y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_place_is_kept_on_the_screen() {
+        let area = Area {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        assert_eq!(keep_inside((1300, 120), (480, 600), area), (1300, 120));
+        assert_eq!(keep_inside((1700, 900), (480, 600), area), (1440, 440));
+        assert_eq!(keep_inside((-50, -20), (480, 600), area), (0, 0));
+        // Bigger than the screen: its top left stays on it.
+        assert_eq!(keep_inside((300, 300), (2000, 1200), area), (0, 0));
+    }
 }

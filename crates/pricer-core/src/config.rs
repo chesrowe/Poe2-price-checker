@@ -27,8 +27,6 @@ pub struct Config {
     pub match_base_type: bool,
     /// Currency short id prices are shown in.
     pub display_currency: String,
-    /// Seconds the overlay stays up without being hovered.
-    pub overlay_timeout_secs: u32,
     /// The game's install folder (holding `Bundles2`), read for currency
     /// icons; empty means look in the usual Steam places.
     pub game_dir: String,
@@ -48,6 +46,10 @@ pub struct Config {
     /// the button to change it.
     pub market_x: i32,
     pub market_y: i32,
+    /// Where the price panel opens (its top left, in screen pixels); drag
+    /// its title row to change it.
+    pub panel_x: i32,
+    pub panel_y: i32,
     /// Market at a glance's favourites: `Category:id` (`Ritual:omen-of-light`).
     pub market_favourites: Vec<String>,
     /// Flag a favourite whose price moved this many percent since last
@@ -78,7 +80,6 @@ impl Default for Config {
             listing_status: ListingStatus::Securable,
             match_base_type: false,
             display_currency: "exalted".into(),
-            overlay_timeout_secs: 8,
             game_dir: String::new(),
             collapse_listings: true,
             wait_for_search: true,
@@ -93,6 +94,8 @@ impl Default for Config {
                 .collect(),
             market_x: 16,
             market_y: 240,
+            panel_x: 1300,
+            panel_y: 120,
             good_base_min: 10,
             market_favourites: Vec::new(),
             alert_move_pct: 15,
@@ -117,6 +120,10 @@ pub enum ListingStatus {
 /// Lines longer than this aren't lined up with the others' comments.
 const ALIGN_UP_TO: usize = 40;
 
+/// Keys an older version wrote, read without a word and dropped on the next
+/// save: `overlay_timeout_secs` (the panel now closes only by its x).
+const RETIRED: &[&str] = &["overlay_timeout_secs"];
+
 /// The comment written beside each key in the config file, in file order.
 /// Every serialized key has exactly one row (a test holds them together).
 const KEYS: &[(&str, &str)] = &[
@@ -129,7 +136,6 @@ const KEYS: &[(&str, &str)] = &[
     ("listing_status", "securable | available | online | any"),
     ("match_base_type", ""),
     ("display_currency", ""),
-    ("overlay_timeout_secs", ""),
     (
         "game_dir",
         "empty = find the Steam install (for currency icons)",
@@ -145,6 +151,11 @@ const KEYS: &[(&str, &str)] = &[
     ("market_button", "the Market button, for Market at a glance"),
     ("market_x", "where the Market button is; drag it to move it"),
     ("market_y", ""),
+    (
+        "panel_x",
+        "where the price panel opens (pixels); drag its title to move it",
+    ),
+    ("panel_y", ""),
     (
         "market_favourites",
         "starred in Market at a glance (click a star there)",
@@ -196,7 +207,7 @@ impl Config {
             toml::from_str(text).map_err(|e| ConfigError::Syntax(e.message().to_owned()))?;
         let unknown_keys = table
             .keys()
-            .filter(|k| !KEYS.iter().any(|(key, _)| key == k))
+            .filter(|k| !KEYS.iter().any(|(key, _)| key == k) && !RETIRED.contains(&k.as_str()))
             .cloned()
             .collect();
         let config: Config = table
@@ -294,9 +305,6 @@ impl Config {
         if self.display_currency.trim().is_empty() {
             return invalid("display_currency", "must not be empty");
         }
-        if self.overlay_timeout_secs == 0 {
-            return invalid("overlay_timeout_secs", "must be at least 1");
-        }
         Ok(())
     }
 
@@ -379,7 +387,6 @@ mod tests {
             listing_status: ListingStatus::Online,
             match_base_type: true,
             display_currency: "divine".into(),
-            overlay_timeout_secs: 30,
             game_dir: "D:/Games/Path of Exile 2".into(),
             collapse_listings: false,
             wait_for_search: false,
@@ -388,6 +395,8 @@ mod tests {
             waystone_want: Vec::new(),
             market_x: 900,
             market_y: -30,
+            panel_x: -1500,
+            panel_y: 40,
             good_base_min: 25,
             market_favourites: vec!["Ritual:omen-of-light".into()],
             alert_move_pct: 0,
@@ -415,6 +424,14 @@ overlay_timeout_secs = 8
     }
 
     #[test]
+    fn a_retired_key_is_read_without_a_word() {
+        let parsed = Config::from_toml("overlay_timeout_secs = 8\n").unwrap();
+        assert_eq!(parsed.config, Config::default());
+        assert!(parsed.unknown_keys.is_empty());
+        assert!(!parsed.config.to_toml().contains("overlay_timeout_secs"));
+    }
+
+    #[test]
     fn missing_keys_take_defaults_and_unknown_keys_are_reported() {
         let parsed = Config::from_toml("league = \"Standard\"\nhotkye = \"Ctrl+F\"\n").unwrap();
         assert_eq!(
@@ -434,13 +451,6 @@ overlay_timeout_secs = 8
             err("stat_range_pct = 101"),
             ConfigError::Invalid {
                 key: "stat_range_pct",
-                ..
-            }
-        ));
-        assert!(matches!(
-            err("overlay_timeout_secs = 0"),
-            ConfigError::Invalid {
-                key: "overlay_timeout_secs",
                 ..
             }
         ));

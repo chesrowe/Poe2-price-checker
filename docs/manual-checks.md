@@ -70,10 +70,20 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 ## M6: the overlay
 
 - [x] The panel appears by the cursor, and the game keeps keyboard focus.
+      (Since 2026-12-13 it opens at its saved place instead: see below.)
 - [x] The panel is opaque, its corners see-through, and closing it leaves
       nothing behind on screen.
-- [ ] It hides on the hotkey again, on leaving it after entering it, after 8 s
-      without a hover, and on Esc once clicked. (The hotkey is confirmed.)
+- [x] (Harness, 2026-12-13) The panel opens at `panel_x`/`panel_y`, a place
+      off every screen is pulled onto the nearest (x 99999 -> 5277 on a
+      screen ending at 6000), it stays through 9 s and the pointer coming
+      and going, a second check reuses it, and only its x closes it. The old
+      exe failed the place check (it opened by the cursor, x 216).
+- [ ] In game: drag the panel by its title row (picture, name, or the room
+      before the links): it follows, and the next check opens it where it
+      was dropped (saved in the config). The harness can't drag a real
+      window, so this is unchecked.
+- [ ] In game: the hotkey over another item with the panel up prices it in
+      the same panel (before, the hotkey closed it).
 - [ ] Unticking a stat and pressing Search searches again.
 - [ ] The tray menu's Settings, Reload data and Quit work.
 - [ ] With monitors at different scaling, the panel is placed and sized

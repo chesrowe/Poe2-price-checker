@@ -87,8 +87,11 @@ poe2-pricer                             # the overlay (Windows)
 ```
 
 The overlay: run the game in Windowed Fullscreen (nothing can be drawn over
-exclusive fullscreen), hover an item and press the hotkey. The panel opens by
-the cursor without taking the keyboard from the game. Clicking it (a tick, a
+exclusive fullscreen), hover an item and press the hotkey. The panel opens at
+its place (drag its title row, the item's picture or name, to move it; the
+place is kept) without taking the keyboard from the game. It stays until
+you press its x: pressing the hotkey over another item prices that one in
+the same panel. Clicking it (a tick, a
 button, a tab) keeps it open when the pointer leaves, and still leaves the
 game the keyboard; only typing in a box (a min or max) takes it, and it goes
 back to the game as soon as you click anything that isn't a box. As in EE2 ("smart initial search"), a rare or magic item or a gem
@@ -483,12 +486,12 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `listing_status` | `"securable"` | `securable` (instant buyout), `available` (instant buyout and in person), `online` or `any`. A `securable` search finding fewer than 5 is searched again as `available` |
 | `match_base_type` | `false` | Add the base type to rare searches |
 | `display_currency` | `"exalted"` | Currency prices are shown in |
-| `overlay_timeout_secs` | `8` | Seconds the overlay stays without a hover |
 | `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |
 | `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |
 | `wait_for_search` | `true` | Rare and magic items and gems wait for Search (EE2's smart initial search) |
 | `market_button` | `true` | Show the "Market" button (Market at a glance) |
 | `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
+| `panel_x`, `panel_y` | `1300`, `120` | Where the price panel opens (its top left, in pixels; kept on the nearest screen); dragging its title sets them. (`overlay_timeout_secs`, from before the panel closed only by its x, is read and dropped.) |
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |

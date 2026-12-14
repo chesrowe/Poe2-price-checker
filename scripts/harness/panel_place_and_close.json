@@ -1,0 +1,107 @@
+{
+  "about": "The panel opens at its saved place (kept on the screen), stays open whatever the pointer does or how long it waits, a new check prices in the same panel, and only its x closes it.",
+  "steps": [
+    {
+      "config": {
+        "panel_x": 400,
+        "panel_y": 300
+      }
+    },
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/window/0",
+        "equals": 400
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/window/1",
+        "equals": 300
+      }
+    },
+    {
+      "wait_ms": 9000
+    },
+    {
+      "move_to": [
+        100,
+        40
+      ]
+    },
+    {
+      "move_to": [
+        3000,
+        2000
+      ]
+    },
+    {
+      "wait_ms": 500
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "planned"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/window",
+        "exists": true
+      }
+    },
+    {
+      "price": "../../fixtures/items/rare_ruby_ring.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_text": "Test Coil, Ruby Ring"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/window/0",
+        "equals": 400
+      }
+    },
+    {
+      "config": {
+        "panel_x": 99999,
+        "panel_y": 300
+      }
+    },
+    {
+      "price": "../../fixtures/items/rare_ruby_ring.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/window/0",
+        "exists": true
+      }
+    },
+    {
+      "state": "offscreen.json"
+    },
+    {
+      "click": "x"
+    },
+    {
+      "wait_ms": 300
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content",
+        "exists": false
+      }
+    }
+  ]
+}

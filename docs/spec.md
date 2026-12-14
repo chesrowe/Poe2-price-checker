@@ -233,8 +233,8 @@ Use `eframe`/`egui` 0.38 with one borderless, transparent, always-on-top viewpor
 ### Window behavior
 
 - **Don't steal focus on show.** After creation, get the HWND through `raw-window-handle` and add `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` with `SetWindowLongPtrW`. Show it with `SW_SHOWNOACTIVATE`. The game keeps keyboard focus until the user clicks the panel.
-- **Position:** open at the cursor position (`GetCursorPos`) offset by 16 px right, then clamp to the monitor that contains the PoE2 window.
-- **Hide when:** the hotkey is pressed again, the mouse leaves the panel after having entered it, 8 s pass with no hover (`overlay_timeout_secs`), or Esc is pressed while the panel has focus.
+- **Position:** (the user changed this on 2026-12-13) open at a fixed place, `panel_x`/`panel_y`, kept on the monitor nearest it; the user moves it by dragging its title row, and the new place is saved.
+- **Hide when:** (the user changed this on 2026-12-13) only its x is pressed. The hotkey over another item prices it in the same panel; leaving it, waiting and Esc don't close it. (Before: the hotkey again, leaving it after entering, 8 s with no hover, `overlay_timeout_secs`, or Esc.)
 - **Idle state:** don't rely on `ViewportCommand::Visible(false)` to keep `update()` running. The capture/pricing pipeline runs off the UI thread and pushes results into shared state, then calls `ctx.request_repaint()`. If hidden viewports stop waking on Windows, fall back to a 1×1 transparent, mouse-passthrough window while idle.
 - **Tray icon** (`tray-icon`): Settings, Reload data, Quit. Settings opens a normal, focusable window.
 
@@ -319,7 +319,6 @@ stat_range_pct = 10
 listing_status = "securable"  # securable | available | online | any
 match_base_type = false
 display_currency = "exalted"
-overlay_timeout_secs = 8
 ```
 
 ## Milestones and acceptance criteria

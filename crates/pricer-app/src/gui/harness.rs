@@ -1418,7 +1418,6 @@ impl Harness {
 
     fn anchor(&self) -> Anchor {
         Anchor {
-            cursor: self.at,
             area: win::work_area_at(self.at.0, self.at.1),
         }
     }
