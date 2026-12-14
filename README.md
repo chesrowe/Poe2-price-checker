@@ -298,8 +298,9 @@ The panel also looks like the game's own tooltips, from the same files: the
 item's name sits in its rarity's header bar (a unique's or a rare's name over
 its base type) in Fontin SmallCaps and the rarity's colour, sections are
 parted by the rarity's separator line, and all text is Fontin SmallCaps, as
-the game's labels and buttons are. Market at a glance is dressed as currency:
-its header bar names the open tab. The font and the 4K tooltip art are extracted into the cache's `ui` folder when the
+the game's labels and buttons are. Market at a glance and the Settings are
+dressed as currency: the Market's header bar names the open tab, the
+Settings' bars name its sections. The font and the 4K tooltip art are extracted into the cache's `ui` folder when the
 overlay starts (about a second, once a patch) and never shipped. Untick
 "Use the game's fonts and tooltip frames" in Settings (`game_look`) for the
 plain look; without an install the panel looks plain anyway.

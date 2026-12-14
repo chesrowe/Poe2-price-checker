@@ -121,7 +121,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       rare, magic, normal and currency seen), sections parted by the
       rarity's separator, all text in Fontin SmallCaps; `game_look = false` gives the
       plain look back. Market at a glance: the currency header bar names
-      the tab, and its sections are parted by the currency separator.
+      the tab, and its sections are parted by the currency separator. The
+      Settings: header bars for Settings, Live search alerts and Try an
+      item, and the currency separators.
 - [ ] In game, the game's look on your screen's scaling: the header bar's
       ends meet its middle without a seam, and a long name shrinks to fit.
 - [ ] With Game folder empty, Settings shows "found: <the install>" in grey

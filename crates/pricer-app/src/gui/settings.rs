@@ -127,6 +127,8 @@ pub(super) fn contents(
     hotkey_status: &str,
 ) -> Outcome {
     let mut outcome = Outcome::Open;
+    // Dressed as currency, in the game's look: header bars and separators.
+    super::look::set_dress(ui.ctx(), None);
     if let Some((note, url)) = &s.update_note {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(note).strong());
@@ -136,10 +138,11 @@ pub(super) fn contents(
                 outcome = Outcome::OpenUrl(url.clone());
             }
         });
-        ui.separator();
+        super::look::separator(ui);
     }
     let c = &mut s.config;
-    super::panel::drag_title(ui, egui::RichText::new("Settings").heading());
+    let title = super::look::heading(ui, "Settings");
+    super::panel::drag_handle(ui, title);
     if c.contact().is_none() {
         ui.label(
             "Welcome! Set a contact email below and press Save: the trade site and \
@@ -276,8 +279,8 @@ pub(super) fn contents(
     ui.label(RichText::new(format!("Logs: {}", paths.log_dir.display())).small());
     ui.label(RichText::new(crate::NOT_AFFILIATED).small().weak());
 
-    ui.separator();
-    ui.heading("Live search alerts");
+    super::look::separator(ui);
+    super::look::heading(ui, "Live search alerts");
     ui.label(
         "A trade search's \"Live alert\" tells you as new listings appear. The trade site \
          only does that for a logged-in account, so it needs your POESESSID: the session \
@@ -325,8 +328,8 @@ pub(super) fn contents(
         ui.label(RichText::new(&s.session_status).small());
     }
 
-    ui.separator();
-    ui.heading("Try an item");
+    super::look::separator(ui);
+    super::look::heading(ui, "Try an item");
     ui.label(
         "Paste an item's text (in game: hover it, Ctrl+Alt+C) and price it here, no hotkey needed.",
     );

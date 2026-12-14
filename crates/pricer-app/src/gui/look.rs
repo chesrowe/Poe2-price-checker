@@ -205,23 +205,28 @@ pub fn separator(ui: &mut Ui) {
 }
 
 /// A one-line header bar across the width, `text` centred in it in the
-/// dress's colour (the Market's title row). Without the art, a plain
-/// heading.
-pub fn heading(ui: &mut Ui, text: &str) {
+/// dress's colour (the Market's and the Settings' headings). Without the
+/// art, a plain heading. Draggable (the Settings' title moves the panel)
+/// and named `text` for screen readers and the harness.
+pub fn heading(ui: &mut Ui, text: &str) -> egui::Response {
     let Some(f) = frame(ui.ctx()) else {
-        ui.label(egui::RichText::new(text).strong().size(15.0));
-        return;
+        let label = egui::Label::new(egui::RichText::new(text).heading())
+            .selectable(false)
+            .sense(egui::Sense::drag());
+        return ui.add(label);
     };
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), egui::Sense::hover());
-    let Some(room) = paint_bar(ui, f.dress.bar, rect) else {
-        return;
-    };
-    let font = egui::FontId::new(17.0, small_caps());
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, f.dress.colour);
-    let at = room.center() - galley.size() / 2.0;
-    ui.painter_at(room).galley(at, galley, f.dress.colour);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 40.0), egui::Sense::drag());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    if let Some(room) = paint_bar(ui, f.dress.bar, rect) {
+        let font = egui::FontId::new(17.0, small_caps());
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.to_owned(), font, f.dress.colour);
+        let at = room.center() - galley.size() / 2.0;
+        ui.painter_at(room).galley(at, galley, f.dress.colour);
+    }
+    response
 }
 /// Paints the header bar `kind` across `rect`: its ends at their own
 /// shape, its middle stretched between them. Gives the room between the
