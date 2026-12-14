@@ -130,10 +130,12 @@ pub fn weight(l: &Listing) -> f64 {
 
 /// Marks the listings that don't count (`left_out`) and estimates from the
 /// rest. `listings` are one a seller; they need comparable prices: converted
-/// by `rates`, or all in one currency.
+/// by `rates`, or all in one currency. On a `worthless` item the cheap
+/// listings are its price: none is left out as far below the rest.
 pub fn estimate(
     listings: &mut [Listing],
     price_fixed: bool,
+    worthless: bool,
     facts: SearchFacts,
     rates: Option<&Rates>,
     display: &str,
@@ -176,7 +178,8 @@ pub fn estimate(
 
     // The last big gap among the cheapest few: everything under it goes.
     let gap = (0..GAP_MOST.min(counted.len().saturating_sub(GAP_AFTER)))
-        .rfind(|&k| all[counted[k + 1]] >= GAP * all[counted[k]]);
+        .rfind(|&k| all[counted[k + 1]] >= GAP * all[counted[k]])
+        .filter(|_| !worthless);
     if let Some(k) = gap {
         for i in counted.drain(..=k) {
             listings[i].left_out = Some(LeftOut::FarBelow);
@@ -423,6 +426,7 @@ mod tests {
         let e = estimate(
             &mut s.listings,
             false,
+            false,
             SearchFacts::default(),
             Some(&rates()),
             "exalted",
@@ -436,6 +440,7 @@ mod tests {
         }
         let e = estimate(
             &mut s.listings,
+            false,
             false,
             SearchFacts::default(),
             Some(&rates()),

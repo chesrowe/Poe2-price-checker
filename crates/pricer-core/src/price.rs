@@ -229,10 +229,14 @@ pub struct Summary {
     /// Most listings ask for a token amount of some lesser currency: likely
     /// price fixing, which a filter on exalted and divine prices avoids.
     pub price_fixed: bool,
-    /// A low-level item, not a unique, most of whose listings ask the least
-    /// anyone asks: worth nothing much (not price fixing, which it isn't
-    /// then called).
+    /// Worth nothing much, and not price fixing (which it isn't then
+    /// called): a low-level item, not a unique, most of whose listings ask
+    /// the least anyone asks; or any item several sellers offer for one
+    /// Transmutation or Augmentation ([`Summary::floor_sellers`]).
     pub worthless: bool,
+    /// How many sellers ask the floor (one Transmutation, Augmentation, or
+    /// less); counted when they make the item worthless, else 0.
+    pub floor_sellers: usize,
     /// Mods the dearer listings have and the cheaper ones don't.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub drivers: Vec<crate::drivers::Driver>,
@@ -244,6 +248,30 @@ pub(crate) const PRICE_CURRENCIES: [&str; 3] = ["exalted", "divine", "chaos"];
 const FIXING_MIN_LISTINGS: usize = 8;
 /// ...and fewer than one in this many is priced in [`PRICE_CURRENCIES`].
 const FIXING_SHARE: usize = 4;
+
+/// The floor: what's asked for an item nobody wants, one of these or less.
+/// Several sellers there, at any item level, mean the item is worthless:
+/// not bait, and not price fixing (that is a token amount of a dearer
+/// currency, a regal say). The user's rule, 2026-12-14.
+const FLOOR_CURRENCIES: [&str; 4] = ["transmute", "aug", "transmutation-shard", "wisdom"];
+/// At least this many sellers at the floor...
+const FLOOR_SELLERS: usize = 3;
+/// ...and at least one listing in this many.
+const FLOOR_SHARE: usize = 3;
+
+/// How many sellers ask the floor, if they make the item worthless: at
+/// least [`FLOOR_SELLERS`], and a [`FLOOR_SHARE`]th of the listings.
+fn floor_sellers(listings: &[Listing]) -> usize {
+    let floor = listings
+        .iter()
+        .filter(|l| FLOOR_CURRENCIES.contains(&l.price.currency.as_str()) && l.price.amount <= 1.0)
+        .count();
+    if floor >= FLOOR_SELLERS && floor * FLOOR_SHARE >= listings.len() {
+        floor
+    } else {
+        0
+    }
+}
 
 /// Below this item level an item rolls only low tiers (the early
 /// campaign), so a floor price is what it's worth.
@@ -276,7 +304,13 @@ fn worthless(
 }
 
 /// What the panel and `check` say of a [`Summary::worthless`] item.
-pub fn worthless_text(plan: Option<&crate::query::QueryPlan>) -> String {
+pub fn worthless_text(floor_sellers: usize, plan: Option<&crate::query::QueryPlan>) -> String {
+    if floor_sellers > 0 {
+        return format!(
+            "Worthless: {floor_sellers} sellers ask one Transmutation or Augmentation \
+             (or less). Vendor it."
+        );
+    }
     let level = plan
         .and_then(|p| p.item_level.as_ref())
         .map(|f| format!(" (item level {})", f.value))
@@ -375,10 +409,11 @@ pub fn summarize(
         }
     }
     let plan = facts.plan;
-    let worthless = worthless(&listings, plan, rates);
+    let floor_sellers = floor_sellers(&listings);
+    let worthless = floor_sellers > 0 || worthless(&listings, plan, rates);
     // Token prices on a worthless item are its price, not price fixing.
     let price_fixed = likely_price_fixed(&listings) && !worthless;
-    let estimate = estimate::estimate(&mut listings, price_fixed, facts, rates, display);
+    let estimate = estimate::estimate(&mut listings, price_fixed, worthless, facts, rates, display);
     let drivers = plan.map_or_else(Vec::new, |p| crate::drivers::drivers(p, &listings));
     Summary {
         lowest,
@@ -387,6 +422,7 @@ pub fn summarize(
         inexact,
         price_fixed,
         worthless,
+        floor_sellers,
         drivers,
         listings,
     }
@@ -645,12 +681,14 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn rates() -> Rates {
-        // A divine is 400 ex or 20 chaos; an annul is a tenth of a divine.
+        // A divine is 400 ex or 20 chaos; an annul is a tenth of a divine, a
+        // transmute a thousandth.
         Rates::from_overview(&overview(
             r#"{"core":{"primary":"divine","rates":{"exalted":400,"chaos":20},
                 "items":[{"id":"divine","name":"Divine Orb"},{"id":"exalted","name":"Exalted Orb"}]},
-                "lines":[{"id":"annul","primaryValue":0.1}],
-                "items":[{"id":"annul","name":"Orb of Annulment"}]}"#,
+                "lines":[{"id":"annul","primaryValue":0.1},{"id":"transmute","primaryValue":0.001}],
+                "items":[{"id":"annul","name":"Orb of Annulment"},
+                    {"id":"transmute","name":"Orb of Transmutation"}]}"#,
         ))
         .unwrap()
     }
@@ -893,13 +931,64 @@ pub(crate) mod tests {
         // Its token prices are its price: counted, not left out.
         assert!(low.listings.iter().all(|l| l.left_out.is_none()));
         assert!(low.estimate.is_some());
-        let high = summary(&plan(80, None));
+        // Ten sellers at one augmentation: worthless at any level, a unique
+        // too (the floor rule), not price fixing.
+        for (plan, what) in [
+            (plan(80, None), "a high-level item"),
+            (plan(1, Some("unique")), "a unique"),
+        ] {
+            let s = summary(&plan);
+            assert!(s.worthless && !s.price_fixed, "{what}");
+            assert_eq!(s.floor_sellers, 10, "{what}");
+            assert!(worthless_text(s.floor_sellers, Some(&plan)).contains("10 sellers"));
+        }
+    }
+
+    #[test]
+    fn a_few_floor_sellers_among_many_dearer_are_not_the_price() {
+        let floor = |n: usize, dearer: usize| {
+            let mut l: Vec<String> = (0..n)
+                .map(|i| listing(&format!("f{i}"), 1.0, "transmute"))
+                .collect();
+            l.extend((0..dearer).map(|i| listing(&format!("r{i}"), 40.0 + i as f64, "exalted")));
+            let r = fetched(&l);
+            summarize(
+                &r,
+                99,
+                false,
+                Some(&rates()),
+                "exalted",
+                SystemTime::now(),
+                SearchFacts::default(),
+            )
+        };
+        // Three at the floor and three dearer: worthless, and the cheap ones
+        // are the price, not "far below the next listings".
+        let s = floor(3, 3);
+        assert!(s.worthless && s.floor_sellers == 3);
         assert!(
-            !high.worthless && high.price_fixed,
-            "a high-level item: price fixing"
+            s.listings.iter().all(|l| l.left_out.is_none()),
+            "{:?}",
+            s.listings
         );
-        let unique = summary(&plan(1, Some("unique")));
-        assert!(!unique.worthless, "a low-level unique can be worth a lot");
+        // Two, or three among ten dearer: not enough to call it.
+        assert!(!floor(2, 1).worthless);
+        assert!(!floor(3, 10).worthless);
+        // Two transmutes each isn't the floor.
+        let two: Vec<String> = (0..5)
+            .map(|i| listing(&format!("t{i}"), 2.0, "transmute"))
+            .collect();
+        let r = fetched(&two);
+        let s = summarize(
+            &r,
+            5,
+            false,
+            Some(&rates()),
+            "exalted",
+            SystemTime::now(),
+            SearchFacts::default(),
+        );
+        assert_eq!(s.floor_sellers, 0);
     }
 
     #[test]

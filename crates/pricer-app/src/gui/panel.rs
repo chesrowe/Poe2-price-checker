@@ -904,9 +904,12 @@ fn trade(
     }
     if s.worthless {
         ui.label(
-            RichText::new(pricer_core::price::worthless_text(Some(plan)))
-                .small()
-                .color(UNSURE),
+            RichText::new(pricer_core::price::worthless_text(
+                s.floor_sellers,
+                Some(plan),
+            ))
+            .small()
+            .color(UNSURE),
         );
     }
     if s.price_fixed && plan.price_in == PriceIn::Any {

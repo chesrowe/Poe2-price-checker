@@ -246,7 +246,10 @@ trade site shows asking prices, not sales:
 - **A worthless item isn't price fixing:** a low-level item (item level
   under 45, not a unique) whose listings mostly ask the least anyone asks
   (2 exalted or less) is called worthless ("Vendor it"), and those cheap
-  listings are its price, counted, not left out.
+  listings are its price, counted, not left out. So is any item, at any
+  level, that at least three sellers (and a third of the listings) offer
+  for one Transmutation or Augmentation, or less: nobody wants it. Price
+  fixing is a token amount of a dearer currency (a regal, an annul).
 - **The ten cheapest that are left are weighed:** instant buyout counts
   most, then a seller online, away, offline; a listing from today counts
   more than one weeks old; and a listing whose rolls are like yours counts
