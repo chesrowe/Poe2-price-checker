@@ -42,12 +42,20 @@ pub fn load_or_create(path: &Path) -> Result<Loaded> {
 /// then renamed over the old one, so a crash never leaves half a file.
 pub fn save(path: &Path, config: &Config) -> Result<()> {
     config.validate()?;
+    write_atomically(path, config.to_toml().as_bytes())
+}
+
+/// Writes `bytes` to `path` the same safe way: a temporary file beside it
+/// (`<name>.tmp`), flushed to disk, then renamed over the old one.
+pub fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    let tmp = path.with_extension("toml.tmp");
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
     let mut file = fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
-    file.write_all(config.to_toml().as_bytes())?;
+    file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
     fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))

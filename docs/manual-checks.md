@@ -80,6 +80,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [x] With another window focused, the hotkey sends nothing to it.
       ("hotkey ignored: the game isn't the foreground window" in the log.)
 - [ ] What was on the clipboard before is back afterwards. (Not confirmed.)
+- [ ] Alt-Tab away right after pressing the hotkey: nothing is copied in the
+      other window (since 2026-12-14 the window is checked again just before
+      the keys go). Saving `Ctrl+Alt+C` as the hotkey is refused.
+- [ ] Gloves or a helmet with accuracy or attack speed find listings (they
+      searched the weapons-only `(Local)` stat until 2026-12-14).
 
 ## M6: the overlay
 

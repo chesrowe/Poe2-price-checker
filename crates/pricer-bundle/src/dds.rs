@@ -8,6 +8,9 @@ use ddsfile::{D3DFormat, Dds, DxgiFormat};
 
 use crate::Error;
 
+/// The largest side accepted: the game's art is at most 8K.
+const MAX_SIDE: usize = 8192;
+
 /// Straight (not premultiplied) RGBA, row by row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
@@ -34,6 +37,11 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
     let layout = layout(&dds)?;
     let (width, height) = (dds.get_width(), dds.get_height());
     let (w, h) = (width as usize, height as usize);
+    // The game's art is at most 8K a side; a bigger size is a damaged
+    // header, and w * h * 4 must neither overflow nor size a huge buffer.
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+        return Err(Error::Image(format!("an image of {w}x{h} pixels")));
+    }
     let data = &dds.data;
     let rgba = match layout {
         Layout::Rgba | Layout::Bgra | Layout::Bgrx => {
@@ -58,6 +66,12 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
                 Layout::Bc3 => texture2ddecoder::decode_bc3,
                 _ => texture2ddecoder::decode_bc7,
             };
+            // Each 4x4 block is 8 bytes in BC1, 16 in the others: the data must
+            // be there before the pixels are sized from the header.
+            let block = if matches!(layout, Layout::Bc1) { 8 } else { 16 };
+            if data.len() < w.div_ceil(4) * h.div_ceil(4) * block {
+                return Err(Error::Image("the image data is cut short".into()));
+            }
             let mut pixels = vec![0u32; w * h];
             decode(data, w, h, &mut pixels).map_err(|e| Error::Image(e.to_owned()))?;
             // The decoder's pixels are little-endian [b, g, r, a].
@@ -173,6 +187,28 @@ mod tests {
     fn short_data_is_an_error() {
         let file = dds(DxgiFormat::R8G8B8A8_UNorm, 4, 4, &[0; 8]);
         assert!(decode(&file).is_err());
+    }
+
+    #[test]
+    fn a_damaged_size_is_an_error_not_a_huge_buffer() {
+        // Sizes as a damaged header could give: refused before anything is
+        // sized from them (they'd ask for terabytes, or overflow).
+        // A valid 4x4 file with its header's height (byte 12) and width
+        // (byte 16) patched.
+        for (format, side) in [
+            (DxgiFormat::BC1_UNorm, 0x4000_0000u32),
+            (DxgiFormat::B8G8R8A8_UNorm, 0x8000_0000),
+            (DxgiFormat::BC7_UNorm, 8192),
+        ] {
+            let mut file = dds(format, 4, 4, &[0; 64]);
+            file[12..16].copy_from_slice(&side.to_le_bytes());
+            file[16..20].copy_from_slice(&side.to_le_bytes());
+            let decoded = std::panic::catch_unwind(|| decode(&file));
+            assert!(
+                matches!(decoded, Ok(Err(_))),
+                "{format:?} {side}: an error, not a panic"
+            );
+        }
     }
 
     #[test]

@@ -117,9 +117,21 @@ pub struct History {
 }
 
 impl History {
-    /// Reads a saved history; anything unreadable is an empty one.
+    /// Reads a saved history entry by entry: one that can't be read (a value
+    /// saved as `null`, a field from another version) is left out alone, not
+    /// with every other check. A file that isn't JSON at all is no history.
     pub fn from_json(json: &str) -> Self {
-        serde_json::from_str(json).unwrap_or_default()
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+            return Self::default();
+        };
+        let entries = match value.get("entries") {
+            Some(serde_json::Value::Array(list)) => list
+                .iter()
+                .filter_map(|e| serde_json::from_value(e.clone()).ok())
+                .collect(),
+            _ => Vec::new(),
+        };
+        Self { entries }
     }
 
     pub fn to_json(&self) -> String {
@@ -204,6 +216,26 @@ mod tests {
         });
         assert_eq!(History::from_json(&h.to_json()), h);
         assert_eq!(History::from_json("not json"), History::default());
+    }
+
+    #[test]
+    fn one_unreadable_entry_loses_only_itself() {
+        let mut h = History::default();
+        h.record(entry("a", 1));
+        // An infinite price is saved as null, which doesn't read back.
+        h.record(Entry {
+            found: Found::Ninja {
+                each: ex(f64::INFINITY),
+                stack: None,
+            },
+            ..entry("b", 2)
+        });
+        h.record(entry("c", 3));
+        let json = h.to_json();
+        assert!(json.contains("null"), "{json}");
+        let back = History::from_json(&json);
+        let texts: Vec<&str> = back.entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["c", "a"], "only the bad entry is gone");
     }
 
     #[test]

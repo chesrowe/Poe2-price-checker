@@ -283,6 +283,14 @@ impl Limiter {
         self.hits.insert(pos, now);
     }
 
+    /// A request reserved for `reserved_at` was never sent (its check was
+    /// stopped while it waited, or a penalty came first): its hit goes.
+    pub fn cancel(&mut self, reserved_at: Instant) {
+        if let Some(pos) = self.hits.iter().position(|h| *h == reserved_at) {
+            self.hits.remove(pos);
+        }
+    }
+
     /// Takes a response's limits: the server's rules replace ours, our counts
     /// catch up with the server's, and an active penalty blocks.
     pub fn update(&mut self, limits: &ServerLimits, now: Instant) {

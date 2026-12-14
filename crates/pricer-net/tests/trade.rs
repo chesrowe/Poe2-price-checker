@@ -423,3 +423,111 @@ async fn a_slow_answer_starts_the_window_when_it_comes() {
     let wait = trade.wait_needed(Policy::Search);
     assert!(wait > Duration::from_millis(2800), "{wait:?}");
 }
+
+/// A search answer whose limits are 2 per 4 s, so a third search waits.
+fn tight(response: ResponseTemplate) -> ResponseTemplate {
+    response
+        .insert_header("X-Rate-Limit-Policy", "trade-search-request-limit")
+        .insert_header("X-Rate-Limit-Rules", "Ip")
+        .insert_header("X-Rate-Limit-Ip", "2:4:60")
+        .insert_header("X-Rate-Limit-Ip-State", "1:4:0")
+}
+
+#[tokio::test]
+async fn a_429_that_comes_while_a_search_waits_stops_it() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(tight(json("search.json")))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(
+            tight(ResponseTemplate::new(429))
+                .insert_header("Retry-After", "60")
+                .set_delay(Duration::from_millis(800)),
+        )
+        .mount(&server)
+        .await;
+    let trade = std::sync::Arc::new(client(&server));
+    trade
+        .search("Standard", &request("Recurve Bow"))
+        .await
+        .unwrap();
+    // The second goes at once and is answered with a 429 after a while...
+    let second = {
+        let trade = std::sync::Arc::clone(&trade);
+        tokio::spawn(async move { trade.search("Standard", &request("Short Bow")).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // ...while the third waits its turn: when it comes, the block stops it.
+    let third = trade.search("Standard", &request("Composite Bow")).await;
+    assert!(
+        matches!(third, Err(NetError::Penalized { .. })),
+        "{third:?}"
+    );
+    assert!(matches!(
+        second.await.unwrap(),
+        Err(NetError::Penalized { .. })
+    ));
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        2,
+        "the waiting search was never sent"
+    );
+}
+
+#[tokio::test]
+async fn a_429_is_kept_even_if_its_check_was_stopped() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(
+            with_limits(ResponseTemplate::new(429), "trade-search-request-limit")
+                .insert_header("Retry-After", "60")
+                .set_delay(Duration::from_millis(300)),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let trade = std::sync::Arc::new(client(&server));
+    let stopped = {
+        let trade = std::sync::Arc::clone(&trade);
+        tokio::spawn(async move { trade.search("Standard", &request("Recurve Bow")).await })
+    };
+    // A new hotkey press stops the check while its request is out.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    stopped.abort();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let next = trade.search("Standard", &request("Short Bow")).await;
+    assert!(matches!(next, Err(NetError::Penalized { .. })), "{next:?}");
+}
+
+#[tokio::test]
+async fn two_clients_of_one_site_share_its_limits() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(
+            with_limits(ResponseTemplate::new(429), "trade-search-request-limit")
+                .insert_header("Retry-After", "60"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    // The overlay's reload makes a new client while live alerts keep the old.
+    let old = client(&server);
+    let new = client(&server);
+    let first = old.search("Standard", &request("Recurve Bow")).await;
+    assert!(
+        matches!(first, Err(NetError::Penalized { .. })),
+        "{first:?}"
+    );
+    let second = new.search("Standard", &request("Short Bow")).await;
+    assert!(
+        matches!(second, Err(NetError::Penalized { .. })),
+        "the new client knows the block: {second:?}"
+    );
+}

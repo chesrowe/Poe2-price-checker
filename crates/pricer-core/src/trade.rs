@@ -307,6 +307,19 @@ impl TradeStatList {
             .is_some_and(|t| t.ends_with("(Local)"))
     }
 
+    /// Whether `id` is a local stat that armour has as its own: its
+    /// defences and block (`# to Armour (Local)`). Armour's other local ids
+    /// (accuracy, attack speed) are only on weapons; on armour those mods are
+    /// global.
+    pub fn is_armour_local(&self, id: &str) -> bool {
+        self.is_local(id)
+            && self.text_by_id.get(id).is_some_and(|t| {
+                ["Armour", "Evasion", "Energy Shield", "Block"]
+                    .iter()
+                    .any(|d| t.contains(d))
+            })
+    }
+
     pub fn len(&self) -> usize {
         self.text_by_id.len()
     }

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pricer_core::query::QueryPlan;
 use pricer_core::{Config, ParsedItem};
@@ -171,7 +171,10 @@ impl Worker {
                 Err(e) => tracing::warn!(error = %e, "no game fonts or tooltip art"),
             },
         );
-        *self.item_art.lock().unwrap() = ItemArt::new(&config.game_dir);
+        // A panic while extracting art (a damaged game file) mustn't make every
+        // later Settings save panic too: the art is only a cache.
+        *self.item_art.lock().unwrap_or_else(PoisonError::into_inner) =
+            ItemArt::new(&config.game_dir);
         *self.pricer.lock().unwrap() = pricer;
     }
 
@@ -293,7 +296,10 @@ impl Worker {
             let cache_dir = worker.cache_dir.clone();
             let wanted = art.clone();
             let got = tokio::task::spawn_blocking(move || {
-                art_store.lock().unwrap().ensure(&cache_dir, &wanted)
+                art_store
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .ensure(&cache_dir, &wanted)
             })
             .await;
             let art = match got {

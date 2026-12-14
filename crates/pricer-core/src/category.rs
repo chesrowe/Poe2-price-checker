@@ -123,9 +123,25 @@ pub fn trade_category(item: &ParsedItem) -> Option<&'static str> {
         .map(|(_, id)| *id)
 }
 
-/// Weapons and armour have local stats (`+# to Accuracy Rating (Local)`).
-pub fn has_local_stats(trade_category: Option<&str>) -> bool {
-    trade_category.is_some_and(|c| c.starts_with("weapon.") || c.starts_with("armour."))
+/// Which of a stat's local and global ids an item's mods are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalStats {
+    /// Not gear with local stats: the global id.
+    None,
+    /// Weapons: every local id (`+# to Accuracy Rating (Local)`).
+    Weapon,
+    /// Armour: only its defences and block are local; accuracy or attack
+    /// speed on gloves or a helmet is global.
+    Armour,
+}
+
+/// The local stats an item of `trade_category` has.
+pub fn local_stats(trade_category: Option<&str>) -> LocalStats {
+    match trade_category {
+        Some(c) if c.starts_with("weapon.") => LocalStats::Weapon,
+        Some(c) if c.starts_with("armour.") => LocalStats::Armour,
+        _ => LocalStats::None,
+    }
 }
 
 #[cfg(test)]

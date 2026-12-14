@@ -9,8 +9,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
 use pricer_core::trade::{
@@ -146,6 +146,142 @@ fn save_limiters(disk: &DiskCache, base: &str, limiters: &HashMap<Policy, Limite
         tracing::warn!(error = %e, "the rate limits could not be saved");
     }
 }
+
+/// One site's limiters, shared by every client of it in this program.
+type Limiters = Arc<Mutex<HashMap<Policy, Limiter>>>;
+
+/// The limiters every client of `base` shares: a client made while another
+/// lives (the overlay's reload, while live alerts hold the old one) gets the
+/// same ones, so a 429 either sees stops both. The first is read from disk.
+fn shared_limiters(base: &Url, disk: Option<&DiskCache>) -> Limiters {
+    type Registry = Mutex<HashMap<String, Weak<Mutex<HashMap<Policy, Limiter>>>>>;
+    static SHARED: LazyLock<Registry> = LazyLock::new(Mutex::default);
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    shared.retain(|_, l| l.strong_count() > 0);
+    if let Some(live) = shared.get(base.as_str()).and_then(Weak::upgrade) {
+        return live;
+    }
+    let limiters = Arc::new(Mutex::new(
+        disk.map(|d| load_limiters(d, base.as_str()))
+            .unwrap_or_default(),
+    ));
+    shared.insert(base.as_str().to_owned(), Arc::downgrade(&limiters));
+    limiters
+}
+
+/// A reserved hit not yet sent: given back if the request never goes (its
+/// check stopped while waiting, or a penalty came first).
+struct Reservation<'a> {
+    limiters: &'a Limiters,
+    policy: Policy,
+    at: Instant,
+    sent: bool,
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if self.sent {
+            return;
+        }
+        let mut limiters = self.limiters.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(limiter) = limiters.get_mut(&self.policy) {
+            limiter.cancel(self.at);
+        }
+    }
+}
+
+/// What came back from one request, once its limits were taken.
+struct Answer {
+    status: StatusCode,
+    body: String,
+}
+
+/// Sends `request` and takes its answer's limits (and a 429's block) into
+/// `limiters`, kept on disk; then reads the body. Runs as a task of its own,
+/// so it finishes even if the check that sent it is stopped.
+async fn answer(
+    request: reqwest::RequestBuilder,
+    policy: Policy,
+    reserved_at: Instant,
+    limiters: Limiters,
+    disk: Option<DiskCache>,
+    base: String,
+) -> Result<Answer, NetError> {
+    let response = request.send().await;
+    // Counted from the answer (or the failure), not the reservation: see
+    // `Limiter::settle`. A failed request may still have arrived.
+    if let Some(limiter) = limiters.lock().unwrap().get_mut(&policy) {
+        limiter.settle(reserved_at, Instant::now());
+    }
+    let response = response.map_err(network(SERVICE))?;
+
+    let headers = response.headers();
+    let limits = read_headers(|name| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    });
+    let retry_after = headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_retry_after);
+    let too_many = response.status() == StatusCode::TOO_MANY_REQUESTS;
+    tracing::debug!(
+        ?policy,
+        status = response.status().as_u16(),
+        ?limits,
+        ?retry_after,
+        "trade response"
+    );
+    let retry_in = {
+        let now = Instant::now();
+        let mut limiters = limiters.lock().unwrap();
+        let limiter = limiters
+            .entry(policy)
+            .or_insert_with(|| policy.initial_limiter());
+        if let Some(limits) = &limits {
+            limiter.update(limits, now);
+        }
+        if too_many {
+            // Without a Retry-After, wait out the longest penalty we know of.
+            let penalty = limiter
+                .rules()
+                .iter()
+                .map(|r| r.penalty)
+                .max()
+                .unwrap_or_default();
+            limiter.block_for(
+                retry_after.unwrap_or(penalty.max(Duration::from_secs(60))),
+                now,
+            );
+        }
+        let retry_in = limiter.blocked_until(now).map_or(Duration::ZERO, |b| {
+            b.saturating_duration_since(Instant::now())
+        });
+        if let Some(disk) = &disk {
+            save_limiters(disk, &base, &limiters, now);
+        }
+        retry_in
+    };
+    if too_many {
+        // All the server said, so a penalty can be traced afterwards.
+        tracing::warn!(
+            ?policy,
+            ?retry_in,
+            ?retry_after,
+            ?limits,
+            "rate limited (429)"
+        );
+        return Err(NetError::Penalized {
+            service: SERVICE,
+            retry_in,
+        });
+    }
+    let (status, body) = http::read_body(SERVICE, response).await?;
+    Ok(Answer { status, body })
+}
+
 /// What the price check needs from the trade site.
 pub trait TradeClient {
     fn leagues(&self) -> impl Future<Output = Result<Vec<League>, NetError>> + Send;
@@ -177,7 +313,7 @@ pub trait TradeClient {
 pub struct HttpTradeClient {
     http: reqwest::Client,
     base: Url,
-    limiters: Mutex<HashMap<Policy, Limiter>>,
+    limiters: Limiters,
     searches: Mutex<TtlCache<String, SearchResult>>,
     fetches: Mutex<TtlCache<String, Vec<FetchResult>>>,
     exchanges: Mutex<TtlCache<String, ExchangeResponse>>,
@@ -197,14 +333,11 @@ impl HttpTradeClient {
             service: SERVICE,
             message: format!("bad base URL: {e}"),
         })?;
-        let limiters = disk
-            .as_ref()
-            .map(|d| load_limiters(d, base.as_str()))
-            .unwrap_or_default();
+        let limiters = shared_limiters(&base, disk.as_ref());
         Ok(Self {
             http: http::client(contact_email)?,
             base,
-            limiters: Mutex::new(limiters),
+            limiters,
             searches: Mutex::new(TtlCache::new(RESULT_TTL)),
             fetches: Mutex::new(TtlCache::new(RESULT_TTL)),
             exchanges: Mutex::new(TtlCache::new(RESULT_TTL)),
@@ -268,9 +401,26 @@ impl HttpTradeClient {
                 .reserve(now, MAX_WAIT)
                 .map_err(|l| limited(l, SERVICE))?
         };
+        let mut reservation = Reservation {
+            limiters: &self.limiters,
+            policy,
+            at: reserved_at,
+            sent: false,
+        };
         let wait = reserved_at.saturating_duration_since(Instant::now());
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
+        }
+        // A 429 another request got while this one waited blocks it too.
+        {
+            let now = Instant::now();
+            let limiters = self.limiters.lock().unwrap();
+            if let Some(until) = limiters.get(&policy).and_then(|l| l.blocked_until(now)) {
+                return Err(NetError::Penalized {
+                    service: SERVICE,
+                    retry_in: until - now,
+                });
+            }
         }
         let mut request = self
             .http
@@ -293,78 +443,24 @@ impl HttpTradeClient {
             request = request.header(reqwest::header::COOKIE, cookie);
         }
         self.sent.fetch_add(1, Ordering::Relaxed);
-        let response = request.send().await;
-        // Counted from the answer (or the failure), not the reservation: see
-        // `Limiter::settle`. A failed request may still have arrived.
-        if let Some(limiter) = self.limiters.lock().unwrap().get_mut(&policy) {
-            limiter.settle(reserved_at, Instant::now());
-        }
-        let response = response.map_err(network(SERVICE))?;
-
-        let headers = response.headers();
-        let limits = read_headers(|name| {
-            headers
-                .get(name)
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned)
-        });
-        let retry_after = headers
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(parse_retry_after);
-        let too_many = response.status() == StatusCode::TOO_MANY_REQUESTS;
-        tracing::debug!(
-            ?policy,
-            status = response.status().as_u16(),
-            ?limits,
-            ?retry_after,
-            "trade response"
-        );
-        {
-            let now = Instant::now();
-            let mut limiters = self.limiters.lock().unwrap();
-            let limiter = limiters
-                .entry(policy)
-                .or_insert_with(|| policy.initial_limiter());
-            if let Some(limits) = &limits {
-                limiter.update(limits, now);
-            }
-            if too_many {
-                // Without a Retry-After, wait out the longest penalty we know of.
-                let penalty = limiter
-                    .rules()
-                    .iter()
-                    .map(|r| r.penalty)
-                    .max()
-                    .unwrap_or_default();
-                limiter.block_for(
-                    retry_after.unwrap_or(penalty.max(Duration::from_secs(60))),
-                    now,
-                );
-            }
-            if let Some(disk) = &self.disk {
-                save_limiters(disk, self.base.as_str(), &limiters, now);
-            }
-        }
-        if too_many {
-            let retry_in = self.limiters.lock().unwrap()[&policy]
-                .blocked_until(Instant::now())
-                .map_or(Duration::ZERO, |b| b - Instant::now());
-            // All the server said, so a penalty can be traced afterwards.
-            tracing::warn!(
-                ?policy,
-                ?retry_in,
-                ?retry_after,
-                ?limits,
-                "rate limited (429)"
-            );
-            return Err(NetError::Penalized {
-                service: SERVICE,
-                retry_in,
-            });
-        }
-
-        let (status, body) = http::read_body(SERVICE, response).await?;
+        reservation.sent = true;
+        // Sent and answered in a task of its own: a check stopped meanwhile
+        // (a new hotkey press stops the last) must not lose the answer's
+        // limits, a 429 above all.
+        let answered = tokio::spawn(answer(
+            request,
+            policy,
+            reserved_at,
+            Arc::clone(&self.limiters),
+            self.disk.clone(),
+            self.base.as_str().to_owned(),
+        ))
+        .await
+        .map_err(|e| NetError::Unexpected {
+            service: SERVICE,
+            message: format!("the request failed: {e}"),
+        })??;
+        let Answer { status, body } = answered;
         if let Ok(ErrorBody { error: Some(e) }) = serde_json::from_str(&body) {
             return Err(NetError::Api {
                 service: SERVICE,

@@ -373,6 +373,13 @@ impl App {
         if let Some(old) = self.hotkey.take() {
             let _ = manager.unregister(old);
         }
+        // Windows fires a hotkey on injected keys too: as the copy keys, each
+        // copy would press it again, without end (rule 1).
+        if pricer_core::config::is_copy_keys(text) {
+            self.hotkey_status =
+                format!("Hotkey {text} can't be used: it is the copy keys the app sends.");
+            return;
+        }
         match text.parse::<HotKey>() {
             Ok(hotkey) => match manager.register(hotkey) {
                 Ok(()) => {
@@ -1428,10 +1435,9 @@ impl App {
             return;
         }
         let path = self.paths.cache_dir.join("alerts.json");
-        let written = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&path, self.market.baselines.to_json()));
+        // Atomically: a crash mid-write mustn't leave a file that reads as empty.
+        let written =
+            crate::config_file::write_atomically(&path, self.market.baselines.to_json().as_bytes());
         if let Err(e) = written {
             tracing::warn!(error = %e, "could not save the price-move marks");
         }
@@ -1439,10 +1445,8 @@ impl App {
 
     fn save_history(&self) {
         let path = history_file(&self.paths);
-        let written = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&path, self.market.history.to_json()));
+        let written =
+            crate::config_file::write_atomically(&path, self.market.history.to_json().as_bytes());
         if let Err(e) = written {
             tracing::warn!(error = %e, "could not save the recent checks");
         }

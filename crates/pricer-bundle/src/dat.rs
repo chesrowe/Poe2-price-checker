@@ -54,6 +54,10 @@ impl Dat {
             .find(|&i| rows == 0 || (i - 4) % rows == 0)
             .ok_or_else(|| bad("rows don't fill the fixed part evenly"))?;
         let row_size = (var - 4).checked_div(rows).unwrap_or(0);
+        // Rows of no bytes: a damaged count, which would size lists from it.
+        if rows > 0 && row_size == 0 {
+            return Err(bad("rows of no size"));
+        }
         Ok(Dat {
             name: name.to_owned(),
             bytes,

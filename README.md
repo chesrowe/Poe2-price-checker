@@ -507,7 +507,7 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | --- | --- | --- |
 | `contact_email` | `""` | Required for trade searches; sent in the User-Agent |
 | `league` | `""` | Trade league; empty means the first non-Standard league |
-| `hotkey` | `"Ctrl+D"` | The price-check hotkey |
+| `hotkey` | `"Ctrl+D"` | The price-check hotkey (not Ctrl+Alt+C: the app sends those keys to copy) |
 | `window_title` | `"Path of Exile 2"` | The copy shortcut is sent only to this window |
 | `restore_clipboard` | `true` | Put back what was on the clipboard |
 | `stat_range_pct` | `10` | How far below each rolled value a stat filter starts |

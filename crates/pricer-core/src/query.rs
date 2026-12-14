@@ -321,7 +321,7 @@ impl StatFilter {
 pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
     let matched = matching::match_item(item);
     let category = category::trade_category(item);
-    let local = category::has_local_stats(category);
+    let local = category::local_stats(category);
     let unique = item.rarity == Rarity::Unique;
     let gem = item.rarity == Rarity::Gem || category.is_some_and(|c| c.starts_with("gem."));
     let gear = matches!(item.rarity, Rarity::Normal | Rarity::Magic | Rarity::Rare);
@@ -549,7 +549,7 @@ fn stat_filter(
     s: &MatchedStat,
     item: &ParsedItem,
     options: &QueryOptions,
-    local: bool,
+    local: category::LocalStats,
 ) -> StatFilter {
     let trade_ids = pick_ids(&s.trade_ids, options.trade_stats, local);
     let gear = matches!(item.rarity, Rarity::Normal | Rarity::Magic | Rarity::Rare);
@@ -583,16 +583,28 @@ fn stat_filter(
 
 /// Narrows a stat's candidate ids with the live list: ids the site doesn't
 /// have go, and of a local/global pair the one that fits the item stays.
-fn pick_ids(candidates: &[String], list: Option<&TradeStatList>, local: bool) -> Vec<String> {
+fn pick_ids(
+    candidates: &[String],
+    list: Option<&TradeStatList>,
+    local: category::LocalStats,
+) -> Vec<String> {
+    use category::LocalStats;
     let Some(list) = list else {
         return candidates.to_vec();
     };
     let existing: Vec<&String> = candidates.iter().filter(|id| list.has(id)).collect();
     if existing.len() > 1 {
+        // The pair's local id is the item's own when the item has that kind
+        // of local stat: any on a weapon, defences and block on armour.
+        let wanted = existing.iter().any(|id| match local {
+            LocalStats::None => false,
+            LocalStats::Weapon => list.is_local(id),
+            LocalStats::Armour => list.is_armour_local(id),
+        });
         let fitting: Vec<&String> = existing
             .iter()
             .copied()
-            .filter(|id| list.is_local(id) == local)
+            .filter(|id| list.is_local(id) == wanted)
             .collect();
         if let Some(first) = fitting.first() {
             return vec![(*first).clone()];
@@ -723,6 +735,15 @@ impl QueryPlan {
         let Some(mod_index) = target else {
             return false;
         };
+        // Never the last filter: a search without any stat would price every
+        // base of the kind, not this item.
+        let left = self
+            .stats
+            .iter()
+            .any(|s| s.enabled && s.searchable() && s.mod_index != mod_index);
+        if !left {
+            return false;
+        }
         for s in self.stats.iter_mut().filter(|s| s.mod_index == mod_index) {
             s.enabled = false;
         }
@@ -943,6 +964,35 @@ mod tests {
     }
 
     #[test]
+    fn armour_takes_the_local_id_only_for_its_defences() {
+        let list = TradeStatList::from_json(
+            r##"{"result":[{"entries":[
+                {"id":"explicit.stat_691932474","text":"+# to Accuracy Rating (Local)"},
+                {"id":"explicit.stat_803737631","text":"+# to Accuracy Rating"},
+                {"id":"explicit.stat_1062208444","text":"#% increased Armour (Local)"},
+                {"id":"explicit.stat_2866361420","text":"#% increased Armour"}]}]}"##,
+        )
+        .unwrap();
+        let with_list = QueryOptions {
+            trade_stats: Some(&list),
+            ..options()
+        };
+        let gloves = "Item Class: Gloves\nRarity: Rare\nX\nPlated Gauntlets\n--------\n\
+                      { Prefix Modifier \"x\" }\n40(36-45)% increased Armour\n\
+                      { Suffix Modifier \"y\" }\n+57(41-60) to Accuracy Rating";
+        let p = build(&parse(gloves).unwrap(), &with_list);
+        let ids: Vec<&str> = p.stats.iter().map(|s| s.trade_ids[0].as_str()).collect();
+        assert!(
+            ids.contains(&"explicit.stat_1062208444"),
+            "the gloves' armour is local: {ids:?}"
+        );
+        assert!(
+            ids.contains(&"explicit.stat_803737631"),
+            "accuracy on gloves is global (the local one is weapons'): {ids:?}"
+        );
+    }
+
+    #[test]
     fn negated_and_inverted_stats_reach_the_site_the_right_way_round() {
         let p = plan(&format!(
             "{BOW}{{ Implicit Modifier }}\n14(10-15)% reduced Charm Charges used"
@@ -983,8 +1033,33 @@ mod tests {
             .map(|s| s.mod_index)
             .collect();
         assert_eq!(off, [1, 1]);
-        assert!(p.drop_lowest_tier() && p.drop_lowest_tier());
+        assert!(p.drop_lowest_tier());
+        // The last mod stays: without it the search would be any bow.
         assert!(!p.drop_lowest_tier());
+        let mods: std::collections::BTreeSet<usize> = p
+            .stats
+            .iter()
+            .filter(|s| s.enabled)
+            .map(|s| s.mod_index)
+            .collect();
+        assert_eq!(mods.len(), 1, "{:?}", p.stats);
+    }
+
+    #[test]
+    fn a_search_of_one_total_keeps_it() {
+        let mut p = plan(
+            "Item Class: Rings\nRarity: Rare\nX\nPrismatic Ring\n--------\n\
+             { Suffix Modifier \"a\" }\n+40(36-40)% to Fire Resistance",
+        );
+        let before: Vec<bool> = p.stats.iter().map(|s| s.enabled).collect();
+        assert!(before.iter().any(|on| *on), "{:?}", p.stats);
+        // Whatever is on, dropping it all would search every rare ring.
+        while p.drop_lowest_tier() {}
+        assert!(
+            p.stats.iter().any(|s| s.enabled && s.searchable()),
+            "{:?}",
+            p.stats
+        );
     }
 
     #[test]

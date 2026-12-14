@@ -15,6 +15,11 @@ use std::collections::{HashMap, HashSet};
 use crate::Error;
 use crate::bundle::Bundle;
 
+/// The most entries reserved ahead from a count read in the index: the
+/// lists still grow past it for a real count, while a damaged one runs out
+/// of data and fails instead of asking for gigabytes up front.
+const RESERVE_MOST: usize = 1 << 20;
+
 /// Where one file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileLoc {
@@ -35,7 +40,7 @@ impl Index {
     pub fn parse(index: &Bundle, wanted: Option<&HashSet<u64>>) -> Result<Self, Error> {
         let mut r = index.reader();
         let bundle_count = r.u32()? as usize;
-        let mut bundles = Vec::with_capacity(bundle_count);
+        let mut bundles = Vec::with_capacity(bundle_count.min(RESERVE_MOST));
         for _ in 0..bundle_count {
             let len = r.u32()? as usize;
             let name = String::from_utf8(r.take(len)?.to_vec())
@@ -44,7 +49,8 @@ impl Index {
             bundles.push(name);
         }
         let file_count = r.u32()? as usize;
-        let mut files = HashMap::with_capacity(wanted.map_or(file_count, HashSet::len));
+        let mut files =
+            HashMap::with_capacity(wanted.map_or(file_count, HashSet::len).min(RESERVE_MOST));
         for _ in 0..file_count {
             let hash = r.u64()?;
             let loc = FileLoc {
@@ -80,7 +86,7 @@ pub fn all_paths(index: &Bundle) -> Result<Vec<String>, Error> {
         r.take(20)?;
     }
     let dir_count = r.u32()? as usize;
-    let mut dirs = Vec::with_capacity(dir_count);
+    let mut dirs = Vec::with_capacity(dir_count.min(RESERVE_MOST));
     for _ in 0..dir_count {
         let _hash = r.u64()?;
         let offset = r.u32()? as usize;

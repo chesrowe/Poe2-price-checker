@@ -36,9 +36,20 @@ impl Move {
 }
 
 impl Baselines {
-    /// Reads saved baselines; anything unreadable is none.
+    /// Reads saved baselines one by one: one that isn't a usable price is
+    /// left out alone. A file that isn't JSON at all is none.
     pub fn from_json(json: &str) -> Self {
-        serde_json::from_str(json).unwrap_or_default()
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+            return Self::default();
+        };
+        let seen = match value.get("seen") {
+            Some(serde_json::Value::Object(map)) => map
+                .iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_f64().filter(|p| p.is_finite())?)))
+                .collect(),
+            _ => HashMap::new(),
+        };
+        Self { seen }
     }
 
     pub fn to_json(&self) -> String {
@@ -53,7 +64,7 @@ impl Baselines {
         let mut added = false;
         let mut found = Vec::new();
         for (key, row) in rows {
-            let Some(now) = row.divines.filter(|v| *v > 0.0) else {
+            let Some(now) = row.divines.filter(|v| *v > 0.0 && v.is_finite()) else {
                 continue;
             };
             let Some(&then) = self.seen.get(key) else {
@@ -157,6 +168,12 @@ mod tests {
         assert_eq!(b.seen.len(), 1);
         assert_eq!(Baselines::from_json(&b.to_json()), b);
         assert_eq!(Baselines::from_json("x"), Baselines::default());
+        let one_bad = Baselines::from_json(r#"{"seen":{"a":1.5,"b":null,"c":"x"}}"#);
+        assert_eq!(
+            one_bad.seen,
+            HashMap::from([("a".to_owned(), 1.5)]),
+            "only the bad ones are gone"
+        );
     }
 
     #[test]

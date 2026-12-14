@@ -304,6 +304,14 @@ impl Config {
         if self.hotkey.trim().is_empty() {
             return invalid("hotkey", "must not be empty");
         }
+        if is_copy_keys(&self.hotkey) {
+            // Windows fires a hotkey on injected keys too: the copy the app
+            // sends would press the hotkey again, without end (rule 1).
+            return invalid(
+                "hotkey",
+                "can't be Ctrl+Alt+C, the keys the app sends to copy the item",
+            );
+        }
         if self.window_title.trim().is_empty() {
             return invalid("window_title", "must not be empty");
         }
@@ -325,6 +333,23 @@ impl Config {
 
 /// Whether `email` can go in the User-Agent as a contact: `local@host`, visible
 /// ASCII only, nothing that would break the header's parenthesised comment.
+/// Whether a hotkey as written (`Ctrl+Alt+C`, `alt + control + KeyC`) is
+/// the copy keys the app sends: exactly Ctrl and Alt, and C.
+pub fn is_copy_keys(hotkey: &str) -> bool {
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut c = false;
+    for part in hotkey.split('+').map(|p| p.trim().to_ascii_lowercase()) {
+        match part.as_str() {
+            "ctrl" | "control" | "cmdorctrl" | "commandorcontrol" => ctrl = true,
+            "alt" | "option" => alt = true,
+            "c" | "keyc" => c = true,
+            _ => return false,
+        }
+    }
+    ctrl && alt && c
+}
+
 pub fn is_valid_contact(email: &str) -> bool {
     let email = email.trim();
     let header_safe = email
@@ -451,6 +476,24 @@ overlay_timeout_secs = 8
             }
         );
         assert_eq!(parsed.unknown_keys, ["hotkye"]);
+    }
+
+    #[test]
+    fn the_copy_keys_are_refused_as_the_hotkey() {
+        for copy in ["Ctrl+Alt+C", "alt + control + KeyC", "CmdOrCtrl+Option+c"] {
+            assert!(is_copy_keys(copy), "{copy}");
+            let toml = format!("hotkey = \"{copy}\"\n");
+            assert!(
+                matches!(
+                    Config::from_toml(&toml),
+                    Err(ConfigError::Invalid { key: "hotkey", .. })
+                ),
+                "{copy}"
+            );
+        }
+        for other in ["Ctrl+D", "Ctrl+Shift+Alt+C", "Alt+C", "Ctrl+C"] {
+            assert!(!is_copy_keys(other), "{other}");
+        }
     }
 
     #[test]

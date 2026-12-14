@@ -67,6 +67,14 @@ pub fn capture(
     // SAFETY: a plain query.
     let before = unsafe { GetClipboardSequenceNumber() };
 
+    // Checked again just before the keys go: waiting for the hotkey's keys
+    // and reading the clipboard take time, and an Alt-Tab or a window
+    // that takes the focus meanwhile must not get the copy (rule 3).
+    match win::foreground() {
+        Some((now, title)) if now == game && title == window_title => {}
+        Some((_, title)) => return Err(CaptureError::NotTheGame(title)),
+        None => return Err(CaptureError::NotTheGame(String::new())),
+    }
     send_copy()?;
 
     let started = Instant::now();

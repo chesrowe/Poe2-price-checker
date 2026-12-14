@@ -42,7 +42,7 @@ fn changed(dat: &Dat, what: &str) -> Error {
 /// `WorldAreas`: id 0, name 8, act 16, is-town 20, has-waypoint 21,
 /// connections 22 (a list), area level 38.
 pub fn areas(dat: &Dat) -> Result<Vec<AreaInfo>, Error> {
-    let mut out = Vec::with_capacity(dat.rows());
+    let mut out = Vec::with_capacity(dat.rows().min(1 << 16));
     for row in 0..dat.rows() {
         out.push(AreaInfo {
             id: dat.string(row, 0)?,
@@ -80,7 +80,7 @@ pub fn exchange(exchange: &Dat, categories: &Dat, bases: &Dat) -> Result<Vec<Exc
         r.and_then(|r| category_names.get(r).cloned())
             .unwrap_or_default()
     };
-    let mut out = Vec::with_capacity(exchange.rows());
+    let mut out = Vec::with_capacity(exchange.rows().min(1 << 16));
     for row in 0..exchange.rows() {
         let base = exchange
             .row_ref(row, 0)?
