@@ -1,6 +1,6 @@
 //! The game's own fonts and tooltip art, taken from its files and kept in
 //! the cache folder (`ui/`) for the overlay to draw with (`game_look`):
-//! - `ui/fontin-regular.ttf`, `ui/fontin-smallcaps.ttf`: the game's text.
+//! - `ui/fontin-smallcaps.ttf`: the game's text.
 //! - `ui/header-<kind>-<left|middle|right>.png`: the bar an item's name sits
 //!   in, per rarity (`unique`, `rare`... and the one-line `uniquesingleline`,
 //!   `raresingleline`), from the 4K folder.
@@ -23,8 +23,8 @@ const VERSION: &str = "pieces trimmed";
 const FONTS_IN_GAME: &str = "art/2dart/fonts/";
 const ART_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/4k/";
 
-/// The fonts taken: the game's body text and its small-caps names.
-pub const FONTS: [&str; 2] = ["fontin-regular", "fontin-smallcaps"];
+/// The fonts taken: the game's small caps, for all the panel's text.
+pub const FONTS: [&str; 1] = ["fontin-smallcaps"];
 /// The header bars taken, by the game's name for each.
 pub const HEADERS: [&str; 8] = [
     "unique",
@@ -198,7 +198,7 @@ mod tests {
     fn every_piece_has_its_own_file_in_the_ui_folder() {
         let cache = Path::new("cache");
         let wanted = wanted(cache);
-        assert_eq!(wanted.len(), 2 + 8 * 3 + 6);
+        assert_eq!(wanted.len(), 1 + 8 * 3 + 6);
         assert!(wanted.iter().all(|(_, f)| f.parent() == Some(&*dir(cache))));
         let mut files: Vec<_> = wanted.iter().map(|(_, f)| f).collect();
         files.dedup();

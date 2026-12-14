@@ -113,7 +113,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the 4K tooltip art are extracted into the cache's `ui` folder from
       this PC's install; the title sits in the rarity's header bar (unique,
       rare, magic, normal and currency seen), sections parted by the
-      rarity's separator, text in Fontin; `game_look = false` gives the
+      rarity's separator, all text in Fontin SmallCaps; `game_look = false` gives the
       plain look back.
 - [ ] In game, the game's look on your screen's scaling: the header bar's
       ends meet its middle without a seam, and a long name shrinks to fit.

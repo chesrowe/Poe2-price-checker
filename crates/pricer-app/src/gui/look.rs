@@ -23,37 +23,37 @@ pub fn small_caps() -> FontFamily {
     FontFamily::Name("smallcaps".into())
 }
 
-/// Sets the fonts: the game's when `on` and extracted, else egui's.
-/// Fontin's letters are small for their size, so they are drawn a little
-/// larger to match egui's. Gives whether the game's fonts are used.
+/// Sets the fonts: the game's when `on` and extracted, else egui's. All
+/// text is Fontin SmallCaps, as the game's labels, buttons and item names
+/// are (its plain Fontin, the "Normal" font, was tried and looked less
+/// like the game). Fontin's letters are small for their size, so they are
+/// drawn a little larger to match egui's. Gives whether the game's font is
+/// used.
 pub fn set_fonts(ctx: &egui::Context, cache_dir: &Path, on: bool) -> bool {
     let mut fonts = egui::FontDefinitions::default();
-    let read = |name: &str| std::fs::read(game_ui::font_file(cache_dir, name)).ok();
     let game = on
-        .then(|| Some((read("fontin-regular")?, read("fontin-smallcaps")?)))
+        .then(|| std::fs::read(game_ui::font_file(cache_dir, "fontin-smallcaps")).ok())
         .flatten();
-    let proportional = fonts
-        .families
-        .get(&FontFamily::Proportional)
-        .cloned()
-        .unwrap_or_default();
-    let mut caps = proportional.clone();
     let used = game.is_some();
-    if let Some((regular, small_caps)) = game {
-        for (name, bytes) in [("fontin", regular), ("fontin-smallcaps", small_caps)] {
-            let mut data = egui::FontData::from_owned(bytes);
-            data.tweak.scale = 1.12;
-            fonts.font_data.insert(name.to_owned(), Arc::new(data));
-        }
+    if let Some(bytes) = game {
+        let mut data = egui::FontData::from_owned(bytes);
+        data.tweak.scale = 1.12;
+        fonts
+            .font_data
+            .insert("fontin-smallcaps".to_owned(), Arc::new(data));
         // egui's own fonts stay behind for what Fontin lacks (arrows, ✓).
         fonts
             .families
             .entry(FontFamily::Proportional)
             .or_default()
-            .insert(0, "fontin".to_owned());
-        caps.insert(0, "fontin-smallcaps".to_owned());
+            .insert(0, "fontin-smallcaps".to_owned());
     }
-    fonts.families.insert(small_caps(), caps);
+    let proportional = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    fonts.families.insert(small_caps(), proportional);
     ctx.set_fonts(fonts);
     used
 }
