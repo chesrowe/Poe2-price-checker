@@ -110,6 +110,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       unique, a gem and a currency (seen in mock `preview` pictures for ten
       fixtures on 2026-12-12, extracted from this PC's install).
 - [ ] After a game patch, the icons are extracted again (the log says so).
+- [ ] The tray icon and the Market window's taskbar icon are sharp at your
+      screen scaling (2026-12-14: they load the exe's icon at the size
+      Windows asks, 24 and 48 px on this PC at 150%, from an .ico drawn at 18
+      sizes; before, one 32 px picture was stretched). Explorer may show
+      the old icon until its icon cache refreshes.
 - [x] (Harness and `preview`, 2026-12-14) The game's look: the fonts and
       the 4K tooltip art are extracted into the cache's `ui` folder from
       this PC's install; the title sits in the rarity's header bar (unique,

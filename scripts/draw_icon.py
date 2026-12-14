@@ -15,7 +15,9 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 S = 2048  # working canvas; every shape is drawn here and scaled down
-SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+# Every size Windows asks for at 100% to 250% scaling (small icons 16-40,
+# window and taskbar icons 32-80, Explorer's up to 256), so none is stretched.
+SIZES = [16, 20, 24, 28, 30, 32, 36, 40, 48, 56, 60, 64, 72, 80, 96, 128, 192, 256]
 
 
 def px(v):

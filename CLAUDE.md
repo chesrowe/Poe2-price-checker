@@ -112,8 +112,9 @@ crates/
                                        the Market button and window; look.rs:
                                        the game's look (game_look)
     assets/, build.rs                  the icon: poe2-pricer.ico, put into the exe
-                                       on Windows (embed-resource); icon-32.png
-                                       for the tray and windows
+                                       on Windows (embed-resource), every size
+                                       Windows asks for; the tray and windows
+                                       load it from the exe (icon-32.png if not)
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded) and trade answers (hand-written)

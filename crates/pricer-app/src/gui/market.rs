@@ -505,10 +505,13 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) ->
     )
 }
 
+/// The Market window's title (found by it, to give it the exe's icon).
+pub const WINDOW_TITLE: &str = "Market at a glance";
+
 /// The market window, when open. Closing it sets `m.open` false.
 pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<MarketUse> {
     let builder = egui::ViewportBuilder::default()
-        .with_title("Market at a glance")
+        .with_title(WINDOW_TITLE)
         .with_always_on_top()
         .with_inner_size([540.0, 620.0])
         .with_min_inner_size([360.0, 300.0]);

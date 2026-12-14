@@ -2,16 +2,19 @@
 //! cursor, the monitor's work area, and the panel's styles and placement.
 //! Coordinates are physical pixels throughout.
 
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST,
-    SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON,
+    SM_CYICON, SM_CYSMICON, SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WM_SETICON,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 /// A rectangle on the screen, in physical pixels.
@@ -42,6 +45,55 @@ impl Window {
     fn hwnd(self) -> HWND {
         HWND(self.0 as *mut _)
     }
+}
+
+/// Gives `window` the exe's own icon (resource 1, drawn at every size) at
+/// the sizes Windows draws window icons at on this screen, instead of the
+/// one 32 px picture eframe gives every window, which Windows stretches.
+/// Gives whether it was set.
+pub fn use_exe_icon(window: Window) -> bool {
+    // SAFETY: the module of this process.
+    let Ok(module) = (unsafe { GetModuleHandleW(None) }) else {
+        return false;
+    };
+    let mut set = false;
+    for (which, cx, cy) in [
+        (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
+        (ICON_BIG, SM_CXICON, SM_CYICON),
+    ] {
+        // SAFETY: plain calls; resource 1 is build.rs's icon (MAKEINTRESOURCE).
+        let (w, h) = unsafe { (GetSystemMetrics(cx), GetSystemMetrics(cy)) };
+        // SAFETY: as above.
+        let icon = unsafe {
+            LoadImageW(
+                Some(HINSTANCE(module.0)),
+                windows::core::PCWSTR(std::ptr::without_provenance(1)),
+                IMAGE_ICON,
+                w,
+                h,
+                LR_DEFAULTCOLOR,
+            )
+        };
+        if let Ok(icon) = icon {
+            tracing::debug!(?which, w, h, "the exe's icon set");
+            // SAFETY: a window of ours and an icon handle that stays loaded.
+            unsafe {
+                SendMessageW(
+                    window.hwnd(),
+                    WM_SETICON,
+                    Some(WPARAM(which as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                )
+            };
+            set = true;
+        } else {
+            tracing::warn!(
+                ?which,
+                "the exe's icon wasn't found; the window keeps its own"
+            );
+        }
+    }
+    set
 }
 
 /// The top-level window with this exact title (one of ours: the Market button).

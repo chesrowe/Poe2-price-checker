@@ -190,6 +190,8 @@ struct App {
     icons: textures::Icons,
     /// The game's tooltip art, when `game_look` is on and it is extracted.
     look: Option<Arc<look::Art>>,
+    /// The Market's window has the exe's icon (it is set once it opens).
+    market_iconed: bool,
     /// The game's fonts and art were extracted: load them again.
     look_stale: bool,
     /// `poe2-pricer preview`'s job, when that is what runs.
@@ -309,6 +311,7 @@ impl App {
             settings_clicked: None,
             look: None,
             look_stale: false,
+            market_iconed: false,
             pob: crate::pob::Watched::default(),
             calc: {
                 let waker = ctx.clone();
@@ -1059,6 +1062,7 @@ impl eframe::App for App {
         {
             let window = Window(h.hwnd.get());
             win::place(window, IDLE_POS, IDLE_POS, 1, 1);
+            win::use_exe_icon(window);
             self.window = Some(window);
         }
 
@@ -1256,6 +1260,15 @@ impl App {
             && let Some(used) = market::window(ctx, &mut self.market, &mut self.icons)
         {
             self.market_use(used);
+        }
+        // The Market's window (on the taskbar) gets the exe's icon at the
+        // taskbar's size, once each time it is opened.
+        if !self.market.open {
+            self.market_iconed = false;
+        } else if !self.market_iconed
+            && let Some(window) = win::find(market::WINDOW_TITLE)
+        {
+            self.market_iconed = win::use_exe_icon(window);
         }
         self.save_baselines();
     }
@@ -1668,7 +1681,11 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         let _ = tx.lock().unwrap().send(event);
         waker.request_repaint();
     })));
-    let icon = tray_icon::Icon::from_rgba(icon_rgba(32), 32, 32).ok();
+    // The exe's own icon at the tray's size for this screen (sharp at any
+    // scaling); the 32 px picture only if that can't be loaded.
+    let icon = tray_icon::Icon::from_resource(1, None)
+        .or_else(|_| tray_icon::Icon::from_rgba(icon_rgba(32), 32, 32))
+        .ok();
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_tooltip("poe2-pricer");
