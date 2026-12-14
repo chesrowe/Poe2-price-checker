@@ -49,6 +49,8 @@ pub fn save(path: &Path, config: &Config) -> Result<()> {
 /// it is now, so a key edited by hand while the program ran is kept. A file
 /// that can't be read (gone, or broken) is written from `after`. Returns
 /// what was saved, which the program uses from then on.
+// Only the overlay (Windows) saves over a running config.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn save_merged(path: &Path, before: &Config, after: &Config) -> Result<Config> {
     let on_disk = fs::read_to_string(path)
         .ok()
