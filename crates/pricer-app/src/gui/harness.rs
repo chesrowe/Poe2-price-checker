@@ -1551,6 +1551,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
     let m = &app.market;
     json!({
         "panel": panel,
+        // Whether the game's tooltip art is drawn (game_look, extracted).
+        "game_look": { "art": app.look.is_some() },
         "market": {
             "open": m.open,
             "tab": m.tab,

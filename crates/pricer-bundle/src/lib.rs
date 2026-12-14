@@ -66,6 +66,13 @@ impl GameFiles {
         Ok(Self { bundles_dir, index })
     }
 
+    /// Every file's path in the install at `game_dir`: several seconds and
+    /// some hundreds of MB, for looking around the files.
+    pub fn all_paths(game_dir: &Path) -> Result<Vec<String>, Error> {
+        let index_bundle = read_bundle(&game_dir.join("Bundles2/_.index.bin"), "_.index.bin")?;
+        index::all_paths(&index_bundle)
+    }
+
     pub fn file_count(&self) -> usize {
         self.index.files.len()
     }

@@ -119,49 +119,14 @@ pub fn draw(
         yours,
         pob,
     } = beside;
-    let mut action = None;
-    // The title row moves the panel: its picture, its name and the room
-    // between the name and the links.
-    ui.horizontal(|ui| {
-        if let Some(texture) = art.and_then(|a| icons.item(ui.ctx(), a)) {
-            let picture = item_picture(ui, &texture);
-            drag_handle(ui, picture);
-        }
-        let title = item.map_or_else(|| "poe2-pricer".to_owned(), title);
-        drag_title(ui, RichText::new(title).strong().size(15.0));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("x").on_hover_text("Close").clicked() {
-                action = Some(Action::Close);
-            }
-            // Right to left: the last link sits next to the x.
-            for link in item
-                .map(pricer_core::links::for_item)
-                .unwrap_or_default()
-                .into_iter()
-                .rev()
-            {
-                let button =
-                    egui::Button::new(RichText::new(link.label).small().color(MUTED)).frame(false);
-                if ui.add(button).on_hover_text(&link.hint).clicked() {
-                    action = Some(if link.copies_item {
-                        Action::CopyItemAndOpen(link.url)
-                    } else {
-                        Action::Open(link.url)
-                    });
-                }
-            }
-            // The room left between the links and the name.
-            let room = ui.available_rect_before_wrap();
-            if room.width() > 0.0 {
-                let response = ui.allocate_rect(room, egui::Sense::drag());
-                drag_handle(ui, response);
-            }
-        });
-    });
-    ui.separator();
+    let mut action = match item.zip(super::look::current(ui.ctx())) {
+        Some((item, dress)) => game_title(ui, item, art, icons, dress),
+        None => plain_title(ui, item, art, icons),
+    };
+    super::look::separator(ui);
     if let Some(check) = waystone {
         action = action.or(waystone_check(ui, check));
-        ui.separator();
+        super::look::separator(ui);
     }
     if !yours.is_empty() || pob.is_some() {
         for y in yours {
@@ -170,7 +135,7 @@ pub fn draw(
         if let Some(pob) = pob {
             pob_says(ui, pob);
         }
-        ui.separator();
+        super::look::separator(ui);
     }
     let inner = match content {
         Content::Pricing => {
@@ -227,6 +192,144 @@ pub fn draw(
     action.or(inner)
 }
 
+/// The title row, as egui draws it; it moves the panel: its picture, its
+/// name and the room between the name and the links.
+fn plain_title(
+    ui: &mut Ui,
+    item: Option<&ParsedItem>,
+    art: Option<&str>,
+    icons: &mut Icons,
+) -> Option<Action> {
+    ui.horizontal(|ui| {
+        if let Some(texture) = art.and_then(|a| icons.item(ui.ctx(), a)) {
+            let picture = item_picture(ui, &texture, PICTURE);
+            drag_handle(ui, picture);
+        }
+        let title = item.map_or_else(|| "poe2-pricer".to_owned(), title);
+        drag_title(ui, RichText::new(title).strong().size(15.0));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let action = links_and_close(ui, item);
+            // The room left between the links and the name.
+            let room = ui.available_rect_before_wrap();
+            if room.width() > 0.0 {
+                let response = ui.allocate_rect(room, egui::Sense::drag());
+                drag_handle(ui, response);
+            }
+            action
+        })
+        .inner
+    })
+    .inner
+}
+
+/// The title row in the game's header bar for the item's rarity: its name
+/// (over its base type, for a rare or unique) centred in Fontin SmallCaps
+/// and the rarity's colour, the picture at the left, the links and the x
+/// at the right. All of the bar but the links moves the panel.
+fn game_title(
+    ui: &mut Ui,
+    item: &ParsedItem,
+    art: Option<&str>,
+    icons: &mut Icons,
+    dress: super::look::Dress,
+) -> Option<Action> {
+    let base = item
+        .base_type
+        .as_deref()
+        .filter(|b| *b != item.name && matches!(item.rarity, Rarity::Rare | Rarity::Unique));
+    let (bar, height) = match base {
+        Some(_) => (dress.two_line_bar, 64.0),
+        None => (dress.bar, 46.0),
+    };
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::drag(),
+    );
+    // One line for screen readers (and the harness), as the plain title.
+    let one_line = title(item);
+    let response = response.on_hover_cursor(egui::CursorIcon::Grab);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &one_line));
+    drag_handle(ui, response);
+    let Some(room) = super::look::paint_bar(ui, bar, rect) else {
+        return plain_title(ui, Some(item), art, icons);
+    };
+    // Inside the bar's top and bottom edges.
+    let room = room.shrink2(egui::vec2(0.0, height * 0.12));
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(room)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    if let Some(texture) = art.and_then(|a| icons.item(row.ctx(), a)) {
+        let side = room.height().min(PICTURE);
+        let picture = item_picture(&mut row, &texture, side);
+        drag_handle(&row, picture);
+    }
+    let left = row.min_rect().right().max(room.left());
+    let links = row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let action = links_and_close(ui, Some(item));
+        (action, ui.min_rect().left())
+    });
+    let (action, right) = links.inner;
+    // The name, centred in what is left between the picture and the links.
+    let right = right.min(room.right());
+    let name_room =
+        egui::Rect::from_x_y_ranges(left + 6.0..=(right - 6.0).max(left + 6.0), rect.y_range());
+    let lines: Vec<&str> = std::iter::once(item.name.as_str()).chain(base).collect();
+    // As large as fits inside the bar: a long name wraps, then shrinks.
+    let fits = room.height() + 4.0;
+    let mut sizes = [18.0, 16.0, 14.0, 12.0].into_iter().peekable();
+    let (galleys, total) = loop {
+        let size = sizes.next().unwrap_or(12.0);
+        let font = egui::FontId::new(size, super::look::small_caps());
+        let galleys: Vec<_> = lines
+            .iter()
+            .map(|l| {
+                ui.painter()
+                    .layout(l.to_string(), font.clone(), dress.colour, name_room.width())
+            })
+            .collect();
+        let total: f32 = galleys.iter().map(|g| g.size().y).sum();
+        if total <= fits || sizes.peek().is_none() {
+            break (galleys, total);
+        }
+    };
+    let mut y = name_room.center().y - total / 2.0;
+    let painter = ui.painter_at(name_room);
+    for galley in galleys {
+        let x = name_room.center().x - galley.size().x / 2.0;
+        let h = galley.size().y;
+        painter.galley(egui::pos2(x, y), galley, dress.colour);
+        y += h;
+    }
+    action
+}
+
+/// The item's links (poe2db, wiki...) and the x that closes the panel,
+/// right to left: the last link sits next to the x.
+fn links_and_close(ui: &mut Ui, item: Option<&ParsedItem>) -> Option<Action> {
+    let mut action = None;
+    if ui.small_button("x").on_hover_text("Close").clicked() {
+        action = Some(Action::Close);
+    }
+    for link in item
+        .map(pricer_core::links::for_item)
+        .unwrap_or_default()
+        .into_iter()
+        .rev()
+    {
+        let button = egui::Button::new(RichText::new(link.label).small().color(MUTED)).frame(false);
+        if ui.add(button).on_hover_text(&link.hint).clicked() {
+            action = Some(if link.copies_item {
+                Action::CopyItemAndOpen(link.url)
+            } else {
+                Action::Open(link.url)
+            });
+        }
+    }
+    action
+}
+
 /// The square an item's picture sits in, in points, and the room around it:
 /// a ring's square art fills it, a bow's tall art is as tall and half as wide.
 const PICTURE: f32 = 56.0;
@@ -262,12 +365,11 @@ pub fn take_drag(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
-fn item_picture(ui: &mut Ui, texture: &egui::TextureHandle) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(PICTURE, PICTURE), egui::Sense::drag());
+fn item_picture(ui: &mut Ui, texture: &egui::TextureHandle, side: f32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::drag());
     ui.painter().rect_filled(rect, 4.0, CELL);
     let [w, h] = texture.resolution().map(|v| v as f32);
-    let scale = (PICTURE - 2.0 * PICTURE_PAD) / w.max(h);
+    let scale = (side - 2.0 * PICTURE_PAD) / w.max(h);
     let size = egui::vec2(w * scale, h * scale);
     egui::Image::new(texture).paint_at(ui, egui::Rect::from_center_size(rect.center(), size));
     response
@@ -424,7 +526,7 @@ fn ninja(
 /// cheapest offers per item.
 fn bulk_offers(ui: &mut Ui, q: &BulkQuote, tab: &mut usize, icons: &mut Icons) -> Option<Action> {
     let mut action = None;
-    ui.separator();
+    super::look::separator(ui);
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("bulk, paid in").color(MUTED));
         for (i, g) in q.book.groups.iter().enumerate() {
@@ -880,7 +982,7 @@ fn trade(
         }
     });
 
-    ui.separator();
+    super::look::separator(ui);
     if s.listings.is_empty() {
         ui.label(RichText::new("No priced listings.").color(MUTED));
     }
@@ -982,7 +1084,7 @@ fn verdict_look(verdict: Verdict) -> (&'static str, Color32) {
 
 /// In a listing's tooltip: each searched stat, theirs against yours.
 fn versus_details(ui: &mut Ui, v: &Versus) {
-    ui.separator();
+    super::look::separator(ui);
     if let Some(verdict) = v.verdict {
         let (_, color) = verdict_look(verdict);
         ui.label(
@@ -1064,7 +1166,7 @@ fn listing_details(ui: &mut Ui, l: &Listing) {
         ui.label(RichText::new(property).color(MUTED).small());
     }
     if !d.mods.is_empty() {
-        ui.separator();
+        super::look::separator(ui);
     }
     for m in &d.mods {
         let color = match m.kind {
@@ -1104,7 +1206,7 @@ fn listing_details(ui: &mut Ui, l: &Listing) {
     if d.corrupted {
         ui.label(RichText::new("Corrupted").color(BAD));
     }
-    ui.separator();
+    super::look::separator(ui);
     if let Some(note) = &d.note {
         ui.label(RichText::new(note).color(MUTED).small());
     }
@@ -1362,7 +1464,7 @@ fn versus_worn(ui: &mut Ui, y: &Yours) {
                         .small()
                         .color(MUTED),
                 );
-                ui.separator();
+                super::look::separator(ui);
                 for m in &y.item.mods {
                     let color = match m.kind {
                         pricer_core::item::ModKind::Implicit
@@ -1480,7 +1582,7 @@ fn pob_slot(ui: &mut Ui, answer: &CalcAnswer, s: &CalcSlot) {
                 .small()
                 .color(MUTED),
         );
-        ui.separator();
+        super::look::separator(ui);
         if s.lines.is_empty() {
             ui.label("No change.");
         }

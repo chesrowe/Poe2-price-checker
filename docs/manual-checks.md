@@ -109,6 +109,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       unique, a gem and a currency (seen in mock `preview` pictures for ten
       fixtures on 2026-12-12, extracted from this PC's install).
 - [ ] After a game patch, the icons are extracted again (the log says so).
+- [x] (Harness and `preview`, 2026-12-14) The game's look: the fonts and
+      the 4K tooltip art are extracted into the cache's `ui` folder from
+      this PC's install; the title sits in the rarity's header bar (unique,
+      rare, magic, normal and currency seen), sections parted by the
+      rarity's separator, text in Fontin; `game_look = false` gives the
+      plain look back.
+- [ ] In game, the game's look on your screen's scaling: the header bar's
+      ends meet its middle without a seam, and a long name shrinks to fit.
 - [ ] With Game folder empty, Settings shows "found: <the install>" in grey
       in that field (or "no Steam install found" on a PC without one).
 - [ ] Hovering a listing row in game shows that item's tooltip: properties,

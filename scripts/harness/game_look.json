@@ -1,0 +1,18 @@
+{
+  "about": "The game's look: a unique's name in the game's header bar (read from its files), still named in one line for the harness; game_look off, the plain title row.",
+  "needs": ["game"],
+  "steps": [
+    {"price": "../../fixtures/items/ee2_unique_item.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/game_look/art", "equals": true}},
+    {"expect_text": "The Eternal Spark, Crystal Focus"},
+    {"click": "wiki"},
+    {"expect_opened": "poe2wiki.net"},
+    {"shot": "game-look.png"},
+    {"config": {"game_look": false}},
+    {"wait_ms": 300},
+    {"expect_state": {"path": "/game_look/art", "equals": false}},
+    {"expect_text": "The Eternal Spark, Crystal Focus"},
+    {"shot": "plain-look.png"}
+  ]
+}

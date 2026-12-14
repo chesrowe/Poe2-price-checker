@@ -12,6 +12,7 @@
 
 mod capture;
 mod harness;
+mod look;
 mod market;
 mod panel;
 mod preview;
@@ -187,6 +188,10 @@ struct App {
     game: Option<Window>,
     settings: Option<settings::Settings>,
     icons: textures::Icons,
+    /// The game's tooltip art, when `game_look` is on and it is extracted.
+    look: Option<Arc<look::Art>>,
+    /// The game's fonts and art were extracted: load them again.
+    look_stale: bool,
     /// `poe2-pricer preview`'s job, when that is what runs.
     preview: Option<preview::State>,
     /// `poe2-pricer harness`'s script, when that is what runs.
@@ -302,12 +307,15 @@ impl App {
             market_clicked: None,
             panel_grab: None,
             settings_clicked: None,
+            look: None,
+            look_stale: false,
             pob: crate::pob::Watched::default(),
             calc: {
                 let waker = ctx.clone();
                 crate::pob_calc::Service::new(move || waker.request_repaint())
             },
         };
+        app.refresh_look(&ctx);
         app.market.history = history;
         app.market.baselines = std::fs::read_to_string(app.paths.cache_dir.join("alerts.json"))
             .map(|j| pricer_core::alerts::Baselines::from_json(&j))
@@ -388,6 +396,7 @@ impl App {
     fn set_config(&mut self, config: Config) {
         *self.shared.config.lock().unwrap() = config.clone();
         self.worker.reload(&config);
+        self.look_stale = true;
     }
 
     fn handle(&mut self, message: ToUi) {
@@ -482,6 +491,7 @@ impl App {
                 ));
             }
             ToUi::IconsReady => self.icons.forget(),
+            ToUi::GameUiReady => self.look_stale = true,
             ToUi::Market { tab, result } => self.market.answered(tab, result),
             ToUi::Update(result) => {
                 let current = pricer_net::VERSION;
@@ -669,6 +679,7 @@ impl App {
                         Art::Shown(art) => Some(art.as_str()),
                         Art::Waiting | Art::None => None,
                     };
+                    look::set_frame(ui.ctx(), self.look.as_ref(), open.item.as_ref());
                     panel::draw(
                         ui,
                         open.item.as_ref(),
@@ -1058,6 +1069,9 @@ impl eframe::App for App {
                 self.game = Some(game);
             }
             self.handle(message);
+        }
+        if std::mem::take(&mut self.look_stale) {
+            self.refresh_look(&ctx);
         }
         while let Ok(event) = self.menu_rx.try_recv() {
             self.menu_event(&ctx, &event);
@@ -1449,6 +1463,15 @@ impl App {
         *self.shared.config.lock().unwrap() = config;
     }
 
+    /// Sets the fonts and loads the tooltip art for `game_look`, from what
+    /// `game_ui` extracted (or egui's own, when off or not there).
+    fn refresh_look(&mut self, ctx: &egui::Context) {
+        let on = self.config().game_look;
+        let fonts = look::set_fonts(ctx, &self.paths.cache_dir, on);
+        self.look = look::load(ctx, &self.paths.cache_dir, on);
+        tracing::debug!(on, fonts, art = self.look.is_some(), "game look");
+    }
+
     fn show_settings(&mut self, ctx: &egui::Context) {
         let Some(mut settings) = self.settings.take() else {
             return;
@@ -1476,10 +1499,14 @@ impl App {
                     settings.status = format!("Could not save: {e:#}");
                 } else {
                     let hotkey_changed = config.hotkey != self.config().hotkey;
+                    let look_changed = config.game_look != self.config().game_look;
                     *self.shared.config.lock().unwrap() = (*config).clone();
                     self.worker.reload(&config);
                     if hotkey_changed {
                         self.register_hotkey(&config.hotkey);
+                    }
+                    if look_changed {
+                        self.refresh_look(ctx);
                     }
                     settings.status = format!("Saved. {}", self.hotkey_status);
                 }

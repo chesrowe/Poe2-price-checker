@@ -59,6 +59,8 @@ pub enum ToUi {
     },
     /// The currency icons on disk were checked or written: load them again.
     IconsReady,
+    /// The game's fonts and tooltip art on disk were checked or written.
+    GameUiReady,
     /// A "Market at a glance" tab's answer.
     Market {
         tab: &'static pricer_core::market::Tab,
@@ -150,6 +152,25 @@ impl Worker {
         self.runtime.spawn_blocking(move || {
             crate::game_data::load_and_apply(&game_dir, &cache_dir);
         });
+        // The panel's fonts and frames: no network, so even before a contact
+        // email is set.
+        let (game_dir, cache_dir) = (config.game_dir.clone(), self.cache_dir.clone());
+        let worker = Arc::clone(self);
+        self.runtime.spawn_blocking(
+            move || match crate::game_ui::update(&game_dir, &cache_dir) {
+                Ok(outcome) => {
+                    if outcome.written > 0 {
+                        tracing::info!(
+                            written = outcome.written,
+                            game = %outcome.game_dir.display(),
+                            "game fonts and tooltip art extracted"
+                        );
+                    }
+                    worker.send(ToUi::GameUiReady);
+                }
+                Err(e) => tracing::warn!(error = %e, "no game fonts or tooltip art"),
+            },
+        );
         *self.item_art.lock().unwrap() = ItemArt::new(&config.game_dir);
         *self.pricer.lock().unwrap() = pricer;
     }

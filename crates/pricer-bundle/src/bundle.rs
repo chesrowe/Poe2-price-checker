@@ -159,4 +159,16 @@ impl Reader<'_> {
             self.take(8)?.try_into().expect("8 bytes"),
         ))
     }
+
+    /// Everything not read yet, to the content's end.
+    pub fn rest(&mut self) -> Result<Vec<u8>, Error> {
+        let mut out = self.buf.split_off(self.pos);
+        self.buf.clear();
+        self.pos = 0;
+        while self.next_block < self.bundle.block_count() {
+            out.extend_from_slice(&self.bundle.block(self.next_block)?);
+            self.next_block += 1;
+        }
+        Ok(out)
+    }
 }

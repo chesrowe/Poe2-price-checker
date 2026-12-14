@@ -8,8 +8,9 @@ A suite script is a harness script in its `{"steps": [...]}` form, with
 keys of its own beside the steps:
 
     "about":    what it shows (printed when it doesn't end as it should)
-    "needs":    ["lists"] (GGG's stat lists: run with --lists) or ["pob"]
-                (the installed Path of Building: skipped with --no-pob)
+    "needs":    ["lists"] (GGG's stat lists: run with --lists), ["pob"]
+                (the installed Path of Building: skipped with --no-pob) or
+                ["game"] (the game's Steam install: skipped with --no-game)
     "fails":    {"step": 3, "with": "text"}: it must fail at that step, the
                 failure's note holding the text (a check that must catch
                 something)
@@ -75,6 +76,7 @@ def main():
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
     ap.add_argument("--no-pob", action="store_true", help="skip scripts that need Path of Building")
+    ap.add_argument("--no-game", action="store_true", help="skip scripts that need the game's files")
     ap.add_argument("--exe", type=Path, default=DEFAULT_EXE)
     a = ap.parse_args()
 
@@ -97,6 +99,9 @@ def main():
             continue
         if "pob" in needs and a.no_pob:
             skipped.append((script.stem, "needs Path of Building"))
+            continue
+        if "game" in needs and a.no_game:
+            skipped.append((script.stem, "needs the game's files"))
             continue
         out = out_root / script.stem
         # This run's output only: the folder is the suite's own.

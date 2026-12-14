@@ -5,6 +5,7 @@ mod check;
 mod config_file;
 mod game_data;
 mod game_log;
+mod game_ui;
 #[cfg(windows)]
 mod gui;
 mod icons;
@@ -198,9 +199,24 @@ enum Command {
         #[arg(long)]
         pob_dir: PathBuf,
     },
-    /// Extract the currency icons from the game's files into the cache folder.
-    /// The overlay does this by itself; this shows what happens.
+    /// Extract the currency icons, and the fonts and tooltip art the panel
+    /// draws with, from the game's files into the cache folder. The overlay
+    /// does this by itself; this shows what happens.
     Icons,
+    /// Look around the game's files: list the paths holding every word
+    /// given (any case), or with --extract write one file out (a .dds as
+    /// PNG). Only reads the install.
+    #[command(hide = true)]
+    GameFiles {
+        /// Words each listed path must hold.
+        words: Vec<String>,
+        /// The path of one file to write out instead.
+        #[arg(long, requires = "out")]
+        extract: Option<String>,
+        /// Where --extract writes.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Show the config file's path and settings, writing the defaults on first run.
     Config,
 }
@@ -407,6 +423,50 @@ fn run(cli: Cli) -> Result<ExitCode> {
             if !outcome.failed.is_empty() {
                 eprintln!("no icon for: {}", outcome.failed.join(", "));
             }
+            let ui = game_ui::update(&config.game_dir, &paths.cache_dir)?;
+            println!(
+                "fonts and tooltip art: {} written, in {}",
+                ui.written,
+                game_ui::dir(&paths.cache_dir).display()
+            );
+            if !ui.failed.is_empty() {
+                eprintln!("not in the game's files: {}", ui.failed.join(", "));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::GameFiles {
+            words,
+            extract,
+            out,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            let game_dir = icons::install(&config.game_dir)?;
+            if let (Some(path), Some(out)) = (extract, out) {
+                let files = pricer_bundle::GameFiles::open_for(&game_dir, &[&path])?;
+                let mut bytes = files.read(&path)?;
+                if path.to_lowercase().ends_with(".dds") {
+                    let image = pricer_bundle::dds::decode(&bytes)?;
+                    println!("{}x{} image", image.width, image.height);
+                    bytes = pricer_bundle::dds::to_png(&image)?;
+                }
+                std::fs::write(&out, bytes)
+                    .with_context(|| format!("writing {}", out.display()))?;
+                println!("wrote {}", out.display());
+                return Ok(ExitCode::SUCCESS);
+            }
+            let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+            let mut found: Vec<String> = pricer_bundle::GameFiles::all_paths(&game_dir)?
+                .into_iter()
+                .filter(|p| {
+                    let lower = p.to_lowercase();
+                    words.iter().all(|w| lower.contains(w.as_str()))
+                })
+                .collect();
+            found.sort_unstable();
+            for path in &found {
+                println!("{path}");
+            }
+            eprintln!("{} paths", found.len());
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Config) => {

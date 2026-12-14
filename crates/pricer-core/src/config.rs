@@ -38,6 +38,9 @@ pub struct Config {
     pub wait_for_search: bool,
     /// Show the "Market" button, which opens "Market at a glance".
     pub market_button: bool,
+    /// Draw the panel with the game's own fonts and tooltip frames (read
+    /// from its files, like the icons); off, or without them, egui's own.
+    pub game_look: bool,
     /// Waystone mods to avoid and to want (mod templates, numbers as `#`),
     /// for the waystone check; clicking a mod's mark in the panel moves it.
     pub waystone_avoid: Vec<String>,
@@ -84,6 +87,7 @@ impl Default for Config {
             collapse_listings: true,
             wait_for_search: true,
             market_button: true,
+            game_look: true,
             waystone_avoid: crate::waystone::AVOID
                 .iter()
                 .map(|s| (*s).to_owned())
@@ -149,6 +153,10 @@ const KEYS: &[(&str, &str)] = &[
         "rare/magic/normal items and gems wait for Search",
     ),
     ("market_button", "the Market button, for Market at a glance"),
+    (
+        "game_look",
+        "the game's fonts and tooltip frames (from its files)",
+    ),
     ("market_x", "where the Market button is; drag it to move it"),
     ("market_y", ""),
     (
@@ -391,6 +399,7 @@ mod tests {
             collapse_listings: false,
             wait_for_search: false,
             market_button: false,
+            game_look: false,
             waystone_avoid: vec!["Monsters are Armoured".into()],
             waystone_want: Vec::new(),
             market_x: 900,

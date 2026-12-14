@@ -76,7 +76,7 @@ poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` rea
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
 poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
-poe2-pricer icons                       # extract the currency icons from the game's files
+poe2-pricer icons                       # extract the currency icons, fonts and tooltip art from the game's files
 poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
 poe2-pricer pob --item item.txt         # your Path of Building gear, and how an item compares
 poe2-pricer pob --item item.txt --dps   # and Path of Building's own DPS numbers for it (Windows)
@@ -294,6 +294,15 @@ extracted the first time it is needed (the game's index takes about half a
 second to open, once; a picture about 10 ms) and kept in the cache's
 `icons/items` folder until a patch.
 
+The panel also looks like the game's own tooltips, from the same files: the
+item's name sits in its rarity's header bar (a unique's or a rare's name over
+its base type) in Fontin SmallCaps and the rarity's colour, sections are
+parted by the rarity's separator line, and the text is Fontin. The fonts and
+the 4K tooltip art are extracted into the cache's `ui` folder when the
+overlay starts (about a second, once a patch) and never shipped. Untick
+"Use the game's fonts and tooltip frames" in Settings (`game_look`) for the
+plain look; without an install the panel looks plain anyway.
+
 **Waystone check:** a waystone's panel starts with its mods, marked "avoid"
 (red) or "want" (green) from two lists in the config, and a summary ("2
 mods to avoid"). Which mods are dangerous depends on your build, so the
@@ -498,6 +507,7 @@ request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 | `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |
 | `wait_for_search` | `true` | Rare and magic items and gems wait for Search (EE2's smart initial search) |
 | `market_button` | `true` | Show the "Market" button (Market at a glance) |
+| `game_look` | `true` | Draw the panel with the game's fonts and tooltip frames (read from its files) |
 | `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
 | `panel_x`, `panel_y` | `1300`, `120` | Where the price panel opens (its top left, in pixels; kept on the nearest screen); dragging its title sets them. (`overlay_timeout_secs`, from before the panel closed only by its x, is read and dropped.) |
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |

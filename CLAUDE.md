@@ -93,7 +93,8 @@ crates/
     cache.rs, http.rs, error.rs        TtlCache, DiskCache, the client, NetError
     pricer.rs                          Pricer: one whole check
   pricer-bundle/ reads the game's Steam install (Bundles2), read-only
-    bundle.rs, index.rs                Oodle bundles; the index (path hash -> file)
+    bundle.rs, index.rs                Oodle bundles; the index (path hash -> file,
+                                       and every path: `game-files <words>`)
     dds.rs, locate.rs                  DDS -> RGBA -> PNG; finding the install
     client_log.rs                      finding and tailing logs/Client.txt
     dat.rs, tables.rs                  .datc64 tables; the layouts read, checked on known rows
@@ -101,13 +102,15 @@ crates/
     main.rs, check.rs                  CLI
     game_log.rs                        `log`: the game's log, shown
     icons.rs                           currency and item icons: game files -> cache PNGs
+    game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
     game_data.rs                       the game's tables -> cache game/data.json, applied
     pob.rs                             the PoB build in use: found, read again when saved; `pob`
     pob_calc/ (Windows)                PoB's own DPS numbers: `pob-calc` helper on PoB's
                                        lua51.dll, driver.lua (adapted from PoB, MIT), Service
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
-                                       the Market button and window
+                                       the Market button and window; look.rs:
+                                       the game's look (game_look)
     assets/, build.rs                  the icon: poe2-pricer.ico, put into the exe
                                        on Windows (embed-resource); icon-32.png
                                        for the tray and windows
@@ -173,7 +176,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   and `expect_requests` (what the app sent) cover the rest.
   **The suite:** `python scripts/harness_suite.py --out-dir <scratchpad>
   --lists <dir>` runs every script in `scripts/harness/` (about a minute;
-  `--no-pob` skips the ones needing PoB). Run it after changing the panel,
+  `--no-pob` skips the ones needing PoB, `--no-game` the ones needing
+  the game's files). Run it after changing the panel,
   the Settings, the Market or the harness, and add a script there for a
   new feature or a harness fix (`"fails"` for a check that must catch
   something). While the user's overlay runs from `target/release`, its exe
