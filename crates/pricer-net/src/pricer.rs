@@ -422,15 +422,8 @@ impl Pricer {
         }
         let mut dropped = Vec::new();
         if found.total == 0 {
-            let before: Vec<bool> = plan.stats.iter().map(|s| s.enabled).collect();
-            if plan.drop_lowest_tier() {
-                dropped = plan
-                    .stats
-                    .iter()
-                    .zip(before)
-                    .filter(|(s, was)| *was && !s.enabled)
-                    .map(|(s, _)| s.text.clone())
-                    .collect();
+            dropped = plan.drop_lowest_tier();
+            if !dropped.is_empty() {
                 found = self.trade.search(league, &plan.to_request()).await?;
             }
         }

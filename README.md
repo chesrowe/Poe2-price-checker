@@ -118,12 +118,13 @@ that slot would be missed). They don't lower a price either: what they cost
 is the affix slot. Their rows have a faint red band, and hovering one (or
 its mark) says why, and which omen and currency could take it off: an Orb
 of Annulment with an Omen of Sinistral (prefix) or Dextral (suffix)
-Annulment, a Chaos Orb with the matching Erasure omen, or a Chaos Orb with
-an Omen of Whittling. It gives the odds (1 in the number of removable mods
+Annulment, and on a rare also a Chaos Orb with the matching Erasure omen, or
+a Chaos Orb with an Omen of Whittling. It gives the odds (1 in the number of removable mods
 on that side), with each omen's and orb's icon from the game's files,
 warns when the mod shares its slot with another line (a
 hybrid, which would go too), and says when nothing can remove it (a
-corrupted or mirrored item, a fractured mod, an implicit, a rune's).
+corrupted or mirrored item, a unique, a fractured mod, an implicit, a
+rune's).
 Tick the filter to search for it anyway. Their tier badges are grey, as a
 top roll of one is worth no more.
 The list is `pricer_core::filler`, kept short: mods some builds pay for
@@ -245,7 +246,9 @@ Exiled Exchange 2 sets them): one search, then fetches of 10
 listings until they come from 10 sellers (at most 100 listings). An
 instant-buyout search that finds fewer than 5 is sent again as "instant buyout
 and in person", and a search that finds nothing is tried once more without its
-lowest-tier mod.
+lowest-tier mod (a stat summed from two mods then asks only for the other
+mod's share; mods without a tier, an implicit too, go before a pseudo total,
+and a retry that would leave only the base's implicit isn't sent).
 Listing prices are converted with poe.ninja's currency rates into
 `display_currency` (divines once a price is worth one), and each seller is
 shown once, at their cheapest. A repeated check within 5 minutes sends nothing.
