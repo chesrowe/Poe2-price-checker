@@ -407,10 +407,9 @@ fn links_and_close(ui: &mut Ui, item: Option<&ParsedItem>) -> Option<Action> {
     }
     if let Some(item) = item
         && pricer_core::craft::item::refuses(item).is_none()
+        && title_link(ui, "Craft", "Open the item in the crafting simulator").clicked()
     {
-        if title_link(ui, "Craft", "Open the item in the crafting simulator").clicked() {
-            action = Some(Action::Craft);
-        }
+        action = Some(Action::Craft);
     }
     for link in item
         .map(pricer_core::links::for_item)
