@@ -601,6 +601,12 @@ impl App {
                 ));
             }
             ToUi::CraftData(result) => self.craft.loaded(result),
+            ToUi::CraftPrice { n, result } => self.craft.priced(
+                n,
+                result
+                    .map(|c| craft::Price::of(&c))
+                    .map_err(|e| e.to_string()),
+            ),
             ToUi::IconsReady => self.icons.forget(),
             ToUi::GameUiReady => self.look_stale = true,
             ToUi::Market {
@@ -1018,7 +1024,16 @@ impl App {
             Some(Action::Close) => self.close(),
             Some(Action::Craft) => {
                 if let Some(item) = open.item.clone() {
-                    self.craft.open_item(item);
+                    // The panel's price for it, unless its filters were
+                    // changed since its search.
+                    let price = match &open.content {
+                        Content::Trade { quote, plan, .. } if quote.plan == **plan => {
+                            Some(craft::Price::trade(quote))
+                        }
+                        Content::Ninja { quote, .. } => Some(craft::Price::ninja(quote)),
+                        _ => None,
+                    };
+                    self.craft.open_item(item, price);
                     // A scripted run shows the simulator in the panel.
                     if harnessed || self.preview.is_some() {
                         open.content = Content::Craft;
@@ -1465,6 +1480,9 @@ impl App {
         }
         if let Some(arts) = self.craft.wants_art() {
             self.worker.pictures(arts);
+        }
+        if let Some((n, item)) = self.craft.wants_price() {
+            self.worker.craft_price(n, item);
         }
         // Path of Building's numbers for the item as crafted, after each orb.
         if let Some((id, item)) = self.craft.wants_pob() {

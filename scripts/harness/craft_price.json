@@ -1,0 +1,30 @@
+{
+  "about": "The crafting simulator's prices, when the panel had none (a magic ring waits for Search): the simulator prices the item as found once it rests, then the crafted item after an Augmentation; each state only once (Undo asks nothing more).",
+  "needs": ["game"],
+  "steps": [
+    {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
+    {"wait": "ready"},
+    {"mock": {"forget": true}},
+    {"click": "Craft"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/craft/price/now", "equals": "untouched"}},
+    {"expect_state": {"path": "/craft/price/found/matching", "exists": true}},
+    {"expect_state": {"path": "/craft/price/asked", "equals": 1}},
+    {"expect_text": "As found"},
+    {"expect_text": "use an orb to see what it would be worth"},
+    {"click": "Orb of Augmentation"},
+    {"expect_state": {"path": "/craft/price/now", "equals": "midway"}},
+    {"click": {"label": "Add", "nth": 0}},
+    {"expect_state": {"path": "/craft/session/ask", "equals": "Orb"}},
+    {"expect_state": {"path": "/craft/price/now", "equals": "waiting"}},
+    {"expect_state": {"path": "/craft/price/now/matching", "exists": true}},
+    {"expect_state": {"path": "/craft/price/asked", "equals": 2}},
+    {"expect_requests": {"method": "POST", "path": "/search", "min": 2}},
+    {"wait": "ready"},
+    {"shot": "craft-price.png"},
+    {"click": "Undo"},
+    {"expect_state": {"path": "/craft/price/now", "equals": "untouched"}},
+    {"wait_ms": 3000},
+    {"expect_state": {"path": "/craft/price/asked", "equals": 2}}
+  ]
+}
