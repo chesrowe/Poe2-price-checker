@@ -1,0 +1,70 @@
+{
+  "about": "The status, listed and price drop-downs open inside the panel, and Search sends what they say.",
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "instant buyout"
+    },
+    {
+      "click": "seller online"
+    },
+    {
+      "click": "listed: any time"
+    },
+    {
+      "click": "3 days"
+    },
+    {
+      "click": "any currency"
+    },
+    {
+      "click": "exalted or divine"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/plan/status",
+        "equals": "online"
+      }
+    },
+    {
+      "mock": {
+        "forget": true
+      }
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "\"online\"",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "3days",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "exalted_divine",
+        "count": 1
+      }
+    }
+  ]
+}

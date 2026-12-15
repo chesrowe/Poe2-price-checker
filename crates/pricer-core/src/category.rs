@@ -26,11 +26,15 @@ const BY_CATEGORY: &[(&str, &str)] = &[
     ("Two Hand Axe", "weapon.twoaxe"),
     ("Talisman", "weapon.talisman"),
     ("Trap", "weapon.trap"),
+    ("TrapTool", "weapon.trap"),
     ("Body Armour", "armour.chest"),
     ("Helmet", "armour.helmet"),
     ("Gloves", "armour.gloves"),
     ("Boots", "armour.boots"),
     ("Shield", "armour.shield"),
+    ("Tower Shield", "armour.shield"),
+    ("Targe", "armour.shield"),
+    ("Crest Shield", "armour.shield"),
     ("Buckler", "armour.buckler"),
     ("Focus", "armour.focus"),
     ("Quiver", "armour.quiver"),
@@ -154,6 +158,21 @@ mod tests {
     }
 
     #[test]
+    fn the_newer_item_lists_categories_map() {
+        // EE2's newer list files targes and trap tools under their own
+        // categories; without these a targe searched with no category,
+        // rarity or item level at all.
+        assert_eq!(
+            category_of("Item Class: Shields\nRarity: Rare\nX\nPolished Targe"),
+            Some("armour.shield")
+        );
+        assert_eq!(
+            category_of("Item Class: Traps\nRarity: Rare\nX\nBasket Trap"),
+            Some("weapon.trap")
+        );
+    }
+
+    #[test]
     fn from_the_base_the_class_or_the_gem() {
         assert_eq!(
             category_of("Item Class: Bows\nRarity: Rare\nX\nRider Bow"),
@@ -172,7 +191,7 @@ mod tests {
             Some("map.waystone")
         );
         assert_eq!(
-            category_of("Rarity: Gem\nMirage Archer"),
+            category_of("Rarity: Gem\nCast on Freeze"),
             Some("gem.metagem")
         );
         assert_eq!(

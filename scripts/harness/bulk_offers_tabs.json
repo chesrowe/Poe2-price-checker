@@ -1,0 +1,51 @@
+{
+  "about": "\"Bulk offers\" on a currency lists offers; its tabs switch currency; an offer's tooltip names the seller.",
+  "steps": [
+    {
+      "price": "../../fixtures/items/currency_exalted_stack.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Bulk offers"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/bulk/tab",
+        "equals": 0
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/bulk/quote/book/groups/1",
+        "exists": true
+      }
+    },
+    {
+      "click": {
+        "label": "(",
+        "role": "Button",
+        "nth": 1
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/bulk/tab",
+        "equals": 1
+      }
+    },
+    {
+      "hover": {
+        "label": "in stock",
+        "nth": 0
+      }
+    },
+    {
+      "expect_text": "Seller"
+    }
+  ]
+}

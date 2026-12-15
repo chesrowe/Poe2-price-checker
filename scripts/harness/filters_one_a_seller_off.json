@@ -1,0 +1,43 @@
+{
+  "about": "Unticking \"one a seller\" searches without collapse, and a seller's repeats show as xN.",
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "mock": {
+        "forget": true
+      }
+    },
+    {
+      "click": "one a seller"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "collapse",
+        "count": 0
+      }
+    },
+    {
+      "expect_text": "×"
+    }
+  ]
+}

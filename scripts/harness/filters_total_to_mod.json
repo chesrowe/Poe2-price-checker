@@ -1,0 +1,62 @@
+{
+  "about": "Unticking a pseudo total and ticking a mod it sums searches with the mod and without the total.",
+  "needs": [
+    "lists"
+  ],
+  "steps": [
+    {
+      "price": "../../fixtures/items/rare_ruby_ring.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "+55% total Elemental Resistance"
+    },
+    {
+      "click": "+30% to Cold Resistance"
+    },
+    {
+      "mock": {
+        "forget": true
+      }
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "stat_4220027924",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "pseudo_total_elemental_resistance",
+        "count": 0
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "pseudo_total_life",
+        "count": 1
+      }
+    }
+  ]
+}

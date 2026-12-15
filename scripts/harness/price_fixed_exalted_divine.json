@@ -1,0 +1,43 @@
+{
+  "about": "On a price-fixed search, \"Exalted or divine only\" searches again by currency and the warning goes.",
+  "scenario": "fixed",
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_text": "likely price fixing"
+    },
+    {
+      "mock": {
+        "forget": true
+      }
+    },
+    {
+      "click": "Exalted or divine only"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "exalted_divine",
+        "min": 1
+      }
+    },
+    {
+      "expect_no_text": "likely price fixing"
+    }
+  ]
+}

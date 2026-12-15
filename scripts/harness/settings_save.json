@@ -1,41 +1,9 @@
 {
-  "about": "The Settings: a session is never saved in a harness run; a setting is saved to the (scratch) config, and the save says so in its own status (not the session's \"No session saved.\").",
+  "about": "The Settings: a setting is saved to the (scratch) config, and the save says so in its status. (The session part comes back with live alerts.)",
   "steps": [
     "settings",
     {
       "wait": "ready"
-    },
-    {
-      "move_to": [
-        200,
-        300
-      ]
-    },
-    {
-      "scroll": [
-        0,
-        -500
-      ]
-    },
-    {
-      "click": {
-        "role": "PasswordInput"
-      }
-    },
-    {
-      "type": "madeupsession123"
-    },
-    {
-      "click": "Save session"
-    },
-    {
-      "expect_text": "Not in a harness run."
-    },
-    {
-      "scroll": [
-        0,
-        500
-      ]
     },
     {
       "click": "Search rares by their base type too"

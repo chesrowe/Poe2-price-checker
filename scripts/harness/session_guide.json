@@ -1,5 +1,6 @@
 {
-  "about": "The Settings' POESESSID guide: open while no session is saved (a harness run never has one), its steps shown, and its button opens the trade site's login page.",
+  "about": "The Settings' POESESSID guide: open while no session is saved (a harness run never has one), its steps shown, and its button opens the trade site's login page. Run as a \"live\" script: the section is hidden while live alerts are off.",
+  "live": true,
   "steps": [
     "settings",
     {

@@ -7,12 +7,13 @@
 //! regeneration, flask and charm charges, ailment threshold) isn't here.
 //!
 //! Each filler mod also says how it could be taken off: an Orb of
-//! Annulment or a Chaos Orb steered to its side (prefix or suffix) by an
-//! omen, with the odds that it is the one hit.
+//! Annulment (magic and rare items) or a Chaos Orb (rares) steered to its
+//! side (prefix or suffix) by an omen, with the odds that it is the one
+//! hit. A unique's mods can't be taken off.
 
 use serde::Serialize;
 
-use crate::item::{Affix, ModKind, ParsedItem};
+use crate::item::{Affix, ModKind, ParsedItem, Rarity};
 
 /// A filler mod: why, and what could take it off the item.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -206,6 +207,14 @@ fn removal(item: &ParsedItem, mod_index: usize, text: &str) -> Vec<Removal> {
     if let Some(line) = not_an_affix {
         return vec![Removal::note(line)];
     }
+    if item.rarity == Rarity::Unique {
+        return vec![Removal::note(
+            "It's a unique's mod: no currency removes it.",
+        )];
+    }
+    // A Chaos Orb (and so the Erasure and Whittling omens) works on rares
+    // only; an Orb of Annulment on magic items too.
+    let chaos = item.rarity == Rarity::Rare;
     let mut out = Vec::new();
     match m.affix {
         Some(affix) => {
@@ -240,12 +249,14 @@ fn removal(item: &ParsedItem, mod_index: usize, text: &str) -> Vec<Removal> {
                     "Omen of {omen} Annulment + Orb of Annulment: removes a random {side} ({odds})."
                 ),
             });
-            out.push(Removal {
-                uses: vec![erasure, CHAOS],
-                text: format!(
-                    "Omen of {omen} Erasure + Chaos Orb: replaces a random {side} with a new mod ({odds})."
-                ),
-            });
+            if chaos {
+                out.push(Removal {
+                    uses: vec![erasure, CHAOS],
+                    text: format!(
+                        "Omen of {omen} Erasure + Chaos Orb: replaces a random {side} with a new mod ({odds})."
+                    ),
+                });
+            }
         }
         None => {
             let n = item
@@ -263,11 +274,13 @@ fn removal(item: &ParsedItem, mod_index: usize, text: &str) -> Vec<Removal> {
             });
         }
     }
-    out.push(Removal {
-        uses: vec!["omen-of-whittling", CHAOS],
-        text: "Omen of Whittling + Chaos Orb: replaces the item's lowest-level mod, if this is it."
-            .to_owned(),
-    });
+    if chaos {
+        out.push(Removal {
+            uses: vec!["omen-of-whittling", CHAOS],
+            text: "Omen of Whittling + Chaos Orb: replaces the item's lowest-level mod, if this is it."
+                .to_owned(),
+        });
+    }
     let others: Vec<&str> = m
         .lines
         .iter()
@@ -381,6 +394,62 @@ mod tests {
             [Removal::note(
                 "The item is corrupted: no currency can change it."
             )]
+        );
+    }
+
+    /// The removal lines for the item's first Light Radius mod.
+    fn removal_texts(text: &str) -> Vec<String> {
+        let item = crate::parse(text).unwrap();
+        let i = item
+            .mods
+            .iter()
+            .position(|m| m.lines.iter().any(|l| l.text.contains("Light Radius")))
+            .unwrap();
+        let line = &item.mods[i].lines[0].text;
+        of("#% increased Light Radius", Some(15.0), line, &item, i)
+            .unwrap()
+            .remove
+            .into_iter()
+            .map(|r| r.text)
+            .collect()
+    }
+
+    /// A Chaos Orb (so the Erasure and Whittling omens too) works on rares
+    /// only; an Orb of Annulment on magic and rare items; neither on a
+    /// unique.
+    #[test]
+    fn filler_removal_advice_fits_the_rarity() {
+        let magic = removal_texts(
+            "Item Class: Rings\nRarity: Magic\nGlowing Ruby Ring\n--------\nItem Level: 40\n--------\n\
+             { Prefix Modifier \"Glowing\" (Tier: 3) }\n15(10-15)% increased Light Radius",
+        );
+        assert!(
+            magic.iter().all(|t| !t.contains("Chaos Orb")),
+            "magic: {magic:#?}"
+        );
+        assert!(
+            magic[0].starts_with("Omen of Sinistral Annulment + Orb of Annulment"),
+            "magic: {magic:#?}"
+        );
+        let unique = removal_texts(
+            "Item Class: Rings\nRarity: Unique\nBlackheart\nIron Ring\n--------\nItem Level: 40\n--------\n\
+             { Unique Modifier }\n15(10-15)% increased Light Radius",
+        );
+        assert!(
+            unique.iter().all(|t| !t.contains("Annulment")
+                && !t.contains("Chaos Orb")
+                && !t.contains("Ctrl+Alt+C")),
+            "unique: {unique:#?}"
+        );
+        assert_eq!(unique.len(), 1, "unique: {unique:#?}");
+        let rare = removal_texts(
+            "Item Class: Rings\nRarity: Rare\nX\nRuby Ring\n--------\nItem Level: 40\n--------\n\
+             { Prefix Modifier \"Glowing\" (Tier: 3) }\n15(10-15)% increased Light Radius",
+        );
+        assert!(
+            rare.iter().any(|t| t.contains("Erasure + Chaos Orb"))
+                && rare.iter().any(|t| t.contains("Whittling")),
+            "rare: {rare:#?}"
         );
     }
 

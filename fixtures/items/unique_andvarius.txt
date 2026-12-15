@@ -1,0 +1,15 @@
+Item Class: Rings
+Rarity: Unique
+Andvarius
+Gold Ring
+--------
+Requires: Level 20
+--------
+Item Level: 74
+--------
+8% increased Rarity of Items found (implicit)
+--------
+76% increased Rarity of Items found
+-10% to all Elemental Resistances
+--------
+It is said that the greatest treasure is the one never found.

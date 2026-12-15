@@ -15,7 +15,7 @@
     {"shot": "market-look.png"},
     "settings",
     {"wait": "ready"},
-    {"expect_text": "Live search alerts"},
+    {"expect_text": "Try an item"},
     {"shot": "settings-look.png"},
     {"move_to": [200, 300]},
     {"scroll": [0, -500]},

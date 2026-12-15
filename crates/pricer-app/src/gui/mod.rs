@@ -41,7 +41,7 @@ use tray_icon::{TrayIcon, TrayIconBuilder};
 
 use crate::paths::Paths;
 pub use harness::Harness;
-use panel::{Action, Bulk, Content};
+use panel::{Action, Bulk, Content, Failure};
 pub use preview::Preview;
 use win::Window;
 pub use win::wait_for_exit;
@@ -233,6 +233,20 @@ struct App {
     restart_now: bool,
 }
 
+/// Whether live search alerts are offered (the Live alert button, the
+/// Market's Live tab, the session in Settings). Off since 2026-12-15: the
+/// trade site's live search refused every connection, the browser's too.
+/// Set to `true` to bring them back.
+const LIVE_ALERTS: bool = false;
+
+static LIVE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(LIVE_ALERTS);
+
+/// Whether this run shows live alerts: [`LIVE_ALERTS`], or a scripted run
+/// against a live stand-in.
+pub(super) fn live_shown() -> bool {
+    LIVE_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl App {
     fn new(
         cc: &eframe::CreationContext<'_>,
@@ -260,7 +274,15 @@ impl App {
         let (tx, rx) = channel();
         // Only `preview --live` (checked to run against a stand-in, with a
         // made-up session) opens live sockets anywhere but pathofexile.com.
-        let live_stand_in = worker::live_stand_in(job.as_ref());
+        // A `"live"` harness script (its stand-in checked to be local) too.
+        let live_stand_in =
+            worker::live_stand_in(job.as_ref()) || harness.as_ref().is_some_and(Harness::live);
+        // Hidden while the trade site's live search is down; a "live"
+        // harness script or `preview --live` still shows it, to keep it tested.
+        LIVE_SHOWN.store(
+            LIVE_ALERTS || live_stand_in,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let worker = Worker::new(
             &config,
             paths.cache_dir.clone(),
@@ -479,6 +501,7 @@ impl App {
     fn set_config(&mut self, config: Config) {
         *self.shared.config.lock().unwrap() = config.clone();
         self.worker.reload(&config);
+        self.market.pricer_rebuilt();
         self.look_stale = true;
     }
 
@@ -506,13 +529,16 @@ impl App {
                             quote,
                             bulk: Bulk::NotAsked,
                             min_stock: 0,
+                            searching: false,
+                            failed: None,
                         },
                         Ok(Check::Trade(q)) => Content::Trade {
                             plan: Box::new(q.plan.clone()),
                             quote: q,
                             searching: false,
+                            failed: None,
                         },
-                        Err(e) => error_content(&e),
+                        Err(e) => Content::Error(Failure::of(&e)),
                     };
                 }
             }
@@ -521,6 +547,7 @@ impl App {
                     open.content = Content::Planned {
                         plan,
                         searching: false,
+                        failed: None,
                     };
                 }
             }
@@ -539,14 +566,7 @@ impl App {
                         open.art = Art::Waiting;
                         self.worker.item_art(id, art.to_owned());
                     }
-                    open.content = match result {
-                        Ok(q) => Content::Trade {
-                            plan: Box::new(q.plan.clone()),
-                            quote: q,
-                            searching: false,
-                        },
-                        Err(e) => error_content(&e),
-                    };
+                    searched(&mut open.content, result);
                 }
             }
             ToUi::Bulk { id, result } => {
@@ -565,11 +585,7 @@ impl App {
                 self.open = Some(Open::new(
                     0,
                     None,
-                    Content::Error {
-                        message,
-                        retry_at: None,
-                        blocked: false,
-                    },
+                    Content::Error(Failure::new(message)),
                     anchor,
                 ));
             }
@@ -688,6 +704,7 @@ impl App {
         } else if *id == self.menu.reload {
             self.worker.forget_trade_lists();
             self.worker.reload(&self.config());
+            self.market.pricer_rebuilt();
             tracing::info!("data reloaded");
         } else if *id == self.menu.logs {
             if let Err(e) = open::that_detached(&self.paths.log_dir) {
@@ -942,11 +959,15 @@ impl App {
             }
         }
 
-        if let Content::Error {
-            retry_at: Some(_), ..
-        }
-        | Content::Pricing = open.content
-        {
+        let counting = match &open.content {
+            Content::Pricing => true,
+            Content::Error(f) => f.counting(),
+            Content::Planned { failed, .. }
+            | Content::Trade { failed, .. }
+            | Content::Ninja { failed, .. } => failed.as_ref().is_some_and(Failure::counting),
+            _ => false,
+        };
+        if counting {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
         if let Content::Notice { until, .. } = open.content {
@@ -997,10 +1018,15 @@ impl App {
                 }
             }
             Some(Action::Search(plan)) => {
-                if let Content::Trade { searching, .. } | Content::Planned { searching, .. } =
-                    &mut open.content
+                if let Content::Trade {
+                    searching, failed, ..
+                }
+                | Content::Planned {
+                    searching, failed, ..
+                } = &mut open.content
                 {
                     *searching = true;
+                    *failed = None;
                 }
                 self.worker.search(open.id, *plan);
             }
@@ -1018,7 +1044,17 @@ impl App {
             }
             Some(Action::SearchExact) => {
                 if let Some(item) = open.item.clone() {
-                    open.content = Content::Pricing;
+                    // poe.ninja's price stays until the listings come, and
+                    // if the search fails.
+                    if let Content::Ninja {
+                        searching, failed, ..
+                    } = &mut open.content
+                    {
+                        *searching = true;
+                        *failed = None;
+                    } else {
+                        open.content = Content::Pricing;
+                    }
                     self.worker.search_exact(open.id, item);
                 }
             }
@@ -1192,23 +1228,38 @@ fn found_in(q: &TradeQuote) -> pricer_core::history::Found {
     pricer_core::history::Found::trade(s.estimate.as_ref(), s.lowest.as_ref(), s.total)
 }
 
-fn error_content(e: &NetError) -> Content {
-    match e {
-        NetError::RateLimited { retry_in } => Content::Error {
-            message: e.to_string(),
-            retry_at: Some(Instant::now() + *retry_in),
-            blocked: false,
-        },
-        NetError::Penalized { retry_in, .. } => Content::Error {
-            message: e.to_string(),
-            retry_at: Some(Instant::now() + *retry_in),
-            blocked: true,
-        },
-        e => Content::Error {
-            message: e.to_string(),
-            retry_at: None,
-            blocked: false,
-        },
+/// A search's answer for the panel: its listings replace what is shown. A
+/// search that failed or was refused keeps the filters as edited, the
+/// listings found before (or poe.ninja's price, for "Search exact rolls"),
+/// and Search, and says why above them; only with nothing to keep is the
+/// error the panel.
+fn searched(content: &mut Content, result: Result<Box<TradeQuote>, NetError>) {
+    let failure = match result {
+        Ok(q) => {
+            *content = Content::Trade {
+                plan: Box::new(q.plan.clone()),
+                quote: q,
+                searching: false,
+                failed: None,
+            };
+            return;
+        }
+        Err(e) => Failure::of(&e),
+    };
+    match content {
+        Content::Planned {
+            searching, failed, ..
+        }
+        | Content::Trade {
+            searching, failed, ..
+        }
+        | Content::Ninja {
+            searching, failed, ..
+        } => {
+            *searching = false;
+            *failed = Some(failure);
+        }
+        other => *other = Content::Error(failure),
     }
 }
 
@@ -1288,7 +1339,9 @@ impl eframe::App for App {
             // `preview --search` presses Search on an item that waits for it.
             if let Some(open) = self.open.as_mut()
                 && wants_search
-                && let Content::Planned { plan, searching } = &mut open.content
+                && let Content::Planned {
+                    plan, searching, ..
+                } = &mut open.content
                 && !*searching
             {
                 *searching = true;
@@ -1578,7 +1631,8 @@ impl App {
     /// the real site's socket knows nothing of. Only `preview --live` opens
     /// one at the stand-in.
     fn live_refused(&self) -> bool {
-        let previewing_live = self.preview.as_ref().is_some_and(|p| p.job().live);
+        let previewing_live = self.preview.as_ref().is_some_and(|p| p.job().live)
+            || self.harness.as_ref().is_some_and(Harness::live);
         crate::check::trade_is_a_stand_in() && !previewing_live
     }
 
@@ -1675,7 +1729,35 @@ impl App {
             settings::show(ctx, &mut settings, &self.paths, &self.hotkey_status)
         };
         match outcome {
-            // A harness run never stores or deletes a session.
+            // A `"live"` harness run (a stand-in on this machine) keeps a
+            // session in memory only, to see what saving and forgetting one
+            // do to live alerts.
+            settings::Outcome::SaveSession(text)
+                if self.harness.as_ref().is_some_and(Harness::live) =>
+            {
+                settings.session_status = match pricer_net::live::Session::new(&text) {
+                    None => "That doesn't look like a POESESSID (letters and digits).".into(),
+                    Some(s) => {
+                        if replaces(self.session.as_ref(), &s) {
+                            self.stop_all_live("stopped: a new session was saved (Reopen uses it)");
+                        }
+                        self.session = Some(s);
+                        settings.session_saved = true;
+                        "Kept for this harness run only.".into()
+                    }
+                };
+                self.settings = Some(settings);
+            }
+            settings::Outcome::ForgetSession
+                if self.harness.as_ref().is_some_and(Harness::live) =>
+            {
+                self.session = None;
+                self.stop_all_live("stopped: the session was forgotten");
+                settings.session_saved = false;
+                settings.session_status = "Forgotten for this harness run.".into();
+                self.settings = Some(settings);
+            }
+            // Any other harness run never stores or deletes a session.
             settings::Outcome::SaveSession(_) | settings::Outcome::ForgetSession
                 if self.harness.is_some() =>
             {
@@ -1719,6 +1801,7 @@ impl App {
                             let look_changed = saved.game_look != before.game_look;
                             *self.shared.config.lock().unwrap() = saved.clone();
                             self.worker.reload(&saved);
+                            self.market.pricer_rebuilt();
                             if look_changed {
                                 self.refresh_look(ctx);
                             }
@@ -1847,6 +1930,7 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
                         tracing::info!(foreground = %title, "hotkey ignored: the game isn't the foreground window");
                     }
                     Err(e) => {
+                        tracing::info!(error = %e, "hotkey: nothing priced");
                         let (x, y) = win::cursor();
                         worker.fail(Anchor { area: win::work_area_at(x, y) }, e.to_string());
                     }
@@ -2049,5 +2133,106 @@ mod tests {
         assert_eq!(c.get(1), None, "the oldest go");
         assert_eq!(c.0.len(), CHECKED_KEPT);
         assert!(c.get(2 + CHECKED_KEPT as u64).is_some());
+    }
+
+    fn ninja_quote() -> Box<pricer_net::pricer::NinjaQuote> {
+        let money = pricer_core::price::Money {
+            amount: 3.0,
+            currency: "exalted".to_owned(),
+        };
+        Box::new(pricer_net::pricer::NinjaQuote {
+            league: "Standard".to_owned(),
+            overview: "UniqueWeapons",
+            price: pricer_core::price::NinjaPrice {
+                name: "The Eternal Spark".to_owned(),
+                value: 3.0,
+                volume: None,
+                listing_count: Some(2),
+                variant: None,
+                trend: None,
+            },
+            each: money,
+            stack_size: 1,
+            stack: None,
+            volume: None,
+            age: Duration::from_secs(60),
+        })
+    }
+
+    /// A Search that fails or is refused keeps the filters as edited (and
+    /// Search) and says why, with its countdown; it doesn't put a one-line
+    /// error in their place. Sixth audit, finding 1.
+    #[test]
+    fn a_failed_search_keeps_the_filters_and_says_why() {
+        let wand = item("ee2_rare_item.txt");
+        let options = pricer_core::query::QueryOptions::from_config(&Config::default(), None);
+        let mut plan = pricer_core::query::build(&wand, &options);
+        assert!(!plan.stats.is_empty());
+        // The user's edit before pressing Search.
+        plan.stats[0].enabled = !plan.stats[0].enabled;
+        let edited = plan.clone();
+        let mut content = Content::Planned {
+            plan: Box::new(plan),
+            searching: true,
+            failed: None,
+        };
+        let refused = NetError::RateLimited {
+            retry_in: Duration::from_secs(30),
+        };
+        searched(&mut content, Err(refused));
+        let Content::Planned {
+            plan,
+            searching,
+            failed,
+        } = &content
+        else {
+            panic!("the filters were replaced by an error");
+        };
+        assert_eq!(**plan, edited, "the edit stays");
+        assert!(!searching, "Search can be pressed again");
+        let failed = failed.as_ref().expect("the refusal is said");
+        assert!(failed.text().starts_with("Rate limited, try again in"));
+        assert!(failed.counting() && !failed.blocked);
+
+        // A penalty after that: the site's own block, counted down too.
+        let blocked = NetError::Penalized {
+            service: "trade site",
+            retry_in: Duration::from_secs(60),
+        };
+        searched(&mut content, Err(blocked));
+        let Content::Planned { failed, .. } = &content else {
+            panic!("replaced");
+        };
+        assert!(failed.as_ref().is_some_and(|f| f.blocked));
+
+        // "Search exact rolls" on a unique: poe.ninja's price stays.
+        let mut content = Content::Ninja {
+            quote: ninja_quote(),
+            bulk: Bulk::NotAsked,
+            min_stock: 0,
+            searching: true,
+            failed: None,
+        };
+        let challenged = NetError::Challenged {
+            service: "trade site",
+        };
+        searched(&mut content, Err(challenged));
+        let Content::Ninja {
+            searching, failed, ..
+        } = &content
+        else {
+            panic!("poe.ninja's price was replaced by an error");
+        };
+        assert!(!searching);
+        assert!(
+            failed
+                .as_ref()
+                .is_some_and(|f| f.text().contains("challenge page") && !f.counting())
+        );
+
+        // With nothing to keep, the error is the panel.
+        let mut content = Content::Pricing;
+        searched(&mut content, Err(NetError::NoContact));
+        assert!(matches!(content, Content::Error(_)));
     }
 }

@@ -47,6 +47,21 @@ pub struct MatchedStat {
     pub choice: Option<i64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub inverted: bool,
+    /// For a stat summed from several mods (`query`'s `sum_repeats`), each
+    /// mod's share; empty for a stat of one mod.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Part>,
+}
+
+/// One mod's share of a stat summed from several mods.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Part {
+    /// The line as the item shows it.
+    pub text: String,
+    pub mod_index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier: Option<u32>,
+    pub value: f64,
 }
 
 /// A line no stat matched.
@@ -171,6 +186,7 @@ impl Found<'_> {
                 .filter(|_| self.stat.option)
                 .map(|v| v as i64),
             inverted: self.stat.inverted,
+            parts: Vec::new(),
         }
     }
 }

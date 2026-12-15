@@ -1,0 +1,108 @@
+{
+  "about": "Settings refuses the copy keys under any spelling, a mistyped hotkey and one another program holds; the old hotkey stays in place, in the app and the file.",
+  "steps": [
+    {
+      "hotkeys": "Ctrl+Alt+Shift+F9"
+    },
+    {
+      "expect_state": {
+        "path": "/hotkey/is_config's",
+        "equals": true
+      }
+    },
+    {
+      "hold_hotkey": "Ctrl+Alt+Shift+F8"
+    },
+    "settings",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "Ctrl+Alt+Shift+F9",
+        "role": "TextInput"
+      }
+    },
+    {
+      "key": "ctrl+a"
+    },
+    {
+      "type": "CommandOrCtrl+Alt+C"
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect_state": {
+        "path": "/settings/status",
+        "contains": "Ctrl+Alt+C"
+      }
+    },
+    {
+      "click": {
+        "label": "CommandOrCtrl+Alt+C",
+        "role": "TextInput"
+      }
+    },
+    {
+      "key": "ctrl+a"
+    },
+    {
+      "type": "Ctrl+Bogus"
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect_state": {
+        "path": "/settings/status",
+        "contains": "Not saved"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/config/hotkey",
+        "equals": "Ctrl+Alt+Shift+F9"
+      }
+    },
+    {
+      "click": {
+        "label": "Ctrl+Bogus",
+        "role": "TextInput"
+      }
+    },
+    {
+      "key": "ctrl+a"
+    },
+    {
+      "type": "Ctrl+Alt+Shift+F8"
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect_state": {
+        "path": "/settings/status",
+        "contains": "could not be registered"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/config/hotkey",
+        "equals": "Ctrl+Alt+Shift+F9"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/config_file/hotkey",
+        "equals": "Ctrl+Alt+Shift+F9"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/hotkey/is_config's",
+        "equals": true
+      }
+    }
+  ]
+}

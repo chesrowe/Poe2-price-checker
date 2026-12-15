@@ -236,3 +236,115 @@ async fn check_prices_from_poe_ninja_and_a_repeat_costs_nothing() {
         "{stderr}"
     );
 }
+
+/// Two `check` runs in a row share the trade site's limits through the
+/// cache (`trade/rate_limits.json`): after the first is told to wait (a
+/// 429 with Retry-After), the second refuses without sending anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_check_run_keeps_the_first_runs_penalty() {
+    use wiremock::matchers::{method, path, path_regex};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let trade = MockServer::start().await;
+    let limits = |r: ResponseTemplate, policy: &str, state: &str| {
+        r.insert_header("X-Rate-Limit-Policy", policy)
+            .insert_header("X-Rate-Limit-Rules", "Ip")
+            .insert_header("X-Rate-Limit-Ip", "100:10:60")
+            .insert_header("X-Rate-Limit-Ip-State", state)
+    };
+    let body = |name: &str| std::fs::read_to_string(fixture(name)).unwrap();
+    for (list, policy) in [
+        ("stats", "trade-data"),
+        ("static", "trade-data"),
+        ("leagues", "trade-data"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/trade2/data/{list}")))
+            .respond_with(limits(
+                ResponseTemplate::new(200)
+                    .set_body_raw(body(&format!("http/trade/{list}.json")), "application/json"),
+                policy,
+                "1:10:0",
+            ))
+            .mount(&trade)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path_regex("^/api/trade2/search/"))
+        .respond_with(
+            limits(
+                ResponseTemplate::new(429),
+                "trade-search-request-limit",
+                "101:10:60",
+            )
+            .insert_header("Retry-After", "60"),
+        )
+        .expect(1)
+        .mount(&trade)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    let no_game = dir.path().join("no-game");
+    std::fs::create_dir(&no_game).unwrap();
+    std::fs::write(
+        &config,
+        format!(
+            "contact_email = \"tester@example.com\"\ngame_dir = {:?}\n",
+            no_game.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    let item = dir.path().join("bow.txt");
+    std::fs::write(
+        &item,
+        "Item Class: Bows\nRarity: Normal\nRecurve Bow\n--------\nItem Level: 80\n",
+    )
+    .unwrap();
+    let args: Vec<String> = [
+        "check",
+        "--config",
+        config.to_str().unwrap(),
+        "--cache-dir",
+        dir.path().join("cache").to_str().unwrap(),
+        "--league",
+        "Standard",
+        "--file",
+        item.to_str().unwrap(),
+    ]
+    .map(String::from)
+    .to_vec();
+    let mut said = Vec::new();
+    for _ in 0..2 {
+        let (args, url) = (args.clone(), trade.uri());
+        let out = tokio::task::spawn_blocking(move || {
+            Command::new(env!("CARGO_BIN_EXE_poe2-pricer"))
+                .args(&args)
+                .env("POE2_PRICER_TRADE_URL", &url)
+                .env("POE2_PRICER_NINJA_URL", &url)
+                .output()
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        said.push(format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let searches = trade
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.method.as_str() == "POST")
+        .count();
+    assert_eq!(searches, 1, "the second run searched again:\n{said:#?}");
+    assert!(said[0].contains("blocked"), "{}", said[0]);
+    assert!(
+        said[1].contains("blocked") || said[1].contains("Rate limited"),
+        "the second run doesn't say it waits: {}",
+        said[1]
+    );
+}

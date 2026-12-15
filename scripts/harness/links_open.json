@@ -1,0 +1,35 @@
+{
+  "about": "The panel's poe2db, wiki and Craft of Exile links open the right pages (noted, not opened).",
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_unique_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "poe2db"
+    },
+    {
+      "expect_opened": "poe2db.tw/us/The_Eternal_Spark"
+    },
+    {
+      "click": "wiki"
+    },
+    {
+      "expect_opened": "poe2wiki.net/wiki/The_Eternal_Spark"
+    },
+    {
+      "price": "../../fixtures/items/ee2_wand_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Craft of Exile"
+    },
+    {
+      "expect_opened": "craftofexile.com"
+    }
+  ]
+}

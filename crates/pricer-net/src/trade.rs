@@ -5,7 +5,10 @@
 //! without notice. Everything above talks to them through [`TradeClient`].
 //! Every request waits on its policy's [`Limiter`]; a wait over
 //! [`MAX_WAIT`] is refused rather than queued, and a 429 blocks the policy
-//! until its `Retry-After`. Nothing is retried.
+//! (and those the site counts as one with it, [`Policy::shared`]) until its
+//! `Retry-After`. Nothing is retried. The limits are kept on disk and read
+//! back before each request, so programs sharing a cache folder count each
+//! other's requests and blocks.
 
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -25,7 +28,7 @@ use crate::cache::{DiskCache, DiskEntry, TtlCache};
 use crate::error::NetError;
 use crate::http::{self, network};
 use crate::live::Session;
-use crate::rate_limit::{Limiter, Rule, Snapshot, parse_retry_after, read_headers};
+use crate::rate_limit::{INITIAL_RULE, Limiter, Rule, Snapshot, parse_retry_after, read_headers};
 
 const SERVICE: &str = "the trade site";
 
@@ -90,12 +93,24 @@ pub enum Policy {
     /// Fetches with the user's session (live alerts' tokens). Kept apart
     /// from anonymous fetches: GGG may add an `Account` rule to these
     /// answers, which an anonymous fetch's rules would otherwise replace.
-    /// The `Ip` rule both count against is kept in step by the server's
-    /// state headers.
+    /// But the site counts both as its `trade-fetch-request-limit`: each
+    /// one's hits count against the other, and a block of either (a 429,
+    /// a penalty) stops both ([`Policy::shared`]).
     SessionFetch,
 }
 
 impl Policy {
+    /// The policies the site counts as one with this one (itself first).
+    pub fn shared(self) -> &'static [Policy] {
+        match self {
+            Policy::Fetch => &[Policy::Fetch, Policy::SessionFetch],
+            Policy::SessionFetch => &[Policy::SessionFetch, Policy::Fetch],
+            Policy::Search => &[Policy::Search],
+            Policy::Exchange => &[Policy::Exchange],
+            Policy::Data => &[Policy::Data],
+        }
+    }
+
     fn initial_limiter(self) -> Limiter {
         match self {
             // Until the server says otherwise, EE2's one per 5 s.
@@ -112,44 +127,64 @@ impl Policy {
     }
 }
 
-/// The limiters a program before this one left for `base`.
-fn load_limiters(disk: &DiskCache, base: &str) -> HashMap<Policy, Limiter> {
+/// Every site's limiters as [`LIMITS_FILE`] holds them now (none if it
+/// can't be read).
+fn read_limits(disk: &DiskCache) -> SavedLimits {
     let Some(text) = disk.read_file(LIMITS_FILE) else {
-        return HashMap::new();
+        return SavedLimits::new();
     };
-    let saved: SavedLimits = match serde_json::from_str(&text) {
-        Ok(saved) => saved,
-        Err(e) => {
-            tracing::warn!(error = %e, "the saved rate limits can't be read; starting afresh");
-            return HashMap::new();
-        }
-    };
-    let (now, wall) = (Instant::now(), SystemTime::now());
-    saved
-        .get(base)
-        .into_iter()
-        .flatten()
-        .map(|(policy, snapshot)| (*policy, Limiter::restore(snapshot, now, wall)))
-        .collect()
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "the saved rate limits can't be read; starting afresh");
+        SavedLimits::new()
+    })
 }
 
-/// Keeps `limiters` on disk for the next program; other sites' are kept.
+/// Takes in what the programs on this cache folder (a `check` or `preview`
+/// beside the overlay, or one before it) kept for `base`: their blocks and
+/// hits count here too ([`Limiter::merge`]); a policy this program hasn't
+/// used yet is theirs as it is. Returns the whole file, read.
+fn merge_saved(
+    disk: &DiskCache,
+    base: &str,
+    limiters: &mut HashMap<Policy, Limiter>,
+    now: Instant,
+) -> SavedLimits {
+    let saved = read_limits(disk);
+    let wall = SystemTime::now();
+    for (policy, snapshot) in saved.get(base).into_iter().flatten() {
+        match limiters.get_mut(policy) {
+            Some(limiter) => limiter.merge(snapshot, now, wall),
+            None => {
+                limiters.insert(*policy, Limiter::restore(snapshot, now, wall));
+            }
+        }
+    }
+    saved
+}
+
+/// The limiters other programs kept for `base`.
+fn load_limiters(disk: &DiskCache, base: &str) -> HashMap<Policy, Limiter> {
+    let mut limiters = HashMap::new();
+    merge_saved(disk, base, &mut limiters, Instant::now());
+    limiters
+}
+
+/// Keeps `limiters` on disk for the other programs, after taking in what
+/// they kept meanwhile (so neither's block or hits are lost); other sites'
+/// are kept.
 fn save_limiters(
     disk: &DiskCache,
     base: &str,
-    limiters: &HashMap<Policy, Limiter>,
+    limiters: &mut HashMap<Policy, Limiter>,
     now: Instant,
 ) -> std::io::Result<()> {
     let wall = SystemTime::now();
-    let mut saved: SavedLimits = disk
-        .read_file(LIMITS_FILE)
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    let mut saved = merge_saved(disk, base, limiters, now);
     saved.insert(
         base.to_owned(),
         limiters
-            .iter()
-            .map(|(policy, limiter)| (*policy, limiter.snapshot(now, wall)))
+            .iter_mut()
+            .map(|(policy, limiter)| (*policy, limiter.snapshot_kept(now, wall)))
             .collect(),
     );
     let written = serde_json::to_vec(&saved)
@@ -163,6 +198,20 @@ fn save_limiters(
 
 /// One site's limiters, shared by every client of it in this program.
 type Limiters = Arc<Mutex<HashMap<Policy, Limiter>>>;
+
+/// When `policy` is blocked until, by its own block or one of a policy the
+/// site counts as the same ([`Policy::shared`]).
+fn blocked_until(
+    limiters: &HashMap<Policy, Limiter>,
+    policy: Policy,
+    now: Instant,
+) -> Option<Instant> {
+    policy
+        .shared()
+        .iter()
+        .filter_map(|p| limiters.get(p)?.blocked_until(now))
+        .max()
+}
 
 /// The limiters every client of `base` shares: a client made while another
 /// lives (the overlay's reload, while live alerts hold the old one) gets the
@@ -270,11 +319,20 @@ async fn answer(
                 now,
             );
         }
-        let retry_in = limiter.blocked_until(now).map_or(Duration::ZERO, |b| {
+        // A block stops the policies the site counts as this one too.
+        if let Some(until) = limiter.blocked_until(now) {
+            for other in &policy.shared()[1..] {
+                limiters
+                    .entry(*other)
+                    .or_insert_with(|| other.initial_limiter())
+                    .block_until(until);
+            }
+        }
+        let retry_in = blocked_until(&limiters, policy, now).map_or(Duration::ZERO, |b| {
             b.saturating_duration_since(Instant::now())
         });
         if let Some(disk) = &disk {
-            let _ = save_limiters(disk, &base, &limiters, now);
+            let _ = save_limiters(disk, &base, &mut limiters, now);
         }
         retry_in
     };
@@ -373,9 +431,12 @@ impl HttpTradeClient {
     /// How long a request under `policy` would wait now.
     pub fn wait_needed(&self, policy: Policy) -> Duration {
         let limiters = self.limiters.lock().unwrap();
-        limiters
+        let now = Instant::now();
+        let own = limiters
             .get(&policy)
-            .map_or(Duration::ZERO, |l| l.wait_needed(Instant::now()))
+            .map_or(Duration::ZERO, |l| l.wait_needed(now));
+        let blocked = blocked_until(&limiters, policy, now).map_or(Duration::ZERO, |b| b - now);
+        own.max(blocked)
     }
 
     fn url(&self, segments: &[&str], last: &[&str]) -> Url {
@@ -412,6 +473,18 @@ impl HttpTradeClient {
     ) -> Result<T, NetError> {
         let reserved_at = {
             let mut limiters = self.limiters.lock().unwrap();
+            let now = Instant::now();
+            // What other programs on this cache folder kept meanwhile (a
+            // 429 above all) counts before this request is reserved.
+            if let Some(disk) = &self.disk {
+                merge_saved(disk, self.base.as_str(), &mut limiters, now);
+            }
+            if let Some(until) = blocked_until(&limiters, policy, now) {
+                return Err(NetError::Penalized {
+                    service: SERVICE,
+                    retry_in: until - now,
+                });
+            }
             let limiter = limiters
                 .entry(policy)
                 .or_insert_with(|| policy.initial_limiter());
@@ -435,16 +508,16 @@ impl HttpTradeClient {
             }
             let now = Instant::now();
             let mut limiters = self.limiters.lock().unwrap();
-            let Some(limiter) = limiters.get_mut(&policy) else {
-                break;
-            };
             // A 429 another request got while this one waited blocks it too.
-            if let Some(until) = limiter.blocked_until(now) {
+            if let Some(until) = blocked_until(&limiters, policy, now) {
                 return Err(NetError::Penalized {
                     service: SERVICE,
                     retry_in: until - now,
                 });
             }
+            let Some(limiter) = limiters.get_mut(&policy) else {
+                break;
+            };
             // Limits an answer brought while this one waited may leave no
             // room at its time after all: it waits again, within what is
             // left of the longest wait, or is refused.
@@ -469,17 +542,34 @@ impl HttpTradeClient {
         }
         {
             let now = Instant::now();
-            let limiters = self.limiters.lock().unwrap();
+            let mut limiters = self.limiters.lock().unwrap();
             // The next run must be able to learn of this request and of a
             // 429 it may bring (rule 4): if the limits can't be kept, it
             // isn't sent.
             if let Some(disk) = &self.disk
-                && let Err(e) = save_limiters(disk, self.base.as_str(), &limiters, now)
+                && let Err(e) = save_limiters(disk, self.base.as_str(), &mut limiters, now)
             {
                 return Err(NetError::CacheUnwritable {
                     service: SERVICE,
                     message: format!("{}: {e}", disk.dir().display()),
                 });
+            }
+            // Another program's 429, read in that save, stops it still.
+            if let Some(until) = blocked_until(&limiters, policy, now) {
+                return Err(NetError::Penalized {
+                    service: SERVICE,
+                    retry_in: until - now,
+                });
+            }
+            // The site counts it against the policies it shares, too: once
+            // the server has told their rules (until then, its state on
+            // their first answer counts it).
+            for other in &policy.shared()[1..] {
+                if let Some(limiter) = limiters.get_mut(other)
+                    && limiter.rules() != [INITIAL_RULE]
+                {
+                    limiter.count_hit(reserved_at);
+                }
             }
         }
         let mut request = self
@@ -589,7 +679,7 @@ impl HttpTradeClient {
     async fn data(&self, key: &str, path: &[&str], max_age: Duration) -> Result<String, NetError> {
         let cached = self.disk.as_ref().and_then(|d| d.get(key));
         if let Some(entry) = &cached
-            && entry.age() < max_age
+            && entry.is_fresh(max_age)
         {
             return Ok(entry.body.clone());
         }

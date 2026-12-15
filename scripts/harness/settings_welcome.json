@@ -1,0 +1,17 @@
+{
+  "about": "With no contact email, the Settings say to set one first.",
+  "steps": [
+    {
+      "config": {
+        "contact_email": ""
+      }
+    },
+    "settings",
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_text": "Set a contact email"
+    }
+  ]
+}

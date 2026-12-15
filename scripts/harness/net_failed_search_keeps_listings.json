@@ -1,0 +1,110 @@
+{
+  "about": "Sixth audit, finding 1: a search again that fails keeps the listings found before and the filters as edited; the next Search sends the edit.",
+  "needs": [
+    "lists"
+  ],
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "trade"
+      }
+    },
+    {
+      "mock": {
+        "forget": true,
+        "faults": [
+          {
+            "on": "/search",
+            "status": 500,
+            "times": 1
+          }
+        ]
+      }
+    },
+    {
+      "click": "Adds 9 to 13 Cold Damage"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "trade"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/quote/summary/listings/0",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/error",
+        "exists": true
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "count": 1
+      }
+    },
+    {
+      "mock": {
+        "forget": true
+      }
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "trade"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/error",
+        "exists": false
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "stat_1037193709",
+        "count": 0
+      }
+    }
+  ]
+}

@@ -255,12 +255,102 @@ type Fetching<'a> = std::pin::Pin<
 /// not fetched.
 const QUEUED_MOST: usize = 20;
 
+/// What a handshake probe changes from the app's own handshake.
+#[doc(hidden)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    /// The session as the app sends it.
+    Session,
+    /// No cookie at all.
+    NoCookie,
+    /// A made-up session of the right shape.
+    MadeUp,
+    /// The session and this POETOKEN cookie (the site's own JWT).
+    SessionAndToken(&'static str),
+    /// Only this POETOKEN cookie.
+    TokenOnly(&'static str),
+    /// The session and this cf_clearance cookie (Cloudflare's).
+    SessionAndClearance(&'static str),
+}
+
+/// Which addresses a probe may use.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Any,
+    V4,
+    V6,
+}
+
+/// Opens the socket with `user_agent` and closes it at once: `Ok` if the
+/// site took the handshake. Only for the ignored live tests, which compare
+/// handshakes; the app itself always sends its own User-Agent (rule 5).
+#[doc(hidden)]
+pub async fn try_handshake(
+    base: &str,
+    user_agent: &str,
+    session: &Session,
+    league: &str,
+    search_id: &str,
+    probe: Probe,
+    family: Family,
+) -> Result<(), NetError> {
+    let made_up = Session::new("0123456789abcdef0123456789abcdef").expect("a made-up session");
+    let cookie = match probe {
+        Probe::Session => Some(format!("POESESSID={}", session.expose())),
+        Probe::NoCookie => None,
+        Probe::MadeUp => Some(format!("POESESSID={}", made_up.expose())),
+        Probe::SessionAndToken(token) => Some(format!(
+            "POESESSID={}; POETOKEN={}",
+            session.expose(),
+            token.trim()
+        )),
+        Probe::TokenOnly(token) => Some(format!("POETOKEN={}", token.trim())),
+        Probe::SessionAndClearance(clearance) => Some(format!(
+            "POESESSID={}; cf_clearance={}",
+            session.expose(),
+            clearance.trim()
+        )),
+    };
+    let mut socket = open(
+        base,
+        user_agent,
+        cookie.as_deref(),
+        family,
+        league,
+        search_id,
+    )
+    .await?;
+    let _ = socket.close(None).await;
+    Ok(())
+}
+
 /// Opens the socket: TCP, TLS for `wss`, then the handshake with the
 /// session cookie, the app's User-Agent (rule 5) and the site's Origin.
 async fn connect(
     base: &str,
     user_agent: &str,
     session: &Session,
+    league: &str,
+    search_id: &str,
+) -> Result<tokio_tungstenite::WebSocketStream<Box<dyn Io>>, NetError> {
+    let cookie = format!("POESESSID={}", session.expose());
+    open(
+        base,
+        user_agent,
+        Some(&cookie),
+        Family::Any,
+        league,
+        search_id,
+    )
+    .await
+}
+
+async fn open(
+    base: &str,
+    user_agent: &str,
+    cookie: Option<&str>,
+    family: Family,
     league: &str,
     search_id: &str,
 ) -> Result<tokio_tungstenite::WebSocketStream<Box<dyn Io>>, NetError> {
@@ -278,12 +368,14 @@ async fn connect(
     let headers = request.headers_mut();
     let value =
         |v: &str| HeaderValue::from_str(v).map_err(|_| network("a header can't hold that".into()));
-    headers.insert("Cookie", value(&format!("POESESSID={}", session.expose()))?);
+    if let Some(cookie) = cookie {
+        headers.insert("Cookie", value(cookie)?);
+    }
     headers.insert("User-Agent", value(user_agent)?);
     headers.insert("Origin", value(ORIGIN)?);
 
     let late = |stage: &str| network(format!("{stage} took over {}s", STAGE_TIMEOUT.as_secs()));
-    let tcp = tokio::time::timeout(STAGE_TIMEOUT, reach(&host, port))
+    let tcp = tokio::time::timeout(STAGE_TIMEOUT, reach(&host, port, family))
         .await
         .map_err(|_| {
             late(
@@ -292,6 +384,7 @@ async fn connect(
             )
         })?
         .map_err(|e| network(format!("couldn't reach the site: {e}")))?;
+    tracing::info!(peer = ?tcp.peer_addr().ok(), "live: reached the site");
     let stream: Box<dyn Io> = if url.scheme() == "wss" {
         use rustls_platform_verifier::ConfigVerifierExt;
         let config = tokio_rustls::rustls::ClientConfig::with_platform_verifier()
@@ -330,14 +423,36 @@ async fn connect(
                 .get("content-type")
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|t| t.contains("html"));
+            // What the site said, for the log and the message; no cookie
+            // header is logged (the answer may set one).
+            let said = response
+                .body()
+                .as_deref()
+                .and_then(|b| serde_json::from_slice::<pricer_core::trade::ErrorBody>(b).ok())
+                .and_then(|b| b.error)
+                .map(|e| e.message)
+                .filter(|m| !m.trim().is_empty());
+            let headers: Vec<String> = response
+                .headers()
+                .iter()
+                .filter(|(k, _)| !k.as_str().eq_ignore_ascii_case("set-cookie"))
+                .map(|(k, v)| format!("{k}: {}", v.to_str().unwrap_or("?")))
+                .collect();
+            tracing::info!(status, said = ?said, headers = ?headers, "live: handshake refused");
             Err(match status {
                 403 if html => NetError::Challenged { service: SERVICE },
                 401 | 403 => NetError::Api {
                     service: SERVICE,
                     code: i64::from(status),
-                    message:
-                        "the session was refused: log in on the site and paste a fresh POESESSID"
+                    message: match said {
+                        Some(said) => format!(
+                            "the site said \"{said}\" (if that's about the session, log in \
+                             on the site and paste a fresh POESESSID)"
+                        ),
+                        None => "the session was refused: log in on the site and paste a \
+                                 fresh POESESSID"
                             .into(),
+                    },
                 },
                 404 => NetError::Api {
                     service: SERVICE,
@@ -359,10 +474,15 @@ async fn connect(
 /// Connects to `host`: its addresses, IPv6 and IPv4 in turn, each given
 /// [`NEXT_ADDRESS_AFTER`] before the next is tried beside it; the first
 /// to connect is used and the others dropped.
-async fn reach(host: &str, port: u16) -> Result<TcpStream, String> {
+async fn reach(host: &str, port: u16, family: Family) -> Result<TcpStream, String> {
     let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
         .await
         .map_err(|e| format!("couldn't look up {host}: {e}"))?
+        .filter(|a| match family {
+            Family::Any => true,
+            Family::V4 => a.is_ipv4(),
+            Family::V6 => a.is_ipv6(),
+        })
         .collect();
     if addresses.is_empty() {
         return Err(format!("{host} has no address"));

@@ -245,7 +245,7 @@ Use `eframe`/`egui` 0.38 with one borderless, transparent, always-on-top viewpor
 | Currency / stackable | Unit price and stack total in the display currency; volume; ninja "as of" age |
 | Unique | Ninja price for the matching name + variant + corrupted state; listing count; button "Search exact rolls" that runs a trade search |
 | Rare / magic / other | Stat list with a checkbox and editable min/max per stat (unmatched lines greyed); results summary; up to 20 listings |
-| Error | One line: no item, unknown item, rate limited (with countdown), network error, API error message |
+| Error | One line: no item, unknown item, rate limited (with countdown), network error, API error message. A Search (or "Search exact rolls") that fails keeps the filters, listings or price shown and puts the line above them |
 
 The results summary is: lowest price, an estimate (see the README: listings that aren't real prices left out, the rest weighed by how buyable and how fresh they are, a "worth" and a "sells fast at" price and a confidence), total match count, and inexact flag. (The median of the 5 lowest was replaced by the estimate on 2026-12-12.) Each listing row shows normalized price, original price and currency, listing age ("3h"), the seller's state (instant buyout, online, away, offline), item level, and corrupted marker. Collapse multiple listings from one account to its cheapest, noting how many it listed at that price ("×N"). Flag likely price fixing (most listings in lesser currencies). Hovering a row shows the listed item.
 

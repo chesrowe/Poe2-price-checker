@@ -11,7 +11,7 @@ use crate::category;
 use crate::config::{Config, ListingStatus};
 use crate::filler;
 use crate::item::{Affix, ModKind, ParsedItem, Rarity};
-use crate::matching::{self, MatchedStat};
+use crate::matching::{self, MatchedStat, Part};
 use crate::pseudo;
 use crate::trade::*;
 
@@ -308,6 +308,23 @@ pub struct StatFilter {
     /// (`filler::of`); such a filter starts off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filler: Option<filler::Filler>,
+    /// For a stat summed from several mods, each mod's share.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merged: Option<Merged>,
+}
+
+/// A filter summed from several mods (`sum_repeats`): each mod's share,
+/// and how its bounds were made, so that one mod can be taken out of it
+/// (`QueryPlan::drop_lowest_tier`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Merged {
+    pub parts: Vec<Part>,
+    #[serde(skip)]
+    better: i8,
+    #[serde(skip)]
+    pct: u32,
+    #[serde(skip)]
+    dp: bool,
 }
 
 impl StatFilter {
@@ -444,8 +461,9 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
 /// One stat on two mods of a kind (a hybrid "Physical Damage and Accuracy"
 /// prefix beside a plain "Physical Damage" one) is one filter, its values
 /// summed: the trade site sums them too, so two filters would each ask for
-/// only a part. The merged stat keeps the first mod's place and the better
-/// tier; its text is both lines.
+/// only a part. The merged stat keeps the first mod's place and the worse
+/// tier (the one the retry drops first); its text is both lines, and its
+/// `parts` each mod's share.
 fn sum_repeats(stats: Vec<MatchedStat>) -> Vec<MatchedStat> {
     let mut out: Vec<MatchedStat> = Vec::with_capacity(stats.len());
     for s in stats {
@@ -460,18 +478,34 @@ fn sum_repeats(stats: Vec<MatchedStat>) -> Vec<MatchedStat> {
         });
         match same {
             Some(o) => {
+                if o.parts.is_empty() {
+                    o.parts.push(part_of(o));
+                }
+                o.parts.push(part_of(&s));
                 o.text = format!("{}\n{}", o.text, s.text);
                 o.value = o.value.zip(s.value).map(|(a, b)| a + b);
                 o.range = o.range.zip(s.range).map(|(a, b)| (a.0 + b.0, a.1 + b.1));
-                o.tier = match (o.tier, s.tier) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
+                o.tier = worst_tier(o.parts.iter().map(|p| p.tier));
             }
             None => out.push(s),
         }
     }
     out
+}
+
+/// A one-mod stat's share, as a part of a summed one.
+fn part_of(s: &MatchedStat) -> Part {
+    Part {
+        text: s.text.clone(),
+        mod_index: s.mod_index,
+        tier: s.tier,
+        value: s.value.unwrap_or_default(),
+    }
+}
+
+/// The worst (highest-numbered) of some tiers; none when none has one.
+fn worst_tier(tiers: impl Iterator<Item = Option<u32>>) -> Option<u32> {
+    tiers.flatten().max()
 }
 
 /// Puts the item's pseudo totals first, on as EE2 starts them, and turns
@@ -506,6 +540,7 @@ fn add_totals(plan: &mut QueryPlan, stats: &[MatchedStat], options: &QueryOption
             inverted: false,
             enabled: t.starts_on(stats),
             filler: None,
+            merged: None,
         }
     });
     plan.stats.splice(0..0, filters);
@@ -578,6 +613,7 @@ fn add_empty_affixes(
             inverted: false,
             enabled: false,
             filler: None,
+            merged: None,
         });
     }
 }
@@ -636,6 +672,12 @@ fn stat_filter(
         max,
         option,
         inverted: s.inverted,
+        merged: (s.parts.len() > 1).then(|| Merged {
+            parts: s.parts.clone(),
+            better: s.better,
+            pct: options.stat_range_pct,
+            dp: s.dp,
+        }),
     }
 }
 
@@ -799,33 +841,87 @@ fn dps_filter(item: &ParsedItem) -> Option<DpsFilter> {
 impl QueryPlan {
     /// Turns off the enabled mod of the lowest tier (the highest tier number),
     /// all of its lines: what to try when a search finds nothing. Mods
-    /// without a tier go only when no tiered mod is left, and pseudo totals
-    /// only when nothing else is. Says whether anything changed.
-    pub fn drop_lowest_tier(&mut self) -> bool {
+    /// without a tier (of any kind: an implicit too) go only when no tiered
+    /// mod is left, and pseudo totals only when nothing else is. A filter
+    /// summed from several mods loses only that mod's share, and goes when
+    /// none is left. Never leaves a search of implicits alone (or of
+    /// nothing): that would price every base of the kind. Returns the lines
+    /// dropped; none when nothing changed.
+    pub fn drop_lowest_tier(&mut self) -> Vec<String> {
+        // Each enabled filter's mods, with their tiers.
+        fn mods(s: &StatFilter) -> Vec<(usize, Option<u32>)> {
+            match &s.merged {
+                Some(m) => m.parts.iter().map(|p| (p.mod_index, p.tier)).collect(),
+                None => vec![(s.mod_index, s.tier)],
+            }
+        }
         let enabled = || self.stats.iter().filter(|s| s.enabled);
         let target = enabled()
-            .filter(|s| s.tier.is_some())
-            .max_by_key(|s| (s.tier, s.mod_index))
-            .or_else(|| enabled().rfind(|s| s.kind == ModKind::Explicit))
+            .flat_map(mods)
+            .filter(|(_, tier)| tier.is_some())
+            .max_by_key(|&(i, tier)| (tier, i))
+            .map(|(i, _)| i)
+            .or_else(|| {
+                enabled()
+                    .rfind(|s| s.tier.is_none() && s.kind != ModKind::Pseudo)
+                    .map(|s| s.mod_index)
+            })
             // A search of pseudo totals only: the last of them.
-            .or_else(|| enabled().rfind(|s| s.kind == ModKind::Pseudo))
-            .map(|s| s.mod_index);
-        let Some(mod_index) = target else {
-            return false;
+            .or_else(|| {
+                enabled()
+                    .rfind(|s| s.kind == ModKind::Pseudo)
+                    .map(|s| s.mod_index)
+            });
+        let Some(target) = target else {
+            return Vec::new();
         };
-        // Never the last filter: a search without any stat would price every
-        // base of the kind, not this item.
-        let left = self
-            .stats
-            .iter()
-            .any(|s| s.enabled && s.searchable() && s.mod_index != mod_index);
+        // Never the last filter: a search without any stat (or with the
+        // base's implicits alone) would price every base of the kind, not
+        // this item.
+        let left = self.stats.iter().any(|s| {
+            s.enabled
+                && s.searchable()
+                && s.kind != ModKind::Implicit
+                && mods(s).iter().any(|&(i, _)| i != target)
+        });
         if !left {
-            return false;
+            return Vec::new();
         }
-        for s in self.stats.iter_mut().filter(|s| s.mod_index == mod_index) {
-            s.enabled = false;
+        let mut dropped = Vec::new();
+        for s in self.stats.iter_mut().filter(|s| s.enabled) {
+            match &mut s.merged {
+                Some(m) if m.parts.iter().any(|p| p.mod_index == target) => {
+                    let (gone, kept): (Vec<Part>, Vec<Part>) =
+                        m.parts.drain(..).partition(|p| p.mod_index == target);
+                    dropped.extend(gone.into_iter().map(|p| p.text));
+                    m.parts = kept;
+                    let Some(first) = m.parts.first() else {
+                        s.enabled = false;
+                        continue;
+                    };
+                    let value: f64 = m.parts.iter().map(|p| p.value).sum();
+                    (s.min, s.max) = bounds(value, m.better, m.pct, m.dp);
+                    s.value = Some(value);
+                    s.mod_index = first.mod_index;
+                    s.tier = worst_tier(m.parts.iter().map(|p| p.tier));
+                    s.text = m
+                        .parts
+                        .iter()
+                        .map(|p| p.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if m.parts.len() == 1 {
+                        s.merged = None;
+                    }
+                }
+                None if s.mod_index == target => {
+                    s.enabled = false;
+                    dropped.push(s.text.clone());
+                }
+                _ => {}
+            }
         }
-        true
+        dropped
     }
 
     /// The JSON body for `POST /api/trade2/search/...`. Only enabled filters go in.
@@ -1289,7 +1385,7 @@ mod tests {
         let mut p = plan(&format!(
             "{BOW}{{ Prefix Modifier \"a\" (Tier: 1) }}\nAdds 5(4-6) to 10(9-11) Fire Damage\n{{ Prefix Modifier \"b\" (Tier: 4) }}\n54(45-54)% increased Physical Damage\n+113(98-123) to Accuracy Rating\n{{ Suffix Modifier \"c\" (Tier: 2) }}\n10% increased Attack Speed"
         ));
-        assert!(p.drop_lowest_tier());
+        assert!(!p.drop_lowest_tier().is_empty());
         let off: Vec<_> = p
             .stats
             .iter()
@@ -1297,9 +1393,9 @@ mod tests {
             .map(|s| s.mod_index)
             .collect();
         assert_eq!(off, [1, 1]);
-        assert!(p.drop_lowest_tier());
+        assert!(!p.drop_lowest_tier().is_empty());
         // The last mod stays: without it the search would be any bow.
-        assert!(!p.drop_lowest_tier());
+        assert!(p.drop_lowest_tier().is_empty());
         let mods: std::collections::BTreeSet<usize> = p
             .stats
             .iter()
@@ -1307,6 +1403,106 @@ mod tests {
             .map(|s| s.mod_index)
             .collect();
         assert_eq!(mods.len(), 1, "{:?}", p.stats);
+    }
+
+    /// The enabled Physical Damage filters: (text, min).
+    fn phys_on(p: &QueryPlan) -> Vec<(String, Option<f64>)> {
+        p.stats
+            .iter()
+            .filter(|s| s.enabled && s.text.contains("Physical Damage"))
+            .map(|s| (s.text.clone(), s.min))
+            .collect()
+    }
+
+    /// A T6 hybrid "Physical Damage and Accuracy" first, a T1 Physical
+    /// Damage second: one filter of 210%. Dropping the hybrid keeps asking
+    /// for the T1 mod's 170% (153 at 10% under).
+    #[test]
+    fn drop_lowest_tier_keeps_a_better_mod_merged_into_a_hybrid() {
+        let mut p = plan(&format!(
+            "{BOW}{{ Prefix Modifier \"a\" (Tier: 6) }}\n40(35-44)% increased Physical Damage\n+30(25-40) to Accuracy Rating\n\
+             {{ Prefix Modifier \"b\" (Tier: 1) }}\n170(155-179)% increased Physical Damage\n\
+             {{ Suffix Modifier \"c\" (Tier: 2) }}\n18(17-19)% increased Attack Speed"
+        ));
+        // The lines the panel says were dropped: the hybrid's two.
+        assert_eq!(
+            p.drop_lowest_tier(),
+            ["40% increased Physical Damage", "+30 to Accuracy Rating"]
+        );
+        assert_eq!(
+            phys_on(&p),
+            [("170% increased Physical Damage".to_owned(), Some(153.0))],
+            "{:#?}",
+            p.stats
+        );
+    }
+
+    /// The other order: the T1 mod first, the T6 hybrid second. The hybrid
+    /// is dropped, so its 40% is no longer asked for.
+    #[test]
+    fn drop_lowest_tier_stops_asking_for_the_dropped_mods_share() {
+        let mut p = plan(&format!(
+            "{BOW}{{ Prefix Modifier \"b\" (Tier: 1) }}\n170(155-179)% increased Physical Damage\n\
+             {{ Prefix Modifier \"a\" (Tier: 6) }}\n40(35-44)% increased Physical Damage\n+30(25-40) to Accuracy Rating\n\
+             {{ Suffix Modifier \"c\" (Tier: 2) }}\n18(17-19)% increased Attack Speed"
+        ));
+        // The lines the panel says were dropped: the hybrid's two.
+        assert_eq!(
+            p.drop_lowest_tier(),
+            ["40% increased Physical Damage", "+30 to Accuracy Rating"]
+        );
+        assert_eq!(
+            phys_on(&p),
+            [("170% increased Physical Damage".to_owned(), Some(153.0))],
+            "{:#?}",
+            p.stats
+        );
+    }
+
+    /// "Mods without a tier go only when no tiered mod is left, and pseudo
+    /// totals only when nothing else is": an untiered implicit is something
+    /// else, so it goes before the resistance total.
+    #[test]
+    fn drop_lowest_tier_keeps_the_total_while_an_untiered_implicit_is_left() {
+        let mut p = plan(
+            "Item Class: Amulets\nRarity: Rare\nX\nGold Amulet\n--------\nItem Level: 80\n--------\n\
+             { Implicit Modifier }\n12(12-20)% increased Rarity of Items found\n--------\n\
+             { Suffix Modifier \"of the Furnace\" (Tier: 2) }\n+37(36-40)% to Fire Resistance",
+        );
+        let on = |p: &QueryPlan| -> Vec<String> {
+            p.stats
+                .iter()
+                .filter(|s| s.enabled)
+                .map(|s| s.text.clone())
+                .collect()
+        };
+        assert!(!p.drop_lowest_tier().is_empty(), "{:?}", on(&p));
+        assert!(
+            p.stats
+                .iter()
+                .any(|s| s.enabled && s.trade_ids[0].starts_with("pseudo.")),
+            "the resistance total went while the untiered implicit stayed: {:?}",
+            on(&p)
+        );
+    }
+
+    /// A retry that would leave only the implicit searches every base of
+    /// the kind: it is refused.
+    #[test]
+    fn drop_lowest_tier_never_leaves_only_implicits() {
+        let mut p = plan(
+            "Item Class: Amulets\nRarity: Rare\nX\nGold Amulet\n--------\nItem Level: 80\n--------\n\
+             { Implicit Modifier }\n12(12-20)% increased Rarity of Items found\n--------\n\
+             { Prefix Modifier \"a\" (Tier: 2) }\n+80(70-89) to maximum Life",
+        );
+        while !p.drop_lowest_tier().is_empty() {}
+        assert!(
+            p.stats
+                .iter()
+                .any(|s| s.enabled && s.searchable() && s.kind != ModKind::Implicit),
+            "{:#?}",
+            p.stats
+        );
     }
 
     #[test]
@@ -1318,7 +1514,7 @@ mod tests {
         let before: Vec<bool> = p.stats.iter().map(|s| s.enabled).collect();
         assert!(before.iter().any(|on| *on), "{:?}", p.stats);
         // Whatever is on, dropping it all would search every rare ring.
-        while p.drop_lowest_tier() {}
+        while !p.drop_lowest_tier().is_empty() {}
         assert!(
             p.stats.iter().any(|s| s.enabled && s.searchable()),
             "{:?}",
@@ -1594,7 +1790,7 @@ mod tests {
             on(&p),
             ["+30% total Elemental Resistance", "+60 total maximum Life"]
         );
-        assert!(p.drop_lowest_tier());
+        assert!(!p.drop_lowest_tier().is_empty());
         assert_eq!(on(&p), ["+30% total Elemental Resistance"]);
     }
 }

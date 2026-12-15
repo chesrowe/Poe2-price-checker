@@ -1,5 +1,5 @@
 {
-  "about": "Rule 4: a 429 stops the searching until Retry-After has passed; the panel says the site blocked requests and for how long, and no request goes out meanwhile.",
+  "about": "Rule 4: a 429 stops the searching until Retry-After has passed; the panel says the site blocked requests and for how long, above the filters it keeps (Search stays there), and no request goes out meanwhile.",
   "steps": [
     {
       "price": "../../fixtures/items/ee2_rare_item.txt"
@@ -29,18 +29,55 @@
     {
       "expect_state": {
         "path": "/panel/content/kind",
-        "equals": "error"
+        "equals": "planned"
       }
     },
     {
       "expect_state": {
-        "path": "/panel/content/message",
+        "path": "/panel/content/searching",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/error/message",
         "contains": "blocked requests for"
       }
     },
     {
       "expect_state": {
-        "path": "/panel/content/blocked",
+        "path": "/panel/content/error/blocked",
+        "equals": true
+      }
+    },
+    {
+      "expect_text": "nothing is sent for"
+    },
+    {
+      "expect": "Search"
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "count": 1
+      }
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "planned"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/error/blocked",
         "equals": true
       }
     },
@@ -65,13 +102,13 @@
     },
     {
       "expect_state": {
-        "path": "/panel/content/message",
+        "path": "/panel/content/error/message",
         "contains": "blocked requests for"
       }
     },
     {
       "expect_state": {
-        "path": "/panel/content/blocked",
+        "path": "/panel/content/error/blocked",
         "equals": true
       }
     },

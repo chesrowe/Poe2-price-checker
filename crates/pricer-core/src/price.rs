@@ -492,8 +492,6 @@ pub fn summarize(
     }
 }
 
-/// The trade site's listing times, `2026-12-10T18:22:04Z` (fractions and
-/// offsets allowed).
 /// How long ago a listing was indexed (`indexed`, the site's time), as of
 /// `now`: a time a little ahead of this PC's clock is now, not unknown.
 pub fn listing_age(indexed: Option<&str>, now: SystemTime) -> Option<Duration> {
@@ -501,6 +499,8 @@ pub fn listing_age(indexed: Option<&str>, now: SystemTime) -> Option<Duration> {
     Some(now.duration_since(at).unwrap_or_default())
 }
 
+/// The trade site's listing times, `2026-12-10T18:22:04Z` (fractions and
+/// offsets allowed: `+01:00`, `+0100` or `+01`).
 pub fn parse_time(text: &str) -> Option<SystemTime> {
     let text = text.trim();
     let (date, time) = text.split_once(['T', ' '])?;
@@ -521,8 +521,29 @@ pub fn parse_time(text: &str) -> Option<SystemTime> {
         "" | "Z" => 0,
         z => {
             let sign = if z.starts_with('-') { -1 } else { 1 };
-            let (h, m) = z[1..].split_once(':').unwrap_or((&z[1..], "0"));
-            sign * (h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60)
+            // `hh:mm`, `hhmm` (ISO 8601's basic format) or `hh`.
+            let digits = &z[1..];
+            if !digits.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+                return None;
+            }
+            let (h, m) = match (digits.len(), digits.split_once(':')) {
+                (5, Some((h, m))) => (h, m),
+                (4, None) => digits.split_at(2),
+                (2, None) => (digits, "00"),
+                _ => return None,
+            };
+            let two = |s: &str| {
+                if s.len() == 2 {
+                    s.parse::<i64>().ok()
+                } else {
+                    None
+                }
+            };
+            let (h, m) = (two(h)?, two(m)?);
+            if h > 23 || m > 59 {
+                return None;
+            }
+            sign * (h * 3600 + m * 60)
         }
     };
     if !(1..=12).contains(&month)
@@ -823,6 +844,22 @@ pub(crate) mod tests {
         assert_eq!(age_text(Duration::from_secs(45 * 60)), "45m");
         assert_eq!(age_text(Duration::from_secs(3 * 3600 + 5)), "3h");
         assert_eq!(age_text(Duration::from_secs(12 * 86_400)), "12d");
+    }
+
+    #[test]
+    fn offsets_without_colon() {
+        let z = parse_time("2026-12-10T18:22:04Z").unwrap();
+        assert_eq!(parse_time("2026-12-10T19:22:04+01:00"), Some(z));
+        // ISO 8601's basic format: "+0100" is an hour, not a hundred.
+        assert_eq!(parse_time("2026-12-10T19:22:04+0100"), Some(z));
+        assert_eq!(parse_time("2026-12-10T17:52:04-0030"), Some(z));
+        // Hours alone.
+        assert_eq!(parse_time("2026-12-10T19:22:04+01"), Some(z));
+        // Anything else isn't an offset.
+        assert_eq!(parse_time("2026-12-10T19:22:04+100"), None);
+        assert_eq!(parse_time("2026-12-10T19:22:04+010000"), None);
+        assert_eq!(parse_time("2026-12-10T19:22:04+01:0"), None);
+        assert_eq!(parse_time("2026-12-10T19:22:04+0160"), None);
     }
 
     fn listing(account: &str, amount: f64, currency: &str) -> String {

@@ -8,7 +8,7 @@ input_file: fixtures/items/ee2_meta_skill_gem.txt
     "status": {
       "option": "securable"
     },
-    "type": "Mirage Archer",
+    "type": "Cast on Freeze",
     "stats": [
       {
         "type": "and",

@@ -60,23 +60,32 @@ pub fn last_lines_to(log: &Path, max: u64) -> io::Result<(Vec<String>, u64)> {
     let mut file = File::open(log)?;
     let len = file.metadata()?.len();
     let start = len.saturating_sub(max.min(MAX_READ));
-    file.seek(SeekFrom::Start(start))?;
+    // The byte before the start is read too: it says whether the first
+    // line is whole (it follows a newline) or cut.
+    let read_from = start.saturating_sub(1);
+    file.seek(SeekFrom::Start(read_from))?;
     let mut bytes = Vec::new();
-    file.take(len - start).read_to_end(&mut bytes)?;
-    // The first line is cut unless the read starts at the file's start.
+    file.take(len - read_from).read_to_end(&mut bytes)?;
     let from = if start == 0 {
         0
     } else {
-        bytes
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(bytes.len(), |i| i + 1)
+        after_first_newline(&bytes)
     };
     // A last line without its newline may still be being written: left
     // for the tail.
     let complete = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
     let lines = split(&bytes[from.min(complete)..complete]);
-    Ok((lines, start + complete as u64))
+    Ok((lines, read_from + complete as u64))
+}
+
+/// Where the first whole line of `bytes` starts: after its first newline
+/// (`bytes` starts one byte before the part wanted, so a part starting on a
+/// line's first byte keeps that line).
+fn after_first_newline(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(bytes.len(), |i| i + 1)
 }
 
 /// Follows the log from where it was opened: each [`Tail::poll`] gives the
@@ -127,7 +136,9 @@ impl Tail {
         let mut start = self.pos;
         let mut skipped = false;
         if len - start > MAX_READ {
-            start = len - MAX_READ;
+            // From the byte before the last MAX_READ: whether it is a
+            // newline says if the first line read is whole.
+            start = len - MAX_READ - 1;
             skipped = true;
             self.partial.clear();
         }
@@ -138,10 +149,7 @@ impl Tail {
         let mut from = 0;
         if skipped {
             // Skipped into the middle of a line: drop up to its end.
-            from = bytes
-                .iter()
-                .position(|&b| b == b'\n')
-                .map_or(bytes.len(), |i| i + 1);
+            from = after_first_newline(&bytes);
         }
         let mut chunk = std::mem::take(&mut self.partial);
         chunk.extend_from_slice(&bytes[from..]);
@@ -232,6 +240,37 @@ mod tests {
         // 10 bytes back starts inside "bbbb"; "dd" has no newline yet.
         assert_eq!(last_lines(&log, 10).unwrap(), ["cccc"]);
         assert_eq!(last_lines(&log, 0).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_last_lines_keep_a_line_the_read_starts_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("Client.txt");
+        // 17 bytes; the last 7 are "cccc\ndd": "cccc" is whole.
+        std::fs::write(&log, "aaaa\nbbbb\ncccc\ndd").unwrap();
+        assert_eq!(last_lines(&log, 7).unwrap(), ["cccc"]);
+        assert_eq!(last_lines_to(&log, 7).unwrap().1, 15);
+        // 8 back starts on the newline before "cccc": still whole.
+        assert_eq!(last_lines(&log, 8).unwrap(), ["cccc"]);
+        // 6 back starts inside "cccc": left out.
+        assert_eq!(last_lines(&log, 6).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_skip_landing_on_a_line_start_keeps_that_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("Client.txt");
+        std::fs::write(&log, "").unwrap();
+        let mut tail = Tail::from_end(&log).unwrap();
+        // MAX_READ + 64 bytes of 64-byte lines: the skip lands on a line's
+        // first byte, so every line in the last MAX_READ bytes is whole.
+        let line = "y".repeat(63) + "\n";
+        let count = MAX_READ as usize / line.len() + 1;
+        append(&log, &line.repeat(count));
+        let lines = tail.poll().unwrap();
+        assert_eq!(lines.len(), count - 1);
+        append(&log, "next\n");
+        assert_eq!(tail.poll().unwrap(), ["next"]);
     }
 
     #[test]

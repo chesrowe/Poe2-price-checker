@@ -34,14 +34,7 @@ pub struct Args {
 pub fn run(args: Args) -> Result<()> {
     let log = match args.file {
         Some(file) => file,
-        None => {
-            let configured = (!args.game_dir.is_empty()).then(|| Path::new(&args.game_dir));
-            client_log::find(configured).with_context(|| match configured {
-                Some(dir) => format!("no logs/Client.txt in {}", dir.display()),
-                None => "no Path of Exile 2 log found: set game_dir in the config, or give --file"
-                    .to_owned(),
-            })?
-        }
+        None => find_log(&args.game_dir)?,
     };
     let (texts, mut tail) = start(&log).with_context(|| format!("can't read {}", log.display()))?;
     let lines: Vec<Line> = texts.iter().filter_map(|l| parse_line(l)).collect();
@@ -98,6 +91,19 @@ pub fn run(args: Args) -> Result<()> {
             }
         }
     }
+}
+
+/// The log of the install `game_dir` names (empty: the newest found).
+/// Trimmed, as the icons and PoB readers trim it.
+fn find_log(game_dir: &str) -> Result<PathBuf> {
+    let game_dir = game_dir.trim();
+    let configured = (!game_dir.is_empty()).then(|| Path::new(game_dir));
+    client_log::find(configured).with_context(|| match configured {
+        Some(dir) => format!("no logs/Client.txt in {}", dir.display()),
+        None => {
+            "no Path of Exile 2 log found: set game_dir in the config, or give --file".to_owned()
+        }
+    })
 }
 
 /// The log's last lines, and a [`Tail`] that follows on from them.
@@ -254,6 +260,25 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+
+    #[test]
+    fn a_configured_folder_is_trimmed_like_the_other_readers() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("logs")).unwrap();
+        std::fs::write(client_log::path(dir.path()), "x\n").unwrap();
+        let padded = format!("  {} ", dir.path().display());
+        assert_eq!(
+            find_log(&padded).unwrap(),
+            client_log::path(dir.path()),
+            "a stray space around game_dir is ignored"
+        );
+        let missing = dir.path().join("nothing");
+        let error = find_log(&format!("{} ", missing.display())).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("no logs/Client.txt in {}", missing.display())
+        );
+    }
 
     fn append(file: &Path, text: &str) {
         let mut f = std::fs::OpenOptions::new()

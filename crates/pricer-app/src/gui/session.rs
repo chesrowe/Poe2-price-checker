@@ -162,3 +162,248 @@ mod tests {
         );
     }
 }
+
+/// A live alert on the real trade site with the session saved in Settings,
+/// run by hand on the user's PC (CLAUDE.md rule 7: the session goes only to
+/// the socket and its token fetches, through `Pricer::live`):
+///
+/// ```text
+/// POE2_PRICER_CONTACT=you@example.com POE2_PRICER_LEAGUE="..." \
+///   cargo test -p pricer-app a_live_alert_on_the_real_site -- --ignored --nocapture
+/// ```
+///
+/// It searches rare rings (listed every few seconds in a busy league),
+/// opens the live socket and waits up to three minutes for a new listing to
+/// be announced and fetched: the token fetch with the session that the site
+/// refused before ("Token is invalid"). The session is never printed.
+#[cfg(test)]
+mod live_tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use pricer_core::Config;
+    use pricer_net::live::Event;
+    use pricer_net::{Endpoints, Pricer};
+
+    #[test]
+    #[ignore = "talks to the trade site with the user's saved POESESSID"]
+    fn a_live_alert_on_the_real_site_finds_and_fetches_a_listing() {
+        let paths = crate::paths::Paths::discover().unwrap();
+        let session = super::load(&super::file(&paths.cache_dir))
+            .expect("no POESESSID saved in Settings on this Windows account");
+        // Its shape only, never the session itself: GGG's are 32 hex digits.
+        let id = session.expose();
+        println!(
+            "session: {} characters, all hex digits: {}",
+            id.len(),
+            id.chars().all(|c| c.is_ascii_hexdigit())
+        );
+        // Info and above only: the socket's trace lines carry the cookie.
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_test_writer()
+            .try_init();
+        let config = Config {
+            contact_email: std::env::var("POE2_PRICER_CONTACT")
+                .expect("set POE2_PRICER_CONTACT to the email to send in the User-Agent"),
+            league: std::env::var("POE2_PRICER_LEAGUE").unwrap_or_default(),
+            ..Config::default()
+        };
+        let cache = tempfile::tempdir().unwrap();
+        let pricer = Pricer::new(&config, cache.path(), &Endpoints::default()).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let events: Arc<Mutex<Vec<String>>> = Arc::default();
+        let found = Arc::new(Mutex::new(0usize));
+        runtime.block_on(async {
+            let item = pricer_core::parse(
+                "Item Class: Rings\nRarity: Rare\nX\nGold Ring\n--------\nItem Level: 80\n",
+            )
+            .unwrap();
+            let mut plan = pricer.plan(&item).await;
+            plan.base_type = None;
+            for s in &mut plan.stats {
+                s.enabled = false;
+            }
+            let quote = pricer.search(plan).await.unwrap();
+            println!(
+                "search {} ({}): {}",
+                quote.search_id, quote.league, quote.url
+            );
+            let seen = Arc::clone(&events);
+            let count = Arc::clone(&found);
+            let live = pricer.live(&quote.search_id, &session, move |e| {
+                let line = match &e {
+                    Event::Live => "live".to_owned(),
+                    Event::Found(listings) => {
+                        *count.lock().unwrap() += listings.len();
+                        let titles: Vec<String> = listings
+                            .iter()
+                            .map(|r| {
+                                format!(
+                                    "{} at {:?}",
+                                    r.item.details().title,
+                                    r.listing.price.as_ref().map(|p| (p.amount, &p.currency))
+                                )
+                            })
+                            .collect();
+                        format!("found {titles:?}")
+                    }
+                    Event::FetchFailed { listings, error } => {
+                        format!("{listings} couldn't be fetched: {error}")
+                    }
+                    Event::Ended(why) => format!("ended: {why:?}"),
+                };
+                println!("  {line}");
+                seen.lock().unwrap().push(line);
+            });
+            // Long enough for a few listings; then the socket is let go.
+            let _ = tokio::time::timeout(Duration::from_secs(180), async {
+                tokio::pin!(live);
+                loop {
+                    tokio::select! {
+                        () = &mut live => break,
+                        () = tokio::time::sleep(Duration::from_secs(1)) => {
+                            if *found.lock().unwrap() >= 2 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+            .await;
+        });
+        let events = events.lock().unwrap();
+        assert!(
+            events.iter().any(|e| e == "live"),
+            "the site never accepted the socket: {events:?}"
+        );
+        assert!(
+            !events.iter().any(|e| e.contains("couldn't be fetched")),
+            "announced listings weren't fetched: {events:?}"
+        );
+        assert!(
+            *found.lock().unwrap() > 0,
+            "no new listing in three minutes: {events:?}"
+        );
+    }
+
+    /// Which User-Agent the live socket takes the saved session with: the
+    /// app's own, the browser's (POE2_PRICER_BROWSER_UA, pasted by the user)
+    /// and the browser's with the app's after it. Prints each answer only.
+    #[test]
+    #[ignore = "talks to the trade site with the user's saved POESESSID"]
+    fn which_handshake_the_live_socket_takes() {
+        let paths = crate::paths::Paths::discover().unwrap();
+        let session = super::load(&super::file(&paths.cache_dir))
+            .expect("no POESESSID saved in Settings on this Windows account");
+        let contact = std::env::var("POE2_PRICER_CONTACT")
+            .expect("set POE2_PRICER_CONTACT to the email to send in the User-Agent");
+        // Info and above only: the socket's trace lines carry the cookie.
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_test_writer()
+            .try_init();
+        let browser = std::env::var("POE2_PRICER_BROWSER_UA")
+            .expect("set POE2_PRICER_BROWSER_UA to the browser's User-Agent");
+        let config = Config {
+            contact_email: contact.clone(),
+            league: std::env::var("POE2_PRICER_LEAGUE").unwrap_or_default(),
+            ..Config::default()
+        };
+        let cache = tempfile::tempdir().unwrap();
+        let pricer = Pricer::new(&config, cache.path(), &Endpoints::default()).unwrap();
+        let app = pricer_net::user_agent(&contact).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let item = pricer_core::parse(
+                "Item Class: Rings\nRarity: Rare\nX\nGold Ring\n--------\nItem Level: 80\n",
+            )
+            .unwrap();
+            let mut plan = pricer.plan(&item).await;
+            plan.base_type = None;
+            for s in &mut plan.stats {
+                s.enabled = false;
+            }
+            let quote = pricer.search(plan).await.unwrap();
+            let base = Endpoints::default().trade;
+            use pricer_net::live::{Family, Probe};
+            // The site's POETOKEN, from a file the user saved (never printed).
+            let token: Option<&'static str> = std::env::var("POE2_PRICER_POETOKEN_FILE")
+                .ok()
+                .and_then(|f| std::fs::read_to_string(f).ok())
+                .map(|t| &*Box::leak(t.trim().to_owned().into_boxed_str()));
+            let mut tries = vec![
+                ("the app's UA", app.clone(), Probe::Session, Family::Any),
+                (
+                    "the browser's UA",
+                    browser.clone(),
+                    Probe::Session,
+                    Family::Any,
+                ),
+                (
+                    "both UAs",
+                    format!("{browser} {app}"),
+                    Probe::Session,
+                    Family::Any,
+                ),
+                ("IPv4 only", app.clone(), Probe::Session, Family::V4),
+                ("IPv6 only", app.clone(), Probe::Session, Family::V6),
+                ("no cookie", app.clone(), Probe::NoCookie, Family::Any),
+                ("a made-up session", app.clone(), Probe::MadeUp, Family::Any),
+            ];
+            // Cloudflare's cf_clearance, from a file the user saved (never printed).
+            let clearance: Option<&'static str> = std::env::var("POE2_PRICER_CF_FILE")
+                .ok()
+                .and_then(|f| std::fs::read_to_string(f).ok())
+                .map(|t| &*Box::leak(t.trim().to_owned().into_boxed_str()));
+            if let Some(clearance) = clearance {
+                tries.push((
+                    "session + cf_clearance, the browser's UA",
+                    browser.clone(),
+                    Probe::SessionAndClearance(clearance),
+                    Family::V4,
+                ));
+                tries.push((
+                    "session + cf_clearance, the app's UA",
+                    app.clone(),
+                    Probe::SessionAndClearance(clearance),
+                    Family::V4,
+                ));
+            }
+            if let Some(token) = token {
+                tries.push((
+                    "session + POETOKEN",
+                    app.clone(),
+                    Probe::SessionAndToken(token),
+                    Family::Any,
+                ));
+                tries.push((
+                    "POETOKEN only",
+                    app.clone(),
+                    Probe::TokenOnly(token),
+                    Family::Any,
+                ));
+            }
+            for (name, agent, probe, family) in tries {
+                let answer = pricer_net::live::try_handshake(
+                    &base,
+                    &agent,
+                    &session,
+                    &quote.league,
+                    &quote.search_id,
+                    probe,
+                    family,
+                )
+                .await;
+                println!(
+                    "{name}: {}",
+                    match answer {
+                        Ok(()) => "accepted".to_owned(),
+                        Err(e) => e.to_string(),
+                    }
+                );
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+    }
+}
