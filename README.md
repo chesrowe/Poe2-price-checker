@@ -34,10 +34,12 @@ asks GitHub for the newest release, once, when clicked.
 Releases are made by GitHub Actions (`release.yml`): every push to `main`
 that changes more than docs raises the patch version (committing the bump
 to `main`), tests and builds the overlay on Windows, and publishes release
-`v<version>` with the zip and notes from the merged pull requests. To
-release a minor or major version, bump `version` in `Cargo.toml` in a pull
-request (that version is released as it is), or use "Run workflow" on the
-Actions tab and pick the part to raise.
+`v<version>` with the zip. Its notes come from the merged pull requests:
+"What's changed" gathers each PR's own `## What's changed` section (what a
+user notices), and "Technical changes" lists every PR. To release a minor
+or major version, bump `version` in `Cargo.toml` in a pull request (that
+version is released as it is), or use "Run workflow" on the Actions tab
+and pick the part to raise.
 
 ## Building
 

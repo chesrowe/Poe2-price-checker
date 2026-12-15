@@ -8,7 +8,10 @@ name: Release
 #      a local build reports the same version as the release.
 #   2. `windows` tests that commit, builds the overlay, and publishes
 #      release v<version> with poe2-pricer-<version>-windows-x64.zip and
-#      notes made from the merged pull requests. The tag is made only here,
+#      notes from scripts/release_notes.py: "What's changed" from each
+#      merged PR's own "## What's changed" section (what a user notices),
+#      then "Technical changes" listing every PR (or
+#      .github/release-notes/v<version>.md, if there is one). The tag is made only here,
 #      so a failed build leaves no tag and the next run tries that version
 #      again.
 # "Run workflow" on the Actions tab does the same by hand.
@@ -18,6 +21,8 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
+      - ".github/release-notes/**"
+      - ".github/workflows/release-notes.yml"
   workflow_dispatch:
     inputs:
       bump:
@@ -28,6 +33,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: read
 
 # One release at a time; a push during a run waits, then releases the
 # newest main.
@@ -41,6 +47,7 @@ jobs:
     outputs:
       version: ${{ steps.pick.outputs.version }}
       sha: ${{ steps.pick.outputs.sha }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,6 +62,7 @@ jobs:
           if [ -z "$cur" ]; then echo "No version in Cargo.toml" >&2; exit 1; fi
           if ! git rev-parse -q --verify "refs/tags/v$cur" >/dev/null; then
             # Not released yet: release it as it is.
+            echo "since=$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
             echo "version=$cur" >> "$GITHUB_OUTPUT"
             echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             exit 0
@@ -82,8 +90,30 @@ jobs:
           git config user.email "41898579+github-actions[bot]@users.noreply.github.com"
           git commit -am "Version $new"
           git push origin HEAD:main
+          echo "since=v$cur" >> "$GITHUB_OUTPUT"
           echo "version=$new" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: notes
+        if: steps.pick.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          hand=".github/release-notes/v${{ steps.pick.outputs.version }}.md"
+          if [ -f "$hand" ]; then
+            cp "$hand" notes.md
+          else
+            python3 -I scripts/release_notes.py --repo "$GITHUB_REPOSITORY" \
+              --since "${{ steps.pick.outputs.since }}" \
+              --until "${{ steps.pick.outputs.sha }}" \
+              --tag "v${{ steps.pick.outputs.version }}" --out notes.md
+          fi
+          cat notes.md
+          {
+            echo "notes<<RELEASE_NOTES_EOF"
+            cat notes.md
+            echo "RELEASE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
 
   windows:
     needs: version
@@ -105,6 +135,6 @@ jobs:
           tag_name: v${{ needs.version.outputs.version }}
           target_commitish: ${{ needs.version.outputs.sha }}
           name: poe2-pricer ${{ needs.version.outputs.version }}
-          generate_release_notes: true
+          body: ${{ needs.version.outputs.notes }}
           fail_on_unmatched_files: true
           files: dist/*.zip
