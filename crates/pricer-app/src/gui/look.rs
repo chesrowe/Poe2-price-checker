@@ -370,7 +370,7 @@ pub fn paint_hud_button(ui: &Ui, rect: Rect, response: &egui::Response, lit: boo
     } else {
         &button.normal
     };
-    let [w, h] = texture.size().map(|v| v as f32);
+    let [w, h] = texture.resolution().map(|v| v as f32);
     let (from, to) = (
         game_ui::SPIRAL.start as f32 / w,
         game_ui::SPIRAL.end as f32 / w,
