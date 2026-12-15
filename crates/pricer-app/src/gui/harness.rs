@@ -1150,6 +1150,16 @@ impl Harness {
                         s.hovered.iter().any(|id| id.accesskit_id().0 == aim)
                     });
                     if !over {
+                        // The widget moved since it was aimed at (a scroll
+                        // still easing, a panel growing): aim again.
+                        let now = find(&self.widgets, &target).and_then(Widget::centre);
+                        if let Some(at) = now.filter(|at| at.distance(self.pointer) > 1.0)
+                            && elapsed < FIND_TIMEOUT
+                        {
+                            self.point(at, false);
+                            self.frames = 0;
+                            return;
+                        }
                         if self.frames > AFTER_INPUT_FRAMES * 4 {
                             let why = format!(
                                 "{} isn't under the pointer at {:.0},{:.0} (scrolled out of \
@@ -1205,8 +1215,14 @@ impl Harness {
                     }]);
                     self.phase = 1;
                     self.frames = 0;
-                } else if elapsed >= SCROLL_SETTLE {
-                    self.next("");
+                } else if elapsed >= SCROLL_SETTLE && self.frames > AFTER_INPUT_FRAMES {
+                    // egui eases a wheel notch over several frames: done once
+                    // it has stopped (a slow frame rate stretches it), and the
+                    // next step reads widgets drawn after.
+                    if !ctx.input(egui::InputState::is_scrolling) || elapsed > FIND_TIMEOUT {
+                        self.stale = AFTER_INPUT_FRAMES;
+                        self.next("");
+                    }
                 }
             }
             Step::Type(text) => {
