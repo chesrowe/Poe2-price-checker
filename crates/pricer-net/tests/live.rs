@@ -437,3 +437,111 @@ async fn a_two_line_unique_stat_finds_its_unique() {
     let again = trade.search(&league(), &request).await.unwrap();
     println!("the rebuilt unique, every filter on: total {}", again.total);
 }
+
+/// The app's own search for a sample item, with only its own stats (no
+/// base, no item filters, any listing status), so it finds the most
+/// listings: what the site makes of the stat filters the app builds.
+fn stats_only_search(text: &str) -> pricer_core::trade::TradeRequest {
+    use pricer_core::trade::Choice;
+    let item = pricer_core::parse(text).unwrap();
+    let mut request =
+        build(&item, &QueryOptions::from_config(&Config::default(), None)).to_request();
+    request.query.status = Choice::new("any");
+    request.query.type_ = None;
+    request.query.filters = Default::default();
+    for group in &mut request.query.stats {
+        group.filters.retain(|f| !f.id.starts_with("pseudo."));
+    }
+    request.query.stats.retain(|g| !g.filters.is_empty());
+    request
+}
+
+/// The first number in a mod line ("30% reduced ...": 30).
+fn first_number(line: &str) -> Option<f64> {
+    let start = line.find(|c: char| c.is_ascii_digit())?;
+    let digits: String = line[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    digits.parse().ok()
+}
+
+/// Fifth audit, finding 9: "reduced effect of Curses on you" is better the
+/// more it is. A helmet with 30% (its filter starts at 27) must find
+/// helmets with at least 27% reduced, never less.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn a_reduced_curse_effect_finds_as_much_or_more() {
+    let trade = HttpTradeClient::new(&contact(), trade::BASE_URL, None).unwrap();
+    let request = stats_only_search(
+        "Item Class: Helmets\nRarity: Rare\nX\nHorned Crown\n--------\nItem Level: 80\n--------\n{ Suffix Modifier \"a\" }\n30(26-30)% reduced effect of Curses on you\n",
+    );
+    let filters: Vec<_> = request
+        .query
+        .stats
+        .iter()
+        .flat_map(|g| &g.filters)
+        .collect();
+    println!("filters: {filters:?}");
+    assert_eq!(filters.len(), 1, "one stat filter: {filters:?}");
+    let found = trade.search(&league(), &request).await.unwrap();
+    println!("found {}", found.total);
+    assert!(found.total > 0, "the filter the app builds finds nothing");
+    let ids: Vec<String> = found.result.iter().take(10).cloned().collect();
+    let listings = trade.fetch(&found.id, &ids).await.unwrap();
+    assert!(!listings.is_empty());
+    for r in &listings {
+        let line = [&r.item.implicit_mods, &r.item.explicit_mods]
+            .into_iter()
+            .flatten()
+            .map(|m| m.text().to_owned())
+            .find(|t| t.to_lowercase().contains("effect of curses on you"))
+            .unwrap_or_else(|| panic!("{}: no curse line", r.item.details().title));
+        println!("    {} | {line}", r.item.details().title);
+        let value = first_number(&line).unwrap();
+        assert!(
+            line.contains("reduced") && value >= 27.0,
+            "a listing with less than asked: {line}"
+        );
+    }
+}
+
+/// Fifth audit, finding 10: "+2 to Level of all Blink Skills" is the stat
+/// with Blink as its option. The app's search must find amulets with
+/// Blink levels, not some other skill's.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn a_blink_skill_level_finds_blink() {
+    let trade = HttpTradeClient::new(&contact(), trade::BASE_URL, None).unwrap();
+    let request = stats_only_search(
+        "Item Class: Amulets\nRarity: Rare\nX\nGold Amulet\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"a\" }\n+2 to Level of all Blink Skills\n",
+    );
+    let filters: Vec<_> = request
+        .query
+        .stats
+        .iter()
+        .flat_map(|g| &g.filters)
+        .collect();
+    println!("filters: {filters:?}");
+    assert!(
+        filters.len() == 1 && filters[0].id.ends_with("|3"),
+        "the Blink option: {filters:?}"
+    );
+    let found = trade.search(&league(), &request).await.unwrap();
+    println!("found {}", found.total);
+    assert!(found.total > 0, "the filter the app builds finds nothing");
+    let ids: Vec<String> = found.result.iter().take(10).cloned().collect();
+    let listings = trade.fetch(&found.id, &ids).await.unwrap();
+    assert!(!listings.is_empty());
+    for r in &listings {
+        let line = [&r.item.implicit_mods, &r.item.explicit_mods]
+            .into_iter()
+            .flatten()
+            .map(|m| m.text().to_owned())
+            .find(|t| t.contains("to Level of all"))
+            .unwrap_or_else(|| panic!("{}: no skill level line", r.item.details().title));
+        println!("    {} | {line}", r.item.details().title);
+        assert!(line.contains("Blink"), "another skill: {line}");
+        assert!(first_number(&line).unwrap() >= 2.0, "{line}");
+    }
+}
