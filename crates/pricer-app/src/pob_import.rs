@@ -376,7 +376,7 @@ pub fn run(req: &Request, sign_in_first: bool, sign_out_only: bool) -> Result<()
 /// What the overlay's importer finished.
 enum Done {
     SignedIn(Result<Option<String>, String>),
-    Imported(Result<Outcome, String>),
+    Imported(Box<Result<Outcome, String>>),
 }
 
 /// The overlay's side: a sign-in or an import at a time, each on a thread
@@ -472,7 +472,7 @@ impl Importer {
         self.last_import = Some(Instant::now());
         self.status = "Importing the character into Path of Building...".into();
         self.spawn(wake, move || {
-            Done::Imported(import(&req).map_err(|e| format!("{e:#}")))
+            Done::Imported(Box::new(import(&req).map_err(|e| format!("{e:#}"))))
         });
     }
 
@@ -491,8 +491,13 @@ impl Importer {
             }
         };
         self.running = None;
+        // A sign-in as Err, an import as Ok: one match below.
+        let done = match done {
+            Done::Imported(import) => Ok(*import),
+            Done::SignedIn(sign_in) => Err(sign_in),
+        };
         match done {
-            Done::SignedIn(Ok(account)) => {
+            Err(Ok(account)) => {
                 self.status = format!(
                     "Signed in{}.",
                     account
@@ -503,12 +508,12 @@ impl Importer {
                 self.account = Some(account.unwrap_or_default());
                 false
             }
-            Done::SignedIn(Err(e)) => {
+            Err(Err(e)) => {
                 tracing::warn!(error = %e, "the GGG sign-in");
                 self.status = format!("Not signed in: {e}");
                 false
             }
-            Done::Imported(Ok(out)) => {
+            Ok(Ok(out)) => {
                 tracing::info!(
                     character = %out.character,
                     build = %out.build.display(),
@@ -533,7 +538,7 @@ impl Importer {
                 self.status = status;
                 true
             }
-            Done::Imported(Err(e)) => {
+            Ok(Err(e)) => {
                 tracing::warn!(error = %e, "importing the character into Path of Building");
                 if e.contains("not signed in") || e.contains("sign in again") {
                     self.account = None;
