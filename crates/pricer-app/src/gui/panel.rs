@@ -694,38 +694,85 @@ const UNSURE: Color32 = Color32::from_rgb(230, 190, 90);
 /// that is (hover for why).
 fn estimate(ui: &mut Ui, icons: &mut Icons, e: &Estimate) {
     ui.horizontal_wrapped(|ui| {
-        let worth = if e.at_least { "worth at least" } else { "worth" };
+        let worth = if e.at_least {
+            "worth at least"
+        } else {
+            "worth"
+        };
         ui.label(RichText::new(worth).color(MUTED));
         money(ui, icons, &e.fair, PRICE, Some(BIG));
         if e.fast != e.fair {
             ui.label(RichText::new("· sells fast at").color(MUTED));
             money(ui, icons, &e.fast, PRICE, None);
         }
-        let color = match e.confidence {
-            Confidence::High => SURE,
-            Confidence::Medium => UNSURE,
-            Confidence::Low => BAD,
-        };
-        let sellers = match e.sellers {
-            1 => "1 seller".to_owned(),
-            n => format!("{n} sellers"),
-        };
-        let mut why = format!(
-            "From the {sellers} whose prices look real; fresh listings from sellers who are there, with rolls like yours, count most."
-        );
-        if !e.why.is_empty() {
-            why.push_str("\nLess sure: ");
-            why.push_str(&e.why.join(", "));
-            why.push('.');
-        }
-        // The main reason shows; the rest on hover.
-        let label = match e.why.first() {
-            Some(reason) => format!("{} confidence: {reason}", e.confidence.text()),
-            None => format!("{} confidence", e.confidence.text()),
-        };
-        ui.label(RichText::new(label).small().color(color))
-            .on_hover_text(why);
     });
+    confidence(ui, e);
+}
+
+/// How sure the estimate is, at a glance: a three-bar meter, the level, how
+/// many sellers it rests on and what most of them ask, and the main reason
+/// it isn't sure (the rest on hover).
+fn confidence(ui: &mut Ui, e: &Estimate) {
+    let color = match e.confidence {
+        Confidence::High => SURE,
+        Confidence::Medium => UNSURE,
+        Confidence::Low => BAD,
+    };
+    let mut why = format!(
+        "From {}, whose prices look real; fresh listings from sellers who are there, with rolls like yours, count most.",
+        e.basis()
+    );
+    if !e.why.is_empty() {
+        why.push_str("\nLess sure: ");
+        why.push_str(&e.why.join(", "));
+        why.push('.');
+    }
+    // The seller count shows already: "few sellers" needn't be said again.
+    let reason = e.why.iter().find(|&&w| w != "few sellers");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        meter(ui, e.confidence.bars(), color).on_hover_text(&why);
+        ui.label(
+            RichText::new(format!("{} confidence", e.confidence.text()))
+                .small()
+                .color(color),
+        )
+        .on_hover_text(&why);
+        ui.label(
+            RichText::new(format!("· {}", e.basis()))
+                .small()
+                .color(MUTED),
+        )
+        .on_hover_text(&why);
+        if let Some(reason) = reason {
+            ui.label(RichText::new(format!("· {reason}")).small().color(color))
+                .on_hover_text(&why);
+        }
+    });
+}
+
+/// Three small bars, `filled` of them lit.
+fn meter(ui: &mut Ui, filled: u8, color: Color32) -> egui::Response {
+    const BAR: egui::Vec2 = egui::vec2(4.0, 10.0);
+    const GAP: f32 = 2.0;
+    let size = egui::vec2(BAR.x * 3.0 + GAP * 2.0, BAR.y);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    for i in 0..3u8 {
+        let left = rect.left() + f32::from(i) * (BAR.x + GAP);
+        // Rising bars, like a signal meter.
+        let height = BAR.y * (0.5 + 0.25 * f32::from(i));
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(left, rect.bottom() - height),
+            egui::pos2(left + BAR.x, rect.bottom()),
+        );
+        let fill = if i < filled {
+            color
+        } else {
+            MUTED.gamma_multiply(0.4)
+        };
+        ui.painter().rect_filled(bar, 1.0, fill);
+    }
+    response
 }
 
 /// A trade search before it is sent: the filters to check, and Search.

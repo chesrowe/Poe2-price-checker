@@ -261,6 +261,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       game's advanced copy shows (Ctrl+Alt+C), with T1 the best roll.
 - [ ] The confidence and its reason match what the listings show (few
       sellers, prices far apart, and so on).
+- [ ] The confidence meter's bars, seller count and "most asking" range
+      under the price match the listings below it (a thin market shows
+      few sellers and one bar; a spread-out one a wide range).
 - [x] A rare waits for Search: a mock `preview --wait` showed its filters
       and a Search button, and the request log had no trade search or fetch
       for it (only the stat and static lists); the unique beside it was

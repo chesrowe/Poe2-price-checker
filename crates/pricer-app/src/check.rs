@@ -297,11 +297,11 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
         };
         let _ = writeln!(
             out,
-            "  worth {worth}{}, sells fast at {} ({} confidence{why}; {} sellers)",
+            "  worth {worth}{}, sells fast at {} ({} confidence{why}; {})",
             e.fair,
             e.fast,
             e.confidence.text(),
-            e.sellers
+            e.basis()
         );
     }
     let skipped = s.listings.iter().filter(|l| l.left_out.is_some()).count();
