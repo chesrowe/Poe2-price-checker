@@ -83,12 +83,29 @@ COE_RING_MODS = {
 }
 
 
+# Each stand-in mod's shown tags (by its id's start), for the Homogenising
+# omens.
+COE_TAGS = ["attribute", "life", "mana", "elemental", "cold", "fire", "resistance"]
+COE_MOD_TAGS = {
+    "Strength": ["attribute"], "Dexterity": ["attribute"],
+    "IncreasedLife": ["life"], "IncreasedMana": ["mana"],
+    "ColdResist": ["elemental", "cold", "resistance"],
+    "FireResist": ["elemental", "fire", "resistance"],
+}
+
+
 def coe_data():
-    mods = [{"id": i, "key": key} for i, key in enumerate(COE_RING_MODS)]
+    def group(key):
+        return next(i for i, kind in enumerate(COE_MOD_TAGS) if key.startswith(kind))
+    mods = [{"id": i, "key": key, "group": group(key)} for i, key in enumerate(COE_RING_MODS)]
     weights = {str(i): w for i, w in enumerate(COE_RING_MODS.values())}
     return "coedata=" + json.dumps({
         "items": {"entries": [{"id": 1, "key": "Metadata/Items/Rings/FourRing1", "class": 33}]},
         "mods": {"entries": mods},
+        "modgroups": {"entries": [
+            {"id": i, "tags": [COE_TAGS.index(t) for t in tags]}
+            for i, tags in enumerate(COE_MOD_TAGS.values())]},
+        "tags": {"entries": [{"id": i, "key": t, "label": i + 1} for i, t in enumerate(COE_TAGS)]},
         "classmods": {"33": weights},
     }) + ";"
 SCENARIOS = ("recorded", "varied", "fixed", "empty")

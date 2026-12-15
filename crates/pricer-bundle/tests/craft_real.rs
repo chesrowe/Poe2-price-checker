@@ -41,6 +41,14 @@ fn real_items_match_the_games_mods() {
         data.descriptions.len(),
         data.orb_levels
     );
+    // Every omen the simulator applies, named and described by the game.
+    for o in &data.omens {
+        println!("{}: {}", o.name, o.text);
+    }
+    assert_eq!(
+        data.omens.len(),
+        pricer_core::craft::omens::OmenKind::ALL.len()
+    );
     // Every mod of every pool shows its lines with no stat left out.
     let mut unshown = std::collections::BTreeMap::new();
     let mut pooled = std::collections::BTreeSet::new();

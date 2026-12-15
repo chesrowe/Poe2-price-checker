@@ -12,7 +12,9 @@ const PAGE_V1: &str = r#"<script src="json/poe2/1.0.0.1/data.json?v=1"></script>
 const PAGE_V2: &str = r#"<script src="json/poe2/1.0.0.2/data.json?v=2"></script>"#;
 const DATA: &str = r#"coedata={"items":{"entries":[
     {"id":1,"key":"Metadata/Items/Rings/FourRing1","class":33}]},
-    "mods":{"entries":[{"id":0,"key":"Strength1"}]},
+    "mods":{"entries":[{"id":0,"key":"Strength1","group":1}]},
+    "modgroups":{"entries":[{"id":1,"tags":[7]}]},
+    "tags":{"entries":[{"id":7,"key":"attribute","label":1}]},
     "classmods":{"33":{"0":1000}}};trailing"#;
 
 async fn page(server: &MockServer, body: &str, times: u64) {

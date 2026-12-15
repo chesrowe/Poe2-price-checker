@@ -16,17 +16,28 @@ use super::{Affix, BaseDef, CraftData, ModDef};
 pub struct Entry<'a> {
     pub m: &'a ModDef,
     pub weight: u32,
+    /// Its tags as the game shows them (Craft of Exile's), for the
+    /// Homogenising omens.
+    pub tags: &'a [String],
 }
 
 /// The base's pool: Craft of Exile's mods for it that the game's files
 /// have as gear prefixes or suffixes. Also says how many of Craft of
 /// Exile's mods the game's files don't have (none, when both agree).
-pub fn pool_for<'a>(data: &'a CraftData, coe: &CoeData, base: &BaseDef) -> (Vec<Entry<'a>>, usize) {
+pub fn pool_for<'a>(
+    data: &'a CraftData,
+    coe: &'a CoeData,
+    base: &BaseDef,
+) -> (Vec<Entry<'a>>, usize) {
     let mut missing = 0;
     let mut out = Vec::new();
     for (id, weight) in coe.mods_of(&base.id) {
         match data.mod_by_id(id) {
-            Some(m) => out.push(Entry { m, weight: *weight }),
+            Some(m) => out.push(Entry {
+                m,
+                weight: *weight,
+                tags: coe.tags_of(id),
+            }),
             // Corruption, essence and other mods that aren't prefixes or
             // suffixes are in Craft of Exile's list too; only gear affixes
             // are read from the game.

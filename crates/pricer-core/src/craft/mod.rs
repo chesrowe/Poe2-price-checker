@@ -18,6 +18,7 @@ pub mod coe;
 pub mod desc;
 pub mod item;
 pub mod kit;
+pub mod omens;
 pub mod orbs;
 pub mod pool;
 pub mod session;
@@ -87,6 +88,10 @@ pub struct CraftData {
     /// Each orb tier's lowest mod level, from the game (`Greater Exalted
     /// Orb`: 35). An orb missing here isn't offered.
     pub orb_levels: Vec<(String, u32)>,
+    /// The omens the simulator applies, as the game names and describes
+    /// them.
+    #[serde(default)]
+    pub omens: Vec<omens::OmenDef>,
 }
 
 impl CraftData {

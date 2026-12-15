@@ -389,6 +389,7 @@ mod tests {
                 |_| true,
             ),
             orb_levels: vec![("Greater Exalted Orb".into(), 35)],
+            omens: vec![],
         };
         let mut coe = CoeData::default();
         coe.base_class.insert("Ring1".into(), 1);
