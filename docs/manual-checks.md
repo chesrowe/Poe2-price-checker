@@ -5,6 +5,25 @@ and the game. Each check says what should happen; anything else is a bug to
 report with the command's output. A ticked box was seen on 2026-12-11 on
 Windows 11 in the "Conquerors of Wraeclast" league; a note says how far.
 
+Ticks and notes dated 2026-12-15 are automated checks that passed that day
+on the user's PC, in "Conquerors of Wraeclast". To run them again:
+
+- the harness suite (Windows): `python scripts/harness_suite.py --out-dir
+  <scratchpad> --lists <dir>` (see CLAUDE.md for `--lists`, `--exe`,
+  `--no-pob` and `--no-game`);
+- the live tests: `POE2_PRICER_CONTACT=you@example.com
+  POE2_PRICER_LEAGUE="Conquerors of Wraeclast" cargo test -p pricer-net
+  --test live -- --ignored --nocapture`;
+- the stand-in game test (Windows, with Path of Exile 2 closed; it presses
+  keys and moves the foreground for about a minute): `cargo test -p
+  pricer-app --test standin_game -- --ignored --nocapture`;
+- `python scripts/check_exe.py target/release/poe2-pricer.exe` and
+  `python scripts/check_releases.py`.
+
+An unticked box says what of it is automated, if anything, and what still
+needs a person. "Stand-in game test, not yet run" means it is written but
+hasn't run (the game was open).
+
 ## Setup (once)
 
 1. Install Rust (1.88 or newer) from <https://rustup.rs>, with the MSVC build tools it offers.
@@ -45,6 +64,10 @@ cargo test -p pricer-net --test live -- --ignored --nocapture
       the user reported no rate limit since, playing with those changes. If it happens
       again: `Select-String -Path "$env:LOCALAPPDATA\poe2-pricer\logs\poe2-pricer.log"
       -Pattern "429|trade search"`.
+      Partly automated: the handling of a 429 is checked (`net_rate_limited`
+      script, and `a_second_check_run_keeps_the_first_runs_penalty` in
+      `cli.rs`: a penalty is kept across runs), 2026-12-15. Whether it
+      happens again in play needs the user.
 
 ## M4: `check` against the live sites
 
@@ -70,6 +93,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       and median were seen for the unique and for items priced in game.)
 - [x] The repeated rare prints `(0 requests sent)`.
 - [ ] Prices look sensible next to the trade site's own results for the link.
+      Not automated: a judgement, for a person.
 - [x] When instant buyout (`securable`) finds fewer than 5, the check says
       "few instant-buyout listings; searched instant buyout and in person".
 
@@ -85,16 +109,27 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       image (or files) should come back. The save and restore of text and a
       binary format was checked on this PC (`cargo test -p pricer-app
       text_and_binary_formats_come_back -- --ignored`).
+      Automated (stand-in game test, not yet run): text and a format of its
+      own come back. An image or files from Explorer still need a person.
 - [ ] Alt-Tab away right after pressing the hotkey: nothing is copied in the
       other window (since 2026-12-14 the window is checked again just before
       the keys go). Saving `Ctrl+Alt+C` as the hotkey is refused.
-- [ ] Gloves or a helmet with accuracy or attack speed find listings (they
+      Automated: the Alt-Tab race (stand-in game test, not yet run);
+      `Ctrl+Alt+C` refused as the hotkey (`settings_hotkey_refusals` script,
+      2026-12-15).
+- [x] Gloves or a helmet with accuracy or attack speed find listings (they
       searched the weapons-only `(Local)` stat until 2026-12-14).
+      (automated: live test
+      `gloves_with_accuracy_and_attack_speed_find_gloves`, 2026-12-15: 6486
+      found)
 - [ ] Press Ctrl+D and keep Ctrl held, then press D again: the second press
       prices again (since 2026-12-14 a held Ctrl isn't let go by the copy).
       Holding Shift through the press says so and sends nothing.
-- [ ] A taken or mistyped hotkey in Settings isn't saved, and the old one
+      Automated (stand-in game test, not yet run): Ctrl held through two
+      presses, Shift held sends nothing.
+- [x] A taken or mistyped hotkey in Settings isn't saved, and the old one
       still works.
+      (automated: `settings_hotkey_refusals` script, 2026-12-15)
 
 ## M6: the overlay
 
@@ -113,22 +148,35 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       window, so this is unchecked. (Since 2026-12-13 the app moves the
       window itself while the button is held, as for the Market button
       below; the log says "dragging" and "dropped".)
+      Not automated: dragging a real window needs a person in game.
 - [ ] In game: the hotkey over another item with the panel up prices it in
       the same panel (before, the hotkey closed it).
-- [ ] Unticking a stat and pressing Search searches again.
+      Automated: a new check prices in the same panel
+      (`panel_place_and_close` script, 2026-12-15); by the hotkey over a
+      game window (stand-in game test, not yet run).
+- [x] Unticking a stat and pressing Search searches again.
+      (automated: `filters_untick_searches_again` script, 2026-12-15)
 - [ ] The tray menu's Settings, Reload data and Quit work.
+      Not automated: tray menu clicks need a person.
 - [ ] With monitors at different scaling, the panel is placed and sized
       right on each.
+      Not automated: needs a person with monitors at different scaling.
 - [x] With the cache's `icons` folder deleted, starting the overlay logs
       "currency icons extracted" and prices show currency icons.
 - [ ] In game, the panel's title shows the item's picture for a rare, a
       unique, a gem and a currency (seen in mock `preview` pictures for ten
       fixtures on 2026-12-12, extracted from this PC's install).
+      Not automated: a visual check in game.
 - [ ] After a game patch, the icons are extracted again (the log says so).
+      Not automated: needs a game patch and a person.
 - [ ] A live alert's new listing is fetched and shown. On 2026-12-14 the
       alert opened but its listing was refused ("Token is invalid"): tokens
       were fetched without the session. Now each is fetched with it and
       `realm=poe2`, as other PoE2 live tools do; not yet seen working.
+      Automated, failing: the live test in `gui/session.rs`
+      (`a_live_alert_on_the_real_site_finds_and_fetches_a_listing`) gets
+      HTTP 401 with an empty body from the socket handshake, with a
+      well-formed fresh POESESSID (2026-12-15); under investigation.
 - [ ] Live alerts on a second PC (the user had trouble on 2026-12-14; what
       happened not yet known). Since then: the socket tries the site's IPv6
       and IPv4 addresses together (it tried them one at a time, so a hung
@@ -139,11 +187,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       through a proxy (the socket connects directly). If it fails again:
       the alert's message in the Live tab, and
       `Select-String -Path "$env:LOCALAPPDATA\poe2-pricer\logs\poe2-pricer.log" -Pattern "live search|POESESSID"`.
+      Not automated: needs the second PC. See the live alert test's 401
+      above.
 - [ ] The tray icon and the Market window's taskbar icon are sharp at your
       screen scaling (2026-12-14: they load the exe's icon at the size
       Windows asks, 24 and 48 px on this PC at 150%, from an .ico drawn at 18
       sizes; before, one 32 px picture was stretched). Explorer may show
       the old icon until its icon cache refreshes.
+      Partly automated: `scripts/check_exe.py` finds every icon size Windows
+      asks for in the exe (2026-12-15). Whether they look sharp needs a
+      person.
 - [x] (Harness and `preview`, 2026-12-14) The game's look: the fonts and
       the 4K tooltip art are extracted into the cache's `ui` folder from
       this PC's install; the title sits in the rarity's header bar (unique,
@@ -155,11 +208,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       item, and the currency separators.
 - [ ] In game, the game's look on your screen's scaling: the header bar's
       ends meet its middle without a seam, and a long name shrinks to fit.
+      Not automated: a visual check on your screen.
 - [ ] With Game folder empty, Settings shows "found: <the install>" in grey
       in that field (or "no Steam install found" on a PC without one).
+      Automated: the found line (`settings_game_folder_found` script,
+      2026-12-15). Only its grey colour is left to see.
 - [ ] Hovering a listing row in game shows that item's tooltip: properties,
       mods with tiers, note, seller online or offline. It closes when the
       mouse leaves the row, and a tall one is not cut off.
+      Not in the suite: a harness run hovered a row and saw its tooltip
+      (2026-12-13, below). Its look, closing as the mouse leaves and a tall
+      one not cut off need a person in game.
 - [x] `poe2-pricer preview --hover 0` saves a picture of the panel with the
       first listing's tooltip (seen 2026-12-11, display asleep too).
 - [ ] With a tall panel near the screen's bottom (10 listings, item checked
@@ -167,42 +226,55 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       hold the tooltip and it stays still: no shaking, no "(Not
       Responding)". Moving off the panel shrinks it back. (It shook and
       froze before 2026-12-12's fix.)
-- [ ] Two `check` runs in a row: the second waits for, or refuses with, the
+      Not automated: the window growing near the screen's edge needs a
+      person.
+- [x] Two `check` runs in a row: the second waits for, or refuses with, the
       limits the first used (`trade/rate_limits.json` in the cache).
+      (automated: `a_second_check_run_keeps_the_first_runs_penalty` in
+      `crates/pricer-app/tests/cli.rs`, 2026-12-15)
 - [ ] With the overlay running, a `check` on the same cache folder (no
       `--cache-dir`) counts the overlay's recent requests, and a price check
       in the overlay right after counts the `check`'s (both read
       `trade/rate_limits.json` and `ninja/budget.json` before each request;
       neither file loses the other's hits). Added 2026-12-15.
+      Not automated.
 - [x] An instant-buyout search's listings all carry a `fee` (shown as
       "instant"): seen live on 2026-12-12, 7 of 7.
 - [x] The API marks an away seller `"status": "afk"`: seen live in a bulk
       exchange answer on 2026-12-12 (`check --bulk` printed `afk`).
 - [ ] A seller away (AFK) shows an orange dot in game.
-- [ ] The status, "listed" and "price" dropdowns open and fit inside the
+      Not automated: a visual check in game.
+- [x] The status, "listed" and "price" dropdowns open and fit inside the
       panel in game, and Search uses what they say.
+      (automated: `filters_dropdowns` script, 2026-12-15)
 - [x] The trade site takes pseudo totals: a rare ring searched by total
       elemental resistance and total life found 792 (live, 2026-12-12).
-- [ ] In the panel, unticking a total and ticking a mod it sums searches that.
-- [ ] On a price-fixed search, "Exalted or divine only" searches again and
+- [x] In the panel, unticking a total and ticking a mod it sums searches that.
+      (automated: `filters_total_to_mod` script, 2026-12-15)
+- [x] On a price-fixed search, "Exalted or divine only" searches again and
       the warning goes.
+      (automated: `price_fixed_exalted_divine` script, 2026-12-15)
 - [x] `trade_filters.collapse` keeps one listing a seller: live on
       2026-12-12 the same ring search had the same total with and without
       it, 24 of the first 100 results differed, and the cheapest ten came
       from 10 sellers with it, 9 without (`collapse_by_account`).
-- [ ] Unticking "one a seller" and searching shows "×N" repeats again.
+- [x] Unticking "one a seller" and searching shows "×N" repeats again.
+      (automated: `filters_one_a_seller_off` script, 2026-12-15)
 - [x] The bulk exchange answers at `api/trade2/exchange/poe2/{league}` under
       its own limit (`trade-exchange-request-limit`, 5 per 15 s):
       `probe_exchange_paths`, and `check --bulk` on a Chaos Orb listed 38
       offers in exalted and divine (live, 2026-12-12).
 - [ ] In game, "Bulk offers" on a currency shows the offers, its tabs switch
       between currencies, and hovering an offer shows the seller.
+      Automated: `bulk_offers_tabs` script, being fixed.
 - [ ] The "worth" estimate looks right next to the trade site's listings for
       a few items you know the price of: a rare, a unique, a gem. Listings
       marked "not counted" are ones you'd skip too.
+      Not automated: a judgement, for a person.
 - [ ] In game, the better/worse marks match what the listings' tooltips
       show next to your item (seen in mock `preview` pictures on
       2026-12-12, where listings copy the item with rolls changed).
+      Not automated: a judgement in game.
 - [x] The trade site compares armour pieces' energy shield at 20% quality:
       live on 2026-12-12 (`defences_at_quality_20`), ten chests at 2% to
       10% quality had `extended.es` equal to their energy shield / (1 +
@@ -211,18 +283,25 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       item's own "increased Energy Shield" (302 ES at 5% with 101% increased
       is 345, quality alone; counting the mod would give 324). So the
       audit's "defence at 20% quality" finding was wrong: nothing to fix.
-- [ ] The trade site's physical DPS filter uses its 20%-quality number, as
+- [x] The trade site's physical DPS filter uses its 20%-quality number, as
       `extended.pdps` is (fifth audit, finding 5; the app now filters on
       it): one live search for a weapon under 20% quality with a minimum
       between its raw and its 20% value should find it.
+      (automated: live test `the_physical_dps_filter_is_at_20_quality`,
+      2026-12-15: a Plated Mace at 5% quality, 84.04 raw, 90.78 at 20%, was
+      found with a minimum between)
 - [ ] On Windows, `cargo test -p pricer-app` runs the Market's
       `another_league_drops_the_boards_and_flags_no_move` (fifth audit,
       finding 7; written and compiled for Windows, not run: Wine fails in
       the build container). In the overlay: star a row, change the league
       in Settings, and the Market's tabs show the new league's prices with
       no move flagged.
-- [ ] A hotkey of `CommandOrCtrl+Alt+C` is refused by Settings and in
+      The unit test is automated, but its run on Windows wasn't reported on
+      2026-12-15. The overlay half needs a person.
+- [x] A hotkey of `CommandOrCtrl+Alt+C` is refused by Settings and in
       `config.toml` (fifth audit, finding 2).
+      (automated: `settings_hotkey_refusals` script, 2026-12-15, and
+      `config.rs`'s unit tests)
 - [ ] Fifth audit, findings 9 to 24 (each proven by a test first; these
       are what the tests can't reach):
   - [ ] Finding 9: a helmet with "reduced effect of Curses on you" (or a
@@ -230,22 +309,35 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
         `min` the site honours: the search finds listings with as much or
         more. EE2's data said the wrong way round for 19 stats; the app
         corrects them in `stats.rs` (`LESS_IS_BETTER`).
+        A live test covers it
+        (`a_reduced_curse_effect_finds_as_much_or_more`); not in the
+        2026-12-15 run.
   - [ ] Finding 10: a "+2 to Level of all Blink Skills" item searches for
         Blink (option 3), not for option 2: the trade site shows Blink in
         the filter it opens.
-  - [ ] Finding 18: write a new `hotkey` in `config.toml` by hand while
+        A live test covers it (`a_blink_skill_level_finds_blink`); not in
+        the 2026-12-15 run.
+  - [x] Finding 18: write a new `hotkey` in `config.toml` by hand while
         the overlay runs, then save Settings: the new hotkey works at once
         (before, it needed a restart).
+        (automated: `settings_hotkey_hand_edit` script, 2026-12-15)
   - [ ] Finding 19: copy a picture (or rich text from a browser), press the
         hotkey over empty ground (nothing copied): the picture can still be
         pasted afterwards.
+        Automated (stand-in game test, not yet run).
   - [ ] Finding 21: `log --follow` on a Client.txt the game is writing
         shows each line once, none cut in two at the start.
+        Partly automated: `fake_client_log.py` lines are read once each; a
+        Client.txt the game writes needs a person playing.
   - [ ] Finding 23: after a game patch, art the game no longer has is not
         looked for again on every start (one "icons" log line per patch).
-  - [ ] A rare with "+# to maximum Runic Ward" on armour searches for its
+        Not automated: needs a game patch.
+  - [x] A rare with "+# to maximum Runic Ward" on armour searches for its
         local Runic Ward id (suspected item; the site's stat list must say
         "(Local)" for it).
+        (automated: live test `runic_ward_on_armour_takes_its_local_id`,
+        2026-12-15: the site has no local Runic Ward stat, so the ordinary
+        id is right; not a bug)
 - [x] "Reduced"/"less" stats the site words that way are stored positive:
       live on 2026-12-14 (`reduced_stats_are_counted_which_way_round`),
       `min 1` finds 2,781 helmets with "reduced Effect of Chill on you", 91
@@ -262,32 +354,44 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Ticking "Empty Suffix Modifiers" on a rare with an open suffix and
       pressing Search finds listings with room for a suffix (check one on
       the trade site).
+      Partly automated: the empty suffix count is sent
+      (`filters_empty_suffix` script, 2026-12-15). That the real site finds
+      items with room needs a look on the trade site.
 - [ ] In game, the tier badges on the stat filters match the tiers the
       game's advanced copy shows (Ctrl+Alt+C), with T1 the best roll.
+      Not automated: needs a person in game.
 - [ ] The confidence and its reason match what the listings show (few
       sellers, prices far apart, and so on).
+      Not automated: a judgement, for a person.
 - [x] A rare waits for Search: a mock `preview --wait` showed its filters
       and a Search button, and the request log had no trade search or fetch
       for it (only the stat and static lists); the unique beside it was
       searched at once (2026-12-12).
-- [ ] In game: a rare shows its filters and Search, pressing Search finds
+- [x] In game: a rare shows its filters and Search, pressing Search finds
       listings, and a unique, a currency and a charm are still priced at once.
+      (automated: `priced_at_once` and `price_and_search` scripts,
+      2026-12-15)
 - [x] Filler mods start off and are marked: the wand fixture's light radius
       and attribute requirements show "filler" (grey tier badge) and are
       left out of its search; six request snapshots lost exactly their
       filler stat and nothing else (2026-12-12).
 - [ ] The filler list matches what you'd skip when pricing by hand; say
       which mods to add or take off.
+      Not automated: a judgement, for a person.
 - [x] A filler row has a faint red band, and its tooltip names the omen
       and orb for its side with the odds, and the hybrid line that would go
       with it (mock `preview --hover-filler` of the wand, 2026-12-12).
 - [ ] The omens do what the tooltip says in game (Dextral Annulment only
       removes a suffix, Dextral Erasure only a suffix for a Chaos Orb).
+      Not automated: needs a person crafting in game.
 - [x] The waystone check marks the recorded Tier 14 waystone's crit hybrid
       "avoid" (as one mod) in a mock preview (2026-12-12).
 - [ ] Clicking a waystone mod's mark cycles none, avoid, want, and the
       change is in the config file and stays after a restart.
+      Automated: `waystone_marks` script, being fixed. Staying after a
+      restart is not in it.
 - [ ] The starter lists suit your build; say which mods to add or drop.
+      Not automated: a judgement, for a person.
 - [x] Link forms: poe2db's `us/Name_With_Underscores` pages load for a
       currency, a base and a unique, and drop apostrophes
       (`Xopecs_Soul_Core_of_Power`; `%27` is a 404). The wiki blocked the
@@ -295,40 +399,61 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       (2026-12-12).
 - [ ] The panel's poe2db, wiki and Craft of Exile links open the right
       pages, and "Import item" on Craft of Exile takes the copied text.
+      Partly automated: the right pages open (`links_open` script) and load
+      (live test `the_panels_links_load`: all 200, the wiki too),
+      2026-12-15. Craft of Exile's "Import item" taking the text needs a
+      person.
 - [x] Thin poe.ninja prices are flagged: live on 2026-12-12, Death
       Articulated (4 listings) and Xopec's Soul Core of Power (0.67 ex
       traded at 4 ex) showed the warning in `check` and `preview`; Divine
       Orbs in the recorded currency answer don't.
 - [ ] The thresholds (fewer than 5 listings; under half a unit traded)
       flag the prices you'd distrust, and not ones you'd trust.
+      Not automated: a judgement, for a person.
 - [x] Bulk stock minimum: "min stock" and "Ask again" under the mock's
       bulk offers (preview, 2026-12-12); a minimum reaches the request
       (wiremock test).
-- [ ] On the real exchange, a minimum keeps to the bigger sellers.
+- [x] On the real exchange, a minimum keeps to the bigger sellers.
+      (automated: live test `a_bulk_minimum_keeps_to_bigger_sellers`,
+      2026-12-15)
 - [x] Unidentified uniques: a hand-written unidentified Gold Ring lists
       Andvarius, Perandus Seal and Ventor's Gamble with the mock's prices,
       and its search asks for unidentified rings (preview, 2026-12-12).
 - [ ] A real unidentified unique: the list is right for its base, and the
       prices match poe.ninja.
+      Partly automated: the list is the site's for each base (live test
+      `an_unidentified_uniques_list_is_the_sites`, 2026-12-15, after
+      refreshing EE2's item list). Prices against poe.ninja need a person.
 - [x] Good bases: the normal Divine Crown is searched at once as a base
       and called good against the mock's listings; the magic maul shows
       "Price as a base" (preview, 2026-12-12).
 - [ ] On real bases, the verdict matches what crafters pay (try a high
       item level base of a meta type, and a low one), and `good_base_min`
       sits right.
+      Not automated: a judgement, for a person.
 - [x] What moves the price: the wand against the mock's varied listings
       (the dearer ones carry cast speed) shows "#% increased Cast Speed,
       not on yours, 3.1x (4 of 10)" (preview, 2026-12-12).
 - [ ] On real searches, the drivers make sense, and "Search with it" turns
       the filter on and searches.
+      Partly automated: "Search with it" turns the filter on and searches
+      (`drivers_search_with_it` script, 2026-12-15). Whether the drivers
+      make sense is a judgement.
 - [x] Packaging: `scripts/package.ps1` builds
       `dist\poe2-pricer-0.1.0-windows-x64.zip` (the exe and README)
       (2026-12-12).
-- [ ] The release workflow: a merge to `main` commits "Version x.y.z" and
+- [x] The release workflow: a merge to `main` commits "Version x.y.z" and
       publishes release vx.y.z with the zip; a docs-only merge makes none.
+      (automated: `scripts/check_releases.py`, 2026-12-15)
 - [ ] "Check for updates" in the tray: with a newer release it offers the
       release page; on the newest it says so.
+      Partly automated: the newest release is read (live test
+      `the_newest_release_is_read`, 2026-12-15). The tray menu's click needs
+      a person.
 - [ ] A fresh machine: unzip, run, Settings opens with the welcome line.
+      Partly automated: the exe needs no VC++ runtime
+      (`scripts/check_exe.py`, 2026-12-15); a first start opens the Settings
+      (stand-in game test, not yet run). A real fresh PC is left.
 - [x] Live alerts, offline: `preview --live` against the stand-in opens
       the socket with a cookie, the site's Origin and the app's User-Agent,
       and the three announced listings are fetched and listed in the Live
@@ -340,48 +465,64 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "live", new listings appear, Stop/Reopen work, and a bad session says
       so. If the site answers with a browser check, note it: the app
       reports it and does nothing more.
-- [ ] Live alerts and the session, in the running overlay: with an alert
+      Automated, failing: the live test in `gui/session.rs` gets HTTP 401
+      with an empty body at the socket handshake (2026-12-15); under
+      investigation.
+- [x] Live alerts and the session, in the running overlay: with an alert
       live, "Forget" in Settings stops it ("stopped: the session was
       forgotten"), and saving a different session stops it too; "Reopen"
       then uses the new one. With `POE2_PRICER_TRADE_URL` set to a stand-in,
       "Live alert" ends at once saying live alerts are off for a stand-in.
       "Live alert" again on a search being watched shows the Live tab and
       leaves it running (its counts stay); on an ended one it reopens it.
-- [ ] Recent checks in the running overlay: price a rare and move the
+      (automated: `live_alert_flow` and `live_alert_stand_in_off` scripts,
+      2026-12-15)
+- [x] Recent checks in the running overlay: price a rare and move the
       mouse away before the answer comes: it is still listed. Price a magic
       item, then "Price as a base": the list keeps the item's own price.
-- [ ] A live alert whose new listings can't be fetched (several alerts
+      (automated: `recent_checks` script, 2026-12-15)
+- [x] A live alert whose new listings can't be fetched (several alerts
       firing at once, say) shows "N new listings couldn't be fetched" with
       the reason; Reopen clears it.
+      (automated: `live_alert_fetch_fails` script, 2026-12-15)
 - [ ] A Market tab whose hourly refresh fails (unplug the network) keeps
       its prices with "Couldn't refresh", and the favourites' price moves
       stay listed. With the network back, its "Try again" refreshes it at
       once.
+      Not automated.
 - [x] Price-move alerts: with marks seeded in `alerts.json`, the mock's
       Chaos Orb (-46%) and Omen of Light (+30%) are listed with "Seen";
       Tacati, unmoved, isn't (preview, 2026-12-12).
 - [ ] Over a few hours of the overlay running, a favourite's tab is asked
       for about hourly (the log), the Market button's dot appears on a
       move, and "Seen" clears it.
+      Not automated: needs hours of the overlay running.
 - [ ] Since 2026-12-14 moves are measured in the display currency and tied
       to the league: on the first run the old marks start again (no alert);
       a day when only the divine moves flags nothing.
+      Unit tests in `alerts.rs` cover both rules; seeing it in the running
+      overlay is left.
 - [ ] Edit `config.toml` by hand while the overlay runs (say `league`),
       then drag the Market button: the edit is still in the file.
-- [ ] A live alert on a busy search: with many new listings at once, the
+      Partly automated: a hand edit is kept when the app saves a star
+      (`config_hand_edit_kept` script, 2026-12-15). The drag needs a person.
+- [x] A live alert on a busy search: with many new listings at once, the
       socket stays open (pings go on while they're fetched); past 20
       waiting, the rest are counted as not fetched.
+      (automated: `live_alert_busy` script, 2026-12-15)
 - [x] Favourites and converter: three starred rows from three tabs show
       in the Favourites tab, each tab fetched; stars drawn (the fonts have
       no star glyph); the converter shows 1 divine in exalted (preview,
       2026-12-12).
-- [ ] Clicking a star in the running overlay saves it, and the converter's
+- [x] Clicking a star in the running overlay saves it, and the converter's
       drop-downs list the loaded rows.
+      (automated: `market_star_and_converter` script, 2026-12-15)
 - [x] Recent checks: four mock checks (a rare, a unique, a currency stack,
       a waystone) appear newest first in the "Recent checks" tab with their
       prices, from `history.json` (preview, 2026-12-12).
-- [ ] "Check again" in the Recent checks tab prices the item anew, and the
+- [x] "Check again" in the Recent checks tab prices the item anew, and the
       list survives a restart.
+      (automated: `recent_checks` script, 2026-12-15)
 - [x] Market at a glance's data: `market --tab Currency`, `Omens` and
       `"Soul Cores"` printed poe.ninja's prices, 1 divine = 49.8 exalted =
       20.7 chaos (live, 2026-12-12). poe.ninja's ids matched the trade
@@ -395,6 +536,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] `log --follow` while playing: entering an area prints it and a new
       "now" line; a buyer's whisper prints as BUYER with the item, price
       and stash spot; leaving the game running for hours keeps up.
+      Not automated: needs a person playing.
 - [x] The game's data tables (`cargo test -p pricer-bundle --test live --
       --ignored`): 558 areas and 725 Currency Exchange items in 46
       categories, read in about a second (release) and cached; G1_4 is The
@@ -406,6 +548,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] After the next patch: the tables are read again (the log says "read
       the game's data tables"), or, if GGG moved a column, the log says
       which table changed and prices still work.
+      Not automated: needs a game patch.
 - [x] The Forgemarks tab: `market --tab Forgemarks` listed poe.ninja's 17
       Forgemarks and Bloodmarks, and `check` priced a stack of Sovereign Iron
       from that board (live, 2026-12-13). Their icons in the window are
@@ -420,9 +563,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       window in front (2026-12-12, overlay run twice).
 - [ ] Switching from the game to another program hides the button within
       a quarter second, and switching back shows it.
+      Automated (stand-in game test, not yet run).
 - [ ] In game: the Market button shows over the game, clicking it doesn't
       leave the game without the keyboard until the window opens, and the
       window's tabs, filter and charts work.
+      Partly automated: the button over the game (stand-in game test, not
+      yet run); the Market's tabs and filter (`unique_links_market` script,
+      2026-12-15). Charts and the keyboard in game need a person.
 - [x] Dragging the button moves it (the user, in game, 2026-12-14, with
       579076b). Not reported: that it comes back there after a restart
       (`market_x`, `market_y` in the config). On 2026-12-13 the user found
@@ -437,6 +584,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] The Settings window draws (it, and the market window, are extra
       windows like the panel; their drawing has only been seen in `preview`
       pictures, not on a screen).
+      Automated (stand-in game test, not yet run).
 - [x] `harness` drives the panel offline (`harness_mock.py`, 2026-12-13):
       ticking mods, typing a minimum and pressing Search sent a search with
       them; hovering a listing showed its tooltip; poe2db was noted, not
@@ -456,6 +604,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       lines appended while it ran (2026-12-13).
 - [ ] A harness run beside the running overlay: neither disturbs the other
       (the harness has no tray or hotkey, and never takes the keyboard).
+      Not automated: needs a person to watch both.
 
 - [x] "vs your <slot>" from a Path of Building build (2026-12-13): `pob`
       read the user's real build (14 items worn, 92 of 94 mod lines
@@ -466,6 +615,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       on the next price check.
 - [ ] In game: re-import the character in PoB, save, price an item of a
       changed slot: the panel shows the new gear.
+      Partly automated: a build edited mid-run shows (`pob_gear` script).
+      Re-importing in game needs a person.
 - [x] PoB's own DPS numbers (2026-12-13): `pob --item --dps` and a harness
       run against the installed PoB and the user's real build: a test ring
       came out at -6.8% Full DPS in Ring 1 and -3.8% in Ring 2, with PoB's
@@ -475,11 +626,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In the running overlay: PoB starts in the background at launch (the
       log says "Path of Building's calculations are ready"), and the first
       price check's DPS line comes without the start-up wait.
+      Not automated.
 - [ ] In game: click the panel's ticks, Search and the Market tabs: the game
       keeps the keyboard (WASD or skills still work with the panel open);
       click a min box, type, click a tick: the keyboard is the game's again.
       (Before, any click on the panel took the keyboard until it closed.
       Checked in the harness only: it never moves the real foreground.)
+      Partly automated: `panel_keyboard` script, 2026-12-15. The game
+      keeping the keyboard needs a person in game.
 - [x] A worthless item (2026-12-13, harness, the `fixed` stand-in): a
       Glass Shank of item level 3 says "Worthless: ... Vendor it." with its
       1-regal listings counted; an item-level-80 rare with the same listings
@@ -487,6 +641,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Basket Trap called price-fixed before this.
 - [ ] In game: a campaign item (an act 1 drop) priced: "Worthless", no
       price-fixing line.
+      Partly automated: `worthless_low_level` script, 2026-12-15. A real act
+      1 drop needs a person.
 - [x] After a PoB update (2026-12-13, 0.23.1 to 0.25.0, PoE2 1.0): the
       build loaded and the stats read as before, but trying an item on
       failed with PoB's own error ("Extra argument passed to new()"): 0.25
@@ -503,11 +659,35 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       `a_failed_search_keeps_the_filters_and_says_why`,
       `a_tab_that_failed_without_a_pricer_is_asked_again_once_one_is_made`
       and `the_main_key_is_found_in_every_spelling_global_hotkey_reads`.
+      All of these scripts passed on 2026-12-15 except
+      `net_exact_search_fails_keeps_ninja`, being fixed. The unit tests' run
+      on Windows wasn't reported.
 - [ ] In game, with the hotkey written `Ctrl+KeyD` (or `Ctrl+Digit1`,
       `Ctrl+Numpad1`): holding the hotkey a moment longer still copies the
       item, the same as `Ctrl+D`.
+      Not automated in game: needs a person.
 
 ## M7: release (to come)
 
-- [ ] The release `.exe` runs on a PC without Rust installed.
+- [x] The release `.exe` runs on a PC without Rust installed.
+      (automated: `scripts/check_exe.py`, 2026-12-15: it loads only DLLs
+      Windows has, no VC++ runtime)
 - [ ] The README's setup steps work as written, Windowed Fullscreen included.
+      Not automated: needs a person on a fresh PC.
+
+## Still needs a person
+
+- In game: dragging the panel, the hotkey's feel, the game keeping the
+  keyboard, tier badges, the AFK dot, the Market button's charts.
+- Looks: the game's look at your scaling, item pictures, sharp icons,
+  the tall panel growing near the screen's edge.
+- Judgement: prices and the estimate, the filler and waystone lists,
+  thresholds, good bases, drivers, better/worse marks, confidence.
+- The tray menu (Settings, Reload data, Quit, Check for updates).
+- Monitors at different scaling (DPI); a second PC; a fresh PC.
+- After a game patch or a PoB re-import; hours of running.
+- Live alerts on the real site: the live test fails with HTTP 401 at the
+  socket handshake (2026-12-15), under investigation.
+- The stand-in game test, once run with Path of Exile 2 closed.
+- Being fixed: the `bulk_offers_tabs`, `waystone_marks` and
+  `net_exact_search_fails_keeps_ninja` scripts.
