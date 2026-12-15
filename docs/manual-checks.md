@@ -827,6 +827,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       character name at login ("Connected to <x>.login..." only). The
       tracker keeps a name met joining or leaving out, and switches the
       character playing only after a login.
+- [x] (2026-12-15, Ches's own log) In 1.0 the log no longer writes
+      "<name> has received ..." for campaign bonuses (older leagues did);
+      the books' "You have received N Weapon Set Passive Skill Points"
+      still come.
+- [ ] Signed in: after using a bonus item (Candlemass' Essence, say) and
+      changing zone, the bonus ticks within a couple of minutes, from
+      GGG's `passives.quest_stats` (`campaign --ask` shows the count).
 - [ ] Each act's quest items and where to find them read right to a
       player who knows the campaign. Needs a person.
 

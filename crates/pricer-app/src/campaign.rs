@@ -71,6 +71,59 @@ pub fn apply_account(tracker: &mut Tracker, list: &[CharacterSummary]) {
     tracker.set_mine(list.iter().map(|c| c.name.clone()).collect(), last);
 }
 
+/// Each character's quest stats as GGG's character answer last gave them
+/// (`passives.quest_stats`; the PoB import and the campaign tracker fetch
+/// it): which bonuses it has, now that the game's log doesn't say.
+pub fn quests_file(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("account_quests.json")
+}
+
+pub type QuestStats = std::collections::BTreeMap<String, Vec<String>>;
+
+pub fn load_quests(cache_dir: &Path) -> QuestStats {
+    std::fs::read(quests_file(cache_dir))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Keeps one character's quest stats (from its whole character answer);
+/// an answer without them changes nothing.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn save_quests(cache_dir: &Path, character: &serde_json::Value) -> Result<()> {
+    let Some(name) = character.get("name").and_then(|n| n.as_str()) else {
+        return Ok(());
+    };
+    let Some(stats) = character
+        .pointer("/passives/quest_stats")
+        .and_then(|q| q.as_array())
+    else {
+        return Ok(());
+    };
+    let stats: Vec<String> = stats
+        .iter()
+        .filter_map(|s| s.as_str().map(str::to_owned))
+        .collect();
+    let mut all = load_quests(cache_dir);
+    if all.get(name) == Some(&stats) {
+        return Ok(());
+    }
+    all.insert(name.to_owned(), stats);
+    std::fs::create_dir_all(cache_dir)
+        .with_context(|| format!("creating {}", cache_dir.display()))?;
+    icons::write_atomically(&quests_file(cache_dir), &serde_json::to_vec_pretty(&all)?)
+}
+
+/// Gives the tracker every character's quest stats kept; whether that
+/// changed anything.
+pub fn apply_quests(tracker: &mut Tracker, data: &CampaignData, quests: &QuestStats) -> bool {
+    let mut changed = false;
+    for (name, stats) in quests {
+        changed |= tracker.apply_quest_stats(data, name, stats);
+    }
+    changed
+}
+
 /// What there is to get in the campaign, for the install `game_dir` names
 /// (empty: the Steam install found), from the cache when it is of the same
 /// index.
@@ -170,6 +223,22 @@ pub fn catch_up(tracker: &mut Tracker, data: &CampaignData, log: &Path) -> Resul
     Ok(changes)
 }
 
+/// The character the log last saw playing.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn playing(game_dir: &str, cache_dir: &Path, file: Option<&Path>) -> Result<Option<String>> {
+    let data = load_data(game_dir, cache_dir)?;
+    let log = match file {
+        Some(f) => f.to_owned(),
+        None => find_log(game_dir).context("no Path of Exile 2 log found")?,
+    };
+    let mut tracker = Tracker::default();
+    if let Some(list) = load_account(cache_dir) {
+        apply_account(&mut tracker, &list);
+    }
+    catch_up(&mut tracker, &data, &log)?;
+    Ok(tracker.current)
+}
+
 /// `poe2-pricer campaign`: the rewards each character has and hasn't.
 pub fn run(
     game_dir: &str,
@@ -192,6 +261,7 @@ pub fn run(
         apply_account(&mut tracker, &list);
     }
     catch_up(&mut tracker, &data, &log)?;
+    apply_quests(&mut tracker, &data, &load_quests(cache_dir));
     for c in &mut tracker.characters {
         if let Some(s) = saved.character(&c.name) {
             c.ticks.clone_from(&s.ticks);

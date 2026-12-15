@@ -264,6 +264,10 @@ enum Command {
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
+        /// Ask GGG for the character's quest stats first (Windows; signed
+        /// in for the PoB import): the bonuses it has.
+        #[arg(long)]
+        ask: bool,
     },
     /// Extract the currency icons, and the fonts and tooltip art the panel
     /// draws with, from the game's files into the cache folder. The overlay
@@ -525,9 +529,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
             file,
             character,
             json,
+            ask,
         }) => {
-            let game_dir = load_config(&config_path)?.config.game_dir;
-            campaign::run(&game_dir, &paths.cache_dir, file, character, json)?;
+            let config = load_config(&config_path)?.config;
+            if ask {
+                ask_quest_stats(
+                    &config,
+                    &paths.cache_dir,
+                    file.as_deref(),
+                    character.as_deref(),
+                )?;
+            }
+            campaign::run(&config.game_dir, &paths.cache_dir, file, character, json)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Icons) => {
@@ -759,4 +772,41 @@ fn parse_file(path: &std::path::Path) -> Result<pricer_core::ParsedItem> {
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?
     };
     pricer_core::parse(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
+/// `campaign --ask`: GGG's answer for the character (named, else the one
+/// the log last saw playing), its quest stats kept for the tracker.
+#[cfg(windows)]
+fn ask_quest_stats(
+    config: &pricer_core::config::Config,
+    cache_dir: &std::path::Path,
+    file: Option<&std::path::Path>,
+    character: Option<&str>,
+) -> Result<()> {
+    let contact = config
+        .contact()
+        .context("set contact_email first: every request names the app")?;
+    let name = match character {
+        Some(c) => c.to_owned(),
+        None => campaign::playing(&config.game_dir, cache_dir, file)?
+            .context("the log names no character yet: give --character")?,
+    };
+    let answer = pob_import::fetch_character(contact, cache_dir, &name)?;
+    campaign::save_quests(cache_dir, &answer)?;
+    let stats = answer
+        .pointer("/passives/quest_stats")
+        .and_then(|q| q.as_array())
+        .map_or(0, Vec::len);
+    eprintln!("{name}: {stats} quest stats from GGG");
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn ask_quest_stats(
+    _config: &pricer_core::config::Config,
+    _cache_dir: &std::path::Path,
+    _file: Option<&std::path::Path>,
+    _character: Option<&str>,
+) -> Result<()> {
+    anyhow::bail!("--ask needs Windows (the PoB import's sign-in)")
 }

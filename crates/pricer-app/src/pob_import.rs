@@ -195,6 +195,26 @@ async fn token(client: &AccountClient, file: &Path) -> Result<Token> {
     Ok(token)
 }
 
+/// The character's whole answer from GGG (for the campaign tracker's
+/// quest stats), when signed in.
+pub fn fetch_character(
+    contact_email: &str,
+    cache_dir: &Path,
+    name: &str,
+) -> Result<serde_json::Value> {
+    let client = client(contact_email)?;
+    let file = token_file(cache_dir);
+    runtime()?.block_on(async {
+        let token = token(&client, &file).await?;
+        anyhow::Ok(client.character(&token, name).await?)
+    })
+}
+
+/// Whether a sign-in is kept.
+pub fn signed_in(cache_dir: &Path) -> bool {
+    token_file(cache_dir).exists()
+}
+
 /// What an import is asked to do.
 pub struct Request {
     pub contact_email: String,
@@ -269,6 +289,13 @@ pub fn import(req: &Request) -> Result<Outcome> {
         )?
         .clone();
         let character = client.character(&token, &chosen.name).await?;
+        // Its campaign bonuses, for the campaign tracker.
+        if let Err(e) = crate::campaign::save_quests(&req.cache_dir, &character) {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                "keeping the character's quest stats"
+            );
+        }
         anyhow::Ok((chosen, character))
     })?;
 

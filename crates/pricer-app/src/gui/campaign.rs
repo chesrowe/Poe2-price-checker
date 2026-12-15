@@ -63,9 +63,17 @@ impl Campaign {
 
     /// Starts following the log (once): reads the game's tables and what
     /// was kept, then the log from where it stopped, and every second after.
-    /// `save` is where to keep it (None: a run on the user's own cache that
-    /// must not write it).
-    pub fn start(&mut self, ctx: &egui::Context, game_dir: String, cache_dir: PathBuf, save: bool) {
+    /// `save`: whether to keep it (not on a run on the user's own cache
+    /// that must not write it). `contact`: the app's contact, to ask GGG
+    /// for the character's quest stats when signed in (None: never).
+    pub fn start(
+        &mut self,
+        ctx: &egui::Context,
+        game_dir: String,
+        cache_dir: PathBuf,
+        save: bool,
+        contact: Option<String>,
+    ) {
         if std::mem::replace(&mut self.started, true) {
             return;
         }
@@ -73,7 +81,7 @@ impl Campaign {
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("campaign".into())
-            .spawn(move || follow(&known, &ctx, &game_dir, &cache_dir, save));
+            .spawn(move || follow(&known, &ctx, &game_dir, &cache_dir, save, contact));
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "the campaign tracker didn't start");
         }
@@ -146,6 +154,9 @@ impl Campaign {
     }
 }
 
+/// The least time between two asks of GGG for the character.
+const ASK_EVERY: std::time::Duration = std::time::Duration::from_secs(90);
+
 /// Ticks by hand from the window's copy, for the characters still kept.
 fn share_ticks(from: &Tracker, to: &mut Tracker) {
     for c in &from.characters {
@@ -162,6 +173,7 @@ fn follow(
     game_dir: &str,
     cache_dir: &std::path::Path,
     save: bool,
+    contact: Option<String>,
 ) {
     let set_status = |text: Option<String>, failed: bool| {
         let mut k = known.lock().unwrap();
@@ -185,6 +197,13 @@ fn follow(
     // again whenever the import lists them anew.
     let account_file = crate::campaign::account_file(cache_dir);
     let mut account_seen = None;
+    // The quest stats: kept by the PoB import and by the asks below, read
+    // again when the file changes.
+    let quests_file = crate::campaign::quests_file(cache_dir);
+    let mut quests_seen = None;
+    // GGG is asked for the character playing as it starts, then after
+    // each change of area, at most every [`ASK_EVERY`].
+    let mut asked: Option<(std::time::Instant, Option<String>)> = None;
     {
         let mut k = known.lock().unwrap();
         k.data = Some(Arc::clone(&data));
@@ -225,6 +244,33 @@ fn follow(
             Ok(changes) => !changes.is_empty(),
             Err(_) => false,
         };
+        if let (Some(contact), Some(name)) = (&contact, tracker.current.clone()) {
+            let due = asked
+                .as_ref()
+                .is_none_or(|(when, area)| *area != tracker.area && when.elapsed() >= ASK_EVERY);
+            if due && crate::pob_import::signed_in(cache_dir) {
+                asked = Some((std::time::Instant::now(), tracker.area.clone()));
+                match crate::pob_import::fetch_character(contact, cache_dir, &name) {
+                    Ok(character) => {
+                        if let Err(e) = crate::campaign::save_quests(cache_dir, &character) {
+                            tracing::warn!(error = format!("{e:#}"), "keeping the quest stats");
+                        }
+                    }
+                    Err(e) => tracing::info!(
+                        error = format!("{e:#}"),
+                        "asking GGG for the character's quest stats"
+                    ),
+                }
+            }
+        }
+        let modified = std::fs::metadata(&quests_file)
+            .and_then(|m| m.modified())
+            .ok();
+        if modified.is_some() && modified != quests_seen {
+            quests_seen = modified;
+            let quests = crate::campaign::load_quests(cache_dir);
+            changed |= crate::campaign::apply_quests(&mut tracker, &data, &quests);
+        }
         let keep = {
             let mut k = known.lock().unwrap();
             let dirty = std::mem::take(&mut k.dirty);
