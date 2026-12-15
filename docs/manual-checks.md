@@ -175,8 +175,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       `realm=poe2`, as other PoE2 live tools do; not yet seen working.
       Automated, failing: the live test in `gui/session.rs`
       (`a_live_alert_on_the_real_site_finds_and_fetches_a_listing`) gets
-      HTTP 401 with an empty body from the socket handshake, with a
-      well-formed fresh POESESSID (2026-12-15); under investigation.
+      HTTP 401 with an empty body from the socket handshake (2026-12-15).
+      The same 401 came with no cookie, a made-up session, the session with
+      POETOKEN or cf_clearance, and the browser's User-Agent; the same
+      evening the user's own browser couldn't hold a live search on the
+      trade site either ("Reconnecting... / Disconnected from server"), so
+      live search looked down site-wide. Retest: once live search works in
+      the browser, run the live test (and
+      `which_handshake_the_live_socket_takes`, which tries those variants).
+      A refused handshake now shows the site's own words when it gives any.
 - [ ] Live alerts on a second PC (the user had trouble on 2026-12-14; what
       happened not yet known). Since then: the socket tries the site's IPv6
       and IPv4 addresses together (it tried them one at a time, so a hung
@@ -466,8 +473,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       so. If the site answers with a browser check, note it: the app
       reports it and does nothing more.
       Automated, failing: the live test in `gui/session.rs` gets HTTP 401
-      with an empty body at the socket handshake (2026-12-15); under
-      investigation.
+      with an empty body at the socket handshake (2026-12-15), while live
+      search was failing in the browser too; retest when it works there.
 - [x] Live alerts and the session, in the running overlay: with an alert
       live, "Forget" in Settings stops it ("stopped: the session was
       forgotten"), and saving a different session stops it too; "Reopen"
@@ -686,8 +693,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - The tray menu (Settings, Reload data, Quit, Check for updates).
 - Monitors at different scaling (DPI); a second PC; a fresh PC.
 - After a game patch or a PoB re-import; hours of running.
-- Live alerts on the real site: the live test fails with HTTP 401 at the
-  socket handshake (2026-12-15), under investigation.
+- Live alerts on the real site: retest once live search works in the
+  browser (on 2026-12-15 both the app and the browser were refused).
 - The stand-in game test, once run with Path of Exile 2 closed.
 - Being fixed: the `bulk_offers_tabs`, `waystone_marks` and
   `net_exact_search_fails_keeps_ninja` scripts.
