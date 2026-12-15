@@ -533,6 +533,13 @@ it costs no request.
 **Uncut gems by kind:** the Uncut Gems tab lists spirit, skill and support
 gems apart, each under its heading and dearest first within it.
 
+**Search:** the box under the tabs searches every tab at once: type part of
+a name ("omen", "rune") and the rows of every tab that hold it are listed,
+each with the tab it is on, then any recent checks that match. Tabs not
+loaded yet are asked of poe.ninja one at a time while you search (each at
+most hourly, as when you open it). Clicking a tab, or emptying the box,
+goes back to that tab.
+
 **Live search alerts** are hidden for now: on 2026-12-15 the trade site's
 live search refused every connection, the browser's too. They come back
 when `LIVE_ALERTS` in `crates/pricer-app/src/gui/mod.rs` is set to `true`;
