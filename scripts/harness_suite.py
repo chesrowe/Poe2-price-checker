@@ -78,6 +78,8 @@ def main():
     ap.add_argument("--no-pob", action="store_true", help="skip scripts that need Path of Building")
     ap.add_argument("--no-game", action="store_true", help="skip scripts that need the game's files")
     ap.add_argument("--exe", type=Path, default=DEFAULT_EXE)
+    ap.add_argument("--screen", choices=("other", "off", "main"), default="other",
+                    help="where the panel shows: other (a monitor besides the main one, or off every screen), off, main")
     a = ap.parse_args()
 
     out_root = a.out_dir.resolve()
@@ -108,7 +110,7 @@ def main():
         shutil.rmtree(out, ignore_errors=True)
         started = time.monotonic()
         done = run(script, out, scenario=meta.get("scenario", "varied"), lists=a.lists,
-                   config=meta.get("config"), exe=a.exe)
+                   config=meta.get("config"), exe=a.exe, screen=a.screen)
         why = judge(meta, done, transcript(out))
         took = time.monotonic() - started
         mark = "ok  " if why is None else "BAD "

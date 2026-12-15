@@ -65,6 +65,8 @@ def main():
     ap.add_argument("--wait", action="store_true",
                     help="don't press Search on items that wait for it (show their filters)")
     ap.add_argument("--at", type=int, nargs=2, default=[200, 150], metavar=("X", "Y"))
+    ap.add_argument("--screen", choices=("other", "off", "main"), default="other",
+                    help="where the panel shows: other (a monitor besides the main one, or off every screen), off, main")
     ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
     ap.add_argument("--config", help="extra config lines (TOML) for the scratch config")
     ap.add_argument("--exe", type=Path, default=REPO / "target" / "release" / "poe2-pricer.exe")
@@ -111,7 +113,8 @@ def main():
             name += "-live"
         png = out / f"{name}.png"
         cmd = [str(a.exe), "--config", str(config), "--cache-dir", str(cache), "preview",
-               "--out", str(png), "--at", *map(str, a.at)]
+               "--out", str(png), "--at", *map(str, a.at),
+               "--screen", a.screen]
         if item:
             server.mock.like = item.read_text(encoding="utf-8")
             cmd += ["--file", str(item)]

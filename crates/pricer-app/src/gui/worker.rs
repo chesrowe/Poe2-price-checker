@@ -604,6 +604,7 @@ mod tests {
             out: std::path::PathBuf::new(),
             hover_row: None,
             at: (0, 0),
+            screen: crate::screen::Screen::Main,
             bulk: false,
             search: false,
             hover_filler: false,

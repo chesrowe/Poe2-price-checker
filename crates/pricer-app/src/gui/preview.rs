@@ -33,6 +33,8 @@ pub struct Preview {
     pub hover_row: Option<usize>,
     /// Where the "cursor" is, in physical pixels: the panel opens beside it.
     pub at: (i32, i32),
+    /// The screen the panel shows on (`at` is read as if on the main one).
+    pub screen: crate::screen::Screen,
     /// Press "Bulk offers" when poe.ninja prices the item, and wait for them.
     pub bulk: bool,
     /// Press Search when the item waits for it, and wait for the listings.

@@ -794,6 +794,8 @@ pub struct Harness {
     base: PathBuf,
     out_dir: PathBuf,
     at: (i32, i32),
+    /// The screen panels show on (`at` is read as if on the main one).
+    screen: crate::screen::Screen,
     transcript: File,
     outcome: Outcome,
     i: usize,
@@ -825,7 +827,12 @@ pub struct Harness {
 }
 
 impl Harness {
-    pub fn new(script: &Path, out_dir: &Path, at: (i32, i32)) -> Result<(Harness, Outcome)> {
+    pub fn new(
+        script: &Path,
+        out_dir: &Path,
+        at: (i32, i32),
+        screen: crate::screen::Screen,
+    ) -> Result<(Harness, Outcome)> {
         let text = std::fs::read_to_string(script)
             .with_context(|| format!("reading {}", script.display()))?;
         let steps = parse_script(&text).with_context(|| script.display().to_string())?;
@@ -839,6 +846,7 @@ impl Harness {
             base: script.parent().map(Path::to_owned).unwrap_or_default(),
             out_dir: out_dir.to_owned(),
             at,
+            screen,
             transcript,
             outcome: Arc::clone(&outcome),
             i: 0,
@@ -879,6 +887,11 @@ impl Harness {
     /// Where panels open (the script's "cursor").
     pub(super) fn at(&self) -> (i32, i32) {
         self.at
+    }
+
+    /// The screen panels show on.
+    pub(super) fn screen(&self) -> crate::screen::Screen {
+        self.screen
     }
 
     /// Keeps the frame's widgets, to find targets in.
@@ -1137,6 +1150,16 @@ impl Harness {
                         s.hovered.iter().any(|id| id.accesskit_id().0 == aim)
                     });
                     if !over {
+                        // The widget moved since it was aimed at (a scroll
+                        // still easing, a panel growing): aim again.
+                        let now = find(&self.widgets, &target).and_then(Widget::centre);
+                        if let Some(at) = now.filter(|at| at.distance(self.pointer) > 1.0)
+                            && elapsed < FIND_TIMEOUT
+                        {
+                            self.point(at, false);
+                            self.frames = 0;
+                            return;
+                        }
                         if self.frames > AFTER_INPUT_FRAMES * 4 {
                             let why = format!(
                                 "{} isn't under the pointer at {:.0},{:.0} (scrolled out of \
@@ -1192,8 +1215,14 @@ impl Harness {
                     }]);
                     self.phase = 1;
                     self.frames = 0;
-                } else if elapsed >= SCROLL_SETTLE {
-                    self.next("");
+                } else if elapsed >= SCROLL_SETTLE && self.frames > AFTER_INPUT_FRAMES {
+                    // egui eases a wheel notch over several frames: done once
+                    // it has stopped (a slow frame rate stretches it), and the
+                    // next step reads widgets drawn after.
+                    if !ctx.input(egui::InputState::is_scrolling) || elapsed > FIND_TIMEOUT {
+                        self.stale = AFTER_INPUT_FRAMES;
+                        self.next("");
+                    }
                 }
             }
             Step::Type(text) => {

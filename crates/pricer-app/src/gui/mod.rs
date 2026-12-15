@@ -220,6 +220,9 @@ struct App {
     calc: crate::pob_calc::Service,
     /// What the Settings drawn in the panel (a harness run) asked for.
     settings_clicked: Option<settings::Outcome>,
+    /// How far a scripted run moves the panel's window from where it is
+    /// laid out (on the main monitor) to its `--screen`; (0, 0) otherwise.
+    stage: (i32, i32),
 }
 
 impl App {
@@ -233,6 +236,18 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         // A preview or a harness run: no tray, no hotkey, no saved session.
         let scripted = job.is_some() || harness.is_some();
+        let stage = job
+            .as_ref()
+            .map(|j| j.screen)
+            .or(harness.as_ref().map(Harness::screen))
+            .map_or((0, 0), win::stage_offset);
+        if stage != (0, 0) {
+            tracing::info!(
+                dx = stage.0,
+                dy = stage.1,
+                "a scripted run: the panel shows off the main monitor"
+            );
+        }
         ctx.set_visuals(egui::Visuals::dark());
         let (tx, rx) = channel();
         // Only `preview --live` (checked to run against a stand-in, with a
@@ -302,6 +317,7 @@ impl App {
             icons,
             preview: None,
             harness: None,
+            stage,
             market: market::Market::new(),
             checked_items: CheckedItems::default(),
             session,
@@ -633,6 +649,7 @@ impl App {
         let Some(window) = self.window else { return };
         let ctx = ui.ctx().clone();
         let harnessed = self.harness.is_some();
+        let stage = self.stage;
         let force_tooltip = self.preview.as_ref().and_then(|p| p.job().hover_row);
         let config = self.config();
         let Some(open) = self.open.as_mut() else {
@@ -799,7 +816,7 @@ impl App {
         };
         if !dragging && open.placed != Some((x, y, size.0, size.1)) {
             tracing::debug!(w = size.0, h = size.1, "sizing the panel's window");
-            win::place(window, x, y, size.0, size.1);
+            win::place(window, x + stage.0, y + stage.1, size.0, size.1);
             open.placed = Some((x, y, size.0, size.1));
         }
 

@@ -179,6 +179,13 @@ panel by that point on the screen. It sends the
 same requests a check does, and needs no tray or hotkey, so it can run
 beside the overlay.
 
+`preview` and `harness` keep out of your way: their panel shows on a
+monitor other than your main one, or off every screen if you have just one,
+and never takes the keyboard. `--screen main` puts it on the main monitor
+to watch it (`--screen off` hides it even with a second monitor); `--at`
+and a saved panel place are read as if on the main monitor either way. The
+mock scripts below take `--screen` too.
+
 `scripts/preview_mock.py` takes pictures without sending anything to GGG or
 poe.ninja: it runs stand-ins for both sites (`scripts/mock_sites.py`, with
 made-up listings: repeated sellers, every seller state, mixed currencies, or
