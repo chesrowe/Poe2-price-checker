@@ -292,7 +292,7 @@ mod live_tests {
     /// and the browser's with the app's after it. Prints each answer only.
     #[test]
     #[ignore = "talks to the trade site with the user's saved POESESSID"]
-    fn which_user_agent_the_live_socket_takes() {
+    fn which_handshake_the_live_socket_takes() {
         let paths = crate::paths::Paths::discover().unwrap();
         let session = super::load(&super::file(&paths.cache_dir))
             .expect("no POESESSID saved in Settings on this Windows account");
@@ -321,17 +321,35 @@ mod live_tests {
             }
             let quote = pricer.search(plan).await.unwrap();
             let base = Endpoints::default().trade;
-            for (name, agent) in [
-                ("the app's", app.clone()),
-                ("the browser's", browser.clone()),
-                ("the browser's + the app's", format!("{browser} {app}")),
-            ] {
+            use pricer_net::live::{Family, Probe};
+            let tries = [
+                ("the app's UA", app.clone(), Probe::Session, Family::Any),
+                (
+                    "the browser's UA",
+                    browser.clone(),
+                    Probe::Session,
+                    Family::Any,
+                ),
+                (
+                    "both UAs",
+                    format!("{browser} {app}"),
+                    Probe::Session,
+                    Family::Any,
+                ),
+                ("IPv4 only", app.clone(), Probe::Session, Family::V4),
+                ("IPv6 only", app.clone(), Probe::Session, Family::V6),
+                ("no cookie", app.clone(), Probe::NoCookie, Family::Any),
+                ("a made-up session", app.clone(), Probe::MadeUp, Family::Any),
+            ];
+            for (name, agent, probe, family) in tries {
                 let answer = pricer_net::live::try_handshake(
                     &base,
                     &agent,
                     &session,
                     &quote.league,
                     &quote.search_id,
+                    probe,
+                    family,
                 )
                 .await;
                 println!(

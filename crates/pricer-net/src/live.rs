@@ -255,9 +255,30 @@ type Fetching<'a> = std::pin::Pin<
 /// not fetched.
 const QUEUED_MOST: usize = 20;
 
+/// What a handshake probe changes from the app's own handshake.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    /// The session as the app sends it.
+    Session,
+    /// No cookie at all.
+    NoCookie,
+    /// A made-up session of the right shape.
+    MadeUp,
+}
+
+/// Which addresses a probe may use.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Any,
+    V4,
+    V6,
+}
+
 /// Opens the socket with `user_agent` and closes it at once: `Ok` if the
 /// site took the handshake. Only for the ignored live tests, which compare
-/// User-Agents; the app itself always sends its own (rule 5).
+/// handshakes; the app itself always sends its own User-Agent (rule 5).
 #[doc(hidden)]
 pub async fn try_handshake(
     base: &str,
@@ -265,8 +286,16 @@ pub async fn try_handshake(
     session: &Session,
     league: &str,
     search_id: &str,
+    probe: Probe,
+    family: Family,
 ) -> Result<(), NetError> {
-    let mut socket = connect(base, user_agent, session, league, search_id).await?;
+    let made_up = Session::new("0123456789abcdef0123456789abcdef").expect("a made-up session");
+    let cookie = match probe {
+        Probe::Session => Some(session),
+        Probe::NoCookie => None,
+        Probe::MadeUp => Some(&made_up),
+    };
+    let mut socket = open(base, user_agent, cookie, family, league, search_id).await?;
     let _ = socket.close(None).await;
     Ok(())
 }
@@ -277,6 +306,25 @@ async fn connect(
     base: &str,
     user_agent: &str,
     session: &Session,
+    league: &str,
+    search_id: &str,
+) -> Result<tokio_tungstenite::WebSocketStream<Box<dyn Io>>, NetError> {
+    open(
+        base,
+        user_agent,
+        Some(session),
+        Family::Any,
+        league,
+        search_id,
+    )
+    .await
+}
+
+async fn open(
+    base: &str,
+    user_agent: &str,
+    session: Option<&Session>,
+    family: Family,
     league: &str,
     search_id: &str,
 ) -> Result<tokio_tungstenite::WebSocketStream<Box<dyn Io>>, NetError> {
@@ -294,12 +342,14 @@ async fn connect(
     let headers = request.headers_mut();
     let value =
         |v: &str| HeaderValue::from_str(v).map_err(|_| network("a header can't hold that".into()));
-    headers.insert("Cookie", value(&format!("POESESSID={}", session.expose()))?);
+    if let Some(session) = session {
+        headers.insert("Cookie", value(&format!("POESESSID={}", session.expose()))?);
+    }
     headers.insert("User-Agent", value(user_agent)?);
     headers.insert("Origin", value(ORIGIN)?);
 
     let late = |stage: &str| network(format!("{stage} took over {}s", STAGE_TIMEOUT.as_secs()));
-    let tcp = tokio::time::timeout(STAGE_TIMEOUT, reach(&host, port))
+    let tcp = tokio::time::timeout(STAGE_TIMEOUT, reach(&host, port, family))
         .await
         .map_err(|_| {
             late(
@@ -308,6 +358,7 @@ async fn connect(
             )
         })?
         .map_err(|e| network(format!("couldn't reach the site: {e}")))?;
+    tracing::info!(peer = ?tcp.peer_addr().ok(), "live: reached the site");
     let stream: Box<dyn Io> = if url.scheme() == "wss" {
         use rustls_platform_verifier::ConfigVerifierExt;
         let config = tokio_rustls::rustls::ClientConfig::with_platform_verifier()
@@ -397,10 +448,15 @@ async fn connect(
 /// Connects to `host`: its addresses, IPv6 and IPv4 in turn, each given
 /// [`NEXT_ADDRESS_AFTER`] before the next is tried beside it; the first
 /// to connect is used and the others dropped.
-async fn reach(host: &str, port: u16) -> Result<TcpStream, String> {
+async fn reach(host: &str, port: u16, family: Family) -> Result<TcpStream, String> {
     let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
         .await
         .map_err(|e| format!("couldn't look up {host}: {e}"))?
+        .filter(|a| match family {
+            Family::Any => true,
+            Family::V4 => a.is_ipv4(),
+            Family::V6 => a.is_ipv6(),
+        })
         .collect();
     if addresses.is_empty() {
         return Err(format!("{host} has no address"));
