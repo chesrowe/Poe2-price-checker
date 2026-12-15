@@ -306,10 +306,17 @@ fn game_title(
 }
 
 /// The item's links (poe2db, wiki...) and the x that closes the panel,
-/// right to left: the last link sits next to the x.
+/// right to left: the last link sits next to the x. Each shows the hand
+/// cursor: the title bar under them is a drag handle, and egui counts both
+/// as hovered (one hit for clicks, one for drags), so without this the
+/// bar's grab cursor would show over them.
 fn links_and_close(ui: &mut Ui, item: Option<&ParsedItem>) -> Option<Action> {
     let mut action = None;
-    if ui.small_button("x").on_hover_text("Close").clicked() {
+    let close = ui.small_button("x").on_hover_text("Close");
+    if close
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
         action = Some(Action::Close);
     }
     for link in item
@@ -319,7 +326,11 @@ fn links_and_close(ui: &mut Ui, item: Option<&ParsedItem>) -> Option<Action> {
         .rev()
     {
         let button = egui::Button::new(RichText::new(link.label).small().color(MUTED)).frame(false);
-        if ui.add(button).on_hover_text(&link.hint).clicked() {
+        let response = ui.add(button).on_hover_text(&link.hint);
+        if response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
             action = Some(if link.copies_item {
                 Action::CopyItemAndOpen(link.url)
             } else {
