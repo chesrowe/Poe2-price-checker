@@ -851,7 +851,7 @@ impl App {
                         look::separator(ui);
                         egui::ScrollArea::vertical()
                             .id_salt("craft in panel")
-                            .max_height(SETTINGS_HEIGHT)
+                            .max_height(CRAFT_PANEL_HEIGHT)
                             .show(ui, |ui| {
                                 craft::contents(ui, &mut self.craft, &mut self.icons, 320.0)
                             });
@@ -1941,6 +1941,11 @@ impl App {
 
 /// The most the Settings drawn in the panel (a harness run) take, in points.
 const SETTINGS_HEIGHT: f32 = 640.0;
+/// The crafting simulator drawn in the panel (harness and preview runs
+/// only): tall enough for the item, the orbs, omens and essences and the
+/// history without scrolling, on any monitor the harness uses (the side
+/// one is 2048 points tall).
+const CRAFT_PANEL_HEIGHT: f32 = 1500.0;
 
 /// How often the foreground window is looked at, for the Market button.
 const FRONT_EVERY: Duration = Duration::from_millis(250);
