@@ -368,7 +368,9 @@ round close button (brighter under the pointer, darker when pressed), and
 so do the Settings, Market at a glance and the crafting simulator, which
 have the app's own title bar instead of Windows' frame: drag it to move
 the window, double-click it to maximize, drag an edge or corner to resize.
-The Market button is drawn in the frame of the game's HUD buttons. Market at a glance and the Settings are
+The Market button is drawn in the frame of the game's HUD buttons, and the
+crafting simulator's orbs, omens and essences sit in the game's square
+gold-cornered slots. Market at a glance and the Settings are
 dressed as currency: the Market's header bar names the open tab, the
 Settings' bars name its sections. The font and the 4K tooltip art are extracted into the cache's `ui` folder when the
 overlay starts (about a second, once a patch) and never shipped. Untick
