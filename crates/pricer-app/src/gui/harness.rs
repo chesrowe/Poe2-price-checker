@@ -919,6 +919,10 @@ impl Harness {
         // egui keeps the keyboard only in a focused window; the panel is
         // driven without taking the foreground.
         raw.focused = true;
+        // Only the script points: the real mouse (the user's, on another
+        // monitor or over the game) could move or clear the hover between
+        // the aim and the click.
+        drop_os_pointer(&mut raw.events);
         if let Some(batch) = self.queue.pop_front() {
             raw.events.extend(batch);
         }
@@ -1823,8 +1827,34 @@ pub(super) fn state(app: &App) -> serde_json::Value {
     })
 }
 
+/// Drops the OS's own pointer events, so only the script's pointer counts.
+fn drop_os_pointer(events: &mut Vec<egui::Event>) {
+    events.retain(|e| {
+        !matches!(
+            e,
+            egui::Event::PointerMoved(_)
+                | egui::Event::MouseMoved(_)
+                | egui::Event::PointerGone
+                | egui::Event::PointerButton { .. }
+                | egui::Event::MouseWheel { .. }
+        )
+    });
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_real_mouse_is_ignored_in_a_scripted_run() {
+        let mut events = vec![
+            egui::Event::PointerMoved(egui::pos2(1.0, 2.0)),
+            egui::Event::PointerGone,
+            egui::Event::Text("a".into()),
+        ];
+        super::drop_os_pointer(&mut events);
+        assert_eq!(events, vec![egui::Event::Text("a".into())]);
+    }
+
     use super::*;
 
     #[test]
