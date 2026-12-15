@@ -20,6 +20,8 @@ pub struct Settings {
     pub session_unreadable: Option<bool>,
     /// What the update check found, and the release's page if newer.
     pub update_note: Option<(String, Option<String>)>,
+    /// A newer release this program can install ("Update now").
+    pub update_offer: Option<pricer_core::update::Release>,
     /// What an empty Game folder means here: the install found, or that
     /// none was (looked for once, when the window opens).
     /// The Path of Building build in use, or why there is none (looked
@@ -42,6 +44,8 @@ pub enum Outcome {
     ForgetSession,
     /// Open this page (a release).
     OpenUrl(String),
+    /// Install this release and restart into it.
+    UpdateNow(Box<pricer_core::update::Release>),
 }
 
 impl Settings {
@@ -56,6 +60,7 @@ impl Settings {
             session_status: String::new(),
             session_unreadable: None,
             update_note: None,
+            update_offer: None,
             pob_found: pob_hint(&config.pob_build),
             pob_install: match crate::pob_calc::find(&config.pob_dir) {
                 Ok(dir) => format!("found: {}", dir.display()),
@@ -156,6 +161,11 @@ pub(super) fn contents(
     if let Some((note, url)) = &s.update_note {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(note).strong());
+            if let Some(release) = &s.update_offer
+                && ui.button("Update now").clicked()
+            {
+                outcome = Outcome::UpdateNow(Box::new(release.clone()));
+            }
             if let Some(url) = url
                 && ui.button("Open the release page").clicked()
             {
@@ -287,6 +297,13 @@ pub(super) fn contents(
             ui.label("");
             ui.checkbox(&mut c.game_look, "Use the game's fonts and tooltip frames")
                 .on_hover_text("Read from the game's files, like the icons. Off: the plain look.");
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut c.auto_update, "Install updates by themselves")
+                .on_hover_text(
+                    "Looks for a new release on GitHub at start and every 6 hours, \
+                     installs it, and restarts into it once no panel or window is open.",
+                );
             ui.end_row();
         });
     ui.horizontal(|ui| {

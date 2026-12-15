@@ -75,6 +75,14 @@ pub enum ToUi {
     },
     /// The update check's answer: the newest release, if one can be seen.
     Update(Result<Option<pricer_core::update::Release>, String>),
+    /// A newer release was installed over the program; it runs from the
+    /// next start. `asked`: the user pressed "Update now".
+    Installed {
+        version: String,
+        asked: bool,
+    },
+    /// "Update now" failed: why.
+    InstallFailed(String),
     /// What run `run` of live alert `alert`'s socket said.
     Live {
         alert: u64,
@@ -456,6 +464,79 @@ impl Worker {
         });
     }
 
+    /// Installs `release` over `exe` ("Update now" in the Settings).
+    pub fn install_update(
+        self: &Arc<Self>,
+        contact_email: String,
+        release: pricer_core::update::Release,
+        exe: PathBuf,
+    ) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let message = match install(&contact_email, &release, exe).await {
+                Ok(()) => ToUi::Installed {
+                    version: release.tag_name,
+                    asked: true,
+                },
+                Err(e) => ToUi::InstallFailed(e),
+            };
+            worker.send(message);
+        });
+    }
+
+    /// Looks for a newer release a minute after start and then every
+    /// [`CHECK_EVERY`](crate::self_update::CHECK_EVERY), and installs it
+    /// over `exe`, while `settings()` (the contact email, and whether
+    /// `auto_update` is on) allow. Ends once one is installed, or one
+    /// couldn't be (it would only be downloaded again).
+    pub fn auto_update(
+        self: &Arc<Self>,
+        settings: impl Fn() -> (String, bool) + Send + 'static,
+        exe: PathBuf,
+    ) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            // Settings can change meanwhile: looked at every few minutes,
+            // asked of GitHub only when a check is due.
+            let mut due = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+            loop {
+                tokio::time::sleep_until(due.min(
+                    tokio::time::Instant::now() + std::time::Duration::from_secs(600),
+                ))
+                .await;
+                let (contact, on) = settings();
+                if tokio::time::Instant::now() < due || !on || contact.is_empty() {
+                    continue;
+                }
+                due = tokio::time::Instant::now() + crate::self_update::CHECK_EVERY;
+                let release =
+                    match pricer_net::update::latest(&contact, pricer_net::update::API_URL).await {
+                        Ok(Some(r)) if pricer_core::update::is_newer(&r.tag_name, pricer_net::VERSION) => r,
+                        Ok(_) => continue,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "update check failed");
+                            continue;
+                        }
+                    };
+                if pricer_core::update::exe_asset(&release).is_none() {
+                    tracing::info!(version = %release.tag_name, "a newer release has no program to install");
+                    continue;
+                }
+                match install(&contact, &release, exe.clone()).await {
+                    Ok(()) => {
+                        tracing::info!(version = %release.tag_name, "update installed; restarting when idle");
+                        worker.send(ToUi::Installed {
+                            version: release.tag_name,
+                            asked: false,
+                        });
+                    }
+                    Err(e) => tracing::warn!(error = %e, version = %release.tag_name, "update not installed"),
+                }
+                return;
+            }
+        });
+    }
+
     /// Stops live alert `alert`'s socket.
     pub fn stop_live(&self, alert: u64) {
         if let Some(handle) = self.lives.lock().unwrap().remove(&alert) {
@@ -520,6 +601,24 @@ fn point_item_art(store: &Mutex<ItemArt>, next: &Mutex<Option<String>>, game_dir
             *next.lock().unwrap_or_else(PoisonError::into_inner) = Some(game_dir.to_owned());
         }
     }
+}
+
+/// Downloads `release`'s program and puts it in `exe`'s place.
+async fn install(
+    contact_email: &str,
+    release: &pricer_core::update::Release,
+    exe: PathBuf,
+) -> Result<(), String> {
+    let asset = pricer_core::update::exe_asset(release)
+        .ok_or_else(|| format!("{} has no program to install", release.tag_name))?;
+    let program = pricer_net::update::download(contact_email, asset)
+        .await
+        .map_err(|e| e.to_string())?;
+    let shown = exe.display().to_string();
+    tokio::task::spawn_blocking(move || crate::self_update::install(&exe, &program))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("couldn't replace {shown}: {e}"))
 }
 
 #[cfg(test)]

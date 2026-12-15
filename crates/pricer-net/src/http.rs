@@ -12,6 +12,14 @@ pub const TIMEOUT: Duration = Duration::from_secs(15);
 /// A client that names the app in every request's User-Agent. Refused
 /// without a contact email, so nothing goes out unidentified.
 pub fn client(contact_email: &str) -> Result<reqwest::Client, NetError> {
+    client_with_timeout(contact_email, TIMEOUT)
+}
+
+/// [`client`], for a request that may take longer (a download).
+pub fn client_with_timeout(
+    contact_email: &str,
+    timeout: Duration,
+) -> Result<reqwest::Client, NetError> {
     static PROVIDER: Once = Once::new();
     PROVIDER.call_once(|| {
         // reqwest is built without a crypto provider; ring needs no C toolchain
@@ -22,7 +30,7 @@ pub fn client(contact_email: &str) -> Result<reqwest::Client, NetError> {
     });
     reqwest::Client::builder()
         .user_agent(user_agent(contact_email)?)
-        .timeout(TIMEOUT)
+        .timeout(timeout)
         .build()
         .map_err(|e| NetError::Network {
             service: "client setup",

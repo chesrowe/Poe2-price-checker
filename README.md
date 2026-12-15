@@ -28,13 +28,26 @@ The full design is [`docs/spec.md`](docs/spec.md).
 Unzip `poe2-pricer-<version>-windows-x64.zip` (from a release, or made with
 `pwsh scripts\package.ps1`, which builds it into `dist\`) anywhere and run
 `poe2-pricer.exe`. The first run opens Settings: set a contact email (both
-sites ask every tool for one) and save. The tray icon's "Check for updates"
-asks GitHub for the newest release, once, when clicked.
+sites ask every tool for one) and save.
+
+**Updates install themselves.** A minute after start, and then every 6
+hours, the app asks GitHub for the newest release (once the contact email is
+set). If there is a newer one, it downloads that release's
+`poe2-pricer-<version>-windows-x64.exe`, checks its size and SHA-256 against
+what GitHub publishes, and puts it in place of the running exe (the old one
+is kept as `poe2-pricer.exe.old` until the next start deletes it). It then
+restarts into the new version as soon as no price panel, Settings or Market
+window is open and no live alert is running. The tray icon's "Check for
+updates" asks at once, and Settings then offers "Update now". Turn the
+automatic updates off with "Install updates by themselves" in Settings
+(`auto_update = false`). A build run from a Cargo `target` folder is never
+replaced: git and cargo update those. The folder holding the exe must be
+writable for an update to install.
 
 Releases are made by GitHub Actions (`release.yml`): every push to `main`
 that changes more than docs raises the patch version (committing the bump
 to `main`), tests and builds the overlay on Windows, and publishes release
-`v<version>` with the zip. Its notes come from the merged pull requests:
+`v<version>` with the zip and the bare exe (the one the updater installs). Its notes come from the merged pull requests:
 "What's changed" gathers each PR's own `## What's changed` section (what a
 user notices), and "Technical changes" lists every PR. To release a minor
 or major version, bump `version` in `Cargo.toml` in a pull request (that

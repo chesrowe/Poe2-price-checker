@@ -7,7 +7,9 @@ name: Release
 #      part chosen when run by hand), and the bump is committed to main, so
 #      a local build reports the same version as the release.
 #   2. `windows` tests that commit, builds the overlay, and publishes
-#      release v<version> with poe2-pricer-<version>-windows-x64.zip and
+#      release v<version> with poe2-pricer-<version>-windows-x64.zip, the
+#      bare poe2-pricer-<version>-windows-x64.exe (what the app's updater
+#      installs, checked against the sha256 digest GitHub gives it), and
 #      notes from scripts/release_notes.py: "What's changed" from each
 #      merged PR's own "## What's changed" section (what a user notices),
 #      then "Technical changes" listing every PR (or
@@ -137,4 +139,6 @@ jobs:
           name: poe2-pricer ${{ needs.version.outputs.version }}
           body: ${{ needs.version.outputs.notes }}
           fail_on_unmatched_files: true
-          files: dist/*.zip
+          files: |
+            dist/*.zip
+            dist/*.exe
