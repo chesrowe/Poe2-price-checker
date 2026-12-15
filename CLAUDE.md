@@ -95,7 +95,8 @@ crates/
                                        Craft of Exile's pools and weights (coe.rs),
                                        pools (pool.rs), orbs, omens (omens.rs), a
                                        checked item matched (item.rs), Kit and
-                                       Session (what a click does)
+                                       Session (what a click: orbs, omens,
+                                       essences)
   pricer-net/    the network
     rate_limit.rs                      header-driven Limiter (tokio time)
     trade.rs, ninja.rs                 HttpTradeClient, NinjaClient
@@ -110,7 +111,7 @@ crates/
     client_log.rs                      finding and tailing logs/Client.txt
     dat.rs, tables.rs                  .datc64 tables; the layouts read, checked on known rows
     craft_tables.rs                    the simulator's tables (mods, bases, orbs' levels,
-                                       stat descriptions)
+                                       omens and essences, stat descriptions)
   pricer-app/    the program `poe2-pricer`
     main.rs, check.rs                  CLI
     logging.rs                         stderr and the log file; the socket's

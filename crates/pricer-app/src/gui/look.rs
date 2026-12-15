@@ -172,6 +172,22 @@ pub fn set_dress(ctx: &egui::Context, item: Option<&ParsedItem>) {
     ctx.data_mut(|d| d.insert_temp(dress_id(), dress));
 }
 
+/// Draws `add` dressed for `rarity` (the crafting simulator's item), then
+/// puts the dress back as it was.
+pub fn with_dress<R>(ui: &mut Ui, rarity: &Rarity, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let before = ui.ctx().data(|d| d.get_temp::<Dress>(dress_id()));
+    let ctx = ui.ctx().clone();
+    ctx.data_mut(|d| d.insert_temp(dress_id(), dress(rarity)));
+    let out = add(ui);
+    ctx.data_mut(|d| match before {
+        Some(b) => {
+            d.insert_temp(dress_id(), b);
+        }
+        None => d.remove::<Dress>(dress_id()),
+    });
+    out
+}
+
 fn frame(ctx: &egui::Context) -> Option<Frame> {
     ctx.data(|d| {
         Some(Frame {
@@ -186,6 +202,22 @@ fn frame(ctx: &egui::Context) -> Option<Frame> {
 /// The dress of what is drawn, when the game's art is there.
 pub fn current(ctx: &egui::Context) -> Option<Dress> {
     frame(ctx).map(|f| f.dress)
+}
+
+/// A scroll area inside another (a list in a scrolling window): drawn on
+/// a contrasting background, and a wheel over it scrolls only it, never the
+/// window too (egui hands what's left at its ends to the outer one).
+pub fn inner_scroll<R>(ui: &mut Ui, area: egui::ScrollArea, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let out = egui::Frame::new()
+        .fill(ui.visuals().extreme_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(4.0)
+        .inner_margin(6.0)
+        .show(ui, |ui| area.show(ui, add));
+    if ui.rect_contains_pointer(out.response.rect) {
+        ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+    }
+    out.inner.inner
 }
 
 /// A line between sections: the game's, in the dress's colours, or egui's.

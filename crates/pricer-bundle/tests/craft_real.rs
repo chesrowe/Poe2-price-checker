@@ -49,6 +49,26 @@ fn real_items_match_the_games_mods() {
         data.omens.len(),
         pricer_core::craft::omens::OmenKind::ALL.len()
     );
+    // Every essence Craft of Exile has is named by the game, and every mod
+    // it adds is one of the game's.
+    println!("{} essences in the game's files", data.essences.len());
+    for e in &coe.essences {
+        let named = data.essences.iter().find(|d| d.id == e.item);
+        assert!(named.is_some(), "{} isn't in the game's files", e.item);
+        for ids in e.mods.values() {
+            for id in ids {
+                assert!(
+                    data.mod_by_id(id).is_some(),
+                    "{}: {id} isn't one of the game's mods",
+                    e.item
+                );
+            }
+        }
+    }
+    println!(
+        "{} of Craft of Exile's essences checked",
+        coe.essences.len()
+    );
     // Every mod of every pool shows its lines with no stat left out.
     let mut unshown = std::collections::BTreeMap::new();
     let mut pooled = std::collections::BTreeSet::new();
