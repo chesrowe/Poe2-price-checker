@@ -255,14 +255,10 @@ impl Craft {
         ))
     }
 
-    /// The price of the item as it is now, and whether one is coming.
-    fn price_now(&self) -> (Option<&Priced>, bool) {
-        let Some(item) = self.checked() else {
-            return (None, false);
-        };
-        let p = self.prices.get(&price_key(&item));
-        // Not asked yet: it will be once the item rests.
-        (p, p.is_none())
+    /// The item as it is now hasn't been priced: it will be once it rests.
+    fn price_coming(&self) -> bool {
+        self.checked()
+            .is_some_and(|item| !self.prices.contains_key(&price_key(&item)))
     }
 
     /// Whether the data should be asked for now (it is noted as asked).
@@ -399,13 +395,13 @@ impl Craft {
                 "pool": o.pool.len(),
             })
         });
-        let (now, coming) = self.price_now();
-        let now = match now {
-            None if coming => serde_json::json!("waiting"),
-            None => serde_json::Value::Null,
-            Some(Priced::Asking(_)) => serde_json::json!("asking"),
-            Some(Priced::Done(Ok(p))) => p.json(),
-            Some(Priced::Done(Err(e))) => serde_json::json!({ "failed": e }),
+        let now = match self.now() {
+            Now::Untouched => serde_json::json!("untouched"),
+            Now::Midway => serde_json::json!("midway"),
+            Now::Waiting => serde_json::json!("waiting"),
+            Now::Asking => serde_json::json!("asking"),
+            Now::Done(p) => p.json(),
+            Now::Failed(e) => serde_json::json!({ "failed": e }),
         };
         serde_json::json!({
             "open": self.open,
@@ -644,7 +640,7 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
     };
     let now = c.now();
     // Not asked yet: it will be once the item rests.
-    if c.price_now().1 {
+    if c.price_coming() {
         let left = PRICE_AFTER.saturating_sub(c.changed_at.elapsed());
         ui.ctx()
             .request_repaint_after(left + Duration::from_millis(50));
@@ -664,10 +660,12 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
     ui.separator();
     match o.session.ask() {
         Ask::Orb => {
-            if let Some(why) = orb_buttons(ui, &mut o.session, kit, &entries, icons) {
-                c.problem = Some(why);
-            } else {
-                changed = true;
+            // Only an orb or essence used changes the item: a frame without
+            // a click must not (the item is priced once it rests).
+            match orb_buttons(ui, &mut o.session, kit, &entries, icons) {
+                Some(Ok(())) => changed = true,
+                Some(Err(why)) => c.problem = Some(why),
+                None => {}
             }
         }
         Ask::Add | Ask::Choose => {
@@ -1137,14 +1135,15 @@ const ORB_ICON: f32 = 40.0;
 
 /// The orbs as their pictures (their names until the pictures are
 /// extracted), each greyed out with the reason when the item refuses it;
-/// the name shows on hover. Says why, when one was refused.
+/// the name shows on hover. Says whether one was used (nothing when none
+/// was clicked), and why, when it was refused.
 fn orb_buttons(
     ui: &mut Ui,
     s: &mut Session,
     kit: &Kit,
     entries: &[pool::Entry],
     icons: &mut Icons,
-) -> Option<String> {
+) -> Option<Result<(), String>> {
     ui.label(RichText::new("Use an orb").strong());
     let mut used = None;
     ui.horizontal_wrapped(|ui| {
@@ -1208,10 +1207,10 @@ fn orb_buttons(
     if let Some(def) = essence
         && let Some(e) = kit.coe.essence(&def.id)
     {
-        return s.use_essence(def, e, &kit.coe, &kit.data, entries).err();
+        return Some(s.use_essence(def, e, &kit.coe, &kit.data, entries));
     }
     let orb = used?;
-    s.use_orb(orb, &kit.data, entries).err()
+    Some(s.use_orb(orb, &kit.data, entries))
 }
 
 /// The mods the Add step can add, with Craft of Exile's estimated chance

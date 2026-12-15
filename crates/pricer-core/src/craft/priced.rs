@@ -298,7 +298,11 @@ mod tests {
         CraftItem {
             base: found.base_type.clone().unwrap(),
             item_level: found.item_level.unwrap(),
-            rarity: Rarity::Rare,
+            rarity: match found.rarity {
+                item::Rarity::Normal => Rarity::Normal,
+                item::Rarity::Magic => Rarity::Magic,
+                _ => Rarity::Rare,
+            },
             mods,
             corrupted: false,
         }
@@ -324,6 +328,8 @@ mod tests {
             "rare_es_chest_low_quality.txt",
             "ee2_fractured_item.txt",
             "rare_ruby_ring.txt",
+            "craft_magic_iron_ring.txt",
+            "ee2_magic_item.txt",
         ] {
             let found = fixture(name);
             let mut want = found.clone();

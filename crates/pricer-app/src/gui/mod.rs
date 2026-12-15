@@ -1014,8 +1014,8 @@ impl App {
             Some(Action::Close) => self.close(),
             Some(Action::Craft) => {
                 if let Some(item) = open.item.clone() {
-                    // The panel's price for it, unless its search was
-                    // changed by hand.
+                    // The panel's price for it, unless its filters were
+                    // changed since its search.
                     let price = match &open.content {
                         Content::Trade { quote, plan, .. } if quote.plan == **plan => {
                             Some(craft::Price::trade(quote))

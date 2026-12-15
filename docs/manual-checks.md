@@ -731,7 +731,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game: an omen does what the simulator does (Whittling takes the
       lowest-level modifier; Sinistral Alchemy gives three prefixes).
       Not automated: needs a person crafting in game.
-- [ ] (Harness, `craft_price`) Prices: the panel's price shows as the
+- [ ] (Harness, `craft_price`, `craft_price_seeded`) Prices: the panel's price shows as the
       item's "As found" without a search of its own; after an
       Augmentation the crafted item is priced by one trade search once it
       rests; Undo and the same mod again ask nothing more. Needs the

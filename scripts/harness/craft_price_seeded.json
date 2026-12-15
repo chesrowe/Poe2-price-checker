@@ -1,0 +1,18 @@
+{
+  "about": "The crafting simulator takes the panel's price for the item as found: Search, then Craft, and no search of its own until an orb is used.",
+  "needs": ["game"],
+  "steps": [
+    {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
+    {"wait": "ready"},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "trade"}},
+    {"mock": {"forget": true}},
+    {"click": "Craft"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/craft/price/found/matching", "exists": true}},
+    {"wait_ms": 3000},
+    {"expect_state": {"path": "/craft/price/asked", "equals": 0}},
+    {"expect_requests": {"method": "POST", "path": "/search", "count": 0}}
+  ]
+}
