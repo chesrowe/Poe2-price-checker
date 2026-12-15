@@ -698,11 +698,13 @@ fn the_overlay_against_a_stand_in_game() {
         format!("nothing copied: the clipboard wasn't written ({sequence} -> {after})"),
     );
 
-    // 8. The Market button: over the game, hidden behind another program.
+    // 8. The Market button: over the game, gone behind another program (egui
+    // closes its window, so "hidden" is no visible button window).
     let button = |visible: bool| {
         windows_of(pid)
             .iter()
-            .any(|(_, t, v)| t == "poe2-pricer market button" && *v == visible)
+            .any(|(_, t, v)| t == "poe2-pricer market button" && *v)
+            == visible
     };
     check(bring(game), "the game in front again".into());
     check(

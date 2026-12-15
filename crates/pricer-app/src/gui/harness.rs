@@ -868,6 +868,9 @@ pub struct Harness {
     held: Option<global_hotkey::GlobalHotKeyManager>,
     /// egui's tooltip delay, kept while a click aims with tooltips off.
     tooltip_delay: Option<f32>,
+    /// The window's rect and for how many frames it has kept it, while a
+    /// hover or click waits to aim.
+    window: Option<(egui::Rect, u32)>,
 }
 
 impl Harness {
@@ -916,6 +919,7 @@ impl Harness {
             live,
             held: None,
             tooltip_delay: None,
+            window: None,
         };
         Ok((harness, outcome))
     }
@@ -1193,6 +1197,33 @@ impl Harness {
                         }
                         return;
                     }
+                    // Only once the window has kept its size a few frames and
+                    // holds the target: the panel grows after a price comes,
+                    // and egui reads no pointer outside the window (the tree
+                    // lays widgets out before the window has grown to them).
+                    let rect = ctx.viewport_rect();
+                    match self.window {
+                        Some((r, n)) if r == rect => self.window = Some((r, n + 1)),
+                        _ => self.window = Some((rect, 0)),
+                    }
+                    let steady = self.window.is_some_and(|(_, n)| n >= AFTER_INPUT_FRAMES);
+                    if !steady || !rect.contains(at) {
+                        ctx.request_repaint();
+                        if elapsed > FIND_TIMEOUT {
+                            self.fail(
+                                app,
+                                ctx,
+                                format!(
+                                    "{} at {:.0},{:.0} is outside the window ({rect:?})",
+                                    target.label(),
+                                    at.x,
+                                    at.y
+                                ),
+                            );
+                        }
+                        return;
+                    }
+                    self.window = None;
                     // No tooltips while a click aims: one shown after its
                     // delay can open over the pointer (the panel is small) and
                     // take the hover or the click.
