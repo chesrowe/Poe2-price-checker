@@ -28,6 +28,7 @@
 //!   {"wait_ms": 500},
 //!   {"hover": "Gain 75 Life"},        // the pointer onto a widget, then the tooltip's delay
 //!   {"click": "Search"},              // or {"click": {"label": "x", "nth": 1}}
+//!                                     // ("exact": true: the whole text, not a part of it)
 //!   {"click": {"role": "TextInput", "nth": 2}},  // text boxes have no label: by role
 //!   {"move_to": [40, 60]}, {"click_at": [40, 60]},
 //!   {"scroll": [0, -120]},            // the wheel, where the pointer is (negative: down)
@@ -62,6 +63,9 @@
 //!                                     // the requests the app sent: method, path and body
 //!                                     // ("contains") filter; count, min or max
 //!   "settings"                        // the Settings, drawn in the panel (a session is never saved)
+//!   {"updated": {"from": "0.1.14", "to": "0.1.16"}},
+//!                                     // the "Updated to" notice, as after an update
+//!                                     // ("from" left out: not known)
 //! ]
 //! ```
 //!
@@ -132,6 +136,9 @@ pub struct Spec {
     /// The nth match, top to bottom (0 is the first).
     #[serde(default)]
     nth: usize,
+    /// Only a widget whose whole text is `label`, never one that holds it.
+    #[serde(default)]
+    exact: bool,
 }
 
 impl Target {
@@ -153,6 +160,13 @@ impl Target {
         match self {
             Target::Label(_) => 0,
             Target::Spec(spec) => spec.nth,
+        }
+    }
+
+    fn exact(&self) -> bool {
+        match self {
+            Target::Label(_) => false,
+            Target::Spec(spec) => spec.exact,
         }
     }
 
@@ -179,6 +193,9 @@ pub enum Step {
     Market(String),
     /// The Settings, drawn in the panel.
     Settings,
+    /// The "Updated to" notice, as the first start after an update from
+    /// `from` to `to` shows it (its release notes from the stand-in).
+    Updated(Updated),
     Wait(String),
     WaitFor(Target),
     WaitMs(u64),
@@ -230,6 +247,16 @@ pub enum Step {
     /// A made-up POESESSID for this run, in memory only (a `"live": true`
     /// script against the stand-in sites only).
     Session(String),
+}
+
+/// An update the `updated` step plays: from this version (none: not known)
+/// to that one.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Updated {
+    #[serde(default)]
+    from: Option<String>,
+    to: String,
 }
 
 /// A check on what the app sent the stand-in sites: the requests of a
@@ -782,7 +809,7 @@ pub fn find<'a>(widgets: &'a [Widget], target: &Target) -> Option<&'a Widget> {
         .copied()
         .filter(|w| w.texts().any(|t| t == want))
         .collect();
-    let matches = if exact.is_empty() {
+    let matches = if exact.is_empty() && !target.exact() {
         let lower = want.to_lowercase();
         of_role
             .into_iter()
@@ -1157,6 +1184,12 @@ impl Harness {
                 let config = app.config();
                 app.settings = Some(super::settings::Settings::new(&config, session_saved));
                 app.open = Some(Open::new(0, None, Content::Settings, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::Updated(Updated { from, to }) => {
+                let contact = app.config().contact_email.clone();
+                app.updated(&contact, from, &to);
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
@@ -1869,9 +1902,17 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Market => json!({ "kind": "market" }),
             Content::Craft => json!({ "kind": "craft" }),
             Content::Settings => json!({ "kind": "settings" }),
-            Content::Notice { text, url, .. } => {
-                json!({ "kind": "notice", "text": text, "url": url })
-            }
+            Content::Notice {
+                text, url, notes, ..
+            } => json!({
+                "kind": "notice",
+                "text": text,
+                "url": url,
+                "notes": notes
+                    .iter()
+                    .map(|n| json!({ "version": n.version, "items": n.items }))
+                    .collect::<Vec<_>>(),
+            }),
         };
         // No failure: no `error` key (an `exists: false` check).
         if let Some(fields) = content.as_object_mut()
@@ -1885,6 +1926,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "route": o.item.as_ref().map(|i| format!("{:?}", pricer_core::route::route(i))),
             "content": content,
             "yours": o.yours,
+            "pob_saved": o.pob_saved,
             "pob": o.pob.as_ref().map(super::panel::PobCalc::json),
             "window": o.placed,
             "focused": o.focused,
@@ -2164,6 +2206,7 @@ mod tests {
                 label: label.map(Into::into),
                 role: role.map(Into::into),
                 nth,
+                exact: false,
             })
         };
         let y = |t: Target| find(&ws, &t).and_then(|w| w.bounds).map(|b| b[1]);
@@ -2180,6 +2223,18 @@ mod tests {
         assert_eq!(y(spec(Some("search"), Some("CheckBox"), 0)), Some(50.0));
         assert_eq!(y(spec(None, Some("Slider"), 0)), None);
         assert_eq!(y(Target::Label("Nope".into())), None);
+        // Exact: the whole text or nothing, never one holding it.
+        let exact = |label: &str| {
+            Target::Spec(Spec {
+                label: Some(label.into()),
+                role: None,
+                nth: 0,
+                exact: true,
+            })
+        };
+        assert_eq!(y(exact("Search")), Some(20.0));
+        assert_eq!(y(exact("search more")), Some(50.0));
+        assert_eq!(y(exact("more")), None);
         assert_eq!(ws[1].centre(), Some(egui::pos2(5.0, 25.0)));
         assert_eq!(
             spec(Some("min"), Some("Button"), 2).label(),

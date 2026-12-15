@@ -21,6 +21,7 @@ pub mod kit;
 pub mod omens;
 pub mod orbs;
 pub mod pool;
+pub mod priced;
 pub mod session;
 
 use serde::{Deserialize, Serialize};

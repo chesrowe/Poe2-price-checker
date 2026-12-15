@@ -70,6 +70,8 @@ pub enum Content {
     Notice {
         text: String,
         url: Option<String>,
+        /// What the releases it brought changed (empty until GitHub says).
+        notes: Vec<pricer_core::update::Notes>,
         until: Instant,
     },
 }
@@ -192,6 +194,8 @@ impl PobCalc {
 pub struct Beside<'a> {
     pub waystone: Option<&'a Check>,
     pub yours: &'a [Yours],
+    /// Which build that gear is from and when PoB saved it.
+    pub pob_saved: Option<&'a str>,
     pub pob: Option<&'a PobCalc>,
 }
 
@@ -207,6 +211,7 @@ pub fn draw(
     let Beside {
         waystone,
         yours,
+        pob_saved,
         pob,
     } = beside;
     let mut action = match item.zip(super::look::current(ui.ctx())) {
@@ -221,6 +226,14 @@ pub fn draw(
     if !yours.is_empty() || pob.is_some() {
         for y in yours {
             versus_worn(ui, y);
+        }
+        // So gear re-imported but not yet saved in PoB shows as old.
+        if let Some(note) = pob_saved.filter(|_| !yours.is_empty()) {
+            ui.label(RichText::new(note).small().color(MUTED))
+                .on_hover_text(
+                    "The gear compared is what this build file holds. After importing \
+                     in Path of Building, save the build (Ctrl+S) to compare with it.",
+                );
         }
         if let Some(pob) = pob {
             pob_says(ui, pob);
@@ -237,10 +250,18 @@ pub fn draw(
         }
         // Drawn by the app itself (`market::contents`, `settings::contents`).
         Content::Market | Content::Settings | Content::Craft => None,
-        Content::Notice { text, url, .. } => {
+        Content::Notice {
+            text, url, notes, ..
+        } => {
             ui.label(RichText::new(text.as_str()).strong());
+            release_notes(ui, notes);
+            let link = if notes.is_empty() {
+                "What's new"
+            } else {
+                "Release notes on GitHub"
+            };
             url.as_ref()
-                .filter(|_| ui.link("What's new").clicked())
+                .filter(|_| ui.link(link).clicked())
                 .map(|u| Action::Open(u.clone()))
         }
         Content::Error(f) => {
@@ -822,7 +843,7 @@ fn age(age: Duration) -> String {
     }
 }
 
-const SURE: Color32 = Color32::from_rgb(120, 200, 120);
+pub(super) const SURE: Color32 = Color32::from_rgb(120, 200, 120);
 const UNSURE: Color32 = Color32::from_rgb(230, 190, 90);
 
 /// The headline: what the item would likely sell for, how fast, and how sure
@@ -842,6 +863,19 @@ fn estimate(ui: &mut Ui, icons: &mut Icons, e: &Estimate) {
         }
     });
     confidence(ui, e);
+}
+
+/// The headline of a worthless item: "worth Worthless" in place of a price
+/// (the line below the listings says why), and how sure that is.
+fn worthless(ui: &mut Ui, e: Option<&Estimate>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("worth").color(MUTED));
+        ui.label(RichText::new("Worthless").size(BIG).strong().color(UNSURE))
+            .on_hover_text("It won't sell for anything worth the trouble: vendor it");
+    });
+    if let Some(e) = e {
+        confidence(ui, e);
+    }
 }
 
 /// How sure the estimate is, at a glance: a three-bar meter, the level, how
@@ -1088,16 +1122,19 @@ fn trade(
     if !quote.could_be.is_empty() {
         could_be(ui, &quote.could_be, icons);
     }
-    if let Some(e) = &s.estimate {
+    if s.worthless {
+        worthless(ui, s.estimate.as_ref());
+    } else if let Some(e) = &s.estimate {
         estimate(ui, icons, e);
     }
+    // The headline is the estimate, or "Worthless", when there is one.
+    let headline = s.estimate.is_some() || s.worthless;
     ui.horizontal_wrapped(|ui| {
         match &s.lowest {
             Some(lowest) => {
                 ui.label(RichText::new("lowest").color(MUTED));
-                // The headline is the estimate when there is one.
-                let size = s.estimate.is_none().then_some(BIG);
-                let color = if s.estimate.is_none() { PRICE } else { MUTED };
+                let size = (!headline).then_some(BIG);
+                let color = if headline { MUTED } else { PRICE };
                 money(ui, icons, lowest, color, size);
             }
             None => {
@@ -1720,7 +1757,11 @@ fn versus_worn(ui: &mut Ui, y: &Yours) {
                 }
             });
         if y.deltas.is_empty() {
-            ui.label(RichText::new("· the same totals").small().color(MUTED));
+            ui.label(
+                RichText::new(format!("· {}", pricer_core::pob::NO_TOTALS_CHANGE))
+                    .small()
+                    .color(MUTED),
+            );
         }
         for (i, d) in y.deltas.iter().enumerate() {
             let sep = if i == 0 { ":" } else { "·" };
@@ -1774,7 +1815,7 @@ fn pob_slot(ui: &mut Ui, answer: &CalcAnswer, s: &CalcSlot) {
     let row = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 1.0);
         ui.label(
-            RichText::new(format!("PoB, {}", s.slot))
+            RichText::new(format!("{}:", answer.slot_label(s)))
                 .small()
                 .color(MUTED),
         );
@@ -2010,4 +2051,36 @@ fn bound(ui: &mut Ui, label: &str, bound: &mut Option<f64>, value: Option<f64>) 
             }
         }
     }
+}
+
+/// The tallest the release notes in the "Updated to" notice get before
+/// they scroll.
+const NOTES_HEIGHT: f32 = 360.0;
+
+/// What the releases an update brought changed: each release's bullets,
+/// under its version when there are several.
+fn release_notes(ui: &mut egui::Ui, notes: &[pricer_core::update::Notes]) {
+    if notes.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    egui::ScrollArea::vertical()
+        .id_salt("release_notes")
+        .max_height(NOTES_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for release in notes {
+                if notes.len() > 1 {
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(release.version.as_str()).weak());
+                }
+                for item in &release.items {
+                    ui.horizontal_top(|ui| {
+                        ui.label("•");
+                        ui.add(egui::Label::new(item.as_str()).wrap());
+                    });
+                }
+            }
+        });
+    ui.add_space(4.0);
 }

@@ -484,6 +484,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       With Settings open it waits, and restarts once it is closed.
       Seen 2026-12-15: the Google Drive copy updated itself from 0.1.4 to
       0.1.5 (Ches confirmed it worked).
+- [ ] **Release notes in the "Updated to" panel**: after an automatic
+      update the panel lists the "What's changed" bullets of each release
+      since the old version (newest first) and stays up while the pointer
+      is on it. The first update into this version (from one that didn't
+      pass `--updated-from`) shows only the new release's own notes.
+      Partly automated: `scripts/harness/update_notes.json` against the
+      stand-in GitHub; the real restart needs a release after this one.
 - [ ] "Update now" in Settings after "Check for updates" finds a newer
       release: it downloads, installs and restarts at once.
 - [x] The updater on the Google Drive copy (`F:\Google Drive\My Drive\`):
@@ -662,6 +669,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       changed slot: the panel shows the new gear.
       Partly automated: a build edited mid-run shows (`pob_gear` script).
       Re-importing in game needs a person.
+      2026-12-15, Ches: re-imported without saving, and the panel kept
+      the old dagger (the file was two days old). Since then the panel
+      names the build and when it was saved ("..., saved in Path of
+      Building 2 days ago"), so an unsaved import is easy to spot.
 - [x] PoB's own DPS numbers (2026-12-13): `pob --item --dps` and a harness
       run against the installed PoB and the user's real build: a test ring
       came out at -6.8% Full DPS in Ring 1 and -3.8% in Ring 2, with PoB's
@@ -684,8 +695,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       1-regal listings counted; an item-level-80 rare with the same listings
       still says "likely price fixing". In game the user saw a level 1
       Basket Trap called price-fixed before this.
-- [ ] In game: a campaign item (an act 1 drop) priced: "Worthless", no
-      price-fixing line.
+- [ ] In game: a campaign item (an act 1 drop) priced: "Worthless" where
+      the worth would be (no price there), no price-fixing line.
       Partly automated: `worthless_low_level` script, 2026-12-15. A real act
       1 drop needs a person.
 - [x] After a PoB update (2026-12-13, 0.23.1 to 0.25.0, PoE2 1.0): the
@@ -743,6 +754,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game: an omen does what the simulator does (Whittling takes the
       lowest-level modifier; Sinistral Alchemy gives three prefixes).
       Not automated: needs a person crafting in game.
+- [ ] (Harness, `craft_price`, `craft_price_seeded`) Prices: the panel's price shows as the
+      item's "As found" without a search of its own; after an
+      Augmentation the crafted item is priced by one trade search once it
+      rests; Undo and the same mod again ask nothing more. Needs the
+      game's files.
+- [ ] On real weapons and armour, a crafted item's worked-out damage,
+      attack speed and defences match what the game shows after the same
+      craft (within a point or so: the base is taken back out of the
+      copy's rounded numbers). Not automated: needs a person crafting in
+      game.
 - [ ] (Harness, `craft_pob`, needs PoB and the game) Path of Building
       is asked about the item as opened, and again after each orb on the
       item as crafted (Magic, then Rare with its new mods); its "PoB,

@@ -295,14 +295,23 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
         } else {
             format!(": {}", e.why.join(", "))
         };
-        let _ = writeln!(
-            out,
-            "  worth {worth}{}, sells fast at {} ({} confidence{why}; {})",
-            e.fair,
-            e.fast,
-            e.confidence.text(),
-            e.basis()
-        );
+        if s.worthless {
+            let _ = writeln!(
+                out,
+                "  worth: Worthless ({} confidence{why}; {})",
+                e.confidence.text(),
+                e.basis()
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "  worth {worth}{}, sells fast at {} ({} confidence{why}; {})",
+                e.fair,
+                e.fast,
+                e.confidence.text(),
+                e.basis()
+            );
+        }
     }
     let skipped = s.listings.iter().filter(|l| l.left_out.is_some()).count();
     let _ = writeln!(
@@ -316,6 +325,9 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
         }
     );
     if s.worthless {
+        if s.estimate.is_none() {
+            let _ = writeln!(out, "  worth: Worthless");
+        }
         let text = pricer_core::price::worthless_text(s.worthless_why, Some(&q.plan));
         let _ = writeln!(out, "  {text}");
     }

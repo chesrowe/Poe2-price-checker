@@ -508,6 +508,9 @@ class Mock:
                     return
                 if p.startswith("/poe2/api/economy/"):
                     return self.ninja(p)
+                if p.endswith("/repos/chesrowe/Poe2-price-checker/releases"):
+                    return self.send((ROOT / "github" / "releases.json").read_bytes(),
+                                     trade=False)
                 if p == "/coe/":
                     return self.send(COE_PAGE.encode(), trade=False)
                 if p == "/coe/" + COE_DATA_PATH:

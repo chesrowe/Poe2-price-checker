@@ -38,8 +38,12 @@ what GitHub publishes, and puts it in place of the running exe (the old one
 is kept as `poe2-pricer.exe.old` until the next start deletes it). It then
 restarts into the new version as soon as no price panel, Settings or Market
 window is open and no live alert is running. When it starts again, a small panel
-says "Updated to version x.y.z." with a "What's new" link to the release's
-notes, and closes by itself after 20 seconds. The tray icon's "Check for
+says "Updated to version x.y.z." and lists what changed: the "What's
+changed" bullets of every release since the version you had, newest first
+(one request to GitHub; without a contact email it shows only a "What's
+new" link). It stays up for 90 seconds once the notes are in, and as long
+as the pointer is on it; its x closes it, and "Release notes on GitHub"
+opens the full notes. The tray icon's "Check for
 updates" asks at once, and Settings then offers "Update now". Turn the
 automatic updates off with "Install updates by themselves" in Settings
 (`auto_update = false`). A build run from a Cargo `target` folder is never
@@ -290,8 +294,11 @@ trade site shows asking prices, not sales:
   fixing is a token amount of a dearer currency (a regal, an annul).
 - **Worth an exalted or less is worthless too:** in the endgame an item
   whose estimate is 1 exalted or less never actually sells, so the panel
-  says so ("Vendor it"), beside the estimate. Not when the estimate is only
-  "at least" (a stat was dropped to find listings).
+  says so ("Vendor it"). Not when the estimate is only "at least" (a stat
+  was dropped to find listings).
+- **A worthless item shows no price:** where the worth would be, the panel
+  says "Worthless" (and `check` says `worth: Worthless`); the lowest asking
+  price and the reason stay below it.
 - **The ten cheapest that are left are weighed:** instant buyout counts
   most, then a seller online, away, offline; a listing from today counts
   more than one weeks old; and a listing whose rolls are like yours counts
@@ -445,6 +452,17 @@ modifiers' wording, the orbs' levels) is read from the game's own files,
 kept as `game/craft.json`, the omens' and essences' names and text too.
 Desecration and Vaal Orbs aren't simulated yet.
 
+Under the item, the window shows what it is worth: "As found" is the
+panel's price for the item as it came, and "Crafted" prices the item as
+the simulator has made it, with the price check's own trade search (and
+how much more or less that is, when both are in one currency). Its
+damage, attack speed and defences are worked out again from the
+modifiers that change them, as the game adds them up, so a search on DPS
+or armour follows the craft. The crafted item is priced once you stop
+using orbs for a couple of seconds (never halfway through an orb), and
+each state of it only once: Undo, or rolling the same thing again, shows
+the price it had without asking the trade site again.
+
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on
 poe.ninja: the price may be off"), or a stackable traded less than half a
@@ -557,19 +575,26 @@ you by 10%)". Life, mana, each resistance, the attributes, spirit, movement
 speed and an armour piece's defences are added up from both items' mods;
 PoB's own numbers for the character say when a lost resistance drops below
 its cap, or an attribute below what the gear needs. Hover the worn item's
-name for its mods. Import your character in PoB and save the build: the app
+name for its mods. Weapon damage isn't added up here ("no change to life,
+resistances or attributes" says only that): the PoB line below has it.
+Import your character in PoB and save the build: the app
 uses the newest build in `Documents\Path of Building (PoE2)\Builds` that
 wears anything (or the one `pob_build` names), and reads it again whenever
-PoB saves it, so the next price check shows your new gear. Nothing signs in
+PoB saves it, so the next price check shows your new gear. Below the
+comparison, "Poison Shadow, saved in Path of Building 2 days ago" names the
+build and when it was last saved: PoB keeps an import in memory until you
+press Ctrl+S, so an old date means the import isn't saved yet. Nothing signs in
 anywhere: only the build files are read, and PoB's own settings (which hold
 its sign-in) are never opened. Settings shows which build is in use;
 `poe2-pricer pob` lists its gear.
 
 **DPS, from Path of Building itself:** with PoB installed, the panel also
 shows what PoB's own calculation says the item does in each slot it could
-go in: "PoB, Ring 1: -6.8% DPS (253,606 -> 236,280) · +23 Total Life
-(+1.2%)", for the main skill your build has selected (Full DPS when the
-build uses it). Hover the line for every change PoB lists, as its item
+go in: "PoB, Ring 1, for Lightning Arrow: -6.8% DPS (253,606 -> 236,280) ·
++23 Total Life (+1.2%)", for the main skill your build has selected (Full
+DPS when the build uses it), named on the line. "DPS unchanged" for a
+weapon usually means that skill's damage doesn't come from the weapon
+(Thorns, say): pick your attack as the main skill in PoB and save. Hover the line for every change PoB lists, as its item
 tooltip does. The app runs your installed PoB without its window, in a
 helper process (`poe2-pricer pob-calc`, started when the overlay starts),
 with PoB's own Lua runtime: nothing of PoB is shipped, and when PoB updates

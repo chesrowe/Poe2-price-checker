@@ -94,7 +94,7 @@ crates/
                                        bases (mod.rs), stat descriptions (desc.rs),
                                        Craft of Exile's pools and weights (coe.rs),
                                        pools (pool.rs), orbs, omens (omens.rs), a
-                                       checked item matched (item.rs), Kit and
+                                       checked item matched (item.rs), and back (priced.rs), Kit and
                                        Session (what a click: orbs, omens,
                                        essences)
   pricer-net/    the network
@@ -137,7 +137,7 @@ crates/
                                        load it from the exe (icon-32.png if not)
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
-fixtures/http/    poe.ninja answers (recorded) and trade answers (hand-written)
+fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
 fixtures/pob/     a Path of Building build (hand-written)
 docs/             spec.md, manual-checks.md
 scripts/          mock_sites.py: stand-in trade site and poe.ninja;
@@ -227,7 +227,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
 - **Mock servers in the CLI:** `POE2_PRICER_TRADE_URL` and
   `POE2_PRICER_NINJA_URL` point `check` at other servers (for tests);
   `POE2_PRICER_COE_URL` points the crafting simulator at a stand-in Craft
-  of Exile (`mock_sites.py` serves one at `/coe/`).
+  of Exile (`mock_sites.py` serves one at `/coe/`); `POE2_PRICER_GITHUB_URL`
+  points the "Updated to" notice's release notes at a stand-in GitHub API.
 - **Building on Windows** needs the MSVC build tools (Visual Studio Build
   Tools, "Desktop development with C++"): `ring`, the TLS crypto, compiles C.
 - **Cross-checking Windows code from Linux:** use the `x86_64-pc-windows-gnu`

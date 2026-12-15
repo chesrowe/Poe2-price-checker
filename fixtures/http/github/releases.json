@@ -1,0 +1,32 @@
+[
+  {
+    "tag_name": "v0.1.17",
+    "html_url": "https://github.com/chesrowe/Poe2-price-checker/releases/tag/v0.1.17",
+    "assets": [],
+    "body": "## What's changed\n\n- Seventeen: newer than the version updated to, never shown.\n\n## Technical changes\n\n- x (#23)\n"
+  },
+  {
+    "tag_name": "v0.1.16",
+    "html_url": "https://github.com/chesrowe/Poe2-price-checker/releases/tag/v0.1.16",
+    "assets": [],
+    "body": "## What's changed\n\n- The crafting simulator shows what Path of Building says the item would do to your build, under the item: the DPS change, life, energy shield and effective hit pool for each slot it fits, against what you wear there, with PoB's full list on hover.\n- It's worked out again after every orb, on the item as crafted, so you can see whether a craft helps your build before spending the currency.\n\n## Technical changes\n\n- Crafting simulator: Path of Building's DPS and stats for the item as crafted (#22)\n\n**Full changelog**: https://github.com/chesrowe/Poe2-price-checker/compare/v0.1.15...v0.1.16\n"
+  },
+  {
+    "tag_name": "v0.1.15",
+    "html_url": "https://github.com/chesrowe/Poe2-price-checker/releases/tag/v0.1.15",
+    "assets": [],
+    "body": "## What's changed\n\nNothing you'd notice: only behind-the-scenes changes.\n\n## Technical changes\n\n- Version bump only.\n"
+  },
+  {
+    "tag_name": "v0.1.14",
+    "html_url": "https://github.com/chesrowe/Poe2-price-checker/releases/tag/v0.1.14",
+    "assets": [],
+    "body": "## What's changed\n\n- The crafting simulator has essences and alloys. It shows only the ones your base can take, each with the game's text and what it adds on hover.\n- The item in the simulator now looks like the game's tooltip: mods are centred with their `{ Prefix Modifier \"…\" (Tier: N) }` lines.\n\n## Technical changes\n\n- Crafting simulator: essences (#20)\n"
+  },
+  {
+    "tag_name": "v0.1.13",
+    "html_url": "https://github.com/chesrowe/Poe2-price-checker/releases/tag/v0.1.13",
+    "assets": [],
+    "body": "## What's changed\n\n- Thirteen: the version updated from, never shown.\n"
+  }
+]
