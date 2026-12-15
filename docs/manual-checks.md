@@ -225,6 +225,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Portal button's, `ingame/hud/4k/portal*`, the spiral painted out with
       no seam), brighter hovered or while the Market is open, darker
       pressed; plain with `game_look = false`.
+- [ ] The crafting simulator's orbs, omens and essences sit in the game's
+      square slot (`ingame/cosmetics/4k/listslotfilled`): brighter hovered,
+      dimmed when refused (their tooltip still shows), an active omen
+      gold-edged; plain image buttons with `game_look = false`.
 - [ ] In game, the game's look on your screen's scaling: the header bar's
       ends meet its middle without a seam, and a long name shrinks to fit.
       Not automated: a visual check on your screen.

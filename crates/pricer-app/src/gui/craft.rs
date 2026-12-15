@@ -1116,14 +1116,11 @@ fn essence_buttons<'k>(
             for (def, e) in row {
                 let refused = s.essence_mods(e, &kit.coe, &kit.data).err();
                 let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
-                let button = match &texture {
-                    Some(t) => egui::Button::image(
-                        egui::Image::new(t).fit_to_exact_size(egui::vec2(OMEN_ICON, OMEN_ICON)),
-                    ),
-                    None => egui::Button::new(def.name.as_str()).small(),
-                };
                 let enabled = refused.is_none();
-                let response = ui.add_enabled(enabled, button);
+                let response = match &texture {
+                    Some(t) => look::slot_button(ui, t, OMEN_ICON, enabled, false),
+                    None => ui.add_enabled(enabled, egui::Button::new(def.name.as_str()).small()),
+                };
                 response.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::Button, enabled, &def.name)
                 });
@@ -1179,14 +1176,14 @@ fn omen_buttons(ui: &mut Ui, s: &mut Session, kit: &Kit, icons: &mut Icons) {
             };
             let active = s.omens.contains(&kind);
             let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
-            let button = match &texture {
-                Some(t) => egui::Button::image(
-                    egui::Image::new(t).fit_to_exact_size(egui::vec2(OMEN_ICON, OMEN_ICON)),
+            let response = match &texture {
+                Some(t) => look::slot_button(ui, t, OMEN_ICON, true, active),
+                None => ui.add(
+                    egui::Button::new(def.name.trim_start_matches("Omen of "))
+                        .small()
+                        .selected(active),
                 ),
-                None => egui::Button::new(def.name.trim_start_matches("Omen of ")).small(),
-            }
-            .selected(active);
-            let response = ui.add(button);
+            };
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::Button, true, active, &def.name)
             });
@@ -1258,16 +1255,13 @@ fn orb_buttons(
                 ));
             }
             let texture = orb_art(orb).and_then(|art| icons.item(ui.ctx(), art));
-            let button = match &texture {
-                Some(t) => egui::Button::image(
-                    egui::Image::new(t).fit_to_exact_size(egui::vec2(ORB_ICON, ORB_ICON)),
-                ),
-                None => egui::Button::new(name.as_str()).small(),
+            let enabled = refused.is_none();
+            let response = match &texture {
+                Some(t) => look::slot_button(ui, t, ORB_ICON, enabled, false),
+                None => ui.add_enabled(enabled, egui::Button::new(name.as_str()).small()),
             };
-            let response = ui.add_enabled(refused.is_none(), button);
             // A picture has no text: the name is its label for screen
             // readers and the harness.
-            let enabled = refused.is_none();
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
             let with: Vec<&str> = s
                 .omens

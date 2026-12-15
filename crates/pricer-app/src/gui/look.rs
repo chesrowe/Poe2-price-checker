@@ -82,6 +82,8 @@ pub struct Art {
     /// The HUD buttons' frame, in the close button's states (None: the
     /// Market button keeps its plain look).
     hud_button: Option<Close>,
+    /// The square slot the crafting simulator's pictures sit in.
+    slot: Option<egui::TextureHandle>,
 }
 
 /// Loads the tooltip art from the cache, if `on` and every piece is there.
@@ -133,11 +135,13 @@ pub fn load(ctx: &egui::Context, cache_dir: &Path, on: bool) -> Option<Arc<Art>>
         )
     });
     let hud_button = states(normal, hover, down);
+    let slot = texture("slot".to_owned(), game_ui::slot_file(cache_dir));
     Some(Arc::new(Art {
         bars,
         separators,
         close,
         hud_button,
+        slot,
     }))
 }
 
@@ -392,6 +396,70 @@ pub fn paint_hud_button(ui: &Ui, rect: Rect, response: &egui::Response, lit: boo
     painter.image(texture.id(), left, uv(0.0, from), Color32::WHITE);
     painter.image(texture.id(), right, uv(to, 1.0), Color32::WHITE);
     true
+}
+
+/// A picture button (an orb, omen or essence): `texture` `icon` points
+/// across, in the game's square slot when its art is there (a plain image
+/// button otherwise). Brighter hovered, gold-edged when `selected`, dimmed
+/// and unclickable unless `enabled` (its hover text still shows, with
+/// `on_disabled_hover_ui`).
+pub fn slot_button(
+    ui: &mut Ui,
+    texture: &egui::TextureHandle,
+    icon: f32,
+    enabled: bool,
+    selected: bool,
+) -> egui::Response {
+    let slot = frame(ui.ctx()).and_then(|f| f.art.slot.clone());
+    let Some(slot) = slot else {
+        let button =
+            egui::Button::image(egui::Image::new(texture).fit_to_exact_size(vec2(icon, icon)))
+                .selected(selected);
+        return ui.add_enabled(enabled, button);
+    };
+    // The slot's border and bevel take about a tenth of each side.
+    let side = (icon / 0.8).round();
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            ui.allocate_exact_size(vec2(side, side), egui::Sense::click())
+                .1
+        })
+        .inner;
+    let rect = response.rect;
+    let painter = ui.painter();
+    let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    let tint = if enabled {
+        Color32::WHITE
+    } else {
+        Color32::from_gray(120)
+    };
+    painter.image(slot.id(), rect, full, tint);
+    let inner = rect.shrink(side * 0.09);
+    if enabled && response.hovered() {
+        painter.rect_filled(inner, 0.0, Color32::from_white_alpha(18));
+    }
+    if selected {
+        painter.rect_stroke(
+            inner,
+            0.0,
+            egui::Stroke::new(2.0, Color32::from_rgb(230, 190, 90)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    // Pressed: the picture sinks a point.
+    let down = if response.is_pointer_button_down_on() {
+        1.0
+    } else {
+        0.0
+    };
+    let at = Rect::from_center_size(rect.center() + vec2(0.0, down), vec2(icon, icon));
+    let tint = if enabled {
+        Color32::WHITE
+    } else {
+        Color32::from_gray(110)
+    };
+    painter.image(texture.id(), at, full, tint);
+    response
 }
 
 #[cfg(test)]
