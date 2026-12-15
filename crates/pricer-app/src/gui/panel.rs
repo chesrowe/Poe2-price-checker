@@ -428,7 +428,7 @@ fn links_and_close(ui: &mut Ui, item: Option<&ParsedItem>) -> Option<Action> {
 /// The text of a title-row link when the pointer is over it.
 const LINK_HOVER: Color32 = Color32::from_gray(230);
 /// The faint backdrop behind a hovered title-row link.
-const LINK_HOVER_FILL: Color32 = Color32::from_white_alpha(20);
+const LINK_HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
 
 /// A title-row link: muted small text that, hovered, brightens, gets an
 /// underline and a faint backdrop (so it reads as a button) and shows the
@@ -440,8 +440,7 @@ fn title_link(ui: &mut Ui, text: &str, hint: &str) -> egui::Response {
         .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
     let pad = egui::vec2(4.0, 1.0);
     let (rect, response) = ui.allocate_exact_size(galley.size() + 2.0 * pad, egui::Sense::click());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text));
     let colour = if response.hovered() {
         ui.painter().rect_filled(rect, 3.0, LINK_HOVER_FILL);
         LINK_HOVER
