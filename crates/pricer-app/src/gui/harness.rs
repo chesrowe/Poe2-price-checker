@@ -1995,6 +1995,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "craft": app.craft.state(),
         // Whether the game's tooltip art is drawn (game_look, extracted).
         "game_look": { "art": app.look.is_some() },
+        // The UI scale in place (1.0 = 100%).
+        "ui_scale": app.zoom,
         "market": {
             "open": m.open,
             "tab": m.tab,

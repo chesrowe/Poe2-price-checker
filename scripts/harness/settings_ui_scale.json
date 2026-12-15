@@ -1,0 +1,25 @@
+{
+  "about": "UI scale: ui_scale_pct 150 draws the panel half as big again (its window grows; compare the two state dumps' /panel/window), the Settings show the UI scale row, and a Save keeps it.",
+  "steps": [
+    {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/ui_scale", "equals": 1.0}},
+    {"state": "scale-100.json"},
+    {"shot": "scale-100.png"},
+    {"config": {"ui_scale_pct": 150}},
+    {"wait_ms": 300},
+    {"expect_state": {"path": "/ui_scale", "equals": 1.5}},
+    {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
+    {"wait": "ready"},
+    {"state": "scale-150.json"},
+    {"shot": "scale-150.png"},
+    "settings",
+    {"wait": "ready"},
+    {"expect_text": "UI scale"},
+    {"shot": "settings-150.png"},
+    {"click": "Save"},
+    {"expect_state": {"path": "/settings/status", "contains": "Saved."}},
+    {"expect_state": {"path": "/config/ui_scale_pct", "equals": 150}},
+    {"expect_state": {"path": "/ui_scale", "equals": 1.5}}
+  ]
+}
