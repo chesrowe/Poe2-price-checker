@@ -18,11 +18,30 @@ pub const REPO: &str = "chesrowe/Poe2-price-checker";
 /// The newest published release; `None` when there is none to see (a
 /// private repository answers 404 to anyone not signed in).
 pub async fn latest(contact_email: &str, api_url: &str) -> Result<Option<Release>, NetError> {
+    get(contact_email, api_url, "releases/latest").await
+}
+
+/// How many releases [`releases`] asks for: more than an update skips.
+pub const RELEASES_PAGE: u32 = 30;
+
+/// The newest published releases, newest first (one request); none when
+/// there are none to see.
+pub async fn releases(contact_email: &str, api_url: &str) -> Result<Vec<Release>, NetError> {
+    let path = format!("releases?per_page={RELEASES_PAGE}");
+    Ok(get(contact_email, api_url, &path)
+        .await?
+        .unwrap_or_default())
+}
+
+/// One GET of the repository's `path` in GitHub's API, read as `T`; `None`
+/// on a 404.
+async fn get<T: serde::de::DeserializeOwned>(
+    contact_email: &str,
+    api_url: &str,
+    path: &str,
+) -> Result<Option<T>, NetError> {
     let client = crate::http::client(contact_email)?;
-    let url = format!(
-        "{}/repos/{REPO}/releases/latest",
-        api_url.trim_end_matches('/')
-    );
+    let url = format!("{}/repos/{REPO}/{path}", api_url.trim_end_matches('/'));
     let response = client
         .get(&url)
         .header("Accept", "application/vnd.github+json")
@@ -35,7 +54,7 @@ pub async fn latest(contact_email: &str, api_url: &str) -> Result<Option<Release
     match response.status().as_u16() {
         404 => Ok(None),
         200 => response
-            .json::<Release>()
+            .json::<T>()
             .await
             .map(Some)
             .map_err(|e| NetError::Unexpected {

@@ -63,6 +63,9 @@
 //!                                     // the requests the app sent: method, path and body
 //!                                     // ("contains") filter; count, min or max
 //!   "settings"                        // the Settings, drawn in the panel (a session is never saved)
+//!   {"updated": {"from": "0.1.14", "to": "0.1.16"}},
+//!                                     // the "Updated to" notice, as after an update
+//!                                     // ("from" left out: not known)
 //! ]
 //! ```
 //!
@@ -190,6 +193,9 @@ pub enum Step {
     Market(String),
     /// The Settings, drawn in the panel.
     Settings,
+    /// The "Updated to" notice, as the first start after an update from
+    /// `from` to `to` shows it (its release notes from the stand-in).
+    Updated(Updated),
     Wait(String),
     WaitFor(Target),
     WaitMs(u64),
@@ -241,6 +247,16 @@ pub enum Step {
     /// A made-up POESESSID for this run, in memory only (a `"live": true`
     /// script against the stand-in sites only).
     Session(String),
+}
+
+/// An update the `updated` step plays: from this version (none: not known)
+/// to that one.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Updated {
+    #[serde(default)]
+    from: Option<String>,
+    to: String,
 }
 
 /// A check on what the app sent the stand-in sites: the requests of a
@@ -1171,6 +1187,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Updated(Updated { from, to }) => {
+                let contact = app.config().contact_email.clone();
+                app.updated(&contact, from, &to);
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::Wait(what) => {
                 if what != "ready" {
                     return self.fail(
@@ -1875,9 +1897,17 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Market => json!({ "kind": "market" }),
             Content::Craft => json!({ "kind": "craft" }),
             Content::Settings => json!({ "kind": "settings" }),
-            Content::Notice { text, url, .. } => {
-                json!({ "kind": "notice", "text": text, "url": url })
-            }
+            Content::Notice {
+                text, url, notes, ..
+            } => json!({
+                "kind": "notice",
+                "text": text,
+                "url": url,
+                "notes": notes
+                    .iter()
+                    .map(|n| json!({ "version": n.version, "items": n.items }))
+                    .collect::<Vec<_>>(),
+            }),
         };
         // No failure: no `error` key (an `exists: false` check).
         if let Some(fields) = content.as_object_mut()

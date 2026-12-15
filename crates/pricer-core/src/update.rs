@@ -13,6 +13,9 @@ pub struct Release {
     /// The files published with it.
     #[serde(default)]
     pub assets: Vec<Asset>,
+    /// Its notes, in Markdown (`scripts/release_notes.py` writes them).
+    #[serde(default)]
+    pub body: Option<String>,
 }
 
 /// A file published with a release.
@@ -77,6 +80,151 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// What one release changed, as a user would care: the bullets under its
+/// notes' "What's changed" heading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notes {
+    /// Its tag (`v0.1.16`).
+    pub version: String,
+    /// One entry per bullet, in plain text.
+    pub items: Vec<String>,
+}
+
+/// The entries under `body`'s "What's changed" heading (any level, any
+/// case, with or without the apostrophe), up to the next heading of its
+/// level or higher: one per bullet, its wrapped lines joined, Markdown's
+/// emphasis, code marks and links taken out. A section saying there's
+/// nothing a user would notice gives none.
+pub fn whats_changed(body: &str) -> Vec<String> {
+    let mut level = None;
+    let mut items: Vec<String> = Vec::new();
+    // Whether the last line continues the item before it.
+    let mut open = false;
+    for line in body.lines() {
+        let trimmed = line.trim();
+        let heading = trimmed.chars().take_while(|&c| c == '#').count();
+        let is_heading =
+            (1..=6).contains(&heading) && trimmed[heading..].starts_with(char::is_whitespace);
+        match level {
+            None => {
+                if is_heading && is_whats_changed(&trimmed[heading..]) {
+                    level = Some(heading);
+                }
+                continue;
+            }
+            Some(l) if is_heading && heading <= l => break,
+            Some(_) => {}
+        }
+        // A deeper heading (`### Crafting`) only groups the bullets.
+        if is_heading || trimmed.is_empty() || trimmed.starts_with("<!--") {
+            open = false;
+            continue;
+        }
+        let bullet = ["- ", "* ", "+ "]
+            .iter()
+            .find_map(|b| trimmed.strip_prefix(b));
+        match bullet {
+            Some(text) => items.push(plain(text)),
+            None if open => {
+                let last = items.last_mut().expect("an open item");
+                last.push(' ');
+                last.push_str(&plain(trimmed));
+            }
+            None => items.push(plain(trimmed)),
+        }
+        open = true;
+    }
+    items.retain(|i| !i.is_empty() && !says_nothing(i));
+    items
+}
+
+fn is_whats_changed(heading: &str) -> bool {
+    let words: String = heading
+        .trim()
+        .trim_end_matches('#')
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect();
+    let words: Vec<&str> = words.split_whitespace().collect();
+    matches!(words.as_slice(), [w, c] if w.eq_ignore_ascii_case("whats") && c.eq_ignore_ascii_case("changed"))
+}
+
+/// Whether an entry only says nothing changed ("None", or the notes'
+/// "Nothing you'd notice: ...").
+fn says_nothing(item: &str) -> bool {
+    let lower = item.to_lowercase();
+    let word = lower.trim_end_matches(['.', '!']).trim();
+    matches!(word, "none" | "nothing" | "n/a" | "na") || lower.starts_with("nothing you")
+}
+
+/// Markdown's marks taken out of a line: `**`, `__`, backticks, and links
+/// (`[text](url)` is `text`).
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('[') {
+        let after = &rest[start + 1..];
+        let link = after.find(']').and_then(|close| {
+            let target = after[close + 1..].strip_prefix('(')?;
+            target.find(')').map(|end| (close, close + 2 + end))
+        });
+        match link {
+            Some((close, end)) => {
+                out.push_str(&rest[..start]);
+                out.push_str(&after[..close]);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push_str(&rest[..=start]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.replace("**", "")
+        .replace("__", "")
+        .replace('`', "")
+        .trim()
+        .to_owned()
+}
+
+/// The most releases [`notes_since`] gives: older ones are on GitHub.
+pub const MOST_NOTES: usize = 5;
+
+/// The notes of the releases an update brought, newest first (at most
+/// [`MOST_NOTES`]): those newer
+/// than `from` and not newer than `to` (the running version). Without
+/// `from` (the version updated from isn't known), only `to`'s own. A
+/// release with nothing for a user is left out.
+pub fn notes_since(releases: &[Release], from: Option<&str>, to: &str) -> Vec<Notes> {
+    let mut picked: Vec<&Release> = releases
+        .iter()
+        .filter(|r| !is_newer(&r.tag_name, to))
+        .filter(|r| match from {
+            Some(from) => is_newer(&r.tag_name, from),
+            None => !is_newer(to, &r.tag_name),
+        })
+        .collect();
+    picked.sort_by(|a, b| {
+        if is_newer(&a.tag_name, &b.tag_name) {
+            std::cmp::Ordering::Less
+        } else if is_newer(&b.tag_name, &a.tag_name) {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    picked
+        .into_iter()
+        .map(|r| Notes {
+            version: r.tag_name.trim().to_owned(),
+            items: whats_changed(r.body.as_deref().unwrap_or_default()),
+        })
+        .filter(|n| !n.items.is_empty())
+        .take(MOST_NOTES)
+        .collect()
 }
 
 #[cfg(test)]
@@ -156,5 +304,84 @@ mod tests {
         assert!(!is_newer("", "0.1.0"));
         assert!(!is_newer("v1.x", "0.1.0"), "not a number");
         assert!(!is_newer("v0.2.0", "not-a-version"));
+    }
+
+    fn release(tag: &str, body: &str) -> Release {
+        Release {
+            tag_name: tag.into(),
+            html_url: format!("https://example.com/{tag}"),
+            assets: Vec::new(),
+            body: Some(body.into()),
+        }
+    }
+
+    #[test]
+    fn whats_changed_is_the_bullets_under_its_heading() {
+        let body = "## What's changed\n\n\
+            - The **crafting simulator** shows `PoB`'s numbers.\n\
+            - A long one\n  that wraps onto a second line.\n\
+            * See [the wiki](https://example.com) for more.\n\n\
+            ## Technical changes\n\n\
+            - Crafting simulator: PoB (#22)\n";
+        assert_eq!(
+            whats_changed(body),
+            [
+                "The crafting simulator shows PoB's numbers.",
+                "A long one that wraps onto a second line.",
+                "See the wiki for more.",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_release_with_nothing_for_users_has_no_entries() {
+        let generated = "## What's changed\n\nNothing you'd notice: only behind-the-scenes changes.\n\n## Technical changes\n\n- Version bump only.\n";
+        assert!(whats_changed(generated).is_empty());
+        assert!(whats_changed("### whats changed\n\n- None\n").is_empty());
+        assert!(whats_changed("- A bullet, but no heading\n").is_empty());
+        assert!(whats_changed("").is_empty());
+    }
+
+    #[test]
+    fn a_deeper_heading_stays_in_the_section() {
+        let body = "# What’s Changed\n\n### Crafting\n\n- Omens.\n\n# Technical changes\n- x\n";
+        assert_eq!(whats_changed(body), ["Omens."]);
+    }
+
+    #[test]
+    fn plain_keeps_brackets_that_arent_links() {
+        assert_eq!(plain("[Tier: 1] and [a](b) c"), "[Tier: 1] and a c");
+        assert_eq!(plain("x [y"), "x [y");
+    }
+
+    #[test]
+    fn an_update_shows_every_release_it_brought_newest_first() {
+        let releases = [
+            release("v0.1.17", "## What's changed\n- Seventeen.\n"),
+            release("v0.1.14", "## What's changed\n- Fourteen.\n"),
+            release("v0.1.16", "## What's changed\n- Sixteen.\n"),
+            release("v0.1.15", "## What's changed\nNothing you'd notice.\n"),
+            release("v0.1.13", "## What's changed\n- Thirteen.\n"),
+        ];
+        let notes = notes_since(&releases, Some("0.1.13"), "0.1.16");
+        let versions: Vec<&str> = notes.iter().map(|n| n.version.as_str()).collect();
+        assert_eq!(
+            versions,
+            ["v0.1.16", "v0.1.14"],
+            "not 0.1.17 (newer than running), nor 0.1.15 (nothing to say), nor 0.1.13 (had it)"
+        );
+        assert_eq!(notes[0].items, ["Sixteen."]);
+
+        let only = notes_since(&releases, None, "0.1.16");
+        assert_eq!(only.len(), 1, "without where it came from: only its own");
+        assert_eq!(only[0].version, "v0.1.16");
+        assert!(notes_since(&releases, None, "0.2.0").is_empty());
+
+        let many: Vec<Release> = (1..=9)
+            .map(|n| release(&format!("v0.2.{n}"), "## What's changed\n- Something.\n"))
+            .collect();
+        let shown = notes_since(&many, Some("0.1.0"), "0.2.9");
+        assert_eq!(shown.len(), MOST_NOTES, "a long gap shows the newest few");
+        assert_eq!(shown[0].version, "v0.2.9");
     }
 }

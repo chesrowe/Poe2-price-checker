@@ -90,6 +90,8 @@ pub enum ToUi {
     },
     /// "Update now" failed: why.
     InstallFailed(String),
+    /// What the releases an update brought changed, newest first.
+    ReleaseNotes(Vec<pricer_core::update::Notes>),
     /// What run `run` of live alert `alert`'s socket said.
     Live {
         alert: u64,
@@ -555,6 +557,29 @@ impl Worker {
                 Err(e) => ToUi::InstallFailed(e),
             };
             worker.send(message);
+        });
+    }
+
+    /// Asks GitHub (one request) what the releases after `from` up to `to`
+    /// changed, for the "Updated to" notice. A failure only leaves the
+    /// notice without them.
+    pub fn release_notes(
+        self: &Arc<Self>,
+        contact_email: String,
+        from: Option<String>,
+        to: String,
+    ) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let url = crate::self_update::github_url();
+            match pricer_net::update::releases(&contact_email, &url).await {
+                Ok(releases) => worker.send(ToUi::ReleaseNotes(pricer_core::update::notes_since(
+                    &releases,
+                    from.as_deref(),
+                    &to,
+                ))),
+                Err(e) => tracing::warn!(error = %e, "release notes not fetched"),
+            }
         });
     }
 
