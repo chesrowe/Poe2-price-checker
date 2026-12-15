@@ -1792,6 +1792,11 @@ fn ready(app: &App) -> bool {
     if matches!(open.art, Art::Waiting) || matches!(open.pob, Some(super::panel::PobCalc::Asking)) {
         return false;
     }
+    // The game's fonts and art are loaded and drawn (the fonts take a frame
+    // to apply), so the layout won't change under a click that follows.
+    if !app.look_frames.is_some_and(|f| f >= 2) {
+        return false;
+    }
     match &open.content {
         Content::Pricing => false,
         Content::Planned { searching, .. } | Content::Trade { searching, .. } => !searching,

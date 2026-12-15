@@ -61,7 +61,8 @@ pub enum ToUi {
     CraftData(Result<Arc<super::craft::Loaded>, String>),
     /// The currency icons on disk were checked or written: load them again.
     IconsReady,
-    /// The game's fonts and tooltip art on disk were checked or written.
+    /// The game's fonts and tooltip art on disk were checked or written
+    /// (or couldn't be: the look stays plain).
     GameUiReady,
     /// A "Market at a glance" tab's answer.
     Market {
@@ -184,7 +185,11 @@ impl Worker {
                     }
                     worker.send(ToUi::GameUiReady);
                 }
-                Err(e) => tracing::warn!(error = %e, "no game fonts or tooltip art"),
+                Err(e) => {
+                    tracing::warn!(error = %e, "no game fonts or tooltip art");
+                    // Checked all the same: the look is settled (plain).
+                    worker.send(ToUi::GameUiReady);
+                }
             },
         );
         point_item_art(&self.item_art, &self.item_art_next, &config.game_dir);

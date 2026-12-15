@@ -198,6 +198,10 @@ struct App {
     market_iconed: bool,
     /// The game's fonts and art were extracted: load them again.
     look_stale: bool,
+    /// Frames drawn since the game's look was last loaded after the worker
+    /// checked the art (None: not yet, or the config changed since). The
+    /// harness waits for it, so the fonts don't change under a click.
+    look_frames: Option<u32>,
     /// `poe2-pricer preview`'s job, when that is what runs.
     preview: Option<preview::State>,
     /// `poe2-pricer harness`'s script, when that is what runs.
@@ -366,6 +370,7 @@ impl App {
             settings_clicked: None,
             look: None,
             look_stale: false,
+            look_frames: None,
             market_iconed: false,
             pob: crate::pob::Watched::default(),
             exe: None,
@@ -512,6 +517,8 @@ impl App {
         self.market.pricer_rebuilt();
         self.craft.settings_changed();
         self.look_stale = true;
+        // The worker checks the art again for the new config.
+        self.look_frames = None;
     }
 
     fn handle(&mut self, message: ToUi) {
@@ -600,7 +607,10 @@ impl App {
             }
             ToUi::CraftData(result) => self.craft.loaded(result),
             ToUi::IconsReady => self.icons.forget(),
-            ToUi::GameUiReady => self.look_stale = true,
+            ToUi::GameUiReady => {
+                self.look_stale = true;
+                self.look_frames = Some(0);
+            }
             ToUi::Market {
                 tab,
                 made_for,
@@ -1308,6 +1318,8 @@ impl eframe::App for App {
         }
         if std::mem::take(&mut self.look_stale) {
             self.refresh_look(&ctx);
+        } else if let Some(frames) = &mut self.look_frames {
+            *frames = frames.saturating_add(1);
         }
         while let Ok(event) = self.menu_rx.try_recv() {
             self.menu_event(&ctx, &event);
