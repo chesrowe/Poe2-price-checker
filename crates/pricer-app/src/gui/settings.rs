@@ -321,7 +321,9 @@ pub(super) fn contents(
         .small()
         .color(egui::Color32::from_rgb(232, 196, 104)),
     );
-    ui.horizontal(|ui| {
+    // Wrapped: on a narrow panel "Forget" goes to a second line, not under
+    // the scrollbar.
+    ui.horizontal_wrapped(|ui| {
         ui.label(if s.session_saved {
             "A session is saved."
         } else {
