@@ -66,10 +66,19 @@ struct Bar {
     right: egui::TextureHandle,
 }
 
+/// The game's close button: as drawn, under the pointer, pressed.
+struct Close {
+    normal: egui::TextureHandle,
+    hover: egui::TextureHandle,
+    down: egui::TextureHandle,
+}
+
 /// The game's tooltip art, loaded.
 pub struct Art {
     bars: HashMap<&'static str, Bar>,
     separators: HashMap<&'static str, egui::TextureHandle>,
+    /// None when it couldn't be taken: the plain x stays.
+    close: Option<Close>,
 }
 
 /// Loads the tooltip art from the cache, if `on` and every piece is there.
@@ -107,7 +116,25 @@ pub fn load(ctx: &egui::Context, cache_dir: &Path, on: bool) -> Option<Arc<Art>>
         let file = game_ui::separator_file(cache_dir, kind);
         separators.insert(kind, texture(format!("separator-{kind}"), file)?);
     }
-    Some(Arc::new(Art { bars, separators }))
+    let [normal, hover, down] = game_ui::CLOSE_STATES.map(|state| {
+        texture(
+            format!("close-{state}"),
+            game_ui::close_file(cache_dir, state),
+        )
+    });
+    let close = match (normal, hover, down) {
+        (Some(normal), Some(hover), Some(down)) => Some(Close {
+            normal,
+            hover,
+            down,
+        }),
+        _ => None,
+    };
+    Some(Arc::new(Art {
+        bars,
+        separators,
+        close,
+    }))
 }
 
 /// How an item is dressed: its header bar, separator and name colour.
@@ -287,6 +314,26 @@ pub fn paint_bar(ui: &Ui, kind: &str, rect: Rect) -> Option<Rect> {
         pos2(rect.left() + left_w * 0.8, rect.top()),
         pos2(rect.right() - right_w * 0.8, rect.bottom()),
     ))
+}
+
+/// The game's round close button, `side` points across, when its art is
+/// there: brighter under the pointer, darker while pressed. Read by the
+/// harness (and screen readers) as a button named "x", as the plain one.
+pub fn close_button(ui: &mut Ui, side: f32) -> Option<egui::Response> {
+    let f = frame(ui.ctx())?;
+    let close = f.art.close.as_ref()?;
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "x"));
+    let texture = if response.is_pointer_button_down_on() {
+        &close.down
+    } else if response.hovered() {
+        &close.hover
+    } else {
+        &close.normal
+    };
+    let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    ui.painter().image(texture.id(), rect, full, Color32::WHITE);
+    Some(response)
 }
 
 #[cfg(test)]

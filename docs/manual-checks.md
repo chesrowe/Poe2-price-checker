@@ -213,6 +213,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the tab, and its sections are parted by the currency separator. The
       Settings: header bars for Settings, Live search alerts and Try an
       item, and the currency separators.
+- [ ] The panel's close button is the game's own (`common/4k/buttonclose*`):
+      normal, brighter under the pointer, darker while pressed; the plain
+      x comes back with `game_look = false`.
 - [ ] In game, the game's look on your screen's scaling: the header bar's
       ends meet its middle without a seam, and a long name shrinks to fit.
       Not automated: a visual check on your screen.

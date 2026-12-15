@@ -5,6 +5,8 @@
 //!   in, per rarity (`unique`, `rare`... and the one-line `uniquesingleline`,
 //!   `raresingleline`), from the 4K folder.
 //! - `ui/separator-<kind>.png`: the line between a tooltip's sections.
+//! - `ui/close-<normal|hover|down>.png`: the round button that closes the
+//!   game's windows, in each of its states.
 //!
 //! Like the icons they are read from the install, never shipped, and are
 //! extracted again when the game's index changes (`ui/source.txt`).
@@ -19,9 +21,10 @@ use crate::icons::{install, stamp, write_atomically};
 const DIR: &str = "ui";
 const STAMP: &str = "source.txt";
 /// Bumped when what is extracted changes, so it is extracted again.
-const VERSION: &str = "pieces trimmed";
+const VERSION: &str = "close button";
 const FONTS_IN_GAME: &str = "art/2dart/fonts/";
 const ART_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/4k/";
+const COMMON_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/common/4k/";
 
 /// The fonts taken: the game's small caps, for all the panel's text.
 pub const FONTS: [&str; 1] = ["fontin-smallcaps"];
@@ -39,6 +42,8 @@ pub const HEADERS: [&str; 8] = [
 pub const PARTS: [&str; 3] = ["left", "middle", "right"];
 /// The separators taken.
 pub const SEPARATORS: [&str; 6] = ["unique", "rare", "magic", "white", "currency", "gem"];
+/// The close button's states, by the game's name for each.
+pub const CLOSE_STATES: [&str; 3] = ["normal", "hover", "down"];
 
 /// The `ui` folder under the cache folder.
 pub fn dir(cache_dir: &Path) -> PathBuf {
@@ -60,6 +65,11 @@ pub fn separator_file(cache_dir: &Path, kind: &str) -> PathBuf {
     dir(cache_dir).join(format!("separator-{kind}.png"))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn close_file(cache_dir: &Path, state: &str) -> PathBuf {
+    dir(cache_dir).join(format!("close-{state}.png"))
+}
+
 /// Every file taken: its path in the game, and the file it becomes.
 fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
     let fonts = FONTS
@@ -79,7 +89,17 @@ fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
             separator_file(cache_dir, kind),
         )
     });
-    fonts.chain(headers).chain(separators).collect()
+    let close = CLOSE_STATES.iter().map(|state| {
+        (
+            format!("{COMMON_IN_GAME}buttonclose{state}.dds"),
+            close_file(cache_dir, state),
+        )
+    });
+    fonts
+        .chain(headers)
+        .chain(separators)
+        .chain(close)
+        .collect()
 }
 
 #[derive(Debug)]
@@ -209,7 +229,7 @@ mod tests {
     fn every_piece_has_its_own_file_in_the_ui_folder() {
         let cache = Path::new("cache");
         let wanted = wanted(cache);
-        assert_eq!(wanted.len(), 1 + 8 * 3 + 6);
+        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3);
         assert!(wanted.iter().all(|(_, f)| f.parent() == Some(&*dir(cache))));
         let mut files: Vec<_> = wanted.iter().map(|(_, f)| f).collect();
         files.dedup();
@@ -217,6 +237,10 @@ mod tests {
         assert!(wanted.contains(&(
             "art/textures/interface/2d/2dart/uiimages/ingame/4k/itemsheaderuniqueleft.dds".into(),
             cache.join("ui").join("header-unique-left.png"),
+        )));
+        assert!(wanted.contains(&(
+            "art/textures/interface/2d/2dart/uiimages/common/4k/buttonclosehover.dds".into(),
+            cache.join("ui").join("close-hover.png"),
         )));
         assert!(wanted.contains(&(
             "art/2dart/fonts/fontin-smallcaps.ttf".into(),
