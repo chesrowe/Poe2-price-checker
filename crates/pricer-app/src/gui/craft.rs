@@ -201,7 +201,25 @@ impl Craft {
         };
         let session = self.opened.as_ref().map(|o| {
             let s = &o.session;
+            // The base's essences, each with why the item refuses it (null:
+            // it can be used now).
+            let essences: serde_json::Map<String, serde_json::Value> = match &self.load {
+                Load::Ready(l) => l
+                    .kit
+                    .data
+                    .essences
+                    .iter()
+                    .filter_map(|d| Some((d, l.kit.coe.essence(&d.id)?)))
+                    .filter(|(_, e)| !l.kit.coe.essence_mods(e, &s.base.id).is_empty())
+                    .map(|(d, e)| {
+                        let why = s.essence_mods(e, &l.kit.coe, &l.kit.data).err();
+                        (d.name.clone(), serde_json::json!(why))
+                    })
+                    .collect(),
+                _ => serde_json::Map::new(),
+            };
             serde_json::json!({
+                "essences": essences,
                 "base": s.base.name,
                 "item_level": s.item.item_level,
                 "rarity": session::rarity_name(s.item.rarity),
