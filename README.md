@@ -402,7 +402,8 @@ how many prefix and suffix slots are taken and which are open. Use an orb
 (shown as their pictures from the game, named on hover: Transmutation,
 Augmentation, Regal, Alchemy, Exalted, Chaos, Annulment,
 Divine, Fracturing, and the Greater and Perfect ones with the game's own
-minimum modifier levels): where the game would roll, the window lists
+minimum modifier levels; one button per orb, its tier picked with the
+three diamonds under it or the mouse wheel over it): where the game would roll, the window lists
 every modifier the orb could add, with its tier, level, range and chance,
 and you pick the outcome or press Roll. A removed or fractured modifier is
 picked the same way (Roll takes each as equally likely); a Divine Orb lets
