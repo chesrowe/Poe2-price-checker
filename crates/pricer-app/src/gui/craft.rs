@@ -6,8 +6,9 @@
 //! the person picks the outcome, or rolls: an added mod by Craft of Exile's
 //! community-estimated weights, a removed or fractured mod evenly.
 
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::ParsedItem;
@@ -19,10 +20,13 @@ use pricer_core::craft::orbs::{self, Orb, OrbKind};
 use pricer_core::craft::pool;
 use pricer_core::craft::session::{self, Ask, Dice, Session};
 use pricer_core::craft::{Affix, ModDef};
+use pricer_core::estimate::Confidence;
 use pricer_core::item;
+use pricer_core::price::Money;
+use pricer_net::pricer::{Check, NinjaQuote, TradeQuote};
 
 use super::look;
-use super::panel::{BAD, MUTED, PRICE, PobCalc};
+use super::panel::{BAD, MUTED, PRICE, PobCalc, SURE, money};
 use super::textures::Icons;
 
 pub const WINDOW_TITLE: &str = "Crafting simulator";
@@ -68,6 +72,82 @@ struct Opened {
     slotted: bool,
     /// The Add list for the step shown (cleared after every change).
     rows: Option<Vec<Row>>,
+    /// The item as it was checked: what the crafted one is made from to
+    /// be priced.
+    found: ParsedItem,
+}
+
+/// The item priced after this long without a change: orbs used one after
+/// another are priced once, when the clicking stops.
+const PRICE_AFTER: Duration = Duration::from_millis(2500);
+
+/// A price for the item, as the price check gives it.
+#[derive(Debug, Clone)]
+pub struct Price {
+    /// What it would likely sell for (poe.ninja's price, for an item it
+    /// prices).
+    worth: Option<Money>,
+    at_least: bool,
+    confidence: Option<Confidence>,
+    /// The cheapest listing, when there is no estimate.
+    lowest: Option<Money>,
+    /// How many listings the search matched.
+    matching: Option<String>,
+    /// The search on the trade site.
+    url: Option<String>,
+}
+
+impl Price {
+    pub fn of(check: &Check) -> Price {
+        match check {
+            Check::Ninja(q) => Price::ninja(q),
+            Check::Trade(q) => Price::trade(q),
+        }
+    }
+
+    pub fn ninja(q: &NinjaQuote) -> Price {
+        Price {
+            worth: Some(q.each.clone()),
+            at_least: false,
+            confidence: None,
+            lowest: None,
+            matching: None,
+            url: None,
+        }
+    }
+
+    pub fn trade(q: &TradeQuote) -> Price {
+        let s = &q.summary;
+        Price {
+            worth: s.estimate.as_ref().map(|e| e.fair.clone()),
+            at_least: s.estimate.as_ref().is_some_and(|e| e.at_least),
+            confidence: s.estimate.as_ref().map(|e| e.confidence),
+            lowest: s.lowest.clone(),
+            matching: Some(if s.inexact {
+                format!("{}+", s.total)
+            } else {
+                s.total.to_string()
+            }),
+            url: Some(q.url.clone()),
+        }
+    }
+
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "worth": self.worth.as_ref().map(ToString::to_string),
+            "at_least": self.at_least,
+            "confidence": self.confidence.map(Confidence::text),
+            "lowest": self.lowest.as_ref().map(ToString::to_string),
+            "matching": self.matching,
+        })
+    }
+}
+
+/// Where the price of one state of the item is.
+enum Priced {
+    /// Asked for: the answer comes with this number.
+    Asking(u64),
+    Done(Result<Price, String>),
 }
 
 pub struct Craft {
@@ -85,6 +165,12 @@ pub struct Craft {
     art_asked: bool,
     /// The omens' pictures were (their names come with the data).
     omen_art_asked: bool,
+    /// Prices of the item as it has been, by the item (the checked item's
+    /// JSON): going back to a state shows its price again, unasked.
+    prices: HashMap<String, Priced>,
+    /// The item last changed: it is priced once it rests.
+    changed_at: Instant,
+    next_price: u64,
     /// What Path of Building says the crafted item does to the build.
     pub pob: CraftPob,
 }
@@ -116,6 +202,9 @@ impl Craft {
             filter: String::new(),
             art_asked: false,
             omen_art_asked: false,
+            prices: HashMap::new(),
+            changed_at: Instant::now(),
+            next_price: 1,
             pob: CraftPob::default(),
         }
     }
@@ -155,12 +244,75 @@ impl Craft {
         }
     }
 
-    /// Opens the window on `item` (once the data is in).
-    pub fn open_item(&mut self, item: ParsedItem) {
+    /// Opens the window on `item` (once the data is in), with the price
+    /// the panel found for it, if any.
+    pub fn open_item(&mut self, item: ParsedItem, price: Option<Price>) {
         self.open = true;
         self.problem = None;
+        self.prices.clear();
+        if let Some(p) = price {
+            self.prices
+                .insert(price_key(&checked_copy(&item)), Priced::Done(Ok(p)));
+        }
+        self.changed_at = Instant::now();
         self.waiting = Some(item);
         self.take_waiting();
+    }
+
+    /// The item to price now, and the number its answer comes with: once
+    /// it has rested after a change, between orbs (not halfway through
+    /// one), and when this state of it hasn't been priced.
+    pub fn wants_price(&mut self) -> Option<(u64, ParsedItem)> {
+        if !self.open || self.changed_at.elapsed() < PRICE_AFTER {
+            return None;
+        }
+        let item = self.checked()?;
+        let key = price_key(&item);
+        if self.prices.contains_key(&key) {
+            return None;
+        }
+        let n = self.next_price;
+        self.next_price += 1;
+        self.prices.insert(key, Priced::Asking(n));
+        Some((n, item))
+    }
+
+    /// The price check's answer for the item asked about as `n`.
+    pub fn priced(&mut self, n: u64, result: Result<Price, String>) {
+        if let Some(p) = self
+            .prices
+            .values_mut()
+            .find(|p| matches!(p, Priced::Asking(a) if *a == n))
+        {
+            *p = Priced::Done(result);
+        }
+    }
+
+    /// The item in the simulator as the price check sees it (between orbs).
+    fn checked(&self) -> Option<ParsedItem> {
+        let Load::Ready(l) = &self.load else {
+            return None;
+        };
+        let o = self.opened.as_ref()?;
+        if o.session.ask() != Ask::Orb {
+            return None;
+        }
+        let entries = l.kit.entries(&o.pool);
+        let tier = |id: &str| {
+            let m = l.kit.find(id)?;
+            Some(orbs::tier(m, &entries) as u32)
+        };
+        Some(pricer_core::craft::priced::as_checked(
+            &o.found,
+            &o.session.item,
+            tier,
+        ))
+    }
+
+    /// The item as it is now hasn't been priced: it will be once it rests.
+    fn price_coming(&self) -> bool {
+        self.checked()
+            .is_some_and(|item| !self.prices.contains_key(&price_key(&item)))
     }
 
     /// Whether the data should be asked for now (it is noted as asked).
@@ -219,9 +371,11 @@ impl Craft {
         }
     }
 
-    /// The data isn't being loaded, nor Path of Building asked.
+    /// The data isn't being loaded, nor a price or Path of Building asked.
     pub fn settled(&self) -> bool {
+        let asking = self.prices.values().any(|p| matches!(p, Priced::Asking(_)));
         (!matches!(self.load, Load::Loading | Load::NotAsked)
+            && !asking
             && !matches!(self.pob.answer, Some(PobCalc::Asking))
             && self.pob_due().is_none())
             || !self.open
@@ -239,9 +393,10 @@ impl Craft {
                 self.opened = Some(Opened {
                     session,
                     pool,
-                    copied: item.copied,
+                    copied: item.copied.clone(),
                     slotted,
                     rows: None,
+                    found: item,
                 });
                 self.pob.asked = None;
                 self.pob.answer = None;
@@ -304,16 +459,196 @@ impl Craft {
                 "pool": o.pool.len(),
             })
         });
+        let now = match self.now() {
+            Now::Untouched => serde_json::json!("untouched"),
+            Now::Midway => serde_json::json!("midway"),
+            Now::Waiting => serde_json::json!("waiting"),
+            Now::Asking => serde_json::json!("asking"),
+            Now::Done(p) => p.json(),
+            Now::Failed(e) => serde_json::json!({ "failed": e }),
+        };
         serde_json::json!({
             "open": self.open,
             "load": load,
             "problem": self.problem,
             "session": session,
+            "price": {
+                "found": match self.found_now() {
+                    None => serde_json::Value::Null,
+                    Some(Ok(p)) => p.json(),
+                    Some(Err(e)) => serde_json::json!({ "failed": e }),
+                },
+                "now": now,
+                "asked": self.next_price - 1,
+            },
             "pob": self.pob.answer.as_ref().map(PobCalc::json),
             "pob_item": self.pob.asked.as_ref().map(|(_, text)| text),
             "pob_no_build": self.pob.no_build,
         })
     }
+}
+
+/// The item as an untouched simulator would give it back for pricing.
+fn checked_copy(item: &ParsedItem) -> ParsedItem {
+    let mut c = item.clone();
+    c.copied = String::new();
+    c
+}
+
+/// A state of the item, to know it again.
+fn price_key(item: &ParsedItem) -> String {
+    serde_json::to_string(item).unwrap_or_default()
+}
+
+/// The crafted item's price, as shown.
+enum Now {
+    /// No orb has changed the item.
+    Untouched,
+    /// Halfway through an orb: priced once it is done.
+    Midway,
+    /// Priced once it rests.
+    Waiting,
+    Asking,
+    Done(Price),
+    Failed(String),
+}
+
+impl Craft {
+    /// The price of the item as it came: the panel's, or the simulator's
+    /// own when the panel had none.
+    fn found_now(&self) -> Option<Result<Price, String>> {
+        let o = self.opened.as_ref()?;
+        match self.prices.get(&price_key(&checked_copy(&o.found)))? {
+            Priced::Asking(_) => None,
+            Priced::Done(r) => Some(r.clone()),
+        }
+    }
+
+    fn now(&self) -> Now {
+        let Some(o) = &self.opened else {
+            return Now::Midway;
+        };
+        let Some(item) = self.checked() else {
+            return Now::Midway;
+        };
+        let key = price_key(&item);
+        if key == price_key(&checked_copy(&o.found)) {
+            return Now::Untouched;
+        }
+        match self.prices.get(&key) {
+            None => Now::Waiting,
+            Some(Priced::Asking(_)) => Now::Asking,
+            Some(Priced::Done(Ok(p))) => Now::Done(p.clone()),
+            Some(Priced::Done(Err(e))) => Now::Failed(e.clone()),
+        }
+    }
+}
+
+/// What the item was worth as it came, and is worth now: a trade search
+/// for the crafted item, as a price check would make it.
+fn price_box(ui: &mut Ui, icons: &mut Icons, found: Option<&Result<Price, String>>, now: &Now) {
+    const ABOUT: &str = "The crafted item is priced the way a price check prices an item: a trade search for its modifiers. Its damage, attack speed and defences are worked out from the modifiers that change them. It is priced once you stop using orbs for a moment, and each state of the item only once.";
+    let worth = |ui: &mut Ui, icons: &mut Icons, p: &Price| {
+        match (&p.worth, &p.lowest) {
+            (Some(w), _) => {
+                if p.at_least {
+                    ui.label(RichText::new("at least").color(MUTED));
+                }
+                money(ui, icons, w, PRICE, None);
+                if let Some(c) = p.confidence {
+                    ui.label(
+                        RichText::new(format!("· {} confidence", c.text()))
+                            .small()
+                            .color(MUTED),
+                    );
+                }
+            }
+            (None, Some(l)) => {
+                ui.label(RichText::new("lowest").color(MUTED));
+                money(ui, icons, l, PRICE, None);
+            }
+            (None, None) => {
+                ui.label(RichText::new("no listings").color(BAD));
+            }
+        }
+        if let Some(m) = &p.matching {
+            ui.label(
+                RichText::new(format!("· {m} matching"))
+                    .small()
+                    .color(MUTED),
+            );
+        }
+        if let Some(url) = &p.url {
+            ui.hyperlink_to(RichText::new("trade").small(), url)
+                .on_hover_text("Open the search on the trade site");
+        }
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("As found").color(MUTED))
+            .on_hover_text(ABOUT);
+        match found {
+            Some(Ok(p)) => worth(ui, icons, p),
+            Some(Err(e)) => {
+                ui.label(RichText::new(e).small().color(BAD));
+            }
+            None => {
+                ui.spinner();
+                ui.label(RichText::new("pricing...").small().color(MUTED));
+            }
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Crafted").color(MUTED))
+            .on_hover_text(ABOUT);
+        match now {
+            Now::Untouched => {
+                ui.label(
+                    RichText::new("use an orb to see what it would be worth")
+                        .small()
+                        .color(MUTED),
+                );
+            }
+            Now::Midway => {
+                ui.label(
+                    RichText::new("priced once the orb is done")
+                        .small()
+                        .color(MUTED),
+                );
+            }
+            Now::Waiting | Now::Asking => {
+                ui.spinner();
+                ui.label(RichText::new("pricing...").small().color(MUTED));
+            }
+            Now::Done(p) => {
+                worth(ui, icons, p);
+                if let Some(d) = change(found.and_then(|f| f.as_ref().ok()), p) {
+                    let color = if d.starts_with('+') { SURE } else { BAD };
+                    ui.label(RichText::new(d).color(color));
+                }
+            }
+            Now::Failed(e) => {
+                ui.label(RichText::new(e).small().color(BAD));
+            }
+        }
+    });
+}
+
+/// How much more (or less) the crafted item is worth, when both prices
+/// are in one currency.
+fn change(found: Option<&Price>, now: &Price) -> Option<String> {
+    let a = found?.worth.as_ref()?;
+    let b = now.worth.as_ref()?;
+    if a.currency != b.currency || a.amount == b.amount {
+        return None;
+    }
+    let d = Money {
+        amount: (b.amount - a.amount).abs(),
+        currency: a.currency.clone(),
+    };
+    Some(format!(
+        "{}{d}",
+        if b.amount > a.amount { "+" } else { "-" }
+    ))
 }
 
 /// The window, while open.
@@ -365,9 +700,20 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
     if let Some(why) = &c.problem {
         ui.colored_label(BAD, why);
     }
-    let Some(o) = c.opened.as_mut() else {
+    if c.opened.is_none() {
         ui.label("Price check an item, then press Craft on its panel to bring it here.");
         credits(ui, &loaded, None);
+        return;
+    };
+    let now = c.now();
+    // Not asked yet: it will be once the item rests.
+    if c.price_coming() {
+        let left = PRICE_AFTER.saturating_sub(c.changed_at.elapsed());
+        ui.ctx()
+            .request_repaint_after(left + Duration::from_millis(50));
+    }
+    let found_price = c.found_now();
+    let Some(o) = c.opened.as_mut() else {
         return;
     };
     let kit = &loaded.kit;
@@ -376,14 +722,18 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
     let mut changed = false;
     changed |= item_box(ui, o, kit, &entries);
     pob_line(ui, o, &c.pob);
+    ui.add_space(4.0);
+    price_box(ui, icons, found_price.as_ref(), &now);
     ui.add_space(6.0);
     ui.separator();
     match o.session.ask() {
         Ask::Orb => {
-            if let Some(why) = orb_buttons(ui, &mut o.session, kit, &entries, icons) {
-                c.problem = Some(why);
-            } else {
-                changed = true;
+            // Only an orb or essence used changes the item: a frame without
+            // a click must not (the item is priced once it rests).
+            match orb_buttons(ui, &mut o.session, kit, &entries, icons) {
+                Some(Ok(())) => changed = true,
+                Some(Err(why)) => c.problem = Some(why),
+                None => {}
             }
         }
         Ask::Add | Ask::Choose => {
@@ -455,6 +805,7 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
     if changed {
         o.rows = None;
         c.problem = None;
+        c.changed_at = Instant::now();
     }
 }
 
@@ -879,14 +1230,15 @@ const ORB_ICON: f32 = 40.0;
 
 /// The orbs as their pictures (their names until the pictures are
 /// extracted), each greyed out with the reason when the item refuses it;
-/// the name shows on hover. Says why, when one was refused.
+/// the name shows on hover. Says whether one was used (nothing when none
+/// was clicked), and why, when it was refused.
 fn orb_buttons(
     ui: &mut Ui,
     s: &mut Session,
     kit: &Kit,
     entries: &[pool::Entry],
     icons: &mut Icons,
-) -> Option<String> {
+) -> Option<Result<(), String>> {
     ui.label(RichText::new("Use an orb").strong());
     let mut used = None;
     ui.horizontal_wrapped(|ui| {
@@ -950,10 +1302,10 @@ fn orb_buttons(
     if let Some(def) = essence
         && let Some(e) = kit.coe.essence(&def.id)
     {
-        return s.use_essence(def, e, &kit.coe, &kit.data, entries).err();
+        return Some(s.use_essence(def, e, &kit.coe, &kit.data, entries));
     }
     let orb = used?;
-    s.use_orb(orb, &kit.data, entries).err()
+    Some(s.use_orb(orb, &kit.data, entries))
 }
 
 /// The mods the Add step can add, with Craft of Exile's estimated chance

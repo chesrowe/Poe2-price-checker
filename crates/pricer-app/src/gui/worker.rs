@@ -57,6 +57,11 @@ pub enum ToUi {
         anchor: Anchor,
         message: String,
     },
+    /// The crafting simulator's item, priced (`n`: which state of it).
+    CraftPrice {
+        n: u64,
+        result: Result<Check, NetError>,
+    },
     /// The crafting simulator's data, or why there is none.
     CraftData(Result<Arc<super::craft::Loaded>, String>),
     /// The currency icons on disk were checked or written: load them again.
@@ -99,6 +104,9 @@ pub struct Worker {
     runtime: Runtime,
     pricer: Mutex<Result<Arc<Pricer>, String>>,
     task: Mutex<Option<JoinHandle<()>>>,
+    /// The crafting simulator's price check: beside the panel's, each
+    /// stopping the one before it.
+    craft_task: Mutex<Option<JoinHandle<()>>>,
     next_id: AtomicU64,
     tx: Sender<ToUi>,
     ctx: egui::Context,
@@ -131,6 +139,7 @@ impl Worker {
             runtime,
             pricer: Mutex::new(Err(String::new())),
             task: Mutex::new(None),
+            craft_task: Mutex::new(None),
             next_id: AtomicU64::new(1),
             tx,
             ctx,
@@ -316,6 +325,26 @@ impl Worker {
             }
             worker.send(ToUi::Checked { id, result });
         });
+    }
+
+    /// Prices the crafting simulator's item, beside the panel's check
+    /// (not in its place), stopping the simulator's check before it.
+    pub fn craft_price(self: &Arc<Self>, n: u64, item: ParsedItem) {
+        let pricer = match self.pricer() {
+            Ok(p) => p,
+            Err(e) => {
+                let result = Err(NetError::NotReady(e));
+                return self.send(ToUi::CraftPrice { n, result });
+            }
+        };
+        let worker = Arc::clone(self);
+        let handle = self.runtime.spawn(async move {
+            let result = pricer.check(&item).await;
+            worker.send(ToUi::CraftPrice { n, result });
+        });
+        if let Some(old) = self.craft_task.lock().unwrap().replace(handle) {
+            old.abort();
+        }
     }
 
     /// Extracts an item's picture beside the check (not aborted with it),

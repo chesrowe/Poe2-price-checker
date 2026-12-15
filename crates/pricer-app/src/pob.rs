@@ -201,6 +201,29 @@ impl Watched {
     pub fn path(&self) -> Option<&Path> {
         self.chosen.as_deref()
     }
+
+    /// When the file in use was last saved (its modified time when read).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn saved(&self) -> Option<SystemTime> {
+        let path = self.chosen.as_ref()?;
+        self.read.get(path).map(|(t, _)| *t)
+    }
+}
+
+/// "Poison Shadow, saved in Path of Building 2 days ago": which build the
+/// gear comes from and how old it is, so a re-import PoB hasn't saved yet
+/// (it keeps one in memory until Ctrl+S) shows as old gear.
+pub fn saved_note(path: &Path, saved: SystemTime, now: SystemTime) -> String {
+    let name = path
+        .file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // A time ahead of now (a clock moved): "just now".
+    let secs = now.duration_since(saved).map(|d| d.as_secs()).unwrap_or(0);
+    format!(
+        "{name}, saved in Path of Building {}",
+        pricer_core::history::ago(secs)
+    )
 }
 
 /// Where Path of Building's calculations run from (`pob --dps`).
@@ -257,6 +280,9 @@ pub fn run(
         return Ok(());
     }
     println!("build: {}", path.display());
+    if let Ok(saved) = std::fs::metadata(&path).and_then(|m| m.modified()) {
+        println!("{}", saved_note(&path, saved, SystemTime::now()));
+    }
     println!("{}", character(&build));
     for (slot, item) in build.equipped() {
         println!("  {slot:<12} {}", item.title());
@@ -400,6 +426,36 @@ mod tests {
         let mut w = Watched::default();
         assert_eq!(w.current(empty.to_str().unwrap()).unwrap().level, Some(1));
         assert!(candidates(&format!("{folder}/missing")).is_empty());
+    }
+
+    #[test]
+    fn the_build_s_name_and_when_it_was_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Poison Shadow.xml");
+        std::fs::copy(FIXTURE, &path).unwrap();
+        let mut w = Watched::default();
+        assert_eq!(w.saved(), None);
+        w.current(path.to_str().unwrap()).unwrap();
+        let saved = w.saved().unwrap();
+        assert_eq!(saved, std::fs::metadata(&path).unwrap().modified().unwrap());
+        let day = std::time::Duration::from_secs(86_400);
+        assert_eq!(
+            saved_note(&path, saved, saved + 2 * day),
+            "Poison Shadow, saved in Path of Building 2 days ago"
+        );
+        assert_eq!(
+            saved_note(&path, saved, saved + day / 24),
+            "Poison Shadow, saved in Path of Building 1 h ago"
+        );
+        // A clock behind the file's time.
+        assert_eq!(
+            saved_note(&path, saved + day, saved),
+            "Poison Shadow, saved in Path of Building just now"
+        );
+        // A newer save is what it says.
+        touch(&path, 60);
+        w.current(path.to_str().unwrap()).unwrap();
+        assert!(w.saved().unwrap() > saved);
     }
 
     #[test]

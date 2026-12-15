@@ -160,6 +160,9 @@ struct Open {
     /// The item against the PoB build's gear in its slot(s): worked out
     /// once the panel is drawn.
     yours: Option<Vec<pricer_core::pob::Yours>>,
+    /// Which build that gear is from and when PoB saved it ("Poison
+    /// Shadow, saved in Path of Building 2 days ago").
+    pob_saved: Option<String>,
     /// Path of Building's own calculation for the item, once asked.
     pob: Option<panel::PobCalc>,
 }
@@ -592,6 +595,12 @@ impl App {
                 ));
             }
             ToUi::CraftData(result) => self.craft.loaded(result),
+            ToUi::CraftPrice { n, result } => self.craft.priced(
+                n,
+                result
+                    .map(|c| craft::Price::of(&c))
+                    .map_err(|e| e.to_string()),
+            ),
             ToUi::IconsReady => self.icons.forget(),
             ToUi::GameUiReady => self.look_stale = true,
             ToUi::Market {
@@ -833,6 +842,12 @@ impl App {
                     .map(|b| pricer_core::pob::compare(item, b))
                     .unwrap_or_default(),
             );
+            open.pob_saved = build
+                .as_ref()
+                .and(self.pob.path().zip(self.pob.saved()))
+                .map(|(path, saved)| {
+                    crate::pob::saved_note(path, saved, std::time::SystemTime::now())
+                });
             // And PoB's own calculation, for an item a slot of the build takes.
             let slotted = pricer_core::category::trade_category(item)
                 .is_some_and(|c| !pricer_core::pob::slots_for(c).is_empty());
@@ -923,6 +938,7 @@ impl App {
                         panel::Beside {
                             waystone: waystone.as_ref(),
                             yours: open.yours.as_deref().unwrap_or_default(),
+                            pob_saved: open.pob_saved.as_deref(),
                             pob: open.pob.as_ref(),
                         },
                     )
@@ -1048,7 +1064,16 @@ impl App {
             Some(Action::Close) => self.close(),
             Some(Action::Craft) => {
                 if let Some(item) = open.item.clone() {
-                    self.craft.open_item(item);
+                    // The panel's price for it, unless its filters were
+                    // changed since its search.
+                    let price = match &open.content {
+                        Content::Trade { quote, plan, .. } if quote.plan == **plan => {
+                            Some(craft::Price::trade(quote))
+                        }
+                        Content::Ninja { quote, .. } => Some(craft::Price::ninja(quote)),
+                        _ => None,
+                    };
+                    self.craft.open_item(item, price);
                     // A scripted run shows the simulator in the panel.
                     if harnessed || self.preview.is_some() {
                         open.content = Content::Craft;
@@ -1141,6 +1166,7 @@ impl Open {
             pad: 0.0,
             room: None,
             yours: None,
+            pob_saved: None,
             pob: None,
         }
     }
@@ -1494,6 +1520,9 @@ impl App {
         }
         if let Some(arts) = self.craft.wants_art() {
             self.worker.pictures(arts);
+        }
+        if let Some((n, item)) = self.craft.wants_price() {
+            self.worker.craft_price(n, item);
         }
         // Path of Building's numbers for the item as crafted, after each orb.
         if let Some((id, item)) = self.craft.wants_pob() {

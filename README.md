@@ -447,6 +447,17 @@ modifiers' wording, the orbs' levels) is read from the game's own files,
 kept as `game/craft.json`, the omens' and essences' names and text too.
 Desecration and Vaal Orbs aren't simulated yet.
 
+Under the item, the window shows what it is worth: "As found" is the
+panel's price for the item as it came, and "Crafted" prices the item as
+the simulator has made it, with the price check's own trade search (and
+how much more or less that is, when both are in one currency). Its
+damage, attack speed and defences are worked out again from the
+modifiers that change them, as the game adds them up, so a search on DPS
+or armour follows the craft. The crafted item is priced once you stop
+using orbs for a couple of seconds (never halfway through an orb), and
+each state of it only once: Undo, or rolling the same thing again, shows
+the price it had without asking the trade site again.
+
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on
 poe.ninja: the price may be off"), or a stackable traded less than half a
@@ -562,7 +573,10 @@ its cap, or an attribute below what the gear needs. Hover the worn item's
 name for its mods. Import your character in PoB and save the build: the app
 uses the newest build in `Documents\Path of Building (PoE2)\Builds` that
 wears anything (or the one `pob_build` names), and reads it again whenever
-PoB saves it, so the next price check shows your new gear. Nothing signs in
+PoB saves it, so the next price check shows your new gear. Below the
+comparison, "Poison Shadow, saved in Path of Building 2 days ago" names the
+build and when it was last saved: PoB keeps an import in memory until you
+press Ctrl+S, so an old date means the import isn't saved yet. Nothing signs in
 anywhere: only the build files are read, and PoB's own settings (which hold
 its sign-in) are never opened. Settings shows which build is in use;
 `poe2-pricer pob` lists its gear.

@@ -1,11 +1,13 @@
 {
-  "about": "Gloves against the gloves fixtures/pob/build.xml wears: the changes, a resistance it uncaps, the worn item on hover; the build named in the Settings.",
+  "about": "Gloves against the gloves fixtures/pob/build.xml wears: the changes, a resistance it uncaps, the worn item on hover; the build's name and when it was saved; the build named in the Settings.",
   "steps": [
     {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
     {"wait": "ready"},
     {"expect_state": {"path": "/panel/yours/0/slot", "equals": "Gloves"}},
     {"expect_text": "vs your Gloves"},
     {"expect_text": "uncaps you by 10%"},
+    {"expect_state": {"path": "/panel/pob_saved", "contains": "build, saved in Path of Building"}},
+    {"expect_text": "saved in Path of Building"},
     {"hover": "Grim Grasp, Cultist Gauntlets"},
     {"shot": "gloves-hover.png"},
     "settings",
