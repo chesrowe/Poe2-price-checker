@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bundle;
+pub mod campaign_tables;
 pub mod client_log;
 pub mod craft_tables;
 pub mod dat;

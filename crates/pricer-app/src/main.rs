@@ -1,6 +1,7 @@
 //! `poe2-pricer`: the price-check overlay on Windows, and a CLI that runs the
 //! same pipeline from a saved item text on any OS.
 
+mod campaign;
 mod check;
 mod config_file;
 mod craft_data;
@@ -248,6 +249,21 @@ enum Command {
     PobCalc {
         #[arg(long)]
         pob_dir: PathBuf,
+    },
+    /// The campaign's permanent rewards (the passive tree's ring of bonuses,
+    /// the Books of Specialisation) and which of them a character has, as
+    /// the game's log tells. Only reads the log and the game's files.
+    Campaign {
+        /// The log file (default: the configured install's, else the newest
+        /// install's).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The character (default: the one the log last saw playing).
+        #[arg(long)]
+        character: Option<String>,
+        /// Print it as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Extract the currency icons, and the fonts and tooltip art the panel
     /// draws with, from the game's files into the cache folder. The overlay
@@ -503,6 +519,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 json,
                 chat,
             })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Campaign {
+            file,
+            character,
+            json,
+        }) => {
+            let game_dir = load_config(&config_path)?.config.game_dir;
+            campaign::run(&game_dir, &paths.cache_dir, file, character, json)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Icons) => {

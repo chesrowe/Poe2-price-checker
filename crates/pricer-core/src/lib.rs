@@ -7,6 +7,7 @@ pub mod account;
 pub mod alerts;
 pub mod base;
 pub mod bulk;
+pub mod campaign;
 pub mod category;
 pub mod client_log;
 pub mod config;
