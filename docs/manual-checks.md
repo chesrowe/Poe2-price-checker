@@ -370,6 +370,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] The confidence and its reason match what the listings show (few
       sellers, prices far apart, and so on).
       Not automated: a judgement, for a person.
+- [ ] The confidence meter's bars and seller count under the price match the listings below it (a thin market shows few
+      sellers and one bar; a spread-out one "prices vary"). The mock run
+      (`price_confidence` script, 2026-12-15) showed one red bar and "10
+      sellers, ... prices vary widely" for listings from 20 to 657 ex;
+      real markets need a look by a person.
 - [x] A rare waits for Search: a mock `preview --wait` showed its filters
       and a Search button, and the request log had no trade search or fetch
       for it (only the stat and static lists); the unique beside it was

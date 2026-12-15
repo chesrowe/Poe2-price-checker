@@ -74,6 +74,15 @@ impl Confidence {
             Self::High => "high",
         }
     }
+
+    /// How many of three bars a meter fills: one for low, three for high.
+    pub fn bars(self) -> u8 {
+        match self {
+            Self::Low => 1,
+            Self::Medium => 2,
+            Self::High => 3,
+        }
+    }
 }
 
 /// How the search went, beyond its listings.
@@ -102,9 +111,24 @@ pub struct Estimate {
     pub why: Vec<&'static str>,
     /// How many sellers the estimate rests on.
     pub sellers: usize,
+    /// Every one of them asks the same: a set price, or a fixed market.
+    pub one_price: bool,
     /// The listings are of lesser items (a stat was dropped), so the item is
     /// worth at least this.
     pub at_least: bool,
+}
+
+impl Estimate {
+    /// What the estimate rests on: "7 sellers", or "6 sellers, all asking
+    /// 45 ex". (No range of asking prices: items sell at the low end, and a
+    /// range would read as what sells. The lowest shows on its own line.)
+    pub fn basis(&self) -> String {
+        match self.sellers {
+            1 => "1 seller".to_owned(),
+            n if self.one_price => format!("{n} sellers, all asking {}", self.fair),
+            n => format!("{n} sellers"),
+        }
+    }
 }
 
 /// How much a listing says about what sells: one a buyer can get at once,
@@ -244,12 +268,14 @@ pub fn estimate(
             currency,
         }),
     };
+    let one_price = values[0] == values[n - 1];
     Some(Estimate {
         fast: money(fast)?,
         fair: money(fair)?,
         confidence,
         why: why.into_iter().map(|(_, w)| w).collect(),
         sellers: n,
+        one_price,
         at_least: facts.relaxed,
     })
 }
@@ -340,6 +366,39 @@ mod tests {
         assert!(e.why.is_empty());
         assert_eq!(e.sellers, 7);
         assert!(!e.at_least);
+        assert_eq!(e.basis(), "7 sellers");
+    }
+
+    #[test]
+    fn the_basis_names_the_sellers_not_a_range() {
+        let e = summary(&ex(&[1.0, 60.0, 62.0]), SearchFacts::default())
+            .estimate
+            .unwrap();
+        assert_eq!(e.basis(), "3 sellers");
+        assert_eq!(e.confidence.bars(), 2);
+
+        // Everyone at one price: said so.
+        let e = summary(&ex(&[45.0; 6]), SearchFacts::default())
+            .estimate
+            .unwrap();
+        assert!(e.one_price);
+        assert_eq!(e.basis(), "6 sellers, all asking 45 ex");
+
+        let e = summary(&ex(&[45.0]), SearchFacts::default())
+            .estimate
+            .unwrap();
+        assert_eq!(e.basis(), "1 seller");
+        assert_eq!(e.confidence.bars(), 1);
+
+        // A wide market: one bar.
+        let e = summary(
+            &ex(&[5.0, 10.0, 20.0, 50.0, 100.0, 150.0]),
+            SearchFacts::default(),
+        )
+        .estimate
+        .unwrap();
+        assert_eq!(e.basis(), "6 sellers");
+        assert_eq!(e.confidence.bars(), 1);
     }
 
     #[test]
