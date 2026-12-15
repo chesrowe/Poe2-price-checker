@@ -189,6 +189,22 @@ pub fn current(ctx: &egui::Context) -> Option<Dress> {
 }
 
 /// A line between sections: the game's, in the dress's colours, or egui's.
+/// A scroll area inside another (a list in a scrolling window): drawn on
+/// a contrasting background, and a wheel over it scrolls only it, never the
+/// window too (egui hands what's left at its ends to the outer one).
+pub fn inner_scroll<R>(ui: &mut Ui, area: egui::ScrollArea, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let out = egui::Frame::new()
+        .fill(ui.visuals().extreme_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(4.0)
+        .inner_margin(6.0)
+        .show(ui, |ui| area.show(ui, add));
+    if ui.rect_contains_pointer(out.response.rect) {
+        ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+    }
+    out.inner.inner
+}
+
 pub fn separator(ui: &mut Ui) {
     let Some(f) = frame(ui.ctx()) else {
         ui.separator();

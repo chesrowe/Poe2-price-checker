@@ -855,10 +855,12 @@ fn add_list(
     } else {
         "Craft of Exile's estimate, among the modifiers that can be added now"
     };
-    egui::ScrollArea::vertical()
-        .id_salt("craft add list")
-        .max_height(height)
-        .show(ui, |ui| {
+    super::look::inner_scroll(
+        ui,
+        egui::ScrollArea::vertical()
+            .id_salt("craft add list")
+            .max_height(height),
+        |ui| {
             for affix in [Affix::Prefix, Affix::Suffix] {
                 let shown: Vec<&Row> = rows
                     .iter()
@@ -894,7 +896,8 @@ fn add_list(
                     }
                 }
             }
-        });
+        },
+    );
     if let Some(id) = picked
         && let Some(m) = kit.find(&id)
     {
