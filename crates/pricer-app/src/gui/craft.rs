@@ -1,0 +1,722 @@
+//! The crafting simulator's window: a checked item, the orbs, and what
+//! each could do to it. Opened from the panel's Craft button.
+//!
+//! Exact where the game's files say (tiers, ranges, levels, families, the
+//! mods' text, the Greater and Perfect orbs' levels); where the game rolls,
+//! the person picks the outcome, or rolls: an added mod by Craft of Exile's
+//! community-estimated weights, a removed or fractured mod evenly.
+
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use eframe::egui::{self, Color32, RichText, Ui};
+use pricer_core::ParsedItem;
+use pricer_core::craft::kit::{Kit, Pool};
+use pricer_core::craft::orbs::{self, Orb, OrbKind};
+use pricer_core::craft::pool;
+use pricer_core::craft::session::{self, Ask, Dice, Session};
+use pricer_core::craft::{Affix, ModDef};
+
+use super::panel::{BAD, MUTED, PRICE};
+use super::textures::Icons;
+
+pub const WINDOW_TITLE: &str = "Crafting simulator";
+
+const FRACTURED: Color32 = Color32::from_rgb(160, 140, 200);
+const MAGIC: Color32 = Color32::from_rgb(136, 136, 255);
+const RARE: Color32 = Color32::from_rgb(255, 255, 119);
+
+/// What was loaded for the simulator.
+pub struct Loaded {
+    pub kit: Kit,
+    /// When Craft of Exile was last asked.
+    pub checked: SystemTime,
+    /// Craft of Exile couldn't be reached: this is the copy kept from before.
+    pub stale: bool,
+}
+
+pub enum Load {
+    NotAsked,
+    Loading,
+    Ready(Arc<Loaded>),
+    Failed(String),
+}
+
+/// A mod the Add step offers, worked out once for each step.
+struct Row {
+    id: String,
+    affix: Affix,
+    title: String,
+    lines: Vec<String>,
+    chance: f64,
+}
+
+struct Opened {
+    session: Session,
+    pool: Pool,
+    /// The Add list for the step shown (cleared after every change).
+    rows: Option<Vec<Row>>,
+}
+
+pub struct Craft {
+    pub open: bool,
+    pub load: Load,
+    /// An item to open once the data is in.
+    waiting: Option<ParsedItem>,
+    opened: Option<Opened>,
+    /// Why the item couldn't be opened, or the last orb was refused.
+    problem: Option<String>,
+    dice: Dice,
+    /// Shows only the Add list's mods holding this.
+    filter: String,
+    /// The orbs' pictures were asked for.
+    art_asked: bool,
+}
+
+impl Craft {
+    pub fn new() -> Craft {
+        let seed = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos() as u64);
+        Craft {
+            open: false,
+            load: Load::NotAsked,
+            waiting: None,
+            opened: None,
+            problem: None,
+            dice: Dice::new(seed),
+            filter: String::new(),
+            art_asked: false,
+        }
+    }
+
+    /// Opens the window on `item` (once the data is in).
+    pub fn open_item(&mut self, item: ParsedItem) {
+        self.open = true;
+        self.problem = None;
+        self.waiting = Some(item);
+        self.take_waiting();
+    }
+
+    /// Whether the data should be asked for now (it is noted as asked).
+    pub fn wants_data(&mut self) -> bool {
+        if self.open && matches!(self.load, Load::NotAsked) {
+            self.load = Load::Loading;
+            return true;
+        }
+        false
+    }
+
+    /// The orbs' pictures to extract from the game's files, once, when the
+    /// window first opens.
+    pub fn wants_art(&mut self) -> Option<Vec<String>> {
+        if !self.open || self.art_asked {
+            return None;
+        }
+        self.art_asked = true;
+        Some(
+            session::orbs()
+                .into_iter()
+                .filter_map(|o| orb_art(o).map(str::to_owned))
+                .collect(),
+        )
+    }
+
+    pub fn loaded(&mut self, result: Result<Arc<Loaded>, String>) {
+        self.load = match result {
+            Ok(l) => Load::Ready(l),
+            Err(e) => Load::Failed(e),
+        };
+        self.take_waiting();
+    }
+
+    /// Settings were saved (a contact email, a game folder): ask again
+    /// next time, unless the data is in.
+    pub fn settings_changed(&mut self) {
+        if matches!(self.load, Load::Failed(_)) {
+            self.load = Load::NotAsked;
+        }
+    }
+
+    /// The data isn't being loaded.
+    pub fn settled(&self) -> bool {
+        !matches!(self.load, Load::Loading | Load::NotAsked) || !self.open
+    }
+
+    fn take_waiting(&mut self) {
+        let Load::Ready(l) = &self.load else { return };
+        let Some(item) = self.waiting.take() else {
+            return;
+        };
+        match l.kit.open(&item) {
+            Ok((session, pool)) => {
+                self.opened = Some(Opened {
+                    session,
+                    pool,
+                    rows: None,
+                });
+                self.filter.clear();
+            }
+            Err(e) => {
+                self.opened = None;
+                self.problem = Some(e);
+            }
+        }
+    }
+
+    /// The simulator's state for the harness.
+    pub fn state(&self) -> serde_json::Value {
+        let load = match &self.load {
+            Load::NotAsked => "not asked".to_owned(),
+            Load::Loading => "loading".to_owned(),
+            Load::Ready(_) => "ready".to_owned(),
+            Load::Failed(e) => format!("failed: {e}"),
+        };
+        let session = self.opened.as_ref().map(|o| {
+            let s = &o.session;
+            serde_json::json!({
+                "base": s.base.name,
+                "item_level": s.item.item_level,
+                "rarity": session::rarity_name(s.item.rarity),
+                "ask": format!("{:?}", s.ask()),
+                "orb": s.orb.map(Orb::name),
+                "mods": s.item.mods.iter().map(|m| serde_json::json!({
+                    "id": m.id,
+                    "name": m.name,
+                    "lines": m.lines,
+                    "values": m.values,
+                    "fractured": m.fractured,
+                })).collect::<Vec<_>>(),
+                "slots": slots_json(s),
+                "log": s.log,
+                "used": s.used,
+                "pool": o.pool.len(),
+            })
+        });
+        serde_json::json!({
+            "open": self.open,
+            "load": load,
+            "problem": self.problem,
+            "session": session,
+        })
+    }
+}
+
+/// The window, while open.
+pub fn window(ctx: &egui::Context, c: &mut Craft, icons: &mut Icons) {
+    let builder = egui::ViewportBuilder::default()
+        .with_title(WINDOW_TITLE)
+        .with_always_on_top()
+        .with_inner_size([560.0, 760.0])
+        .with_min_inner_size([420.0, 360.0]);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("craft"),
+        builder,
+        |ui, _class| {
+            if ui.ctx().input(|i| i.viewport().close_requested()) {
+                c.open = false;
+                return;
+            }
+            egui::CentralPanel::default().show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| contents(ui, c, icons, 420.0));
+            });
+        },
+    );
+}
+
+/// The simulator: in its window, or in the panel for a harness run. The
+/// Add list is at most `list_height` tall.
+pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32) {
+    // No heading of its own: the window's title bar (or, in the panel,
+    // its drag title) already names it.
+    let loaded = match &c.load {
+        Load::NotAsked | Load::Loading => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Reading the game's mods and Craft of Exile's weights...");
+            });
+            return;
+        }
+        Load::Failed(e) => {
+            ui.colored_label(BAD, e);
+            if ui.button("Try again").clicked() {
+                c.load = Load::NotAsked;
+            }
+            return;
+        }
+        Load::Ready(l) => Arc::clone(l),
+    };
+    if let Some(why) = &c.problem {
+        ui.colored_label(BAD, why);
+    }
+    let Some(o) = c.opened.as_mut() else {
+        ui.label("Price check an item, then press Craft on its panel to bring it here.");
+        credits(ui, &loaded, None);
+        return;
+    };
+    let kit = &loaded.kit;
+    let entries = kit.entries(&o.pool);
+
+    header(ui, &o.session);
+    ui.add_space(4.0);
+    let mut changed = false;
+    changed |= item_mods(ui, o, kit, &entries);
+    ui.add_space(6.0);
+    ui.separator();
+    match o.session.ask() {
+        Ask::Orb => {
+            if let Some(why) = orb_buttons(ui, &mut o.session, kit, &entries, icons) {
+                c.problem = Some(why);
+            } else {
+                changed = true;
+            }
+        }
+        Ask::Add => {
+            changed |= add_list(
+                ui,
+                o,
+                kit,
+                &entries,
+                &mut c.dice,
+                &mut c.filter,
+                list_height,
+            );
+        }
+        Ask::Remove | Ask::Fracture => {
+            let what = if o.session.ask() == Ask::Remove {
+                "remove"
+            } else {
+                "fracture"
+            };
+            ui.label(format!(
+                "{}: pick the modifier to {what} above, or roll for it.",
+                o.session.orb.map(Orb::name).unwrap_or_default()
+            ));
+            if ui
+                .button("Roll")
+                .on_hover_text("Each modifier that can be picked is taken as equally likely: the game says only \"a random modifier\"")
+                .clicked()
+            {
+                o.session.roll_mod(&kit.data, &entries, &mut c.dice);
+                changed = true;
+            }
+        }
+        Ask::Reroll => {
+            ui.label("Divine Orb: set each value above, or roll them all.");
+            ui.horizontal(|ui| {
+                if ui.button("Roll values").clicked() {
+                    o.session
+                        .roll_values(&kit.data, &kit.descriptions, &mut c.dice);
+                    changed = true;
+                }
+                if ui.button("Done").clicked() {
+                    o.session.done(&kit.data, &entries);
+                    changed = true;
+                }
+            });
+        }
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(o.session.can_undo(), egui::Button::new("Undo"))
+            .on_hover_text("Takes back the last orb")
+            .clicked()
+        {
+            o.session.undo();
+            changed = true;
+        }
+        if ui
+            .button("Start over")
+            .on_hover_text("Back to the item as it was checked")
+            .clicked()
+        {
+            o.session.reset();
+            changed = true;
+        }
+    });
+    log(ui, &o.session);
+    credits(ui, &loaded, Some(o.pool.missing));
+    if changed {
+        o.rows = None;
+        c.problem = None;
+    }
+}
+
+fn header(ui: &mut Ui, s: &Session) {
+    let colour = match s.item.rarity {
+        orbs::Rarity::Normal => Color32::from_gray(200),
+        orbs::Rarity::Magic => MAGIC,
+        orbs::Rarity::Rare => RARE,
+    };
+    ui.label(
+        RichText::new(&s.base.name)
+            .strong()
+            .size(16.0)
+            .color(colour),
+    );
+    let mut facts = format!(
+        "{} {}, item level {}",
+        session::rarity_name(s.item.rarity),
+        s.base.class,
+        s.item.item_level
+    );
+    if s.item.corrupted {
+        facts.push_str(", corrupted");
+    }
+    ui.label(RichText::new(facts).color(MUTED));
+}
+
+/// The item's mods: tier and name, the lines, and the buttons the step in
+/// progress needs (pick to remove or fracture; values for a Divine Orb).
+fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> bool {
+    let mut changed = false;
+    let ask = o.session.ask();
+    let (prefixes, suffixes, room) = slots(&o.session);
+    if room == 0 {
+        ui.label(RichText::new("No modifiers (a Normal item)").color(MUTED));
+    } else {
+        ui.label(
+            RichText::new(format!(
+                "Prefixes {prefixes} of {room} · Suffixes {suffixes} of {room}"
+            ))
+            .color(MUTED),
+        );
+    }
+    let removable = o.session.item.removable();
+    let mut picked = None;
+    let mut set: Option<(usize, Vec<i64>)> = None;
+    // The mods come prefixes first; each group is followed by its open slots.
+    let mut open_prefixes_shown = false;
+    let empty = |ui: &mut Ui, affix: &str, n: usize| {
+        for _ in 0..n {
+            ui.label(
+                RichText::new(format!("Open {affix} slot"))
+                    .small()
+                    .italics()
+                    .color(MUTED),
+            );
+        }
+    };
+    for (i, m) in o.session.item.mods.iter().enumerate() {
+        if m.affix == Affix::Suffix && !open_prefixes_shown {
+            empty(ui, "prefix", room.saturating_sub(prefixes));
+            open_prefixes_shown = true;
+        }
+        let def = m.id.as_deref().and_then(|id| kit.find(id));
+        ui.horizontal_wrapped(|ui| {
+            let tier = def.map(|d| format!(" (Tier {})", orbs::tier(d, entries)));
+            let mut title = format!("{} \"{}\"{}", m.affix.label(), m.name, tier.unwrap_or_default());
+            if m.fractured {
+                title.push_str(", fractured");
+            }
+            let colour = if m.fractured { FRACTURED } else { MUTED };
+            ui.label(RichText::new(title).small().color(colour));
+            if def.is_none() {
+                ui.label(RichText::new("not in the base's pool").small().color(BAD))
+                    .on_hover_text("Not one of the base's prefixes or suffixes (an essence or desecrated modifier, or one from an older patch): it takes a slot and can be removed, but can't be rolled again");
+            }
+            if matches!(ask, Ask::Remove | Ask::Fracture) && removable.contains(&i) {
+                let label = if ask == Ask::Remove { "Remove" } else { "Fracture" };
+                if ui.small_button(label).clicked() {
+                    picked = Some(i);
+                }
+            }
+        });
+        for line in &m.lines {
+            ui.label(RichText::new(line).color(if m.fractured { FRACTURED } else { MAGIC }));
+        }
+        if ask == Ask::Reroll
+            && !m.fractured
+            && let Some(def) = def
+        {
+            let mut values = m.values.clone();
+            let mut moved = false;
+            ui.horizontal(|ui| {
+                for (v, s) in values.iter_mut().zip(&def.stats) {
+                    if s.min == s.max {
+                        continue;
+                    }
+                    moved |= ui
+                        .add(egui::DragValue::new(v).range(s.min.min(s.max)..=s.min.max(s.max)))
+                        .on_hover_text(format!("{} to {}", s.min, s.max))
+                        .changed();
+                }
+            });
+            if moved {
+                set = Some((i, values));
+            }
+        }
+    }
+    if !open_prefixes_shown {
+        empty(ui, "prefix", room.saturating_sub(prefixes));
+    }
+    empty(ui, "suffix", room.saturating_sub(suffixes));
+    if let Some(i) = picked {
+        changed |= o.session.pick_mod(i, &kit.data, entries).is_ok();
+    }
+    if let Some((i, values)) = set {
+        o.session
+            .set_values(i, &values, &kit.data, &kit.descriptions);
+        changed = true;
+    }
+    changed
+}
+
+/// The item's prefixes and suffixes, and how many of each it can have.
+fn slots(s: &Session) -> (usize, usize, usize) {
+    let count = |a| s.item.mods.iter().filter(|m| m.affix == a).count();
+    let room = match s.item.rarity {
+        orbs::Rarity::Normal => 0,
+        r => pool::slots(r == orbs::Rarity::Rare),
+    };
+    (count(Affix::Prefix), count(Affix::Suffix), room)
+}
+
+fn slots_json(s: &Session) -> serde_json::Value {
+    let (prefixes, suffixes, room) = slots(s);
+    serde_json::json!({ "prefixes": prefixes, "suffixes": suffixes, "room": room })
+}
+
+/// What an orb does, for its button's hover.
+fn orb_does(kind: OrbKind) -> &'static str {
+    match kind {
+        OrbKind::Transmutation => "Normal to Magic, with one modifier",
+        OrbKind::Augmentation => "Adds a modifier to a Magic item",
+        OrbKind::Regal => "Magic to Rare, adding a modifier",
+        OrbKind::Alchemy => "Normal to Rare, with four modifiers",
+        OrbKind::Exalted => "Adds a modifier to a Rare item",
+        OrbKind::Chaos => "Removes a modifier from a Rare item and adds one",
+        OrbKind::Annulment => "Removes a modifier",
+        OrbKind::Divine => "Rolls the modifiers' values again",
+        OrbKind::Fracturing => "Fractures a modifier of a Rare item with at least four",
+    }
+}
+
+/// An orb's picture in the game's files (`Art/2DItems/...`), from EE2's
+/// item list.
+fn orb_art(orb: Orb) -> Option<&'static str> {
+    pricer_core::items::index()
+        .find(&orb.name())
+        .find_map(|i| i.art.as_deref())
+}
+
+/// The side of an orb's button picture, in points.
+const ORB_ICON: f32 = 40.0;
+
+/// The orbs as their pictures (their names until the pictures are
+/// extracted), each greyed out with the reason when the item refuses it;
+/// the name shows on hover. Says why, when one was refused.
+fn orb_buttons(
+    ui: &mut Ui,
+    s: &mut Session,
+    kit: &Kit,
+    entries: &[pool::Entry],
+    icons: &mut Icons,
+) -> Option<String> {
+    ui.label(RichText::new("Use an orb").strong());
+    let mut used = None;
+    ui.horizontal_wrapped(|ui| {
+        for orb in session::orbs() {
+            let Some(level) = orb.min_level(&kit.data) else {
+                continue;
+            };
+            let refused = s.item.refuses(orb, &kit.data);
+            let name = orb.name();
+            let mut does = orb_does(orb.kind).to_owned();
+            if level > 0 {
+                does.push_str(&format!(
+                    "; the modifiers it adds are of level {level} or more"
+                ));
+            }
+            let texture = orb_art(orb).and_then(|art| icons.item(ui.ctx(), art));
+            let button = match &texture {
+                Some(t) => egui::Button::image(
+                    egui::Image::new(t).fit_to_exact_size(egui::vec2(ORB_ICON, ORB_ICON)),
+                ),
+                None => egui::Button::new(name.as_str()).small(),
+            };
+            let response = ui.add_enabled(refused.is_none(), button);
+            // A picture has no text: the name is its label for screen
+            // readers and the harness.
+            let enabled = refused.is_none();
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+            let tooltip = |ui: &mut Ui, why: Option<&str>| {
+                ui.label(RichText::new(&name).strong());
+                ui.label(&does);
+                if let Some(why) = why {
+                    ui.colored_label(BAD, why);
+                }
+            };
+            let response = match &refused {
+                Some(why) => response.on_disabled_hover_ui(|ui| tooltip(ui, Some(why))),
+                None => response.on_hover_ui(|ui| tooltip(ui, None)),
+            };
+            if response.clicked() {
+                used = Some(orb);
+            }
+        }
+    });
+    ui.label(
+        RichText::new("Not simulated yet: essences, omens, desecration and Vaal Orbs.")
+            .small()
+            .color(MUTED),
+    );
+    let orb = used?;
+    s.use_orb(orb, &kit.data, entries).err()
+}
+
+/// The mods the Add step can add, with Craft of Exile's estimated chance
+/// of each; one is picked, or rolled by the weights.
+fn add_list(
+    ui: &mut Ui,
+    o: &mut Opened,
+    kit: &Kit,
+    entries: &[pool::Entry],
+    dice: &mut Dice,
+    filter: &mut String,
+    height: f32,
+) -> bool {
+    let rows = o.rows.get_or_insert_with(|| {
+        let addable = o.session.addable(&kit.data, entries);
+        let chances = pool::chances(&addable);
+        addable
+            .iter()
+            .zip(chances)
+            .map(|(e, chance)| Row {
+                id: e.m.id.clone(),
+                affix: e.m.affix,
+                title: title(e.m, entries),
+                lines: orbs::range_lines(e.m, &kit.descriptions),
+                chance,
+            })
+            .collect()
+    });
+    let mut changed = false;
+    let orb = o.session.orb.map(Orb::name).unwrap_or_default();
+    ui.label(format!(
+        "{orb}: pick the modifier it adds ({} can be), or roll for one.",
+        rows.len()
+    ));
+    let mut picked: Option<String> = None;
+    ui.horizontal(|ui| {
+        if ui
+            .button("Roll")
+            .on_hover_text("Picks by Craft of Exile's estimated weights")
+            .clicked()
+        {
+            o.session
+                .roll_add(&kit.data, entries, &kit.descriptions, dice);
+            changed = true;
+        }
+        ui.label("Find:");
+        ui.add(egui::TextEdit::singleline(filter).desired_width(160.0));
+    });
+    let wanted = filter.to_lowercase();
+    egui::ScrollArea::vertical()
+        .id_salt("craft add list")
+        .max_height(height)
+        .show(ui, |ui| {
+            for affix in [Affix::Prefix, Affix::Suffix] {
+                let shown: Vec<&Row> = rows
+                    .iter()
+                    .filter(|r| r.affix == affix)
+                    .filter(|r| {
+                        wanted.is_empty()
+                            || r.title.to_lowercase().contains(&wanted)
+                            || r.lines.iter().any(|l| l.to_lowercase().contains(&wanted))
+                    })
+                    .collect();
+                if shown.is_empty() {
+                    continue;
+                }
+                ui.label(
+                    RichText::new(if affix == Affix::Prefix { "Prefixes" } else { "Suffixes" })
+                        .strong(),
+                );
+                for r in shown {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("Add").clicked() {
+                            picked = Some(r.id.clone());
+                        }
+                        ui.label(RichText::new(format!("{:.2}%", r.chance)).color(PRICE))
+                            .on_hover_text("Craft of Exile's estimate, among the modifiers that can be added now");
+                        ui.label(RichText::new(&r.title).small().color(MUTED));
+                    });
+                    for line in &r.lines {
+                        ui.label(line);
+                    }
+                }
+            }
+        });
+    if let Some(id) = picked
+        && let Some(m) = kit.find(&id)
+    {
+        changed |= o
+            .session
+            .add(m, &kit.data, entries, &kit.descriptions, dice)
+            .is_ok();
+    }
+    changed
+}
+
+/// `Tier 3 "of the Wrestler", level 44`.
+fn title(m: &ModDef, entries: &[pool::Entry]) -> String {
+    format!(
+        "Tier {} \"{}\", level {}",
+        orbs::tier(m, entries),
+        m.name,
+        m.level
+    )
+}
+
+fn log(ui: &mut Ui, s: &Session) {
+    if s.log.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.label(RichText::new("What was done").strong());
+    for line in s.log.iter().rev().take(12) {
+        ui.label(RichText::new(line).small());
+    }
+    let used: Vec<String> = s.used.iter().map(|(n, c)| format!("{c} × {n}")).collect();
+    ui.label(
+        RichText::new(format!("Used: {}", used.join(", ")))
+            .small()
+            .color(MUTED),
+    );
+}
+
+fn credits(ui: &mut Ui, l: &Loaded, missing: Option<usize>) {
+    ui.add_space(8.0);
+    ui.separator();
+    let checked = l.checked.elapsed().map(|d| d.as_secs() / 3600).map_or_else(
+        |_| "just now".to_owned(),
+        |h| match h {
+            0 => "within the hour".to_owned(),
+            1 => "an hour ago".to_owned(),
+            h => format!("{h} hours ago"),
+        },
+    );
+    let mut text = format!(
+        "Which modifiers each base rolls, and the chances, are Craft of Exile's community estimates \
+         (patch {}, checked {checked}), from the Prohibited Library's research. The game doesn't \
+         publish its weights. Tiers, ranges, levels and wording come from the game's own files.",
+        l.kit.coe.patch
+    );
+    if l.stale {
+        text.push_str(" Craft of Exile couldn't be reached: this is the copy kept from before.");
+    }
+    if let Some(n) = missing.filter(|&n| n > 0) {
+        text.push_str(&format!(
+            " {n} of Craft of Exile's modifiers for this base aren't prefixes or suffixes in the game's files and are left out."
+        ));
+    }
+    ui.label(RichText::new(text).small().color(MUTED));
+    ui.hyperlink_to(
+        RichText::new("Craft of Exile").small(),
+        pricer_core::craft::coe::SITE,
+    );
+}

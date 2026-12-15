@@ -90,17 +90,26 @@ crates/
     game_data.rs                       what's read from the game's tables (areas, exchange)
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
     config.rs                          Config, its TOML, validation
+    craft/                             the crafting simulator: the game's mods and
+                                       bases (mod.rs), stat descriptions (desc.rs),
+                                       Craft of Exile's pools and weights (coe.rs),
+                                       pools (pool.rs), orbs, a checked item matched
+                                       (item.rs), Kit and Session (what a click does)
   pricer-net/    the network
     rate_limit.rs                      header-driven Limiter (tokio time)
     trade.rs, ninja.rs                 HttpTradeClient, NinjaClient
     cache.rs, http.rs, error.rs        TtlCache, DiskCache, the client, NetError
     pricer.rs                          Pricer: one whole check
+    coe.rs                             Craft of Exile's data: fetched at most daily,
+                                       kept in the cache (never in the repo)
   pricer-bundle/ reads the game's Steam install (Bundles2), read-only
     bundle.rs, index.rs                Oodle bundles; the index (path hash -> file,
                                        and every path: `game-files <words>`)
     dds.rs, locate.rs                  DDS -> RGBA -> PNG; finding the install
     client_log.rs                      finding and tailing logs/Client.txt
     dat.rs, tables.rs                  .datc64 tables; the layouts read, checked on known rows
+    craft_tables.rs                    the simulator's tables (mods, bases, orbs' levels,
+                                       stat descriptions)
   pricer-app/    the program `poe2-pricer`
     main.rs, check.rs                  CLI
     logging.rs                         stderr and the log file; the socket's
@@ -109,12 +118,14 @@ crates/
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
     game_data.rs                       the game's tables -> cache game/data.json, applied
+    craft_data.rs                      the simulator's tables -> cache game/craft.json
     pob.rs                             the PoB build in use: found, read again when saved; `pob`
     pob_calc/ (Windows)                PoB's own DPS numbers: `pob-calc` helper on PoB's
                                        lua51.dll, driver.lua (adapted from PoB, MIT), Service
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
-                                       the Market button and window; look.rs:
+                                       the Market button and window; craft.rs:
+                                       the crafting simulator's window; look.rs:
                                        the game's look (game_look); clip.rs:
                                        the clipboard, every format, kept
                                        and put back around a copy
@@ -212,7 +223,9 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
 - **Logs:** `POE2_PRICER_LOG=debug`. The overlay also writes
   `%LOCALAPPDATA%\poe2-pricer\logs\poe2-pricer.log`.
 - **Mock servers in the CLI:** `POE2_PRICER_TRADE_URL` and
-  `POE2_PRICER_NINJA_URL` point `check` at other servers (for tests).
+  `POE2_PRICER_NINJA_URL` point `check` at other servers (for tests);
+  `POE2_PRICER_COE_URL` points the crafting simulator at a stand-in Craft
+  of Exile (`mock_sites.py` serves one at `/coe/`).
 - **Building on Windows** needs the MSVC build tools (Visual Studio Build
   Tools, "Desktop development with C++"): `ring`, the TLS crypto, compiles C.
 - **Cross-checking Windows code from Linux:** use the `x86_64-pc-windows-gnu`

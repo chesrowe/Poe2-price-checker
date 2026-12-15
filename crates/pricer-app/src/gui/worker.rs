@@ -57,6 +57,8 @@ pub enum ToUi {
         anchor: Anchor,
         message: String,
     },
+    /// The crafting simulator's data, or why there is none.
+    CraftData(Result<Arc<super::craft::Loaded>, String>),
     /// The currency icons on disk were checked or written: load them again.
     IconsReady,
     /// The game's fonts and tooltip art on disk were checked or written.
@@ -224,6 +226,22 @@ impl Worker {
         });
     }
 
+    /// Loads the crafting simulator's data: the game's mods (from the cache
+    /// unless the game was patched) and Craft of Exile's pools and weights
+    /// (kept a day).
+    pub fn craft_data(self: &Arc<Self>, config: &Config) {
+        let worker = Arc::clone(self);
+        let (game_dir, email) = (config.game_dir.clone(), config.contact_email.clone());
+        self.runtime.spawn(async move {
+            let cache_dir = worker.cache_dir.clone();
+            let result = load_craft(game_dir, email, cache_dir).await;
+            if let Err(e) = &result {
+                tracing::warn!(error = %e, "no crafting simulator data");
+            }
+            worker.send(ToUi::CraftData(result));
+        });
+    }
+
     /// Forgets the trade site's league and stat lists, so they are fetched again.
     pub fn forget_trade_lists(&self) {
         let dir = self.cache_dir.join("trade");
@@ -328,6 +346,33 @@ impl Worker {
                 }
             };
             worker.send(ToUi::ItemArt { id, art });
+        });
+    }
+
+    /// Extracts these pictures (`Art/2DItems/...`) into the cache, then
+    /// repaints: the textures look for them when drawn.
+    pub fn pictures(self: &Arc<Self>, arts: Vec<String>) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn_blocking(move || {
+            let mut store = worker
+                .item_art
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(game_dir) = worker
+                .item_art_next
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                store.point_at(&game_dir);
+            }
+            for art in &arts {
+                if let Err(e) = store.ensure(&worker.cache_dir, art) {
+                    tracing::warn!(art, error = %e, "no picture");
+                }
+            }
+            drop(store);
+            worker.ctx.request_repaint();
         });
     }
 
@@ -619,6 +664,45 @@ async fn install(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("couldn't replace {shown}: {e}"))
+}
+
+async fn load_craft(
+    game_dir: String,
+    email: String,
+    cache_dir: PathBuf,
+) -> Result<Arc<super::craft::Loaded>, String> {
+    let game = {
+        let cache_dir = cache_dir.clone();
+        tokio::task::spawn_blocking(move || crate::craft_data::load(&game_dir, &cache_dir))
+            .await
+            .map_err(|e| e.to_string())?
+    };
+    let data = game.map_err(|e| format!("The game's files couldn't be read: {e:#}"))?;
+    let client = pricer_net::coe::CoeClient::new(
+        &email,
+        &crate::craft_data::coe_url(),
+        pricer_net::cache::DiskCache::new(cache_dir.join("coe")),
+    )
+    .map_err(|e| match e {
+        NetError::NoContact => {
+            "Set your contact email in Settings (tray icon) first: Craft of Exile's data is fetched with it."
+                .to_owned()
+        }
+        e => e.to_string(),
+    })?;
+    let fetched = client
+        .data()
+        .await
+        .map_err(|e| format!("Craft of Exile's data couldn't be fetched: {e}"))?;
+    let kit =
+        tokio::task::spawn_blocking(move || pricer_core::craft::kit::Kit::new(data, fetched.data))
+            .await
+            .map_err(|e| e.to_string())?;
+    Ok(Arc::new(super::craft::Loaded {
+        kit,
+        checked: fetched.checked_at,
+        stale: fetched.stale,
+    }))
 }
 
 #[cfg(test)]

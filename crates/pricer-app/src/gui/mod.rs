@@ -12,6 +12,7 @@
 
 mod capture;
 mod clip;
+mod craft;
 mod harness;
 mod look;
 mod market;
@@ -202,6 +203,10 @@ struct App {
     harness: Option<Harness>,
     /// "Market at a glance": its window's state.
     market: market::Market,
+    /// The crafting simulator: its window's state.
+    craft: craft::Craft,
+    /// The simulator's window has the exe's icon.
+    craft_iconed: bool,
     /// The latest checks' items by check id, newest last: an answer is
     /// recorded in Recent checks even when its panel has closed.
     checked_items: CheckedItems,
@@ -349,6 +354,8 @@ impl App {
             harness: None,
             stage,
             market: market::Market::new(),
+            craft: craft::Craft::new(),
+            craft_iconed: false,
             checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
@@ -502,6 +509,7 @@ impl App {
         *self.shared.config.lock().unwrap() = config.clone();
         self.worker.reload(&config);
         self.market.pricer_rebuilt();
+        self.craft.settings_changed();
         self.look_stale = true;
     }
 
@@ -589,6 +597,7 @@ impl App {
                     anchor,
                 ));
             }
+            ToUi::CraftData(result) => self.craft.loaded(result),
             ToUi::IconsReady => self.icons.forget(),
             ToUi::GameUiReady => self.look_stale = true,
             ToUi::Market {
@@ -705,6 +714,7 @@ impl App {
             self.worker.forget_trade_lists();
             self.worker.reload(&self.config());
             self.market.pricer_rebuilt();
+            self.craft.settings_changed();
             tracing::info!("data reloaded");
         } else if *id == self.menu.logs {
             if let Err(e) = open::that_detached(&self.paths.log_dir) {
@@ -830,6 +840,21 @@ impl App {
                         look::separator(ui);
                         self.market_clicked =
                             market::contents(ui, &mut self.market, &mut self.icons, 560.0);
+                        return None;
+                    }
+                    if matches!(open.content, Content::Craft) {
+                        panel::drag_title(
+                            ui,
+                            egui::RichText::new(craft::WINDOW_TITLE).strong().size(15.0),
+                        );
+                        look::set_dress(ui.ctx(), None);
+                        look::separator(ui);
+                        egui::ScrollArea::vertical()
+                            .id_salt("craft in panel")
+                            .max_height(SETTINGS_HEIGHT)
+                            .show(ui, |ui| {
+                                craft::contents(ui, &mut self.craft, &mut self.icons, 320.0)
+                            });
                         return None;
                     }
                     if matches!(open.content, Content::Settings) {
@@ -981,6 +1006,15 @@ impl App {
 
         match action {
             Some(Action::Close) => self.close(),
+            Some(Action::Craft) => {
+                if let Some(item) = open.item.clone() {
+                    self.craft.open_item(item);
+                    // A scripted run shows the simulator in the panel.
+                    if harnessed || self.preview.is_some() {
+                        open.content = Content::Craft;
+                    }
+                }
+            }
             Some(Action::LiveAlert) => self.live_alert(),
             Some(Action::MarkWaystone(templates, mark)) => {
                 self.change_config("waystone marks", |c| {
@@ -1371,6 +1405,7 @@ impl eframe::App for App {
                     .is_some_and(|o| matches!(o.pob, Some(panel::PobCalc::Asking)))
                 && self.open.as_ref().is_some_and(|o| match &o.content {
                     Content::Market => self.market.settled(),
+                    Content::Craft => self.craft.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -1392,6 +1427,7 @@ impl eframe::App for App {
             self.harness = Some(harness);
         }
         self.show_market(&ctx);
+        self.show_craft(&ctx);
 
         self.show_settings(&ctx);
     }
@@ -1414,6 +1450,31 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// The crafting simulator's window, while open; asks for its data the
+    /// first time.
+    fn show_craft(&mut self, ctx: &egui::Context) {
+        if self.craft.wants_data() {
+            self.worker.craft_data(&self.config());
+        }
+        if let Some(arts) = self.craft.wants_art() {
+            self.worker.pictures(arts);
+        }
+        // A preview or harness run shows the simulator in the panel.
+        if self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        if !self.craft.open {
+            self.craft_iconed = false;
+            return;
+        }
+        craft::window(ctx, &mut self.craft, &mut self.icons);
+        if !self.craft_iconed
+            && let Some(window) = win::find(craft::WINDOW_TITLE)
+        {
+            self.craft_iconed = win::use_exe_icon(window);
+        }
+    }
+
     /// The Market button (unless turned off, and only while the game or one
     /// of our windows is in front) and, when open, the market window; asks
     /// for the tab shown when it has no answer yet.
@@ -1802,6 +1863,7 @@ impl App {
                             *self.shared.config.lock().unwrap() = saved.clone();
                             self.worker.reload(&saved);
                             self.market.pricer_rebuilt();
+                            self.craft.settings_changed();
                             if look_changed {
                                 self.refresh_look(ctx);
                             }

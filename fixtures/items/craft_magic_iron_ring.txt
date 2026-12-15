@@ -1,0 +1,13 @@
+Item Class: Rings
+Rarity: Magic
+Iron Ring of the Brute
+--------
+Requires: Level 8
+--------
+Item Level: 80
+--------
+{ Implicit Modifier — Attack, Physical }
+Adds 1 to 4 Physical Damage to Attacks (implicit)
+--------
+{ Suffix Modifier "of the Brute" (Tier: 8) — Attribute }
++6(5-8) to Strength

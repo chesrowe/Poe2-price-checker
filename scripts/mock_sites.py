@@ -66,6 +66,31 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "fixtures" / "http"
+
+# Craft of Exile's stand-in (POE2_PRICER_COE_URL = <url>/coe/): its page names
+# the data file, as the site's does. The data is hand-written in the site's
+# shape: Iron Ring's class, a few of the game's ring mods by their ids, with
+# made-up weights (the real numbers are never kept in the repository).
+COE_DATA_PATH = "json/poe2/9.9.9.9/data.json"
+COE_PAGE = f'<script src="{COE_DATA_PATH}?v=1"></script>'
+COE_RING_MODS = {
+    **{f"Strength{n}": 1000 for n in range(1, 9)},
+    **{f"Dexterity{n}": 1000 for n in range(1, 9)},
+    **{f"IncreasedLife{n}": 1000 for n in range(1, 4)},
+    **{f"IncreasedMana{n}": 800 for n in range(1, 4)},
+    **{f"ColdResist{n}": 600 for n in range(1, 4)},
+    **{f"FireResist{n}": 600 for n in range(1, 4)},
+}
+
+
+def coe_data():
+    mods = [{"id": i, "key": key} for i, key in enumerate(COE_RING_MODS)]
+    weights = {str(i): w for i, w in enumerate(COE_RING_MODS.values())}
+    return "coedata=" + json.dumps({
+        "items": {"entries": [{"id": 1, "key": "Metadata/Items/Rings/FourRing1", "class": 33}]},
+        "mods": {"entries": mods},
+        "classmods": {"33": weights},
+    }) + ";"
 SCENARIOS = ("recorded", "varied", "fixed", "empty")
 
 
@@ -441,6 +466,10 @@ class Mock:
                     return
                 if p.startswith("/poe2/api/economy/"):
                     return self.ninja(p)
+                if p == "/coe/":
+                    return self.send(COE_PAGE.encode(), trade=False)
+                if p == "/coe/" + COE_DATA_PATH:
+                    return self.send(coe_data().encode(), trade=False)
                 if p.endswith("/data/leagues"):
                     return self.send((ROOT / "trade" / "leagues.json").read_bytes())
                 if p.endswith("/data/stats"):
