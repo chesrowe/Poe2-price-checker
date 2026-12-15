@@ -700,6 +700,30 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       item, the same as `Ctrl+D`.
       Not automated in game: needs a person.
 
+### The crafting simulator
+
+- [x] (Harness, `craft_magic_ring`, 2026-12-15, with the whole suite: 51
+      of 51) Craft on a priced magic ring opens the
+      simulator with its mod matched (Strength1, +6); Augmentation's list,
+      Undo, a rolled Regal and a Chaos (remove picked, add rolled) work, and
+      Craft of Exile's stand-in is asked once for the page and once for the
+      data. Needs the game's files.
+- [ ] In the overlay: Craft opens a window of its own ("Crafting
+      simulator", on the taskbar with the app's icon), always on top; it
+      loads within a few seconds the first time (the game's tables and
+      Craft of Exile's file), at once after.
+- [x] (2026-12-15, `craft_real`, ignored test: POE2_CRAFT_GAME_FILES,
+      POE2_CRAFT_COE, POE2_CRAFT_ITEMS) Every one of Craft of Exile's 1,583
+      pooled mods renders in full; the user's real 1.0 items open with every
+      mod matched at the copy's tier. EE2's fixtures (older patches) keep 24
+      mods unmatched: essence and desecrated ones, and values or bases that
+      1.0 changed (crossbow attack speed, +7 projectile levels, bow flat
+      crit, wand chaos damage). They show as "not in the base's pool".
+- [ ] Real 1.0 endgame rares (weapons above all) open with every mod
+      matched: needs copies from the game.
+- [ ] Judgement: do the chances look like Craft of Exile's own simulator
+      for the same item?
+
 ## M7: release (to come)
 
 - [x] The release `.exe` runs on a PC without Rust installed.
@@ -714,6 +738,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
   keyboard, tier badges, the AFK dot, the Market button's charts.
 - Looks: the game's look at your scaling, item pictures, sharp icons,
   the tall panel growing near the screen's edge.
+- The crafting simulator against Craft of Exile's own (its chances).
 - Judgement: prices and the estimate, the filler and waystone lists,
   thresholds, good bases, drivers, better/worse marks, confidence.
 - The tray menu (Settings, Reload data, Quit, Check for updates).

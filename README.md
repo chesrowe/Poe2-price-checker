@@ -380,6 +380,27 @@ a currency's or gem's own. Gear that can still be crafted on also gets
 simulator, where "Import item" takes it (Craft of Exile can't be linked to
 a base directly).
 
+**Crafting simulator:** a Normal, Magic or Rare item's panel has "Craft"
+in its title row. It opens the item in a window of its own, its prefixes
+and suffixes matched to the game's mods (tier, range and rolls). Use an orb
+(Transmutation, Augmentation, Regal, Alchemy, Exalted, Chaos, Annulment,
+Divine, Fracturing, and the Greater and Perfect ones with the game's own
+minimum modifier levels): where the game would roll, the window lists
+every modifier the orb could add, with its tier, level, range and chance,
+and you pick the outcome or press Roll. A removed or fractured modifier is
+picked the same way (Roll takes each as equally likely); a Divine Orb lets
+you set each value. Undo and Start over take steps back.
+
+The game's files don't say which modifiers each base can roll, or how
+often: those are [Craft of Exile](https://www.craftofexile.com/)'s
+community estimates (with the Prohibited Library's research), which the app
+fetches from Craft of Exile on your PC, at most once a day, and keeps in
+the cache (`coe/`); they are never part of this repository or its
+releases. Everything else (tiers, ranges, levels, families, the
+modifiers' wording, the orbs' levels) is read from the game's own files,
+kept as `game/craft.json`. Essences, omens, desecration and Vaal Orbs
+aren't simulated yet.
+
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on
 poe.ninja: the price may be off"), or a stackable traded less than half a
@@ -605,6 +626,11 @@ The stat and item data in `data/en/` come from
 [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2) (MIT, see
 [`data/LICENSE-EE2`](data/LICENSE-EE2) and [`data/SOURCE.md`](data/SOURCE.md)),
 which is also the reference this app's parsing and queries follow.
+
+The crafting simulator's modifier pools and weights are
+[Craft of Exile](https://www.craftofexile.com/)'s community estimates
+(built with the Prohibited Library's research), fetched at run time on the
+user's PC and never stored in this repository.
 
 Reading the game's bundles follows the format as
 [poe_data_tools](https://github.com/adamthedash/poe_data_tools) (MIT or

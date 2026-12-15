@@ -11,6 +11,7 @@
 
 pub mod bundle;
 pub mod client_log;
+pub mod craft_tables;
 pub mod dat;
 pub mod dds;
 pub mod index;

@@ -1705,6 +1705,7 @@ fn ready(app: &App) -> bool {
             bulk, searching, ..
         } => !matches!(bulk, Bulk::Asking) && !searching,
         Content::Market => app.market.settled(),
+        Content::Craft => app.craft.settled(),
         Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }
@@ -1767,6 +1768,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
                 "blocked": f.blocked,
             }),
             Content::Market => json!({ "kind": "market" }),
+            Content::Craft => json!({ "kind": "craft" }),
             Content::Settings => json!({ "kind": "settings" }),
             Content::Notice { text, url, .. } => {
                 json!({ "kind": "notice", "text": text, "url": url })
@@ -1854,6 +1856,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         .collect();
     json!({
         "panel": panel,
+        "craft": app.craft.state(),
         // Whether the game's tooltip art is drawn (game_look, extracted).
         "game_look": { "art": app.look.is_some() },
         "market": {
