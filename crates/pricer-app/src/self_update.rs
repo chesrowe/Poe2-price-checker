@@ -1,0 +1,171 @@
+//! Installing a downloaded release over the running program, and starting
+//! it again. The download and its checks are `pricer_net::update`'s.
+//!
+//! Windows lets a running exe be renamed but not overwritten, so the new
+//! program is written beside it, the running one is renamed out of the way
+//! (`poe2-pricer.exe.old`) and the new one takes its name. The old file is
+//! deleted by the next start, once nothing runs from it.
+#![cfg_attr(not(windows), allow(dead_code))]
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// The hidden flag a restarted program is given: wait for the process with
+/// this id (the one being replaced) to end before starting.
+pub const WAIT_FOR: &str = "--wait-for";
+
+/// How often the overlay asks GitHub for a newer release.
+pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
+fn with_suffix(exe: &Path, suffix: &str) -> PathBuf {
+    let mut name = exe.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Where the replaced program is kept until the next start.
+pub fn old_file(exe: &Path) -> PathBuf {
+    with_suffix(exe, ".old")
+}
+
+/// Whether `exe` is a build in a Cargo `target` folder: the updater leaves
+/// those alone (git and cargo update them).
+pub fn is_dev_build(exe: &Path) -> bool {
+    exe.parent()
+        .into_iter()
+        .flat_map(Path::ancestors)
+        .any(|dir| {
+            dir.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("target"))
+        })
+}
+
+/// Puts `program` in `exe`'s place. On an error `exe` is what it was.
+pub fn install(exe: &Path, program: &[u8]) -> io::Result<()> {
+    let new = with_suffix(exe, ".new");
+    let old = old_file(exe);
+    std::fs::write(&new, program)?;
+    // An old one left from an update whose program is still running can't
+    // be deleted: then this one can't be made either.
+    if let Err(e) = remove_if_there(&old) {
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(exe, &old) {
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&new, exe) {
+        // Put the running one back.
+        let _ = std::fs::rename(&old, exe);
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn remove_if_there(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    }
+}
+
+/// Deletes what an update left beside `exe`: whether there was an old
+/// program (this start is the first since an update).
+pub fn clean_up(exe: &Path) -> bool {
+    let _ = remove_if_there(&with_suffix(exe, ".new"));
+    let old = old_file(exe);
+    if !old.exists() {
+        return false;
+    }
+    if let Err(e) = std::fs::remove_file(&old) {
+        tracing::warn!(error = %e, path = %old.display(), "could not delete the replaced program");
+    }
+    true
+}
+
+/// The arguments to start the program again with: this run's own, less any
+/// earlier [`WAIT_FOR`], then [`WAIT_FOR`] this process.
+pub fn restart_args(args: impl IntoIterator<Item = OsString>, pid: u32) -> Vec<OsString> {
+    let mut out = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == WAIT_FOR {
+            args.next();
+            continue;
+        }
+        if !arg.to_str().is_some_and(|a| a.starts_with("--wait-for=")) {
+            out.push(arg);
+        }
+    }
+    out.push(WAIT_FOR.into());
+    out.push(pid.to_string().into());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_under_a_target_folder_are_left_alone() {
+        assert!(is_dev_build(Path::new(
+            "F:/GitHub/Poe2-price-checker/target/release/poe2-pricer.exe"
+        )));
+        assert!(is_dev_build(Path::new(
+            "/repo/target/harness/release/poe2-pricer.exe"
+        )));
+        assert!(is_dev_build(Path::new(
+            "/repo/Target/debug/poe2-pricer.exe"
+        )));
+        assert!(!is_dev_build(Path::new("/drive/My Drive/poe2-pricer.exe")));
+        assert!(
+            !is_dev_build(Path::new("/apps/target")),
+            "the exe's own name doesn't count"
+        );
+        assert!(!is_dev_build(Path::new("/apps/targets/poe2-pricer.exe")));
+    }
+
+    #[test]
+    fn the_new_program_takes_the_place_of_the_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("poe2-pricer.exe");
+        std::fs::write(&exe, b"old").unwrap();
+        // One left from an earlier update goes.
+        std::fs::write(old_file(&exe), b"older").unwrap();
+        install(&exe, b"new").unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(std::fs::read(old_file(&exe)).unwrap(), b"old");
+        assert!(!with_suffix(&exe, ".new").exists());
+
+        assert!(clean_up(&exe), "the first start after an update");
+        assert!(!old_file(&exe).exists());
+        assert!(!clean_up(&exe), "and only the first");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_failed_install_leaves_the_program_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        // No program there to move aside.
+        let exe = dir.path().join("poe2-pricer.exe");
+        assert!(install(&exe, b"new").is_err());
+        assert!(!exe.exists());
+        assert!(!with_suffix(&exe, ".new").exists(), "nothing left behind");
+        // A folder that isn't there: nothing can be written.
+        let gone = dir.path().join("gone").join("poe2-pricer.exe");
+        assert!(install(&gone, b"new").is_err());
+    }
+
+    #[test]
+    fn a_restart_keeps_the_arguments_and_waits_for_this_process() {
+        let args = ["--config", "c.toml", WAIT_FOR, "7", "--wait-for=8"].map(OsString::from);
+        assert_eq!(
+            restart_args(args, 42),
+            ["--config", "c.toml", WAIT_FOR, "42"].map(OsString::from)
+        );
+        assert_eq!(restart_args([], 1), [WAIT_FOR, "1"].map(OsString::from));
+    }
+}
