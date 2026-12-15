@@ -37,7 +37,9 @@ set). If there is a newer one, it downloads that release's
 what GitHub publishes, and puts it in place of the running exe (the old one
 is kept as `poe2-pricer.exe.old` until the next start deletes it). It then
 restarts into the new version as soon as no price panel, Settings or Market
-window is open and no live alert is running. The tray icon's "Check for
+window is open and no live alert is running. When it starts again, a small panel
+says "Updated to version x.y.z." with a "What's new" link to the release's
+notes, and closes by itself after 20 seconds. The tray icon's "Check for
 updates" asks at once, and Settings then offers "Update now". Turn the
 automatic updates off with "Install updates by themselves" in Settings
 (`auto_update = false`). A build run from a Cargo `target` folder is never

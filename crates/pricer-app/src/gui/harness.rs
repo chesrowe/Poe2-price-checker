@@ -1510,7 +1510,7 @@ fn ready(app: &App) -> bool {
         Content::Planned { searching, .. } | Content::Trade { searching, .. } => !searching,
         Content::Ninja { bulk, .. } => !matches!(bulk, Bulk::Asking),
         Content::Market => app.market.settled(),
-        Content::Settings | Content::Error { .. } => true,
+        Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }
 
@@ -1554,6 +1554,9 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             } => json!({ "kind": "error", "message": message, "blocked": blocked }),
             Content::Market => json!({ "kind": "market" }),
             Content::Settings => json!({ "kind": "settings" }),
+            Content::Notice { text, url, .. } => {
+                json!({ "kind": "notice", "text": text, "url": url })
+            }
         };
         json!({
             "check": o.id,

@@ -326,8 +326,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] **Automatic updates** (once two releases carry the bare exe): run
       the older release's exe from a writable folder outside any `target`
       folder, with a contact email set. Within a minute (no panel or
-      Settings open) it replaces itself and restarts: the tray icon's tooltip
-      shows the new version, the log says "update installed"
+      Settings open) it replaces itself and restarts: a panel says
+      "Updated to version x.y.z." (its "What's new" opens the release) and
+      closes after 20 s, the tray icon's tooltip shows the new version, the log says "update installed"
       then (in the new run) "updated", and `poe2-pricer.exe.old` is gone.
       With Settings open it waits, and restarts once it is closed.
 - [ ] "Update now" in Settings after "Check for updates" finds a newer
