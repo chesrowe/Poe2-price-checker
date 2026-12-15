@@ -10,8 +10,9 @@ Clipboard text of items, as the game's advanced copy (Ctrl+Alt+C) gives it.
 - `currency_exalted_stack.txt`, `unique_corrupted_headhunter.txt` and
   `rare_jewel_multiline_stat.txt` are **hand-written** to cover a currency
   stack, a corrupted unique with flavour text and a stat that spans two lines.
-  `unidentified_unique_ring.txt` (an unidentified unique Gold Ring) is
-  hand-written too.
+  `unidentified_unique_ring.txt` (an unidentified unique Gold Ring) and
+  `unique_andvarius.txt` (one the stand-in poe.ninja prices, for the harness)
+  are hand-written too.
   `rare_ruby_ring.txt` and `rare_cultist_gauntlets.txt` are hand-written for
   the harness suite (`scripts/harness/`): a ring and gloves to set against
   the gear of `fixtures/pob/build.xml`.

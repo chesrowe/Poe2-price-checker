@@ -1,0 +1,45 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/unique_andvarius.txt
+---
+{
+  "class": "Rings",
+  "rarity": "Unique",
+  "name": "Andvarius",
+  "base_type": "Gold Ring",
+  "item_level": 74,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "requirements": {
+    "level": 20
+  },
+  "mods": [
+    {
+      "kind": "implicit",
+      "lines": [
+        {
+          "text": "8% increased Rarity of Items found",
+          "rolls": [
+            {
+              "value": 8.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "text_sections": [
+    "76% increased Rarity of Items found\n-10% to all Elemental Resistances",
+    "It is said that the greatest treasure is the one never found."
+  ]
+}

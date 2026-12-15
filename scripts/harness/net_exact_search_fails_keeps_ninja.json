@@ -1,8 +1,8 @@
 {
-  "about": "Sixth audit, finding 1: \"Search exact rolls\" on a unique that fails keeps poe.ninja's price and the button, and says why.",
+  "about": "Sixth audit, finding 1: \"Search exact rolls\" on a unique (Andvarius, which the stand-in poe.ninja prices) that fails keeps poe.ninja's price and the button, and says why.",
   "steps": [
     {
-      "price": "../../fixtures/items/ee2_unique_item.txt"
+      "price": "../../fixtures/items/unique_andvarius.txt"
     },
     {
       "wait": "ready"
