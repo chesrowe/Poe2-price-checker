@@ -570,7 +570,9 @@ you by 10%)". Life, mana, each resistance, the attributes, spirit, movement
 speed and an armour piece's defences are added up from both items' mods;
 PoB's own numbers for the character say when a lost resistance drops below
 its cap, or an attribute below what the gear needs. Hover the worn item's
-name for its mods. Import your character in PoB and save the build: the app
+name for its mods. Weapon damage isn't added up here ("no change to life,
+resistances or attributes" says only that): the PoB line below has it.
+Import your character in PoB and save the build: the app
 uses the newest build in `Documents\Path of Building (PoE2)\Builds` that
 wears anything (or the one `pob_build` names), and reads it again whenever
 PoB saves it, so the next price check shows your new gear. Below the
@@ -583,9 +585,11 @@ its sign-in) are never opened. Settings shows which build is in use;
 
 **DPS, from Path of Building itself:** with PoB installed, the panel also
 shows what PoB's own calculation says the item does in each slot it could
-go in: "PoB, Ring 1: -6.8% DPS (253,606 -> 236,280) · +23 Total Life
-(+1.2%)", for the main skill your build has selected (Full DPS when the
-build uses it). Hover the line for every change PoB lists, as its item
+go in: "PoB, Ring 1, for Lightning Arrow: -6.8% DPS (253,606 -> 236,280) ·
++23 Total Life (+1.2%)", for the main skill your build has selected (Full
+DPS when the build uses it), named on the line. "DPS unchanged" for a
+weapon usually means that skill's damage doesn't come from the weapon
+(Thorns, say): pick your attack as the main skill in PoB and save. Hover the line for every change PoB lists, as its item
 tooltip does. The app runs your installed PoB without its window, in a
 helper process (`poe2-pricer pob-calc`, started when the overlay starts),
 with PoB's own Lua runtime: nothing of PoB is shipped, and when PoB updates

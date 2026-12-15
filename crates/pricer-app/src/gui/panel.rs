@@ -1751,7 +1751,11 @@ fn versus_worn(ui: &mut Ui, y: &Yours) {
                 }
             });
         if y.deltas.is_empty() {
-            ui.label(RichText::new("· the same totals").small().color(MUTED));
+            ui.label(
+                RichText::new(format!("· {}", pricer_core::pob::NO_TOTALS_CHANGE))
+                    .small()
+                    .color(MUTED),
+            );
         }
         for (i, d) in y.deltas.iter().enumerate() {
             let sep = if i == 0 { ":" } else { "·" };
@@ -1805,7 +1809,7 @@ fn pob_slot(ui: &mut Ui, answer: &CalcAnswer, s: &CalcSlot) {
     let row = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 1.0);
         ui.label(
-            RichText::new(format!("PoB, {}", s.slot))
+            RichText::new(format!("{}:", answer.slot_label(s)))
                 .small()
                 .color(MUTED),
         );

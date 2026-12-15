@@ -294,7 +294,7 @@ pub fn run(
         for y in compared {
             println!("\nvs your {} ({}):", y.slot, y.item.title());
             if y.deltas.is_empty() {
-                println!("  the same totals");
+                println!("  {}", pob::NO_TOTALS_CHANGE);
             }
             for d in &y.deltas {
                 match &d.note {
