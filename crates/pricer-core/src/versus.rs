@@ -152,7 +152,7 @@ pub fn compare(plan: &QueryPlan, listing: &ItemDetails) -> Versus {
     let mut stats = Vec::new();
     if let Some(d) = plan.dps.as_ref().filter(|d| d.enabled) {
         let (name, value) = match d.kind {
-            DpsKind::Pdps => ("Physical DPS", listing.pdps),
+            DpsKind::Pdps => ("Physical DPS at 20% quality", listing.pdps),
             DpsKind::Edps => ("Elemental DPS", listing.edps),
         };
         stats.push(StatVersus {
@@ -284,6 +284,48 @@ mod tests {
         "+57 to Accuracy Rating",
         "15% increased Light Radius",
     ];
+
+    /// The two recorded Glass Shanks, each set against its own listing: the
+    /// site's physical DPS is at 20% quality (9-18 at 0% is 11-22 there:
+    /// 30.53, not 24.98), so the same item must compare as the same. Fifth
+    /// audit, finding 5.
+    #[test]
+    fn a_weapon_compared_with_its_own_listing_is_the_same() {
+        let json = include_str!("../../../fixtures/http/trade/fetch_recorded.json");
+        let fetched: crate::trade::FetchResponse = serde_json::from_str(json).unwrap();
+        let texts = [
+            "Item Class: Daggers\nRarity: Rare\nGrim Sever\nGlass Shank\n--------\n\
+             Physical Damage: 9-18 (augmented)\nCold Damage: 2-3 (augmented)\n\
+             Critical Hit Chance: 15.00%\nAttacks per Second: 1.85\n--------\n\
+             Item Level: 10\n--------\nAdds 5 to 11 Physical Damage\n\
+             Adds 2 to 3 Cold Damage\n+21 to Accuracy Rating\n+7 to Intelligence\n",
+            "Item Class: Daggers\nRarity: Rare\nBrimstone Barb\nGlass Shank\n--------\n\
+             Physical Damage: 6-10 (augmented)\nFire Damage: 2-5 (augmented)\n\
+             Cold Damage: 2-4 (augmented)\n\
+             Critical Hit Chance: 15.00%\nAttacks per Second: 1.85\n--------\n\
+             Item Level: 10\n--------\n44% increased Physical Damage\n\
+             Adds 2 to 5 Fire Damage\nAdds 2 to 4 Cold Damage\n\
+             Causes 30% increased Stun Buildup\n",
+        ];
+        for (text, result) in texts.iter().zip(&fetched.result) {
+            let item = crate::parse::parse(text).unwrap();
+            let options = QueryOptions::from_config(&crate::Config::default(), None);
+            let mut plan = build(&item, &options);
+            let listing = result.as_ref().unwrap().item.details();
+            let dps = plan.dps.as_mut().unwrap();
+            assert_eq!(dps.kind, DpsKind::Pdps);
+            dps.enabled = true;
+            plan.stats.iter_mut().for_each(|s| s.enabled = false);
+            let v = compare(&plan, &listing);
+            assert_eq!(
+                (v.stats[0].ours, v.stats[0].theirs),
+                (listing.pdps.unwrap(), listing.pdps),
+                "{text}"
+            );
+            assert_eq!(v.verdict, Some(Verdict::Same), "{:#?}", v.stats);
+            assert_eq!(v.likeness(), 1.0);
+        }
+    }
 
     #[test]
     fn the_same_rolls_are_the_same() {

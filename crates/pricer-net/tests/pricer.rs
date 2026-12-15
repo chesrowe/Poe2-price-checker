@@ -521,6 +521,55 @@ async fn an_unidentified_unique_lists_the_uniques_it_could_be_with_their_prices(
     );
 }
 
+/// A unique overview in another primary currency than the Currency
+/// overview's (each is kept an hour on its own, so a switch on poe.ninja's
+/// side mixes them): its values are converted, not taken as the Currency
+/// overview's primary. Fifth audit, finding 8.
+#[tokio::test]
+async fn an_unidentified_unique_s_prices_are_converted_from_their_own_currency() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    // The rates are in divines (908 ex each); these are in exalted.
+    let rings = r#"{"core":{"primary":"exalted"},"lines":[
+        {"name":"Perandus Seal","baseType":"Gold Ring","primaryValue":9.08,"listingCount":40},
+        {"name":"Ventor's Gamble","baseType":"Gold Ring","primaryValue":454,"listingCount":5},
+        {"name":"Andvarius","baseType":"Gold Ring","primaryValue":2270,"listingCount":12}]}"#;
+    Mock::given(method("GET"))
+        .and(path(UNIQUES))
+        .and(query_param("type", "UniqueAccessories"))
+        .respond_with(json(rings))
+        .expect(1)
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/stats"))
+        .respond_with(json(fixture("http/trade", "stats.json")))
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json(r#"{"id":"un","result":[],"total":0}"#))
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let ring = item(&fixture("items", "unidentified_unique_ring.txt"));
+
+    let quote = trade_quote(pricer.check(&ring).await.unwrap());
+    let could_be: Vec<(&str, Option<String>)> = quote
+        .could_be
+        .iter()
+        .map(|c| (c.name.as_str(), c.price.as_ref().map(ToString::to_string)))
+        .collect();
+    assert_eq!(
+        could_be,
+        [
+            ("Andvarius", Some("2.5 div".to_owned())),
+            ("Ventor's Gamble", Some("454 ex".to_owned())),
+            ("Perandus Seal", Some("9.08 ex".to_owned())),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_league_poe_ninja_doesnt_track_goes_to_the_trade_site() {
     let sites = Sites::new().await;

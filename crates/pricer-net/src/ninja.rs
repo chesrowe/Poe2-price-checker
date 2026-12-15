@@ -1,11 +1,12 @@
 //! The poe.ninja client: leagues, exchange and unique overviews.
 //!
-//! Every answer is kept on disk with its ETag. An entry younger than
+//! Every answer is kept on disk with its ETag (and in memory, for when the
+//! disk can't take it). An entry younger than
 //! [`MAX_AGE`] is used without asking; an older one is asked for with
 //! `If-None-Match`. No more than [`HOURLY_BUDGET`] requests go out an hour:
 //! past that, or when poe.ninja fails, an old answer is used if there is one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -56,6 +57,9 @@ pub struct NinjaClient {
     disk: DiskCache,
     budget: Mutex<Limiter>,
     sent: AtomicU64,
+    /// Every answer this client got or read, by key: what the disk holds,
+    /// and what it couldn't take.
+    memory: Mutex<HashMap<String, DiskEntry>>,
 }
 
 impl NinjaClient {
@@ -86,20 +90,48 @@ impl NinjaClient {
             disk,
             budget: Mutex::new(budget),
             sent: AtomicU64::new(0),
+            memory: Mutex::default(),
         })
     }
 
     /// Keeps the budget's use for the next run (written outside the lock).
-    fn keep_budget(&self) {
+    fn keep_budget(&self) -> std::io::Result<()> {
         let snapshot = self
             .budget
             .lock()
             .unwrap()
             .snapshot(Instant::now(), SystemTime::now());
         let json = serde_json::to_vec(&snapshot).expect("a snapshot always serializes");
-        if let Err(e) = self.disk.write_file(BUDGET_FILE, &json) {
+        let kept = self.disk.write_file(BUDGET_FILE, &json);
+        if let Err(e) = &kept {
             tracing::warn!(error = %e, "could not keep poe.ninja's budget");
         }
+        kept
+    }
+
+    /// The answer kept under `key`: this run's, else the disk's.
+    fn kept(&self, key: &str) -> Option<DiskEntry> {
+        if let Some(entry) = self.memory.lock().unwrap().get(key) {
+            return Some(entry.clone());
+        }
+        let entry = self.disk.get(key)?;
+        self.memory
+            .lock()
+            .unwrap()
+            .insert(key.to_owned(), entry.clone());
+        Some(entry)
+    }
+
+    /// Keeps an answer on disk and in memory (memory alone if the disk
+    /// can't take it: it is still not asked for again for the hour).
+    fn keep(&self, key: &str, entry: &DiskEntry) {
+        if let Err(e) = self.disk.put(key, entry) {
+            tracing::warn!(key, error = %e, "could not cache a poe.ninja answer");
+        }
+        self.memory
+            .lock()
+            .unwrap()
+            .insert(key.to_owned(), entry.clone());
     }
 
     /// How long until `key` may be asked for again, if it failed lately.
@@ -182,19 +214,21 @@ impl NinjaClient {
         .await
     }
 
-    async fn get<T: DeserializeOwned>(
+    async fn get<T: Answer>(
         &self,
         key: &str,
         path: &[&str],
         query: &[(&str, &str)],
     ) -> Result<Aged<T>, NetError> {
-        let cached = self.disk.get(key);
-        if let Some(entry) = &cached
-            && entry.age() < MAX_AGE
-            && let Ok(value) = read(entry)
-        {
-            return Ok(value);
-        }
+        // Only a kept answer that reads counts: one that doesn't (an older
+        // version's) is asked for afresh, without its ETag.
+        let cached = self
+            .kept(key)
+            .and_then(|entry| Some((read::<T>(&entry).ok()?, entry)));
+        let cached = match cached {
+            Some((value, entry)) if entry.age() < MAX_AGE => return Ok(value),
+            other => other,
+        };
         // Failed a moment ago: not asked again yet (it would fail again, and
         // use up the hour's budget the other answers need).
         let refreshed = match self.failed_wait(key) {
@@ -203,13 +237,17 @@ impl NinjaClient {
                 retry_in,
             }),
             None => {
-                let refreshed = self.refresh(key, path, query, cached.as_ref()).await;
+                let refreshed = self
+                    .refresh::<T>(key, path, query, cached.as_ref().map(|(_, e)| e))
+                    .await;
                 // Not for a request poe.ninja never got (the budget refused
                 // it, or no connection opened): with the network back, "Try
                 // again" asks at once.
                 let asked = !matches!(
                     &refreshed,
-                    Err(NetError::RateLimited { .. } | NetError::Unreachable { .. })
+                    Err(NetError::RateLimited { .. }
+                        | NetError::Unreachable { .. }
+                        | NetError::CacheUnwritable { .. })
                 );
                 if asked {
                     self.note_failure(key, refreshed.is_err());
@@ -217,26 +255,27 @@ impl NinjaClient {
                 refreshed
             }
         };
-        match refreshed {
-            Ok(entry) => read(&entry),
-            Err(e) => match cached.as_ref().map(read) {
-                // An old answer beats none.
-                Some(Ok(old)) => {
-                    tracing::info!(key, error = %e, "using an old poe.ninja answer");
-                    Ok(old)
-                }
-                _ => Err(e),
-            },
+        match (refreshed, cached) {
+            (Ok(fresh), _) => Ok(fresh),
+            // An old answer beats none.
+            (Err(e @ NetError::CacheUnwritable { .. }), _) | (Err(e), None) => Err(e),
+            (Err(e), Some((old, _))) => {
+                tracing::info!(key, error = %e, "using an old poe.ninja answer");
+                Ok(old)
+            }
         }
     }
 
-    async fn refresh(
+    /// Asks poe.ninja for `key` (with `cached`'s ETag, a kept answer that
+    /// reads) and keeps the answer if it reads as `T`: one that doesn't is
+    /// a failure, never kept in place of a good one.
+    async fn refresh<T: Answer>(
         &self,
         key: &str,
         path: &[&str],
         query: &[(&str, &str)],
         cached: Option<&DiskEntry>,
-    ) -> Result<DiskEntry, NetError> {
+    ) -> Result<Aged<T>, NetError> {
         let reserved_at = {
             let mut budget = self.budget.lock().unwrap();
             let now = Instant::now();
@@ -245,7 +284,15 @@ impl NinjaClient {
                 .map_err(|l| crate::trade::limited(l, SERVICE))?;
             now + wait
         };
-        self.keep_budget();
+        // The next run must know this request went (rule 6): without the
+        // budget on disk, each run would start the hour afresh.
+        if let Err(e) = self.keep_budget() {
+            self.budget.lock().unwrap().cancel(reserved_at);
+            return Err(NetError::CacheUnwritable {
+                service: SERVICE,
+                message: format!("{}: {e}", self.disk.dir().display()),
+            });
+        }
 
         let mut url = self.base.clone();
         url.path_segments_mut()
@@ -270,7 +317,7 @@ impl NinjaClient {
             // poe.ninja, so it doesn't count against the hour.
             Err(e) if e.is_connect() => {
                 self.budget.lock().unwrap().cancel(reserved_at);
-                self.keep_budget();
+                let _ = self.keep_budget();
                 return Err(NetError::Unreachable {
                     service: SERVICE,
                     message: e.without_url().to_string(),
@@ -282,13 +329,12 @@ impl NinjaClient {
         if response.status() == StatusCode::NOT_MODIFIED
             && let Some(cached) = cached
         {
-            return self
-                .disk
-                .touch(key, cached)
-                .map_err(|e| NetError::Unexpected {
-                    service: SERVICE,
-                    message: e.to_string(),
-                });
+            let fresh = DiskEntry {
+                fetched_at: SystemTime::now(),
+                ..cached.clone()
+            };
+            self.keep(key, &fresh);
+            return read(&fresh);
         }
         let etag = response
             .headers()
@@ -302,28 +348,61 @@ impl NinjaClient {
                 status: status.as_u16(),
             });
         }
-        // Keep only what reads, so a broken answer never replaces a good one.
-        serde_json::from_str::<serde_json::Value>(&body).map_err(|e| NetError::Unexpected {
-            service: SERVICE,
-            message: e.to_string(),
-        })?;
         let entry = DiskEntry {
             body,
             etag,
             fetched_at: SystemTime::now(),
         };
-        if let Err(e) = self.disk.put(key, &entry) {
-            tracing::warn!(key, error = %e, "could not cache a poe.ninja answer");
-        }
-        Ok(entry)
+        // Keep only what reads as the answer asked for, so a broken one (or
+        // JSON of another shape) never replaces a good one.
+        let value = read(&entry)?;
+        self.keep(key, &entry);
+        Ok(value)
     }
 }
 
-fn read<T: DeserializeOwned>(entry: &DiskEntry) -> Result<Aged<T>, NetError> {
-    let value = serde_json::from_str(&entry.body).map_err(|e| NetError::Unexpected {
+/// What poe.ninja answers: its types read leniently (every field has a
+/// default), so a body must also look like the answer, or a maintenance
+/// note (`{"message": ...}`) would read as an empty overview.
+trait Answer: DeserializeOwned {
+    fn looks_right(json: &serde_json::Value) -> bool;
+}
+
+impl Answer for Vec<NinjaLeague> {
+    fn looks_right(json: &serde_json::Value) -> bool {
+        json.is_array()
+    }
+}
+
+/// An overview has its lines, if none (a league with no market yet).
+fn has_lines(json: &serde_json::Value) -> bool {
+    json.get("lines").is_some_and(serde_json::Value::is_array)
+}
+
+impl Answer for ExchangeOverview {
+    fn looks_right(json: &serde_json::Value) -> bool {
+        has_lines(json)
+    }
+}
+
+impl Answer for ItemOverview {
+    fn looks_right(json: &serde_json::Value) -> bool {
+        has_lines(json)
+    }
+}
+
+fn read<T: Answer>(entry: &DiskEntry) -> Result<Aged<T>, NetError> {
+    let unexpected = |message: String| NetError::Unexpected {
         service: SERVICE,
-        message: e.to_string(),
-    })?;
+        message,
+    };
+    let json: serde_json::Value =
+        serde_json::from_str(&entry.body).map_err(|e| unexpected(e.to_string()))?;
+    if !T::looks_right(&json) {
+        let start: String = entry.body.chars().take(80).collect();
+        return Err(unexpected(format!("not the answer asked for: {start}")));
+    }
+    let value = T::deserialize(json).map_err(|e| unexpected(e.to_string()))?;
     Ok(Aged {
         value,
         fetched_at: entry.fetched_at,

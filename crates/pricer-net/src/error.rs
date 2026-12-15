@@ -62,6 +62,16 @@ pub enum NetError {
     /// poe.ninja doesn't track the trade league, so it has no market for it.
     #[error("poe.ninja has no prices for {league}")]
     NoNinjaLeague { league: String },
+    /// The cache folder can't be written, so the limits the next run must
+    /// keep to (a 429's wait, poe.ninja's hourly budget) would be lost:
+    /// nothing is sent until it can be (rules 4 and 6).
+    #[error(
+        "can't write the cache folder ({message}), where {service}'s limits are kept; nothing is sent to it until the folder can be written"
+    )]
+    CacheUnwritable {
+        service: &'static str,
+        message: String,
+    },
     /// The response wasn't the JSON expected; the API may have changed.
     #[error("{service} sent something unexpected: {message}")]
     Unexpected {

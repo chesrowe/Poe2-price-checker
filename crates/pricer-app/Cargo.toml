@@ -41,6 +41,7 @@ embed-resource.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
+tracing-log = "0.2"
 wiremock.workspace = true
 
 [lints]

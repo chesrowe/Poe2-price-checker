@@ -228,8 +228,28 @@ pub struct Market {
     /// Only rows whose name holds this.
     pub filter: String,
     pub boards: HashMap<&'static str, Loaded>,
+    /// The settings `boards` were asked with: another league or display
+    /// currency drops them (see [`Market::use_settings`]).
+    pub boards_for: BoardsFor,
     /// The button, while it is being dragged.
     pub grab: Option<super::win::Grab>,
+}
+
+/// The settings a board depends on: the league it is of, and the currency
+/// its prices are shown in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardsFor {
+    pub league: String,
+    pub display: String,
+}
+
+impl BoardsFor {
+    pub fn of(config: &pricer_core::Config) -> Self {
+        Self {
+            league: config.league.clone(),
+            display: config.display_currency.clone(),
+        }
+    }
 }
 
 impl Market {
@@ -243,6 +263,7 @@ impl Market {
             moves: Vec::new(),
             baselines_changed: false,
             live: Vec::new(),
+            boards_for: BoardsFor::default(),
             convert_amount: 1.0,
             convert_from: "divine".to_owned(),
             convert_to: "exalted".to_owned(),
@@ -254,6 +275,33 @@ impl Market {
     }
 
     /// The worker's answer for a tab.
+    /// Boards for these settings from now on: another league or display
+    /// currency drops the boards loaded (they are asked for again), so the
+    /// tabs never show the old league's prices and the price-move alerts
+    /// never set one league's price against another's.
+    pub fn use_settings(&mut self, settings: BoardsFor) {
+        if self.boards_for == settings {
+            return;
+        }
+        self.boards_for = settings;
+        self.boards.clear();
+        self.recheck();
+    }
+
+    /// A tab's answer, made with the settings `made_for` (`None`: no pricer
+    /// was ready): dropped if those are no longer the settings in use.
+    pub fn answered_for(
+        &mut self,
+        tab: &'static Tab,
+        made_for: Option<BoardsFor>,
+        result: Result<Box<MarketQuote>, String>,
+    ) {
+        if made_for.is_some_and(|f| f != self.boards_for) {
+            return;
+        }
+        self.answered(tab, result);
+    }
+
     pub fn answered(&mut self, tab: &'static Tab, result: Result<Box<MarketQuote>, String>) {
         let now = Instant::now();
         match (result, self.boards.get_mut(tab.kind)) {
@@ -1347,6 +1395,67 @@ mod tests {
             key_rates: None,
             age: Duration::ZERO,
         })
+    }
+
+    /// A Ritual board of `league` with one omen worth `divines`.
+    fn omen_board_of(league: &str, divines: f64) -> Box<MarketQuote> {
+        let mut quote = omen_board(divines);
+        quote.league = league.to_owned();
+        quote
+    }
+
+    fn settings(league: &str) -> BoardsFor {
+        BoardsFor {
+            league: league.to_owned(),
+            display: "divine".to_owned(),
+        }
+    }
+
+    /// A league saved in Settings: the old league's boards go, an answer
+    /// asked for before the change is dropped, and the new league's prices
+    /// start new marks, with no move flagged. Fifth audit, finding 7.
+    #[test]
+    fn another_league_drops_the_boards_and_flags_no_move() {
+        let mut m = Market::new();
+        m.favourites = vec!["Ritual:omen-of-light".to_owned()];
+        m.alert_pct = 15;
+        m.use_settings(settings("Old"));
+        let tab = m.wanted().unwrap();
+        m.answered_for(tab, Some(settings("Old")), Ok(omen_board_of("Old", 1.0)));
+        assert!(m.moves.is_empty());
+        assert_eq!(m.baselines.league, "Old");
+
+        m.use_settings(settings("New"));
+        assert!(m.boards.is_empty(), "the old league's boards go");
+        assert!(m.moves.is_empty());
+        // Asked for again, for the new league.
+        let tab = m.wanted().unwrap();
+        assert_eq!(tab.kind, "Ritual");
+        // The old pricer's answer, on its way when the league changed.
+        m.answered_for(tab, Some(settings("Old")), Ok(omen_board_of("Old", 1.0)));
+        assert!(
+            matches!(m.boards.get("Ritual"), Some(Loaded::Asking)),
+            "dropped: still asking for the new league's"
+        );
+        m.answered_for(tab, Some(settings("New")), Ok(omen_board_of("New", 1.4)));
+        assert!(m.moves.is_empty(), "40% above the old league's is no move");
+        assert_eq!(m.baselines.league, "New");
+        assert_eq!(m.baselines.seen["Ritual:omen-of-light"], divines(1.4));
+
+        // Another display currency drops the boards too.
+        m.use_settings(BoardsFor {
+            league: "New".to_owned(),
+            display: "exalted".to_owned(),
+        });
+        assert!(m.boards.is_empty());
+        // The same settings again change nothing.
+        let tab = m.wanted().unwrap();
+        m.answered(tab, Ok(omen_board_of("New", 1.4)));
+        m.use_settings(BoardsFor {
+            league: "New".to_owned(),
+            display: "exalted".to_owned(),
+        });
+        assert!(m.boards.contains_key("Ritual"));
     }
 
     #[test]

@@ -206,6 +206,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       item's own "increased Energy Shield" (302 ES at 5% with 101% increased
       is 345, quality alone; counting the mod would give 324). So the
       audit's "defence at 20% quality" finding was wrong: nothing to fix.
+- [ ] The trade site's physical DPS filter uses its 20%-quality number, as
+      `extended.pdps` is (fifth audit, finding 5; the app now filters on
+      it): one live search for a weapon under 20% quality with a minimum
+      between its raw and its 20% value should find it.
+- [ ] On Windows, `cargo test -p pricer-app` runs the Market's
+      `another_league_drops_the_boards_and_flags_no_move` (fifth audit,
+      finding 7; written and compiled for Windows, not run: Wine fails in
+      the build container). In the overlay: star a row, change the league
+      in Settings, and the Market's tabs show the new league's prices with
+      no move flagged.
+- [ ] A hotkey of `CommandOrCtrl+Alt+C` is refused by Settings and in
+      `config.toml` (fifth audit, finding 2).
 - [x] "Reduced"/"less" stats the site words that way are stored positive:
       live on 2026-12-14 (`reduced_stats_are_counted_which_way_round`),
       `min 1` finds 2,781 helmets with "reduced Effect of Chill on you", 91

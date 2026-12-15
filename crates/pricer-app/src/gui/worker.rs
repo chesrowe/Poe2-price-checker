@@ -64,6 +64,8 @@ pub enum ToUi {
     /// A "Market at a glance" tab's answer.
     Market {
         tab: &'static pricer_core::market::Tab,
+        /// The settings it was asked with (`None`: no pricer was ready).
+        made_for: Option<super::market::BoardsFor>,
         result: Result<Box<MarketQuote>, String>,
     },
     /// The check `id`'s item picture is in the cache (`None`: there is none).
@@ -359,11 +361,19 @@ impl Worker {
         let pricer = self.pricer();
         let worker = Arc::clone(self);
         self.runtime.spawn(async move {
+            let made_for = pricer
+                .as_ref()
+                .ok()
+                .map(|p| super::market::BoardsFor::of(p.config()));
             let result = match pricer {
                 Ok(p) => p.market(tab).await.map(Box::new).map_err(|e| e.to_string()),
                 Err(message) => Err(message),
             };
-            worker.send(ToUi::Market { tab, result });
+            worker.send(ToUi::Market {
+                tab,
+                made_for,
+                result,
+            });
         });
     }
 

@@ -241,6 +241,166 @@ async fn a_broken_answer_is_unavailable_and_never_kept() {
     );
 }
 
+/// A 200 that is JSON but not the answer asked for (a schema change, a
+/// maintenance note): the good answer on disk stays, is used, and the bad
+/// one isn't asked for again at once (rule 6). Fifth audit, finding 3.
+#[tokio::test]
+async fn an_answer_of_the_wrong_shape_is_a_failure_not_a_replacement() {
+    for bad in [r#"{"lines":"soon"}"#, r#"{"message":"maintenance"}"#] {
+        let s = Setup::new().await;
+        let key = "exchange-Early Access-Currency";
+        let good = fixture("exchange_currency.json");
+        s.old_entry(key, &good, Some("W/\"good\""));
+        Mock::given(method("GET"))
+            .and(path(EXCHANGE))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(bad, "application/json")
+                    .insert_header("ETag", "W/\"bad\""),
+            )
+            .mount(&s.server)
+            .await;
+        let ninja = s.client();
+        for call in 0..6 {
+            let answer = ninja.exchange("Early Access", "Currency").await;
+            let answer = answer.unwrap_or_else(|e| panic!("{bad} call {call}: {e}"));
+            assert!(
+                answer.age() > Duration::from_secs(60 * 60),
+                "{bad}: the old one"
+            );
+        }
+        assert_eq!(ninja.requests_sent(), 1, "{bad}: asked once");
+        let kept = s.disk().get(key).unwrap();
+        assert_eq!(kept.body, good, "{bad}");
+        assert_eq!(kept.etag.as_deref(), Some("W/\"good\""), "{bad}");
+
+        // With no good answer to fall back on: an error, and still asked once.
+        let s = Setup::new().await;
+        Mock::given(method("GET"))
+            .and(path(EXCHANGE))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(bad, "application/json"))
+            .mount(&s.server)
+            .await;
+        let ninja = s.client();
+        for _ in 0..6 {
+            assert!(ninja.exchange("Early Access", "Currency").await.is_err());
+        }
+        assert_eq!(
+            ninja.requests_sent(),
+            1,
+            "{bad}: asked once with nothing kept"
+        );
+        assert!(s.disk().get(key).is_none(), "{bad}");
+    }
+}
+
+/// An entry on disk that no longer reads (written by an older version, or
+/// by the bug above) is asked for afresh, without its ETag: a 304 would
+/// only keep what can't be read.
+#[tokio::test]
+async fn an_unreadable_kept_answer_is_asked_for_without_its_etag() {
+    let s = Setup::new().await;
+    let key = "exchange-Early Access-Currency";
+    s.old_entry(key, r#"{"lines":"soon"}"#, Some("W/\"bad\""));
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .and(header("if-none-match", "W/\"bad\""))
+        .respond_with(ResponseTemplate::new(304))
+        .mount(&s.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(json("exchange_currency.json"))
+        .mount(&s.server)
+        .await;
+    let answer = s
+        .client()
+        .exchange("Early Access", "Currency")
+        .await
+        .unwrap();
+    assert!(answer.age() < Duration::from_secs(60), "the new answer");
+    assert_eq!(
+        s.disk().get(key).unwrap().body,
+        fixture("exchange_currency.json")
+    );
+}
+
+/// A cache folder that can't be written (a file in its way, a full disk):
+/// the hour's budget can't be kept for the next run, so nothing is sent,
+/// and the error says why (rule 6). Fifth audit, finding 4.
+#[tokio::test]
+async fn nothing_is_asked_when_the_cache_cant_be_written() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(json("exchange_currency.json"))
+        .mount(&s.server)
+        .await;
+    let blocker = s.dir.path().join("blocker");
+    std::fs::write(&blocker, "a file where the folder goes").unwrap();
+    let mut sent = 0;
+    for _run in 0..3 {
+        let ninja = NinjaClient::new(
+            CONTACT,
+            &s.server.uri(),
+            DiskCache::new(blocker.join("ninja")),
+        )
+        .unwrap();
+        for _ in 0..5 {
+            let err = ninja
+                .exchange("Early Access", "Currency")
+                .await
+                .unwrap_err();
+            assert!(matches!(err, NetError::CacheUnwritable { .. }), "{err:?}");
+            assert!(err.to_string().contains("cache"), "{err}");
+        }
+        sent += ninja.requests_sent();
+    }
+    assert_eq!(sent, 0);
+    assert!(s.server.received_requests().await.unwrap().is_empty());
+}
+
+/// An answer that came but couldn't be stored (the folder filled up after
+/// the budget was kept) is used from memory for the hour, not asked again.
+#[tokio::test]
+async fn an_answer_that_cant_be_stored_is_kept_in_memory() {
+    let key = "exchange-Early Access-Currency";
+    // The file names the entry takes, learned from a cache that works.
+    let names: Vec<_> = {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = DiskCache::new(dir.path());
+        disk.put(
+            key,
+            &DiskEntry {
+                body: "{}".into(),
+                etag: None,
+                fetched_at: SystemTime::now(),
+            },
+        )
+        .unwrap();
+        std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect()
+    };
+    let s = Setup::new().await;
+    // Folders where the entry's files go: they can't be written.
+    for name in &names {
+        std::fs::create_dir_all(s.disk().dir().join(name).join("x")).unwrap();
+    }
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(json("exchange_currency.json"))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    let ninja = s.client();
+    for _ in 0..16 {
+        ninja.exchange("Early Access", "Currency").await.unwrap();
+    }
+    assert_eq!(ninja.requests_sent(), 1);
+}
+
 #[tokio::test]
 async fn no_more_than_the_hourly_budget_goes_out() {
     let s = Setup::new().await;

@@ -351,12 +351,15 @@ impl Pricer {
                 if let Some(p) =
                     price::unique_price(&overview.value, &c.name, Some(base), item.flags.corrupted)
                 {
-                    *v = Some(p.value);
                     c.listing_count = p.listing_count;
+                    // In the overview's own primary: converted to the
+                    // rates' (the Currency overview's) first, as
+                    // `ninja_quote` does; the two may differ.
                     let primary = &overview.value.core.primary;
-                    c.price = rates
-                        .as_ref()
-                        .and_then(|r| r.show(p.value, &self.config.display_currency))
+                    let value = rates.as_ref().and_then(|r| r.to_primary(p.value, primary));
+                    *v = Some(value.unwrap_or(p.value));
+                    c.price = value
+                        .and_then(|v| rates.as_ref()?.show(v, &self.config.display_currency))
                         .or_else(|| {
                             Some(Money {
                                 amount: p.value,

@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use eframe::egui::{self, Color32};
-use global_hotkey::hotkey::HotKey;
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use pricer_core::{Config, ParsedItem};
 use pricer_net::NetError;
@@ -396,6 +396,13 @@ impl App {
                 return false;
             }
         };
+        // And as the parser reads it, whatever the spelling.
+        let copy_keys = HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyC);
+        if hotkey.id() == copy_keys.id() {
+            self.hotkey_status =
+                format!("Hotkey {text} can't be used: it is the copy keys the app sends.");
+            return false;
+        }
         // The same keys written another way: already in place.
         if self.hotkey.is_some_and(|old| old.id() == hotkey.id()) {
             self.hotkey_status = format!("Hotkey {text} is ready.");
@@ -518,7 +525,11 @@ impl App {
             }
             ToUi::IconsReady => self.icons.forget(),
             ToUi::GameUiReady => self.look_stale = true,
-            ToUi::Market { tab, result } => self.market.answered(tab, result),
+            ToUi::Market {
+                tab,
+                made_for,
+                result,
+            } => self.market.answered_for(tab, made_for, result),
             ToUi::Update(result) => {
                 let current = pricer_net::VERSION;
                 let note = match result {
@@ -1230,6 +1241,9 @@ impl App {
             self.market.alert_pct = config.alert_move_pct;
             self.market.recheck();
         }
+        // A league or display currency saved in Settings (or set by a
+        // harness step): the boards loaded are of the old one.
+        self.market.use_settings(market::BoardsFor::of(&config));
         if let Some(tab) = self.market.wanted() {
             self.worker.market(tab);
         }

@@ -644,7 +644,12 @@ fn pick_ids(
         return candidates.to_vec();
     };
     let existing: Vec<&String> = candidates.iter().filter(|id| list.has(id)).collect();
-    if existing.len() > 1 {
+    // Only a local/global pair is narrowed: ids of one locality (EE2's
+    // `# to all Attributes` has two globals) can't be told apart, so all
+    // are searched.
+    let mixed =
+        existing.iter().any(|id| list.is_local(id)) && existing.iter().any(|id| !list.is_local(id));
+    if mixed {
         // The pair's local id is the item's own when the item has that kind
         // of local stat: any on a weapon, defences and block on armour.
         let wanted = existing.iter().any(|id| match local {
@@ -652,14 +657,11 @@ fn pick_ids(
             LocalStats::Weapon => list.is_local(id),
             LocalStats::Armour => list.is_armour_local(id),
         });
-        let fitting: Vec<&String> = existing
-            .iter()
-            .copied()
+        return existing
+            .into_iter()
             .filter(|id| list.is_local(id) == wanted)
+            .cloned()
             .collect();
-        if let Some(first) = fitting.first() {
-            return vec![(*first).clone()];
-        }
     }
     existing.into_iter().cloned().collect()
 }
@@ -696,21 +698,32 @@ fn round_up(v: f64, dp: bool) -> f64 {
 /// The share of its own DPS a weapon's DPS filter asks for.
 const DPS_SHARE: f64 = 0.9;
 
-/// A weapon's physical and elemental DPS, from its property lines.
+/// A weapon's physical and elemental DPS, from its property lines, as the
+/// trade site counts them (`extended.pdps`, `extended.edps`): physical at
+/// 20% quality, each end of the damage scaled as [`at_quality_20`] scales a
+/// defence and rounded (a Glass Shank's 9-18 at 0% is 11-22 on the site:
+/// 30.53 at 1.85 APS, recorded in `fixtures/http/trade/fetch_recorded.json`;
+/// 6-10 is 7-12, 17.58), elemental as it is.
 pub fn weapon_dps(item: &ParsedItem) -> Option<(f64, f64)> {
     let p = &item.properties;
     let aps = p.attacks_per_second.filter(|a| *a > 0.0)?;
+    let f = &item.flags;
+    let modifiable = !(f.corrupted || f.mirrored || f.unmodifiable || f.sanctified);
+    let quality = item.quality.as_ref().map_or(0, |q| q.value);
     let mean = |min: u32, max: u32| f64::from(min + max) / 2.0;
-    let pdps = p.physical_damage.map_or(0.0, |d| mean(d.min, d.max)) * aps;
+    let pdps = p.physical_damage.map_or(0.0, |d| {
+        let q20 = |v: u32| at_quality_20(f64::from(v), quality, modifiable);
+        (q20(d.min) + q20(d.max)) / 2.0
+    }) * aps;
     let edps = p
         .elemental_damage
         .iter()
         .map(|d| mean(d.min, d.max))
         .sum::<f64>()
         * aps;
-    // To one decimal, as the trade site shows DPS.
-    let tenth = |v: f64| (v * 10.0).round() / 10.0;
-    (pdps > 0.0 || edps > 0.0).then_some((tenth(pdps), tenth(edps)))
+    // To two decimals, as the trade site gives DPS.
+    let hundredth = |v: f64| (v * 100.0).round() / 100.0;
+    (pdps > 0.0 || edps > 0.0).then_some((hundredth(pdps), hundredth(edps)))
 }
 
 /// A filter on the weapon's main kind of damage at 90% of its own.
@@ -990,7 +1003,8 @@ mod tests {
         assert!(s.enabled);
         assert_eq!(s.min, Some(52.0));
         let dps = p.dps.unwrap();
-        assert_eq!((dps.kind, dps.value, dps.min), (DpsKind::Pdps, 58.2, 52.0));
+        // 36-61 at 0% quality is 43-73 at 20%, as the site counts it.
+        assert_eq!((dps.kind, dps.value, dps.min), (DpsKind::Pdps, 69.6, 62.0));
     }
 
     #[test]
@@ -1019,6 +1033,40 @@ mod tests {
         let ring = "Item Class: Rings\nRarity: Rare\nX\nPrismatic Ring\n--------\n{ Suffix Modifier \"x\" }\n+57(41-60) to Accuracy Rating";
         let p = build(&parse(ring).unwrap(), &with_list);
         assert_eq!(p.stats[0].trade_ids, ["explicit.stat_803737631"]);
+    }
+
+    /// Two ids for one stat that aren't a local/global pair (EE2 has about
+    /// twenty, `# to all Attributes` among them): which an item carries can't
+    /// be told, so both are searched, with the live list as without it.
+    /// Fifth audit, finding 6.
+    #[test]
+    fn two_ids_of_one_locality_are_both_searched() {
+        let ring = "Item Class: Rings\nRarity: Rare\nX\nPrismatic Ring\n--------\n{ Suffix Modifier \"x\" }\n+7(5-8) to all Attributes";
+        let list = TradeStatList::from_json(
+            r#"{"result":[{"entries":[{"id":"explicit.stat_1379411836","text":"+# to all Attributes"},{"id":"explicit.stat_2897413282","text":"+# to all Attributes"}]}]}"#,
+        )
+        .unwrap();
+        let with_list = QueryOptions {
+            trade_stats: Some(&list),
+            ..options()
+        };
+        let ids = |p: QueryPlan| {
+            p.stats
+                .into_iter()
+                .find(|s| s.text.contains("all Attributes") && s.kind == ModKind::Explicit)
+                .unwrap()
+                .trade_ids
+        };
+        let both = ["explicit.stat_1379411836", "explicit.stat_2897413282"];
+        assert_eq!(ids(plan(ring)), both, "without the list");
+        assert_eq!(
+            ids(build(&parse(ring).unwrap(), &with_list)),
+            both,
+            "with it"
+        );
+        // On a weapon too: neither is local, so neither fits better.
+        let bow = format!("{BOW}{{ Suffix Modifier \"x\" }}\n+7(5-8) to all Attributes");
+        assert_eq!(ids(build(&parse(&bow).unwrap(), &with_list)), both, "a bow");
     }
 
     #[test]
@@ -1329,6 +1377,32 @@ mod tests {
                 ("+40 to maximum Mana", true),
                 ("+30% to Fire Resistance", false),
             ]
+        );
+    }
+
+    /// Physical DPS as the site counts it, at 20% quality; elemental as it
+    /// is. Fifth audit, finding 5.
+    #[test]
+    fn physical_dps_is_filtered_at_20_quality() {
+        let dagger = |quality: &str, flags: &str| {
+            plan(&format!(
+                "Item Class: Daggers\nRarity: Rare\nX\nGlass Shank\n--------\n{quality}Physical Damage: 9-18 (augmented)\nCold Damage: 2-3 (augmented)\nAttacks per Second: 1.85\n--------\nItem Level: 10\n--------\nAdds 5 to 11 Physical Damage\n{flags}"
+            ))
+            .dps
+            .map(|d| (d.kind, d.value, d.min))
+            .unwrap()
+        };
+        // 11-22 on the site: 30.53, and 90% of it.
+        assert_eq!(dagger("", ""), (DpsKind::Pdps, 30.53, 27.0));
+        // 9-18 at 10%: 9.8-19.6 at 20%, so 10-20.
+        assert_eq!(
+            dagger("Quality: +10% (augmented)\n", ""),
+            (DpsKind::Pdps, 27.75, 24.0)
+        );
+        // Corrupted: as it is.
+        assert_eq!(
+            dagger("", "--------\nCorrupted\n"),
+            (DpsKind::Pdps, 24.98, 22.0)
         );
     }
 
