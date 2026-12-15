@@ -151,7 +151,8 @@ impl Session {
 
     fn note(&mut self, what: &str) {
         if let Some(last) = self.log.last_mut() {
-            last.push_str(": ");
+            // "Chaos Orb: removed +6 to Strength; added +14 to Strength".
+            last.push_str(if last.contains(": ") { "; " } else { ": " });
             last.push_str(what);
         }
     }
@@ -181,7 +182,14 @@ impl Session {
         }
         let values: Vec<i64> = m.stats.iter().map(|s| dice.roll(s.min, s.max)).collect();
         self.item.add(m, &values, d);
-        self.note(&format!("added {}", m.name));
+        let added = self
+            .item
+            .mods
+            .iter()
+            .find(|x| x.id.as_deref() == Some(m.id.as_str()))
+            .map(described)
+            .unwrap_or_else(|| m.name.clone());
+        self.note(&format!("added {added}"));
         self.steps.remove(0);
         self.advance(data, pool);
         Ok(())
@@ -216,7 +224,7 @@ impl Session {
         if !self.item.removable().contains(&index) {
             return Err("That mod is fractured".into());
         }
-        let name = self.item.mods[index].name.clone();
+        let name = described(&self.item.mods[index]);
         if ask == Ask::Remove {
             self.item.mods.remove(index);
             self.note(&format!("removed {name}"));
@@ -302,6 +310,16 @@ impl Session {
 
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
+    }
+}
+
+/// A mod as the log names it: its lines with their rolls (`+32 to maximum
+/// Life`), or its name when it has none to show.
+fn described(m: &pool::ItemMod) -> String {
+    if m.lines.is_empty() {
+        m.name.clone()
+    } else {
+        m.lines.join(", ")
     }
 }
 
@@ -434,9 +452,15 @@ mod tests {
             .unwrap();
         assert_eq!(s.item.rarity, Rarity::Rare);
         assert_eq!(s.item.mods.len(), 2);
+        // The log names a mod by its text and roll; one with no text to
+        // show (Str1 has no description here) by its name.
+        let life_line = s.item.mods[0].lines[0].clone();
         assert_eq!(
             s.log,
-            ["Orb of Transmutation: added Life1", "Regal Orb: added Str1"]
+            [
+                format!("Orb of Transmutation: added {life_line}"),
+                "Regal Orb: added Str1".to_owned()
+            ]
         );
         // Undo takes the Regal back.
         assert!(s.undo());
@@ -466,6 +490,11 @@ mod tests {
         assert_eq!((s.ask(), s.item.mods.len()), (Ask::Add, 3));
         s.roll_add(&data, &pool, &d, &mut dice).unwrap();
         assert_eq!((s.ask(), s.item.mods.len()), (Ask::Orb, 4));
+        let chaos = s.log.last().unwrap();
+        assert!(
+            chaos.starts_with("Chaos Orb: removed ") && chaos.contains("; added "),
+            "{chaos}"
+        );
         // Fracturing: four mods, one picked; it then can't be removed.
         s.use_orb(Orb::new(OrbKind::Fracturing, Tier::Normal), &data, &pool)
             .unwrap();
