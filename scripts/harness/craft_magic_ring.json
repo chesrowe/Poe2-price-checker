@@ -42,6 +42,7 @@
     {"click": "Roll"},
     {"expect_state": {"path": "/craft/session/ask", "equals": "Orb"}},
     {"expect_state": {"path": "/craft/session/log/1", "contains": "Chaos Orb: removed +"}},
+    {"expect_state": {"path": "/craft/session/log/1", "contains": "; added +"}},
     {"expect_state": {"path": "/craft/session/log/0", "contains": "Regal Orb: added +"}},
     {"expect_state": {"path": "/craft/session/used", "exists": true}},
     {"shot": "craft-after-chaos.png"},

@@ -151,7 +151,8 @@ impl Session {
 
     fn note(&mut self, what: &str) {
         if let Some(last) = self.log.last_mut() {
-            last.push_str(": ");
+            // "Chaos Orb: removed +6 to Strength; added +14 to Strength".
+            last.push_str(if last.contains(": ") { "; " } else { ": " });
             last.push_str(what);
         }
     }
@@ -489,6 +490,11 @@ mod tests {
         assert_eq!((s.ask(), s.item.mods.len()), (Ask::Add, 3));
         s.roll_add(&data, &pool, &d, &mut dice).unwrap();
         assert_eq!((s.ask(), s.item.mods.len()), (Ask::Orb, 4));
+        let chaos = s.log.last().unwrap();
+        assert!(
+            chaos.starts_with("Chaos Orb: removed ") && chaos.contains("; added "),
+            "{chaos}"
+        );
         // Fracturing: four mods, one picked; it then can't be removed.
         s.use_orb(Orb::new(OrbKind::Fracturing, Tier::Normal), &data, &pool)
             .unwrap();
