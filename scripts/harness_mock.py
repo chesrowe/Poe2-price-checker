@@ -60,9 +60,9 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     (cache / "history.json").unlink(missing_ok=True)
     # The campaign tracker starts from nothing, on a log of the run's own.
     (cache / "campaign.json").unlink(missing_ok=True)
+    cache.mkdir(parents=True, exist_ok=True)
     client_log = out / "Client.txt"
     client_log.write_text("", encoding="utf-8")
-    cache.mkdir(parents=True, exist_ok=True)
     real = Path(os.environ.get("LOCALAPPDATA", "")) / "poe2-pricer" / "cache"
     for name in ("icons", "game"):
         if (real / name).is_dir() and not (cache / name).exists():
