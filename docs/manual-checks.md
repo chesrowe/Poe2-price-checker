@@ -329,6 +329,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       and the three announced listings are fetched and listed in the Live
       tab (2026-12-12). wiremock and a local socket test the cookie, the
       fetch and a refused session.
+- [ ] **The POESESSID guide** (Settings, "How to get your POESESSID";
+      open while no session is saved, closed once one is): follow its steps
+      in your own browser (Chrome or Edge, and Firefox if you have it) and
+      check each one matches what the browser shows; its button opens the
+      pathofexile.com login page. The harness checks it is there and the
+      button's link (`session_guide.json`), not the browsers.
 - [ ] **Live alerts on the real site** (needs your POESESSID, so only you
       can run it): save it in Settings, search an item that gets listed
       often, press "Live alert", and watch the Live tab: the state goes to
