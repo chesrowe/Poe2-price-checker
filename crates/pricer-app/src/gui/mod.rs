@@ -1754,6 +1754,7 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
                         tracing::info!(foreground = %title, "hotkey ignored: the game isn't the foreground window");
                     }
                     Err(e) => {
+                        tracing::info!(error = %e, "hotkey: nothing priced");
                         let (x, y) = win::cursor();
                         worker.fail(Anchor { area: win::work_area_at(x, y) }, e.to_string());
                     }

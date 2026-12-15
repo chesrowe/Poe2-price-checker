@@ -162,3 +162,116 @@ mod tests {
         );
     }
 }
+
+/// A live alert on the real trade site with the session saved in Settings,
+/// run by hand on the user's PC (CLAUDE.md rule 7: the session goes only to
+/// the socket and its token fetches, through `Pricer::live`):
+///
+/// ```text
+/// POE2_PRICER_CONTACT=you@example.com POE2_PRICER_LEAGUE="..." \
+///   cargo test -p pricer-app a_live_alert_on_the_real_site -- --ignored --nocapture
+/// ```
+///
+/// It searches rare rings (listed every few seconds in a busy league),
+/// opens the live socket and waits up to three minutes for a new listing to
+/// be announced and fetched: the token fetch with the session that the site
+/// refused before ("Token is invalid"). The session is never printed.
+#[cfg(test)]
+mod live_tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use pricer_core::Config;
+    use pricer_net::live::Event;
+    use pricer_net::{Endpoints, Pricer};
+
+    #[test]
+    #[ignore = "talks to the trade site with the user's saved POESESSID"]
+    fn a_live_alert_on_the_real_site_finds_and_fetches_a_listing() {
+        let paths = crate::paths::Paths::discover().unwrap();
+        let session = super::load(&super::file(&paths.cache_dir))
+            .expect("no POESESSID saved in Settings on this Windows account");
+        let config = Config {
+            contact_email: std::env::var("POE2_PRICER_CONTACT")
+                .expect("set POE2_PRICER_CONTACT to the email to send in the User-Agent"),
+            league: std::env::var("POE2_PRICER_LEAGUE").unwrap_or_default(),
+            ..Config::default()
+        };
+        let cache = tempfile::tempdir().unwrap();
+        let pricer = Pricer::new(&config, cache.path(), &Endpoints::default()).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let events: Arc<Mutex<Vec<String>>> = Arc::default();
+        let found = Arc::new(Mutex::new(0usize));
+        runtime.block_on(async {
+            let item = pricer_core::parse(
+                "Item Class: Rings\nRarity: Rare\nX\nGold Ring\n--------\nItem Level: 80\n",
+            )
+            .unwrap();
+            let mut plan = pricer.plan(&item).await;
+            plan.base_type = None;
+            for s in &mut plan.stats {
+                s.enabled = false;
+            }
+            let quote = pricer.search(plan).await.unwrap();
+            println!(
+                "search {} ({}): {}",
+                quote.search_id, quote.league, quote.url
+            );
+            let seen = Arc::clone(&events);
+            let count = Arc::clone(&found);
+            let live = pricer.live(&quote.search_id, &session, move |e| {
+                let line = match &e {
+                    Event::Live => "live".to_owned(),
+                    Event::Found(listings) => {
+                        *count.lock().unwrap() += listings.len();
+                        let titles: Vec<String> = listings
+                            .iter()
+                            .map(|r| {
+                                format!(
+                                    "{} at {:?}",
+                                    r.item.details().title,
+                                    r.listing.price.as_ref().map(|p| (p.amount, &p.currency))
+                                )
+                            })
+                            .collect();
+                        format!("found {titles:?}")
+                    }
+                    Event::FetchFailed { listings, error } => {
+                        format!("{listings} couldn't be fetched: {error}")
+                    }
+                    Event::Ended(why) => format!("ended: {why:?}"),
+                };
+                println!("  {line}");
+                seen.lock().unwrap().push(line);
+            });
+            // Long enough for a few listings; then the socket is let go.
+            let _ = tokio::time::timeout(Duration::from_secs(180), async {
+                tokio::pin!(live);
+                loop {
+                    tokio::select! {
+                        () = &mut live => break,
+                        () = tokio::time::sleep(Duration::from_secs(1)) => {
+                            if *found.lock().unwrap() >= 2 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            })
+            .await;
+        });
+        let events = events.lock().unwrap();
+        assert!(
+            events.iter().any(|e| e == "live"),
+            "the site never accepted the socket: {events:?}"
+        );
+        assert!(
+            !events.iter().any(|e| e.contains("couldn't be fetched")),
+            "announced listings weren't fetched: {events:?}"
+        );
+        assert!(
+            *found.lock().unwrap() > 0,
+            "no new listing in three minutes: {events:?}"
+        );
+    }
+}

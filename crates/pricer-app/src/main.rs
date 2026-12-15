@@ -262,6 +262,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
         paths.config_file = path;
     }
     if let Some(path) = cli.cache_dir {
+        // The overlay's log goes with it: a run on a scratch cache (a test)
+        // doesn't write into the user's own log.
+        paths.log_dir = path.join("logs");
         paths.cache_dir = path;
     }
     let config_path = paths.config_file.clone();

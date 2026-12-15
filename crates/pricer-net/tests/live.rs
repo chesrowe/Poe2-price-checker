@@ -559,3 +559,387 @@ async fn a_blink_skill_level_finds_blink() {
         assert!(first_number(&line).unwrap() >= 1.0, "{line}");
     }
 }
+
+/// GETs a page or API answer with the app's User-Agent: its status and body.
+async fn get_text(url: &str) -> (u16, String) {
+    let http = pricer_net::http::client(&contact()).unwrap();
+    let response = http.get(url).send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.text().await.unwrap_or_default())
+}
+
+/// The trade site's search with only these filters kept from the app's own
+/// request: its category and stat filters, any seller.
+fn category_and_stats(
+    text: &str,
+    stats: &pricer_core::trade::TradeStatList,
+) -> pricer_core::trade::TradeRequest {
+    use pricer_core::trade::{Choice, Filters, Group, TypeFilters};
+    let item = pricer_core::parse(text).unwrap();
+    let mut request = build(
+        &item,
+        &QueryOptions::from_config(&Config::default(), Some(stats)),
+    )
+    .to_request();
+    let category = request
+        .query
+        .filters
+        .type_filters
+        .as_ref()
+        .and_then(|t| t.filters.category.clone());
+    request.query.status = Choice::new("any");
+    request.query.type_ = None;
+    request.query.filters = Filters {
+        type_filters: Some(Group {
+            filters: TypeFilters {
+                category,
+                ..Default::default()
+            },
+        }),
+        ..Default::default()
+    };
+    for group in &mut request.query.stats {
+        group.filters.retain(|f| !f.id.starts_with("pseudo."));
+    }
+    request.query.stats.retain(|g| !g.filters.is_empty());
+    request
+}
+
+/// Gloves with accuracy and attack speed find gloves (they searched the
+/// weapons-only "(Local)" stats until 2026-12-14). With the live stat list,
+/// as the overlay has it.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn gloves_with_accuracy_and_attack_speed_find_gloves() {
+    let trade = HttpTradeClient::new(&contact(), trade::BASE_URL, None).unwrap();
+    let stats = trade.stat_list().await.unwrap();
+    let request = category_and_stats(
+        "Item Class: Gloves\nRarity: Rare\nX\nStocky Mitts\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"a\" }\n+60(51-80) to Accuracy Rating\n{ Suffix Modifier \"b\" }\n7(5-8)% increased Attack Speed\n",
+        &stats,
+    );
+    let ids: Vec<&str> = request
+        .query
+        .stats
+        .iter()
+        .flat_map(|g| &g.filters)
+        .map(|f| f.id.as_str())
+        .collect();
+    println!("filters: {ids:?}");
+    assert_eq!(ids.len(), 2, "both lines matched: {ids:?}");
+    for id in &ids {
+        assert!(!stats.is_local(id), "{id} is a weapon's (Local) stat");
+    }
+    let found = trade.search(&league(), &request).await.unwrap();
+    println!(
+        "found {}: {}",
+        found.total,
+        trade::search_page_url(&league(), &found.id)
+    );
+    assert!(found.total > 0, "no gloves found in {}", league());
+    let ids: Vec<String> = found.result.iter().take(5).cloned().collect();
+    for r in trade.fetch(&found.id, &ids).await.unwrap() {
+        let d = r.item.details();
+        let lines: Vec<String> = d
+            .mods
+            .into_iter()
+            .map(|m| m.text)
+            .filter(|t| t.contains("Accuracy") || t.contains("Attack Speed"))
+            .collect();
+        println!("    {} | {lines:?}", d.title);
+        assert_eq!(lines.len(), 2, "{}: {lines:?}", d.title);
+    }
+}
+
+/// Fifth audit, finding 5's open half: the trade site's physical DPS
+/// *filter* uses its 20%-quality number, as `extended.pdps` is. A weapon
+/// under 20% quality is searched by its base with a minimum between its
+/// raw physical DPS and the site's number: it is found only if the filter
+/// uses the site's number.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn the_physical_dps_filter_is_at_20_quality() {
+    use pricer_core::trade::{
+        Choice, EquipmentFilters, Filters, Group, Range, TradeRequest, TypeFilters,
+    };
+    let trade = HttpTradeClient::new(&contact(), trade::BASE_URL, None).unwrap();
+    let low_quality = |category: &str| {
+        // Any request, emptied: the filters below are all it asks.
+        let item = pricer_core::parse(
+            "Item Class: One Hand Maces\nRarity: Normal\nWooden Club\n--------\nItem Level: 80\n",
+        )
+        .unwrap();
+        let mut request: TradeRequest =
+            build(&item, &QueryOptions::from_config(&Config::default(), None)).to_request();
+        request.query.status = Choice::new("any");
+        request.query.type_ = None;
+        request.query.stats.clear();
+        request.query.filters = Filters {
+            type_filters: Some(Group {
+                filters: TypeFilters {
+                    category: Some(Choice::new(category)),
+                    rarity: Some(Choice::new("nonunique")),
+                    quality: Some(Range::new(None, Some(5.0))),
+                    ..Default::default()
+                },
+            }),
+            equipment_filters: Some(Group {
+                filters: EquipmentFilters {
+                    pdps: Some(Range::new(Some(30.0), None)),
+                    ..Default::default()
+                },
+            }),
+            ..Default::default()
+        };
+        request
+    };
+    let found = trade
+        .search(&league(), &low_quality("weapon.onemace"))
+        .await
+        .unwrap();
+    println!("weapons under 5% quality: {}", found.total);
+    let ids: Vec<String> = found.result.iter().take(10).cloned().collect();
+    let numbers = |text: &str| -> Vec<f64> {
+        text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .filter_map(|s| s.parse().ok())
+            .collect()
+    };
+    let mut picked = None;
+    for r in trade.fetch(&found.id, &ids).await.unwrap() {
+        let d = r.item.details();
+        let prop = |name: &str| {
+            d.properties
+                .iter()
+                .find(|p| p.starts_with(name))
+                .map(|p| numbers(p))
+        };
+        let (Some(phys), Some(aps), Some(site)) =
+            (prop("Physical Damage"), prop("Attacks per Second"), d.pdps)
+        else {
+            continue;
+        };
+        let quality = prop("Quality")
+            .and_then(|q| q.first().copied())
+            .unwrap_or(0.0);
+        let raw = (phys[0] + phys[1]) / 2.0 * aps[0];
+        println!(
+            "    {} q{quality}: raw {raw:.1}, site {site:.1} | {:?}",
+            d.title, d.properties
+        );
+        if site - raw > 2.0 && picked.is_none() {
+            picked = Some((r.id.clone(), d.base_type.clone(), raw, site, quality));
+        }
+    }
+    let (id, base, raw, site, quality) =
+        picked.expect("no weapon whose site pdps is above its raw");
+    let mut request = low_quality("weapon.onemace");
+    request.query.type_ = Some(base.clone());
+    let filters = request.query.filters.type_filters.as_mut().unwrap();
+    filters.filters.quality = Some(Range::new(Some(quality), Some(quality)));
+    request.query.filters.equipment_filters = Some(Group {
+        filters: EquipmentFilters {
+            pdps: Some(Range::new(Some((raw + site) / 2.0), Some(site + 1.0))),
+            ..Default::default()
+        },
+    });
+    println!("{}", serde_json::to_string(&request).unwrap());
+    let again = trade.search(&league(), &request).await.unwrap();
+    println!(
+        "{base} with pdps {:.1} to {:.1}: {} found",
+        (raw + site) / 2.0,
+        site + 1.0,
+        again.total
+    );
+    assert!(
+        again.result.contains(&id),
+        "the listing (raw {raw:.1}, site {site:.1}) wasn't found: the filter isn't the site's number"
+    );
+}
+
+/// The suspected Runic Ward item: an armour piece's "+# to maximum Runic
+/// Ward" must take the site's "(Local)" id, if the site has one.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn runic_ward_on_armour_takes_its_local_id() {
+    let trade = HttpTradeClient::new(&contact(), trade::BASE_URL, None).unwrap();
+    let stats = trade.stat_list().await.unwrap();
+    let (status, raw) = get_text(&format!("{}/api/trade2/data/stats", trade::BASE_URL)).await;
+    assert_eq!(status, 200);
+    let raw: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let ward: Vec<(String, String)> = raw["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["entries"].as_array().cloned().unwrap_or_default())
+        .filter_map(|e| {
+            let text = e["text"].as_str()?;
+            text.contains("Runic Ward").then(|| {
+                (
+                    e["id"].as_str().unwrap_or_default().to_owned(),
+                    text.to_owned(),
+                )
+            })
+        })
+        .collect();
+    println!("the site's Runic Ward stats: {ward:#?}");
+    let item = pricer_core::parse(
+        "Item Class: Body Armours\nRarity: Rare\nX\nSilk Robe\n--------\nEnergy Shield: 120\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"a\" }\n+50 to maximum Runic Ward\n",
+    )
+    .unwrap();
+    let plan = build(
+        &item,
+        &QueryOptions::from_config(&Config::default(), Some(&stats)),
+    );
+    let picked: Vec<&String> = plan
+        .stats
+        .iter()
+        .filter(|s| s.text.contains("Runic Ward"))
+        .flat_map(|s| &s.trade_ids)
+        .collect();
+    println!("the app's ids: {picked:?}");
+    assert!(!picked.is_empty(), "the line matched no stat");
+    let local: Vec<&String> = ward
+        .iter()
+        .filter(|(id, text)| id.starts_with("explicit.") && text.contains("(Local)"))
+        .map(|(id, _)| id)
+        .collect();
+    if local.is_empty() {
+        println!("the site has no local Runic Ward stat: nothing to pick");
+    } else {
+        assert!(
+            picked.iter().all(|p| local.contains(p)),
+            "the app searches {picked:?}, not the local {local:?}"
+        );
+    }
+}
+
+/// The panel's links: poe2db and Craft of Exile pages load; the wiki is
+/// shown as it answers (it may ask a bot to prove itself).
+#[tokio::test]
+#[ignore = "talks to poe2db, the wiki and Craft of Exile"]
+async fn the_panels_links_load() {
+    let wand = pricer_core::parse(
+        "Item Class: Wands\nRarity: Rare\nDoom Bite\nWithered Wand\n--------\nItem Level: 82\n",
+    )
+    .unwrap();
+    let unique = pricer_core::parse(
+        "Item Class: Rings\nRarity: Unique\nAndvarius\nGold Ring\n--------\nItem Level: 80\n",
+    )
+    .unwrap();
+    for item in [&wand, &unique] {
+        for link in pricer_core::links::for_item(item) {
+            let (status, body) = get_text(&link.url).await;
+            let title = body
+                .split("<title>")
+                .nth(1)
+                .and_then(|t| t.split("</title>").next())
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+            println!("{} {}: HTTP {status} {title:?}", link.label, link.url);
+            if link.label != "wiki" {
+                assert_eq!(status, 200, "{}", link.url);
+            }
+            if link.label == "poe2db" {
+                let subject = pricer_core::links::subject(item);
+                assert!(
+                    title.contains(subject),
+                    "poe2db's page for {subject} is titled {title:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The bulk exchange's stock minimum keeps to sellers with at least that
+/// many in stock.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn a_bulk_minimum_keeps_to_bigger_sellers() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config {
+        contact_email: contact(),
+        league: league(),
+        ..Config::default()
+    };
+    let pricer =
+        pricer_net::Pricer::new(&config, dir.path(), &pricer_net::Endpoints::default()).unwrap();
+    let chaos = pricer_core::parse(
+        "Item Class: Stackable Currency\nRarity: Currency\nChaos Orb\n--------\nStack Size: 1/20\n",
+    )
+    .unwrap();
+    let minimum = 200;
+    let quote = pricer.bulk(&chaos, Some(minimum)).await.unwrap();
+    println!("{}", quote.url);
+    let mut offers = 0;
+    for g in &quote.book.groups {
+        for o in &g.offers {
+            println!(
+                "    {} {:.0} in stock, {} for {}",
+                g.currency, o.stock, o.pay, o.get
+            );
+            assert!(
+                o.stock >= f64::from(minimum),
+                "{} has {} in stock",
+                o.account,
+                o.stock
+            );
+            offers += 1;
+        }
+    }
+    assert!(offers > 0, "no offers for chaos with {minimum} in stock");
+}
+
+/// An unidentified unique's "could be" list is the trade site's own list of
+/// uniques on that base.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn an_unidentified_uniques_list_is_the_sites() {
+    let (status, raw) = get_text(&format!("{}/api/trade2/data/items", trade::BASE_URL)).await;
+    assert_eq!(status, 200);
+    let raw: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    for base in [
+        "Gold Ring",
+        "Sapphire Ring",
+        "Leather Belt",
+        "Stellar Amulet",
+    ] {
+        let mut site: Vec<String> = raw["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["entries"].as_array().cloned().unwrap_or_default())
+            .filter(|e| e["type"] == base && e["name"].is_string())
+            .filter(|e| e["flags"]["unique"] == true)
+            .map(|e| e["name"].as_str().unwrap().to_owned())
+            .collect();
+        site.sort();
+        site.dedup();
+        let ours: Vec<String> = pricer_core::items::index()
+            .uniques_on(base)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        println!("{base}: the site {site:?}, the app {ours:?}");
+        assert_eq!(ours, site, "{base}");
+    }
+}
+
+/// "Check for updates": GitHub's newest release of the app is read, is a
+/// version, has the release zip, and is newer than an old version and not
+/// than itself.
+#[tokio::test]
+#[ignore = "talks to GitHub"]
+async fn the_newest_release_is_read() {
+    let release = pricer_net::update::latest(&contact(), pricer_net::update::API_URL)
+        .await
+        .unwrap()
+        .expect("the repository has a published release");
+    println!("{} {}", release.tag_name, release.html_url);
+    assert!(release.tag_name.starts_with('v'), "{}", release.tag_name);
+    assert!(pricer_core::update::is_newer(&release.tag_name, "0.0.1"));
+    assert!(!pricer_core::update::is_newer(
+        &release.tag_name,
+        release.tag_name.trim_start_matches('v')
+    ));
+    assert!(release.html_url.contains("/releases/tag/"));
+}

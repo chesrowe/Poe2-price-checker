@@ -1139,7 +1139,7 @@ fn board(
                         let star = star(ui, starred);
                         let label = if starred { "Unstar" } else { "Star" };
                         star.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, label)
                         });
                         if star.on_hover_text(hint).clicked() {
                             used = Some(MarketUse::ToggleFavourite(key));
