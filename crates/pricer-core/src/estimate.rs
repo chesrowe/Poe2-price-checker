@@ -32,9 +32,6 @@ const SPREAD_LOW: f64 = 1.0;
 const WEIGHT_LOW: f64 = 0.55;
 /// Under this average likeness, the listings' rolls are mostly unlike the item's.
 const LIKENESS_LOW: f64 = 0.6;
-/// From this many counted sellers, "asking" is their middle half; under it,
-/// every price.
-const ASKING_QUARTILES: usize = 4;
 
 const DAY: u64 = 86_400;
 
@@ -88,38 +85,6 @@ impl Confidence {
     }
 }
 
-/// What most of the counted sellers ask, both ends in one currency.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Asking {
-    pub low: Money,
-    pub high: Money,
-}
-
-impl Asking {
-    /// Every counted seller asks the same.
-    pub fn one_price(&self) -> bool {
-        self.low.to_string() == self.high.to_string()
-    }
-}
-
-impl std::fmt::Display for Asking {
-    /// "40-50 ex", or "45 ex" when both ends show the same.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.one_price() {
-            write!(f, "{}", self.high)
-        } else {
-            // The low end no finer than the high end shows: "34-112", not
-            // "33.8-112".
-            let low = if self.high.amount >= 100.0 && self.low.amount >= 1.0 {
-                self.low.amount.round()
-            } else {
-                self.low.amount
-            };
-            write!(f, "{}-{}", crate::price::amount_text(low), self.high)
-        }
-    }
-}
-
 /// How the search went, beyond its listings.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SearchFacts<'a> {
@@ -146,24 +111,25 @@ pub struct Estimate {
     pub why: Vec<&'static str>,
     /// How many sellers the estimate rests on.
     pub sellers: usize,
-    /// What most of them ask: the middle half of their prices (every price,
-    /// under four sellers), unweighted. How spread out the market is.
-    pub asking: Asking,
+    /// The cheapest of them, in the currency `fair` shows in. Items sell at
+    /// the low end, so the panel names this rather than a range of asking
+    /// prices, which could read as what sells.
+    pub cheapest: Money,
+    /// Every one of them asks the same: a set price, or a fixed market.
+    pub one_price: bool,
     /// The listings are of lesser items (a stat was dropped), so the item is
     /// worth at least this.
     pub at_least: bool,
 }
 
 impl Estimate {
-    /// What the estimate rests on, how many and how spread out:
-    /// "7 sellers, most asking 40-50 ex".
+    /// What the estimate rests on: "7 sellers, cheapest 40 ex", or "6
+    /// sellers, all asking 45 ex".
     pub fn basis(&self) -> String {
-        let a = &self.asking;
         match self.sellers {
-            1 => format!("1 seller, asking {a}"),
-            n if a.one_price() => format!("{n} sellers, all asking {a}"),
-            n if n < ASKING_QUARTILES => format!("{n} sellers, asking {a}"),
-            n => format!("{n} sellers, most asking {a}"),
+            1 => "1 seller".to_owned(),
+            n if self.one_price => format!("{n} sellers, all asking {}", self.cheapest),
+            n => format!("{n} sellers, cheapest {}", self.cheapest),
         }
     }
 }
@@ -305,24 +271,20 @@ pub fn estimate(
             currency,
         }),
     };
-    let (low, high) = if n < ASKING_QUARTILES {
-        (values[0], values[n - 1])
-    } else {
-        (quantile(&values, 0.25), quantile(&values, 0.75))
+    let fair = money(fair)?;
+    let cheapest = match rates {
+        Some(r) => r.from_primary(values[0], &fair.currency)?,
+        None => money(values[0])?,
     };
-    // Both ends in the dearer end's currency, so they read as one range.
-    let high = money(high)?;
-    let low = match rates {
-        Some(r) => r.from_primary(low, &high.currency)?,
-        None => money(low)?,
-    };
+    let one_price = values[0] == values[n - 1];
     Some(Estimate {
         fast: money(fast)?,
-        fair: money(fair)?,
+        fair,
         confidence,
         why: why.into_iter().map(|(_, w)| w).collect(),
         sellers: n,
-        asking: Asking { low, high },
+        cheapest,
+        one_price,
         at_least: facts.relaxed,
     })
 }
@@ -413,68 +375,52 @@ mod tests {
         assert!(e.why.is_empty());
         assert_eq!(e.sellers, 7);
         assert!(!e.at_least);
-        assert_eq!(e.asking.to_string(), "43.5-49 ex", "the middle half");
-        assert_eq!(e.basis(), "7 sellers, most asking 43.5-49 ex");
+        assert_eq!(e.basis(), "7 sellers, cheapest 40 ex");
     }
 
     #[test]
-    fn asking_shows_how_spread_and_how_thin_the_market_is() {
-        // Under four sellers, every price.
+    fn the_basis_names_the_sellers_and_the_cheapest_not_a_range() {
         let e = summary(&ex(&[1.0, 60.0, 62.0]), SearchFacts::default())
             .estimate
             .unwrap();
-        assert_eq!(e.asking.to_string(), "1-62 ex");
-        assert_eq!(e.basis(), "3 sellers, asking 1-62 ex");
+        assert_eq!(e.basis(), "3 sellers, cheapest 1 ex");
         assert_eq!(e.confidence.bars(), 2);
 
-        // Everyone at one price: one price, not a range.
+        // Everyone at one price: said so.
         let e = summary(&ex(&[45.0; 6]), SearchFacts::default())
             .estimate
             .unwrap();
-        assert!(e.asking.one_price());
-        assert_eq!(e.asking.to_string(), "45 ex");
+        assert!(e.one_price);
         assert_eq!(e.basis(), "6 sellers, all asking 45 ex");
+
         let e = summary(&ex(&[45.0]), SearchFacts::default())
             .estimate
             .unwrap();
-        assert_eq!(e.basis(), "1 seller, asking 45 ex");
+        assert_eq!(e.basis(), "1 seller");
         assert_eq!(e.confidence.bars(), 1);
 
-        // A wide market: the range says so, and the meter is at one bar.
+        // A wide market: one bar.
         let e = summary(
             &ex(&[5.0, 10.0, 20.0, 50.0, 100.0, 150.0]),
             SearchFacts::default(),
         )
         .estimate
         .unwrap();
-        assert_eq!(e.asking.to_string(), "12.5-87.5 ex");
-        let wide = Asking {
-            low: Money {
-                amount: 33.75,
-                currency: "exalted".to_owned(),
-            },
-            high: Money {
-                amount: 112.0,
-                currency: "exalted".to_owned(),
-            },
-        };
-        assert_eq!(wide.to_string(), "34-112 ex", "no finer than the high end");
+        assert_eq!(e.basis(), "6 sellers, cheapest 5 ex");
         assert_eq!(e.confidence.bars(), 1);
     }
 
     #[test]
-    fn asking_is_in_one_currency() {
-        // The dearer end is worth divines; the cheaper end is shown in
-        // divines too, not in exalts.
+    fn the_cheapest_is_in_the_currency_worth_shows_in() {
+        // Worth is in divines; the cheapest is shown in divines too.
         let per_div = rates().from_primary(1.0, "exalted").unwrap().amount;
-        let prices: Vec<(f64, &str)> = [0.5, 0.6, 0.8, 1.5, 2.0, 2.5]
+        let prices: Vec<(f64, &str)> = [0.5, 1.2, 1.5, 2.0, 2.5, 3.0]
             .iter()
             .map(|d| (d * per_div, "exalted"))
             .collect();
         let e = summary(&prices, SearchFacts::default()).estimate.unwrap();
-        assert_eq!(e.asking.high.currency, "divine");
-        assert_eq!(e.asking.low.currency, "divine");
-        assert_eq!(e.asking.to_string(), "0.65-1.88 div");
+        assert_eq!(e.fair.currency, "divine");
+        assert_eq!(e.cheapest.to_string(), "0.5 div");
     }
 
     #[test]

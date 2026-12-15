@@ -305,10 +305,10 @@ trade site shows asking prices, not sales:
   in-person listings, price fixing, or a stat dropped to find anything (then
   the item is worth "at least" that, as the listings are lesser items). It
   shows under the price as a meter (one bar low, three high), with how many
-  sellers it rests on and what most of them ask ("7 sellers, most asking
-  40-50 ex": the middle half of their prices, or every price under four
-  sellers; "all asking 45 ex" when they all ask the same), so a thin or
-  spread-out market is plain at a glance. The main reason shows beside it,
+  sellers it rests on and the cheapest of them ("7 sellers, cheapest
+  40 ex"; "all asking 45 ex" when they all ask the same), so a thin market
+  is plain at a glance. (Not a range of asking prices: items sell at the
+  low end, and a range would read as what sells.) The main reason shows beside it,
   the rest on hover. `check` prints the same line.
 The trade site's rate limits, as its answers state them, are kept in the
 cache's `trade/rate_limits.json`, so a `check` or `preview` run straight after

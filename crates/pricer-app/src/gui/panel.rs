@@ -799,9 +799,12 @@ fn confidence(ui: &mut Ui, e: &Estimate) {
         Confidence::Medium => UNSURE,
         Confidence::Low => BAD,
     };
+    let sellers = match e.sellers {
+        1 => "1 seller".to_owned(),
+        n => format!("{n} sellers"),
+    };
     let mut why = format!(
-        "From {}, whose prices look real; fresh listings from sellers who are there, with rolls like yours, count most.",
-        e.basis()
+        "From the {sellers} whose prices look real (the 10 cheapest at most); fresh listings from sellers who are there, with rolls like yours, count most."
     );
     if !e.why.is_empty() {
         why.push_str("\nLess sure: ");

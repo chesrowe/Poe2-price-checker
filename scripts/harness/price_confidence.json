@@ -1,5 +1,5 @@
 {
-  "about": "A searched rare's estimate shows how sure it is: the meter's level, how many sellers it rests on and what most of them ask.",
+  "about": "A searched rare's estimate shows how sure it is: the meter's level, how many sellers it rests on and the cheapest of them.",
   "needs": [
     "lists"
   ],
@@ -18,7 +18,7 @@
     },
     {
       "expect_state": {
-        "path": "/panel/content/quote/summary/estimate/asking/high/currency",
+        "path": "/panel/content/quote/summary/estimate/cheapest/currency",
         "exists": true
       }
     },
@@ -32,7 +32,7 @@
       "expect_text": " confidence"
     },
     {
-      "expect_text": "asking "
+      "expect_text": "cheapest "
     },
     {
       "shot": "confidence.png"
