@@ -30,8 +30,8 @@ Unzip `poe2-pricer-<version>-windows-x64.zip` (from a release, or made with
 `poe2-pricer.exe`. The first run opens Settings: set a contact email (both
 sites ask every tool for one) and save.
 
-**Updates install themselves.** A minute after start, and then every 6
-hours, the app asks GitHub for the newest release (once the contact email is
+**Updates install themselves.** A minute after start, and then every 30
+minutes, the app asks GitHub for the newest release (once the contact email is
 set). If there is a newer one, it downloads that release's
 `poe2-pricer-<version>-windows-x64.exe`, checks its size and SHA-256 against
 what GitHub publishes, and puts it in place of the running exe (the old one

@@ -70,7 +70,7 @@ pub struct Config {
     /// (`%APPDATA%\Path of Building Community (PoE2)`).
     pub pob_dir: String,
     /// Install newer releases from GitHub by itself: looked for at start
-    /// and every few hours, and the app restarts into one when idle.
+    /// and every 30 minutes, and the app restarts into one when idle.
     pub auto_update: bool,
 }
 
