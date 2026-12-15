@@ -595,7 +595,9 @@ character into the build it uses, as PoB's Import tab does ("Import items
 and skills" and "Import passive tree and jewels", old items and skills
 cleared), with PoB's own import code run without its window, and saves the
 build. It does that when the overlay starts and, when you price an item, if
-`pob_import_minutes` (15) have passed; "Import now" does it at once. The
+`pob_import_minutes` (15) have passed; "Import now" in Settings, or
+"Import from game" beside the build's name in the price panel, does it at
+once (the panel then compares with the new gear). The
 character is `pob_character`, else the one the build was last imported from,
 else the one you played last. The build as it was is kept in the cache
 (`pob-import\backups`, the last 10); if PoB has the build open, reopen it
