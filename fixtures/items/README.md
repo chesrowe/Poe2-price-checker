@@ -3,7 +3,10 @@
 Clipboard text of items, as the game's advanced copy (Ctrl+Alt+C) gives it.
 
 - `ee2_*.txt` are copied unchanged from Exiled Exchange 2's parser tests
-  (`renderer/specs/Parser/items.ts`, MIT, commit `cca30662`): real copies.
+  (`renderer/specs/Parser/items.ts`, MIT, commit `cca30662`): real copies,
+  except one edit: `ee2_meta_skill_gem.txt` was Mirage Archer, which left
+  EE2's item list (and the game's) in the 2026-12-15 refresh, so its name
+  line now says Cast on Freeze (still a meta gem); the rest is unchanged.
 - `currency_exalted_stack.txt`, `unique_corrupted_headhunter.txt` and
   `rare_jewel_multiline_stat.txt` are **hand-written** to cover a currency
   stack, a corrupted unique with flavour text and a stat that spans two lines.

@@ -217,6 +217,23 @@ mod tests {
         assert!(index().uniques_on("No Such Base").is_empty());
     }
 
+    /// The trade site's own list (live, 2026-12-15) has six uniques on a
+    /// Stellar Amulet; EE2's data of 2026-12-11 had four.
+    #[test]
+    fn the_uniques_on_a_base_are_the_sites() {
+        assert_eq!(
+            index().uniques_on("Stellar Amulet"),
+            [
+                "Astramentis",
+                "Fellflight",
+                "Fixation of Yix",
+                "Hinekora's Sight",
+                "Hinekora's Will",
+                "Strugglescream"
+            ]
+        );
+    }
+
     #[test]
     fn bases_uniques_and_gems_are_found() {
         let index = index();
@@ -228,7 +245,7 @@ mod tests {
         assert_eq!(hh[0].namespace, Namespace::Unique);
         assert_eq!(hh[0].unique_base.as_deref(), Some("Heavy Belt"));
         assert_eq!(
-            index.find("Mirage Archer").next().map(|g| g.namespace),
+            index.find("Cast on Freeze").next().map(|g| g.namespace),
             Some(Namespace::Gem)
         );
         assert!(index.base("Headhunter").is_none());
