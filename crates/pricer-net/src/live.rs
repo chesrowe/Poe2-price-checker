@@ -269,6 +269,8 @@ pub enum Probe {
     SessionAndToken(&'static str),
     /// Only this POETOKEN cookie.
     TokenOnly(&'static str),
+    /// The session and this cf_clearance cookie (Cloudflare's).
+    SessionAndClearance(&'static str),
 }
 
 /// Which addresses a probe may use.
@@ -304,6 +306,11 @@ pub async fn try_handshake(
             token.trim()
         )),
         Probe::TokenOnly(token) => Some(format!("POETOKEN={}", token.trim())),
+        Probe::SessionAndClearance(clearance) => Some(format!(
+            "POESESSID={}; cf_clearance={}",
+            session.expose(),
+            clearance.trim()
+        )),
     };
     let mut socket = open(
         base,

@@ -351,6 +351,25 @@ mod live_tests {
                 ("no cookie", app.clone(), Probe::NoCookie, Family::Any),
                 ("a made-up session", app.clone(), Probe::MadeUp, Family::Any),
             ];
+            // Cloudflare's cf_clearance, from a file the user saved (never printed).
+            let clearance: Option<&'static str> = std::env::var("POE2_PRICER_CF_FILE")
+                .ok()
+                .and_then(|f| std::fs::read_to_string(f).ok())
+                .map(|t| &*Box::leak(t.trim().to_owned().into_boxed_str()));
+            if let Some(clearance) = clearance {
+                tries.push((
+                    "session + cf_clearance, the browser's UA",
+                    browser.clone(),
+                    Probe::SessionAndClearance(clearance),
+                    Family::V4,
+                ));
+                tries.push((
+                    "session + cf_clearance, the app's UA",
+                    app.clone(),
+                    Probe::SessionAndClearance(clearance),
+                    Family::V4,
+                ));
+            }
             if let Some(token) = token {
                 tries.push((
                     "session + POETOKEN",
