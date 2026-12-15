@@ -46,7 +46,7 @@ DEFAULT_EXE = REPO / "target" / "release" / "poe2-pricer.exe"
 
 
 def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150),
-        lists=None, config=None, timeout=600, exe=DEFAULT_EXE):
+        lists=None, config=None, timeout=600, exe=DEFAULT_EXE, screen="other"):
     """Runs one script against the stand-in sites, its output in `out`:
     the finished process (returncode, stdout, stderr)."""
     if not exe.exists():
@@ -76,7 +76,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     url = f"http://127.0.0.1:{server.server_port}"
     env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url)
     cmd = [str(exe), "--config", str(config_file), "--cache-dir", str(cache), "harness",
-           "--script", str(script.resolve()), "--out-dir", str(out), "--at", *map(str, at)]
+           "--script", str(script.resolve()), "--out-dir", str(out), "--at", *map(str, at),
+           "--screen", screen]
     try:
         return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
     finally:
@@ -90,6 +91,8 @@ def main():
     ap.add_argument("--scenario", choices=mock_sites.SCENARIOS, default="varied")
     ap.add_argument("--results", type=int, default=20, help="listings a search finds")
     ap.add_argument("--at", type=int, nargs=2, default=[200, 150], metavar=("X", "Y"))
+    ap.add_argument("--screen", choices=("other", "off", "main"), default="other",
+                    help="where the panel shows: other (a monitor besides the main one, or off every screen), off, main")
     ap.add_argument("--lists", help="a trade cache folder with stats-*.json and static-*.json")
     ap.add_argument("--config", help="extra config lines (TOML) for the scratch config")
     ap.add_argument("--timeout", type=int, default=600, help="seconds for the whole run")
@@ -97,7 +100,7 @@ def main():
     a = ap.parse_args()
 
     done = run(a.script, a.out_dir, scenario=a.scenario, results=a.results, at=a.at,
-               lists=a.lists, config=a.config, timeout=a.timeout, exe=a.exe)
+               lists=a.lists, config=a.config, timeout=a.timeout, exe=a.exe, screen=a.screen)
     sys.stdout.write(done.stdout)
     if done.returncode != 0:
         sys.stderr.write(done.stderr)

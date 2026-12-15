@@ -4,15 +4,17 @@
 
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW, SM_CXICON,
-    SM_CXSMICON, SM_CYICON, SM_CYSMICON, SM_SWAPBUTTON, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW, MONITORINFOF_PRIMARY,
+    SM_CXICON, SM_CXSMICON, SM_CXVIRTUALSCREEN, SM_CYICON, SM_CYSMICON, SM_CYVIRTUALSCREEN,
+    SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WM_SETICON,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
@@ -171,6 +173,72 @@ unsafe fn monitor_area(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> Opti
     unsafe { GetMonitorInfoW(monitor, &mut info) }
         .as_bool()
         .then(|| info.rcWork.into())
+}
+
+/// How far a scripted run moves the panel's window from the main monitor
+/// to land on `screen` (see `crate::screen`).
+pub fn stage_offset(screen: crate::screen::Screen) -> (i32, i32) {
+    use crate::screen::Rect;
+    let rect = |a: Area| Rect {
+        left: a.left,
+        top: a.top,
+        right: a.right,
+        bottom: a.bottom,
+    };
+    let mut monitors: Vec<(Area, bool)> = Vec::new();
+    unsafe extern "system" fn each(
+        monitor: HMONITOR,
+        _: HDC,
+        _: *mut RECT,
+        data: LPARAM,
+    ) -> windows::core::BOOL {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `data` is the `monitors` vector below, alive for the call;
+        // `info` is a valid MONITORINFO with its size set.
+        unsafe {
+            let monitors = &mut *(data.0 as *mut Vec<(Area, bool)>);
+            if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                monitors.push((info.rcWork.into(), info.dwFlags & MONITORINFOF_PRIMARY != 0));
+            }
+        }
+        true.into()
+    }
+    // SAFETY: the callback only runs during this call, while `monitors` lives.
+    let _ =
+        unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut monitors as isize)) };
+    let main = monitors
+        .iter()
+        .find(|(_, primary)| *primary)
+        .map(|(a, _)| *a)
+        .or_else(|| work_area_at(0, 0))
+        .unwrap_or(Area {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        });
+    let others: Vec<Rect> = monitors
+        .iter()
+        .filter(|(_, primary)| !primary)
+        .map(|(a, _)| rect(*a))
+        .collect();
+    // SAFETY: plain metric queries.
+    let desktop = unsafe {
+        let (x, y) = (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+        );
+        Rect {
+            left: x,
+            top: y,
+            right: x + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            bottom: y + GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        }
+    };
+    crate::screen::offset(screen, rect(main), &others, desktop)
 }
 
 /// Keeps the panel out of the taskbar and Alt+Tab, on top, and (while

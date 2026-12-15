@@ -794,6 +794,8 @@ pub struct Harness {
     base: PathBuf,
     out_dir: PathBuf,
     at: (i32, i32),
+    /// The screen panels show on (`at` is read as if on the main one).
+    screen: crate::screen::Screen,
     transcript: File,
     outcome: Outcome,
     i: usize,
@@ -825,7 +827,12 @@ pub struct Harness {
 }
 
 impl Harness {
-    pub fn new(script: &Path, out_dir: &Path, at: (i32, i32)) -> Result<(Harness, Outcome)> {
+    pub fn new(
+        script: &Path,
+        out_dir: &Path,
+        at: (i32, i32),
+        screen: crate::screen::Screen,
+    ) -> Result<(Harness, Outcome)> {
         let text = std::fs::read_to_string(script)
             .with_context(|| format!("reading {}", script.display()))?;
         let steps = parse_script(&text).with_context(|| script.display().to_string())?;
@@ -839,6 +846,7 @@ impl Harness {
             base: script.parent().map(Path::to_owned).unwrap_or_default(),
             out_dir: out_dir.to_owned(),
             at,
+            screen,
             transcript,
             outcome: Arc::clone(&outcome),
             i: 0,
@@ -879,6 +887,11 @@ impl Harness {
     /// Where panels open (the script's "cursor").
     pub(super) fn at(&self) -> (i32, i32) {
         self.at
+    }
+
+    /// The screen panels show on.
+    pub(super) fn screen(&self) -> crate::screen::Screen {
+        self.screen
     }
 
     /// Keeps the frame's widgets, to find targets in.

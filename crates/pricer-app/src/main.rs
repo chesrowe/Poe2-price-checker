@@ -15,6 +15,7 @@ mod paths;
 mod pob;
 #[cfg(windows)]
 mod pob_calc;
+mod screen;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -98,6 +99,11 @@ enum Command {
         /// Where the "cursor" is, in screen pixels: the panel opens beside it.
         #[arg(long, num_args = 2, value_names = ["X", "Y"], default_values_t = [200, 150])]
         at: Vec<i32>,
+        /// Where the panel shows: `other` (a monitor other than the main
+        /// one, or off every screen if there is just one), `off` or `main`.
+        /// `--at` is read as if on the main monitor either way.
+        #[arg(long, value_enum, default_value_t)]
+        screen: screen::Screen,
         /// For a stackable, press "Bulk offers" and show them too.
         #[arg(long)]
         bulk: bool,
@@ -132,6 +138,11 @@ enum Command {
         /// Where the "cursor" is, in screen pixels: panels open beside it.
         #[arg(long, num_args = 2, value_names = ["X", "Y"], default_values_t = [200, 150])]
         at: Vec<i32>,
+        /// Where panels show: `other` (a monitor other than the main one, or
+        /// off every screen if there is just one), `off` or `main`. `--at`
+        /// is read as if on the main monitor either way.
+        #[arg(long, value_enum, default_value_t)]
+        screen: screen::Screen,
     },
     /// "Market at a glance": what poe.ninja says each item of a category is
     /// worth, and the rates between divine, exalted and chaos.
@@ -314,12 +325,21 @@ fn run(cli: Cli) -> Result<ExitCode> {
             script,
             out_dir,
             at,
-        }) => harness(&paths, &config_path, &script, &out_dir, (at[0], at[1])),
+            screen,
+        }) => harness(
+            &paths,
+            &config_path,
+            &script,
+            &out_dir,
+            (at[0], at[1]),
+            screen,
+        ),
         Some(Command::Preview {
             file,
             out,
             hover,
             at,
+            screen,
             bulk,
             search,
             hover_filler,
@@ -353,6 +373,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     out,
                     hover,
                     at: (at[0], at[1]),
+                    screen,
                     bulk,
                     search,
                     hover_filler,
@@ -519,6 +540,7 @@ struct PreviewArgs {
     out: PathBuf,
     hover: Option<usize>,
     at: (i32, i32),
+    screen: screen::Screen,
     bulk: bool,
     search: bool,
     hover_filler: bool,
@@ -549,6 +571,7 @@ fn preview(
         out: args.out,
         hover_row: args.hover,
         at: args.at,
+        screen: args.screen,
         bulk: args.bulk,
         search: args.search,
         hover_filler: args.hover_filler,
@@ -566,10 +589,11 @@ fn harness(
     script: &std::path::Path,
     out_dir: &std::path::Path,
     at: (i32, i32),
+    screen: screen::Screen,
 ) -> Result<ExitCode> {
     let config = load_config(config_path)?.config;
     game_data::load_and_apply(&config.game_dir, &paths.cache_dir);
-    let (harness, outcome) = gui::Harness::new(script, out_dir, at)?;
+    let (harness, outcome) = gui::Harness::new(script, out_dir, at, screen)?;
     gui::harness(config, paths.clone(), harness, outcome)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -581,6 +605,7 @@ fn harness(
     _script: &std::path::Path,
     _out_dir: &std::path::Path,
     _at: (i32, i32),
+    _screen: screen::Screen,
 ) -> Result<ExitCode> {
     anyhow::bail!("harness needs the Windows overlay")
 }

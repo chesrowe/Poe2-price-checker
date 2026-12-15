@@ -174,7 +174,10 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   runs a JSON script of steps against the real app: price, market,
   settings, wait, hover, click (by a widget's text, or role and nth), scroll,
   type, key, shot, tree (every widget: role, text, bounds; `.txt` to read),
-  state (the app's state as JSON), and expect checks. Input is injected into
+  state (the app's state as JSON), and expect checks. Its panel shows on
+  a monitor other than the user's main one, or off every screen
+  (`--screen other`, the default; `off`; `main` to watch it), so runs on
+  the user's PC stay out of their way. Input is injected into
   egui (`raw_input_hook`) and widgets are read from its AccessKit tree
   (`output_hook`); the Settings and Market are drawn in the panel. Offline:
   `python scripts/harness_mock.py --out-dir <scratchpad> --lists <dir>
