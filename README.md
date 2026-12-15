@@ -29,11 +29,15 @@ Unzip `poe2-pricer-<version>-windows-x64.zip` (from a release, or made with
 `pwsh scripts\package.ps1`, which builds it into `dist\`) anywhere and run
 `poe2-pricer.exe`. The first run opens Settings: set a contact email (both
 sites ask every tool for one) and save. The tray icon's "Check for updates"
-asks GitHub for the newest release, once, when clicked; while the
-repository is private, GitHub shows its releases only to signed-in
-members, so the check says no public release was found. Pushing a tag like
-`v0.2.0` builds the zip in GitHub Actions (`release.yml`) and attaches it
-to a draft release.
+asks GitHub for the newest release, once, when clicked.
+
+Releases are made by GitHub Actions (`release.yml`): every push to `main`
+that changes more than docs raises the patch version (committing the bump
+to `main`), tests and builds the overlay on Windows, and publishes release
+`v<version>` with the zip and notes from the merged pull requests. To
+release a minor or major version, bump `version` in `Cargo.toml` in a pull
+request (that version is released as it is), or use "Run workflow" on the
+Actions tab and pick the part to raise.
 
 ## Building
 
