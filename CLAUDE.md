@@ -134,7 +134,8 @@ scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   checked to pass, fail where it says, or be refused;
                   fake_client_log.py: lines in Client.txt's format;
                   draw_icon.py: draws the icon (Pillow), every size;
-                  package.ps1: the release zip
+                  package.ps1: the release zip;
+                  release_notes.py: a release's notes from its PRs
 ```
 
 `pricer-core` must stay free of I/O and async. Windows-only crates (eframe,
@@ -229,7 +230,11 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   `.github/workflows/release.yml` is left: every push to `main` (docs
   aside) raises the patch version, commits that bump to `main`, and
   publishes a release; pull from `main` before branching. Don't bump the
-  version in a PR unless you mean a minor or major release. Code outside `gui/` that only the overlay calls needs
+  version in a PR unless you mean a minor or major release. Every PR body
+  starts with a `## What's changed` section: bullets a user would care
+  about, in plain words (or "None"); it becomes the release's "What's
+  changed" (`scripts/release_notes.py`), and the PR's title goes under
+  "Technical changes". Code outside `gui/` that only the overlay calls needs
   `#[cfg_attr(not(windows), allow(dead_code))]` to keep a Linux build clean.
 - **Tests sit beside what they test.**
   - Parser and query changes get fixture snapshots.

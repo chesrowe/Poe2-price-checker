@@ -1,0 +1,39 @@
+name: Release notes
+
+# Pushing .github/release-notes/v<version>.md to main rewrites that
+# release's notes, if the release is out (a release made later picks the
+# file up itself, in release.yml).
+on:
+  push:
+    branches: [main]
+    paths: [".github/release-notes/v*.md"]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only --diff-filter=AM "$BEFORE" HEAD -- '.github/release-notes/v*.md')
+          else
+            files=$(ls .github/release-notes/v*.md)
+          fi
+          for f in $files; do
+            tag=$(basename "$f" .md)
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file "$f"
+              echo "Notes of $tag set from $f"
+            else
+              echo "$tag isn't released yet; release.yml will use $f"
+            fi
+          done
