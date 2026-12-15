@@ -1167,13 +1167,12 @@ fn search_rows<'a>(m: &'a Market, filter: &str) -> Vec<(Option<&'a str>, &'stati
     let mut rows = Vec::new();
     for tab in TABS {
         if let Some(Loaded::Got { quote, .. }) = m.boards.get(tab.kind) {
+            // Under the tab's section headings (the uncut gems' kinds).
             rows.extend(
-                quote
-                    .board
-                    .rows
-                    .iter()
-                    .filter(|r| r.name.to_lowercase().contains(filter))
-                    .map(|r| (None, tab, r)),
+                market::sectioned(tab, &quote.board.rows)
+                    .into_iter()
+                    .filter(|(_, r)| r.name.to_lowercase().contains(filter))
+                    .map(|(head, r)| (head, tab, r)),
             );
         }
     }
