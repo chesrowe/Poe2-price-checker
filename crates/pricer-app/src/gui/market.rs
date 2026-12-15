@@ -683,7 +683,12 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
     // Dressed as currency, in the game's look: its header bar names the tab.
     super::look::set_dress(ui.ctx(), None);
     if super::look::current(ui.ctx()).is_some() {
-        super::look::heading(ui, tab_name(m.tab));
+        let name = if m.searching() {
+            "Search, every tab"
+        } else {
+            tab_name(m.tab)
+        };
+        super::look::heading(ui, name);
     }
     if !m.moves.is_empty() {
         used = moves(ui, &m.moves, m.alert_pct);
