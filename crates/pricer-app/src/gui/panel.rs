@@ -192,6 +192,8 @@ impl PobCalc {
 pub struct Beside<'a> {
     pub waystone: Option<&'a Check>,
     pub yours: &'a [Yours],
+    /// Which build that gear is from and when PoB saved it.
+    pub pob_saved: Option<&'a str>,
     pub pob: Option<&'a PobCalc>,
 }
 
@@ -207,6 +209,7 @@ pub fn draw(
     let Beside {
         waystone,
         yours,
+        pob_saved,
         pob,
     } = beside;
     let mut action = match item.zip(super::look::current(ui.ctx())) {
@@ -221,6 +224,14 @@ pub fn draw(
     if !yours.is_empty() || pob.is_some() {
         for y in yours {
             versus_worn(ui, y);
+        }
+        // So gear re-imported but not yet saved in PoB shows as old.
+        if let Some(note) = pob_saved.filter(|_| !yours.is_empty()) {
+            ui.label(RichText::new(note).small().color(MUTED))
+                .on_hover_text(
+                    "The gear compared is what this build file holds. After importing \
+                     in Path of Building, save the build (Ctrl+S) to compare with it.",
+                );
         }
         if let Some(pob) = pob {
             pob_says(ui, pob);

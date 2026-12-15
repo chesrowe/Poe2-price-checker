@@ -650,6 +650,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       changed slot: the panel shows the new gear.
       Partly automated: a build edited mid-run shows (`pob_gear` script).
       Re-importing in game needs a person.
+      2026-12-15, Ches: re-imported without saving, and the panel kept
+      the old dagger (the file was two days old). Since then the panel
+      names the build and when it was saved ("..., saved in Path of
+      Building 2 days ago"), so an unsaved import is easy to spot.
 - [x] PoB's own DPS numbers (2026-12-13): `pob --item --dps` and a harness
       run against the installed PoB and the user's real build: a test ring
       came out at -6.8% Full DPS in Ring 1 and -3.8% in Ring 2, with PoB's

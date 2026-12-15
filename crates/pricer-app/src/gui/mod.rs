@@ -160,6 +160,9 @@ struct Open {
     /// The item against the PoB build's gear in its slot(s): worked out
     /// once the panel is drawn.
     yours: Option<Vec<pricer_core::pob::Yours>>,
+    /// Which build that gear is from and when PoB saved it ("Poison
+    /// Shadow, saved in Path of Building 2 days ago").
+    pob_saved: Option<String>,
     /// Path of Building's own calculation for the item, once asked.
     pob: Option<panel::PobCalc>,
 }
@@ -797,6 +800,12 @@ impl App {
                     .map(|b| pricer_core::pob::compare(item, b))
                     .unwrap_or_default(),
             );
+            open.pob_saved = build
+                .as_ref()
+                .and(self.pob.path().zip(self.pob.saved()))
+                .map(|(path, saved)| {
+                    crate::pob::saved_note(path, saved, std::time::SystemTime::now())
+                });
             // And PoB's own calculation, for an item a slot of the build takes.
             let slotted = pricer_core::category::trade_category(item)
                 .is_some_and(|c| !pricer_core::pob::slots_for(c).is_empty());
@@ -887,6 +896,7 @@ impl App {
                         panel::Beside {
                             waystone: waystone.as_ref(),
                             yours: open.yours.as_deref().unwrap_or_default(),
+                            pob_saved: open.pob_saved.as_deref(),
                             pob: open.pob.as_ref(),
                         },
                     )
@@ -1101,6 +1111,7 @@ impl Open {
             pad: 0.0,
             room: None,
             yours: None,
+            pob_saved: None,
             pob: None,
         }
     }
