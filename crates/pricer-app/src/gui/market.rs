@@ -695,7 +695,8 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
     }
     // While searching, no tab is picked: the results are every tab's.
     let searching = m.searching();
-    let picked = |tab: usize| !searching && m.tab == tab;
+    let shown = m.tab;
+    let picked = move |tab: usize| !searching && shown == tab;
     ui.horizontal_wrapped(|ui| {
         if ui
             .selectable_label(picked(FAVOURITES), "Favourites")
@@ -1217,7 +1218,9 @@ fn search(
             if !checks.is_empty() {
                 ui.add_space(6.0);
                 ui.label(RichText::new("Recent checks").strong());
-                used = recent_grid(ui, &checks, now).or(used);
+                if let Some(u) = recent_grid(ui, &checks, now) {
+                    used = Some(u);
+                }
             }
         });
     used
