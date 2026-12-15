@@ -30,6 +30,12 @@ pub struct Settings {
     /// The Path of Building install whose calculations give DPS, or why
     /// there is none.
     pob_install: String,
+    /// The GGG sign-in for importing the character into PoB: the account
+    /// (`Some("")`: signed in, name unknown), and the last thing done.
+    pub pob_account: Option<String>,
+    pub pob_import_status: String,
+    /// An import or sign-in is running.
+    pub pob_import_busy: bool,
 }
 
 pub enum Outcome {
@@ -46,6 +52,12 @@ pub enum Outcome {
     OpenUrl(String),
     /// Install this release and restart into it.
     UpdateNow(Box<pricer_core::update::Release>),
+    /// Sign in to GGG (as Path of Building does), for the import.
+    PobSignIn,
+    PobSignOut,
+    /// Import the character into the PoB build now (with the settings as
+    /// shown, saved or not).
+    PobImportNow(Box<Config>),
 }
 
 impl Settings {
@@ -66,6 +78,9 @@ impl Settings {
                 Ok(dir) => format!("found: {}", dir.display()),
                 Err(e) => format!("{e:#}"),
             },
+            pob_account: None,
+            pob_import_status: String::new(),
+            pob_import_busy: false,
         }
     }
 }
@@ -260,6 +275,25 @@ pub(super) fn contents(
             );
             ui.add(egui::TextEdit::singleline(&mut c.pob_dir).hint_text(&s.pob_install));
             ui.end_row();
+            ui.label("PoB character").on_hover_text(
+                "The character imported into the PoB build. Empty: the one the build \
+                 was imported from, else the one you played last",
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut c.pob_character)
+                    .hint_text("the build's, else last played"),
+            );
+            ui.end_row();
+            ui.label("PoB import every").on_hover_text(
+                "Once signed in below, the character is imported into the PoB build at \
+                 start and, when you price an item, if this many minutes have passed. \
+                 0: only when you press Import now",
+            );
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(&mut c.pob_import_minutes).range(0..=1440));
+                ui.label("minutes (0 = by hand)");
+            });
+            ui.end_row();
             ui.label("");
             ui.checkbox(
                 &mut c.match_base_type,
@@ -319,6 +353,57 @@ pub(super) fn contents(
     ui.label(RichText::new(format!("Config: {}", paths.config_file.display())).small());
     ui.label(RichText::new(format!("Logs: {}", paths.log_dir.display())).small());
     ui.label(RichText::new(crate::NOT_AFFILIATED).small().weak());
+
+    super::look::separator(ui);
+    super::look::heading(ui, "Path of Building import");
+    ui.label(
+        "Imports your character's items, skills and passive tree into the PoB build, as \
+         PoB's Import tab does, without opening PoB, so the panel's \"vs your\" gear and \
+         DPS stay current. It signs in to GGG as Path of Building does (in your browser).",
+    );
+    ui.horizontal_wrapped(|ui| {
+        ui.label(match &s.pob_account {
+            Some(a) if !a.is_empty() => format!("Signed in as {a}."),
+            Some(_) => "Signed in.".to_owned(),
+            None => "Not signed in.".to_owned(),
+        });
+        let idle = !s.pob_import_busy;
+        if s.pob_account.is_none() {
+            if ui
+                .add_enabled(idle && c.contact().is_some(), egui::Button::new("Sign in"))
+                .on_hover_text("Opens GGG's sign-in page in your browser")
+                .clicked()
+            {
+                outcome = Outcome::PobSignIn;
+            }
+        } else {
+            if ui
+                .add_enabled(idle, egui::Button::new("Import now"))
+                .clicked()
+            {
+                outcome = Outcome::PobImportNow(Box::new(c.clone()));
+            }
+            if ui
+                .add_enabled(idle, egui::Button::new("Sign out"))
+                .clicked()
+            {
+                outcome = Outcome::PobSignOut;
+            }
+        }
+    });
+    if !s.pob_import_status.is_empty() {
+        ui.add(egui::Label::new(RichText::new(&s.pob_import_status).small()).wrap());
+    }
+    ui.label(
+        RichText::new(
+            "The sign-in uses Path of Building's own GGG client, which GGG's rules don't allow \
+             other tools to use. It is kept encrypted for your Windows account only. The build \
+             is overwritten (the old one is kept in the cache); if PoB has it open, reopen it \
+             there to see the import.",
+        )
+        .small()
+        .weak(),
+    );
 
     // Hidden while live alerts are off (`LIVE_ALERTS`).
     if super::live_shown() {

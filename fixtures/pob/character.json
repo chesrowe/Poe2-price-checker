@@ -1,0 +1,9 @@
+{"character":{"id":"0000","name":"Fixture Shadow","realm":"poe2","class":"Witchhunter","league":"Standard","level":91,"experience":1,
+"equipment":[
+{"verified":false,"w":1,"h":1,"icon":"","league":"Standard","id":"r1","name":"Test Coil","typeLine":"Ruby Ring","baseType":"Ruby Ring","rarity":"Rare","ilvl":80,"identified":true,"frameType":2,"inventoryId":"Ring","x":0,"y":0,
+ "implicitMods":["+25% to [Resistances|Fire Resistance]"],
+ "explicitMods":["+80 to maximum Life","+30% to [Resistances|Cold Resistance]"]}
+],
+"skills":[],
+"passives":{"hashes":[],"specialisations":{},"skill_overrides":{},"jewel_data":{}},
+"jewels":[]}}

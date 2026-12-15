@@ -69,6 +69,13 @@ pub struct Config {
     /// item changes the build's DPS; empty means the usual one
     /// (`%APPDATA%\Path of Building Community (PoE2)`).
     pub pob_dir: String,
+    /// Import the character into the PoB build by itself (once signed in
+    /// to GGG, as Path of Building does): at start and before a price check
+    /// at most this often, in minutes; 0 = only when asked.
+    pub pob_import_minutes: u32,
+    /// The character to import; empty = the one the build was imported
+    /// from, else the last one played.
+    pub pob_character: String,
     /// Install newer releases from GitHub by itself: looked for at start
     /// and every 30 minutes, and the app restarts into one when idle.
     pub auto_update: bool,
@@ -108,6 +115,8 @@ impl Default for Config {
             alert_move_pct: 15,
             pob_build: String::new(),
             pob_dir: String::new(),
+            pob_import_minutes: 15,
+            pob_character: String::new(),
             auto_update: true,
         }
     }
@@ -187,6 +196,14 @@ const KEYS: &[(&str, &str)] = &[
     (
         "pob_dir",
         "PoB's install folder, for its DPS numbers; empty = the usual one",
+    ),
+    (
+        "pob_import_minutes",
+        "import the character into PoB this often (signed in); 0 = by hand",
+    ),
+    (
+        "pob_character",
+        "character to import; empty = the build's, else last played",
     ),
     ("auto_update", "install new releases from GitHub by itself"),
     (
@@ -479,6 +496,8 @@ mod tests {
             alert_move_pct: 0,
             pob_build: "D:/PoB/Builds/Bleed.xml".into(),
             pob_dir: "D:/PoB".into(),
+            pob_import_minutes: 0,
+            pob_character: "Poison Shadow".into(),
             auto_update: false,
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);

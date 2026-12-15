@@ -7,3 +7,10 @@ unique with variants in set 2, and the marks PoB writes on mod lines
 (`{enchant}{rune}`, `{desecrated}`, `{range:1}`, `{tags:...}`,
 `{variant:2}`). The names are made up. `pricer-core`'s `pob` tests read it,
 and `scripts/preview_mock.py` points the scratch config's `pob_build` at it.
+
+`character.json` is a **hand-written** answer of GGG's account API
+(`/character/poe2/<name>`), as Path of Building's Import tab reads it: a
+level 91 character wearing one rare ring, no skills, an empty tree. The
+build container can't reach GGG, and a real answer would hold an account's
+character. `pob_calc`'s ignored `the_installed_pob_imports_a_character`
+test imports it into `build.xml` with the installed PoB.

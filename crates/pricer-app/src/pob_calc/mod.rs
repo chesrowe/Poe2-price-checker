@@ -212,6 +212,21 @@ impl WideNul for std::ffi::OsStr {
 const START_TIMEOUT: Duration = Duration::from_secs(90);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const COMPARE_TIMEOUT: Duration = Duration::from_secs(30);
+/// PoB's answer to an import.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct Imported {
+    /// The build's new text.
+    pub xml: String,
+    /// The Import tab's status line ("Items and skills successfully imported.").
+    #[serde(default)]
+    pub status: String,
+    /// Any message PoB would have shown (unrecognised gems).
+    #[serde(default)]
+    pub messages: Vec<String>,
+    #[serde(flatten)]
+    pub build: CalcBuild,
+}
+
 /// PoB's printed lines kept to explain a stop.
 const KEEP_PRINTED: usize = 6;
 
@@ -397,6 +412,24 @@ impl Calc {
             COMPARE_TIMEOUT,
         )?;
         serde_json::from_value(v["slots"].clone()).context("PoB's item answer")
+    }
+
+    /// The build at `path` with `character` (GGG's API's) imported by
+    /// PoB's own import code: items and skills, and the passive tree when
+    /// `tree`. The build's new text, for the caller to save; the build
+    /// loaded is then PoB's in-memory copy, not the file's.
+    pub fn import(&mut self, path: &Path, character: &Value, tree: bool) -> Result<Imported> {
+        self.load(path)?;
+        // The loaded build changes: the next load reads the file again.
+        self.loaded = None;
+        let v = self.ask(
+            json!({ "op": "import", "character": character, "tree": tree }),
+            LOAD_TIMEOUT,
+        )?;
+        let imported: Imported =
+            serde_json::from_value(v.clone()).context("PoB's import answer")?;
+        self.build = serde_json::from_value(v).ok();
+        Ok(imported)
     }
 
     /// Whether the helper still runs and can be used.
@@ -940,5 +973,47 @@ mod tests {
         let slots = calc.compare(ring).unwrap();
         println!("{slots:#?}");
         assert!(!slots.is_empty());
+    }
+
+    /// PoB's own import code, with the installed PoB: run by hand like
+    /// the test above. The hand-written character's ring replaces the
+    /// fixture build's rings, and the build names the character.
+    #[test]
+    #[ignore]
+    fn the_installed_pob_imports_a_character() {
+        let pob = find("").unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        std::fs::copy(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pob/build.xml"),
+            &build,
+        )
+        .unwrap();
+        let answer = include_str!("../../../../fixtures/pob/character.json");
+        let character = pricer_core::account::read_character(answer).unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("calc")).unwrap();
+        let imported = calc.import(&build, &character, false).unwrap();
+        println!("{}\n{:?}", imported.status, imported.messages);
+        let after = pricer_core::pob::read(&imported.xml).unwrap();
+        let worn: Vec<String> = after
+            .equipped()
+            .into_iter()
+            .map(|(s, i)| format!("{s}: {}", i.title()))
+            .collect();
+        println!("{worn:?}");
+        assert!(
+            worn.iter().any(|w| w == "Ring 1: Test Coil, Ruby Ring"),
+            "{worn:?}"
+        );
+        assert!(
+            !worn.iter().any(|w| w.contains("Doom Loop")),
+            "the old gear is cleared: {worn:?}"
+        );
+        assert_eq!(
+            after.character_hash.as_deref(),
+            Some(pricer_net::account::character_hash("Fixture Shadow").as_str())
+        );
+        // The helper still answers for the imported build.
+        assert!(calc.alive());
     }
 }

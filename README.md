@@ -105,6 +105,7 @@ poe2-pricer icons                       # extract the currency icons, fonts and 
 poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
 poe2-pricer pob --item item.txt         # your Path of Building gear, and how an item compares
 poe2-pricer pob --item item.txt --dps   # and Path of Building's own DPS numbers for it (Windows)
+poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
 poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
@@ -576,10 +577,30 @@ wears anything (or the one `pob_build` names), and reads it again whenever
 PoB saves it, so the next price check shows your new gear. Below the
 comparison, "Poison Shadow, saved in Path of Building 2 days ago" names the
 build and when it was last saved: PoB keeps an import in memory until you
-press Ctrl+S, so an old date means the import isn't saved yet. Nothing signs in
-anywhere: only the build files are read, and PoB's own settings (which hold
-its sign-in) are never opened. Settings shows which build is in use;
-`poe2-pricer pob` lists its gear.
+press Ctrl+S, so an old date means the import isn't saved yet. PoB's own
+settings (which hold its sign-in) are never opened. Settings shows which
+build is in use; `poe2-pricer pob` lists its gear.
+
+**Importing your character into PoB, by itself:** in Settings, under "Path
+of Building import", press Sign in: GGG's sign-in page opens in your
+browser, as it does for PoB's own import. From then on the app imports your
+character into the build it uses, as PoB's Import tab does ("Import items
+and skills" and "Import passive tree and jewels", old items and skills
+cleared), with PoB's own import code run without its window, and saves the
+build. It does that when the overlay starts and, when you price an item, if
+`pob_import_minutes` (15) have passed; "Import now" does it at once. The
+character is `pob_character`, else the one the build was last imported from,
+else the one you played last. The build as it was is kept in the cache
+(`pob-import\backups`, the last 10); if PoB has the build open, reopen it
+there to see the import (PoB would save its own copy over it otherwise).
+`poe2-pricer pob-import` does the same in a terminal (`--sign-in`,
+`--sign-out`, `--character`, `--items-only`). GGG takes no new API apps, so
+the sign-in uses Path of Building's own GGG client, which GGG's rules don't
+allow other tools to do; it asks only for your account's name and
+characters, is kept encrypted for your Windows account (`account.dat`
+beside the cache, never in the config or the logs), and Sign out forgets
+it. Each import is two requests to GGG's API (the character list and the
+character), which tells the app its limits; a 429 stops them until it ends.
 
 **DPS, from Path of Building itself:** with PoB installed, the panel also
 shows what PoB's own calculation says the item does in each slot it could
@@ -677,6 +698,8 @@ key (`alert_move_pct: invalid type …`).
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
 | `pob_dir` | `""` | Path of Building's install folder, for its DPS numbers; empty = `%APPDATA%\Path of Building Community (PoE2)` |
+| `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
+| `pob_character` | `""` | The character to import; empty = the one the build was imported from, else the last one played |
 | `pob_build` | `""` | The Path of Building build to compare gear with: a build file, or a folder (its newest build with gear); empty = the newest in PoB's folder |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 
