@@ -42,8 +42,6 @@ struct Known {
 pub struct Campaign {
     pub open: bool,
     pub tab: Tab,
-    /// The character shown (None: the one playing).
-    pub picked: Option<String>,
     pub hide_done: bool,
     known: Arc<Mutex<Known>>,
     started: bool,
@@ -54,7 +52,6 @@ impl Campaign {
         Campaign {
             open: false,
             tab: Tab::Rewards,
-            picked: None,
             hide_done: false,
             known: Arc::new(Mutex::new(Known {
                 status: Some("Reading the game's quest rewards...".into()),
@@ -139,17 +136,22 @@ impl Campaign {
         })
     }
 
+    /// The character playing (the one played last, between sessions).
     fn shown<'a>(&self, tracker: &'a Tracker) -> Option<&'a Character> {
-        self.picked
+        tracker
+            .current
             .as_deref()
             .and_then(|n| tracker.character(n))
-            .or_else(|| {
-                tracker
-                    .current
-                    .as_deref()
-                    .and_then(|n| tracker.character(n))
-            })
             .or_else(|| tracker.characters.first())
+    }
+}
+
+/// Ticks by hand from the window's copy, for the characters still kept.
+fn share_ticks(from: &Tracker, to: &mut Tracker) {
+    for c in &from.characters {
+        if let Some(t) = to.characters.iter_mut().find(|t| t.name == c.name) {
+            t.ticks.clone_from(&c.ticks);
+        }
     }
 }
 
@@ -179,6 +181,10 @@ fn follow(
         }
     };
     let mut tracker = crate::campaign::load_state(cache_dir);
+    // The account's characters (GGG's sign-in, by the PoB import): read
+    // again whenever the import lists them anew.
+    let account_file = crate::campaign::account_file(cache_dir);
+    let mut account_seen = None;
     {
         let mut k = known.lock().unwrap();
         k.data = Some(Arc::clone(&data));
@@ -201,12 +207,21 @@ fn follow(
         // Ticks by hand made meanwhile are in the shared copy.
         {
             let k = known.lock().unwrap();
-            for c in &k.tracker.characters {
-                tracker.character_mut(&c.name).ticks.clone_from(&c.ticks);
+            share_ticks(&k.tracker, &mut tracker);
+        }
+        let modified = std::fs::metadata(&account_file)
+            .and_then(|m| m.modified())
+            .ok();
+        let mut changed = false;
+        if modified.is_some() && modified != account_seen {
+            account_seen = modified;
+            if let Some(list) = crate::campaign::load_account(cache_dir) {
+                crate::campaign::apply_account(&mut tracker, &list);
+                changed = true;
             }
         }
         let result = crate::campaign::catch_up(&mut tracker, &data, &log);
-        let changed = match &result {
+        changed |= match &result {
             Ok(changes) => !changes.is_empty(),
             Err(_) => false,
         };
@@ -215,9 +230,7 @@ fn follow(
             let dirty = std::mem::take(&mut k.dirty);
             if changed || dirty || k.status.is_some() {
                 // A tick by hand since the copy above stays.
-                for c in &k.tracker.characters {
-                    tracker.character_mut(&c.name).ticks.clone_from(&c.ticks);
-                }
+                share_ticks(&k.tracker, &mut tracker);
                 k.tracker = tracker.clone();
                 k.status = None;
                 k.failed = false;
@@ -291,37 +304,14 @@ pub fn contents(ui: &mut Ui, c: &mut Campaign, height: f32) {
         ui.label("The game's log names no character yet: play a little, and the rewards you get are ticked here.");
         return;
     }
-    // Who is shown.
-    let names: Vec<String> = k
-        .tracker
-        .characters
-        .iter()
-        .map(|c| c.name.clone())
-        .collect();
+    // The character playing: no one else's.
     let Some(shown_name) = c.shown(&k.tracker).map(|ch| ch.name.clone()) else {
         return;
     };
     let playing = k.tracker.current.clone();
     let area = k.tracker.area.clone();
     ui.horizontal(|ui| {
-        if names.len() > 1 {
-            egui::ComboBox::from_id_salt("campaign character")
-                .selected_text(shown_name.as_str())
-                .show_ui(ui, |ui| {
-                    for n in &names {
-                        let label = if playing.as_deref() == Some(n) {
-                            format!("{n} (playing)")
-                        } else {
-                            n.clone()
-                        };
-                        if ui.selectable_label(*n == shown_name, label).clicked() {
-                            c.picked = Some(n.clone());
-                        }
-                    }
-                });
-        } else {
-            ui.label(RichText::new(shown_name.as_str()).strong());
-        }
+        ui.label(RichText::new(shown_name.as_str()).strong());
         if let Some(ch) = k.tracker.character(&shown_name) {
             let mut what = Vec::new();
             if ch.level > 0 {

@@ -486,9 +486,11 @@ one you took), and "(you are here)" marks the ones in the zone you're in.
 "Quest items" lists each act's quest items: where to find them, what to
 do with them and what they lead to; the log doesn't say when one is
 picked up, so tick those yourself (tick or untick anything: the log's
-own record comes back if you change your mind). Each character is
-followed on its own (picked at the top, the one playing first); "Hide
-done" leaves only what's left. Kept in `campaign.json` in the cache.
+own record comes back if you change your mind). It shows only the
+character you're playing: party members never count (the log tells
+their level-ups too), and once you've signed in for the Path of Building
+import, only your account's characters can be the one playing. Each of
+your characters keeps its own ticks. "Hide done" leaves only what's left. Kept in `campaign.json` in the cache.
 
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on

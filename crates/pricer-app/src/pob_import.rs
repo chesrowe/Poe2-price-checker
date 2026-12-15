@@ -257,6 +257,10 @@ pub fn import(req: &Request) -> Result<Outcome> {
     let (summary, character) = runtime()?.block_on(async {
         let token = token(&client, &file).await?;
         let list = client.characters(&token).await?;
+        // Who the player is, for the campaign tracker.
+        if let Err(e) = crate::campaign::save_account(&req.cache_dir, &list) {
+            tracing::warn!(error = format!("{e:#}"), "keeping the account's characters");
+        }
         let chosen = account::choose(
             &list,
             &req.character,

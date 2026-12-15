@@ -86,6 +86,10 @@ pub enum Channel {
 pub enum Event {
     /// `***** LOG FILE OPENING *****`: the game started.
     GameStarted,
+    /// `Connected to dal.login.pathofexile2.com in 47ms.`: logged in (the
+    /// character select, or a character chosen). The log never names the
+    /// player's character.
+    LoggedIn,
     /// A new area instance: its id (`G1_4`, `MapSpiderWoods`,
     /// `HideoutShoreline`) and level. Written when the player enters it.
     AreaGenerated { id: String, level: u32 },
@@ -216,6 +220,11 @@ fn event(level: &str, message: &str) -> Option<Event> {
             id: c[2].to_owned(),
             level: c[1].parse().ok()?,
         });
+    }
+    if let Some(host) = message.strip_prefix("Connected to ")
+        && host.contains(".login.")
+    {
+        return Some(Event::LoggedIn);
     }
     if level != "INFO" {
         return None;
@@ -886,6 +895,14 @@ mod tests {
         let crlf =
             "2026/12/12 18:40:30 349070000 5c2f1d10 [INFO Client 26404] : Trade accepted.\r\n";
         assert_eq!(parse_line(crlf).unwrap().event, Event::TradeAccepted);
+    }
+
+    #[test]
+    fn a_login_is_read() {
+        let line = "2026/12/15 12:12:46 1 a [INFO Client 1] Connected to dal.login.pathofexile2.com in 47ms.";
+        assert_eq!(parse_line(line).unwrap().event, Event::LoggedIn);
+        let instance = "2026/12/15 12:12:47 1 a [INFO Client 1] Connected to 1.2.3.4 in 47ms.";
+        assert!(parse_line(instance).is_none_or(|l| l.event != Event::LoggedIn));
     }
 
     #[test]

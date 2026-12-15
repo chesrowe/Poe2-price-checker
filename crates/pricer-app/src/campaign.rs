@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use pricer_bundle::{GameFiles, campaign_tables};
+use pricer_core::account::CharacterSummary;
 use pricer_core::campaign::{CampaignData, Change, Tracker};
 use pricer_core::client_log::parse_line;
 use serde::{Deserialize, Serialize};
@@ -38,6 +39,36 @@ pub fn data_file(cache_dir: &Path) -> PathBuf {
 /// What the log said, kept between runs.
 pub fn state_file(cache_dir: &Path) -> PathBuf {
     cache_dir.join(FILE)
+}
+
+/// The account's characters as GGG's sign-in last listed them (the PoB
+/// import writes it): who the player is, for the tracker.
+pub fn account_file(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("account_characters.json")
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn save_account(cache_dir: &Path, list: &[CharacterSummary]) -> Result<()> {
+    std::fs::create_dir_all(cache_dir)
+        .with_context(|| format!("creating {}", cache_dir.display()))?;
+    icons::write_atomically(&account_file(cache_dir), &serde_json::to_vec_pretty(list)?)
+}
+
+/// The account's characters, when a sign-in has listed them.
+pub fn load_account(cache_dir: &Path) -> Option<Vec<CharacterSummary>> {
+    std::fs::read(account_file(cache_dir))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
+/// Tells the tracker the account's own characters (an empty list tells
+/// nothing).
+pub fn apply_account(tracker: &mut Tracker, list: &[CharacterSummary]) {
+    if list.is_empty() {
+        return;
+    }
+    let last = list.iter().find(|c| c.current).map(|c| c.name.as_str());
+    tracker.set_mine(list.iter().map(|c| c.name.clone()).collect(), last);
 }
 
 /// What there is to get in the campaign, for the install `game_dir` names
@@ -110,6 +141,9 @@ pub fn catch_up(tracker: &mut Tracker, data: &CampaignData, log: &Path) -> Resul
         std::fs::File::open(log).with_context(|| format!("can't read {}", log.display()))?;
     let len = file.metadata()?.len();
     let name = log.display().to_string();
+    if tracker.reading != Tracker::READING {
+        *tracker = tracker.read_again();
+    }
     if tracker.log.as_deref() != Some(name.as_str()) || len < tracker.log_pos {
         tracker.log = Some(name);
         tracker.log_pos = 0;
@@ -154,6 +188,9 @@ pub fn run(
     // from the saved file.
     let saved = load_state(cache_dir);
     let mut tracker = Tracker::default();
+    if let Some(list) = load_account(cache_dir) {
+        apply_account(&mut tracker, &list);
+    }
     catch_up(&mut tracker, &data, &log)?;
     for c in &mut tracker.characters {
         if let Some(s) = saved.character(&c.name) {

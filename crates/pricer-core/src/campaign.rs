@@ -289,6 +289,18 @@ pub struct Tracker {
     /// the player's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<String>,
+    /// The account's own characters, when GGG's sign-in has told (empty:
+    /// not known, and the log alone tells who is playing).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mine: Vec<String>,
+    /// Logged in since the character playing was last told: only then can
+    /// another character be playing.
+    #[serde(default)]
+    pub logged_in: bool,
+    /// How the log was read ([`Tracker::READING`]): an older reading is
+    /// done again from the log's start.
+    #[serde(default)]
+    pub reading: u32,
     /// The log read: its path, and the byte after the last line applied.
     #[serde(default)]
     pub log: Option<String>,
@@ -309,6 +321,30 @@ pub enum Change {
 const OTHERS: usize = 200;
 
 impl Tracker {
+    /// Raised when the log is read differently (2: party members are
+    /// never the player).
+    pub const READING: u32 = 2;
+
+    /// A tracker to read the log again from its start, keeping what the
+    /// log can't tell: the account's characters and the ticks by hand.
+    pub fn read_again(&self) -> Tracker {
+        Tracker {
+            mine: self.mine.clone(),
+            characters: self
+                .characters
+                .iter()
+                .filter(|c| !c.ticks.is_empty())
+                .map(|c| Character {
+                    name: c.name.clone(),
+                    ticks: c.ticks.clone(),
+                    ..Character::default()
+                })
+                .collect(),
+            reading: Self::READING,
+            ..Tracker::default()
+        }
+    }
+
     pub fn character(&self, name: &str) -> Option<&Character> {
         self.characters.iter().find(|c| c.name == name)
     }
@@ -327,6 +363,52 @@ impl Tracker {
         &mut self.characters[i]
     }
 
+    /// Whether `name` is one of the player's own characters: one of the
+    /// account's, when those are known; else anyone not met in the log
+    /// (another player joins or leaves the player's area; the player
+    /// never does).
+    pub fn is_mine(&self, name: &str) -> bool {
+        if self.mine.is_empty() {
+            !self.others.iter().any(|o| o == name)
+        } else {
+            self.mine.iter().any(|m| m.eq_ignore_ascii_case(name))
+        }
+    }
+
+    /// The account's own characters, from GGG's sign-in (`last_played`:
+    /// the one it says was played last). Anyone else is forgotten.
+    pub fn set_mine(&mut self, names: Vec<String>, last_played: Option<&str>) {
+        self.mine = names;
+        self.forget_others();
+        if self.current.is_none()
+            && let Some(name) = last_played.filter(|n| self.is_mine(n))
+        {
+            self.playing(name);
+        }
+    }
+
+    /// Drops the characters that aren't the player's.
+    fn forget_others(&mut self) {
+        let mine: Vec<bool> = self
+            .characters
+            .iter()
+            .map(|c| self.is_mine(&c.name))
+            .collect();
+        let mut keep = mine.into_iter();
+        self.characters.retain(|_| keep.next().unwrap_or(true));
+        if self.current.as_deref().is_some_and(|c| !self.is_mine(c)) {
+            self.current = self.characters.first().map(|c| c.name.clone());
+        }
+    }
+
+    /// Whether a line about `name` (a level-up, a reward) is the player's:
+    /// one of theirs, and the one playing, or a first one, or one chosen
+    /// since a login. (A party member's level-ups are told wherever they
+    /// are, before they ever join the player's area.)
+    fn plays(&self, name: &str) -> bool {
+        self.is_mine(name) && (self.logged_in || self.current.as_deref().is_none_or(|c| c == name))
+    }
+
     /// Makes `name` the character playing (and first in the list).
     fn playing(&mut self, name: &str) {
         self.character_mut(name);
@@ -337,6 +419,7 @@ impl Tracker {
             self.characters.insert(0, c);
         }
         self.current = Some(name.to_owned());
+        self.logged_in = false;
     }
 
     fn area_act(&self, data: &CampaignData) -> Option<u32> {
@@ -356,16 +439,23 @@ impl Tracker {
                 Some(Change::Moved)
             }
             Event::Joined { name } | Event::Left { name } => {
-                if !self.others.contains(name) && self.character(name).is_none() {
-                    self.others.push(name.clone());
-                    if self.others.len() > OTHERS {
-                        self.others.remove(0);
-                    }
+                if self.others.contains(name) {
+                    return None;
                 }
+                self.others.push(name.clone());
+                if self.others.len() > OTHERS {
+                    self.others.remove(0);
+                }
+                let was = self.current.clone();
+                self.forget_others();
+                (self.current != was).then_some(Change::Moved)
+            }
+            Event::LoggedIn => {
+                self.logged_in = true;
                 None
             }
             Event::LevelUp { name, class, level } => {
-                if self.others.contains(name) {
+                if !self.plays(name) {
                     return None;
                 }
                 self.playing(name);
@@ -379,7 +469,10 @@ impl Tracker {
                 Some(Change::Moved)
             }
             Event::Bonus { name, text } => {
-                self.others.retain(|o| o != name);
+                // A party member's rewards are told too.
+                if !self.plays(name) {
+                    return None;
+                }
                 self.playing(name);
                 let (id, choice) = self.match_bonus(data, name, text)?;
                 let c = self.character_mut(name);
@@ -761,6 +854,78 @@ mod tests {
         assert_eq!(t.current.as_deref(), Some("Hero"));
         assert!(t.character("Friend").is_none());
         assert!(t.character("Hero").unwrap().done("crowbell"));
+    }
+
+    #[test]
+    fn a_party_member_told_before_joining_is_never_the_player() {
+        let data = data();
+        let mut t = Tracker::default();
+        // As in a real log: a party member's level-up (and death) is told
+        // from another area, before they first join the player's.
+        let log = lines(&[
+            "Connected to dal.login.pathofexile2.com in 47ms.",
+            ": Hero (Witch) is now level 10",
+            ": Friend (Ranger) is now level 3",
+            ": Friend has been slain.",
+            ": Hero has received +10% to Cold Resistance.",
+        ]);
+        run(&mut t, &data, &log);
+        assert_eq!(t.current.as_deref(), Some("Hero"));
+        assert!(t.character("Friend").is_none(), "not since a login");
+        // A friend who slipped in (the log's first line) goes once they
+        // join; the player's own character is playing again.
+        let mut t = Tracker::default();
+        let log = lines(&[
+            ": Friend (Ranger) is now level 3",
+            "Connected to dal.login.pathofexile2.com in 47ms.",
+            ": Hero (Witch) is now level 10",
+            ": Friend (Ranger) is now level 4",
+            ": Friend has joined the area.",
+        ]);
+        run(&mut t, &data, &log);
+        assert_eq!(t.current.as_deref(), Some("Hero"));
+        let names: Vec<&str> = t.characters.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Hero"]);
+        // A login, then a new character of the player's own.
+        let log = lines(&[
+            "Connected to dal.login.pathofexile2.com in 51ms.",
+            ": Alt (Monk) is now level 2",
+            ": Friend (Ranger) is now level 5",
+        ]);
+        run(&mut t, &data, &log);
+        assert_eq!(t.current.as_deref(), Some("Alt"));
+        let names: Vec<&str> = t.characters.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Alt", "Hero"]);
+    }
+
+    #[test]
+    fn the_accounts_characters_decide_who_is_the_player() {
+        let data = data();
+        let mut t = Tracker::default();
+        // Kept from before: a friend taken for the player.
+        run(
+            &mut t,
+            &data,
+            &lines(&[
+                ": Friend (Ranger) is now level 3",
+                ": Hero (Witch) is now level 9",
+            ]),
+        );
+        t.logged_in = true;
+        run(&mut t, &data, &lines(&[": Hero (Witch) is now level 10"]));
+        t.set_mine(vec!["Hero".into(), "Alt".into()], Some("Hero"));
+        let names: Vec<&str> = t.characters.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Hero"]);
+        assert!(!t.is_mine("Friend") && t.is_mine("hero"));
+        // Never on the account: never the player, login or not.
+        let log = lines(&[
+            "Connected to dal.login.pathofexile2.com in 47ms.",
+            ": Stranger (Ranger) is now level 3",
+            ": Alt (Monk) is now level 2",
+        ]);
+        run(&mut t, &data, &log);
+        assert_eq!(t.current.as_deref(), Some("Alt"));
+        assert!(t.character("Stranger").is_none());
     }
 
     #[test]

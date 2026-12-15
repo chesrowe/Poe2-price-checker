@@ -1,5 +1,5 @@
 {
-  "about": "The campaign tracker: the game's log (a scratch Client.txt) ticks a bonus, a choice (the Clan Relics, by its own line; a shared line keeps it) and a Book of Specialisation (by the area the points came in) for the character who got them; the area the player is in is marked (the Bone Pits, named in the Clan Relics hint); acts before the character's start closed, so they are opened before a click; a reward unticked by hand stays unticked and ticking it again hands it back to the log; the Quest items tab ticks the book's item; Hide done hides what is had.",
+  "about": "The campaign tracker: the game's log (a scratch Client.txt) ticks a bonus, a choice (the Clan Relics, by its own line; a shared line keeps it) and a Book of Specialisation (by the area the points came in) for the character who got them; a party member's level-up told before they ever join is not the player's; the area the player is in is marked (the Bone Pits, named in the Clan Relics hint); acts before the character's start closed, so they are opened before a click; a reward unticked by hand stays unticked and ticking it again hands it back to the log; the Quest items tab ticks the book's item; Hide done hides what is had.",
   "needs": ["game"],
   "steps": [
     "campaign",
@@ -11,6 +11,7 @@
       ": Hero (Witch) is now level 2",
       "Generating level 2 area \"G1_2\" with seed 1",
       ": Hero has received +10% to [Resistances|Cold Resistance].",
+      ": Pal (Monk) is now level 7",
       ": Friend has joined the area.",
       ": Friend (Ranger) is now level 12",
       "Generating level 10 area \"G1_11\" with seed 1",
