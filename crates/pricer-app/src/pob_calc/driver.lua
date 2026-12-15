@@ -276,7 +276,9 @@ local function build()
 end
 
 -- The stat a build's damage is told by, and its value, from an output.
-local DPS_STATS = { "FullDPS", "CombinedDPS", "TotalDPS", "TotalDotDPS", "TotalDot", "AverageDamage" }
+-- A skill with no DPS (Viper Strike) is told by its Combined Total Damage,
+-- which counts the poison and bleeding its hits leave, before the hit alone.
+local DPS_STATS = { "FullDPS", "CombinedDPS", "TotalDPS", "TotalDotDPS", "TotalDot", "CombinedAvg", "AverageDamage" }
 local function headline(output, minion)
 	local out = output
 	if minion then out = output.Minion end

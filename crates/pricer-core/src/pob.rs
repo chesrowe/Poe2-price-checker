@@ -770,15 +770,25 @@ impl CalcSlot {
         })
     }
 
+    /// What the number is: `DPS`, or `damage` for a skill PoB gives no
+    /// DPS for (its Combined Total Damage, or a hit's average damage).
+    pub fn dps_word(&self) -> &'static str {
+        match self.dps_stat.as_deref() {
+            Some("CombinedAvg" | "AverageDamage") => "damage",
+            _ => "DPS",
+        }
+    }
+
     /// `+4.2% DPS (143,455 -> 149,480)`, or `DPS unchanged`.
     pub fn dps_text(&self) -> Option<String> {
         let pct = self.dps_change_pct()?;
+        let word = self.dps_word();
         if pct.abs() < 0.05 {
-            return Some("DPS unchanged".to_owned());
+            return Some(format!("{word} unchanged"));
         }
         let sign = if pct > 0.0 { "+" } else { "-" };
         Some(format!(
-            "{sign}{:.1}% DPS ({} -> {})",
+            "{sign}{:.1}% {word} ({} -> {})",
             pct.abs(),
             dps_number(self.dps_before?),
             dps_number(self.dps_after?)
@@ -942,6 +952,23 @@ mod tests {
         };
         assert_eq!(none.dps_text(), None);
         assert_eq!(thousands(-1234567.6), "-1,234,568");
+        // A skill with no DPS (Viper Strike): its total damage, hits and
+        // poison together.
+        let total = CalcSlot {
+            dps_stat: Some("CombinedAvg".to_owned()),
+            dps_before: Some(20.0),
+            dps_after: Some(26.76),
+            ..slots[1].clone()
+        };
+        assert_eq!(
+            total.dps_text().as_deref(),
+            Some("+33.8% damage (20.0 -> 26.8)")
+        );
+        let same = CalcSlot {
+            dps_stat: Some("AverageDamage".to_owned()),
+            ..slots[1].clone()
+        };
+        assert_eq!(same.dps_text().as_deref(), Some("damage unchanged"));
         // Each line names the skill PoB's numbers are for.
         let build: CalcBuild =
             serde_json::from_str(r#"{"skill":"Thorns","dps_stat":"CombinedDPS","dps":0.675}"#)
