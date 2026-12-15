@@ -808,6 +808,23 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Judgement: do the chances look like Craft of Exile's own simulator
       for the same item?
 
+### The campaign tracker
+
+- [ ] (Harness, `campaign_tracker`) Lines added to the game's log tick
+      the rewards (Crone's cold resistance, the Hyena choice, the Crowbell
+      book's points), the zone shows "(you are here)", a second player's
+      level-ups don't change the character, a tick by hand and its undo
+      work, the Quest items tab ticks the Crowbell's book, and Hide done
+      hides what's done. Needs the game's files.
+- [x] (2026-12-15, ignored test `the_installed_tables_read`,
+      POE2_PRICER_TABLES) The 1.0 tables give 19 bonuses (the reward
+      choices among them) and 13 books worth 25 weapon set points.
+- [ ] On a real character: `poe2-pricer campaign` against your own
+      Client.txt ticks what that character got. Not automated against
+      every character: check it reads right for yours.
+- [ ] Each act's quest items and where to find them read right to a
+      player who knows the campaign. Needs a person.
+
 ## M7: release (to come)
 
 - [x] The release `.exe` runs on a PC without Rust installed.

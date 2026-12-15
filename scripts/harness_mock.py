@@ -58,7 +58,11 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     for name in ("ninja", "trade"):
         shutil.rmtree(cache / name, ignore_errors=True)
     (cache / "history.json").unlink(missing_ok=True)
+    # The campaign tracker starts from nothing, on a log of the run's own.
+    (cache / "campaign.json").unlink(missing_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
+    client_log = out / "Client.txt"
+    client_log.write_text("", encoding="utf-8")
     real = Path(os.environ.get("LOCALAPPDATA", "")) / "poe2-pricer" / "cache"
     for name in ("icons", "game"):
         if (real / name).is_dir() and not (cache / name).exists():
@@ -75,7 +79,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
         server.mock.like = like
     url = f"http://127.0.0.1:{server.server_port}"
     env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url,
-               POE2_PRICER_COE_URL=f"{url}/coe/", POE2_PRICER_GITHUB_URL=url)
+               POE2_PRICER_COE_URL=f"{url}/coe/", POE2_PRICER_GITHUB_URL=url,
+               POE2_PRICER_CLIENT_LOG=str(client_log))
     cmd = [str(exe), "--config", str(config_file), "--cache-dir", str(cache), "harness",
            "--script", str(script.resolve()), "--out-dir", str(out), "--at", *map(str, at),
            "--screen", screen]

@@ -1,0 +1,327 @@
+//! The campaign tracker's data and log reading, shared by the overlay's
+//! Campaign window and `poe2-pricer campaign`: what the game has to get
+//! (read from its tables once and kept in the cache as
+//! `game/campaign.json`, read again after a patch), and what the log says
+//! each character has (kept as `campaign.json` in the cache, with the
+//! place in the log reading stopped, so no line counts twice).
+
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use pricer_bundle::{GameFiles, campaign_tables};
+use pricer_core::campaign::{CampaignData, Change, Tracker};
+use pricer_core::client_log::parse_line;
+use serde::{Deserialize, Serialize};
+
+use crate::icons;
+
+const FILE: &str = "campaign.json";
+
+/// Bumped when the way a table is read changes.
+const LAYOUT: &str = "1";
+
+/// Points the tracker at another log than the game's (a harness run's).
+pub const LOG_VAR: &str = "POE2_PRICER_CLIENT_LOG";
+
+#[derive(Serialize, Deserialize)]
+struct Cached {
+    source: String,
+    data: CampaignData,
+}
+
+/// The game's tables, kept in the cache.
+pub fn data_file(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("game").join(FILE)
+}
+
+/// What the log said, kept between runs.
+pub fn state_file(cache_dir: &Path) -> PathBuf {
+    cache_dir.join(FILE)
+}
+
+/// What there is to get in the campaign, for the install `game_dir` names
+/// (empty: the Steam install found), from the cache when it is of the same
+/// index.
+pub fn load_data(game_dir: &str, cache_dir: &Path) -> Result<CampaignData> {
+    let game_dir = icons::install(game_dir)?;
+    let source = format!(
+        "{}layout {LAYOUT}: {}\n",
+        icons::stamp(&game_dir)?,
+        campaign_tables::FILES.join(", ")
+    );
+    let path = data_file(cache_dir);
+    let cached: Option<Cached> = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    if let Some(c) = cached.filter(|c| c.source == source) {
+        return Ok(c.data);
+    }
+    let files = GameFiles::open_for(&game_dir, campaign_tables::FILES)
+        .with_context(|| format!("reading the game's index in {}", game_dir.display()))?;
+    let data = campaign_tables::read(&files).context("reading the game's quest tables")?;
+    tracing::info!(
+        bonuses = data.bonuses.len(),
+        books = data.books.len(),
+        items = data.items.len(),
+        game = %game_dir.display(),
+        "read the game's campaign rewards"
+    );
+    let dir = path.parent().unwrap_or(cache_dir);
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let cached = Cached { source, data };
+    icons::write_atomically(&path, &serde_json::to_vec(&cached)?)?;
+    Ok(cached.data)
+}
+
+/// The log to follow: [`LOG_VAR`]'s, else the configured install's, else
+/// the newest found.
+pub fn find_log(game_dir: &str) -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os(LOG_VAR) {
+        return Some(PathBuf::from(path));
+    }
+    let game_dir = game_dir.trim();
+    let configured = (!game_dir.is_empty()).then(|| Path::new(game_dir));
+    pricer_bundle::client_log::find(configured)
+}
+
+/// What was kept, or a new tracker (a damaged file is started over).
+pub fn load_state(cache_dir: &Path) -> Tracker {
+    std::fs::read(state_file(cache_dir))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn save_state(cache_dir: &Path, tracker: &Tracker) -> Result<()> {
+    let path = state_file(cache_dir);
+    std::fs::create_dir_all(cache_dir)
+        .with_context(|| format!("creating {}", cache_dir.display()))?;
+    icons::write_atomically(&path, &serde_json::to_vec_pretty(tracker)?)
+}
+
+/// Applies the log's lines from where the tracker stopped to the last
+/// complete line, whole (the first time, the log's whole history). A
+/// different log, or one shorter than where reading stopped (deleted or
+/// emptied), is read from its start. Returns what changed.
+pub fn catch_up(tracker: &mut Tracker, data: &CampaignData, log: &Path) -> Result<Vec<Change>> {
+    let mut file =
+        std::fs::File::open(log).with_context(|| format!("can't read {}", log.display()))?;
+    let len = file.metadata()?.len();
+    let name = log.display().to_string();
+    if tracker.log.as_deref() != Some(name.as_str()) || len < tracker.log_pos {
+        tracker.log = Some(name);
+        tracker.log_pos = 0;
+    }
+    file.seek(SeekFrom::Start(tracker.log_pos))?;
+    let mut reader = BufReader::new(file.take(len - tracker.log_pos));
+    let mut changes = Vec::new();
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf)?;
+        // The end, or a line still being written: left for the next read.
+        if n == 0 || buf.last() != Some(&b'\n') {
+            break;
+        }
+        tracker.log_pos += n as u64;
+        let text = String::from_utf8_lossy(&buf);
+        if let Some(line) = parse_line(&text)
+            && let Some(change) = tracker.apply(data, &line)
+        {
+            changes.push(change);
+        }
+    }
+    Ok(changes)
+}
+
+/// `poe2-pricer campaign`: the rewards each character has and hasn't.
+pub fn run(
+    game_dir: &str,
+    cache_dir: &Path,
+    file: Option<PathBuf>,
+    character: Option<String>,
+    json: bool,
+) -> Result<()> {
+    let data = load_data(game_dir, cache_dir)?;
+    let log = match file {
+        Some(f) => f,
+        None => find_log(game_dir)
+            .context("no Path of Exile 2 log found: set game_dir in the config, or give --file")?,
+    };
+    // Read fresh (the overlay keeps its own copy): the ticks by hand come
+    // from the saved file.
+    let saved = load_state(cache_dir);
+    let mut tracker = Tracker::default();
+    catch_up(&mut tracker, &data, &log)?;
+    for c in &mut tracker.characters {
+        if let Some(s) = saved.character(&c.name) {
+            c.ticks.clone_from(&s.ticks);
+        }
+    }
+    let name = character
+        .or_else(|| tracker.current.clone())
+        .context("the log names no character yet")?;
+    let c = tracker
+        .character(&name)
+        .with_context(|| format!("the log has no character named {name}"))?;
+    if json {
+        let rewards: Vec<_> = data
+            .bonuses
+            .iter()
+            .map(|b| {
+                serde_json::json!({
+                    "id": b.id, "name": b.name, "act": b.act,
+                    "done": c.done(&b.id),
+                    "choice": c.had.get(&b.id).and_then(|h| h.choice.clone()),
+                })
+            })
+            .chain(data.books.iter().map(|b| {
+                serde_json::json!({
+                    "id": b.id, "name": b.item, "act": b.act, "points": b.points,
+                    "done": c.done(&b.id),
+                })
+            }))
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "character": c.name, "class": c.class, "level": c.level,
+                "rewards": rewards,
+            }))?
+        );
+        return Ok(());
+    }
+    println!("log: {}", log.display());
+    println!("{} ({} {}), act {}", c.name, c.class, c.level, c.act);
+    let others: Vec<&str> = tracker
+        .characters
+        .iter()
+        .filter(|o| o.name != c.name)
+        .map(|o| o.name.as_str())
+        .collect();
+    if !others.is_empty() {
+        println!("other characters: {}", others.join(", "));
+    }
+    for act in (1..=6).chain([0]) {
+        let bonuses: Vec<_> = data.bonuses.iter().filter(|b| b.act == act).collect();
+        let books: Vec<_> = data.books.iter().filter(|b| b.act == act).collect();
+        if bonuses.is_empty() && books.is_empty() {
+            continue;
+        }
+        println!();
+        println!(
+            "{}",
+            if act == 0 {
+                "After the campaign".to_owned()
+            } else {
+                format!("Act {act}")
+            }
+        );
+        for b in bonuses {
+            let mark = if c.done(&b.id) { "x" } else { " " };
+            let what = match c.had.get(&b.id).and_then(|h| h.choice.as_deref()) {
+                Some(choice) => b
+                    .options
+                    .iter()
+                    .find(|o| o.id == choice)
+                    .map_or(String::new(), |o| format!(" -> {}", o.name)),
+                None => String::new(),
+            };
+            let lines: Vec<String> = b.options.iter().map(|o| o.lines.join(", ")).collect();
+            println!(
+                "  [{mark}] {}{what}: {} ({})",
+                b.name,
+                lines.join(" or "),
+                b.hint
+            );
+        }
+        for b in books {
+            let mark = if c.done(&b.id) { "x" } else { " " };
+            println!(
+                "  [{mark}] {}: {} weapon set points ({})",
+                b.item, b.points, b.hint
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use pricer_core::campaign::{Book, CampaignData};
+
+    use super::*;
+
+    fn data() -> CampaignData {
+        CampaignData {
+            books: vec![
+                Book {
+                    id: "crowbell".into(),
+                    item: "Book of Specialisation".into(),
+                    act: 1,
+                    points: 2,
+                    hint: String::new(),
+                    areas: vec!["G1_11".into()],
+                },
+                Book {
+                    id: "una".into(),
+                    item: "Book of Specialisation".into(),
+                    act: 1,
+                    points: 2,
+                    hint: String::new(),
+                    areas: vec!["G1_town".into()],
+                },
+            ],
+            ..CampaignData::default()
+        }
+    }
+
+    #[test]
+    fn the_log_is_read_once_and_a_half_line_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("Client.txt");
+        let data = data();
+        let mut f = std::fs::File::create(&log).unwrap();
+        write!(
+            f,
+            "2026/12/14 10:00:00 1 a [INFO Client 1] : Hero (Witch) is now level 9\r\n\
+             2026/12/14 10:00:01 1 a [DEBUG Client 1] Generating level 10 area \"G1_11\" with seed 1\r\n\
+             2026/12/14 10:00:02 1 a [INFO Client 1] : You have received 2 Weapon Set Passive Skill Points.\r\n\
+             2026/12/14 10:00:03 1 a [INFO Client 1] : You have rec"
+        )
+        .unwrap();
+        let mut t = Tracker::default();
+        let changes = catch_up(&mut t, &data, &log).unwrap();
+        assert_eq!(
+            changes
+                .iter()
+                .filter(|c| matches!(c, Change::Got { .. }))
+                .count(),
+            1
+        );
+        // Read again: nothing new, and the same line isn't counted twice.
+        assert!(catch_up(&mut t, &data, &log).unwrap().is_empty());
+        assert!(!t.character("Hero").unwrap().done("una"));
+        // The half line, finished.
+        write!(f, "eived 2 Weapon Set Passive Skill Points.\r\n").unwrap();
+        let changes = catch_up(&mut t, &data, &log).unwrap();
+        assert_eq!(changes.len(), 1);
+        assert!(t.character("Hero").unwrap().done("una"));
+
+        // Kept and loaded again: it goes on where it stopped.
+        let cache = dir.path().join("cache");
+        save_state(&cache, &t).unwrap();
+        let mut again = load_state(&cache);
+        assert_eq!(again, t);
+        assert!(catch_up(&mut again, &data, &log).unwrap().is_empty());
+
+        // Emptied (or a new install's log): read from its start.
+        std::fs::write(&log, "").unwrap();
+        assert!(catch_up(&mut again, &data, &log).unwrap().is_empty());
+        assert_eq!(again.log_pos, 0);
+    }
+}

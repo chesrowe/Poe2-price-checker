@@ -92,6 +92,7 @@ crates/
     waystone.rs                        the waystone check: mods to avoid / want
     versus.rs                          each listing's rolls against the item's
     client_log.rs                      Client.txt lines -> events; Session
+    campaign.rs                        the campaign's missable rewards and quest items; Tracker
     game_data.rs                       what's read from the game's tables (areas, exchange)
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
@@ -119,6 +120,7 @@ crates/
     dat.rs, tables.rs                  .datc64 tables; the layouts read, checked on known rows
     craft_tables.rs                    the simulator's tables (mods, bases, orbs' levels,
                                        omens and essences, stat descriptions)
+    campaign_tables.rs                 the campaign's rewards, books and quest items
   pricer-app/    the program `poe2-pricer`
     main.rs, check.rs                  CLI
     logging.rs                         stderr and the log file; the socket's
@@ -128,6 +130,8 @@ crates/
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
     game_data.rs                       the game's tables -> cache game/data.json, applied
     craft_data.rs                      the simulator's tables -> cache game/craft.json
+    campaign.rs                        the campaign tracker: tables -> cache game/campaign.json,
+                                       the log followed into cache campaign.json; `campaign`
     pob.rs                             the PoB build in use: found, read again when saved; `pob`
     pob_import.rs (Windows)            the character into the PoB build: GGG sign-in (as PoB),
                                        PoB's own import code in the helper; `pob-import`
@@ -136,7 +140,8 @@ crates/
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market button and window; craft.rs:
-                                       the crafting simulator's window; look.rs:
+                                       the crafting simulator's window; campaign.rs:
+                                       the Campaign window; look.rs:
                                        the game's look (game_look); clip.rs:
                                        the clipboard, every format, kept
                                        and put back around a copy
@@ -238,6 +243,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   `POE2_PRICER_COE_URL` points the crafting simulator at a stand-in Craft
   of Exile (`mock_sites.py` serves one at `/coe/`); `POE2_PRICER_GITHUB_URL`
   points the "Updated to" notice's release notes at a stand-in GitHub API.
+  `POE2_PRICER_CLIENT_LOG` names the game log the campaign tracker follows
+  (the harness's `client_log` step appends to it).
 - **Building on Windows** needs the MSVC build tools (Visual Studio Build
   Tools, "Desktop development with C++"): `ring`, the TLS crypto, compiles C.
 - **Cross-checking Windows code from Linux:** use the `x86_64-pc-windows-gnu`

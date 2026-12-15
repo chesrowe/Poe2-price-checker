@@ -63,6 +63,8 @@ pub enum Content {
     /// The crafting simulator in the panel (only the harness and preview
     /// do this; the overlay opens its window).
     Craft,
+    /// The campaign tracker in the panel (only the harness does this).
+    Campaign,
     /// The Settings in the panel (only the harness does this).
     Settings,
     /// A word from the app (it was updated), with a link; closes by itself
@@ -300,7 +302,7 @@ pub fn draw(
             None
         }
         // Drawn by the app itself (`market::contents`, `settings::contents`).
-        Content::Market | Content::Settings | Content::Craft => None,
+        Content::Market | Content::Settings | Content::Craft | Content::Campaign => None,
         Content::Notice {
             text, url, notes, ..
         } => {

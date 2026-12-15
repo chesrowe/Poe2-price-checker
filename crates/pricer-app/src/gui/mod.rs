@@ -10,6 +10,7 @@
 //! never hidden: when idle it is one pixel, off the screen, so it keeps
 //! running and shows again without the window library activating it.
 
+mod campaign;
 mod capture;
 mod clip;
 mod craft;
@@ -171,6 +172,7 @@ struct Open {
 struct MenuIds {
     price_clipboard: MenuId,
     market: MenuId,
+    campaign: MenuId,
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
@@ -217,6 +219,9 @@ struct App {
     craft: craft::Craft,
     /// The simulator's window has the exe's icon.
     craft_iconed: bool,
+    /// The campaign tracker: its window's state, and the log followed.
+    campaign: campaign::Campaign,
+    campaign_iconed: bool,
     /// The latest checks' items by check id, newest last: an answer is
     /// recorded in Recent checks even when its panel has closed.
     checked_items: CheckedItems,
@@ -322,6 +327,7 @@ impl App {
             let menu = MenuIds {
                 price_clipboard: none(),
                 market: none(),
+                campaign: none(),
                 settings: none(),
                 reload: none(),
                 logs: none(),
@@ -374,6 +380,8 @@ impl App {
             market: market::Market::new(),
             craft: craft::Craft::new(),
             craft_iconed: false,
+            campaign: campaign::Campaign::new(),
+            campaign_iconed: false,
             checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
@@ -418,6 +426,14 @@ impl App {
         }
         // The Settings' hint for the game folder, found beside the app.
         settings::look_for_game();
+        // The campaign tracker follows the game's log from the start, so a
+        // reward got while its window is closed is ticked too.
+        app.campaign.start(
+            &ctx,
+            config.game_dir.clone(),
+            app.paths.cache_dir.clone(),
+            !app.paths.user_data_read_only,
+        );
         if harness.is_some() {
             app.harness = harness;
             return Ok(app);
@@ -773,6 +789,8 @@ impl App {
             self.price_text(clipboard_text().unwrap_or_default());
         } else if *id == self.menu.market {
             self.market.open = !self.market.open;
+        } else if *id == self.menu.campaign {
+            self.campaign.open = !self.campaign.open;
         }
     }
 
@@ -951,6 +969,18 @@ impl App {
                         look::separator(ui);
                         self.market_clicked =
                             market::contents(ui, &mut self.market, &mut self.icons, 560.0);
+                        return None;
+                    }
+                    if matches!(open.content, Content::Campaign) {
+                        panel::drag_title(
+                            ui,
+                            egui::RichText::new(campaign::WINDOW_TITLE)
+                                .strong()
+                                .size(15.0),
+                        );
+                        look::set_dress(ui.ctx(), None);
+                        look::separator(ui);
+                        campaign::contents(ui, &mut self.campaign, CRAFT_PANEL_HEIGHT);
                         return None;
                     }
                     if matches!(open.content, Content::Craft) {
@@ -1573,6 +1603,7 @@ impl eframe::App for App {
                 && self.open.as_ref().is_some_and(|o| match &o.content {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),
+                    Content::Campaign => self.campaign.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -1595,6 +1626,7 @@ impl eframe::App for App {
         }
         self.show_market(&ctx);
         self.show_craft(&ctx);
+        self.show_campaign(&ctx);
 
         self.show_settings(&ctx);
     }
@@ -1617,6 +1649,24 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// The campaign tracker's window, while open.
+    fn show_campaign(&mut self, ctx: &egui::Context) {
+        // A preview or harness run shows the tracker in the panel.
+        if self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        if !self.campaign.open {
+            self.campaign_iconed = false;
+            return;
+        }
+        campaign::window(ctx, &mut self.campaign);
+        if !self.campaign_iconed
+            && let Some(window) = win::find(campaign::WINDOW_TITLE)
+        {
+            self.campaign_iconed = win::use_exe_icon(window);
+        }
+    }
+
     /// The crafting simulator's window, while open; asks for its data the
     /// first time.
     fn show_craft(&mut self, ctx: &egui::Context) {
@@ -1756,6 +1806,7 @@ impl App {
                 self.save_history();
             }
             market::MarketUse::Seen => self.market.seen(),
+            market::MarketUse::Campaign => self.campaign.open = !self.campaign.open,
             market::MarketUse::StopLive(id) => {
                 self.worker.stop_live(id);
                 if let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) {
@@ -2229,6 +2280,7 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
 fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>) {
     let price_clipboard = MenuItem::new("Price the clipboard", true, None);
     let market = MenuItem::new("Market at a glance", true, None);
+    let campaign = MenuItem::new("Campaign tracker", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
@@ -2239,6 +2291,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     if let Err(e) = menu.append_items(&[
         &price_clipboard,
         &market,
+        &campaign,
         &settings,
         &reload,
         &logs,
@@ -2251,6 +2304,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let ids = MenuIds {
         price_clipboard: price_clipboard.id().clone(),
         market: market.id().clone(),
+        campaign: campaign.id().clone(),
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),

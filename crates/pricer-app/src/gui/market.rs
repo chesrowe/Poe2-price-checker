@@ -168,6 +168,8 @@ pub enum MarketUse {
     RemoveLive(u64),
     /// Open this in the browser.
     Open(String),
+    /// Open or close the campaign tracker.
+    Campaign,
 }
 
 /// The button window's title, to find it (its style is set by hand).
@@ -701,6 +703,13 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             if ui.selectable_label(m.tab == LIVE, label).clicked() {
                 m.tab = LIVE;
             }
+        }
+        if ui
+            .button("Campaign")
+            .on_hover_text("The campaign's rewards you can miss, and its quest items")
+            .clicked()
+        {
+            used = Some(MarketUse::Campaign);
         }
     });
     ui.add(

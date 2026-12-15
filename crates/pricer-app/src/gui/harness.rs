@@ -23,6 +23,10 @@
 //!   {"price": "item.txt"},            // open the panel on an item (path from the script's folder)
 //!   {"price_text": "Item Class: ..."},
 //!   {"market": "Omens"},              // Market at a glance at a tab (or Recent, Favourites, Live)
+//!   "campaign",                       // the Campaign window, drawn in the panel
+//!   {"client_log": ["Hero (Ranger) is now level 2"]},
+//!                                     // lines added to the game's log the app follows
+//!                                     // (POE2_PRICER_CLIENT_LOG; undated lines get a date)
 //!   {"wait": "ready"},                // until the panel has its answer
 //!   {"wait_for": "Search"},           // until a widget with this text shows
 //!   {"wait_ms": 500},
@@ -193,6 +197,13 @@ pub enum Step {
     Market(String),
     /// The Settings, drawn in the panel.
     Settings,
+    /// The campaign tracker, drawn in the panel.
+    Campaign,
+    /// Appends lines to the game's log the campaign tracker follows (the
+    /// file `POE2_PRICER_CLIENT_LOG` names, as `harness_mock.py` sets it;
+    /// refused without it). A line without a date gets the game's prefix:
+    /// `": Hero has received +30 to [Spirit|Spirit]."`.
+    ClientLog(Vec<String>),
     /// The "Updated to" notice, as the first start after an update from
     /// `from` to `to` shows it (its release notes from the stand-in).
     Updated(Updated),
@@ -1179,6 +1190,16 @@ impl Harness {
                 }
                 None => self.fail(app, ctx, format!("no market tab {tab:?}")),
             },
+            Step::Campaign => {
+                app.campaign.open = true;
+                app.open = Some(Open::new(0, None, Content::Campaign, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::ClientLog(lines) => match client_log_append(&lines) {
+                Ok(path) => self.next(&format!("{} lines -> {path}", lines.len())),
+                Err(e) => self.fail(app, ctx, e),
+            },
             Step::Settings => {
                 let session_saved = app.session.is_some();
                 let config = app.config();
@@ -1804,6 +1825,37 @@ fn edit_config_file(
 }
 
 /// A Market tab by name: a category, Recent, Favourites or Live.
+/// Appends `lines` to the log the campaign tracker follows, each given the
+/// game's prefix unless it has a date; the file's path.
+fn client_log_append(lines: &[String]) -> Result<String, String> {
+    use std::io::Write;
+    let path = std::env::var_os(crate::campaign::LOG_VAR).ok_or_else(|| {
+        format!(
+            "client_log needs {} (harness_mock.py sets it)",
+            crate::campaign::LOG_VAR
+        )
+    })?;
+    let mut text = String::new();
+    for line in lines {
+        let dated = line.len() > 4 && line[..4].bytes().all(|b| b.is_ascii_digit());
+        if dated {
+            text.push_str(line);
+        } else if line.starts_with("Generating level") {
+            text.push_str(&format!("2026/12/15 12:00:00 1 a [DEBUG Client 1] {line}"));
+        } else {
+            text.push_str(&format!("2026/12/15 12:00:00 1 a [INFO Client 1] {line}"));
+        }
+        text.push_str("\r\n");
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", std::path::Path::new(&path).display()))?;
+    file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(std::path::Path::new(&path).display().to_string())
+}
+
 fn market_tab(name: &str) -> Option<usize> {
     let tabs = pricer_core::market::TABS;
     match name.to_lowercase().as_str() {
@@ -1838,6 +1890,7 @@ fn ready(app: &App) -> bool {
         } => !matches!(bulk, Bulk::Asking) && !searching,
         Content::Market => app.market.settled(),
         Content::Craft => app.craft.settled(),
+        Content::Campaign => app.campaign.settled(),
         Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }
@@ -1901,6 +1954,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             }),
             Content::Market => json!({ "kind": "market" }),
             Content::Craft => json!({ "kind": "craft" }),
+            Content::Campaign => json!({ "kind": "campaign" }),
             Content::Settings => json!({ "kind": "settings" }),
             Content::Notice {
                 text, url, notes, ..
@@ -1994,6 +2048,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
     json!({
         "panel": panel,
         "craft": app.craft.state(),
+        "campaign": app.campaign.state(),
         // Whether the game's tooltip art is drawn (game_look, extracted).
         "game_look": { "art": app.look.is_some() },
         // The UI scale in place (1.0 = 100%).

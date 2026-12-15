@@ -103,6 +103,7 @@ poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --
 poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
 poe2-pricer icons                       # extract the currency icons, fonts and tooltip art from the game's files
 poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
+poe2-pricer campaign                    # the campaign's rewards you can miss, and which your character has
 poe2-pricer pob --item item.txt         # your Path of Building gear, and how an item compares
 poe2-pricer pob --item item.txt --dps   # and Path of Building's own DPS numbers for it (Windows)
 poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
@@ -473,6 +474,21 @@ or armour follows the craft. The crafted item is priced once you stop
 using orbs for a couple of seconds (never halfway through an orb), and
 each state of it only once: Undo, or rolling the same thing again, shows
 the price it had without asking the trade site again.
+
+**Campaign tracker:** the tray's "Campaign tracker" (or "Campaign" in
+Market at a glance) opens a window for the campaign. "Rewards" lists, act
+by act, every permanent bonus the campaign gives that you could walk past
+(spirit, resistances, life, charm slots, the reward choices) and the
+Books of Specialisation with their weapon set passive points, each with
+where to find it, read from the game's own files. They tick themselves as
+the game's log says your character received them (choices show which
+one you took), and "(you are here)" marks the ones in the zone you're in.
+"Quest items" lists each act's quest items: where to find them, what to
+do with them and what they lead to; the log doesn't say when one is
+picked up, so tick those yourself (tick or untick anything: the log's
+own record comes back if you change your mind). Each character is
+followed on its own (picked at the top, the one playing first); "Hide
+done" leaves only what's left. Kept in `campaign.json` in the cache.
 
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on

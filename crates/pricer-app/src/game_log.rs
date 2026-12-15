@@ -222,6 +222,7 @@ pub fn describe(event: &Event, game: Option<&GameData>) -> String {
         Event::Afk { on } => format!("AFK {}", if *on { "on" } else { "off" }),
         Event::SkillPoints { count, kind } => format!("+{count} {kind} skill point(s)"),
         Event::Bonus { name, text } => format!("{name} got {text}"),
+        Event::BonusLost { name, text } => format!("{name} gave back {text}"),
         Event::PassiveAllocated { name, .. } => format!("allocated {name}"),
         Event::PassiveUnallocated { name, .. } => format!("unallocated {name}"),
         Event::Speech { speaker, text } => format!("{speaker}: \"{text}\""),

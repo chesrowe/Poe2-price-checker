@@ -122,6 +122,9 @@ pub enum Event {
     /// `<name> has received +30 to Spirit.`: a permanent reward (spirit,
     /// resistances, life), with the game's `[Key|Shown]` markup resolved.
     Bonus { name: String, text: String },
+    /// `<name> has lost 30% increased [Charm] Effect Duration.`: a chosen
+    /// reward given back (to choose another), markup resolved.
+    BonusLost { name: String, text: String },
     /// `Successfully allocated passive skill id: <id>, name: <name>`.
     PassiveAllocated { id: String, name: String },
     /// `Successfully unallocated passive skill id: <id>, name: <name>`.
@@ -163,6 +166,7 @@ static POINTS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^You have received (\d+|an?) (.+?) Skill Points?\.$").unwrap());
 static BONUS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(.+?) has received (.+?)\.?$").unwrap());
+static LOST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?) has lost (.+?)\.?$").unwrap());
 static PASSIVE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^Successfully (allocated|unallocated) passive skill id: (.+?), name: (.*)$")
         .unwrap()
@@ -303,6 +307,12 @@ fn notice(text: &str) -> Event {
     }
     if let Some(c) = BONUS.captures(text) {
         return Event::Bonus {
+            name: owned(&c[1]),
+            text: MARKUP.replace_all(&c[2], "$1").into_owned(),
+        };
+    }
+    if let Some(c) = LOST.captures(text) {
+        return Event::BonusLost {
             name: owned(&c[1]),
             text: MARKUP.replace_all(&c[2], "$1").into_owned(),
         };
@@ -876,6 +886,19 @@ mod tests {
         let crlf =
             "2026/12/12 18:40:30 349070000 5c2f1d10 [INFO Client 26404] : Trade accepted.\r\n";
         assert_eq!(parse_line(crlf).unwrap().event, Event::TradeAccepted);
+    }
+
+    #[test]
+    fn a_bonus_given_back_is_read() {
+        let line = "2026/12/12 18:38:32 348952000 5c2f1d10 [INFO Client 26404] : \
+                    ExampleHero has lost 15% increased [Charm|Charm] Effect Duration.";
+        assert_eq!(
+            parse_line(line).unwrap().event,
+            Event::BonusLost {
+                name: "ExampleHero".to_owned(),
+                text: "15% increased Charm Effect Duration".to_owned(),
+            }
+        );
     }
 
     #[test]
