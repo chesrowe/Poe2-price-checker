@@ -801,8 +801,13 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
                     retry = ui.small_button("Try again").clicked();
                 });
             }
-            let rows: Vec<(&'static Tab, &Row)> =
-                quote.board.rows.iter().map(|r| (tab, r)).collect();
+            // Some tabs come in sections (the uncut gems: spirit, skill,
+            // support), each under its heading.
+            let rows: Vec<(Option<&str>, &'static Tab, &Row)> =
+                market::sectioned(tab, &quote.board.rows)
+                    .into_iter()
+                    .map(|(head, r)| (head, tab, r))
+                    .collect();
             used = board(ui, &rows, &filter, &m.favourites, icons, height).or(used);
         }
     }
@@ -953,13 +958,13 @@ fn favourites(
         ui.label(RichText::new("Nothing starred yet: click a row's star on any tab.").color(MUTED));
         return None;
     }
-    let mut rows: Vec<(&'static Tab, &Row)> = Vec::new();
+    let mut rows: Vec<(Option<&str>, &'static Tab, &Row)> = Vec::new();
     let mut waiting = false;
     for (tab, id) in m.favourites.iter().filter_map(|k| market::favourite(k)) {
         match m.boards.get(tab.kind) {
             Some(Loaded::Got { quote, .. }) => {
                 if let Some(r) = quote.board.rows.iter().find(|r| r.id == id) {
-                    rows.push((tab, r));
+                    rows.push((None, tab, r));
                 }
             }
             None | Some(Loaded::Asking) => waiting = true,
@@ -1158,7 +1163,7 @@ fn recent_grid(ui: &mut Ui, entries: &[&Entry], now: u64) -> Option<MarketUse> {
 
 /// The rows of every tab whose name holds `filter` (lower case), in the
 /// tabs' order: what a search finds on the boards loaded.
-fn search_rows<'a>(m: &'a Market, filter: &str) -> Vec<(&'static Tab, &'a Row)> {
+fn search_rows<'a>(m: &'a Market, filter: &str) -> Vec<(Option<&'a str>, &'static Tab, &'a Row)> {
     let mut rows = Vec::new();
     for tab in TABS {
         if let Some(Loaded::Got { quote, .. }) = m.boards.get(tab.kind) {
@@ -1168,7 +1173,7 @@ fn search_rows<'a>(m: &'a Market, filter: &str) -> Vec<(&'static Tab, &'a Row)> 
                     .rows
                     .iter()
                     .filter(|r| r.name.to_lowercase().contains(filter))
-                    .map(|r| (tab, r)),
+                    .map(|r| (None, tab, r)),
             );
         }
     }
@@ -1284,10 +1289,11 @@ fn header(ui: &mut Ui, quote: &MarketQuote, age: Duration) {
     );
 }
 
-/// Rows of a board (or the favourites), each with a star to toggle.
+/// Rows of a board (or the favourites), each with a star to toggle, and a
+/// heading above each row whose section differs from the one before.
 fn board(
     ui: &mut Ui,
-    rows: &[(&'static Tab, &Row)],
+    rows: &[(Option<&str>, &'static Tab, &Row)],
     filter: &str,
     favourites: &[String],
     icons: &mut Icons,
@@ -1296,7 +1302,7 @@ fn board(
     let mut used = None;
     let rows: Vec<_> = rows
         .iter()
-        .filter(|(_, r)| filter.is_empty() || r.name.to_lowercase().contains(filter))
+        .filter(|(_, _, r)| filter.is_empty() || r.name.to_lowercase().contains(filter))
         .collect();
     if rows.is_empty() {
         ui.label(RichText::new("Nothing here.").color(MUTED));
@@ -1312,10 +1318,11 @@ fn board(
 }
 
 /// The rows' grid: star, icon, name, price, change, chart (and, with
-/// `named`, the tab each is on).
+/// `named`, the tab each is on), with a heading above each row whose
+/// section differs from the one before.
 fn board_grid(
     ui: &mut Ui,
-    rows: &[&(&'static Tab, &Row)],
+    rows: &[&(Option<&str>, &'static Tab, &Row)],
     named: bool,
     favourites: &[String],
     icons: &mut Icons,
@@ -1327,7 +1334,16 @@ fn board_grid(
         .spacing([8.0, 4.0])
         .striped(true)
         .show(ui, |ui| {
-            for (tab, r) in rows {
+            let mut section = None;
+            for (head, tab, r) in rows {
+                if head.is_some() && *head != section {
+                    section = *head;
+                    // In the name column, so the columns keep their widths.
+                    ui.label("");
+                    ui.label("");
+                    ui.label(RichText::new(head.unwrap_or_default()).strong());
+                    ui.end_row();
+                }
                 let key = market::favourite_key(tab, &r.id);
                 let starred = favourites.contains(&key);
                 let hint = if starred {
@@ -1567,7 +1583,7 @@ mod tests {
         m.filter = "Omen".to_owned();
         let found: Vec<_> = search_rows(&m, &m.filter.trim().to_lowercase())
             .iter()
-            .map(|(t, r)| (t.kind, r.name.clone()))
+            .map(|(_, t, r)| (t.kind, r.name.clone()))
             .collect();
         assert_eq!(found, vec![("Ritual", "Omen of Light".to_owned())]);
         assert!(search_rows(&m, "rune").is_empty());

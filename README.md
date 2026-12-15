@@ -530,6 +530,9 @@ the main currencies and the rows of the tabs loaded so far ("3 Omen of
 Light = 384 exalted"), with "swap". It uses the prices already fetched, so
 it costs no request.
 
+**Uncut gems by kind:** the Uncut Gems tab lists spirit, skill and support
+gems apart, each under its heading and dearest first within it.
+
 **Search:** the box under the tabs searches every tab at once: type part of
 a name ("omen", "rune") and the rows of every tab that hold it are listed,
 each with the tab it is on, then any recent checks that match. Tabs not

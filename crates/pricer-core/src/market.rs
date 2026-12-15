@@ -172,6 +172,37 @@ pub fn board(overview: &ExchangeOverview, rates: Option<&Rates>, display: &str) 
     Board { rows }
 }
 
+/// The sections of a tab's board, in order: the start of their rows'
+/// names and the heading shown above them. Most tabs have none.
+fn section_list(tab: &Tab) -> &'static [(&'static str, &'static str)] {
+    match tab.kind {
+        "UncutGems" => &[
+            ("Uncut Spirit Gem", "Spirit gems"),
+            ("Uncut Skill Gem", "Skill gems"),
+            ("Uncut Support Gem", "Support gems"),
+        ],
+        _ => &[],
+    }
+}
+
+/// A board's rows, each with the heading of its section: grouped by section
+/// in the tab's order (dearest first within each), anything in none last
+/// under "Other". On a tab without sections, the rows as they are, with no
+/// headings.
+pub fn sectioned<'a>(tab: &Tab, rows: &'a [Row]) -> Vec<(Option<&'static str>, &'a Row)> {
+    let list = section_list(tab);
+    if list.is_empty() {
+        return rows.iter().map(|r| (None, r)).collect();
+    }
+    let place = |r: &Row| list.iter().position(|(start, _)| r.name.starts_with(start));
+    let mut out: Vec<_> = rows.iter().map(|r| (place(r), r)).collect();
+    // Stable: the board's own order (dearest first) holds within a section.
+    out.sort_by_key(|(i, _)| i.unwrap_or(list.len()));
+    out.into_iter()
+        .map(|(i, r)| (Some(i.map_or("Other", |i| list[i].1)), r))
+        .collect()
+}
+
 /// A favourite on the boards: its tab's poe.ninja category and its id,
 /// as the config keeps it (`Ritual:omen-of-light`).
 pub fn favourite_key(tab: &Tab, id: &str) -> String {
@@ -277,6 +308,51 @@ mod tests {
         );
         assert!(de > 1.0 && dc > 1.0);
         assert!((de * ec - dc).abs() < dc * 1e-6, "{de} x {ec} = {dc}");
+    }
+
+    #[test]
+    fn uncut_gems_are_grouped_spirit_skill_support() {
+        let tab = tab("Uncut Gems").unwrap();
+        let rates = Rates::from_overview(&overview("exchange_currency.json")).unwrap();
+        let b = board(
+            &overview("exchange_uncut_gems.json"),
+            Some(&rates),
+            "exalted",
+        );
+        let rows = sectioned(tab, &b.rows);
+        assert_eq!(rows.len(), b.rows.len());
+        let heads: Vec<_> = rows.iter().map(|(h, _)| h.unwrap()).collect();
+        let mut order = heads.clone();
+        order.dedup();
+        assert_eq!(order, ["Spirit gems", "Skill gems", "Support gems"]);
+        for (h, r) in &rows {
+            let kind = h.unwrap().split(' ').next().unwrap();
+            assert!(
+                r.name.starts_with(&format!("Uncut {kind} Gem")),
+                "{}",
+                r.name
+            );
+        }
+        // Dearest first within a section.
+        let spirit: Vec<_> = rows
+            .iter()
+            .filter(|(h, _)| *h == Some("Spirit gems"))
+            .collect();
+        assert!(spirit.len() > 1);
+        assert!(spirit.windows(2).all(|w| w[0].1.divines >= w[1].1.divines));
+        // A name in no section goes last, under "Other".
+        let mut odd = b.rows.clone();
+        odd.insert(
+            0,
+            Row {
+                name: "Uncut Odd Gem".into(),
+                ..b.rows[0].clone()
+            },
+        );
+        assert_eq!(sectioned(tab, &odd).last().unwrap().0, Some("Other"));
+        // Other tabs have no headings.
+        let other = sectioned(super::tab("Currency").unwrap(), &b.rows);
+        assert!(other.iter().all(|(h, _)| h.is_none()));
     }
 
     #[test]
