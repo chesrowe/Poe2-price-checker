@@ -530,6 +530,9 @@ the main currencies and the rows of the tabs loaded so far ("3 Omen of
 Light = 384 exalted"), with "swap". It uses the prices already fetched, so
 it costs no request.
 
+**Uncut gems by kind:** the Uncut Gems tab lists spirit, skill and support
+gems apart, each under its heading and dearest first within it.
+
 **Live search alerts** are hidden for now: on 2026-12-15 the trade site's
 live search refused every connection, the browser's too. They come back
 when `LIVE_ALERTS` in `crates/pricer-app/src/gui/mod.rs` is set to `true`;
