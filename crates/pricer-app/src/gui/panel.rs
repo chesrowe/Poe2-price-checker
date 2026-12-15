@@ -60,6 +60,9 @@ pub enum Content {
     /// "Market at a glance" in the panel (only `preview --market` and the
     /// harness do this).
     Market,
+    /// The crafting simulator in the panel (only the harness and preview
+    /// do this; the overlay opens its window).
+    Craft,
     /// The Settings in the panel (only the harness does this).
     Settings,
     /// A word from the app (it was updated), with a link; closes by itself
@@ -161,6 +164,8 @@ pub enum Action {
     /// Mark a waystone mod (by its lines' templates) to avoid, to want, or
     /// neither.
     MarkWaystone(Vec<String>, Option<Mark>),
+    /// Open the item in the crafting simulator.
+    Craft,
     Close,
 }
 
@@ -222,7 +227,7 @@ pub fn draw(
             None
         }
         // Drawn by the app itself (`market::contents`, `settings::contents`).
-        Content::Market | Content::Settings => None,
+        Content::Market | Content::Settings | Content::Craft => None,
         Content::Notice { text, url, .. } => {
             ui.label(RichText::new(text.as_str()).strong());
             url.as_ref()
@@ -401,6 +406,20 @@ fn links_and_close(ui: &mut Ui, item: Option<&ParsedItem>) -> Option<Action> {
         .clicked()
     {
         action = Some(Action::Close);
+    }
+    if let Some(item) = item
+        && pricer_core::craft::item::refuses(item).is_none()
+    {
+        let button = egui::Button::new(RichText::new("Craft").small().color(MUTED)).frame(false);
+        let response = ui
+            .add(button)
+            .on_hover_text("Open the item in the crafting simulator");
+        if response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            action = Some(Action::Craft);
+        }
     }
     for link in item
         .map(pricer_core::links::for_item)

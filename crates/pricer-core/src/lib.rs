@@ -9,6 +9,7 @@ pub mod bulk;
 pub mod category;
 pub mod client_log;
 pub mod config;
+pub mod craft;
 pub mod data;
 pub mod drivers;
 pub mod estimate;

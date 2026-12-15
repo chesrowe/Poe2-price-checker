@@ -23,5 +23,8 @@ Clipboard text of items, as the game's advanced copy (Ctrl+Alt+C) gives it.
   increased Energy Shield) is hand-written for the energy shield filter at
   20% quality: the trade site scales by quality alone, ignoring the item's
   own "increased" (checked live on 2026-12-14), so its minimum is 319.
+  `craft_magic_iron_ring.txt` (an Iron Ring "of the Brute", +6 Strength)
+  is hand-written for the crafting simulator's harness script: its mod is
+  the game's 1.0 Strength1 (5 to 8).
   Their layout follows the real copies, but they should be replaced with real
   copies from the game when someone is at it (M5's checklist).

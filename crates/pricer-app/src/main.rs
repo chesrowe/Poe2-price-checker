@@ -3,6 +3,7 @@
 
 mod check;
 mod config_file;
+mod craft_data;
 mod game_data;
 mod game_log;
 mod game_ui;

@@ -74,7 +74,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     if like:
         server.mock.like = like
     url = f"http://127.0.0.1:{server.server_port}"
-    env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url)
+    env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url,
+               POE2_PRICER_COE_URL=f"{url}/coe/")
     cmd = [str(exe), "--config", str(config_file), "--cache-dir", str(cache), "harness",
            "--script", str(script.resolve()), "--out-dir", str(out), "--at", *map(str, at),
            "--screen", screen]
