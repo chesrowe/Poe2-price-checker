@@ -753,14 +753,14 @@ fn confidence(ui: &mut Ui, e: &Estimate) {
 
 /// Three small bars, `filled` of them lit.
 fn meter(ui: &mut Ui, filled: u8, color: Color32) -> egui::Response {
-    const BAR: egui::Vec2 = egui::vec2(4.0, 10.0);
+    const BAR: egui::Vec2 = egui::vec2(5.0, 14.0);
     const GAP: f32 = 2.0;
     let size = egui::vec2(BAR.x * 3.0 + GAP * 2.0, BAR.y);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
     for i in 0..3u8 {
         let left = rect.left() + f32::from(i) * (BAR.x + GAP);
         // Rising bars, like a signal meter.
-        let height = BAR.y * (0.5 + 0.25 * f32::from(i));
+        let height = BAR.y * (0.6 + 0.2 * f32::from(i));
         let bar = egui::Rect::from_min_max(
             egui::pos2(left, rect.bottom() - height),
             egui::pos2(left + BAR.x, rect.bottom()),

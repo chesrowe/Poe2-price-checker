@@ -108,12 +108,14 @@ impl std::fmt::Display for Asking {
         if self.one_price() {
             write!(f, "{}", self.high)
         } else {
-            write!(
-                f,
-                "{}-{}",
-                crate::price::amount_text(self.low.amount),
-                self.high
-            )
+            // The low end no finer than the high end shows: "34-112", not
+            // "33.8-112".
+            let low = if self.high.amount >= 100.0 && self.low.amount >= 1.0 {
+                self.low.amount.round()
+            } else {
+                self.low.amount
+            };
+            write!(f, "{}-{}", crate::price::amount_text(low), self.high)
         }
     }
 }
@@ -446,6 +448,17 @@ mod tests {
         .estimate
         .unwrap();
         assert_eq!(e.asking.to_string(), "12.5-87.5 ex");
+        let wide = Asking {
+            low: Money {
+                amount: 33.75,
+                currency: "exalted".to_owned(),
+            },
+            high: Money {
+                amount: 112.0,
+                currency: "exalted".to_owned(),
+            },
+        };
+        assert_eq!(wide.to_string(), "34-112 ex", "no finer than the high end");
         assert_eq!(e.confidence.bars(), 1);
     }
 
