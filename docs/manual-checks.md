@@ -495,6 +495,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       it (a number; 1.0 added a third set). After the fix: the live ignored
       test passes, the suite passes, and a bow replaces the active set's
       crossbow. Check this again after each PoB update.
+- [ ] Sixth audit, on Windows (written on Linux, not yet run): the suite
+      passes with `net_rate_limited`, `net_challenge_page`,
+      `net_server_error`, `net_failed_search_keeps_listings`,
+      `net_exact_search_fails_keeps_ninja` and `market_contact_set_reasks`,
+      and `cargo test -p pricer-app` passes the Windows unit tests
+      `a_failed_search_keeps_the_filters_and_says_why`,
+      `a_tab_that_failed_without_a_pricer_is_asked_again_once_one_is_made`
+      and `the_main_key_is_found_in_every_spelling_global_hotkey_reads`.
+- [ ] In game, with the hotkey written `Ctrl+KeyD` (or `Ctrl+Digit1`,
+      `Ctrl+Numpad1`): holding the hotkey a moment longer still copies the
+      item, the same as `Ctrl+D`.
 
 ## M7: release (to come)
 

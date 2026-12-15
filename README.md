@@ -305,7 +305,10 @@ so a slow answer can't make the next request early. The log has a "trade
 search" line per check with the requests it sent. Two waits can show: "Rate limited, try again in N s" is the app pacing
 itself (nothing was sent, the site is fine); "The trade site blocked requests
 ... nothing is sent for N s" is the site's own penalty, logged with everything
-the site said about its limits.
+the site said about its limits. A Search that is refused or fails says so
+above the filters, which stay as you left them (with the listings found
+before, or poe.ninja's price after "Search exact rolls"), so Search can be
+pressed again once the wait is over.
 
 Currency icons come from the game's own files: the Steam install's
 `Bundles2` folder is read (never written), each icon the trade site's list of

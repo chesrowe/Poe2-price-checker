@@ -1,0 +1,75 @@
+{
+  "about": "Sixth audit, finding 1: \"Search exact rolls\" on a unique that fails keeps poe.ninja's price and the button, and says why.",
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_unique_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "ninja"
+      }
+    },
+    {
+      "mock": {
+        "forget": true,
+        "faults": [
+          {
+            "on": "/search",
+            "status": 500,
+            "times": 1
+          }
+        ]
+      }
+    },
+    {
+      "click": "Search exact rolls"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "ninja"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/quote",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/error",
+        "exists": true
+      }
+    },
+    {
+      "expect": "Search exact rolls"
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "count": 1
+      }
+    },
+    {
+      "click": "Search exact rolls"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "trade"
+      }
+    }
+  ]
+}

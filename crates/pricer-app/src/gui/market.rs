@@ -288,6 +288,36 @@ impl Market {
         self.recheck();
     }
 
+    /// The worker's pricer was made again (Settings saved, a config step,
+    /// Reload data): a tab that failed, for want of one (no contact email
+    /// yet) or with the old one, is asked for again at once rather than
+    /// after [`RETRY`]. Loaded boards stay.
+    pub fn pricer_rebuilt(&mut self) {
+        self.boards
+            .retain(|_, b| !matches!(b, Loaded::Failed { .. }));
+        for board in self.boards.values_mut() {
+            if let Loaded::Got { failed, .. } = board {
+                *failed = None;
+            }
+        }
+    }
+
+    /// The tabs whose last answer was an error, with it (the harness's
+    /// state).
+    pub fn board_errors(&self) -> std::collections::BTreeMap<&'static str, &str> {
+        self.boards
+            .iter()
+            .filter_map(|(kind, b)| match b {
+                Loaded::Failed { error, .. }
+                | Loaded::Got {
+                    failed: Some((error, _)),
+                    ..
+                } => Some((*kind, error.as_str())),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// A tab's answer, made with the settings `made_for` (`None`: no pricer
     /// was ready): dropped if those are no longer the settings in use.
     pub fn answered_for(
@@ -1536,5 +1566,38 @@ mod tests {
             Some("Ritual"),
             "again after RETRY"
         );
+    }
+
+    /// A tab opened before the contact email was set failed for want of a
+    /// pricer; once Settings (or a config step) make one, it is asked for
+    /// again at once, not 15 minutes later. Sixth audit, finding 2.
+    #[test]
+    fn a_tab_that_failed_without_a_pricer_is_asked_again_once_one_is_made() {
+        let mut m = Market::new();
+        m.open = true;
+        m.tab = TABS.iter().position(|t| t.kind == "Ritual").unwrap();
+        let tab = m.wanted().unwrap();
+        // No pricer: the worker answers at once, made for no settings.
+        let no_contact = "Set your contact email in Settings (tray icon) first.";
+        m.answered_for(tab, None, Err(no_contact.to_owned()));
+        assert!(m.wanted().is_none(), "not again on its own before RETRY");
+
+        m.pricer_rebuilt();
+        assert_eq!(
+            m.wanted().map(|t| t.kind),
+            Some("Ritual"),
+            "asked again with the new pricer"
+        );
+        m.answered_for(tab, Some(BoardsFor::default()), Ok(omen_board(1.0)));
+        assert!(matches!(m.boards.get("Ritual"), Some(Loaded::Got { .. })));
+
+        // A loaded board stays through a rebuild; a failed refresh of it is
+        // tried again at once too.
+        m.answered(tab, Err(no_contact.to_owned()));
+        m.pricer_rebuilt();
+        assert!(matches!(
+            m.boards.get("Ritual"),
+            Some(Loaded::Got { failed: None, .. })
+        ));
     }
 }

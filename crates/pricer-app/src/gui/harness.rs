@@ -1630,21 +1630,31 @@ fn ready(app: &App) -> bool {
     match &open.content {
         Content::Pricing => false,
         Content::Planned { searching, .. } | Content::Trade { searching, .. } => !searching,
-        Content::Ninja { bulk, .. } => !matches!(bulk, Bulk::Asking),
+        Content::Ninja {
+            bulk, searching, ..
+        } => !matches!(bulk, Bulk::Asking) && !searching,
         Content::Market => app.market.settled(),
         Content::Settings | Content::Error { .. } => true,
     }
 }
 
+/// A failed request in the state: its message and whether the site itself
+/// blocked requests (the key is dropped when nothing failed).
+fn failure(f: Option<&super::panel::Failure>) -> Option<serde_json::Value> {
+    f.map(|f| json!({ "message": f.message, "blocked": f.blocked }))
+}
+
 /// The app's state as JSON: what the panel shows, and the Market's.
 pub(super) fn state(app: &App) -> serde_json::Value {
     let panel = app.open.as_ref().map(|o| {
-        let content = match &o.content {
+        let mut content = match &o.content {
             Content::Pricing => json!({ "kind": "pricing" }),
             Content::Ninja {
                 quote,
                 bulk,
                 min_stock,
+                searching,
+                failed,
             } => json!({
                 "kind": "ninja",
                 "quote": quote,
@@ -1655,28 +1665,45 @@ pub(super) fn state(app: &App) -> serde_json::Value {
                     Bulk::Failed(e) => json!({ "failed": e }),
                 },
                 "min_stock": min_stock,
+                "searching": searching,
+                "error": failure(failed.as_ref()),
             }),
-            Content::Planned { plan, searching } => json!({
+            Content::Planned {
+                plan,
+                searching,
+                failed,
+            } => json!({
                 "kind": "planned",
                 "plan": plan,
                 "searching": searching,
+                "error": failure(failed.as_ref()),
             }),
             Content::Trade {
                 quote,
                 plan,
                 searching,
+                failed,
             } => json!({
                 "kind": "trade",
                 "quote": quote,
                 "plan": plan,
                 "searching": searching,
+                "error": failure(failed.as_ref()),
             }),
-            Content::Error {
-                message, blocked, ..
-            } => json!({ "kind": "error", "message": message, "blocked": blocked }),
+            Content::Error(f) => json!({
+                "kind": "error",
+                "message": f.message,
+                "blocked": f.blocked,
+            }),
             Content::Market => json!({ "kind": "market" }),
             Content::Settings => json!({ "kind": "settings" }),
         };
+        // No failure: no `error` key (an `exists: false` check).
+        if let Some(fields) = content.as_object_mut()
+            && fields.get("error").is_some_and(serde_json::Value::is_null)
+        {
+            fields.remove("error");
+        }
         json!({
             "check": o.id,
             "item": o.item,
@@ -1762,6 +1789,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "filter": m.filter,
             "favourites": m.favourites,
             "boards": m.boards.keys().collect::<Vec<_>>(),
+            // The tabs whose last answer was an error, with it.
+            "board_errors": m.board_errors(),
             "live_alerts": m.live.len(),
             "live": live,
             "session": app.session.is_some(),

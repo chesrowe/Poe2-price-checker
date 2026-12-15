@@ -16,6 +16,7 @@ use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
 use pricer_core::route::{Route, route};
 use pricer_core::versus::{Verdict, Versus};
 use pricer_core::waystone::{Check, Mark};
+use pricer_net::error::NetError;
 use pricer_net::pricer::{BulkQuote, NinjaQuote, TradeQuote};
 
 use super::textures::Icons;
@@ -33,30 +34,98 @@ pub enum Content {
         bulk: Bulk,
         /// The bulk exchange's sellers must have at least this many (0: any).
         min_stock: u32,
+        /// "Search exact rolls" (a unique) is running.
+        searching: bool,
+        /// Why the last "Search exact rolls" found nothing to show.
+        failed: Option<Failure>,
     },
     /// A trade search not sent yet: its filters, waiting for Search.
     Planned {
         plan: Box<QueryPlan>,
         searching: bool,
+        /// Why the last Search failed or was refused: shown above the
+        /// filters, which stay as edited.
+        failed: Option<Failure>,
     },
     /// A trade search, with the plan as the user is editing it.
     Trade {
         quote: Box<TradeQuote>,
         plan: Box<QueryPlan>,
         searching: bool,
+        /// Why the last Search failed or was refused: shown above the
+        /// filters; the listings found before stay.
+        failed: Option<Failure>,
     },
-    Error {
-        message: String,
-        retry_at: Option<Instant>,
-        /// The site itself blocked requests (a penalty), as opposed to the
-        /// app pacing itself under its limits.
-        blocked: bool,
-    },
+    Error(Failure),
     /// "Market at a glance" in the panel (only `preview --market` and the
     /// harness do this).
     Market,
     /// The Settings in the panel (only the harness does this).
     Settings,
+}
+
+/// A request that failed or was refused, as the panel says it.
+pub struct Failure {
+    pub message: String,
+    pub retry_at: Option<Instant>,
+    /// The site itself blocked requests (a penalty), as opposed to the
+    /// app pacing itself under its limits.
+    pub blocked: bool,
+}
+
+impl Failure {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            retry_at: None,
+            blocked: false,
+        }
+    }
+
+    /// A network error, with its wait when it has one.
+    pub fn of(e: &NetError) -> Self {
+        let (retry_at, blocked) = match e {
+            NetError::RateLimited { retry_in } => (Some(Instant::now() + *retry_in), false),
+            NetError::Penalized { retry_in, .. } => (Some(Instant::now() + *retry_in), true),
+            _ => (None, false),
+        };
+        Self {
+            message: e.to_string(),
+            retry_at,
+            blocked,
+        }
+    }
+
+    /// What the panel says now: a wait counts down.
+    pub fn text(&self) -> String {
+        match self.retry_at {
+            Some(at) => {
+                let left = at.saturating_duration_since(Instant::now()).as_secs();
+                if left > 0 && self.blocked {
+                    format!(
+                        "The trade site blocked requests (it counted too many): \
+                         nothing is sent for {left}s"
+                    )
+                } else if left > 0 {
+                    format!("Rate limited, try again in {left}s")
+                } else {
+                    "You can try again now.".to_owned()
+                }
+            }
+            None => self.message.clone(),
+        }
+    }
+
+    /// Whether a countdown is on, so the panel is drawn again.
+    pub fn counting(&self) -> bool {
+        self.retry_at.is_some()
+    }
+}
+
+fn failure(ui: &mut Ui, failed: Option<&Failure>) {
+    if let Some(f) = failed {
+        ui.label(RichText::new(f.text()).color(BAD));
+    }
 }
 
 /// The bulk exchange's offers for a stackable priced by poe.ninja.
@@ -147,46 +216,47 @@ pub fn draw(
         }
         // Drawn by the app itself (`market::contents`, `settings::contents`).
         Content::Market | Content::Settings => None,
-        Content::Error {
-            message,
-            retry_at,
-            blocked,
-        } => {
-            let text = match retry_at {
-                Some(at) => {
-                    let left = at.saturating_duration_since(Instant::now()).as_secs();
-                    if left > 0 && *blocked {
-                        format!(
-                            "The trade site blocked requests (it counted too many): \
-                             nothing is sent for {left}s"
-                        )
-                    } else if left > 0 {
-                        format!("Rate limited, try again in {left}s")
-                    } else {
-                        "You can try again now.".to_owned()
-                    }
-                }
-                None => message.clone(),
-            };
-            ui.label(RichText::new(text).color(BAD));
+        Content::Error(f) => {
+            failure(ui, Some(f));
             None
         }
         Content::Ninja {
             quote,
             bulk,
             min_stock,
-        } => ninja(ui, quote, bulk, min_stock, item, icons),
-        Content::Planned { plan, searching } => {
+            searching,
+            failed,
+        } => ninja(
+            ui,
+            quote,
+            bulk,
+            min_stock,
+            (*searching, failed.as_ref()),
+            item,
+            icons,
+        ),
+        Content::Planned {
+            plan,
+            searching,
+            failed,
+        } => {
             let magic = item.is_some_and(|i| i.rarity == Rarity::Magic);
-            planned(ui, plan, *searching, icons, magic)
+            planned(ui, plan, *searching, failed.as_ref(), icons, magic)
         }
         Content::Trade {
             quote,
             plan,
             searching,
+            failed,
         } => {
             let magic = item.is_some_and(|i| i.rarity == Rarity::Magic);
-            trade(ui, quote, plan, *searching, icons, force_tooltip, magic)
+            let shown = Shown {
+                searching: *searching,
+                failed: failed.as_ref(),
+                force_tooltip,
+                magic,
+            };
+            trade(ui, quote, plan, shown, icons)
         }
     };
     action.or(inner)
@@ -445,6 +515,7 @@ fn ninja(
     q: &NinjaQuote,
     bulk: &mut Bulk,
     min_stock: &mut u32,
+    (exact_searching, exact_failed): (bool, Option<&Failure>),
     item: Option<&ParsedItem>,
     icons: &mut Icons,
 ) -> Option<Action> {
@@ -480,13 +551,23 @@ fn ninja(
                  \"{check}\" shows what sellers ask now."
             ));
     }
-    if unique
-        && ui
-            .button("Search exact rolls")
-            .on_hover_text("A trade search with this item's rolls")
-            .clicked()
-    {
-        return Some(Action::SearchExact);
+    if unique {
+        failure(ui, exact_failed);
+        let clicked = ui
+            .horizontal(|ui| {
+                let clicked = ui
+                    .add_enabled(!exact_searching, egui::Button::new("Search exact rolls"))
+                    .on_hover_text("A trade search with this item's rolls")
+                    .clicked();
+                if exact_searching {
+                    ui.spinner();
+                }
+                clicked
+            })
+            .inner;
+        if clicked {
+            return Some(Action::SearchExact);
+        }
     }
     let stackable = item.is_some_and(|i| matches!(route(i), Route::Exchange { .. }));
     if !stackable {
@@ -720,6 +801,7 @@ fn planned(
     ui: &mut Ui,
     plan: &mut QueryPlan,
     searching: bool,
+    failed: Option<&Failure>,
     icons: &mut Icons,
     magic: bool,
 ) -> Option<Action> {
@@ -729,6 +811,7 @@ fn planned(
             "Rare, magic and normal items and gems wait for Search, so a look at one costs no \
          trade requests (wait_for_search in Settings)",
         );
+    failure(ui, failed);
     ui.add_space(4.0);
     item_filters(ui, plan);
     egui::ScrollArea::vertical()
@@ -858,15 +941,28 @@ fn drivers(
     action
 }
 
+/// How a trade search's listings are shown.
+struct Shown<'a> {
+    searching: bool,
+    /// Why the last Search failed: said above the filters.
+    failed: Option<&'a Failure>,
+    force_tooltip: Option<usize>,
+    magic: bool,
+}
+
 fn trade(
     ui: &mut Ui,
     quote: &TradeQuote,
     plan: &mut QueryPlan,
-    searching: bool,
+    shown: Shown<'_>,
     icons: &mut Icons,
-    force_tooltip: Option<usize>,
-    magic: bool,
 ) -> Option<Action> {
+    let Shown {
+        searching,
+        failed,
+        force_tooltip,
+        magic,
+    } = shown;
     let mut action = None;
     let s = &quote.summary;
     if let Some(v) = &quote.base {
@@ -960,6 +1056,7 @@ fn trade(
     }
 
     ui.add_space(4.0);
+    failure(ui, failed);
     item_filters(ui, plan);
     egui::ScrollArea::vertical()
         .id_salt("stats")
