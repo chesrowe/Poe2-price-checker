@@ -298,6 +298,11 @@ mod live_tests {
             .expect("no POESESSID saved in Settings on this Windows account");
         let contact = std::env::var("POE2_PRICER_CONTACT")
             .expect("set POE2_PRICER_CONTACT to the email to send in the User-Agent");
+        // Info and above only: the socket's trace lines carry the cookie.
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_test_writer()
+            .try_init();
         let browser = std::env::var("POE2_PRICER_BROWSER_UA")
             .expect("set POE2_PRICER_BROWSER_UA to the browser's User-Agent");
         let config = Config {
@@ -322,7 +327,12 @@ mod live_tests {
             let quote = pricer.search(plan).await.unwrap();
             let base = Endpoints::default().trade;
             use pricer_net::live::{Family, Probe};
-            let tries = [
+            // The site's POETOKEN, from a file the user saved (never printed).
+            let token: Option<&'static str> = std::env::var("POE2_PRICER_POETOKEN_FILE")
+                .ok()
+                .and_then(|f| std::fs::read_to_string(f).ok())
+                .map(|t| &*Box::leak(t.trim().to_owned().into_boxed_str()));
+            let mut tries = vec![
                 ("the app's UA", app.clone(), Probe::Session, Family::Any),
                 (
                     "the browser's UA",
@@ -341,6 +351,20 @@ mod live_tests {
                 ("no cookie", app.clone(), Probe::NoCookie, Family::Any),
                 ("a made-up session", app.clone(), Probe::MadeUp, Family::Any),
             ];
+            if let Some(token) = token {
+                tries.push((
+                    "session + POETOKEN",
+                    app.clone(),
+                    Probe::SessionAndToken(token),
+                    Family::Any,
+                ));
+                tries.push((
+                    "POETOKEN only",
+                    app.clone(),
+                    Probe::TokenOnly(token),
+                    Family::Any,
+                ));
+            }
             for (name, agent, probe, family) in tries {
                 let answer = pricer_net::live::try_handshake(
                     &base,

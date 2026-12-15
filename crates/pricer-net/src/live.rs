@@ -257,7 +257,7 @@ const QUEUED_MOST: usize = 20;
 
 /// What a handshake probe changes from the app's own handshake.
 #[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
     /// The session as the app sends it.
     Session,
@@ -265,6 +265,10 @@ pub enum Probe {
     NoCookie,
     /// A made-up session of the right shape.
     MadeUp,
+    /// The session and this POETOKEN cookie (the site's own JWT).
+    SessionAndToken(&'static str),
+    /// Only this POETOKEN cookie.
+    TokenOnly(&'static str),
 }
 
 /// Which addresses a probe may use.
@@ -291,11 +295,25 @@ pub async fn try_handshake(
 ) -> Result<(), NetError> {
     let made_up = Session::new("0123456789abcdef0123456789abcdef").expect("a made-up session");
     let cookie = match probe {
-        Probe::Session => Some(session),
+        Probe::Session => Some(format!("POESESSID={}", session.expose())),
         Probe::NoCookie => None,
-        Probe::MadeUp => Some(&made_up),
+        Probe::MadeUp => Some(format!("POESESSID={}", made_up.expose())),
+        Probe::SessionAndToken(token) => Some(format!(
+            "POESESSID={}; POETOKEN={}",
+            session.expose(),
+            token.trim()
+        )),
+        Probe::TokenOnly(token) => Some(format!("POETOKEN={}", token.trim())),
     };
-    let mut socket = open(base, user_agent, cookie, family, league, search_id).await?;
+    let mut socket = open(
+        base,
+        user_agent,
+        cookie.as_deref(),
+        family,
+        league,
+        search_id,
+    )
+    .await?;
     let _ = socket.close(None).await;
     Ok(())
 }
@@ -309,10 +327,11 @@ async fn connect(
     league: &str,
     search_id: &str,
 ) -> Result<tokio_tungstenite::WebSocketStream<Box<dyn Io>>, NetError> {
+    let cookie = format!("POESESSID={}", session.expose());
     open(
         base,
         user_agent,
-        Some(session),
+        Some(&cookie),
         Family::Any,
         league,
         search_id,
@@ -323,7 +342,7 @@ async fn connect(
 async fn open(
     base: &str,
     user_agent: &str,
-    session: Option<&Session>,
+    cookie: Option<&str>,
     family: Family,
     league: &str,
     search_id: &str,
@@ -342,8 +361,8 @@ async fn open(
     let headers = request.headers_mut();
     let value =
         |v: &str| HeaderValue::from_str(v).map_err(|_| network("a header can't hold that".into()));
-    if let Some(session) = session {
-        headers.insert("Cookie", value(&format!("POESESSID={}", session.expose()))?);
+    if let Some(cookie) = cookie {
+        headers.insert("Cookie", value(cookie)?);
     }
     headers.insert("User-Agent", value(user_agent)?);
     headers.insert("Origin", value(ORIGIN)?);
