@@ -1,0 +1,32 @@
+{
+  "about": "The crafting simulator's orbs: one button per orb, the Normal tier picked at first; the marks under an orb (named 'Tier: <orb>') pick Greater or Perfect, and the button becomes that orb (its name, level on hover); the mouse wheel over an orb steps through its tiers and doesn't scroll the window; a Greater Regal Orb used is logged as such; orbs without tiers have no marks.",
+  "needs": ["game"],
+  "steps": [
+    {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
+    {"wait": "ready"},
+    {"click": "Craft"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/craft/orb_tiers/Regal Orb", "equals": "Regal Orb"}},
+    {"expect_state": {"path": "/craft/orb_tiers/Exalted Orb", "equals": "Exalted Orb"}},
+    {"expect_state": {"path": "/craft/orb_tiers/Divine Orb", "exists": false}},
+    {"wait_ms": 1500},
+    {"shot": "craft-orb-tiers.png"},
+    {"click": {"label": "Tier: Greater Regal Orb", "exact": true}},
+    {"expect_state": {"path": "/craft/orb_tiers/Regal Orb", "equals": "Greater Regal Orb"}},
+    {"hover": {"label": "Greater Regal Orb", "exact": true}},
+    {"expect_text": "the modifiers it adds are of level 35 or more"},
+    {"scroll": [0, -120]},
+    {"expect_state": {"path": "/craft/orb_tiers/Regal Orb", "equals": "Perfect Regal Orb"}},
+    {"scroll": [0, -120]},
+    {"expect_state": {"path": "/craft/orb_tiers/Regal Orb", "equals": "Perfect Regal Orb"}},
+    {"scroll": [0, 120]},
+    {"expect_state": {"path": "/craft/orb_tiers/Regal Orb", "equals": "Greater Regal Orb"}},
+    {"shot": "craft-orb-tiers-greater.png"},
+    {"click": {"label": "Greater Regal Orb", "exact": true}},
+    {"click": "Roll"},
+    {"expect_state": {"path": "/craft/session/rarity", "equals": "Rare"}},
+    {"expect_state": {"path": "/craft/session/log/0", "contains": "Greater Regal Orb: added +"}},
+    {"click": {"label": "Tier: Regal Orb", "exact": true}},
+    {"expect_state": {"path": "/craft/orb_tiers/Regal Orb", "equals": "Regal Orb"}}
+  ]
+}

@@ -16,7 +16,7 @@ use pricer_core::craft::CurrencyDef;
 use pricer_core::craft::coe::CoeEssence;
 use pricer_core::craft::kit::{Kit, Pool};
 use pricer_core::craft::omens::OmenKind;
-use pricer_core::craft::orbs::{self, Orb, OrbKind};
+use pricer_core::craft::orbs::{self, Orb, OrbKind, Tier};
 use pricer_core::craft::pool;
 use pricer_core::craft::session::{self, Ask, Dice, Session};
 use pricer_core::craft::{Affix, ModDef};
@@ -161,6 +161,9 @@ pub struct Craft {
     dice: Dice,
     /// Shows only the Add list's mods holding this.
     filter: String,
+    /// The tier picked for each orb that has Greater and Perfect versions
+    /// (Normal when not here): one button per orb uses the picked one.
+    tiers: HashMap<OrbKind, Tier>,
     /// The orbs' pictures were asked for.
     art_asked: bool,
     /// The omens' pictures were (their names come with the data).
@@ -200,6 +203,7 @@ impl Craft {
             problem: None,
             dice: Dice::new(seed),
             filter: String::new(),
+            tiers: HashMap::new(),
             art_asked: false,
             omen_art_asked: false,
             prices: HashMap::new(),
@@ -471,6 +475,11 @@ impl Craft {
             "open": self.open,
             "load": load,
             "problem": self.problem,
+            "orb_tiers": OrbKind::ALL
+                .iter()
+                .filter(|k| k.tiered())
+                .map(|&k| (Orb::new(k, Tier::Normal).name(), serde_json::json!(picked(&self.tiers, k).name())))
+                .collect::<serde_json::Map<_, _>>(),
             "session": session,
             "price": {
                 "found": match self.found_now() {
@@ -733,7 +742,7 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
         Ask::Orb => {
             // Only an orb or essence used changes the item: a frame without
             // a click must not (the item is priced once it rests).
-            match orb_buttons(ui, &mut o.session, kit, &entries, icons) {
+            match orb_buttons(ui, &mut o.session, &mut c.tiers, kit, &entries, icons) {
                 Some(Ok(())) => changed = true,
                 Some(Err(why)) => c.problem = Some(why),
                 None => {}
@@ -1228,13 +1237,42 @@ fn omen_buttons(ui: &mut Ui, s: &mut Session, kit: &Kit, icons: &mut Icons) {
 /// The side of an orb's button picture, in points.
 const ORB_ICON: f32 = 40.0;
 
+/// The orb of `kind` at the tier picked for it.
+fn picked(tiers: &HashMap<OrbKind, Tier>, kind: OrbKind) -> Orb {
+    Orb::new(kind, tiers.get(&kind).copied().unwrap_or(Tier::Normal))
+}
+
+/// The tier marks' row under each orb, in points.
+const TIER_ROW: f32 = 12.0;
+
+/// A tier's colour: white for the plain orb, blue for Greater, gold for
+/// Perfect (the game's own magic and unique colours).
+fn tier_colour(tier: Tier) -> Color32 {
+    match tier {
+        Tier::Normal => Color32::from_gray(200),
+        Tier::Greater => Color32::from_rgb(120, 150, 255),
+        Tier::Perfect => Color32::from_rgb(230, 190, 90),
+    }
+}
+
+fn tier_word(tier: Tier) -> &'static str {
+    match tier {
+        Tier::Normal => "Normal",
+        Tier::Greater => "Greater",
+        Tier::Perfect => "Perfect",
+    }
+}
+
 /// The orbs as their pictures (their names until the pictures are
-/// extracted), each greyed out with the reason when the item refuses it;
-/// the name shows on hover. Says whether one was used (nothing when none
-/// was clicked), and why, when it was refused.
+/// extracted), one button per orb: an orb with Greater and Perfect
+/// versions shows the picked one, with a mark per tier under it to pick
+/// another (or the mouse wheel over the orb). A refused orb is greyed out
+/// with the reason; the name shows on hover. Says whether one was used
+/// (nothing when none was clicked), and why, when it was refused.
 fn orb_buttons(
     ui: &mut Ui,
     s: &mut Session,
+    tiers: &mut HashMap<OrbKind, Tier>,
     kit: &Kit,
     entries: &[pool::Entry],
     icons: &mut Icons,
@@ -1242,51 +1280,27 @@ fn orb_buttons(
     ui.label(RichText::new("Use an orb").strong());
     let mut used = None;
     ui.horizontal_wrapped(|ui| {
-        for orb in session::orbs() {
-            let Some(level) = orb.min_level(&kit.data) else {
-                continue;
-            };
-            let refused = s.item.refuses(orb, &kit.data);
-            let name = orb.name();
-            let mut does = orb_does(orb.kind).to_owned();
-            if level > 0 {
-                does.push_str(&format!(
-                    "; the modifiers it adds are of level {level} or more"
-                ));
-            }
-            let texture = orb_art(orb).and_then(|art| icons.item(ui.ctx(), art));
-            let enabled = refused.is_none();
-            let response = match &texture {
-                Some(t) => look::slot_button(ui, t, ORB_ICON, enabled, false),
-                None => ui.add_enabled(enabled, egui::Button::new(name.as_str()).small()),
-            };
-            // A picture has no text: the name is its label for screen
-            // readers and the harness.
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
-            let with: Vec<&str> = s
-                .omens
-                .iter()
-                .filter(|o| o.orb() == Some(orb.kind))
-                .filter_map(|o| kit.data.omens.iter().find(|d| d.id == o.id()))
-                .map(|d| d.name.as_str())
+        for kind in OrbKind::ALL {
+            // The tiers the game's files give (a plain orb always).
+            let offered: Vec<(Tier, u32)> = [Tier::Normal, Tier::Greater, Tier::Perfect]
+                .into_iter()
+                .filter(|&t| kind.tiered() || t == Tier::Normal)
+                .filter_map(|t| Some((t, Orb::new(kind, t).min_level(&kit.data)?)))
                 .collect();
-            let tooltip = |ui: &mut Ui, why: Option<&str>| {
-                ui.label(RichText::new(&name).strong());
-                ui.label(&does);
-                if !with.is_empty() {
-                    ui.colored_label(PRICE, format!("With {}", with.join(", ")));
-                }
-                if let Some(why) = why {
-                    ui.colored_label(BAD, why);
-                }
-            };
-            let response = match &refused {
-                Some(why) => response.on_disabled_hover_ui(|ui| tooltip(ui, Some(why))),
-                None => response.on_hover_ui(|ui| tooltip(ui, None)),
-            };
-            if response.clicked() {
-                used = Some(orb);
+            if offered.is_empty() {
+                continue;
             }
+            if !offered.iter().any(|&(t, _)| t == picked(tiers, kind).tier) {
+                tiers.remove(&kind);
+            }
+            let orb = picked(tiers, kind);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if let Some(o) = orb_button(ui, s, orb, &offered, tiers, kit, icons) {
+                    used = Some(o);
+                }
+                tier_marks(ui, kind, &offered, tiers);
+            });
         }
     });
     omen_buttons(ui, s, kit, icons);
@@ -1303,6 +1317,165 @@ fn orb_buttons(
     }
     let orb = used?;
     Some(s.use_orb(orb, &kit.data, entries))
+}
+
+/// One orb's button; `Some` when it was clicked. The wheel over it steps
+/// through its tiers.
+fn orb_button(
+    ui: &mut Ui,
+    s: &Session,
+    orb: Orb,
+    offered: &[(Tier, u32)],
+    tiers: &mut HashMap<OrbKind, Tier>,
+    kit: &Kit,
+    icons: &mut Icons,
+) -> Option<Orb> {
+    let level = offered
+        .iter()
+        .find(|&&(t, _)| t == orb.tier)
+        .map_or(0, |&(_, l)| l);
+    let refused = s.item.refuses(orb, &kit.data);
+    let name = orb.name();
+    let mut does = orb_does(orb.kind).to_owned();
+    if level > 0 {
+        does.push_str(&format!(
+            "; the modifiers it adds are of level {level} or more"
+        ));
+    }
+    let texture = orb_art(orb).and_then(|art| icons.item(ui.ctx(), art));
+    let enabled = refused.is_none();
+    let response = match &texture {
+        Some(t) => look::slot_button(ui, t, ORB_ICON, enabled, false),
+        None => ui.add_enabled(enabled, egui::Button::new(name.as_str()).small()),
+    };
+    // A picture has no text: the name is its label for screen readers and
+    // the harness.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+    // The wheel picks the tier: down for the next, up for the one before.
+    if offered.len() > 1 && ui.rect_contains_pointer(response.rect) {
+        // The wheel's own clicks, not egui's smoothed scrolling (which
+        // spreads one click over frames); that is held back so the window
+        // doesn't scroll too.
+        let dy: f32 = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                    _ => None,
+                })
+                .sum()
+        });
+        ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+        if dy != 0.0 {
+            let at = offered
+                .iter()
+                .position(|&(t, _)| t == orb.tier)
+                .unwrap_or(0);
+            let next = if dy < 0.0 {
+                (at + 1).min(offered.len() - 1)
+            } else {
+                at.saturating_sub(1)
+            };
+            tiers.insert(orb.kind, offered[next].0);
+        }
+    }
+    let with: Vec<&str> = s
+        .omens
+        .iter()
+        .filter(|o| o.orb() == Some(orb.kind))
+        .filter_map(|o| kit.data.omens.iter().find(|d| d.id == o.id()))
+        .map(|d| d.name.as_str())
+        .collect();
+    let tooltip = |ui: &mut Ui, why: Option<&str>| {
+        ui.label(RichText::new(&name).strong());
+        ui.label(&does);
+        if !with.is_empty() {
+            ui.colored_label(PRICE, format!("With {}", with.join(", ")));
+        }
+        if let Some(why) = why {
+            ui.colored_label(BAD, why);
+        }
+        if offered.len() > 1 {
+            ui.label(
+                RichText::new(
+                    "Pick Normal, Greater or Perfect with the marks below, or the mouse wheel",
+                )
+                .small()
+                .color(MUTED),
+            );
+        }
+    };
+    let response = match &refused {
+        Some(why) => response.on_disabled_hover_ui(|ui| tooltip(ui, Some(why))),
+        None => response.on_hover_ui(|ui| tooltip(ui, None)),
+    };
+    response.clicked().then_some(orb)
+}
+
+/// The marks under an orb, one per tier, the picked one lit: a click
+/// picks that tier. An orb with one tier gets the same room, empty, so
+/// the buttons stay in line.
+fn tier_marks(
+    ui: &mut Ui,
+    kind: OrbKind,
+    offered: &[(Tier, u32)],
+    tiers: &mut HashMap<OrbKind, Tier>,
+) {
+    let width = ui.min_rect().width().max(ORB_ICON);
+    let (row, _) = ui.allocate_exact_size(egui::vec2(width, TIER_ROW), egui::Sense::hover());
+    if offered.len() < 2 {
+        return;
+    }
+    let step = 14.0;
+    let first = row.center().x - step * (offered.len() - 1) as f32 / 2.0;
+    let now = picked(tiers, kind).tier;
+    for (i, &(tier, level)) in offered.iter().enumerate() {
+        let centre = egui::pos2(first + step * i as f32, row.center().y);
+        let rect = egui::Rect::from_center_size(centre, egui::vec2(step, TIER_ROW));
+        let id = ui.scope_id().with(("tier", kind as u8, i));
+        let response = ui.interact(rect, id, egui::Sense::click());
+        let orb = Orb::new(kind, tier);
+        let label = format!("Tier: {}", orb.name());
+        let on = tier == now;
+        response
+            .widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, &label));
+        let colour = tier_colour(tier);
+        let r = if response.hovered() { 5.0 } else { 4.5 };
+        let diamond = vec![
+            centre + egui::vec2(0.0, -r),
+            centre + egui::vec2(r, 0.0),
+            centre + egui::vec2(0.0, r),
+            centre + egui::vec2(-r, 0.0),
+        ];
+        let (fill, edge) = if on {
+            (colour, Color32::from_gray(20))
+        } else {
+            (Color32::from_gray(35), colour.gamma_multiply(0.6))
+        };
+        ui.painter().add(egui::Shape::convex_polygon(
+            diamond,
+            fill,
+            egui::Stroke::new(1.0, edge),
+        ));
+        let response = response.on_hover_ui(|ui| {
+            ui.label(RichText::new(orb.name()).strong());
+            if level > 0 {
+                ui.label(format!(
+                    "{}: adds modifiers of level {level} or more",
+                    tier_word(tier)
+                ));
+            } else {
+                ui.label(format!("{}: adds modifiers of any level", tier_word(tier)));
+            }
+        });
+        if response.clicked() {
+            if tier == Tier::Normal {
+                tiers.remove(&kind);
+            } else {
+                tiers.insert(kind, tier);
+            }
+        }
+    }
 }
 
 /// The mods the Add step can add, with Craft of Exile's estimated chance
