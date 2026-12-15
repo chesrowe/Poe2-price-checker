@@ -187,6 +187,7 @@ impl Craft {
                     "values": m.values,
                     "fractured": m.fractured,
                 })).collect::<Vec<_>>(),
+                "slots": slots_json(s),
                 "log": s.log,
                 "used": s.used,
                 "pool": o.pool.len(),
@@ -373,13 +374,37 @@ fn header(ui: &mut Ui, s: &Session) {
 fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> bool {
     let mut changed = false;
     let ask = o.session.ask();
-    if o.session.item.mods.is_empty() {
-        ui.label(RichText::new("No modifiers").color(MUTED));
+    let (prefixes, suffixes, room) = slots(&o.session);
+    if room == 0 {
+        ui.label(RichText::new("No modifiers (a Normal item)").color(MUTED));
+    } else {
+        ui.label(
+            RichText::new(format!(
+                "Prefixes {prefixes} of {room} · Suffixes {suffixes} of {room}"
+            ))
+            .color(MUTED),
+        );
     }
     let removable = o.session.item.removable();
     let mut picked = None;
     let mut set: Option<(usize, Vec<i64>)> = None;
+    // The mods come prefixes first; each group is followed by its open slots.
+    let mut open_prefixes_shown = false;
+    let empty = |ui: &mut Ui, affix: &str, n: usize| {
+        for _ in 0..n {
+            ui.label(
+                RichText::new(format!("Open {affix} slot"))
+                    .small()
+                    .italics()
+                    .color(MUTED),
+            );
+        }
+    };
     for (i, m) in o.session.item.mods.iter().enumerate() {
+        if m.affix == Affix::Suffix && !open_prefixes_shown {
+            empty(ui, "prefix", room.saturating_sub(prefixes));
+            open_prefixes_shown = true;
+        }
         let def = m.id.as_deref().and_then(|id| kit.find(id));
         ui.horizontal_wrapped(|ui| {
             let tier = def.map(|d| format!(" (Tier {})", orbs::tier(d, entries)));
@@ -425,6 +450,10 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
             }
         }
     }
+    if !open_prefixes_shown {
+        empty(ui, "prefix", room.saturating_sub(prefixes));
+    }
+    empty(ui, "suffix", room.saturating_sub(suffixes));
     if let Some(i) = picked {
         changed |= o.session.pick_mod(i, &kit.data, entries).is_ok();
     }
@@ -434,6 +463,21 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
         changed = true;
     }
     changed
+}
+
+/// The item's prefixes and suffixes, and how many of each it can have.
+fn slots(s: &Session) -> (usize, usize, usize) {
+    let count = |a| s.item.mods.iter().filter(|m| m.affix == a).count();
+    let room = match s.item.rarity {
+        orbs::Rarity::Normal => 0,
+        r => pool::slots(r == orbs::Rarity::Rare),
+    };
+    (count(Affix::Prefix), count(Affix::Suffix), room)
+}
+
+fn slots_json(s: &Session) -> serde_json::Value {
+    let (prefixes, suffixes, room) = slots(s);
+    serde_json::json!({ "prefixes": prefixes, "suffixes": suffixes, "room": room })
 }
 
 /// What an orb does, for its button's hover.
