@@ -602,7 +602,7 @@ pub const WINDOW_TITLE: &str = "Market at a glance";
 
 /// The market window, when open. Closing it sets `m.open` false.
 pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<MarketUse> {
-    let builder = egui::ViewportBuilder::default()
+    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
         .with_inner_size([540.0, 620.0])
@@ -611,13 +611,17 @@ pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<
         egui::ViewportId::from_hash_of("market"),
         builder,
         |ui, _class| {
-            if ui.ctx().input(|i| i.viewport().close_requested()) {
+            if super::title_bar::show(ui, WINDOW_TITLE)
+                || ui.ctx().input(|i| i.viewport().close_requested())
+            {
                 m.open = false;
                 return None;
             }
-            egui::CentralPanel::default()
+            let used = egui::CentralPanel::default()
                 .show(ui, |ui| contents(ui, m, icons, f32::INFINITY))
-                .inner
+                .inner;
+            super::title_bar::resize_edges(ui);
+            used
         },
     )
 }

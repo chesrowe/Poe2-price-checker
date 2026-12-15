@@ -127,7 +127,7 @@ const STATUSES: [(ListingStatus, &str); 4] = [
 ];
 
 pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status: &str) -> Outcome {
-    let builder = egui::ViewportBuilder::default()
+    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title("poe2-pricer settings")
         .with_inner_size([560.0, 640.0])
         .with_min_inner_size([420.0, 360.0]);
@@ -136,7 +136,9 @@ pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status:
         builder,
         |ui, _class| {
             let mut outcome = Outcome::Open;
-            if ui.ctx().input(|i| i.viewport().close_requested()) {
+            if super::title_bar::show(ui, "poe2-pricer settings")
+                || ui.ctx().input(|i| i.viewport().close_requested())
+            {
                 return Outcome::Closed;
             }
             egui::CentralPanel::default().show(ui, |ui| {
@@ -144,6 +146,7 @@ pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status:
                     outcome = contents(ui, s, paths, hotkey_status);
                 });
             });
+            super::title_bar::resize_edges(ui);
             outcome
         },
     )

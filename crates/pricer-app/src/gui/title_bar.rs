@@ -1,0 +1,155 @@
+//! Our own title bar for the app's windows (Settings, Market at a glance,
+//! the crafting simulator): Windows' frame is turned off
+//! (`with_decorations(false)`), and each window draws its name in a dark
+//! bar that moves it when dragged, with the game's round close button at
+//! the right (a plain x without the game's art). Its edges and corners
+//! resize it ([`resize_edges`]).
+
+use eframe::egui::{self, Color32, CursorIcon, Rect, ResizeDirection, Sense, Ui, vec2};
+
+/// How tall the bar is, in points.
+const HEIGHT: f32 = 32.0;
+/// How wide the game's close button is drawn in it.
+const CLOSE_SIDE: f32 = 24.0;
+/// How far in from each edge a drag resizes the window.
+const GRIP: f32 = 5.0;
+/// The bar, a little darker than the window.
+const FILL: Color32 = Color32::from_rgb(16, 16, 20);
+/// Its name, and the line under it and round the window: the game's gold.
+const TEXT: Color32 = Color32::from_rgb(200, 180, 130);
+const LINE: Color32 = Color32::from_rgb(120, 96, 50);
+
+/// The window's builder without Windows' frame (our bar replaces it).
+pub fn undecorated(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    builder.with_decorations(false)
+}
+
+/// Draws the bar at the top of the window being drawn: `title`, a drag
+/// handle that moves the window, and the close button. True when the close
+/// button was clicked (the window closes itself, as on Windows' own x).
+pub fn show(ui: &mut Ui, title: &str) -> bool {
+    let mut closed = false;
+    egui::Panel::top("title bar")
+        .exact_size(HEIGHT)
+        .resizable(false)
+        .frame(egui::Frame::new().fill(FILL).inner_margin(egui::Margin {
+            left: 10,
+            right: 6,
+            top: 0,
+            bottom: 0,
+        }))
+        .show(ui, |ui| {
+            let full = ui.max_rect();
+            ui.painter().hline(
+                full.x_range().expand(10.0),
+                full.bottom(),
+                egui::Stroke::new(1.0, LINE),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let close = super::look::close_button(ui, CLOSE_SIDE)
+                    .unwrap_or_else(|| ui.small_button("x"))
+                    .on_hover_text("Close")
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                closed = close.clicked();
+                // The rest of the bar: the name, and a handle that moves it.
+                let room = ui.available_rect_before_wrap();
+                let handle = ui.allocate_rect(room, Sense::click_and_drag());
+                handle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
+                let font = egui::FontId::new(16.0, super::look::small_caps());
+                ui.painter_at(room).text(
+                    egui::pos2(room.left(), room.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    title,
+                    font,
+                    TEXT,
+                );
+                if handle.drag_started() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if handle.double_clicked() {
+                    let maximized = ui.ctx().input(|i| i.viewport().maximized).unwrap_or(false);
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                }
+            });
+        });
+    closed
+}
+
+/// The window's thin gold outline, and its edges and corners as handles
+/// that resize it. Called last, so the handles sit over what is drawn
+/// near the edges.
+pub fn resize_edges(ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    let window = ctx.content_rect();
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("window outline"),
+    ))
+    .rect_stroke(
+        window,
+        0.0,
+        egui::Stroke::new(1.0, LINE),
+        egui::StrokeKind::Inside,
+    );
+    if ctx.input(|i| i.viewport().maximized).unwrap_or(false) {
+        return;
+    }
+    for (direction, rect, cursor) in handles(window) {
+        let id = egui::Id::new("resize").with(format!("{direction:?}"));
+        let response = ui.interact(rect, id, Sense::drag()).on_hover_cursor(cursor);
+        if response.drag_started() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+        }
+    }
+}
+
+/// Each edge and corner of `window`, `GRIP` deep, the way it resizes and
+/// the cursor over it. Corners last: the last handle wins where they overlap.
+fn handles(window: Rect) -> [(ResizeDirection, Rect, CursorIcon); 8] {
+    let (l, r, t, b) = (window.left(), window.right(), window.top(), window.bottom());
+    let corner =
+        |x: f32, y: f32| Rect::from_center_size(egui::pos2(x, y), vec2(GRIP * 2.0, GRIP * 2.0));
+    [
+        (
+            ResizeDirection::North,
+            Rect::from_x_y_ranges(l..=r, t..=t + GRIP),
+            CursorIcon::ResizeVertical,
+        ),
+        (
+            ResizeDirection::South,
+            Rect::from_x_y_ranges(l..=r, b - GRIP..=b),
+            CursorIcon::ResizeVertical,
+        ),
+        (
+            ResizeDirection::West,
+            Rect::from_x_y_ranges(l..=l + GRIP, t..=b),
+            CursorIcon::ResizeHorizontal,
+        ),
+        (
+            ResizeDirection::East,
+            Rect::from_x_y_ranges(r - GRIP..=r, t..=b),
+            CursorIcon::ResizeHorizontal,
+        ),
+        (
+            ResizeDirection::NorthWest,
+            corner(l, t),
+            CursorIcon::ResizeNwSe,
+        ),
+        (
+            ResizeDirection::NorthEast,
+            corner(r, t),
+            CursorIcon::ResizeNeSw,
+        ),
+        (
+            ResizeDirection::SouthWest,
+            corner(l, b),
+            CursorIcon::ResizeNeSw,
+        ),
+        (
+            ResizeDirection::SouthEast,
+            corner(r, b),
+            CursorIcon::ResizeNwSe,
+        ),
+    ]
+}

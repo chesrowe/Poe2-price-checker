@@ -216,6 +216,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] The panel's close button is the game's own (`common/4k/buttonclose*`):
       normal, brighter under the pointer, darker while pressed; the plain
       x comes back with `game_look = false`.
+- [ ] Settings, Market at a glance and the crafting simulator have our own
+      title bar (no Windows frame): its name, the game's close button
+      (closes the window as Windows' x did; Alt+F4 too), dragging the bar
+      moves the window, a double-click maximizes and restores it, and each
+      edge and corner resizes it (resize cursors over them).
 - [ ] In game, the game's look on your screen's scaling: the header bar's
       ends meet its middle without a seam, and a long name shrinks to fit.
       Not automated: a visual check on your screen.

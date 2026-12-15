@@ -21,6 +21,7 @@ mod preview;
 mod session;
 mod settings;
 mod textures;
+mod title_bar;
 mod win;
 mod worker;
 

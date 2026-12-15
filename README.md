@@ -356,7 +356,10 @@ item's name sits in its rarity's header bar (a unique's or a rare's name over
 its base type) in Fontin SmallCaps and the rarity's colour, sections are
 parted by the rarity's separator line, and all text is Fontin SmallCaps, as
 the game's labels and buttons are. The panel closes with the game's own
-round close button (brighter under the pointer, darker when pressed). Market at a glance and the Settings are
+round close button (brighter under the pointer, darker when pressed), and
+so do the Settings, Market at a glance and the crafting simulator, which
+have the app's own title bar instead of Windows' frame: drag it to move
+the window, double-click it to maximize, drag an edge or corner to resize. Market at a glance and the Settings are
 dressed as currency: the Market's header bar names the open tab, the
 Settings' bars name its sections. The font and the 4K tooltip art are extracted into the cache's `ui` folder when the
 overlay starts (about a second, once a patch) and never shipped. Untick
