@@ -430,7 +430,10 @@ fn game_title(
 /// bar's grab cursor would show over them.
 fn links_and_close(ui: &mut Ui, item: Option<&ParsedItem>) -> Option<Action> {
     let mut action = None;
-    let close = ui.small_button("x").on_hover_text("Close");
+    // The game's own close button when its art is there, else a plain x.
+    let close = super::look::close_button(ui, CLOSE_SIDE)
+        .unwrap_or_else(|| ui.small_button("x"))
+        .on_hover_text("Close");
     if close
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
@@ -455,6 +458,9 @@ fn links_and_close(ui: &mut Ui, item: Option<&ParsedItem>) -> Option<Action> {
     }
     action
 }
+
+/// How wide the game's close button is drawn in the title row.
+const CLOSE_SIDE: f32 = 22.0;
 
 /// The text of a title-row link when the pointer is over it.
 const LINK_HOVER: Color32 = Color32::from_gray(230);

@@ -653,7 +653,7 @@ fn change(found: Option<&Price>, now: &Price) -> Option<String> {
 
 /// The window, while open.
 pub fn window(ctx: &egui::Context, c: &mut Craft, icons: &mut Icons) {
-    let builder = egui::ViewportBuilder::default()
+    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
         .with_inner_size([560.0, 760.0])
@@ -662,7 +662,9 @@ pub fn window(ctx: &egui::Context, c: &mut Craft, icons: &mut Icons) {
         egui::ViewportId::from_hash_of("craft"),
         builder,
         |ui, _class| {
-            if ui.ctx().input(|i| i.viewport().close_requested()) {
+            if super::title_bar::show(ui, WINDOW_TITLE)
+                || ui.ctx().input(|i| i.viewport().close_requested())
+            {
                 c.open = false;
                 return;
             }
@@ -671,6 +673,7 @@ pub fn window(ctx: &egui::Context, c: &mut Craft, icons: &mut Icons) {
                     .auto_shrink([false, false])
                     .show(ui, |ui| contents(ui, c, icons, 420.0));
             });
+            super::title_bar::resize_edges(ui);
         },
     );
 }

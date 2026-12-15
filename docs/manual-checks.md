@@ -213,6 +213,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the tab, and its sections are parted by the currency separator. The
       Settings: header bars for Settings, Live search alerts and Try an
       item, and the currency separators.
+- [ ] The panel's close button is the game's own (`common/4k/buttonclose*`):
+      normal, brighter under the pointer, darker while pressed; the plain
+      x comes back with `game_look = false`.
+- [ ] Settings, Market at a glance and the crafting simulator have our own
+      title bar (no Windows frame): its name, the game's close button
+      (closes the window as Windows' x did; Alt+F4 too), dragging the bar
+      moves the window, a double-click maximizes and restores it, and each
+      edge and corner resizes it (resize cursors over them).
+- [ ] The Market button is drawn in the game's HUD button frame (its
+      Portal button's, `ingame/hud/4k/portal*`, the spiral painted out with
+      no seam), brighter hovered or while the Market is open, darker
+      pressed; plain with `game_look = false`.
 - [ ] In game, the game's look on your screen's scaling: the header bar's
       ends meet its middle without a seam, and a long name shrinks to fit.
       Not automated: a visual check on your screen.
