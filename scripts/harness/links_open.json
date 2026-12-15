@@ -1,5 +1,5 @@
 {
-  "about": "The panel's poe2db, wiki and Craft of Exile links open the right pages (noted, not opened).",
+  "about": "The panel's poe2db and wiki links open the right pages (noted, not opened); a rare's title row has no Craft of Exile link; a hovered link is pictured.",
   "steps": [
     {
       "price": "../../fixtures/items/ee2_unique_item.txt"
@@ -26,10 +26,19 @@
       "wait": "ready"
     },
     {
-      "click": "Craft of Exile"
+      "click": "wiki"
     },
     {
-      "expect_opened": "craftofexile.com"
+      "expect_opened": "poe2wiki.net/wiki/Withered_Wand"
+    },
+    {
+      "expect_no_text": "Craft of Exile"
+    },
+    {
+      "hover": "poe2db"
+    },
+    {
+      "shot": "link_hovered.png"
     }
   ]
 }

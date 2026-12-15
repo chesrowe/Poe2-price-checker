@@ -850,10 +850,10 @@ async fn runic_ward_on_armour_takes_its_local_id() {
     }
 }
 
-/// The panel's links: poe2db and Craft of Exile pages load; the wiki is
+/// The panel's links: poe2db pages load; the wiki is
 /// shown as it answers (it may ask a bot to prove itself).
 #[tokio::test]
-#[ignore = "talks to poe2db, the wiki and Craft of Exile"]
+#[ignore = "talks to poe2db and the wiki"]
 async fn the_panels_links_load() {
     let wand = pricer_core::parse(
         "Item Class: Wands\nRarity: Rare\nDoom Bite\nWithered Wand\n--------\nItem Level: 82\n",

@@ -1026,27 +1026,13 @@ impl App {
                     );
                 });
             }
-            // A harness run notes the link (and the copy) instead.
-            Some(Action::Open(url) | Action::CopyItemAndOpen(url)) if harnessed => {
+            // A harness run notes the link instead.
+            Some(Action::Open(url)) if harnessed => {
                 if let Some(harness) = &mut self.harness {
                     harness.opened(url);
                 }
             }
             Some(Action::Open(url)) => {
-                if let Err(e) = open::that_detached(&url) {
-                    tracing::warn!(error = %e, "could not open the browser");
-                }
-            }
-            Some(Action::CopyItemAndOpen(url)) => {
-                let text = open
-                    .item
-                    .as_ref()
-                    .map(|i| i.copied.clone())
-                    .unwrap_or_default();
-                let copied = arboard::Clipboard::new().and_then(|mut c| c.set_text(text));
-                if let Err(e) = copied {
-                    tracing::warn!(error = %e, "could not copy the item's text");
-                }
                 if let Err(e) = open::that_detached(&url) {
                     tracing::warn!(error = %e, "could not open the browser");
                 }
