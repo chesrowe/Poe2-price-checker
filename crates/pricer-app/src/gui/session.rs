@@ -286,4 +286,63 @@ mod live_tests {
             "no new listing in three minutes: {events:?}"
         );
     }
+
+    /// Which User-Agent the live socket takes the saved session with: the
+    /// app's own, the browser's (POE2_PRICER_BROWSER_UA, pasted by the user)
+    /// and the browser's with the app's after it. Prints each answer only.
+    #[test]
+    #[ignore = "talks to the trade site with the user's saved POESESSID"]
+    fn which_user_agent_the_live_socket_takes() {
+        let paths = crate::paths::Paths::discover().unwrap();
+        let session = super::load(&super::file(&paths.cache_dir))
+            .expect("no POESESSID saved in Settings on this Windows account");
+        let contact = std::env::var("POE2_PRICER_CONTACT")
+            .expect("set POE2_PRICER_CONTACT to the email to send in the User-Agent");
+        let browser = std::env::var("POE2_PRICER_BROWSER_UA")
+            .expect("set POE2_PRICER_BROWSER_UA to the browser's User-Agent");
+        let config = Config {
+            contact_email: contact.clone(),
+            league: std::env::var("POE2_PRICER_LEAGUE").unwrap_or_default(),
+            ..Config::default()
+        };
+        let cache = tempfile::tempdir().unwrap();
+        let pricer = Pricer::new(&config, cache.path(), &Endpoints::default()).unwrap();
+        let app = pricer_net::user_agent(&contact).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let item = pricer_core::parse(
+                "Item Class: Rings\nRarity: Rare\nX\nGold Ring\n--------\nItem Level: 80\n",
+            )
+            .unwrap();
+            let mut plan = pricer.plan(&item).await;
+            plan.base_type = None;
+            for s in &mut plan.stats {
+                s.enabled = false;
+            }
+            let quote = pricer.search(plan).await.unwrap();
+            let base = Endpoints::default().trade;
+            for (name, agent) in [
+                ("the app's", app.clone()),
+                ("the browser's", browser.clone()),
+                ("the browser's + the app's", format!("{browser} {app}")),
+            ] {
+                let answer = pricer_net::live::try_handshake(
+                    &base,
+                    &agent,
+                    &session,
+                    &quote.league,
+                    &quote.search_id,
+                )
+                .await;
+                println!(
+                    "{name}: {}",
+                    match answer {
+                        Ok(()) => "accepted".to_owned(),
+                        Err(e) => e.to_string(),
+                    }
+                );
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        });
+    }
 }

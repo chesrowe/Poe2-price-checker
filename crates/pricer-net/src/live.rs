@@ -255,6 +255,22 @@ type Fetching<'a> = std::pin::Pin<
 /// not fetched.
 const QUEUED_MOST: usize = 20;
 
+/// Opens the socket with `user_agent` and closes it at once: `Ok` if the
+/// site took the handshake. Only for the ignored live tests, which compare
+/// User-Agents; the app itself always sends its own (rule 5).
+#[doc(hidden)]
+pub async fn try_handshake(
+    base: &str,
+    user_agent: &str,
+    session: &Session,
+    league: &str,
+    search_id: &str,
+) -> Result<(), NetError> {
+    let mut socket = connect(base, user_agent, session, league, search_id).await?;
+    let _ = socket.close(None).await;
+    Ok(())
+}
+
 /// Opens the socket: TCP, TLS for `wss`, then the handshake with the
 /// session cookie, the app's User-Agent (rule 5) and the site's Origin.
 async fn connect(
