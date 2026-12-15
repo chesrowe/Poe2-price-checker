@@ -18,6 +18,7 @@ use pricer_core::craft::session::{self, Ask, Dice, Session};
 use pricer_core::craft::{Affix, ModDef};
 
 use super::panel::{BAD, MUTED, PRICE};
+use super::textures::Icons;
 
 pub const WINDOW_TITLE: &str = "Crafting simulator";
 
@@ -68,6 +69,8 @@ pub struct Craft {
     dice: Dice,
     /// Shows only the Add list's mods holding this.
     filter: String,
+    /// The orbs' pictures were asked for.
+    art_asked: bool,
 }
 
 impl Craft {
@@ -83,6 +86,7 @@ impl Craft {
             problem: None,
             dice: Dice::new(seed),
             filter: String::new(),
+            art_asked: false,
         }
     }
 
@@ -101,6 +105,21 @@ impl Craft {
             return true;
         }
         false
+    }
+
+    /// The orbs' pictures to extract from the game's files, once, when the
+    /// window first opens.
+    pub fn wants_art(&mut self) -> Option<Vec<String>> {
+        if !self.open || self.art_asked {
+            return None;
+        }
+        self.art_asked = true;
+        Some(
+            session::orbs()
+                .into_iter()
+                .filter_map(|o| orb_art(o).map(str::to_owned))
+                .collect(),
+        )
     }
 
     pub fn loaded(&mut self, result: Result<Arc<Loaded>, String>) {
@@ -168,6 +187,7 @@ impl Craft {
                     "values": m.values,
                     "fractured": m.fractured,
                 })).collect::<Vec<_>>(),
+                "slots": slots_json(s),
                 "log": s.log,
                 "used": s.used,
                 "pool": o.pool.len(),
@@ -183,7 +203,7 @@ impl Craft {
 }
 
 /// The window, while open.
-pub fn window(ctx: &egui::Context, c: &mut Craft) {
+pub fn window(ctx: &egui::Context, c: &mut Craft, icons: &mut Icons) {
     let builder = egui::ViewportBuilder::default()
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
@@ -200,7 +220,7 @@ pub fn window(ctx: &egui::Context, c: &mut Craft) {
             egui::CentralPanel::default().show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| contents(ui, c, 420.0));
+                    .show(ui, |ui| contents(ui, c, icons, 420.0));
             });
         },
     );
@@ -208,10 +228,9 @@ pub fn window(ctx: &egui::Context, c: &mut Craft) {
 
 /// The simulator: in its window, or in the panel for a harness run. The
 /// Add list is at most `list_height` tall.
-pub fn contents(ui: &mut Ui, c: &mut Craft, list_height: f32) {
-    if super::look::current(ui.ctx()).is_some() {
-        super::look::heading(ui, WINDOW_TITLE);
-    }
+pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32) {
+    // No heading of its own: the window's title bar (or, in the panel,
+    // its drag title) already names it.
     let loaded = match &c.load {
         Load::NotAsked | Load::Loading => {
             ui.horizontal(|ui| {
@@ -248,7 +267,7 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, list_height: f32) {
     ui.separator();
     match o.session.ask() {
         Ask::Orb => {
-            if let Some(why) = orb_buttons(ui, &mut o.session, kit, &entries) {
+            if let Some(why) = orb_buttons(ui, &mut o.session, kit, &entries, icons) {
                 c.problem = Some(why);
             } else {
                 changed = true;
@@ -355,13 +374,37 @@ fn header(ui: &mut Ui, s: &Session) {
 fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> bool {
     let mut changed = false;
     let ask = o.session.ask();
-    if o.session.item.mods.is_empty() {
-        ui.label(RichText::new("No modifiers").color(MUTED));
+    let (prefixes, suffixes, room) = slots(&o.session);
+    if room == 0 {
+        ui.label(RichText::new("No modifiers (a Normal item)").color(MUTED));
+    } else {
+        ui.label(
+            RichText::new(format!(
+                "Prefixes {prefixes} of {room} · Suffixes {suffixes} of {room}"
+            ))
+            .color(MUTED),
+        );
     }
     let removable = o.session.item.removable();
     let mut picked = None;
     let mut set: Option<(usize, Vec<i64>)> = None;
+    // The mods come prefixes first; each group is followed by its open slots.
+    let mut open_prefixes_shown = false;
+    let empty = |ui: &mut Ui, affix: &str, n: usize| {
+        for _ in 0..n {
+            ui.label(
+                RichText::new(format!("Open {affix} slot"))
+                    .small()
+                    .italics()
+                    .color(MUTED),
+            );
+        }
+    };
     for (i, m) in o.session.item.mods.iter().enumerate() {
+        if m.affix == Affix::Suffix && !open_prefixes_shown {
+            empty(ui, "prefix", room.saturating_sub(prefixes));
+            open_prefixes_shown = true;
+        }
         let def = m.id.as_deref().and_then(|id| kit.find(id));
         ui.horizontal_wrapped(|ui| {
             let tier = def.map(|d| format!(" (Tier {})", orbs::tier(d, entries)));
@@ -407,6 +450,10 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
             }
         }
     }
+    if !open_prefixes_shown {
+        empty(ui, "prefix", room.saturating_sub(prefixes));
+    }
+    empty(ui, "suffix", room.saturating_sub(suffixes));
     if let Some(i) = picked {
         changed |= o.session.pick_mod(i, &kit.data, entries).is_ok();
     }
@@ -416,6 +463,21 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
         changed = true;
     }
     changed
+}
+
+/// The item's prefixes and suffixes, and how many of each it can have.
+fn slots(s: &Session) -> (usize, usize, usize) {
+    let count = |a| s.item.mods.iter().filter(|m| m.affix == a).count();
+    let room = match s.item.rarity {
+        orbs::Rarity::Normal => 0,
+        r => pool::slots(r == orbs::Rarity::Rare),
+    };
+    (count(Affix::Prefix), count(Affix::Suffix), room)
+}
+
+fn slots_json(s: &Session) -> serde_json::Value {
+    let (prefixes, suffixes, room) = slots(s);
+    serde_json::json!({ "prefixes": prefixes, "suffixes": suffixes, "room": room })
 }
 
 /// What an orb does, for its button's hover.
@@ -433,9 +495,27 @@ fn orb_does(kind: OrbKind) -> &'static str {
     }
 }
 
-/// The orbs, each greyed out with the reason when the item refuses it.
-/// Says why, when one was refused.
-fn orb_buttons(ui: &mut Ui, s: &mut Session, kit: &Kit, entries: &[pool::Entry]) -> Option<String> {
+/// An orb's picture in the game's files (`Art/2DItems/...`), from EE2's
+/// item list.
+fn orb_art(orb: Orb) -> Option<&'static str> {
+    pricer_core::items::index()
+        .find(&orb.name())
+        .find_map(|i| i.art.as_deref())
+}
+
+/// The side of an orb's button picture, in points.
+const ORB_ICON: f32 = 40.0;
+
+/// The orbs as their pictures (their names until the pictures are
+/// extracted), each greyed out with the reason when the item refuses it;
+/// the name shows on hover. Says why, when one was refused.
+fn orb_buttons(
+    ui: &mut Ui,
+    s: &mut Session,
+    kit: &Kit,
+    entries: &[pool::Entry],
+    icons: &mut Icons,
+) -> Option<String> {
     ui.label(RichText::new("Use an orb").strong());
     let mut used = None;
     ui.horizontal_wrapped(|ui| {
@@ -444,20 +524,37 @@ fn orb_buttons(ui: &mut Ui, s: &mut Session, kit: &Kit, entries: &[pool::Entry])
                 continue;
             };
             let refused = s.item.refuses(orb, &kit.data);
-            let mut hover = orb_does(orb.kind).to_owned();
+            let name = orb.name();
+            let mut does = orb_does(orb.kind).to_owned();
             if level > 0 {
-                hover.push_str(&format!(
+                does.push_str(&format!(
                     "; the modifiers it adds are of level {level} or more"
                 ));
             }
-            let button = ui
-                .add_enabled(refused.is_none(), egui::Button::new(orb.name()).small())
-                .on_hover_text(&hover);
-            let button = match &refused {
-                Some(why) => button.on_disabled_hover_text(format!("{hover}\n{why}")),
-                None => button,
+            let texture = orb_art(orb).and_then(|art| icons.item(ui.ctx(), art));
+            let button = match &texture {
+                Some(t) => egui::Button::image(
+                    egui::Image::new(t).fit_to_exact_size(egui::vec2(ORB_ICON, ORB_ICON)),
+                ),
+                None => egui::Button::new(name.as_str()).small(),
             };
-            if button.clicked() {
+            let response = ui.add_enabled(refused.is_none(), button);
+            // A picture has no text: the name is its label for screen
+            // readers and the harness.
+            let enabled = refused.is_none();
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+            let tooltip = |ui: &mut Ui, why: Option<&str>| {
+                ui.label(RichText::new(&name).strong());
+                ui.label(&does);
+                if let Some(why) = why {
+                    ui.colored_label(BAD, why);
+                }
+            };
+            let response = match &refused {
+                Some(why) => response.on_disabled_hover_ui(|ui| tooltip(ui, Some(why))),
+                None => response.on_hover_ui(|ui| tooltip(ui, None)),
+            };
+            if response.clicked() {
                 used = Some(orb);
             }
         }

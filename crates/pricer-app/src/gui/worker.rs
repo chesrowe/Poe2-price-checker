@@ -349,6 +349,33 @@ impl Worker {
         });
     }
 
+    /// Extracts these pictures (`Art/2DItems/...`) into the cache, then
+    /// repaints: the textures look for them when drawn.
+    pub fn pictures(self: &Arc<Self>, arts: Vec<String>) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn_blocking(move || {
+            let mut store = worker
+                .item_art
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(game_dir) = worker
+                .item_art_next
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                store.point_at(&game_dir);
+            }
+            for art in &arts {
+                if let Err(e) = store.ensure(&worker.cache_dir, art) {
+                    tracing::warn!(art, error = %e, "no picture");
+                }
+            }
+            drop(store);
+            worker.ctx.request_repaint();
+        });
+    }
+
     /// Runs an edited search for the check `id`.
     pub fn search(self: &Arc<Self>, id: u64, plan: QueryPlan) {
         // Without a pricer the panel still hears back, or it would spin on.

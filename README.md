@@ -382,8 +382,10 @@ a base directly).
 
 **Crafting simulator:** a Normal, Magic or Rare item's panel has "Craft"
 in its title row. It opens the item in a window of its own, its prefixes
-and suffixes matched to the game's mods (tier, range and rolls). Use an orb
-(Transmutation, Augmentation, Regal, Alchemy, Exalted, Chaos, Annulment,
+and suffixes matched to the game's mods (tier, range and rolls), with
+how many prefix and suffix slots are taken and which are open. Use an orb
+(shown as their pictures from the game, named on hover: Transmutation,
+Augmentation, Regal, Alchemy, Exalted, Chaos, Annulment,
 Divine, Fracturing, and the Greater and Perfect ones with the game's own
 minimum modifier levels): where the game would roll, the window lists
 every modifier the orb could add, with its tier, level, range and chance,
