@@ -41,6 +41,9 @@ pub struct Config {
     /// Draw the panel with the game's own fonts and tooltip frames (read
     /// from its files, like the icons); off, or without them, egui's own.
     pub game_look: bool,
+    /// How big the panel, the Settings, the Market and the crafting window
+    /// are drawn, in percent (text, buttons and pictures alike).
+    pub ui_scale_pct: u32,
     /// Waystone mods to avoid and to want (mod templates, numbers as `#`),
     /// for the waystone check; clicking a mod's mark in the panel moves it.
     pub waystone_avoid: Vec<String>,
@@ -98,6 +101,7 @@ impl Default for Config {
             wait_for_search: true,
             market_button: true,
             game_look: true,
+            ui_scale_pct: 100,
             waystone_avoid: crate::waystone::AVOID
                 .iter()
                 .map(|s| (*s).to_owned())
@@ -134,6 +138,9 @@ pub enum ListingStatus {
     Any,
 }
 
+/// The sizes `ui_scale_pct` may be, in percent.
+pub const UI_SCALE_PCT: std::ops::RangeInclusive<u32> = 50..=300;
+
 /// Lines longer than this aren't lined up with the others' comments.
 const ALIGN_UP_TO: usize = 40;
 
@@ -169,6 +176,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "game_look",
         "the game's fonts and tooltip frames (from its files)",
+    ),
+    (
+        "ui_scale_pct",
+        "how big the app is drawn, 50 to 300 percent",
     ),
     ("market_x", "where the Market button is; drag it to move it"),
     ("market_y", ""),
@@ -375,6 +386,9 @@ impl Config {
         if self.stat_range_pct > 100 {
             return invalid("stat_range_pct", "must be between 0 and 100");
         }
+        if !UI_SCALE_PCT.contains(&self.ui_scale_pct) {
+            return invalid("ui_scale_pct", "must be between 50 and 300");
+        }
         if self.display_currency.trim().is_empty() {
             return invalid("display_currency", "must not be empty");
         }
@@ -485,6 +499,7 @@ mod tests {
             wait_for_search: false,
             market_button: false,
             game_look: false,
+            ui_scale_pct: 150,
             waystone_avoid: vec!["Monsters are Armoured".into()],
             waystone_want: Vec::new(),
             market_x: 900,
@@ -643,6 +658,26 @@ overlay_timeout_secs = 8
                 ..
             }
         ));
+        for pct in [
+            "ui_scale_pct = 49",
+            "ui_scale_pct = 301",
+            "ui_scale_pct = 0",
+        ] {
+            assert!(
+                matches!(
+                    err(pct),
+                    ConfigError::Invalid {
+                        key: "ui_scale_pct",
+                        ..
+                    }
+                ),
+                "{pct}"
+            );
+        }
+        for pct in [50, 100, 300] {
+            let text = format!("ui_scale_pct = {pct}");
+            assert_eq!(Config::from_toml(&text).unwrap().config.ui_scale_pct, pct);
+        }
         assert!(matches!(err("not toml at all"), ConfigError::Syntax(_)));
     }
 

@@ -377,6 +377,13 @@ overlay starts (about a second, once a patch) and never shipped. Untick
 "Use the game's fonts and tooltip frames" in Settings (`game_look`) for the
 plain look; without an install the panel looks plain anyway.
 
+**UI scale:** "UI scale" in Settings (`ui_scale_pct`, 50 to 300 percent)
+draws the panel, the Settings, Market at a glance and its button, and the
+crafting simulator bigger or smaller, text, buttons and pictures alike, on
+top of Windows' own display scaling. It applies when you press Save. The
+Market button stays where you put it; a window already open keeps its size
+until you resize it.
+
 **Waystone check:** a waystone's panel starts with its mods, marked "avoid"
 (red) or "want" (green) from two lists in the config, and a summary ("2
 mods to avoid"). Which mods are dangerous depends on your build, so the
@@ -708,6 +715,7 @@ key (`alert_move_pct: invalid type …`).
 | `wait_for_search` | `true` | Rare and magic items and gems wait for Search (EE2's smart initial search) |
 | `market_button` | `true` | Show the "Market" button (Market at a glance) |
 | `game_look` | `true` | Draw the panel with the game's fonts and tooltip frames (read from its files) |
+| `ui_scale_pct` | `100` | How big the panel, the Settings, the Market (and its button) and the crafting window are drawn, 50 to 300 percent; "UI scale" in Settings |
 | `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
 | `panel_x`, `panel_y` | `1300`, `120` | Where the price panel opens (its top left, in pixels; kept on the nearest screen); dragging its title sets them. (`overlay_timeout_secs`, from before the panel closed only by its x, is read and dropped.) |
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |

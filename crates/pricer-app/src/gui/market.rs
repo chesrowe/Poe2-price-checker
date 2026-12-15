@@ -517,14 +517,15 @@ pub struct ButtonUse {
     pub clicked: bool,
     /// A drag began: the app moves the window from here (`win::Grab`).
     pub drag_started: bool,
-    /// The button window's pixels per point, to save where it is dropped
-    /// in points.
+    /// The button window's pixels per point without the UI scale (the
+    /// monitor's), to save where it is dropped in unscaled points.
     pub ppp: f32,
 }
 
 /// The "Market" button: its own small always-on-top window at `at`. A click
 /// opens or closes the market; a drag moves it.
 pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) -> ButtonUse {
+    let zoom = ctx.zoom_factor();
     let builder = egui::ViewportBuilder::default()
         .with_title(BUTTON_TITLE)
         .with_decorations(false)
@@ -534,79 +535,85 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) ->
         .with_active(false)
         .with_resizable(false)
         .with_inner_size(BUTTON_SIZE)
-        .with_position([at.0 as f32, at.1 as f32]);
-    ctx.show_viewport_immediate(
-        egui::ViewportId::from_hash_of("market-button"),
-        builder,
-        |ui, _class| {
-            let mut used = ButtonUse::default();
-            let ctx = ui.ctx().clone();
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new())
-                .show(ui, |ui| {
-                    let rect = ui.max_rect().shrink(1.0);
-                    let response = ui
-                        .interact(
-                            rect,
-                            ui.scope_id().with("market"),
-                            egui::Sense::click_and_drag(),
-                        )
-                        .on_hover_text(if alerts > 0 {
-                            "Market at a glance: favourites moved (drag to move)"
-                        } else {
-                            "Market at a glance (drag to move)"
-                        });
-                    // The game's HUD button when its art is there, else a
-                    // plain gold-edged one.
-                    let game = super::look::paint_hud_button(ui, rect, &response, open);
-                    if !game {
-                        let fill = if open || response.hovered() {
-                            Color32::from_rgb(44, 38, 26)
-                        } else {
-                            Color32::from_rgb(22, 22, 27)
-                        };
-                        ui.painter().rect(
-                            rect,
-                            6.0,
-                            fill,
-                            egui::Stroke::new(1.0, Color32::from_rgb(120, 96, 50)),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                    let font = if game {
-                        egui::FontId::new(15.0, super::look::small_caps())
+        // Its place is kept in unscaled points, so the UI scale doesn't
+        // move it.
+        .with_position([at.0 as f32 / zoom, at.1 as f32 / zoom]);
+    let id = egui::ViewportId::from_hash_of("market-button");
+    // egui sizes a window from its builder only when that changes: a new
+    // UI scale resizes it here.
+    let scaled_at = egui::Id::unique("market-button-zoom");
+    if ctx.data(|d| d.get_temp::<f32>(scaled_at)) != Some(zoom) {
+        ctx.send_viewport_cmd_to(id, egui::ViewportCommand::InnerSize(BUTTON_SIZE.into()));
+        ctx.data_mut(|d| d.insert_temp(scaled_at, zoom));
+    }
+    ctx.show_viewport_immediate(id, builder, |ui, _class| {
+        let mut used = ButtonUse::default();
+        let ctx = ui.ctx().clone();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new())
+            .show(ui, |ui| {
+                let rect = ui.max_rect().shrink(1.0);
+                let response = ui
+                    .interact(
+                        rect,
+                        ui.scope_id().with("market"),
+                        egui::Sense::click_and_drag(),
+                    )
+                    .on_hover_text(if alerts > 0 {
+                        "Market at a glance: favourites moved (drag to move)"
                     } else {
-                        egui::FontId::proportional(14.0)
+                        "Market at a glance (drag to move)"
+                    });
+                // The game's HUD button when its art is there, else a
+                // plain gold-edged one.
+                let game = super::look::paint_hud_button(ui, rect, &response, open);
+                if !game {
+                    let fill = if open || response.hovered() {
+                        Color32::from_rgb(44, 38, 26)
+                    } else {
+                        Color32::from_rgb(22, 22, 27)
                     };
-                    // Lifted a little over the frame's glow along the bottom.
-                    let lift = if game { 1.5 } else { 0.0 };
-                    ui.painter().text(
-                        rect.center() - egui::vec2(0.0, lift),
-                        egui::Align2::CENTER_CENTER,
-                        "Market",
-                        font,
-                        PRICE,
+                    ui.painter().rect(
+                        rect,
+                        6.0,
+                        fill,
+                        egui::Stroke::new(1.0, Color32::from_rgb(120, 96, 50)),
+                        egui::StrokeKind::Inside,
                     );
-                    // How many favourites moved: a dot with the count.
-                    if alerts > 0 {
-                        let at = egui::pos2(rect.right() - 9.0, rect.top() + 9.0);
-                        ui.painter()
-                            .circle_filled(at, 7.0, Color32::from_rgb(196, 64, 48));
-                        ui.painter().text(
-                            at,
-                            egui::Align2::CENTER_CENTER,
-                            alerts.min(9).to_string(),
-                            egui::FontId::proportional(10.0),
-                            Color32::WHITE,
-                        );
-                    }
-                    used.drag_started = response.drag_started();
-                    used.clicked = response.clicked();
-                });
-            used.ppp = ctx.pixels_per_point();
-            used
-        },
-    )
+                }
+                let font = if game {
+                    egui::FontId::new(15.0, super::look::small_caps())
+                } else {
+                    egui::FontId::proportional(14.0)
+                };
+                // Lifted a little over the frame's glow along the bottom.
+                let lift = if game { 1.5 } else { 0.0 };
+                ui.painter().text(
+                    rect.center() - egui::vec2(0.0, lift),
+                    egui::Align2::CENTER_CENTER,
+                    "Market",
+                    font,
+                    PRICE,
+                );
+                // How many favourites moved: a dot with the count.
+                if alerts > 0 {
+                    let at = egui::pos2(rect.right() - 9.0, rect.top() + 9.0);
+                    ui.painter()
+                        .circle_filled(at, 7.0, Color32::from_rgb(196, 64, 48));
+                    ui.painter().text(
+                        at,
+                        egui::Align2::CENTER_CENTER,
+                        alerts.min(9).to_string(),
+                        egui::FontId::proportional(10.0),
+                        Color32::WHITE,
+                    );
+                }
+                used.drag_started = response.drag_started();
+                used.clicked = response.clicked();
+            });
+        used.ppp = ctx.pixels_per_point() / ctx.zoom_factor();
+        used
+    })
 }
 
 /// The Market window's title (found by it, to give it the exe's icon).

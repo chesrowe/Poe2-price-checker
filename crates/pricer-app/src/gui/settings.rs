@@ -297,6 +297,16 @@ pub(super) fn contents(
                 ui.label("minutes (0 = by hand)");
             });
             ui.end_row();
+            ui.label("UI scale").on_hover_text(
+                "How big the panel, the Settings, the Market and the crafting window \
+                 are drawn: text, buttons and pictures alike. Applied when you Save",
+            );
+            ui.add(
+                egui::Slider::new(&mut c.ui_scale_pct, pricer_core::config::UI_SCALE_PCT)
+                    .step_by(5.0)
+                    .suffix("%"),
+            );
+            ui.end_row();
             ui.label("");
             ui.checkbox(
                 &mut c.match_base_type,

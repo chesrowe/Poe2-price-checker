@@ -1950,6 +1950,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "market_favourites": c.market_favourites,
             "waystone_avoid": c.waystone_avoid,
             "waystone_want": c.waystone_want,
+            "ui_scale_pct": c.ui_scale_pct,
         })
     };
     let config = keys(&c);
@@ -1995,6 +1996,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "craft": app.craft.state(),
         // Whether the game's tooltip art is drawn (game_look, extracted).
         "game_look": { "art": app.look.is_some() },
+        // The UI scale in place (1.0 = 100%).
+        "ui_scale": app.zoom,
         "market": {
             "open": m.open,
             "tab": m.tab,

@@ -229,6 +229,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       square slot (`ingame/cosmetics/4k/listslotfilled`): brighter hovered,
       dimmed when refused (their tooltip still shows), an active omen
       gold-edged; plain image buttons with `game_look = false`.
+- [ ] UI scale (Settings, `ui_scale_pct`): at 150% and 75%, after Save,
+      the panel, the Settings, Market at a glance, the Market button and
+      the crafting window are drawn bigger / smaller, text sharp; the
+      panel opens at the same place, the Market button stays where it was
+      and can still be dragged (and its place is kept at another scale).
+      Ctrl+ and Ctrl- no longer zoom. Partly automated:
+      `scripts/harness/settings_ui_scale.json`.
 - [ ] In game, the game's look on your screen's scaling: the header bar's
       ends meet its middle without a seam, and a long name shrinks to fit.
       Not automated: a visual check on your screen.

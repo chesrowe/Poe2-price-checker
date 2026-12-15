@@ -1,0 +1,27 @@
+{
+  "about": "UI scale: set to 150 in the Settings and saved, the panel is drawn half as big again (its window grows: compare the two state dumps' /panel/window), and the file keeps it.",
+  "steps": [
+    {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/ui_scale", "equals": 1.0}},
+    {"state": "scale-100.json"},
+    {"shot": "scale-100.png"},
+    "settings",
+    {"wait": "ready"},
+    {"expect_text": "UI scale"},
+    {"click": {"role": "SpinButton", "nth": 2}},
+    {"key": "ctrl+a"},
+    {"type": "150"},
+    {"key": "Enter"},
+    {"click": "Save"},
+    {"expect_state": {"path": "/settings/status", "contains": "Saved."}},
+    {"expect_state": {"path": "/config/ui_scale_pct", "equals": 150}},
+    {"expect_state": {"path": "/config_file/ui_scale_pct", "equals": 150}},
+    {"expect_state": {"path": "/ui_scale", "equals": 1.5}},
+    {"shot": "settings-150.png"},
+    {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
+    {"wait": "ready"},
+    {"state": "scale-150.json"},
+    {"shot": "scale-150.png"}
+  ]
+}

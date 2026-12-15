@@ -201,6 +201,8 @@ struct App {
     market_iconed: bool,
     /// The game's fonts and art were extracted: load them again.
     look_stale: bool,
+    /// The UI scale in place (egui's zoom factor), from `ui_scale_pct`.
+    zoom: f32,
     /// Frames drawn since the game's look was last loaded after the worker
     /// checked the art (None: not yet, or the config changed since). The
     /// harness waits for it, so the fonts don't change under a click.
@@ -286,6 +288,9 @@ impl App {
             );
         }
         ctx.set_visuals(egui::Visuals::dark());
+        // The size is the Settings' UI scale alone: Ctrl+ and Ctrl- would
+        // change it unsaved, and the next frame would put it back.
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let (tx, rx) = channel();
         // Only `preview --live` (checked to run against a stand-in, with a
         // made-up session) opens live sockets anywhere but pathofexile.com.
@@ -378,6 +383,7 @@ impl App {
             settings_clicked: None,
             look: None,
             look_stale: false,
+            zoom: 1.0,
             look_frames: None,
             market_iconed: false,
             pob: crate::pob::Watched::default(),
@@ -1460,6 +1466,13 @@ impl eframe::App for App {
             s.pob_account.clone_from(&self.importer.account);
             s.pob_import_status.clone_from(&self.importer.status);
             s.pob_import_busy = self.importer.busy();
+        }
+        // The UI scale: every window (all are this context's viewports) is
+        // drawn this much bigger, from the next frame on.
+        let zoom = self.shared.config.lock().unwrap().ui_scale_pct as f32 / 100.0;
+        if zoom != self.zoom {
+            ctx.set_zoom_factor(zoom);
+            self.zoom = zoom;
         }
         if std::mem::take(&mut self.look_stale) {
             self.refresh_look(&ctx);
