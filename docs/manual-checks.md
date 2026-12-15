@@ -482,7 +482,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "Live alert" ends at once saying live alerts are off for a stand-in.
       "Live alert" again on a search being watched shows the Live tab and
       leaves it running (its counts stay); on an ended one it reopens it.
-      (automated: `live_alert_flow` and `live_alert_stand_in_off` scripts,
+      (automated: `live_alert_flow` script,
       2026-12-15)
 - [x] Recent checks in the running overlay: price a rare and move the
       mouse away before the answer comes: it is still listed. Price a magic

@@ -225,6 +225,20 @@ struct App {
     stage: (i32, i32),
 }
 
+/// Whether live search alerts are offered (the Live alert button, the
+/// Market's Live tab, the session in Settings). Off since 2026-12-15: the
+/// trade site's live search refused every connection, the browser's too.
+/// Set to `true` to bring them back.
+const LIVE_ALERTS: bool = false;
+
+static LIVE_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(LIVE_ALERTS);
+
+/// Whether this run shows live alerts: [`LIVE_ALERTS`], or a scripted run
+/// against a live stand-in.
+pub(super) fn live_shown() -> bool {
+    LIVE_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 impl App {
     fn new(
         cc: &eframe::CreationContext<'_>,
@@ -255,6 +269,12 @@ impl App {
         // A `"live"` harness script (its stand-in checked to be local) too.
         let live_stand_in =
             worker::live_stand_in(job.as_ref()) || harness.as_ref().is_some_and(Harness::live);
+        // Hidden while the trade site's live search is down; a "live"
+        // harness script or `preview --live` still shows it, to keep it tested.
+        LIVE_SHOWN.store(
+            LIVE_ALERTS || live_stand_in,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let worker = Worker::new(
             &config,
             paths.cache_dir.clone(),

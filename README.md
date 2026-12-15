@@ -400,6 +400,11 @@ the main currencies and the rows of the tabs loaded so far ("3 Omen of
 Light = 384 exalted"), with "swap". It uses the prices already fetched, so
 it costs no request.
 
+**Live search alerts** are hidden for now: on 2026-12-15 the trade site's
+live search refused every connection, the browser's too. They come back
+when `LIVE_ALERTS` in `crates/pricer-app/src/gui/mod.rs` is set to `true`;
+what follows is how they work then.
+
 **Live search alerts:** after a trade search, "Live alert" in the panel
 watches it for new listings, which appear in Market at a glance's "Live"
 tab (newest first: price, item, seller; the Market button's dot counts

@@ -1078,13 +1078,14 @@ fn trade(
         if ui.button("Open on trade site").clicked() {
             action = Some(Action::Open(quote.url.clone()));
         }
-        if ui
-            .button("Live alert")
-            .on_hover_text(
-                "Watch this search for new listings (Market at a glance, Live tab); \
+        if super::live_shown()
+            && ui
+                .button("Live alert")
+                .on_hover_text(
+                    "Watch this search for new listings (Market at a glance, Live tab); \
                  needs your POESESSID in Settings",
-            )
-            .clicked()
+                )
+                .clicked()
         {
             action = Some(Action::LiveAlert);
         }

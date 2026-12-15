@@ -668,14 +668,16 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
         {
             m.tab = RECENT;
         }
-        let unseen: usize = m.live.iter().map(|a| a.unseen).sum();
-        let label = if unseen > 0 {
-            format!("Live ({unseen} new)")
-        } else {
-            "Live".to_owned()
-        };
-        if ui.selectable_label(m.tab == LIVE, label).clicked() {
-            m.tab = LIVE;
+        if super::live_shown() {
+            let unseen: usize = m.live.iter().map(|a| a.unseen).sum();
+            let label = if unseen > 0 {
+                format!("Live ({unseen} new)")
+            } else {
+                "Live".to_owned()
+            };
+            if ui.selectable_label(m.tab == LIVE, label).clicked() {
+                m.tab = LIVE;
+            }
         }
     });
     ui.add(
