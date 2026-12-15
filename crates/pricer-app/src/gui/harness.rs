@@ -1880,12 +1880,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "route": o.item.as_ref().map(|i| format!("{:?}", pricer_core::route::route(i))),
             "content": content,
             "yours": o.yours,
-            "pob": match &o.pob {
-                None => json!(null),
-                Some(super::panel::PobCalc::Asking) => json!("asking"),
-                Some(super::panel::PobCalc::Got(a)) => json!(a),
-                Some(super::panel::PobCalc::Failed(e)) => json!({ "failed": e }),
-            },
+            "pob": o.pob.as_ref().map(super::panel::PobCalc::json),
             "window": o.placed,
             "focused": o.focused,
             "keyboard": o.keyboard,

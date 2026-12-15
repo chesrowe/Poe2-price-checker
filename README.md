@@ -421,6 +421,15 @@ modifier at most; Essence of the Breach's is fractured too. Which
 modifier each essence adds comes from Craft of Exile; the names and text
 from the game's files.
 
+With a Path of Building build set up (as for the panel's "PoB" lines),
+the simulator shows under the item what Path of Building's own
+calculation says it would do to your build in each slot it fits, against
+what you wear there: the DPS change and life, energy shield and effective
+hit pool, the full list on hover. It's worked out again after every orb,
+on the item as crafted (its copy text, as the game would give it, with
+the new rarity and modifiers), so you can see a craft help or hurt before
+spending the currency.
+
 The game's files don't say which modifiers each base can roll, or how
 often: those are [Craft of Exile](https://www.craftofexile.com/)'s
 community estimates (with the Prohibited Library's research), which the app

@@ -174,6 +174,17 @@ pub enum PobCalc {
     Failed(String),
 }
 
+impl PobCalc {
+    /// For the harness's state: `"asking"`, PoB's answer, or `{failed}`.
+    pub fn json(&self) -> serde_json::Value {
+        match self {
+            PobCalc::Asking => serde_json::json!("asking"),
+            PobCalc::Got(a) => serde_json::json!(a),
+            PobCalc::Failed(e) => serde_json::json!({ "failed": e }),
+        }
+    }
+}
+
 /// What the panel says about the item beside its price: the waystone
 /// check, how it compares with the gear the PoB build wears, and what
 /// PoB's own calculation says.
@@ -1727,7 +1738,7 @@ fn versus_worn(ui: &mut Ui, y: &Yours) {
 /// "PoB, Ring 1: -6.8% DPS (253,606 -> 236,280) · +23 Total Life": Path of
 /// Building's own calculation for each slot the item could go in; the
 /// line's tooltip has all PoB's changes, as its item tooltip lists them.
-fn pob_says(ui: &mut Ui, pob: &PobCalc) {
+pub(super) fn pob_says(ui: &mut Ui, pob: &PobCalc) {
     let small = |t: &str| RichText::new(t).small();
     match pob {
         PobCalc::Asking => {
