@@ -384,6 +384,23 @@ pub fn keep_inside(at: (i32, i32), size: (i32, i32), area: Area) -> (i32, i32) {
     (x, y)
 }
 
+/// Waits up to `limit` for process `pid` to end (at once if it already
+/// has, or can't be looked at).
+pub fn wait_for_exit(pid: u32, limit: std::time::Duration) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    let Ok(process) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
+        return;
+    };
+    let ms = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX);
+    unsafe {
+        WaitForSingleObject(process, ms);
+        let _ = CloseHandle(process);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,22 +450,5 @@ mod tests {
         assert_eq!(keep_inside((-50, -20), (480, 600), area), (0, 0));
         // Bigger than the screen: its top left stays on it.
         assert_eq!(keep_inside((300, 300), (2000, 1200), area), (0, 0));
-    }
-}
-
-/// Waits up to `limit` for process `pid` to end (at once if it already
-/// has, or can't be looked at).
-pub fn wait_for_exit(pid: u32, limit: std::time::Duration) {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
-    };
-    let Ok(process) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
-        return;
-    };
-    let ms = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX);
-    unsafe {
-        WaitForSingleObject(process, ms);
-        let _ = CloseHandle(process);
     }
 }
