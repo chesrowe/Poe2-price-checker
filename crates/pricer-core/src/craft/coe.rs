@@ -25,6 +25,11 @@ pub struct CoeData {
     pub base_class: HashMap<String, u32>,
     /// Each class's mods: the game's mod id and its weight.
     pub class_mods: HashMap<u32, Vec<(String, u32)>>,
+    /// Each mod's tags as the game shows them (`attribute`, `life`,
+    /// `elemental`...), by the game's mod id: what the Homogenising omens
+    /// match on.
+    #[serde(default)]
+    pub mod_tags: HashMap<String, Vec<String>>,
 }
 
 impl CoeData {
@@ -35,6 +40,11 @@ impl CoeData {
             .get(base_id)
             .and_then(|c| self.class_mods.get(c))
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// A mod's shown tags (empty: none known).
+    pub fn tags_of(&self, mod_id: &str) -> &[String] {
+        self.mod_tags.get(mod_id).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -55,6 +65,10 @@ pub fn data_path(page: &str) -> Option<(String, String)> {
 struct Raw {
     items: Entries<RawItem>,
     mods: Entries<RawMod>,
+    #[serde(default)]
+    modgroups: Option<Entries<RawGroup>>,
+    #[serde(default)]
+    tags: Option<Entries<RawTag>>,
     /// Class → mod (Craft of Exile's id) → weight.
     classmods: HashMap<String, HashMap<String, serde_json::Value>>,
 }
@@ -74,6 +88,26 @@ struct RawItem {
 struct RawMod {
     id: u32,
     key: String,
+    #[serde(default)]
+    group: Option<u32>,
+}
+
+/// A group of mods: their tags (Craft of Exile's ids).
+#[derive(Deserialize)]
+struct RawGroup {
+    id: u32,
+    #[serde(default)]
+    tags: Vec<u32>,
+}
+
+/// A tag; only those with a label are shown in game (the advanced copy's
+/// "— Elemental, Fire, Resistance").
+#[derive(Deserialize)]
+struct RawTag {
+    id: u32,
+    key: String,
+    #[serde(default)]
+    label: Option<serde_json::Value>,
 }
 
 /// Reads the data file's text (`coedata={...};`).
@@ -118,10 +152,40 @@ pub fn parse(text: &str, patch: &str) -> Result<CoeData, String> {
     if class_mods.is_empty() {
         return Err("Craft of Exile's data has no mods for any class".into());
     }
+    let shown: HashMap<u32, &str> = raw
+        .tags
+        .iter()
+        .flat_map(|t| &t.entries)
+        .filter(|t| t.label.as_ref().is_some_and(|l| !l.is_null()))
+        .map(|t| (t.id, t.key.as_str()))
+        .collect();
+    let groups: HashMap<u32, Vec<String>> = raw
+        .modgroups
+        .iter()
+        .flat_map(|g| &g.entries)
+        .map(|g| {
+            let tags = g
+                .tags
+                .iter()
+                .filter_map(|t| shown.get(t).map(|k| (*k).to_owned()))
+                .collect();
+            (g.id, tags)
+        })
+        .collect();
+    let mod_tags = raw
+        .mods
+        .entries
+        .iter()
+        .filter_map(|m| {
+            let tags = groups.get(&m.group?)?;
+            (!tags.is_empty()).then(|| (m.key.clone(), tags.clone()))
+        })
+        .collect();
     Ok(CoeData {
         patch: patch.to_owned(),
         base_class,
         class_mods,
+        mod_tags,
     })
 }
 
@@ -134,8 +198,10 @@ mod tests {
             {"id":1,"key":"Metadata/Items/Rings/FourRing1","class":33,"domain":1},
             {"id":2,"key":"Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1","class":57,"domain":1}]},
         "mods":{"entries":[
-            {"id":0,"key":"Strength1","minlvl":1},
+            {"id":0,"key":"Strength1","minlvl":1,"group":4},
             {"id":520,"key":"LocalAddedFireDamage9","minlvl":75}]},
+        "modgroups":{"entries":[{"id":4,"tags":[1,2]}]},
+        "tags":{"entries":[{"id":1,"key":"default","label":null},{"id":2,"key":"attribute","label":5538}]},
         "classmods":{"33":{"0":1000},"57":{"520":"200","999":5}}};"#;
 
     #[test]
@@ -152,6 +218,9 @@ mod tests {
             [("LocalAddedFireDamage9".to_owned(), 200)]
         );
         assert!(d.mods_of("Metadata/Items/Unknown").is_empty());
+        // Only the tags the game shows.
+        assert_eq!(d.tags_of("Strength1"), ["attribute"]);
+        assert!(d.tags_of("LocalAddedFireDamage9").is_empty());
         assert!(parse("coedata=1;", "x").is_err());
         assert!(
             parse(

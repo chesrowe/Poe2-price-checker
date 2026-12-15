@@ -708,6 +708,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Undo, a rolled Regal and a Chaos (remove picked, add rolled) work, and
       Craft of Exile's stand-in is asked once for the page and once for the
       data. Needs the game's files.
+- [ ] (Harness, `craft_omens`) Omens: a click makes one active and
+      replaces its rival; Sinistral Coronation's Regal adds a prefix;
+      Homogenising and Greater Exaltation are named in the history (two
+      added); Greater Annulment removes two; Undo gives an omen back. The
+      rules follow the game's text, and Craft of Exile's simulator where
+      the text leaves room (Alchemy's fourth mod; Whittling with an Erasure
+      takes the lowest of that side). Needs the game's files.
+- [ ] In game: an omen does what the simulator does (Whittling takes the
+      lowest-level modifier; Sinistral Alchemy gives three prefixes).
+      Not automated: needs a person crafting in game.
 - [ ] In the overlay: Craft opens a window of its own ("Crafting
       simulator", on the taskbar with the app's icon), always on top; it
       loads within a few seconds the first time (the game's tables and

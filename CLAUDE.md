@@ -93,8 +93,9 @@ crates/
     craft/                             the crafting simulator: the game's mods and
                                        bases (mod.rs), stat descriptions (desc.rs),
                                        Craft of Exile's pools and weights (coe.rs),
-                                       pools (pool.rs), orbs, a checked item matched
-                                       (item.rs), Kit and Session (what a click does)
+                                       pools (pool.rs), orbs, omens (omens.rs), a
+                                       checked item matched (item.rs), Kit and
+                                       Session (what a click does)
   pricer-net/    the network
     rate_limit.rs                      header-driven Limiter (tokio time)
     trade.rs, ninja.rs                 HttpTradeClient, NinjaClient

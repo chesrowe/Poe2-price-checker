@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 
 use pricer_core::craft::desc;
+use pricer_core::craft::omens::{OmenDef, OmenKind};
 use pricer_core::craft::{Affix, BaseDef, CraftData, ModDef, StatRange};
 
 use crate::dat::Dat;
@@ -21,6 +22,7 @@ pub const MOD_FAMILY: &str = "Data/Balance/ModFamily.datc64";
 pub const BASE_ITEMS: &str = "Data/Balance/BaseItemTypes.datc64";
 pub const ITEM_CLASSES: &str = "Data/Balance/ItemClasses.datc64";
 pub const TIERED_CURRENCY: &str = "Data/Balance/TieredCurrency.datc64";
+pub const CURRENCY_ITEMS: &str = "Data/Balance/CurrencyItems.datc64";
 pub const STAT_DESCRIPTIONS: &str = "Data/StatDescriptions/stat_descriptions.csd";
 
 /// The files [`read`] needs.
@@ -31,6 +33,7 @@ pub const FILES: &[&str] = &[
     BASE_ITEMS,
     ITEM_CLASSES,
     TIERED_CURRENCY,
+    CURRENCY_ITEMS,
     STAT_DESCRIPTIONS,
 ];
 
@@ -73,11 +76,13 @@ pub fn read_with(read: &dyn Fn(&str) -> Result<Vec<u8>, Error>) -> Result<CraftD
         ));
     }
     let orb_levels = orb_levels(&dat(TIERED_CURRENCY)?, &base_dat)?;
+    let omens = omens(&dat(CURRENCY_ITEMS)?, &base_dat)?;
     Ok(CraftData {
         mods,
         bases,
         descriptions,
         orb_levels,
+        omens,
     })
 }
 
@@ -220,6 +225,54 @@ fn orb_levels(dat: &Dat, bases: &Dat) -> Result<Vec<(String, u32)>, Error> {
     Ok(out)
 }
 
+/// `CurrencyItems`: the item 0 (a base item; its name at 32), what it
+/// does 56. Only the omens the simulator applies ([`OmenKind`]).
+fn omens(dat: &Dat, bases: &Dat) -> Result<Vec<OmenDef>, Error> {
+    let mut out = Vec::new();
+    for row in 0..dat.rows() {
+        let Some(base) = dat.row_ref(row, 0)?.filter(|&b| b < bases.rows()) else {
+            continue;
+        };
+        let id = bases.string(base, 0)?;
+        if OmenKind::from_id(&id).is_none() {
+            continue;
+        }
+        let name = bases.string(base, 32)?;
+        if !name.starts_with("Omen of ") {
+            return Err(changed(dat, "an omen's name reads wrong"));
+        }
+        let text = shown(&dat.string(row, 56)?);
+        out.push(OmenDef { id, name, text });
+    }
+    let greater = out
+        .iter()
+        .find(|o| o.id == OmenKind::GreaterExaltation.id());
+    if greater.is_none_or(|o| o.name != "Omen of Greater Exaltation" || o.text.is_empty()) {
+        return Err(changed(dat, "no Omen of Greater Exaltation"));
+    }
+    Ok(out)
+}
+
+/// The game's text as it shows: `[Prefix|prefix]` → `prefix`, lines
+/// joined by spaces.
+fn shown(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find(']') else {
+            out.push_str(&rest[open..]);
+            rest = "";
+            break;
+        };
+        let inner = &rest[open + 1..open + close];
+        out.push_str(inner.rsplit('|').next().unwrap_or(inner));
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +314,54 @@ mod tests {
         );
         let moved = Dat::parse(table(&[row(0, 35, 2)], &[]), "tiered").unwrap();
         assert!(orb_levels(&moved, &bases).is_err());
+    }
+
+    #[test]
+    fn omens_read_with_their_text_as_shown() {
+        let mut var = Vec::new();
+        let mut put = |s: &str| {
+            let at = 8 + var.len() as u64;
+            var.extend(utf16z(s));
+            at.to_le_bytes()
+        };
+        let base = |put: &mut dyn FnMut(&str) -> [u8; 8], id: &str, name: &str| {
+            let mut row = put(id).to_vec();
+            row.extend([0; 24]);
+            row.extend(put(name));
+            row
+        };
+        let base_rows = vec![
+            base(
+                &mut put,
+                OmenKind::GreaterExaltation.id(),
+                "Omen of Greater Exaltation",
+            ),
+            base(
+                &mut put,
+                "Metadata/Items/Currency/CurrencyAddModToRare",
+                "Exalted Orb",
+            ),
+        ];
+        let bases = Dat::parse(table(&base_rows, &var), "bases").unwrap();
+        let var = utf16z(
+            "While this item is active in your inventory your next\r\n[ExaltedOrb|Exalted Orb] will add two random [Modifier|modifiers]",
+        );
+        let text = 8u64.to_le_bytes();
+        let row = |base: u64, text: [u8; 8]| {
+            let mut r = base.to_le_bytes().to_vec();
+            r.extend([0; 48]);
+            r.extend(text);
+            r
+        };
+        let items = Dat::parse(table(&[row(0, text), row(1, text)], &var), "currency").unwrap();
+        let read = omens(&items, &bases).unwrap();
+        assert_eq!(read.len(), 1, "only omens");
+        assert_eq!(read[0].name, "Omen of Greater Exaltation");
+        assert_eq!(
+            read[0].text,
+            "While this item is active in your inventory your next Exalted Orb will add two random modifiers"
+        );
+        let none = Dat::parse(table(&[row(1, text)], &var), "currency").unwrap();
+        assert!(omens(&none, &bases).is_err());
     }
 }

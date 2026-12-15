@@ -9,9 +9,10 @@
 
 use super::coe::CoeData;
 use super::desc::Descriptions;
+use super::omens::{OmenKind, Rule};
 use super::orbs::{CraftItem, Orb, OrbKind, Rarity, Step};
 use super::pool::{self, Entry};
-use super::{BaseDef, CraftData, ModDef};
+use super::{Affix, BaseDef, CraftData, ModDef};
 
 /// A small random number source (SplitMix64): seeded from the clock in the
 /// window, from a number in tests and harness runs.
@@ -58,6 +59,14 @@ pub enum Ask {
     Reroll,
 }
 
+/// What an orb can take back: the session as it was before it.
+#[derive(Debug, Clone)]
+struct Before {
+    item: CraftItem,
+    omens: Vec<OmenKind>,
+    used: Vec<(String, u32)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Session {
     pub item: CraftItem,
@@ -65,8 +74,13 @@ pub struct Session {
     /// The orb in use and the steps it still has to do.
     pub orb: Option<Orb>,
     steps: Vec<Step>,
-    /// The item before each orb, to undo.
-    undo: Vec<CraftItem>,
+    /// How the omens used with the orb in use change it.
+    rule: Rule,
+    /// The omens active now: each changes the next orb of its kind, then
+    /// is used up.
+    pub omens: Vec<OmenKind>,
+    /// The session before each orb, to undo.
+    undo: Vec<Before>,
     /// The item as it came, to start over.
     start: CraftItem,
     /// What each orb did, newest last.
@@ -83,6 +97,8 @@ impl Session {
             base,
             orb: None,
             steps: Vec::new(),
+            rule: Rule::default(),
+            omens: Vec::new(),
             undo: Vec::new(),
             log: Vec::new(),
             used: Vec::new(),
@@ -101,7 +117,23 @@ impl Session {
         }
     }
 
-    /// Uses `orb`, unless the item refuses it (why, then).
+    /// Makes `omen` active, or not (when it is). One that can't go with an
+    /// active one (the other side's omen of the same orb) is made inactive.
+    /// Only omens the game's files name (`data.omens`) can be.
+    pub fn toggle_omen(&mut self, omen: OmenKind, data: &CraftData) {
+        if let Some(at) = self.omens.iter().position(|&o| o == omen) {
+            self.omens.remove(at);
+            return;
+        }
+        if omen_name(omen, data).is_none() {
+            return;
+        }
+        self.omens.retain(|o| !o.rivals(omen));
+        self.omens.push(omen);
+    }
+
+    /// Uses `orb`, with the active omens of its kind, unless the item
+    /// refuses it (why, then). Those omens are used up.
     pub fn use_orb(&mut self, orb: Orb, data: &CraftData, pool: &[Entry]) -> Result<(), String> {
         if self.orb.is_some() {
             return Err("Finish the orb in use first".into());
@@ -109,17 +141,94 @@ impl Session {
         if let Some(why) = self.item.refuses(orb, data) {
             return Err(why);
         }
-        self.undo.push(self.item.clone());
-        self.orb = Some(orb);
-        self.steps = orb.steps();
-        let name = orb.name();
-        match self.used.iter_mut().find(|(n, _)| *n == name) {
-            Some((_, count)) => *count += 1,
-            None => self.used.push((name.clone(), 1)),
+        let omens: Vec<OmenKind> = self
+            .omens
+            .iter()
+            .copied()
+            .filter(|o| o.orb() == orb.kind)
+            .collect();
+        let rule = Rule::of(&omens);
+        if let Some(why) = self.omen_refuses(rule, pool) {
+            return Err(why);
         }
-        self.log.push(name);
+        self.undo.push(Before {
+            item: self.item.clone(),
+            omens: self.omens.clone(),
+            used: self.used.clone(),
+        });
+        self.orb = Some(orb);
+        self.rule = rule;
+        self.steps = orb.steps();
+        if rule.extra_add {
+            self.steps.push(Step::Add);
+        }
+        if rule.extra_remove {
+            self.steps.push(Step::Remove);
+        }
+        self.omens.retain(|o| !omens.contains(o));
+        let mut names = vec![orb.name()];
+        names.extend(omens.iter().filter_map(|&o| omen_name(o, data)));
+        for name in &names {
+            match self.used.iter_mut().find(|(n, _)| n == name) {
+                Some((_, count)) => *count += 1,
+                None => self.used.push((name.clone(), 1)),
+            }
+        }
+        // "Exalted Orb with Omen of Greater Exaltation".
+        let mut entry = names[0].clone();
+        if names.len() > 1 {
+            entry.push_str(" with ");
+            entry.push_str(&names[1..].join(" and "));
+        }
+        self.log.push(entry);
         self.advance(data, pool);
         Ok(())
+    }
+
+    /// Why the omens make `orb` do nothing on the item (an Omen of
+    /// Sinistral Exaltation with no prefix slot free, say), or `None`.
+    fn omen_refuses(&self, rule: Rule, pool: &[Entry]) -> Option<String> {
+        let side = |a: Affix| match a {
+            Affix::Prefix => "prefix",
+            Affix::Suffix => "suffix",
+        };
+        // Only Regal and Exalted Orbs add to one side; either leaves the
+        // item Rare.
+        if let Some(a) = rule.add_only {
+            let count = self.item.mods.iter().filter(|m| m.affix == a).count();
+            if count >= pool::slots(true) {
+                return Some(format!("The item has no free {} slot", side(a)));
+            }
+        }
+        if let Some(a) = rule.remove_only
+            && !self
+                .item
+                .removable()
+                .iter()
+                .any(|&i| self.item.mods[i].affix == a)
+        {
+            return Some(format!("No {} modifier can be removed", side(a)));
+        }
+        if rule.homogenise && self.item_tags(pool).is_empty() {
+            return Some("No modifier on the item has a type to match".into());
+        }
+        None
+    }
+
+    /// The shown tags of the item's mods (by the pool's entries).
+    fn item_tags<'a>(&self, pool: &[Entry<'a>]) -> Vec<&'a str> {
+        let mut tags: Vec<&str> = Vec::new();
+        for m in &self.item.mods {
+            let Some(id) = m.id.as_deref() else { continue };
+            if let Some(e) = pool.iter().find(|e| e.m.id == id) {
+                for t in e.tags {
+                    if !tags.contains(&t.as_str()) {
+                        tags.push(t);
+                    }
+                }
+            }
+        }
+        tags
     }
 
     /// Does the steps that need no pick, and ends the orb when none are
@@ -140,9 +249,14 @@ impl Session {
                     self.note("nothing left that could be added");
                     self.steps.remove(0);
                 }
+                Some(Step::Remove) if self.pick_candidates(data).is_empty() => {
+                    self.note("nothing left that could be removed");
+                    self.steps.remove(0);
+                }
                 Some(_) => return,
                 None => {
                     self.orb = None;
+                    self.rule = Rule::default();
                     return;
                 }
             }
@@ -157,12 +271,59 @@ impl Session {
         }
     }
 
-    /// The mods the current Add step can add.
+    /// The mods the current Add step can add (as the omens in use allow).
     pub fn addable<'a>(&self, data: &CraftData, pool: &[Entry<'a>]) -> Vec<Entry<'a>> {
-        match self.orb {
-            Some(orb) => self.item.addable(pool, data, orb),
-            None => Vec::new(),
+        let Some(orb) = self.orb else {
+            return Vec::new();
+        };
+        let mut out = self.item.addable(pool, data, orb);
+        let rule = self.rule;
+        // An Alchemy's maximum prefixes (or suffixes): that side while it
+        // has room, then the other.
+        let only = rule.add_only.or_else(|| {
+            let a = rule.fill_first?;
+            let count = self.item.mods.iter().filter(|m| m.affix == a).count();
+            Some(if count < pool::slots(true) {
+                a
+            } else {
+                other(a)
+            })
+        });
+        if let Some(a) = only {
+            out.retain(|e| e.m.affix == a);
         }
+        if rule.homogenise {
+            let tags = self.item_tags(pool);
+            out.retain(|e| e.tags.iter().any(|t| tags.contains(&t.as_str())));
+        }
+        out
+    }
+
+    /// The mods the current step can pick: for a Remove, those the omens in
+    /// use allow (a side; the lowest level), else every one not fractured.
+    pub fn pick_candidates(&self, data: &CraftData) -> Vec<usize> {
+        let mut out = self.item.removable();
+        if self.ask() != Ask::Remove {
+            return out;
+        }
+        if let Some(a) = self.rule.remove_only {
+            out.retain(|&i| self.item.mods[i].affix == a);
+        }
+        if self.rule.lowest {
+            let level = |i: usize| {
+                self.item.mods[i]
+                    .id
+                    .as_deref()
+                    .and_then(|id| data.mod_by_id(id))
+                    .map(|m| m.level)
+            };
+            // Mods not recognised have no level to compare; they're only
+            // picked when no other is left.
+            if let Some(low) = out.iter().filter_map(|&i| level(i)).min() {
+                out.retain(|&i| level(i) == Some(low));
+            }
+        }
+        out
     }
 
     /// Adds `m` (it must be addable now), its values rolled.
@@ -224,6 +385,9 @@ impl Session {
         if !self.item.removable().contains(&index) {
             return Err("That mod is fractured".into());
         }
+        if !self.pick_candidates(data).contains(&index) {
+            return Err("The omens in use don't let that mod be removed".into());
+        }
         let name = described(&self.item.mods[index]);
         if ask == Ask::Remove {
             self.item.mods.remove(index);
@@ -239,7 +403,7 @@ impl Session {
 
     /// Picks the mod to remove or fracture evenly.
     pub fn roll_mod(&mut self, data: &CraftData, pool: &[Entry], dice: &mut Dice) -> Option<usize> {
-        let choices = self.item.removable();
+        let choices = self.pick_candidates(data);
         let index = *choices.get(dice.below(choices.len() as u64) as usize)?;
         self.pick_mod(index, data, pool).ok()?;
         Some(index)
@@ -288,22 +452,17 @@ impl Session {
         let Some(before) = self.undo.pop() else {
             return false;
         };
-        self.item = before;
+        self.item = before.item;
+        self.omens = before.omens;
+        self.used = before.used;
         self.orb = None;
+        self.rule = Rule::default();
         self.steps.clear();
-        if let Some(name) = self.log.pop() {
-            let orb = name.split(':').next().unwrap_or(&name).to_owned();
-            if let Some(at) = self.used.iter().position(|(n, _)| *n == orb) {
-                self.used[at].1 -= 1;
-                if self.used[at].1 == 0 {
-                    self.used.remove(at);
-                }
-            }
-        }
+        self.log.pop();
         true
     }
 
-    /// Back to the item as it came.
+    /// Back to the item as it came (no omen active).
     pub fn reset(&mut self) {
         *self = Session::new(self.start.clone(), self.base.clone());
     }
@@ -311,6 +470,21 @@ impl Session {
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
+}
+
+fn other(a: Affix) -> Affix {
+    match a {
+        Affix::Prefix => Affix::Suffix,
+        Affix::Suffix => Affix::Prefix,
+    }
+}
+
+/// An omen's name in the game (`None`: the game's files don't have it).
+pub fn omen_name(omen: OmenKind, data: &CraftData) -> Option<String> {
+    data.omens
+        .iter()
+        .find(|o| o.id == omen.id())
+        .map(|o| o.name.clone())
 }
 
 /// A mod as the log names it: its lines with their rolls (`+32 to maximum
@@ -351,7 +525,7 @@ pub fn rarity_name(rarity: Rarity) -> &'static str {
 }
 
 /// The pool of the session's base, for the window to keep beside it.
-pub fn pool_of<'a>(data: &'a CraftData, coe: &CoeData, base: &BaseDef) -> Vec<Entry<'a>> {
+pub fn pool_of<'a>(data: &'a CraftData, coe: &'a CoeData, base: &BaseDef) -> Vec<Entry<'a>> {
     pool::pool_for(data, coe, base).0
 }
 
@@ -396,6 +570,7 @@ mod tests {
                 |_| true,
             ),
             orb_levels: vec![],
+            omens: vec![],
         };
         let mut coe = CoeData::default();
         coe.base_class.insert("Ring1".into(), 1);
@@ -557,5 +732,256 @@ mod tests {
         s.done(&data, &pool);
         assert_eq!(s.ask(), Ask::Orb);
         assert_eq!(orbs().len(), 19);
+    }
+
+    /// The setup with every omen named, the elemental resistances and life
+    /// tagged, and a rare ring holding `ids`.
+    fn omen_setup(ids: &[&str]) -> (CraftData, CoeData, Descriptions, CraftItem) {
+        use crate::craft::omens::OmenDef;
+        let (mut data, mut coe, d) = setup();
+        data.omens = OmenKind::ALL
+            .iter()
+            .map(|k| OmenDef {
+                id: k.id().into(),
+                name: format!("Omen of {k:?}"),
+                text: String::new(),
+            })
+            .collect();
+        for (id, tags) in [
+            ("Life1", vec!["life"]),
+            ("Mana1", vec!["mana"]),
+            ("Str1", vec!["attribute"]),
+            ("Fire1", vec!["elemental", "fire", "resistance"]),
+            ("Cold1", vec!["elemental", "cold", "resistance"]),
+            ("Light1", vec!["elemental", "lightning", "resistance"]),
+        ] {
+            coe.mod_tags
+                .insert(id.into(), tags.into_iter().map(String::from).collect());
+        }
+        // Cold is the higher-level resistance.
+        data.mods
+            .iter_mut()
+            .find(|m| m.id == "Cold1")
+            .unwrap()
+            .level = 20;
+        let mut item = CraftItem {
+            base: "Iron Ring".into(),
+            item_level: 80,
+            rarity: Rarity::Rare,
+            mods: Vec::new(),
+            corrupted: false,
+        };
+        for id in ids {
+            let m = data.mod_by_id(id).unwrap().clone();
+            item.add(&m, &[m.stats[0].min], &d);
+        }
+        (data, coe, d, item)
+    }
+
+    fn mod_ids(s: &Session) -> Vec<&str> {
+        s.item.mods.iter().filter_map(|m| m.id.as_deref()).collect()
+    }
+
+    #[test]
+    fn omens_toggle_and_rivals_give_way() {
+        let (data, _, _, item) = omen_setup(&[]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::SinistralExaltation, &data);
+        s.toggle_omen(OmenKind::GreaterExaltation, &data);
+        s.toggle_omen(OmenKind::DextralExaltation, &data);
+        assert_eq!(
+            s.omens,
+            [OmenKind::GreaterExaltation, OmenKind::DextralExaltation]
+        );
+        s.toggle_omen(OmenKind::GreaterExaltation, &data);
+        assert_eq!(s.omens, [OmenKind::DextralExaltation]);
+        // Omens the game's files don't name can't be made active.
+        let mut none = Session::new(s.item.clone(), s.base.clone());
+        none.toggle_omen(OmenKind::Whittling, &CraftData::default());
+        assert!(none.omens.is_empty());
+    }
+
+    #[test]
+    fn sinistral_and_greater_exaltation_add_two_prefixes_then_are_used_up() {
+        let (data, coe, d, item) = omen_setup(&["Life1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut dice = Dice::new(5);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::SinistralExaltation, &data);
+        s.toggle_omen(OmenKind::GreaterExaltation, &data);
+        s.toggle_omen(OmenKind::Whittling, &data);
+        s.use_orb(Orb::new(OrbKind::Exalted, Tier::Normal), &data, &pool)
+            .unwrap();
+        assert!(
+            s.addable(&data, &pool)
+                .iter()
+                .all(|e| e.m.affix == Affix::Prefix)
+        );
+        assert!(
+            s.add(
+                data.mod_by_id("Fire1").unwrap(),
+                &data,
+                &pool,
+                &d,
+                &mut dice
+            )
+            .is_err()
+        );
+        s.roll_add(&data, &pool, &d, &mut dice).unwrap();
+        assert_eq!(s.ask(), Ask::Add, "a second mod");
+        s.roll_add(&data, &pool, &d, &mut dice).unwrap();
+        assert_eq!(s.ask(), Ask::Orb);
+        let prefixes = s
+            .item
+            .mods
+            .iter()
+            .filter(|m| m.affix == Affix::Prefix)
+            .count();
+        assert_eq!((s.item.mods.len(), prefixes), (4, 3));
+        assert!(
+            s.log[0].starts_with(
+                "Exalted Orb with Omen of SinistralExaltation and Omen of GreaterExaltation: added "
+            ),
+            "{}",
+            s.log[0]
+        );
+        // Used up; the Chaos omen waits for a Chaos Orb.
+        assert_eq!(s.omens, [OmenKind::Whittling]);
+        assert!(
+            s.used
+                .iter()
+                .any(|(n, c)| n == "Omen of GreaterExaltation" && *c == 1)
+        );
+        // Undo gives them back.
+        assert!(s.undo());
+        assert_eq!(s.omens.len(), 3);
+        assert_eq!(s.used, []);
+        assert_eq!(s.item.mods.len(), 2);
+    }
+
+    #[test]
+    fn a_side_omen_with_nothing_on_its_side_is_refused_and_kept() {
+        let (data, coe, _, item) = omen_setup(&["Life1", "Mana1", "Armour1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::SinistralExaltation, &data);
+        let exalt = Orb::new(OrbKind::Exalted, Tier::Normal);
+        assert_eq!(
+            s.use_orb(exalt, &data, &pool).unwrap_err(),
+            "The item has no free prefix slot"
+        );
+        assert_eq!(s.omens, [OmenKind::SinistralExaltation]);
+        let (data, coe, _, item) = omen_setup(&["Str1", "Fire1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::SinistralErasure, &data);
+        assert_eq!(
+            s.use_orb(Orb::new(OrbKind::Chaos, Tier::Normal), &data, &pool)
+                .unwrap_err(),
+            "No prefix modifier can be removed"
+        );
+    }
+
+    #[test]
+    fn whittling_with_dextral_erasure_removes_the_lowest_suffix() {
+        let (data, coe, d, item) = omen_setup(&["Life1", "Cold1", "Fire1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut dice = Dice::new(9);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::Whittling, &data);
+        s.toggle_omen(OmenKind::DextralErasure, &data);
+        s.use_orb(Orb::new(OrbKind::Chaos, Tier::Normal), &data, &pool)
+            .unwrap();
+        // Life1 and Fire1 are both level 1, but Life1 is a prefix.
+        assert_eq!(s.pick_candidates(&data), [2]);
+        assert!(s.pick_mod(0, &data, &pool).is_err());
+        assert_eq!(s.roll_mod(&data, &pool, &mut dice), Some(2));
+        s.roll_add(&data, &pool, &d, &mut dice).unwrap();
+        let ids = mod_ids(&s);
+        assert!(ids.contains(&"Life1") && ids.contains(&"Cold1") && ids.len() == 3);
+        // Whittling alone: the lowest of all (a tie: either).
+        let (data, coe, _, item) = omen_setup(&["Life1", "Cold1", "Fire1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::Whittling, &data);
+        s.use_orb(Orb::new(OrbKind::Chaos, Tier::Normal), &data, &pool)
+            .unwrap();
+        assert_eq!(s.pick_candidates(&data), [0, 2]);
+    }
+
+    #[test]
+    fn greater_annulment_removes_two_or_what_is_left() {
+        let (data, coe, _, item) = omen_setup(&["Life1", "Str1", "Fire1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut dice = Dice::new(2);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::GreaterAnnulment, &data);
+        s.toggle_omen(OmenKind::DextralAnnulment, &data);
+        s.use_orb(Orb::new(OrbKind::Annulment, Tier::Normal), &data, &pool)
+            .unwrap();
+        s.roll_mod(&data, &pool, &mut dice).unwrap();
+        assert_eq!(s.ask(), Ask::Remove);
+        s.roll_mod(&data, &pool, &mut dice).unwrap();
+        assert_eq!((s.ask(), mod_ids(&s)), (Ask::Orb, vec!["Life1"]));
+        // One suffix left to take: the second removal finds none.
+        let (data, coe, _, item) = omen_setup(&["Life1", "Fire1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::GreaterAnnulment, &data);
+        s.toggle_omen(OmenKind::DextralAnnulment, &data);
+        s.use_orb(Orb::new(OrbKind::Annulment, Tier::Normal), &data, &pool)
+            .unwrap();
+        s.pick_mod(1, &data, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Orb);
+        assert!(
+            s.log[0].ends_with("; nothing left that could be removed"),
+            "{}",
+            s.log[0]
+        );
+    }
+
+    #[test]
+    fn sinistral_alchemy_fills_the_prefixes_then_adds_a_suffix() {
+        let (data, coe, d, mut item) = omen_setup(&[]);
+        item.rarity = Rarity::Normal;
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut dice = Dice::new(11);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::SinistralAlchemy, &data);
+        s.use_orb(Orb::new(OrbKind::Alchemy, Tier::Normal), &data, &pool)
+            .unwrap();
+        for _ in 0..4 {
+            s.roll_add(&data, &pool, &d, &mut dice).unwrap();
+        }
+        let affixes: Vec<Affix> = s.item.mods.iter().map(|m| m.affix).collect();
+        assert_eq!(
+            affixes,
+            [Affix::Prefix, Affix::Prefix, Affix::Prefix, Affix::Suffix]
+        );
+    }
+
+    #[test]
+    fn homogenising_exaltation_adds_only_a_mod_sharing_a_tag() {
+        let (data, coe, _, item) = omen_setup(&["Life1", "Fire1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::HomogenisingExaltation, &data);
+        s.use_orb(Orb::new(OrbKind::Exalted, Tier::Normal), &data, &pool)
+            .unwrap();
+        let ids: Vec<&str> = s
+            .addable(&data, &pool)
+            .iter()
+            .map(|e| e.m.id.as_str())
+            .collect();
+        assert_eq!(ids, ["Cold1", "Light1"]);
+        // An item whose mods have no tags has nothing to match.
+        let (data, coe, _, item) = omen_setup(&["Rarity1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::HomogenisingExaltation, &data);
+        assert!(
+            s.use_orb(Orb::new(OrbKind::Exalted, Tier::Normal), &data, &pool)
+                .is_err()
+        );
     }
 }

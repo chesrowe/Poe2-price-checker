@@ -393,6 +393,19 @@ and you pick the outcome or press Roll. A removed or fractured modifier is
 picked the same way (Roll takes each as equally likely); a Divine Orb lets
 you set each value. Undo and Start over take steps back.
 
+Omens sit under the orbs, as their pictures with the game's own text on
+hover: click one to make it active (the other side's omen of the same orb
+gives way), and it changes the next orb of its kind, then is used up. All
+fifteen that change these orbs are there: Whittling, Sinistral and Dextral
+Erasure (Chaos); Sinistral and Dextral Alchemy (the most prefixes or
+suffixes, then one of the other side); Sinistral, Dextral and Homogenising
+Coronation (Regal); Greater, Sinistral, Dextral and Homogenising
+Exaltation (Exalted); Greater, Sinistral and Dextral Annulment.
+Homogenising adds only a modifier sharing a type (Attribute, Life,
+Elemental...) with one on the item, by Craft of Exile's tags. An omen that
+would leave the orb nothing to do (Sinistral Exaltation with the prefixes
+full) is refused and stays active; Undo gives back the omens an orb used.
+
 The game's files don't say which modifiers each base can roll, or how
 often: those are [Craft of Exile](https://www.craftofexile.com/)'s
 community estimates (with the Prohibited Library's research), which the app
@@ -400,8 +413,8 @@ fetches from Craft of Exile on your PC, at most once a day, and keeps in
 the cache (`coe/`); they are never part of this repository or its
 releases. Everything else (tiers, ranges, levels, families, the
 modifiers' wording, the orbs' levels) is read from the game's own files,
-kept as `game/craft.json`. Essences, omens, desecration and Vaal Orbs
-aren't simulated yet.
+kept as `game/craft.json`, the omens' names and text too. Essences,
+desecration and Vaal Orbs aren't simulated yet.
 
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on

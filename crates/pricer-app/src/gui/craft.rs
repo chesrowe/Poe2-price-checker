@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::ParsedItem;
 use pricer_core::craft::kit::{Kit, Pool};
+use pricer_core::craft::omens::OmenKind;
 use pricer_core::craft::orbs::{self, Orb, OrbKind};
 use pricer_core::craft::pool;
 use pricer_core::craft::session::{self, Ask, Dice, Session};
@@ -71,6 +72,8 @@ pub struct Craft {
     filter: String,
     /// The orbs' pictures were asked for.
     art_asked: bool,
+    /// The omens' pictures were (their names come with the data).
+    omen_art_asked: bool,
 }
 
 impl Craft {
@@ -87,6 +90,7 @@ impl Craft {
             dice: Dice::new(seed),
             filter: String::new(),
             art_asked: false,
+            omen_art_asked: false,
         }
     }
 
@@ -108,18 +112,33 @@ impl Craft {
     }
 
     /// The orbs' pictures to extract from the game's files, once, when the
-    /// window first opens.
+    /// window first opens; the omens' once the data names them.
     pub fn wants_art(&mut self) -> Option<Vec<String>> {
-        if !self.open || self.art_asked {
+        if !self.open {
             return None;
         }
-        self.art_asked = true;
-        Some(
-            session::orbs()
-                .into_iter()
-                .filter_map(|o| orb_art(o).map(str::to_owned))
-                .collect(),
-        )
+        let mut arts = Vec::new();
+        if !self.art_asked {
+            self.art_asked = true;
+            arts.extend(
+                session::orbs()
+                    .into_iter()
+                    .filter_map(|o| orb_art(o).map(str::to_owned)),
+            );
+        }
+        if !self.omen_art_asked
+            && let Load::Ready(l) = &self.load
+        {
+            self.omen_art_asked = true;
+            arts.extend(
+                l.kit
+                    .data
+                    .omens
+                    .iter()
+                    .filter_map(|o| item_art(&o.name).map(str::to_owned)),
+            );
+        }
+        (!arts.is_empty()).then_some(arts)
     }
 
     pub fn loaded(&mut self, result: Result<Arc<Loaded>, String>) {
@@ -190,6 +209,7 @@ impl Craft {
                 "slots": slots_json(s),
                 "log": s.log,
                 "used": s.used,
+                "omens": s.omens.iter().map(|o| format!("{o:?}")).collect::<Vec<_>>(),
                 "pool": o.pool.len(),
             })
         });
@@ -385,7 +405,8 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
             .color(MUTED),
         );
     }
-    let removable = o.session.item.removable();
+    // What a Remove step can take (as the omens in use allow).
+    let removable = o.session.pick_candidates(&kit.data);
     let mut picked = None;
     let mut set: Option<(usize, Vec<i64>)> = None;
     // The mods come prefixes first; each group is followed by its open slots.
@@ -498,9 +519,84 @@ fn orb_does(kind: OrbKind) -> &'static str {
 /// An orb's picture in the game's files (`Art/2DItems/...`), from EE2's
 /// item list.
 fn orb_art(orb: Orb) -> Option<&'static str> {
+    item_art(&orb.name())
+}
+
+/// An item's picture by its name, from EE2's item list.
+fn item_art(name: &str) -> Option<&'static str> {
     pricer_core::items::index()
-        .find(&orb.name())
+        .find(name)
         .find_map(|i| i.art.as_deref())
+}
+
+/// The side of an omen's button picture, in points.
+const OMEN_ICON: f32 = 32.0;
+
+/// The omens as their pictures: a click makes one active (highlighted) or
+/// not; the active ones change the next orb of their kind. The name and
+/// the game's text show on hover.
+fn omen_buttons(ui: &mut Ui, s: &mut Session, kit: &Kit, icons: &mut Icons) {
+    if kit.data.omens.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.label(RichText::new("Omens").strong())
+        .on_hover_text("An active omen changes the next orb of its kind, and is used up by it");
+    let mut toggled = None;
+    ui.horizontal_wrapped(|ui| {
+        for kind in OmenKind::ALL {
+            let Some(def) = kit.data.omens.iter().find(|o| o.id == kind.id()) else {
+                continue;
+            };
+            let active = s.omens.contains(&kind);
+            let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
+            let button = match &texture {
+                Some(t) => egui::Button::image(
+                    egui::Image::new(t).fit_to_exact_size(egui::vec2(OMEN_ICON, OMEN_ICON)),
+                ),
+                None => egui::Button::new(def.name.trim_start_matches("Omen of ")).small(),
+            }
+            .selected(active);
+            let response = ui.add(button);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, active, &def.name)
+            });
+            let response = response.on_hover_ui(|ui| {
+                ui.label(RichText::new(&def.name).strong());
+                ui.label(&def.text);
+                let rivals: Vec<&str> = s
+                    .omens
+                    .iter()
+                    .filter(|o| o.rivals(kind))
+                    .filter_map(|o| kit.data.omens.iter().find(|d| d.id == o.id()))
+                    .map(|d| d.name.as_str())
+                    .collect();
+                if active {
+                    ui.colored_label(PRICE, "Active: click to put it away");
+                } else if !rivals.is_empty() {
+                    ui.colored_label(MUTED, format!("Replaces {}", rivals.join(", ")));
+                }
+            });
+            if response.clicked() {
+                toggled = Some(kind);
+            }
+        }
+    });
+    if let Some(kind) = toggled {
+        s.toggle_omen(kind, &kit.data);
+    }
+    let active: Vec<&str> = s
+        .omens
+        .iter()
+        .filter_map(|o| kit.data.omens.iter().find(|d| d.id == o.id()))
+        .map(|d| d.name.as_str())
+        .collect();
+    let text = if active.is_empty() {
+        "No omen active".to_owned()
+    } else {
+        format!("Active: {}", active.join(", "))
+    };
+    ui.label(RichText::new(text).small().color(MUTED));
 }
 
 /// The side of an orb's button picture, in points.
@@ -543,9 +639,19 @@ fn orb_buttons(
             // readers and the harness.
             let enabled = refused.is_none();
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
+            let with: Vec<&str> = s
+                .omens
+                .iter()
+                .filter(|o| o.orb() == orb.kind)
+                .filter_map(|o| kit.data.omens.iter().find(|d| d.id == o.id()))
+                .map(|d| d.name.as_str())
+                .collect();
             let tooltip = |ui: &mut Ui, why: Option<&str>| {
                 ui.label(RichText::new(&name).strong());
                 ui.label(&does);
+                if !with.is_empty() {
+                    ui.colored_label(PRICE, format!("With {}", with.join(", ")));
+                }
                 if let Some(why) = why {
                     ui.colored_label(BAD, why);
                 }
@@ -559,8 +665,9 @@ fn orb_buttons(
             }
         }
     });
+    omen_buttons(ui, s, kit, icons);
     ui.label(
-        RichText::new("Not simulated yet: essences, omens, desecration and Vaal Orbs.")
+        RichText::new("Not simulated yet: essences, desecration and Vaal Orbs.")
             .small()
             .color(MUTED),
     );

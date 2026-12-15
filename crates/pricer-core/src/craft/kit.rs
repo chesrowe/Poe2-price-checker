@@ -76,6 +76,7 @@ impl Kit {
             .map(|&(i, weight)| Entry {
                 m: &self.data.mods[i],
                 weight,
+                tags: self.coe.tags_of(&self.data.mods[i].id),
             })
             .collect()
     }
@@ -125,6 +126,7 @@ mod tests {
                 |_| true,
             ),
             orb_levels: vec![],
+            omens: vec![],
         };
         let mut coe = CoeData::default();
         coe.base_class
