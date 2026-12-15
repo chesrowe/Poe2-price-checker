@@ -200,3 +200,258 @@ fn rolls_of(m: &ModDef, lines: &[String], d: &Descriptions) -> Option<Vec<i64>> 
         }
     }
 }
+
+/// The game's copy text for the item as crafted, made from the checked
+/// item's copy (`copied`, the advanced copy): its class, properties,
+/// requirements, implicits, runes and the rest are kept; the rarity and
+/// name are the crafted item's, and its prefixes and suffixes take the
+/// place of the copy's. Path of Building reads this as it reads a copy.
+pub fn copy_text(copied: &str, item: &CraftItem) -> String {
+    const RULE: &str = "--------";
+    let copied = copied.replace("\r\n", "\n");
+    let mut sections: Vec<Vec<&str>> = vec![Vec::new()];
+    for line in copied.lines() {
+        if line.trim() == RULE {
+            sections.push(Vec::new());
+        } else if let Some(last) = sections.last_mut() {
+            last.push(line);
+        }
+    }
+    let header = sections.remove(0);
+    let explicit = |s: &[&str]| {
+        s.iter().any(|l| {
+            l.starts_with('{') && (l.contains("Prefix Modifier") || l.contains("Suffix Modifier"))
+        })
+    };
+    let fractured_flag = |s: &[&str]| s.len() == 1 && s[0].trim() == "Fractured Item";
+    let before_mods = |s: &[&str]| {
+        s.iter().any(|l| {
+            l.ends_with("(implicit)")
+                || l.starts_with("{ Implicit Modifier")
+                || l.ends_with("(rune)")
+                || l.ends_with("(enchant)")
+                || l.starts_with("Item Level:")
+                || l.starts_with("Grants Skill:")
+        })
+    };
+    // Where the mods go: the copy's first mod section, else after the
+    // last section that comes before mods in a copy.
+    let mut at = None;
+    let mut after = None;
+    let mut kept: Vec<Vec<&str>> = Vec::new();
+    for s in sections.into_iter().filter(|s| !s.is_empty()) {
+        if explicit(&s) {
+            at.get_or_insert(kept.len());
+        } else if !fractured_flag(&s) {
+            if before_mods(&s) {
+                after = Some(kept.len() + 1);
+            }
+            kept.push(s);
+        }
+    }
+    let at = at.or(after).unwrap_or(kept.len());
+
+    let mut head: Vec<String> = header
+        .iter()
+        .filter(|l| l.starts_with("Item Class:"))
+        .map(|l| (*l).to_owned())
+        .collect();
+    head.push(format!(
+        "Rarity: {}",
+        match item.rarity {
+            Rarity::Normal => "Normal",
+            Rarity::Magic => "Magic",
+            Rarity::Rare => "Rare",
+        }
+    ));
+    if item.rarity == Rarity::Rare {
+        // A rare's own name, kept from a rare copy (its last line is the base).
+        let was_rare = header.iter().any(|l| l.trim() == "Rarity: Rare");
+        let named = header
+            .iter()
+            .filter(|l| !l.starts_with("Item Class:") && !l.starts_with("Rarity:"))
+            .copied()
+            .collect::<Vec<_>>();
+        let name = match (was_rare, named.as_slice()) {
+            (true, [name, _base]) => (*name).to_owned(),
+            _ => "Crafted Item".to_owned(),
+        };
+        head.push(name);
+    }
+    head.push(item.base.clone());
+
+    let mut mods = Vec::new();
+    for m in &item.mods {
+        let side = match m.affix {
+            Affix::Prefix => "Prefix",
+            Affix::Suffix => "Suffix",
+        };
+        let fractured = if m.fractured { "Fractured " } else { "" };
+        mods.push(if m.name.is_empty() {
+            format!("{{ {fractured}{side} Modifier }}")
+        } else {
+            format!("{{ {fractured}{side} Modifier \"{}\" }}", m.name)
+        });
+        mods.extend(m.lines.iter().cloned());
+    }
+
+    let mut out: Vec<String> = vec![head.join("\n")];
+    for (i, s) in kept.iter().enumerate() {
+        if i == at && !mods.is_empty() {
+            out.push(mods.join("\n"));
+        }
+        out.push(s.join("\n"));
+    }
+    if at >= kept.len() && !mods.is_empty() {
+        out.push(mods.join("\n"));
+    }
+    if item.mods.iter().any(|m| m.fractured) {
+        out.push("Fractured Item".to_owned());
+    }
+    let mut text = out.join(&format!("\n{RULE}\n"));
+    text.push('\n');
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::parse;
+
+    fn item_mod(affix: Affix, name: &str, lines: &[&str]) -> ItemMod {
+        ItemMod {
+            id: Some(format!("{name}1")),
+            affix,
+            name: name.into(),
+            families: Vec::new(),
+            lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+            values: Vec::new(),
+            fractured: false,
+            crafted: false,
+        }
+    }
+
+    #[test]
+    fn a_magic_ring_made_rare_is_copied_with_its_new_mods() {
+        let copied = include_str!("../../../../fixtures/items/craft_magic_iron_ring.txt");
+        let item = CraftItem {
+            base: "Iron Ring".into(),
+            item_level: 80,
+            rarity: Rarity::Rare,
+            mods: vec![
+                item_mod(Affix::Prefix, "Hale", &["+80 to maximum Life"]),
+                item_mod(Affix::Suffix, "of the Brute", &["+6 to Strength"]),
+                item_mod(Affix::Suffix, "of the Seal", &["+30% to Cold Resistance"]),
+            ],
+            corrupted: false,
+        };
+        let text = copy_text(copied, &item);
+        assert_eq!(
+            text,
+            "Item Class: Rings\nRarity: Rare\nCrafted Item\nIron Ring\n--------\n\
+             Requires: Level 8\n--------\nItem Level: 80\n--------\n\
+             { Implicit Modifier — Attack, Physical }\n\
+             Adds 1 to 4 Physical Damage to Attacks (implicit)\n--------\n\
+             { Prefix Modifier \"Hale\" }\n+80 to maximum Life\n\
+             { Suffix Modifier \"of the Brute\" }\n+6 to Strength\n\
+             { Suffix Modifier \"of the Seal\" }\n+30% to Cold Resistance\n"
+        );
+        // And our own parser reads it back as that item.
+        let parsed = parse(&text).expect("parses");
+        assert_eq!(parsed.rarity, crate::item::Rarity::Rare);
+        assert_eq!(parsed.base_type.as_deref(), Some("Iron Ring"));
+        assert_eq!(parsed.item_level, Some(80));
+        let lines: Vec<&str> = parsed
+            .mods
+            .iter()
+            .filter(|m| m.affix.is_some())
+            .flat_map(|m| m.lines.iter().map(|l| l.text.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "+80 to maximum Life",
+                "+6 to Strength",
+                "+30% to Cold Resistance"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rare_keeps_its_name_runes_and_flags_and_moves_the_fractured_mark() {
+        let copied = include_str!("../../../../fixtures/items/ee2_item_all_the_modifier_types.txt");
+        let mut fractured = item_mod(
+            Affix::Prefix,
+            "Electrocuting",
+            &["Adds 10 to 273 Lightning Damage"],
+        );
+        fractured.fractured = true;
+        let item = CraftItem {
+            base: "Gemini Crossbow".into(),
+            item_level: 80,
+            rarity: Rarity::Rare,
+            mods: vec![
+                fractured,
+                item_mod(Affix::Suffix, "of Acclaim", &["18% increased Attack Speed"]),
+            ],
+            corrupted: true,
+        };
+        let text = copy_text(copied, &item);
+        assert!(
+            text.starts_with("Item Class: Crossbows\nRarity: Rare\nStorm Core\nGemini Crossbow\n")
+        );
+        for kept in [
+            "Quality: +20% (augmented)",
+            "Requires: Level 78, 89 Str, 89 Dex",
+            "45% increased Elemental Damage with Attacks (enchant)",
+            "18% increased Physical Damage (rune)",
+            "Loads an additional bolt",
+            "Grants Skill: Level 18 Cackling Companions",
+        ] {
+            assert!(text.contains(kept), "{kept} kept");
+        }
+        assert!(!text.contains("Razor-sharp"), "the old mods are gone");
+        assert!(!text.contains("of Siphoning"));
+        assert!(text.ends_with(
+            "{ Fractured Prefix Modifier \"Electrocuting\" }\nAdds 10 to 273 Lightning Damage\n\
+             { Suffix Modifier \"of Acclaim\" }\n18% increased Attack Speed\n--------\n\
+             Corrupted\n--------\nFractured Item\n"
+        ));
+        let parsed = parse(&text).expect("parses");
+        assert!(parsed.flags.corrupted);
+        assert!(parsed.flags.fractured);
+
+        // With no fractured mod left, the item isn't marked fractured.
+        let mut plain = item.clone();
+        plain.mods[0].fractured = false;
+        assert!(!copy_text(copied, &plain).contains("Fractured Item"));
+    }
+
+    #[test]
+    fn a_normal_item_gets_its_first_mods_after_the_implicits() {
+        let copied = include_str!("../../../../fixtures/items/craft_magic_iron_ring.txt");
+        let normal = CraftItem {
+            base: "Iron Ring".into(),
+            item_level: 80,
+            rarity: Rarity::Normal,
+            mods: Vec::new(),
+            corrupted: false,
+        };
+        let text = copy_text(copied, &normal);
+        assert!(text.starts_with("Item Class: Rings\nRarity: Normal\nIron Ring\n"));
+        assert!(text.ends_with("Adds 1 to 4 Physical Damage to Attacks (implicit)\n"));
+        let magic = CraftItem {
+            rarity: Rarity::Magic,
+            mods: vec![item_mod(Affix::Prefix, "Hale", &["+80 to maximum Life"])],
+            ..normal
+        };
+        let text = copy_text(copied, &magic);
+        assert!(text.ends_with(
+            "(implicit)\n--------\n{ Prefix Modifier \"Hale\" }\n+80 to maximum Life\n"
+        ));
+        assert_eq!(
+            parse(&text).expect("parses").rarity,
+            crate::item::Rarity::Magic
+        );
+    }
+}

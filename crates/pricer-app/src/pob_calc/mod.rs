@@ -417,10 +417,15 @@ impl Drop for Calc {
     }
 }
 
+/// The bit set in the id of a job the crafting simulator asks: its jobs
+/// and the panel's don't replace each other.
+pub const CRAFT: u64 = 1 << 63;
+
 /// One thing for the helper to do: load the build, and answer for the item
 /// (none: only get PoB started and the build loaded, ahead of a check).
 pub struct Job {
-    /// The panel asking (its check id).
+    /// Who asks: the panel's check id, or [`CRAFT`] and the simulator's
+    /// count.
     pub id: u64,
     pub pob_dir: String,
     pub calc_dir: PathBuf,
@@ -450,21 +455,22 @@ impl Service {
             .spawn(move || {
                 let mut calc: Option<Calc> = None;
                 let mut memo = Memo::default();
-                while let Ok(mut job) = rx.recv() {
-                    while let Ok(newer) = rx.try_recv() {
-                        job = newer;
-                    }
-                    let result = run(&mut calc, &mut memo, &job, &|job: &Job| {
-                        find(&job.pob_dir).and_then(|dir| Calc::start(&dir, &job.calc_dir))
-                    });
-                    if let Err(e) = &result {
-                        tracing::warn!(error = %e, "Path of Building's calculation");
-                    }
-                    if job.item.is_some() {
-                        if tx.send((job.id, result)).is_err() {
-                            break;
+                while let Ok(first) = rx.recv() {
+                    let mut waiting = vec![first];
+                    waiting.extend(rx.try_iter());
+                    for job in newest_of_each(waiting) {
+                        let result = run(&mut calc, &mut memo, &job, &|job: &Job| {
+                            find(&job.pob_dir).and_then(|dir| Calc::start(&dir, &job.calc_dir))
+                        });
+                        if let Err(e) = &result {
+                            tracing::warn!(error = %e, "Path of Building's calculation");
                         }
-                        wake();
+                        if job.item.is_some() {
+                            if tx.send((job.id, result)).is_err() {
+                                return;
+                            }
+                            wake();
+                        }
                     }
                 }
             })
@@ -475,6 +481,17 @@ impl Service {
     pub fn ask(&self, job: Job) {
         let _ = self.jobs.send(job);
     }
+}
+
+/// The jobs waiting, each asker's newest only (an older one a newer panel
+/// or craft replaced is dropped), in the order they were asked.
+fn newest_of_each(jobs: Vec<Job>) -> Vec<Job> {
+    let mut kept: Vec<Job> = Vec::new();
+    for job in jobs {
+        kept.retain(|k| k.id & CRAFT != job.id & CRAFT);
+        kept.push(job);
+    }
+    kept
 }
 
 /// Failures not to repeat: a start that failed lately for an install, and
@@ -656,6 +673,23 @@ fn short(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panels_and_the_crafts_newest_jobs_are_both_kept() {
+        let job = |id| Job {
+            id,
+            pob_dir: String::new(),
+            calc_dir: PathBuf::new(),
+            build: PathBuf::new(),
+            item: Some(String::new()),
+        };
+        let kept = newest_of_each(vec![job(1), job(CRAFT | 1), job(2), job(CRAFT | 2)]);
+        let ids: Vec<u64> = kept.iter().map(|j| j.id).collect();
+        assert_eq!(ids, [2, CRAFT | 2]);
+        let kept = newest_of_each(vec![job(CRAFT | 3), job(4)]);
+        let ids: Vec<u64> = kept.iter().map(|j| j.id).collect();
+        assert_eq!(ids, [CRAFT | 3, 4]);
+    }
 
     #[test]
     fn paths_reach_lua_plainly() {
