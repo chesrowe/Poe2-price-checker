@@ -558,7 +558,10 @@ its cap, or an attribute below what the gear needs. Hover the worn item's
 name for its mods. Import your character in PoB and save the build: the app
 uses the newest build in `Documents\Path of Building (PoE2)\Builds` that
 wears anything (or the one `pob_build` names), and reads it again whenever
-PoB saves it, so the next price check shows your new gear. Nothing signs in
+PoB saves it, so the next price check shows your new gear. Below the
+comparison, "Poison Shadow, saved in Path of Building 2 days ago" names the
+build and when it was last saved: PoB keeps an import in memory until you
+press Ctrl+S, so an old date means the import isn't saved yet. Nothing signs in
 anywhere: only the build files are read, and PoB's own settings (which hold
 its sign-in) are never opened. Settings shows which build is in use;
 `poe2-pricer pob` lists its gear.
