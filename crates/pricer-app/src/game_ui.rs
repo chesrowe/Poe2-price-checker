@@ -7,6 +7,8 @@
 //! - `ui/separator-<kind>.png`: the line between a tooltip's sections.
 //! - `ui/close-<normal|hover|down>.png`: the round button that closes the
 //!   game's windows, in each of its states.
+//! - `ui/hudbutton-<normal|hover|down>.png`: the frame of the game's HUD
+//!   buttons (its Portal button's, with the spiral painted out).
 //!
 //! Like the icons they are read from the install, never shipped, and are
 //! extracted again when the game's index changes (`ui/source.txt`).
@@ -21,9 +23,10 @@ use crate::icons::{install, stamp, write_atomically};
 const DIR: &str = "ui";
 const STAMP: &str = "source.txt";
 /// Bumped when what is extracted changes, so it is extracted again.
-const VERSION: &str = "close button";
+const VERSION: &str = "hud button";
 const FONTS_IN_GAME: &str = "art/2dart/fonts/";
 const ART_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/4k/";
+const HUD_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/hud/4k/";
 const COMMON_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/common/4k/";
 
 /// The fonts taken: the game's small caps, for all the panel's text.
@@ -70,6 +73,23 @@ pub fn close_file(cache_dir: &Path, state: &str) -> PathBuf {
     dir(cache_dir).join(format!("close-{state}.png"))
 }
 
+/// The HUD button's states (as the close button's), and the game's file
+/// for each: the Portal button, the plainest of the HUD's.
+pub const HUD_BUTTON_STATES: [(&str, &str); 3] = [
+    ("normal", "portal"),
+    ("hover", "portalhover"),
+    ("down", "portalpressed"),
+];
+/// The columns the Portal button's spiral takes (after trimming, the
+/// same in every state): measured on the 1.0 art, 99x58 once trimmed. The
+/// frame alone is on either side.
+pub const SPIRAL: std::ops::Range<usize> = 24..76;
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn hud_button_file(cache_dir: &Path, state: &str) -> PathBuf {
+    dir(cache_dir).join(format!("hudbutton-{state}.png"))
+}
+
 /// Every file taken: its path in the game, and the file it becomes.
 fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
     let fonts = FONTS
@@ -95,10 +115,17 @@ fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
             close_file(cache_dir, state),
         )
     });
+    let hud = HUD_BUTTON_STATES.iter().map(|(state, file)| {
+        (
+            format!("{HUD_IN_GAME}{file}.dds"),
+            hud_button_file(cache_dir, state),
+        )
+    });
     fonts
         .chain(headers)
         .chain(separators)
         .chain(close)
+        .chain(hud)
         .collect()
 }
 
@@ -145,7 +172,9 @@ pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
     let mut failed = Vec::new();
     for (path, file) in &wanted {
         let bytes = files.read(path).and_then(|bytes| {
-            if path.ends_with(".dds") {
+            if path.starts_with(HUD_IN_GAME) {
+                dds::to_png(&frame_only(&trim(&dds::decode(&bytes)?), SPIRAL))
+            } else if path.ends_with(".dds") {
                 dds::to_png(&trim(&dds::decode(&bytes)?))
             } else {
                 Ok(bytes)
@@ -198,6 +227,27 @@ fn trim(image: &dds::Image) -> dds::Image {
     }
 }
 
+/// The image with columns `icon` painted out: each row there takes the
+/// colour of the column just left of them, so the frame's own shading (a
+/// dark top, a lighter middle, the glow along the bottom) runs across.
+/// Unchanged if `icon` doesn't fit inside the image with a column to its
+/// left (art the game changed).
+fn frame_only(image: &dds::Image, icon: std::ops::Range<usize>) -> dds::Image {
+    let w = image.width as usize;
+    if icon.start == 0 || icon.end > w || icon.is_empty() {
+        return image.clone();
+    }
+    let mut out = image.clone();
+    for row in out.rgba.chunks_exact_mut(w * 4) {
+        let from = (icon.start - 1) * 4;
+        let pixel: [u8; 4] = row[from..from + 4].try_into().expect("4 bytes");
+        for x in icon.clone() {
+            row[x * 4..x * 4 + 4].copy_from_slice(&pixel);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,10 +276,28 @@ mod tests {
     }
 
     #[test]
+    fn the_icon_is_painted_out_with_the_frame_beside_it() {
+        // 4x2: rows of a, b, c, d and e, f, g, h; the icon is columns 1..3.
+        let px = |v: u8| [v, v, v, 255];
+        let rgba: Vec<u8> = [1, 2, 3, 4, 5, 6, 7, 8].into_iter().flat_map(px).collect();
+        let image = dds::Image {
+            width: 4,
+            height: 2,
+            rgba,
+        };
+        let out = frame_only(&image, 1..3);
+        let expected: Vec<u8> = [1, 1, 1, 4, 5, 5, 5, 8].into_iter().flat_map(px).collect();
+        assert_eq!(out.rgba, expected);
+        // Art that changed (the icon's columns don't fit): left alone.
+        assert_eq!(frame_only(&image, 2..9), image);
+        assert_eq!(frame_only(&image, 0..2), image);
+    }
+
+    #[test]
     fn every_piece_has_its_own_file_in_the_ui_folder() {
         let cache = Path::new("cache");
         let wanted = wanted(cache);
-        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3);
+        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3 + 3);
         assert!(wanted.iter().all(|(_, f)| f.parent() == Some(&*dir(cache))));
         let mut files: Vec<_> = wanted.iter().map(|(_, f)| f).collect();
         files.dedup();

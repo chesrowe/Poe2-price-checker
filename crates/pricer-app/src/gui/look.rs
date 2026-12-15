@@ -79,6 +79,9 @@ pub struct Art {
     separators: HashMap<&'static str, egui::TextureHandle>,
     /// None when it couldn't be taken: the plain x stays.
     close: Option<Close>,
+    /// The HUD buttons' frame, in the close button's states (None: the
+    /// Market button keeps its plain look).
+    hud_button: Option<Close>,
 }
 
 /// Loads the tooltip art from the cache, if `on` and every piece is there.
@@ -122,19 +125,33 @@ pub fn load(ctx: &egui::Context, cache_dir: &Path, on: bool) -> Option<Arc<Art>>
             game_ui::close_file(cache_dir, state),
         )
     });
-    let close = match (normal, hover, down) {
-        (Some(normal), Some(hover), Some(down)) => Some(Close {
-            normal,
-            hover,
-            down,
-        }),
-        _ => None,
-    };
+    let close = states(normal, hover, down);
+    let [normal, hover, down] = game_ui::HUD_BUTTON_STATES.map(|(state, _)| {
+        texture(
+            format!("hudbutton-{state}"),
+            game_ui::hud_button_file(cache_dir, state),
+        )
+    });
+    let hud_button = states(normal, hover, down);
     Some(Arc::new(Art {
         bars,
         separators,
         close,
+        hud_button,
     }))
+}
+
+/// A button's three states, if all were loaded.
+fn states(
+    normal: Option<egui::TextureHandle>,
+    hover: Option<egui::TextureHandle>,
+    down: Option<egui::TextureHandle>,
+) -> Option<Close> {
+    Some(Close {
+        normal: normal?,
+        hover: hover?,
+        down: down?,
+    })
 }
 
 /// How an item is dressed: its header bar, separator and name colour.
@@ -334,6 +351,47 @@ pub fn close_button(ui: &mut Ui, side: f32) -> Option<egui::Response> {
     let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     ui.painter().image(texture.id(), rect, full, Color32::WHITE);
     Some(response)
+}
+
+/// Paints the game's HUD button frame across `rect` for `response`'s
+/// state (pressed, hovered or `lit`: as hovered): its ends at their own
+/// shape, its middle stretched. False (nothing painted) without the art.
+pub fn paint_hud_button(ui: &Ui, rect: Rect, response: &egui::Response, lit: bool) -> bool {
+    let Some(f) = frame(ui.ctx()) else {
+        return false;
+    };
+    let Some(button) = f.art.hud_button.as_ref() else {
+        return false;
+    };
+    let texture = if response.is_pointer_button_down_on() {
+        &button.down
+    } else if lit || response.hovered() {
+        &button.hover
+    } else {
+        &button.normal
+    };
+    let [w, h] = texture.size().map(|v| v as f32);
+    let (from, to) = (
+        game_ui::SPIRAL.start as f32 / w,
+        game_ui::SPIRAL.end as f32 / w,
+    );
+    // Each end as wide, for the button's height, as it is in the art (no
+    // wider than half the button).
+    let scale = rect.height() / h;
+    let left_w = (from * w * scale).min(rect.width() / 2.0);
+    let right_w = ((1.0 - to) * w * scale).min(rect.width() / 2.0);
+    let painter = ui.painter_at(rect);
+    let uv = |a: f32, b: f32| Rect::from_min_max(pos2(a, 0.0), pos2(b, 1.0));
+    let left = Rect::from_min_size(rect.min, vec2(left_w, rect.height()));
+    let right = Rect::from_min_max(pos2(rect.right() - right_w, rect.top()), rect.max);
+    let middle = Rect::from_min_max(
+        pos2(left.right() - 0.5, rect.top()),
+        pos2(right.left() + 0.5, rect.bottom()),
+    );
+    painter.image(texture.id(), middle, uv(from, to), Color32::WHITE);
+    painter.image(texture.id(), left, uv(0.0, from), Color32::WHITE);
+    painter.image(texture.id(), right, uv(to, 1.0), Color32::WHITE);
+    true
 }
 
 #[cfg(test)]

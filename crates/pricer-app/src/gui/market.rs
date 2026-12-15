@@ -556,23 +556,35 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) ->
                         } else {
                             "Market at a glance (drag to move)"
                         });
-                    let fill = if open || response.hovered() {
-                        Color32::from_rgb(44, 38, 26)
+                    // The game's HUD button when its art is there, else a
+                    // plain gold-edged one.
+                    let game = super::look::paint_hud_button(ui, rect, &response, open);
+                    if !game {
+                        let fill = if open || response.hovered() {
+                            Color32::from_rgb(44, 38, 26)
+                        } else {
+                            Color32::from_rgb(22, 22, 27)
+                        };
+                        ui.painter().rect(
+                            rect,
+                            6.0,
+                            fill,
+                            egui::Stroke::new(1.0, Color32::from_rgb(120, 96, 50)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    let font = if game {
+                        egui::FontId::new(15.0, super::look::small_caps())
                     } else {
-                        Color32::from_rgb(22, 22, 27)
+                        egui::FontId::proportional(14.0)
                     };
-                    ui.painter().rect(
-                        rect,
-                        6.0,
-                        fill,
-                        egui::Stroke::new(1.0, Color32::from_rgb(120, 96, 50)),
-                        egui::StrokeKind::Inside,
-                    );
+                    // Lifted a little over the frame's glow along the bottom.
+                    let lift = if game { 1.5 } else { 0.0 };
                     ui.painter().text(
-                        rect.center(),
+                        rect.center() - egui::vec2(0.0, lift),
                         egui::Align2::CENTER_CENTER,
                         "Market",
-                        egui::FontId::proportional(14.0),
+                        font,
                         PRICE,
                     );
                     // How many favourites moved: a dot with the count.
