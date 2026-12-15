@@ -697,7 +697,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### The crafting simulator
 
-- [ ] (Harness, `craft_magic_ring`) Craft on a priced magic ring opens the
+- [x] (Harness, `craft_magic_ring`, 2026-12-15, with the whole suite: 51
+      of 51) Craft on a priced magic ring opens the
       simulator with its mod matched (Strength1, +6); Augmentation's list,
       Undo, a rolled Regal and a Chaos (remove picked, add rolled) work, and
       Craft of Exile's stand-in is asked once for the page and once for the
@@ -706,10 +707,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       simulator", on the taskbar with the app's icon), always on top; it
       loads within a few seconds the first time (the game's tables and
       Craft of Exile's file), at once after.
-- [ ] Craft of Exile's real data: the window credits its patch, and a few
-      real items open with every mod matched and the tier the game's copy
-      shows (`craft_real`, ignored test: POE2_CRAFT_GAME_FILES,
-      POE2_CRAFT_COE, POE2_CRAFT_ITEMS).
+- [x] (2026-12-15, `craft_real`, ignored test: POE2_CRAFT_GAME_FILES,
+      POE2_CRAFT_COE, POE2_CRAFT_ITEMS) Every one of Craft of Exile's 1,583
+      pooled mods renders in full; the user's real 1.0 items open with every
+      mod matched at the copy's tier. EE2's fixtures (older patches) keep 24
+      mods unmatched: essence and desecrated ones, and values or bases that
+      1.0 changed (crossbow attack speed, +7 projectile levels, bow flat
+      crit, wand chaos damage). They show as "not in the base's pool".
+- [ ] Real 1.0 endgame rares (weapons above all) open with every mod
+      matched: needs copies from the game.
 - [ ] Judgement: do the chances look like Craft of Exile's own simulator
       for the same item?
 
