@@ -1,5 +1,5 @@
 {
-  "about": "The crafting simulator: Craft on a priced magic ring opens it with its mod matched to the game's; an Augmentation's Add picks a mod, Undo takes it back, a Regal rolls one by the weights, a Chaos removes the picked mod and adds a rolled one; Craft of Exile's stand-in is asked once.",
+  "about": "The crafting simulator: Craft on a priced magic ring opens it with its mod matched to the game's; the orbs are buttons named for the harness, their names and uses on hover; an Augmentation's Add picks a mod, Undo takes it back, a Regal rolls one by the weights, a Chaos removes the picked mod and adds a rolled one; Craft of Exile's stand-in is asked once.",
   "needs": ["game"],
   "steps": [
     {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
@@ -13,6 +13,10 @@
     {"expect_state": {"path": "/craft/session/mods/0/id", "equals": "Strength1"}},
     {"expect_state": {"path": "/craft/session/mods/0/values/0", "equals": 6}},
     {"shot": "craft-opened.png"},
+    {"wait_ms": 1500},
+    {"hover": "Orb of Augmentation"},
+    {"expect_text": "Adds a modifier to a Magic item"},
+    {"shot": "craft-orb-hover.png"},
     {"click": "Orb of Augmentation"},
     {"expect_state": {"path": "/craft/session/ask", "equals": "Add"}},
     {"expect_text": "Prefixes"},

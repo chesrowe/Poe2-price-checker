@@ -852,7 +852,9 @@ impl App {
                         egui::ScrollArea::vertical()
                             .id_salt("craft in panel")
                             .max_height(SETTINGS_HEIGHT)
-                            .show(ui, |ui| craft::contents(ui, &mut self.craft, 320.0));
+                            .show(ui, |ui| {
+                                craft::contents(ui, &mut self.craft, &mut self.icons, 320.0)
+                            });
                         return None;
                     }
                     if matches!(open.content, Content::Settings) {
@@ -1454,6 +1456,9 @@ impl App {
         if self.craft.wants_data() {
             self.worker.craft_data(&self.config());
         }
+        if let Some(arts) = self.craft.wants_art() {
+            self.worker.pictures(arts);
+        }
         // A preview or harness run shows the simulator in the panel.
         if self.preview.is_some() || self.harness.is_some() {
             return;
@@ -1462,7 +1467,7 @@ impl App {
             self.craft_iconed = false;
             return;
         }
-        craft::window(ctx, &mut self.craft);
+        craft::window(ctx, &mut self.craft, &mut self.icons);
         if !self.craft_iconed
             && let Some(window) = win::find(craft::WINDOW_TITLE)
         {
