@@ -871,6 +871,13 @@ impl App {
         let stage = self.stage;
         let force_tooltip = self.preview.as_ref().and_then(|p| p.job().hover_row);
         let config = self.config();
+        let import_failed = self
+            .importer
+            .status
+            .strip_prefix("Import failed: ")
+            .map(str::to_owned);
+        let import_signed_in = self.importer.account.is_some();
+        let import_busy = self.importer.busy();
         let Some(open) = self.open.as_mut() else {
             return;
         };
@@ -987,6 +994,11 @@ impl App {
                             yours: open.yours.as_deref().unwrap_or_default(),
                             pob_saved: open.pob_saved.as_deref(),
                             pob: open.pob.as_ref(),
+                            import: panel::PobImport {
+                                signed_in: import_signed_in,
+                                busy: import_busy,
+                                failed: import_failed.clone(),
+                            },
                         },
                     )
                 })
@@ -1125,6 +1137,21 @@ impl App {
                     if harnessed || self.preview.is_some() {
                         open.content = Content::Craft;
                     }
+                }
+            }
+            Some(Action::ImportPob) if import_signed_in && !harnessed => {
+                let req = self.import_request(&config);
+                let waker = ctx.clone();
+                self.importer.import(req, move || waker.request_repaint());
+            }
+            // Not signed in (a scripted run never is): the Settings, where
+            // the sign-in is (drawn in the panel in a scripted run).
+            Some(Action::ImportPob) => {
+                if self.settings.is_none() {
+                    self.settings = Some(settings::Settings::new(&config, self.session.is_some()));
+                }
+                if harnessed {
+                    open.content = Content::Settings;
                 }
             }
             Some(Action::LiveAlert) => self.live_alert(),
@@ -1421,7 +1448,14 @@ impl eframe::App for App {
             }
             self.handle(message);
         }
-        self.importer.poll();
+        // A build just imported: the open panel compares with it again.
+        if self.importer.poll()
+            && let Some(open) = self.open.as_mut()
+        {
+            open.yours = None;
+            open.pob_saved = None;
+            open.pob = None;
+        }
         if let Some(s) = self.settings.as_mut() {
             s.pob_account.clone_from(&self.importer.account);
             s.pob_import_status.clone_from(&self.importer.status);

@@ -166,7 +166,40 @@ pub enum Action {
     MarkWaystone(Vec<String>, Option<Mark>),
     /// Open the item in the crafting simulator.
     Craft,
+    /// Import the character into the PoB build now (signed in), or open
+    /// the Settings to sign in.
+    ImportPob,
     Close,
+}
+
+/// The PoB import, as the panel shows it beside the build's gear.
+#[derive(Default)]
+pub struct PobImport {
+    /// Signed in to GGG: the button imports; else it opens the Settings.
+    pub signed_in: bool,
+    /// An import (or sign-in) is running.
+    pub busy: bool,
+    /// Why the last import failed.
+    pub failed: Option<String>,
+}
+
+/// "Import from game" beside the build's note: true when clicked.
+fn import_button(ui: &mut Ui, import: &PobImport) -> bool {
+    if import.busy {
+        ui.spinner();
+        ui.label(RichText::new("Importing...").small().color(MUTED));
+        return false;
+    }
+    let button = ui.small_button("Import from game");
+    if import.signed_in {
+        button.on_hover_text(
+            "Import your character's items, skills and passive tree into this build now \
+             (PoB's own import), then compare again",
+        )
+    } else {
+        button.on_hover_text("Sign in to GGG in Settings first (Path of Building import)")
+    }
+    .clicked()
 }
 
 /// Path of Building's own answer for the item, as the panel has it.
@@ -197,6 +230,7 @@ pub struct Beside<'a> {
     /// Which build that gear is from and when PoB saved it.
     pub pob_saved: Option<&'a str>,
     pub pob: Option<&'a PobCalc>,
+    pub import: PobImport,
 }
 
 pub fn draw(
@@ -213,6 +247,7 @@ pub fn draw(
         yours,
         pob_saved,
         pob,
+        import,
     } = beside;
     let mut action = match item.zip(super::look::current(ui.ctx())) {
         Some((item, dress)) => game_title(ui, item, art, icons, dress),
@@ -229,11 +264,27 @@ pub fn draw(
         }
         // So gear re-imported but not yet saved in PoB shows as old.
         if let Some(note) = pob_saved.filter(|_| !yours.is_empty()) {
-            ui.label(RichText::new(note).small().color(MUTED))
-                .on_hover_text(
-                    "The gear compared is what this build file holds. After importing \
-                     in Path of Building, save the build (Ctrl+S) to compare with it.",
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(note).small().color(MUTED))
+                    .on_hover_text(
+                        "The gear compared is what this build file holds. Import from \
+                         game updates it with your character's gear, as PoB's own import \
+                         does (or import in Path of Building and save, Ctrl+S).",
+                    );
+                if import_button(ui, &import) {
+                    action = action.take().or(Some(Action::ImportPob));
+                }
+            });
+            if let Some(why) = &import.failed {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("Import failed: {why}"))
+                            .small()
+                            .color(egui::Color32::from_rgb(232, 196, 104)),
+                    )
+                    .wrap(),
                 );
+            }
         }
         if let Some(pob) = pob {
             pob_says(ui, pob);
