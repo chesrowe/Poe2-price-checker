@@ -70,6 +70,8 @@ pub enum Content {
     Notice {
         text: String,
         url: Option<String>,
+        /// What the releases it brought changed (empty until GitHub says).
+        notes: Vec<pricer_core::update::Notes>,
         until: Instant,
     },
 }
@@ -237,10 +239,18 @@ pub fn draw(
         }
         // Drawn by the app itself (`market::contents`, `settings::contents`).
         Content::Market | Content::Settings | Content::Craft => None,
-        Content::Notice { text, url, .. } => {
+        Content::Notice {
+            text, url, notes, ..
+        } => {
             ui.label(RichText::new(text.as_str()).strong());
+            release_notes(ui, notes);
+            let link = if notes.is_empty() {
+                "What's new"
+            } else {
+                "Release notes on GitHub"
+            };
             url.as_ref()
-                .filter(|_| ui.link("What's new").clicked())
+                .filter(|_| ui.link(link).clicked())
                 .map(|u| Action::Open(u.clone()))
         }
         Content::Error(f) => {
@@ -2020,4 +2030,36 @@ fn bound(ui: &mut Ui, label: &str, bound: &mut Option<f64>, value: Option<f64>) 
             }
         }
     }
+}
+
+/// The tallest the release notes in the "Updated to" notice get before
+/// they scroll.
+const NOTES_HEIGHT: f32 = 360.0;
+
+/// What the releases an update brought changed: each release's bullets,
+/// under its version when there are several.
+fn release_notes(ui: &mut egui::Ui, notes: &[pricer_core::update::Notes]) {
+    if notes.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    egui::ScrollArea::vertical()
+        .id_salt("release_notes")
+        .max_height(NOTES_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for release in notes {
+                if notes.len() > 1 {
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(release.version.as_str()).weak());
+                }
+                for item in &release.items {
+                    ui.horizontal_top(|ui| {
+                        ui.label("•");
+                        ui.add(egui::Label::new(item.as_str()).wrap());
+                    });
+                }
+            }
+        });
+    ui.add_space(4.0);
 }

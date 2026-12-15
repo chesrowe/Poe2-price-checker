@@ -1,0 +1,86 @@
+{
+  "about": "After an update, the notice lists what each release since the old version changed (newest first, a release with nothing for users left out), stays up under the pointer, and links the release page.",
+  "steps": [
+    {
+      "updated": {
+        "from": "0.1.13",
+        "to": "0.1.16"
+      }
+    },
+    {
+      "expect_text": "Updated to version 0.1.16."
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/notes/0/version",
+        "equals": "v0.1.16"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/notes/1/version",
+        "equals": "v0.1.14"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/notes/2",
+        "exists": false
+      }
+    },
+    {
+      "expect_text": "worked out again after every orb"
+    },
+    {
+      "expect_text": "Prefix Modifier"
+    },
+    {
+      "expect_no_text": "Seventeen"
+    },
+    {
+      "expect_no_text": "Thirteen"
+    },
+    {
+      "expect_no_text": "Nothing you'd notice"
+    },
+    {
+      "expect_requests": {
+        "method": "GET",
+        "path": "/releases",
+        "count": 1
+      }
+    },
+    {
+      "shot": "update_notes.png"
+    },
+    {
+      "click": "Release notes on GitHub"
+    },
+    {
+      "expect_opened": "/releases/tag/v0.1.16"
+    },
+    {
+      "click": "x"
+    },
+    {
+      "wait_ms": 300
+    },
+    {
+      "updated": {
+        "to": "0.1.16"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/notes/0/version",
+        "equals": "v0.1.16"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/notes/1",
+        "exists": false
+      }
+    }
+  ]
+}

@@ -429,14 +429,8 @@ impl App {
             );
         }
         if crate::self_update::JUST_UPDATED.load(Ordering::Relaxed) {
-            app.notice(
-                format!("Updated to version {}.", pricer_net::VERSION),
-                Some(format!(
-                    "https://github.com/{}/releases/tag/v{}",
-                    pricer_net::update::REPO,
-                    pricer_net::VERSION
-                )),
-            );
+            let from = crate::self_update::FROM_VERSION.get().cloned();
+            app.updated(&config.contact_email, from, pricer_net::VERSION);
         }
         spawn_front_thread(Arc::clone(&shared), ctx.clone());
         spawn_hotkey_thread(shared, worker);
@@ -644,6 +638,22 @@ impl App {
                 }
                 self.restart_now = asked;
             }
+            ToUi::ReleaseNotes(notes) => {
+                if let Some(Open {
+                    content:
+                        Content::Notice {
+                            notes: shown,
+                            until,
+                            ..
+                        },
+                    ..
+                }) = &mut self.open
+                    && !notes.is_empty()
+                {
+                    *shown = notes;
+                    *until = (*until).max(Instant::now() + crate::self_update::NOTES_FOR);
+                }
+            }
             ToUi::InstallFailed(e) => {
                 if let Some(settings) = &mut self.settings {
                     settings.update_note = Some((format!("Couldn't update: {e}"), None));
@@ -689,8 +699,11 @@ impl App {
     fn restart(&mut self, ctx: &egui::Context) {
         self.restart_pending = false;
         let Some(exe) = &self.exe else { return };
-        let args =
-            crate::self_update::restart_args(std::env::args_os().skip(1), std::process::id());
+        let args = crate::self_update::restart_args(
+            std::env::args_os().skip(1),
+            std::process::id(),
+            pricer_net::VERSION,
+        );
         match std::process::Command::new(exe).args(args).spawn() {
             Ok(_) => {
                 tracing::info!("restarting into the update");
@@ -730,6 +743,24 @@ impl App {
         }
     }
 
+    /// Says the app was updated (from `from`, when known) to `to`, and asks
+    /// GitHub for what changed since, to show in the notice.
+    fn updated(&mut self, contact_email: &str, from: Option<String>, to: &str) {
+        let version = to.trim_start_matches(['v', 'V']);
+        self.notice(
+            format!("Updated to version {version}."),
+            Some(format!(
+                "https://github.com/{}/releases/tag/v{version}",
+                pricer_net::update::REPO,
+            )),
+        );
+        // Rule 5: nothing is asked without a contact.
+        if !contact_email.is_empty() {
+            self.worker
+                .release_notes(contact_email.to_owned(), from, version.to_owned());
+        }
+    }
+
     /// Shows a word from the app in the panel (unless a panel is open),
     /// for [`NOTICE_FOR`](crate::self_update::NOTICE_FOR).
     fn notice(&mut self, text: String, url: Option<String>) {
@@ -744,7 +775,12 @@ impl App {
         self.open = Some(Open::new(
             0,
             None,
-            Content::Notice { text, url, until },
+            Content::Notice {
+                text,
+                url,
+                notes: Vec::new(),
+                until,
+            },
             anchor,
         ));
     }
@@ -995,7 +1031,11 @@ impl App {
         if counting {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
-        if let Content::Notice { until, .. } = open.content {
+        if let Content::Notice { until, .. } = &mut open.content {
+            // Not closed under the pointer: someone is reading it.
+            if ctx.input(|i| i.pointer.has_pointer()) {
+                *until = (*until).max(Instant::now() + Duration::from_secs(5));
+            }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() && action.is_none() {
                 self.close();

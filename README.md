@@ -38,8 +38,12 @@ what GitHub publishes, and puts it in place of the running exe (the old one
 is kept as `poe2-pricer.exe.old` until the next start deletes it). It then
 restarts into the new version as soon as no price panel, Settings or Market
 window is open and no live alert is running. When it starts again, a small panel
-says "Updated to version x.y.z." with a "What's new" link to the release's
-notes, and closes by itself after 20 seconds. The tray icon's "Check for
+says "Updated to version x.y.z." and lists what changed: the "What's
+changed" bullets of every release since the version you had, newest first
+(one request to GitHub; without a contact email it shows only a "What's
+new" link). It stays up for 90 seconds once the notes are in, and as long
+as the pointer is on it; its x closes it, and "Release notes on GitHub"
+opens the full notes. The tray icon's "Check for
 updates" asks at once, and Settings then offers "Update now". Turn the
 automatic updates off with "Install updates by themselves" in Settings
 (`auto_update = false`). A build run from a Cargo `target` folder is never

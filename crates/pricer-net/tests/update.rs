@@ -35,6 +35,43 @@ async fn the_update_check_reads_the_newest_release_and_a_404_is_none() {
 }
 
 #[tokio::test]
+async fn the_release_list_is_one_request_with_its_notes() {
+    use wiremock::matchers::query_param;
+    let github = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/chesrowe/Poe2-price-checker/releases"))
+        .and(query_param("per_page", "30"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r###"[{"tag_name":"v0.2.0","html_url":"https://example.com/r/0.2.0",
+                 "body":"## What's changed\n- New.\n","assets":[]},
+                {"tag_name":"v0.1.9","html_url":"https://example.com/r/0.1.9","body":null}]"###,
+            "application/json",
+        ))
+        .expect(1)
+        .mount(&github)
+        .await;
+    let releases = pricer_net::update::releases("tester@example.com", &github.uri())
+        .await
+        .unwrap();
+    assert_eq!(releases.len(), 2);
+    let notes = pricer_core::update::notes_since(&releases, Some("0.1.9"), "0.2.0");
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].items, ["New."]);
+
+    let private = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&private)
+        .await;
+    assert!(
+        pricer_net::update::releases("tester@example.com", &private.uri())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn a_server_error_is_an_error_and_no_contact_sends_nothing() {
     let github = MockServer::start().await;
     Mock::given(method("GET"))

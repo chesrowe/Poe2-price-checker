@@ -472,6 +472,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       With Settings open it waits, and restarts once it is closed.
       Seen 2026-12-15: the Google Drive copy updated itself from 0.1.4 to
       0.1.5 (Ches confirmed it worked).
+- [ ] **Release notes in the "Updated to" panel**: after an automatic
+      update the panel lists the "What's changed" bullets of each release
+      since the old version (newest first) and stays up while the pointer
+      is on it. The first update into this version (from one that didn't
+      pass `--updated-from`) shows only the new release's own notes.
+      Partly automated: `scripts/harness/update_notes.json` against the
+      stand-in GitHub; the real restart needs a release after this one.
 - [ ] "Update now" in Settings after "Check for updates" finds a newer
       release: it downloads, installs and restarts at once.
 - [x] The updater on the Google Drive copy (`F:\Google Drive\My Drive\`):

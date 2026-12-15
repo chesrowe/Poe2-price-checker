@@ -24,8 +24,26 @@ pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30 *
 /// then says so.
 pub static JUST_UPDATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The hidden flag a restarted program is given: the version it replaces,
+/// so the "Updated to" notice can say what changed since.
+pub const UPDATED_FROM: &str = "--updated-from";
+
+/// Set by `main` when this start is the first since an update and the
+/// version it replaced is known.
+pub static FROM_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// How long the "Updated to" notice stays up.
 pub const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long it stays up once it has the release notes (and while the
+/// pointer is on it, a little longer each time).
+pub const NOTES_FOR: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Where the release notes are asked for: GitHub's API, or a stand-in
+/// (`POE2_PRICER_GITHUB_URL`, for the harness).
+pub fn github_url() -> String {
+    std::env::var("POE2_PRICER_GITHUB_URL")
+        .unwrap_or_else(|_| pricer_net::update::API_URL.to_owned())
+}
 
 fn with_suffix(exe: &Path, suffix: &str) -> PathBuf {
     let mut name = exe.as_os_str().to_owned();
@@ -127,21 +145,33 @@ pub fn clean_up(exe: &Path) -> bool {
 }
 
 /// The arguments to start the program again with: this run's own, less any
-/// earlier [`WAIT_FOR`], then [`WAIT_FOR`] this process.
-pub fn restart_args(args: impl IntoIterator<Item = OsString>, pid: u32) -> Vec<OsString> {
+/// earlier [`WAIT_FOR`] and [`UPDATED_FROM`], then [`WAIT_FOR`] this
+/// process and [`UPDATED_FROM`] this `version`.
+pub fn restart_args(
+    args: impl IntoIterator<Item = OsString>,
+    pid: u32,
+    version: &str,
+) -> Vec<OsString> {
     let mut out = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        if arg == WAIT_FOR {
+        if arg == WAIT_FOR || arg == UPDATED_FROM {
             args.next();
             continue;
         }
-        if !arg.to_str().is_some_and(|a| a.starts_with("--wait-for=")) {
+        let ours = arg.to_str().is_some_and(|a| {
+            [WAIT_FOR, UPDATED_FROM]
+                .iter()
+                .any(|flag| a.strip_prefix(flag).is_some_and(|v| v.starts_with('=')))
+        });
+        if !ours {
             out.push(arg);
         }
     }
     out.push(WAIT_FOR.into());
     out.push(pid.to_string().into());
+    out.push(UPDATED_FROM.into());
+    out.push(version.into());
     out
 }
 
@@ -228,11 +258,24 @@ mod tests {
 
     #[test]
     fn a_restart_keeps_the_arguments_and_waits_for_this_process() {
-        let args = ["--config", "c.toml", WAIT_FOR, "7", "--wait-for=8"].map(OsString::from);
+        let args = [
+            "--config",
+            "c.toml",
+            WAIT_FOR,
+            "7",
+            "--wait-for=8",
+            UPDATED_FROM,
+            "0.1.1",
+            "--updated-from=0.1.2",
+        ]
+        .map(OsString::from);
         assert_eq!(
-            restart_args(args, 42),
-            ["--config", "c.toml", WAIT_FOR, "42"].map(OsString::from)
+            restart_args(args, 42, "0.1.3"),
+            ["--config", "c.toml", WAIT_FOR, "42", UPDATED_FROM, "0.1.3"].map(OsString::from)
         );
-        assert_eq!(restart_args([], 1), [WAIT_FOR, "1"].map(OsString::from));
+        assert_eq!(
+            restart_args([], 1, "0.2.0"),
+            [WAIT_FOR, "1", UPDATED_FROM, "0.2.0"].map(OsString::from)
+        );
     }
 }
