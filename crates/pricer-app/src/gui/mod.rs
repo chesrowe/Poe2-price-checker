@@ -1327,6 +1327,16 @@ impl eframe::App for App {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique(panel::FORCE_FILLER_TOOLTIP), true));
         }
         while let Ok((id, answer)) = self.calc.answers.try_recv() {
+            if id & crate::pob_calc::CRAFT != 0 {
+                self.craft.pob_answered(
+                    id,
+                    match answer {
+                        Ok(a) => panel::PobCalc::Got(Box::new(a)),
+                        Err(e) => panel::PobCalc::Failed(e),
+                    },
+                );
+                continue;
+            }
             if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
                 open.pob = Some(match answer {
                     Ok(a) => panel::PobCalc::Got(Box::new(a)),
@@ -1444,6 +1454,27 @@ impl App {
         }
         if let Some(arts) = self.craft.wants_art() {
             self.worker.pictures(arts);
+        }
+        // Path of Building's numbers for the item as crafted, after each orb.
+        if let Some((id, item)) = self.craft.wants_pob() {
+            let config = self.config();
+            let build = self.pob.current(&config.pob_build).is_some();
+            match (build, self.pob.path()) {
+                (true, Some(path)) => {
+                    self.craft.pob.no_build = false;
+                    self.calc.ask(crate::pob_calc::Job {
+                        id,
+                        pob_dir: config.pob_dir.clone(),
+                        calc_dir: self.paths.cache_dir.join("pob-calc"),
+                        build: path.to_owned(),
+                        item: Some(item),
+                    });
+                }
+                _ => {
+                    self.craft.pob.no_build = true;
+                    self.craft.pob.answer = None;
+                }
+            }
         }
         // A preview or harness run shows the simulator in the panel.
         if self.preview.is_some() || self.harness.is_some() {

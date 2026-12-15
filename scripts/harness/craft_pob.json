@@ -1,0 +1,30 @@
+{
+  "about": "Path of Building in the crafting simulator: the item as checked is asked about at once; after an Augmentation and a Regal, PoB is asked again about the item as crafted (a Magic, then a Rare copy with the new mods), and its DPS line shows under the item.",
+  "needs": ["game", "pob"],
+  "steps": [
+    {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
+    {"wait": "ready"},
+    {"click": "Craft"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/craft/session/base", "equals": "Iron Ring"}},
+    {"expect_state": {"path": "/craft/pob_no_build", "equals": false}},
+    {"expect_state": {"path": "/craft/pob_item", "contains": "Rarity: Magic"}},
+    {"expect_state": {"path": "/craft/pob/slots/0/slot", "equals": "Ring 1"}},
+    {"expect_state": {"path": "/craft/pob/build/dps", "exists": true}},
+    {"expect_text": "PoB, Ring 1"},
+    {"click": "Orb of Augmentation"},
+    {"click": {"label": "Add", "nth": 0}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/craft/pob_item", "contains": "{ Prefix Modifier"}},
+    {"expect_state": {"path": "/craft/pob/slots/0/slot", "equals": "Ring 1"}},
+    {"click": "Regal Orb"},
+    {"click": "Roll"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/craft/pob_item", "contains": "Rarity: Rare"}},
+    {"expect_state": {"path": "/craft/pob/slots/1/slot", "equals": "Ring 2"}},
+    {"expect_text": "PoB, Ring 2"},
+    {"hover": "PoB, Ring 1"},
+    {"expect_text": "Path of Building, for"},
+    {"shot": "craft-pob.png"}
+  ]
+}
