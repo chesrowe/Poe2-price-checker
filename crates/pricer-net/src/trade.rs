@@ -134,7 +134,12 @@ fn load_limiters(disk: &DiskCache, base: &str) -> HashMap<Policy, Limiter> {
 }
 
 /// Keeps `limiters` on disk for the next program; other sites' are kept.
-fn save_limiters(disk: &DiskCache, base: &str, limiters: &HashMap<Policy, Limiter>, now: Instant) {
+fn save_limiters(
+    disk: &DiskCache,
+    base: &str,
+    limiters: &HashMap<Policy, Limiter>,
+    now: Instant,
+) -> std::io::Result<()> {
     let wall = SystemTime::now();
     let mut saved: SavedLimits = disk
         .read_file(LIMITS_FILE)
@@ -150,9 +155,10 @@ fn save_limiters(disk: &DiskCache, base: &str, limiters: &HashMap<Policy, Limite
     let written = serde_json::to_vec(&saved)
         .map_err(std::io::Error::other)
         .and_then(|bytes| disk.write_file(LIMITS_FILE, &bytes));
-    if let Err(e) = written {
+    if let Err(e) = &written {
         tracing::warn!(error = %e, "the rate limits could not be saved");
     }
+    written
 }
 
 /// One site's limiters, shared by every client of it in this program.
@@ -268,7 +274,7 @@ async fn answer(
             b.saturating_duration_since(Instant::now())
         });
         if let Some(disk) = &disk {
-            save_limiters(disk, &base, &limiters, now);
+            let _ = save_limiters(disk, &base, &limiters, now);
         }
         retry_in
     };
@@ -432,6 +438,17 @@ impl HttpTradeClient {
                 return Err(NetError::Penalized {
                     service: SERVICE,
                     retry_in: until - now,
+                });
+            }
+            // The next run must be able to learn of this request and of a
+            // 429 it may bring (rule 4): if the limits can't be kept, it
+            // isn't sent.
+            if let Some(disk) = &self.disk
+                && let Err(e) = save_limiters(disk, self.base.as_str(), &limiters, now)
+            {
+                return Err(NetError::CacheUnwritable {
+                    service: SERVICE,
+                    message: format!("{}: {e}", disk.dir().display()),
                 });
             }
         }

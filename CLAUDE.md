@@ -103,6 +103,8 @@ crates/
     dat.rs, tables.rs                  .datc64 tables; the layouts read, checked on known rows
   pricer-app/    the program `poe2-pricer`
     main.rs, check.rs                  CLI
+    logging.rs                         stderr and the log file; the socket's
+                                       trace lines (the session) kept out
     game_log.rs                        `log`: the game's log, shown
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`

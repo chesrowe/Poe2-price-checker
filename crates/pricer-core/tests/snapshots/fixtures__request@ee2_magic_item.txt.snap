@@ -1,5 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
+assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_magic_item.txt
 ---
@@ -41,7 +42,7 @@ input_file: fixtures/items/ee2_magic_item.txt
       "equipment_filters": {
         "filters": {
           "pdps": {
-            "min": 57
+            "min": 69
           }
         }
       },

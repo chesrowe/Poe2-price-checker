@@ -1,5 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
+assertion_line: 212
 expression: request
 input_file: fixtures/items/magic_low_level_dagger.txt
 ---
@@ -28,7 +29,7 @@ input_file: fixtures/items/magic_low_level_dagger.txt
       "equipment_filters": {
         "filters": {
           "pdps": {
-            "min": 9
+            "min": 10
           }
         }
       },

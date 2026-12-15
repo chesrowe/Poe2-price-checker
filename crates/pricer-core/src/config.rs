@@ -369,16 +369,19 @@ impl Config {
 /// Whether `email` can go in the User-Agent as a contact: `local@host`, visible
 /// ASCII only, nothing that would break the header's parenthesised comment.
 /// Whether a hotkey as written (`Ctrl+Alt+C`, `alt + control + KeyC`) is
-/// the copy keys the app sends: exactly Ctrl and Alt, and C.
+/// the copy keys the app sends: exactly Ctrl and Alt, and C. Every
+/// spelling global-hotkey (0.11, on Windows) reads as those, folded the way
+/// it folds them (`to_uppercase`).
 pub fn is_copy_keys(hotkey: &str) -> bool {
     let mut ctrl = false;
     let mut alt = false;
     let mut c = false;
-    for part in hotkey.split('+').map(|p| p.trim().to_ascii_lowercase()) {
+    for part in hotkey.split('+').map(|p| p.trim().to_uppercase()) {
         match part.as_str() {
-            "ctrl" | "control" | "cmdorctrl" | "commandorcontrol" => ctrl = true,
-            "alt" | "option" => alt = true,
-            "c" | "keyc" => c = true,
+            "CTRL" | "CONTROL" | "COMMANDORCONTROL" | "COMMANDORCTRL" | "CMDORCTRL"
+            | "CMDORCONTROL" => ctrl = true,
+            "ALT" | "OPTION" => alt = true,
+            "C" | "KEYC" => c = true,
             _ => return false,
         }
     }
@@ -556,7 +559,18 @@ overlay_timeout_secs = 8
 
     #[test]
     fn the_copy_keys_are_refused_as_the_hotkey() {
-        for copy in ["Ctrl+Alt+C", "alt + control + KeyC", "CmdOrCtrl+Option+c"] {
+        // Every spelling global-hotkey 0.11 reads as Ctrl, Alt and C, in its
+        // own case folding (`to_uppercase`: a dotless "ı" is an I to it).
+        for copy in [
+            "Ctrl+Alt+C",
+            "alt + control + KeyC",
+            "CmdOrCtrl+Option+c",
+            "CommandOrCtrl+Alt+C",
+            "CmdOrControl+Alt+C",
+            "Alt+CmdOrControl+KeyC",
+            "Ctrl+CommandOrCtrl+Option+c",
+            "Ctrl+Opt\u{131}on+C",
+        ] {
             assert!(is_copy_keys(copy), "{copy}");
             let toml = format!("hotkey = \"{copy}\"\n");
             assert!(

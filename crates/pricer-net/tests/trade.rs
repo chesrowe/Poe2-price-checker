@@ -505,6 +505,40 @@ async fn a_429_is_kept_even_if_its_check_was_stopped() {
     assert!(matches!(next, Err(NetError::Penalized { .. })), "{next:?}");
 }
 
+/// A cache folder that can't be written: a 429's wait couldn't be kept for
+/// the next run, which would search again during the penalty, so nothing
+/// is sent (rule 4). Fifth audit, finding 4.
+#[tokio::test]
+async fn nothing_is_searched_when_the_limits_cant_be_kept() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(
+            with_limits(ResponseTemplate::new(429), "trade-search-request-limit")
+                .insert_header("Retry-After", "60"),
+        )
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let blocker = dir.path().join("blocker");
+    std::fs::write(&blocker, "a file where the folder goes").unwrap();
+    // Three runs, one after another: each a client of its own.
+    for _run in 0..3 {
+        let trade = HttpTradeClient::new(
+            CONTACT,
+            &server.uri(),
+            Some(DiskCache::new(blocker.join("trade"))),
+        )
+        .unwrap();
+        let err = trade
+            .search("Standard", &request("Recurve Bow"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, NetError::CacheUnwritable { .. }), "{err:?}");
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn two_clients_of_one_site_share_its_limits() {
     let server = MockServer::start().await;

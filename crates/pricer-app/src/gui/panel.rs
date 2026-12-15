@@ -1348,10 +1348,17 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan, icons: &mut Icons) {
                 pricer_core::query::DpsKind::Pdps => "Physical DPS",
                 pricer_core::query::DpsKind::Edps => "Elemental DPS",
             };
-            ui.checkbox(
+            let at_q20 = dps.kind == pricer_core::query::DpsKind::Pdps;
+            let checkbox = ui.checkbox(
                 &mut dps.enabled,
                 format!("{name} ({})", amount_text(dps.value)),
             );
+            if at_q20 {
+                checkbox.on_hover_text(
+                    "At 20% quality, as the trade site compares it (the item's own when it has more, or can't be changed)",
+                );
+                ui.label(RichText::new("at q20").small().color(MUTED));
+            }
             ui.label("min");
             ui.add(egui::DragValue::new(&mut dps.min).speed(1.0));
         });

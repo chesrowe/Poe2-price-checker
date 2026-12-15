@@ -1,5 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
+assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_fractured_item.txt
 ---
@@ -85,7 +86,7 @@ input_file: fixtures/items/ee2_fractured_item.txt
       "equipment_filters": {
         "filters": {
           "pdps": {
-            "min": 561
+            "min": 562
           }
         }
       },

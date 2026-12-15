@@ -124,7 +124,9 @@ The list is `pricer_core::filler`, kept short: mods some builds pay for
 (accuracy, mana regeneration, charges, ailment threshold) aren't on it. A magic or rare armour piece gets armour, evasion and energy shield
 filters, on, at 20% quality as the trade site compares them (EE2's rule: a
 lower quality is scaled up to 20, never down, and a corrupted item keeps its
-own). A magic or rare item that can still be crafted on (not corrupted,
+own). A weapon's physical DPS filter is at 20% quality the same way, each end
+of its damage scaled and rounded, as the site's own number is (elemental DPS
+is as it is). A magic or rare item that can still be crafted on (not corrupted,
 mirrored, sanctified or unidentified) gets "N Empty Prefix Modifiers" and
 "N Empty Suffix Modifiers" filters for the room it has (EE2's "has empty
 prefix/suffix"): off at first, ticked they find listings with at least one
@@ -214,8 +216,12 @@ game's log format (a short session, or lines of your own) for `log --follow`
 to read.
 
 Pass `--config <path>` to any command to use another config file, and
-`--cache-dir <path>` to keep downloaded data elsewhere. `POE2_PRICER_LOG=debug`
-shows what the program does.
+`--cache-dir <path>` to keep downloaded data elsewhere. The cache folder must
+be writable: the trade site's rate limits and poe.ninja's hourly budget are
+kept there for the next run, so if they can't be, nothing is sent and the
+error says so. `POE2_PRICER_LOG=debug` shows what the program does (even at
+`trace`, the WebSocket library's own trace lines, which would hold the live
+search's session cookie, are left out).
 
 How `check` prices an item: currency, stackables, uncut gems and lineage
 supports come from poe.ninja's exchange overviews, and uniques from its unique

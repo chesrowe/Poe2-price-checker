@@ -3083,6 +3083,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "tracing-log",
  "tracing-subscriber",
  "tray-icon",
  "windows 0.101.0",
