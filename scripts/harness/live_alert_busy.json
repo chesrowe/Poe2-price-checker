@@ -1,12 +1,13 @@
 {
-  "about": "A live alert announcing 30 listings at once: the socket stays open, 20 wait to be fetched and the rest are counted as not fetched.",
+  "about": "A live alert announcing 30 listings at once (tokens, each its own fetch): the socket stays open, 20 wait to be fetched and the rest are counted as not fetched.",
   "live": true,
   "steps": [
     {
       "mock": {
         "live": {
           "new": 30,
-          "hold_ms": 30000
+          "hold_ms": 30000,
+          "tokens": 1
         }
       }
     },

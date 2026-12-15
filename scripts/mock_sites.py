@@ -161,9 +161,11 @@ EXTRA_MOD = "14% increased Cast Speed"
 ROLLS = [(1.0, 1.0), (1.15, 1.15), (0.8, 0.8), (1.2, 0.8)]
 
 
-def like_item(text, i):
+def like_item(text, i, dearer_mod=None):
     """The fields of a listed copy of the item `text` (the game's copy), its
-    mod numbers scaled by `ROLLS[i % 4]`."""
+    mod numbers scaled by `ROLLS[i % 4]`. With `dearer_mod`, the cheaper
+    listings lack the item's own mods holding that text, so it is one of
+    the item's mods that "moves the price"."""
     lines = [l.strip() for l in text.splitlines()]
     name, base = "", ""
     top = lines[: lines.index("--------")] if "--------" in lines else lines[:4]
@@ -189,7 +191,8 @@ def like_item(text, i):
         return re.sub(r"\d+(\.\d+)?", lambda m: f"{float(m.group()) * factor:g}"
                       if "." in m.group() else str(round(int(m.group()) * factor)), line)
 
-    explicit = [scale(m, first if n == 0 else rest) for n, m in enumerate(mods)]
+    explicit = [scale(m, first if n == 0 else rest) for n, m in enumerate(mods)
+                if not (dearer_mod and dearer_mod in m and i < DEARER_FROM)]
     # The dearer listings (from the tenth, 60 exalted up) have one mod more,
     # so the panel's "What moves the price" has something to show.
     if i >= DEARER_FROM and not any("Cast Speed" in m for m in mods):
@@ -228,13 +231,15 @@ class Mock:
         self.priced_in = None
         # The item text being priced: listings copy its mods (see the docstring).
         self.like = None
+        # One of its mods only the dearer listings have (see `like_item`).
+        self.dearer_mod = None
         # Every request the app sent, for `GET /__mock/requests`.
         self.seen = []
         # Answers to give instead (see `control`).
         self.faults = []
         # The live socket: how many listings it announces at once, and how
         # long it stays open after (see `control`).
-        self.live = {"new": 3, "hold_ms": 5000}
+        self.live = {"new": 3, "hold_ms": 5000, "tokens": 0}
 
     def control(self, change):
         """`POST /__mock/set`, from a harness script's `mock` step: any of
@@ -247,8 +252,12 @@ class Mock:
         `times` times (always if none), with `status` after
         `delay_ms`; a 429 says `retry_after` in Retry-After and the rate
         limit state; `html` sends a page instead of JSON (a challenge).
-        `live`: `{"new": 3, "hold_ms": 5000}`, how many listings the next
-        live sockets announce at once, and how long each stays open after."""
+        `live`: `{"new": 3, "hold_ms": 5000, "tokens": 0}`, how many listings
+        the next live sockets announce at once, how long each stays open
+        after, and whether they come as the real site sends them now
+        (`tokens: 1`: `{"result": [...]}`, each fetched alone with the
+        session) or as ids (`{"new": [...]}`). `dearer_mod`: a text; the
+        item's own mods holding it are left off the cheaper listings."""
         with self.lock:
             if "scenario" in change:
                 if change["scenario"] not in SCENARIOS:
@@ -258,10 +267,12 @@ class Mock:
                     self.results = 0
             if "results" in change:
                 self.results = int(change["results"])
+            if "dearer_mod" in change:
+                self.dearer_mod = change["dearer_mod"] or None
             if change.get("forget"):
                 self.seen = []
             if "live" in change:
-                unknown = set(change["live"]) - {"new", "hold_ms"}
+                unknown = set(change["live"]) - {"new", "hold_ms", "tokens"}
                 if unknown:
                     raise ValueError(f"live knows no {sorted(unknown)}")
                 self.live.update({k: int(v) for k, v in change["live"].items()})
@@ -313,7 +324,7 @@ class Mock:
             i = int(id_.lstrip("L"))
             item = copy.deepcopy(items[i % len(items)])
             if self.like:
-                item.update(like_item(self.like, i))
+                item.update(like_item(self.like, i, self.dearer_mod))
             item["id"] = id_
             out.append(
                 {"id": id_, "listing": listing(i, now, self.scenario, self.priced_in), "item": item}
@@ -418,7 +429,9 @@ class Mock:
                     return self.mock_api("GET")
                 if "/api/trade2/live/" in p:
                     return self.live()
-                mock.note("GET", self.path, b"")
+                # Whether a session came (a live listing's token fetch), never what.
+                mock.note("GET", self.path,
+                          b'{"cookie": "sent"}' if self.headers.get("Cookie") else b"")
                 if self.faulted("GET"):
                     return
                 if p.startswith("/poe2/api/economy/"):
@@ -464,7 +477,8 @@ class Mock:
                     live = dict(mock.live)
                 frame('{"auth":true}')
                 time.sleep(0.5)
-                frame(json.dumps({"new": [f"L{i}" for i in range(live["new"])]}))
+                ids = [f"L{i}" for i in range(live["new"])]
+                frame(json.dumps({"result": ids} if live["tokens"] else {"new": ids}))
                 time.sleep(live["hold_ms"] / 1000)
                 try:
                     self.wfile.write(bytes([0x88, 0]))

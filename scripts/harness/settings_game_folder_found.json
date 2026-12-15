@@ -14,7 +14,10 @@
       "wait": "ready"
     },
     {
-      "expect_text": "found: "
+      "expect_state": {
+        "path": "/settings/game_found",
+        "contains": "found: "
+      }
     }
   ]
 }

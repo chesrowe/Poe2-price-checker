@@ -100,7 +100,7 @@ pub fn look_for_game() {
 }
 
 /// The grey text under the game folder field.
-fn game_found() -> String {
+pub(super) fn game_found() -> String {
     GAME_FOUND
         .get()
         .cloned()

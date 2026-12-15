@@ -11,7 +11,10 @@
       "expect_text": "Waystone check"
     },
     {
-      "click": "·"
+      "click": {
+        "label": "·",
+        "role": "Button"
+      }
     },
     {
       "expect_state": {

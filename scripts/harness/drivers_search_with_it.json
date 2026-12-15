@@ -1,9 +1,14 @@
 {
-  "about": "What moves the price: \"Search with it\" turns that mod's filter on and searches again.",
+  "about": "What moves the price: a mod of the item's own that only the dearer listings have (its filter off) offers \"Search with it\", which turns that filter on and searches again.",
   "needs": [
     "lists"
   ],
   "steps": [
+    {
+      "mock": {
+        "dearer_mod": "Light Radius"
+      }
+    },
     {
       "price": "../../fixtures/items/ee2_wand_rare_item.txt"
     },
@@ -34,6 +39,14 @@
       "expect_requests": {
         "method": "POST",
         "path": "/search",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "stat_1263695895",
         "count": 1
       }
     },

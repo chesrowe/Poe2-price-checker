@@ -1,12 +1,13 @@
 {
-  "about": "A live alert at the stand-in: it goes live with the cookie, its listings are fetched and listed; Live alert again keeps it; Stop and Reopen; Forget stops it; a new session stops it.",
+  "about": "A live alert at the stand-in: it goes live with the cookie, each announced token is fetched with the session and listed; Live alert again keeps it; Stop and Reopen; Forget stops it; a new session stops it.",
   "live": true,
   "steps": [
     {
       "mock": {
         "live": {
           "new": 3,
-          "hold_ms": 60000
+          "hold_ms": 60000,
+          "tokens": 1
         }
       }
     },
@@ -43,8 +44,16 @@
     {
       "expect_requests": {
         "path": "/live/",
-        "contains": "\"cookie\": \"sent\"",
+        "contains": "\"cookie\":\"sent\"",
         "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "GET",
+        "path": "/fetch/L",
+        "contains": "\"cookie\":\"sent\"",
+        "count": 3
       }
     },
     {
