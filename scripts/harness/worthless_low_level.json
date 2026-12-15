@@ -1,5 +1,5 @@
 {
-  "about": "A low-level item whose listings mostly ask a token price is worthless, not price-fixed; a high-level one with the same listings is price fixing.",
+  "about": "A low-level item whose listings mostly ask a token price is worthless, not price-fixed, and says \"Worthless\" where its worth would be; a high-level one with the same listings is price fixing.",
   "scenario": "fixed",
   "steps": [
     {"price": "../../fixtures/items/magic_low_level_dagger.txt"},
@@ -9,12 +9,14 @@
     {"expect_state": {"path": "/panel/content/quote/summary/worthless", "equals": true}},
     {"expect_state": {"path": "/panel/content/quote/summary/price_fixed", "equals": false}},
     {"expect_text": "Worthless: a low-level item (item level 3)"},
+    {"expect": {"label": "Worthless", "exact": true}},
     {"expect_no_text": "likely price fixing"},
     {"price": "../../fixtures/items/ee2_rare_item.txt"},
     {"wait": "ready"},
     {"click": "Search"},
     {"wait": "ready"},
     {"expect_state": {"path": "/panel/content/quote/summary/worthless", "equals": false}},
-    {"expect_text": "likely price fixing"}
+    {"expect_text": "likely price fixing"},
+    {"expect_gone": {"label": "Worthless", "exact": true}}
   ]
 }

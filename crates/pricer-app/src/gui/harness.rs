@@ -28,6 +28,7 @@
 //!   {"wait_ms": 500},
 //!   {"hover": "Gain 75 Life"},        // the pointer onto a widget, then the tooltip's delay
 //!   {"click": "Search"},              // or {"click": {"label": "x", "nth": 1}}
+//!                                     // ("exact": true: the whole text, not a part of it)
 //!   {"click": {"role": "TextInput", "nth": 2}},  // text boxes have no label: by role
 //!   {"move_to": [40, 60]}, {"click_at": [40, 60]},
 //!   {"scroll": [0, -120]},            // the wheel, where the pointer is (negative: down)
@@ -132,6 +133,9 @@ pub struct Spec {
     /// The nth match, top to bottom (0 is the first).
     #[serde(default)]
     nth: usize,
+    /// Only a widget whose whole text is `label`, never one that holds it.
+    #[serde(default)]
+    exact: bool,
 }
 
 impl Target {
@@ -153,6 +157,13 @@ impl Target {
         match self {
             Target::Label(_) => 0,
             Target::Spec(spec) => spec.nth,
+        }
+    }
+
+    fn exact(&self) -> bool {
+        match self {
+            Target::Label(_) => false,
+            Target::Spec(spec) => spec.exact,
         }
     }
 
@@ -782,7 +793,7 @@ pub fn find<'a>(widgets: &'a [Widget], target: &Target) -> Option<&'a Widget> {
         .copied()
         .filter(|w| w.texts().any(|t| t == want))
         .collect();
-    let matches = if exact.is_empty() {
+    let matches = if exact.is_empty() && !target.exact() {
         let lower = want.to_lowercase();
         of_role
             .into_iter()
@@ -2164,6 +2175,7 @@ mod tests {
                 label: label.map(Into::into),
                 role: role.map(Into::into),
                 nth,
+                exact: false,
             })
         };
         let y = |t: Target| find(&ws, &t).and_then(|w| w.bounds).map(|b| b[1]);
@@ -2180,6 +2192,18 @@ mod tests {
         assert_eq!(y(spec(Some("search"), Some("CheckBox"), 0)), Some(50.0));
         assert_eq!(y(spec(None, Some("Slider"), 0)), None);
         assert_eq!(y(Target::Label("Nope".into())), None);
+        // Exact: the whole text or nothing, never one holding it.
+        let exact = |label: &str| {
+            Target::Spec(Spec {
+                label: Some(label.into()),
+                role: None,
+                nth: 0,
+                exact: true,
+            })
+        };
+        assert_eq!(y(exact("Search")), Some(20.0));
+        assert_eq!(y(exact("search more")), Some(50.0));
+        assert_eq!(y(exact("more")), None);
         assert_eq!(ws[1].centre(), Some(egui::pos2(5.0, 25.0)));
         assert_eq!(
             spec(Some("min"), Some("Button"), 2).label(),
