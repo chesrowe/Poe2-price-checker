@@ -84,7 +84,7 @@ pub fn resize_edges(ui: &mut Ui) {
     let window = ctx.content_rect();
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Foreground,
-        egui::Id::new("window outline"),
+        egui::Id::unique("window outline"),
     ))
     .rect_stroke(
         window,
@@ -96,7 +96,7 @@ pub fn resize_edges(ui: &mut Ui) {
         return;
     }
     for (direction, rect, cursor) in handles(window) {
-        let id = egui::Id::new("resize").with(format!("{direction:?}"));
+        let id = egui::Id::unique("resize").with(format!("{direction:?}"));
         let response = ui.interact(rect, id, Sense::drag()).on_hover_cursor(cursor);
         if response.drag_started() {
             ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
