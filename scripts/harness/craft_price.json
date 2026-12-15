@@ -1,0 +1,32 @@
+{
+  "about": "The crafting simulator's prices: the panel's price is the item's as found (no search of its own); a crafted item is priced by a trade search once it rests, and each state only once (Undo, or the same mod again, asks nothing).",
+  "needs": ["game"],
+  "steps": [
+    {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
+    {"wait": "ready"},
+    {"mock": {"forget": true}},
+    {"click": "Craft"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/craft/price/found/matching", "exists": true}},
+    {"expect_state": {"path": "/craft/price/asked", "equals": 0}},
+    {"expect_text": "As found"},
+    {"expect_text": "use an orb to see what it would be worth"},
+    {"click": "Orb of Augmentation"},
+    {"click": {"label": "Add", "nth": 0}},
+    {"expect_state": {"path": "/craft/session/ask", "equals": "Orb"}},
+    {"expect_state": {"path": "/craft/price/now", "equals": "waiting"}},
+    {"expect_state": {"path": "/craft/price/now/matching", "exists": true}},
+    {"expect_state": {"path": "/craft/price/asked", "equals": 1}},
+    {"expect_requests": {"method": "POST", "path": "/search", "min": 1}},
+    {"wait": "ready"},
+    {"shot": "craft-price.png"},
+    {"click": "Undo"},
+    {"wait_ms": 3000},
+    {"expect_state": {"path": "/craft/price/now/matching", "exists": true}},
+    {"click": "Orb of Augmentation"},
+    {"click": {"label": "Add", "nth": 0}},
+    {"wait_ms": 3000},
+    {"expect_state": {"path": "/craft/price/now/matching", "exists": true}},
+    {"expect_state": {"path": "/craft/price/asked", "equals": 1}}
+  ]
+}

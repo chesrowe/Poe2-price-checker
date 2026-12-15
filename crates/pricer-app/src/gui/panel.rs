@@ -805,7 +805,7 @@ fn age(age: Duration) -> String {
     }
 }
 
-const SURE: Color32 = Color32::from_rgb(120, 200, 120);
+pub(super) const SURE: Color32 = Color32::from_rgb(120, 200, 120);
 const UNSURE: Color32 = Color32::from_rgb(230, 190, 90);
 
 /// The headline: what the item would likely sell for, how fast, and how sure

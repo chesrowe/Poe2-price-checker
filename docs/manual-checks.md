@@ -731,6 +731,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game: an omen does what the simulator does (Whittling takes the
       lowest-level modifier; Sinistral Alchemy gives three prefixes).
       Not automated: needs a person crafting in game.
+- [ ] (Harness, `craft_price`) Prices: the panel's price shows as the
+      item's "As found" without a search of its own; after an
+      Augmentation the crafted item is priced by one trade search once it
+      rests; Undo and the same mod again ask nothing more. Needs the
+      game's files.
+- [ ] On real weapons and armour, a crafted item's worked-out damage,
+      attack speed and defences match what the game shows after the same
+      craft (within a point or so: the base is taken back out of the
+      copy's rounded numbers). Not automated: needs a person crafting in
+      game.
 - [ ] In the overlay: Craft opens a window of its own ("Crafting
       simulator", on the taskbar with the app's icon), always on top; it
       loads within a few seconds the first time (the game's tables and
