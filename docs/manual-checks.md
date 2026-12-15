@@ -323,7 +323,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       publishes release vx.y.z with the zip; a docs-only merge makes none.
 - [ ] "Check for updates" in the tray: with a newer release it offers the
       release page; on the newest it says so.
-- [ ] **Automatic updates** (once two releases carry the bare exe): run
+- [x] **Automatic updates** (once two releases carry the bare exe): run
       the older release's exe from a writable folder outside any `target`
       folder, with a contact email set. Within a minute (no panel or
       Settings open) it replaces itself and restarts: a panel says
@@ -331,10 +331,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       closes after 20 s, the tray icon's tooltip shows the new version, the log says "update installed"
       then (in the new run) "updated", and `poe2-pricer.exe.old` is gone.
       With Settings open it waits, and restarts once it is closed.
+      Seen 2026-12-15: the Google Drive copy updated itself from 0.1.4 to
+      0.1.5 (Ches confirmed it worked).
 - [ ] "Update now" in Settings after "Check for updates" finds a newer
       release: it downloads, installs and restarts at once.
-- [ ] The updater on the Google Drive copy (`F:\Google Drive\My Drive\`):
+- [x] The updater on the Google Drive copy (`F:\Google Drive\My Drive\`):
       Drive's folder lets a running exe be renamed, or the log says why not.
+      It does (2026-12-15, 0.1.4 to 0.1.5).
 - [ ] A fresh machine: unzip, run, Settings opens with the welcome line.
 - [x] Live alerts, offline: `preview --live` against the stand-in opens
       the socket with a cookie, the site's Origin and the app's User-Agent,
