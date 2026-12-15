@@ -395,7 +395,9 @@ watches it for new listings, which appear in Market at a glance's "Live"
 tab (newest first: price, item, seller; the Market button's dot counts
 them). The trade site only does this for a logged-in account, so it needs
 your **POESESSID** (the session cookie of pathofexile.com, from your
-browser): paste it in Settings' "Live search alerts". Anyone with it can
+browser): paste it in Settings' "Live search alerts", whose "How to get
+your POESESSID" walks through finding it (log in, F12, the cookie's value;
+Chrome, Edge and Firefox) and opens the login page. Anyone with it can
 act as you on pathofexile.com, and GGG's terms don't allow giving it to
 tools; it's your account and your call. It is stored encrypted for your
 Windows account (DPAPI, `session.dat` beside the cache folder), never in
