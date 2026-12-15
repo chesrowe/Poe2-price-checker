@@ -203,6 +203,19 @@ pub enum Step {
     ExpectNoLog(String),
     /// Writes the log lines so far to a file.
     Log(PathBuf),
+    /// Turns real global hotkeys on for this run (a harness run has none)
+    /// and makes this the hotkey, as the overlay does at its start. The
+    /// harness never presses it.
+    Hotkeys(String),
+    /// Holds a hotkey from outside the app (another manager, as another
+    /// program would), so the app finds it taken.
+    HoldHotkey(String),
+    /// Edits keys in the config file on disk, as by hand in an editor while
+    /// the app runs (single-line keys only). Not the running app's config.
+    EditConfigFile(serde_json::Map<String, serde_json::Value>),
+    /// A made-up POESESSID for this run, in memory only (a `"live": true`
+    /// script against the stand-in sites only).
+    Session(String),
 }
 
 /// A check on what the app sent the stand-in sites: the requests of a
@@ -371,7 +384,13 @@ fn short_json(v: &serde_json::Value) -> String {
 #[serde(untagged)]
 enum ScriptFile {
     Steps(Vec<Step>),
-    Wrapped { steps: Vec<Step> },
+    Wrapped {
+        steps: Vec<Step>,
+        /// Live alerts may open, at the stand-in's socket only, with a
+        /// `session` step's made-up session.
+        #[serde(default)]
+        live: bool,
+    },
 }
 
 /// AccessKit 0.25's role names (`accesskit::Role`, as `{:?}` writes them):
@@ -562,11 +581,21 @@ const ROLES: &[&str] = &[
 ];
 
 /// Reads a script: a JSON array of steps, or `{"steps": [...]}`.
+#[cfg(test)]
 pub fn parse_script(text: &str) -> Result<Vec<Step>> {
+    Ok(parse_script_live(text)?.0)
+}
+
+/// Reads a script, and whether it lets live alerts open (`"live": true`).
+pub fn parse_script_live(text: &str) -> Result<(Vec<Step>, bool)> {
     let file: ScriptFile = serde_json::from_str(text).context("not a harness script")?;
-    let steps = match file {
-        ScriptFile::Steps(s) | ScriptFile::Wrapped { steps: s } => s,
+    let (steps, live) = match file {
+        ScriptFile::Steps(s) => (s, false),
+        ScriptFile::Wrapped { steps, live } => (steps, live),
     };
+    if !live && steps.iter().any(|s| matches!(s, Step::Session(_))) {
+        bail!("a session step needs \"live\": true beside the steps");
+    }
     // A target that would match any widget is a mistake in the script.
     for (i, step) in steps.iter().enumerate() {
         if let Step::ExpectText(t) | Step::ExpectOpened(t) | Step::ExpectNoText(t) = step
@@ -593,6 +622,11 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>> {
             if let Some((key, _)) = keys.iter().find(|(_, v)| v.is_object() || v.is_null()) {
                 bail!("step {i}: {key} isn't a value a config key takes");
             }
+        }
+        if let Step::EditConfigFile(keys) = step
+            && keys.is_empty()
+        {
+            bail!("step {i}: the edit names no key");
         }
         if let Step::Mock(change) = step
             && change.is_empty()
@@ -626,7 +660,7 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>> {
             bail!("step {i}: no widget role {role:?} (e.g. Button, Label, TextInput, CheckBox)");
         }
     }
-    Ok(steps)
+    Ok((steps, live))
 }
 
 /// One widget from egui's AccessKit tree.
@@ -824,6 +858,10 @@ pub struct Harness {
     opened_seen: usize,
     accesskit_on: bool,
     done: bool,
+    /// Live alerts may open at the stand-in (`"live": true`).
+    live: bool,
+    /// Hotkeys held as another program would (`hold_hotkey`).
+    held: Option<global_hotkey::GlobalHotKeyManager>,
 }
 
 impl Harness {
@@ -835,7 +873,12 @@ impl Harness {
     ) -> Result<(Harness, Outcome)> {
         let text = std::fs::read_to_string(script)
             .with_context(|| format!("reading {}", script.display()))?;
-        let steps = parse_script(&text).with_context(|| script.display().to_string())?;
+        let (steps, live) =
+            parse_script_live(&text).with_context(|| script.display().to_string())?;
+        if live {
+            // Live sockets only ever go to a stand-in on this machine.
+            stand_in().map_err(|e| anyhow!("a \"live\" script: {e}"))?;
+        }
         std::fs::create_dir_all(out_dir)
             .with_context(|| format!("creating {}", out_dir.display()))?;
         let transcript = File::create(out_dir.join("transcript.jsonl"))?;
@@ -864,6 +907,8 @@ impl Harness {
             opened_seen: 0,
             accesskit_on: false,
             done: false,
+            live,
+            held: None,
         };
         Ok((harness, outcome))
     }
@@ -892,6 +937,12 @@ impl Harness {
     /// The screen panels show on.
     pub(super) fn screen(&self) -> crate::screen::Screen {
         self.screen
+    }
+
+    /// Whether live alerts may open, at the stand-in's socket (checked to
+    /// be on this machine), with a made-up session.
+    pub(super) fn live(&self) -> bool {
+        self.live
     }
 
     /// Keeps the frame's widgets, to find targets in.
@@ -1290,6 +1341,56 @@ impl Harness {
                     Err(e) => self.fail(app, ctx, format!("config: {e}")),
                 }
             }
+            Step::Hotkeys(text) => {
+                if app.hotkeys.is_none() {
+                    match global_hotkey::GlobalHotKeyManager::new() {
+                        Ok(m) => app.hotkeys = Some(m),
+                        Err(e) => return self.fail(app, ctx, format!("no global hotkeys: {e}")),
+                    }
+                }
+                if app.register_hotkey(&text) {
+                    app.change_config("hotkey", |c| c.hotkey.clone_from(&text));
+                    let status = app.hotkey_status.clone();
+                    self.next(&status);
+                } else {
+                    let status = app.hotkey_status.clone();
+                    self.fail(app, ctx, status);
+                }
+            }
+            Step::HoldHotkey(text) => {
+                let held = match self.held.take() {
+                    Some(m) => Ok(m),
+                    None => global_hotkey::GlobalHotKeyManager::new(),
+                };
+                let result = held.map_err(|e| e.to_string()).and_then(|m| {
+                    let key = text
+                        .parse::<global_hotkey::hotkey::HotKey>()
+                        .map_err(|e| e.to_string())?;
+                    m.register(key).map_err(|e| e.to_string())?;
+                    Ok(m)
+                });
+                match result {
+                    Ok(m) => {
+                        self.held = Some(m);
+                        self.next("");
+                    }
+                    Err(e) => self.fail(app, ctx, format!("holding {text}: {e}")),
+                }
+            }
+            Step::EditConfigFile(keys) => match edit_config_file(&app.paths, &keys) {
+                Ok(()) => {
+                    let names: Vec<&str> = keys.keys().map(String::as_str).collect();
+                    self.next(&names.join(", "));
+                }
+                Err(e) => self.fail(app, ctx, e),
+            },
+            Step::Session(text) => match pricer_net::live::Session::new(&text) {
+                Some(s) => {
+                    app.session = Some(s);
+                    self.next("");
+                }
+                None => self.fail(app, ctx, "not a session (letters and digits)".into()),
+            },
             Step::Mock(change) => {
                 let change = serde_json::Value::Object(change);
                 match mock_call("POST", "/__mock/set", Some(&change)) {
@@ -1483,6 +1584,38 @@ impl Harness {
     }
 }
 
+/// Writes `keys` into the config file on disk, each over its own line (or
+/// added at the end), as a hand edit would; the running app isn't told.
+fn edit_config_file(
+    paths: &crate::paths::Paths,
+    keys: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    if paths.config_read_only {
+        return Err("the config is the user's own: run with --config".into());
+    }
+    let file = &paths.config_file;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    for (key, value) in keys {
+        if value.is_object() || value.is_null() || value.is_array() {
+            return Err(format!("{key}: only a single-line value can be edited"));
+        }
+        let line = format!("{key} = {value}");
+        let at = lines.iter().position(|l| {
+            l.split_once('=')
+                .is_some_and(|(k, _)| k.trim() == key.as_str())
+        });
+        match at {
+            Some(i) if lines[i].contains('[') && !lines[i].contains(']') => {
+                return Err(format!("{key} spans lines in the file"));
+            }
+            Some(i) => lines[i] = line,
+            None => lines.push(line),
+        }
+    }
+    std::fs::write(file, lines.join("\n") + "\n").map_err(|e| format!("{}: {e}", file.display()))
+}
+
 /// A Market tab by name: a category, Recent, Favourites or Live.
 fn market_tab(name: &str) -> Option<usize> {
     let tabs = pricer_core::market::TABS;
@@ -1579,12 +1712,56 @@ pub(super) fn state(app: &App) -> serde_json::Value {
     });
     let m = &app.market;
     let c = app.config();
-    let config = json!({
-        "hotkey": c.hotkey,
-        "league": c.league,
-        "display_currency": c.display_currency,
-        "match_base_type": c.match_base_type,
+    let keys = |c: &pricer_core::config::Config| {
+        json!({
+            "hotkey": c.hotkey,
+            "league": c.league,
+            "display_currency": c.display_currency,
+            "match_base_type": c.match_base_type,
+            "collapse_listings": c.collapse_listings,
+            "market_favourites": c.market_favourites,
+            "waystone_avoid": c.waystone_avoid,
+            "waystone_want": c.waystone_want,
+        })
+    };
+    let config = keys(&c);
+    // The file as it is on disk now (a scratch config: `--config`).
+    let saved = (!app.paths.config_read_only)
+        .then(|| std::fs::read_to_string(&app.paths.config_file).ok())
+        .flatten()
+        .and_then(|text| pricer_core::Config::from_toml(&text).ok())
+        .map(|parsed| keys(&parsed.config));
+    // The hotkey in place: whether it is the config's, whatever the spelling.
+    let id = |text: &str| {
+        text.parse::<global_hotkey::hotkey::HotKey>()
+            .ok()
+            .map(|h| h.id())
+    };
+    let hotkey = json!({
+        "on": app.hotkeys.is_some(),
+        "registered": app.hotkey.is_some(),
+        "is_config's": app.hotkey.is_some_and(|h| Some(h.id()) == id(&c.hotkey)),
+        "status": app.hotkey_status,
     });
+    let live: Vec<serde_json::Value> = m
+        .live
+        .iter()
+        .map(|a| {
+            json!({
+                "title": a.title,
+                "state": match &a.state {
+                    super::market::LiveState::Connecting => "connecting".to_owned(),
+                    super::market::LiveState::Live => "live".to_owned(),
+                    super::market::LiveState::Ended(None) => "ended".to_owned(),
+                    super::market::LiveState::Ended(Some(why)) => format!("ended: {why}"),
+                },
+                "hits": a.hits.len(),
+                "unseen": a.unseen,
+                "missed": a.missed,
+                "missed_why": a.missed_why,
+            })
+        })
+        .collect();
     json!({
         "panel": panel,
         // Whether the game's tooltip art is drawn (game_look, extracted).
@@ -1597,7 +1774,19 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "favourites": m.favourites,
             "boards": m.boards.keys().collect::<Vec<_>>(),
             "live_alerts": m.live.len(),
+            "live": live,
+            "session": app.session.is_some(),
             "recent_checks": m.history.entries.len(),
+            // Title and what was found, newest first.
+            "recent": m.history.entries.iter().map(|e| json!({
+                "title": e.title,
+                "found": e.found,
+            })).collect::<Vec<_>>(),
+            // As kept on disk for the next start (`--cache-dir` runs only).
+            "recent_saved": (!app.paths.user_data_read_only)
+                .then(|| std::fs::read_to_string(super::history_file(&app.paths)).ok())
+                .flatten()
+                .map(|j| pricer_core::history::History::from_json(&j).entries.len()),
         },
         "settings_open": app.settings.is_some(),
         // The Settings' own status lines, apart: "No session saved." is
@@ -1608,6 +1797,9 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         })),
         // What the running app has, as a save leaves it.
         "config": config,
+        // The config file on disk (`--config` runs only).
+        "config_file": saved,
+        "hotkey": hotkey,
     })
 }
 
@@ -1679,6 +1871,12 @@ mod tests {
         };
         assert_eq!(input.label(), "TextInput");
         assert!(matches!(steps[9], Step::Settings));
+        // A made-up session only in a script that says it opens live alerts.
+        assert!(parse_script(r#"[{"session": "abc123"}]"#).is_err());
+        let (steps, live) =
+            parse_script_live(r#"{"live": true, "steps": [{"session": "abc123"}]}"#).unwrap();
+        assert!(live && matches!(steps[0], Step::Session(_)));
+        assert!(parse_script(r#"[{"edit_config_file": {}}]"#).is_err());
         let wrapped = parse_script(r#"{"steps": [{"wait_ms": 5}]}"#).unwrap();
         assert!(matches!(wrapped[0], Step::WaitMs(5)));
         assert!(parse_script(r#"[{"fly": 1}]"#).is_err());

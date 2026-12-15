@@ -1,0 +1,204 @@
+{
+  "about": "A live alert at the stand-in: it goes live with the cookie, its listings are fetched and listed; Live alert again keeps it; Stop and Reopen; Forget stops it; a new session stops it.",
+  "live": true,
+  "steps": [
+    {
+      "mock": {
+        "live": {
+          "new": 3,
+          "hold_ms": 60000
+        }
+      }
+    },
+    {
+      "session": "harnessstandin1"
+    },
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Live alert"
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/state",
+        "equals": "live"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/hits",
+        "equals": 3
+      }
+    },
+    {
+      "expect_requests": {
+        "path": "/live/",
+        "contains": "\"cookie\": \"sent\"",
+        "count": 1
+      }
+    },
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Live alert"
+    },
+    {
+      "expect_state": {
+        "path": "/market/live_alerts",
+        "equals": 1
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/hits",
+        "equals": 3
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/state",
+        "equals": "live"
+      }
+    },
+    {
+      "market": "Live"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Stop"
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/state",
+        "equals": "ended"
+      }
+    },
+    {
+      "click": "Reopen"
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/state",
+        "equals": "live"
+      }
+    },
+    "settings",
+    {
+      "wait": "ready"
+    },
+    {
+      "move_to": [
+        200,
+        300
+      ]
+    },
+    {
+      "scroll": [
+        0,
+        -500
+      ]
+    },
+    {
+      "click": "Forget"
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/state",
+        "contains": "session was forgotten"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/market/session",
+        "equals": false
+      }
+    },
+    {
+      "click": {
+        "role": "PasswordInput"
+      }
+    },
+    {
+      "type": "harnessstandin2"
+    },
+    {
+      "click": "Save session"
+    },
+    {
+      "expect_state": {
+        "path": "/market/session",
+        "equals": true
+      }
+    },
+    {
+      "market": "Live"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Reopen"
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/state",
+        "equals": "live"
+      }
+    },
+    "settings",
+    {
+      "wait": "ready"
+    },
+    {
+      "move_to": [
+        200,
+        300
+      ]
+    },
+    {
+      "scroll": [
+        0,
+        -500
+      ]
+    },
+    {
+      "click": {
+        "role": "PasswordInput"
+      }
+    },
+    {
+      "type": "harnessstandin3"
+    },
+    {
+      "click": "Save session"
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/state",
+        "contains": "new session was saved"
+      }
+    }
+  ]
+}

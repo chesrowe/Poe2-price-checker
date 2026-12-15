@@ -1,0 +1,39 @@
+{
+  "about": "Clicking a waystone mod's mark cycles none, avoid, want, and the config file has it.",
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_rare_map.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_text": "Waystone check"
+    },
+    {
+      "click": "·"
+    },
+    {
+      "expect_state": {
+        "path": "/config_file/waystone_avoid",
+        "contains": "#"
+      }
+    },
+    {
+      "state": "after_avoid.json"
+    },
+    {
+      "click": {
+        "label": "avoid",
+        "role": "Button",
+        "nth": 0
+      }
+    },
+    {
+      "state": "after_want.json"
+    },
+    {
+      "expect_text": "want"
+    }
+  ]
+}

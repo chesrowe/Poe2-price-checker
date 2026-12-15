@@ -1,0 +1,50 @@
+{
+  "about": "A live alert announcing 30 listings at once: the socket stays open, 20 wait to be fetched and the rest are counted as not fetched.",
+  "live": true,
+  "steps": [
+    {
+      "mock": {
+        "live": {
+          "new": 30,
+          "hold_ms": 30000
+        }
+      }
+    },
+    {
+      "session": "harnessstandin1"
+    },
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Live alert"
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/missed",
+        "equals": 10
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/hits",
+        "equals": 20
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/state",
+        "equals": "live"
+      }
+    }
+  ]
+}

@@ -1136,7 +1136,12 @@ fn board(
                         } else {
                             "Star: add to Favourites"
                         };
-                        if star(ui, starred).on_hover_text(hint).clicked() {
+                        let star = star(ui, starred);
+                        let label = if starred { "Unstar" } else { "Star" };
+                        star.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
+                        });
+                        if star.on_hover_text(hint).clicked() {
                             used = Some(MarketUse::ToggleFavourite(key));
                         }
                         match icons.get(ui.ctx(), &r.id) {

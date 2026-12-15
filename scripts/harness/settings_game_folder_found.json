@@ -1,0 +1,20 @@
+{
+  "about": "With Game folder empty, the Settings show where the install was found.",
+  "needs": [
+    "game"
+  ],
+  "steps": [
+    {
+      "config": {
+        "game_dir": ""
+      }
+    },
+    "settings",
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_text": "found: "
+    }
+  ]
+}

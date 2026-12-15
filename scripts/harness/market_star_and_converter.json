@@ -1,0 +1,47 @@
+{
+  "about": "Clicking a star saves it to the config and lists it in Favourites; the converter's drop-downs list the loaded rows.",
+  "steps": [
+    {
+      "market": "Omens"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "Star",
+        "nth": 0
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/config/market_favourites/0",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/config_file/market_favourites/0",
+        "exists": true
+      }
+    },
+    {
+      "expect": "Unstar"
+    },
+    {
+      "market": "Favourites"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Divine Orb"
+    },
+    {
+      "expect": "Exalted Orb"
+    },
+    {
+      "expect": "Omen of"
+    }
+  ]
+}

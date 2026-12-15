@@ -1,0 +1,88 @@
+{
+  "about": "Recent checks: a check whose panel was left before its answer is still listed; Price as a base keeps the item's own price; Check again prices anew; the list is on disk for the next start.",
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_unique_item.txt"
+    },
+    {
+      "market": "Recent"
+    },
+    {
+      "wait_ms": 4000
+    },
+    {
+      "expect_state": {
+        "path": "/market/recent_checks",
+        "equals": 1
+      }
+    },
+    {
+      "price": "../../fixtures/items/ee2_magic_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "state": "magic.json"
+    },
+    {
+      "click": "Price as a base"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "market": "Recent"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "state": "recent.json"
+    },
+    {
+      "expect_state": {
+        "path": "/market/recent/0/title",
+        "contains": "Magic"
+      }
+    },
+    {
+      "mock": {
+        "forget": true
+      }
+    },
+    {
+      "click": {
+        "label": "Check again",
+        "nth": 1
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/item/name",
+        "equals": "The Eternal Spark"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/market/recent_saved",
+        "exists": true
+      }
+    },
+    {
+      "expect_requests": {
+        "path": "/economy/",
+        "min": 0
+      }
+    }
+  ]
+}

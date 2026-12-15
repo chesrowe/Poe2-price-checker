@@ -1,0 +1,83 @@
+{
+  "about": "A live alert whose new listings can't be fetched says so with the reason; Reopen clears it.",
+  "live": true,
+  "steps": [
+    {
+      "mock": {
+        "live": {
+          "new": 3,
+          "hold_ms": 60000
+        }
+      }
+    },
+    {
+      "session": "harnessstandin1"
+    },
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "mock": {
+        "faults": [
+          {
+            "on": "/fetch/",
+            "status": 500
+          }
+        ]
+      }
+    },
+    {
+      "click": "Live alert"
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/missed",
+        "equals": 3
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/missed_why",
+        "exists": true
+      }
+    },
+    {
+      "market": "Live"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_text": "couldn't be fetched"
+    },
+    {
+      "mock": {
+        "faults": []
+      }
+    },
+    {
+      "click": "Reopen"
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/missed",
+        "equals": 0
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/market/live/0/hits",
+        "equals": 3
+      }
+    }
+  ]
+}

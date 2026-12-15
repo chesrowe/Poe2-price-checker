@@ -252,7 +252,9 @@ impl App {
         let (tx, rx) = channel();
         // Only `preview --live` (checked to run against a stand-in, with a
         // made-up session) opens live sockets anywhere but pathofexile.com.
-        let live_stand_in = worker::live_stand_in(job.as_ref());
+        // A `"live"` harness script (its stand-in checked to be local) too.
+        let live_stand_in =
+            worker::live_stand_in(job.as_ref()) || harness.as_ref().is_some_and(Harness::live);
         let worker = Worker::new(
             &config,
             paths.cache_dir.clone(),
@@ -1463,7 +1465,8 @@ impl App {
     /// the real site's socket knows nothing of. Only `preview --live` opens
     /// one at the stand-in.
     fn live_refused(&self) -> bool {
-        let previewing_live = self.preview.as_ref().is_some_and(|p| p.job().live);
+        let previewing_live = self.preview.as_ref().is_some_and(|p| p.job().live)
+            || self.harness.as_ref().is_some_and(Harness::live);
         crate::check::trade_is_a_stand_in() && !previewing_live
     }
 
@@ -1560,7 +1563,35 @@ impl App {
             settings::show(ctx, &mut settings, &self.paths, &self.hotkey_status)
         };
         match outcome {
-            // A harness run never stores or deletes a session.
+            // A `"live"` harness run (a stand-in on this machine) keeps a
+            // session in memory only, to see what saving and forgetting one
+            // do to live alerts.
+            settings::Outcome::SaveSession(text)
+                if self.harness.as_ref().is_some_and(Harness::live) =>
+            {
+                settings.session_status = match pricer_net::live::Session::new(&text) {
+                    None => "That doesn't look like a POESESSID (letters and digits).".into(),
+                    Some(s) => {
+                        if replaces(self.session.as_ref(), &s) {
+                            self.stop_all_live("stopped: a new session was saved (Reopen uses it)");
+                        }
+                        self.session = Some(s);
+                        settings.session_saved = true;
+                        "Kept for this harness run only.".into()
+                    }
+                };
+                self.settings = Some(settings);
+            }
+            settings::Outcome::ForgetSession
+                if self.harness.as_ref().is_some_and(Harness::live) =>
+            {
+                self.session = None;
+                self.stop_all_live("stopped: the session was forgotten");
+                settings.session_saved = false;
+                settings.session_status = "Forgotten for this harness run.".into();
+                self.settings = Some(settings);
+            }
+            // Any other harness run never stores or deletes a session.
             settings::Outcome::SaveSession(_) | settings::Outcome::ForgetSession
                 if self.harness.is_some() =>
             {

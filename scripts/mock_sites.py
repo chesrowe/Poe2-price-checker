@@ -36,7 +36,7 @@ listing a seller.
 
 A live search (`/api/trade2/live/...`, a WebSocket) accepts any session,
 says `{"auth":true}`, announces three listings (`{"new":["L0","L1","L2"]}`)
-and closes after a few seconds. The log says whether a cookie came, never
+and closes after a few seconds (a `live` control changes both). The log says whether a cookie came, never
 what it was.
 
 A harness script steers it while it runs, through its own API (never
@@ -232,6 +232,9 @@ class Mock:
         self.seen = []
         # Answers to give instead (see `control`).
         self.faults = []
+        # The live socket: how many listings it announces at once, and how
+        # long it stays open after (see `control`).
+        self.live = {"new": 3, "hold_ms": 5000}
 
     def control(self, change):
         """`POST /__mock/set`, from a harness script's `mock` step: any of
@@ -243,7 +246,9 @@ class Mock:
         `method`, if given), the first `after` of them let through, then
         `times` times (always if none), with `status` after
         `delay_ms`; a 429 says `retry_after` in Retry-After and the rate
-        limit state; `html` sends a page instead of JSON (a challenge)."""
+        limit state; `html` sends a page instead of JSON (a challenge).
+        `live`: `{"new": 3, "hold_ms": 5000}`, how many listings the next
+        live sockets announce at once, and how long each stays open after."""
         with self.lock:
             if "scenario" in change:
                 if change["scenario"] not in SCENARIOS:
@@ -255,6 +260,11 @@ class Mock:
                 self.results = int(change["results"])
             if change.get("forget"):
                 self.seen = []
+            if "live" in change:
+                unknown = set(change["live"]) - {"new", "hold_ms"}
+                if unknown:
+                    raise ValueError(f"live knows no {sorted(unknown)}")
+                self.live.update({k: int(v) for k, v in change["live"].items()})
             if "faults" in change:
                 faults = []
                 for f in change["faults"]:
@@ -450,11 +460,16 @@ class Mock:
                     self.wfile.write(head + data)
                     self.wfile.flush()
 
+                with mock.lock:
+                    live = dict(mock.live)
                 frame('{"auth":true}')
                 time.sleep(0.5)
-                frame('{"new":["L0","L1","L2"]}')
-                time.sleep(5)
-                self.wfile.write(bytes([0x88, 0]))
+                frame(json.dumps({"new": [f"L{i}" for i in range(live["new"])]}))
+                time.sleep(live["hold_ms"] / 1000)
+                try:
+                    self.wfile.write(bytes([0x88, 0]))
+                except OSError:
+                    pass  # the app closed it first (Stop)
                 self.close_connection = True
 
             def ninja(self, p):
