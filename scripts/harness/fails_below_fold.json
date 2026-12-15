@@ -1,6 +1,6 @@
 {
   "about": "A click on a button below the fold, not scrolled to, fails: it would reach nothing.",
-  "fails": {"step": 2, "with": "scroll it into view first"},
+  "fails": {"step": 2, "with": "is outside the window"},
   "steps": [
     "settings",
     {"wait": "ready"},

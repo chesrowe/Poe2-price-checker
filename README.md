@@ -133,12 +133,13 @@ that slot would be missed). They don't lower a price either: what they cost
 is the affix slot. Their rows have a faint red band, and hovering one (or
 its mark) says why, and which omen and currency could take it off: an Orb
 of Annulment with an Omen of Sinistral (prefix) or Dextral (suffix)
-Annulment, a Chaos Orb with the matching Erasure omen, or a Chaos Orb with
-an Omen of Whittling. It gives the odds (1 in the number of removable mods
+Annulment, and on a rare also a Chaos Orb with the matching Erasure omen, or
+a Chaos Orb with an Omen of Whittling. It gives the odds (1 in the number of removable mods
 on that side), with each omen's and orb's icon from the game's files,
 warns when the mod shares its slot with another line (a
 hybrid, which would go too), and says when nothing can remove it (a
-corrupted or mirrored item, a fractured mod, an implicit, a rune's).
+corrupted or mirrored item, a unique, a fractured mod, an implicit, a
+rune's).
 Tick the filter to search for it anyway. Their tier badges are grey, as a
 top roll of one is worth no more.
 The list is `pricer_core::filler`, kept short: mods some builds pay for
@@ -260,7 +261,9 @@ Exiled Exchange 2 sets them): one search, then fetches of 10
 listings until they come from 10 sellers (at most 100 listings). An
 instant-buyout search that finds fewer than 5 is sent again as "instant buyout
 and in person", and a search that finds nothing is tried once more without its
-lowest-tier mod.
+lowest-tier mod (a stat summed from two mods then asks only for the other
+mod's share; mods without a tier, an implicit too, go before a pseudo total,
+and a retry that would leave only the base's implicit isn't sent).
 Listing prices are converted with poe.ninja's currency rates into
 `display_currency` (divines once a price is worth one), and each seller is
 shown once, at their cheapest. A repeated check within 5 minutes sends nothing.
@@ -305,7 +308,11 @@ trade site shows asking prices, not sales:
 The trade site's rate limits, as its answers state them, are kept in the
 cache's `trade/rate_limits.json`, so a `check` or `preview` run straight after
 another knows what the last one used, and a penalty the site gave is waited out
-by the next run too. The app keeps a tenth under each of the site's limits (at
+by the next run too. Programs running at once on one cache folder (a `check`
+while the overlay runs) read it before every request, so each counts the
+other's requests and stops at the other's 429; poe.ninja's hourly budget
+(`ninja/budget.json`) is shared the same way. A 429 on a fetch stops live
+alerts' fetches too, and the other way round: the site counts them as one. The app keeps a tenth under each of the site's limits (at
 least one request), so a request counted differently (the trade website opened
 in a browser counts against the same limits) can't earn a penalty, which lasts
 minutes. Each request counts from when its answer came, not when it was sent,
@@ -313,7 +320,10 @@ so a slow answer can't make the next request early. The log has a "trade
 search" line per check with the requests it sent. Two waits can show: "Rate limited, try again in N s" is the app pacing
 itself (nothing was sent, the site is fine); "The trade site blocked requests
 ... nothing is sent for N s" is the site's own penalty, logged with everything
-the site said about its limits.
+the site said about its limits. A Search that is refused or fails says so
+above the filters, which stay as you left them (with the listings found
+before, or poe.ninja's price after "Search exact rolls"), so Search can be
+pressed again once the wait is over.
 
 Currency icons come from the game's own files: the Steam install's
 `Bundles2` folder is read (never written), each icon the trade site's list of
@@ -404,6 +414,11 @@ rates, a converter turns an amount of one thing into another: any two of
 the main currencies and the rows of the tabs loaded so far ("3 Omen of
 Light = 384 exalted"), with "swap". It uses the prices already fetched, so
 it costs no request.
+
+**Live search alerts** are hidden for now: on 2026-12-15 the trade site's
+live search refused every connection, the browser's too. They come back
+when `LIVE_ALERTS` in `crates/pricer-app/src/gui/mod.rs` is set to `true`;
+what follows is how they work then.
 
 **Live search alerts:** after a trade search, "Live alert" in the panel
 watches it for new listings, which appear in Market at a glance's "Live"

@@ -5,8 +5,8 @@ input_file: fixtures/items/ee2_meta_skill_gem.txt
 ---
 {
   "rarity": "Gem",
-  "name": "Mirage Archer",
-  "base_type": "Mirage Archer",
+  "name": "Cast on Freeze",
+  "base_type": "Cast on Freeze",
   "flags": {
     "corrupted": false,
     "twice_corrupted": false,

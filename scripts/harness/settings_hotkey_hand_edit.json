@@ -1,0 +1,41 @@
+{
+  "about": "Finding 18: a hotkey written in config.toml by hand while the app runs is put in place by the next Settings save.",
+  "steps": [
+    {
+      "hotkeys": "Ctrl+Alt+Shift+F9"
+    },
+    {
+      "edit_config_file": {
+        "hotkey": "Ctrl+Alt+Shift+F7"
+      }
+    },
+    "settings",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search rares by their base type too"
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect_state": {
+        "path": "/config/hotkey",
+        "equals": "Ctrl+Alt+Shift+F7"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/hotkey/is_config's",
+        "equals": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/settings/status",
+        "contains": "F7"
+      }
+    }
+  ]
+}

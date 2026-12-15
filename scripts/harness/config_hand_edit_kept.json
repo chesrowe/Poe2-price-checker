@@ -1,0 +1,34 @@
+{
+  "about": "A key edited by hand in config.toml while the app runs stays in the file when the app saves something else (a star).",
+  "steps": [
+    {
+      "edit_config_file": {
+        "league": "Hand Edited League"
+      }
+    },
+    {
+      "market": "Omens"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "Star",
+        "nth": 0
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/config_file/market_favourites/0",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/config_file/league",
+        "equals": "Hand Edited League"
+      }
+    }
+  ]
+}

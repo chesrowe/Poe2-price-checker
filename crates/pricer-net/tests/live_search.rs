@@ -390,3 +390,29 @@ async fn a_challenge_page_or_a_refusal_at_the_handshake_is_said_plainly() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_refusal_at_the_handshake_says_what_the_site_said() {
+    // Without the site's own reason, a 401 always read "the session was
+    // refused", which sent the user to paste session after session.
+    let site = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(401).set_body_raw(
+            r#"{"error":{"code":2,"message":"Something the site said"}}"#,
+            "application/json",
+        ))
+        .mount(&site)
+        .await;
+    let (pricer, _cache) = pricer(&site, &site.uri()).await;
+    let session = Session::new("0123456789abcdef").unwrap();
+    let events = Mutex::new(Vec::new());
+    pricer
+        .live("Q1", &session, |e| events.lock().unwrap().push(e))
+        .await;
+    match events.into_inner().unwrap().as_slice() {
+        [Event::Ended(Some(why))] => {
+            assert!(why.contains("Something the site said"), "{why}")
+        }
+        e => panic!("{e:?}"),
+    }
+}

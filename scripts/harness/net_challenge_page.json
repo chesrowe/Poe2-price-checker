@@ -1,12 +1,54 @@
 {
-  "about": "Rule 10: an HTML 403 (a challenge page) is a clear error, sent once.",
+  "about": "Rule 10: an HTML 403 (a challenge page) is a clear error, sent once, shown above the filters kept.",
   "steps": [
-    {"price": "../../fixtures/items/ee2_rare_item.txt"},
-    {"wait": "ready"},
-    {"mock": {"forget": true, "faults": [{"on": "/search", "status": 403, "html": true}]}},
-    {"click": "Search"},
-    {"wait": "ready"},
-    {"expect_state": {"path": "/panel/content/message", "contains": "challenge page"}},
-    {"expect_requests": {"method": "POST", "path": "/search", "count": 1}}
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "mock": {
+        "forget": true,
+        "faults": [
+          {
+            "on": "/search",
+            "status": 403,
+            "html": true
+          }
+        ]
+      }
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "planned"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/error/message",
+        "contains": "challenge page"
+      }
+    },
+    {
+      "expect_text": "challenge page"
+    },
+    {
+      "expect": "Search"
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "count": 1
+      }
+    }
   ]
 }

@@ -1,0 +1,39 @@
+{
+  "about": "Sixth audit, finding 2: a Market tab opened before the contact email was set asks again once it is set, not 15 minutes later.",
+  "steps": [
+    {
+      "config": {
+        "contact_email": ""
+      }
+    },
+    {
+      "market": "Omens"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_text": "Set your contact email"
+    },
+    {
+      "config": {
+        "contact_email": "harness@example.invalid"
+      }
+    },
+    {
+      "expect_no_text": "Set your contact email"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/market/board_errors/Ritual",
+        "exists": false
+      }
+    },
+    {
+      "expect_text": "Omen of Light"
+    }
+  ]
+}

@@ -840,3 +840,53 @@ async fn bulk_offers_take_one_exchange_request_paid_in_the_other_currencies() {
         Err(NetError::NotExchanged { .. })
     ));
 }
+
+/// "poe.ninja doesn't track this league", read from an old list while
+/// poe.ninja was down, isn't remembered for the Pricer's life: once
+/// poe.ninja lists the league, it is used. Sixth audit, finding 4.
+#[tokio::test]
+async fn a_league_poe_ninja_lists_later_is_seen() {
+    use pricer_net::cache::{DiskCache, DiskEntry};
+    use std::time::{Duration, SystemTime};
+    let sites = Sites::new().await;
+    // An answer from two hours ago, without the new league; poe.ninja is down.
+    DiskCache::new(sites.cache.path().join("ninja"))
+        .put(
+            "leagues",
+            &DiskEntry {
+                body: r#"[{"id":"Standard","name":"Standard"}]"#.into(),
+                etag: None,
+                fetched_at: SystemTime::now() - Duration::from_secs(7200),
+            },
+        )
+        .unwrap();
+    Mock::given(method("GET"))
+        .and(path(NINJA_LEAGUES))
+        .respond_with(ResponseTemplate::new(500))
+        .up_to_n_times(1)
+        .mount(&sites.ninja)
+        .await;
+    let pricer = sites.pricer().with_league("Brand New");
+    let tab = &pricer_core::market::TABS[0];
+    let first = pricer.market(tab).await;
+    assert!(
+        matches!(first, Err(NetError::NoNinjaLeague { .. })),
+        "{first:?}"
+    );
+    // Ten minutes on (the failure note gone); poe.ninja is back and lists it.
+    std::fs::remove_file(sites.cache.path().join("ninja").join("failures.json")).unwrap();
+    Mock::given(method("GET"))
+        .and(path(NINJA_LEAGUES))
+        .respond_with(json(
+            r#"[{"id":"Standard","name":"Standard"},{"id":"Brand New","name":"Brand New"}]"#,
+        ))
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(json(fixture("http/ninja", "exchange_currency.json")))
+        .mount(&sites.ninja)
+        .await;
+    let second = pricer.market(tab).await;
+    assert_eq!(second.map(|q| q.league).ok().as_deref(), Some("Brand New"));
+}

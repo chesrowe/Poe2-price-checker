@@ -1,0 +1,56 @@
+{
+  "about": "A rare waits for Search; a unique (the stand-in's poe.ninja has no unique prices, so a trade search), a currency and a charm are priced at once.",
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "planned"
+      }
+    },
+    {
+      "price": "../../fixtures/items/ee2_unique_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "trade"
+      }
+    },
+    {
+      "price": "../../fixtures/items/currency_exalted_stack.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "ninja"
+      }
+    },
+    {
+      "price": "../../fixtures/items/ee2_charm_quality.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "state": "charm.json"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "trade"
+      }
+    }
+  ]
+}

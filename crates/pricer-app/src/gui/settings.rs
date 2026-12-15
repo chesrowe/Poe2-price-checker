@@ -105,7 +105,7 @@ pub fn look_for_game() {
 }
 
 /// The grey text under the game folder field.
-fn game_found() -> String {
+pub(super) fn game_found() -> String {
     GAME_FOUND
         .get()
         .cloned()
@@ -320,71 +320,74 @@ pub(super) fn contents(
     ui.label(RichText::new(format!("Logs: {}", paths.log_dir.display())).small());
     ui.label(RichText::new(crate::NOT_AFFILIATED).small().weak());
 
-    super::look::separator(ui);
-    super::look::heading(ui, "Live search alerts");
-    ui.label(
-        "A trade search's \"Live alert\" tells you as new listings appear. The trade site \
+    // Hidden while live alerts are off (`LIVE_ALERTS`).
+    if super::live_shown() {
+        super::look::separator(ui);
+        super::look::heading(ui, "Live search alerts");
+        ui.label(
+            "A trade search's \"Live alert\" tells you as new listings appear. The trade site \
          only does that for a logged-in account, so it needs your POESESSID: the session \
          cookie of pathofexile.com in your browser.",
-    );
-    session_guide(ui, s.session_saved, &mut outcome);
-    ui.label(
-        RichText::new(
-            "Anyone with it can act as you on pathofexile.com, and GGG's terms don't allow \
+        );
+        session_guide(ui, s.session_saved, &mut outcome);
+        ui.label(
+            RichText::new(
+                "Anyone with it can act as you on pathofexile.com, and GGG's terms don't allow \
              giving it to tools: your account, your call. It is kept encrypted for your \
              Windows account only, never in the config or the logs, and sent only to \
              pathofexile.com's live search.",
-        )
-        .small()
-        .color(egui::Color32::from_rgb(232, 196, 104)),
-    );
-    // Wrapped: on a narrow panel "Forget" goes to a second line, not under
-    // the scrollbar.
-    ui.horizontal_wrapped(|ui| {
-        ui.label(if s.session_saved {
-            "A session is saved."
-        } else {
-            "No session saved."
-        });
-        ui.add(
-            egui::TextEdit::singleline(&mut s.session_input)
-                .password(true)
-                .hint_text("paste POESESSID")
-                .desired_width(200.0),
-        );
-        if ui
-            .add_enabled(
-                !s.session_input.trim().is_empty(),
-                egui::Button::new("Save session"),
-            )
-            .clicked()
-        {
-            outcome = Outcome::SaveSession(std::mem::take(&mut s.session_input));
-        }
-        if ui
-            .add_enabled(s.session_saved, egui::Button::new("Forget"))
-            .clicked()
-        {
-            outcome = Outcome::ForgetSession;
-        }
-    });
-    if !s.session_status.is_empty() {
-        ui.label(RichText::new(&s.session_status).small());
-    }
-    // Looked at once while the Settings are open (it decrypts the file).
-    let unreadable = !s.session_saved
-        && *s.session_unreadable.get_or_insert_with(|| {
-            super::session::unreadable(&super::session::file(&paths.cache_dir))
-        });
-    if unreadable {
-        ui.label(
-            RichText::new(
-                "A POESESSID is saved, but this Windows account can't open it (it was saved on \
-                 another PC or account): paste it again.",
             )
             .small()
             .color(egui::Color32::from_rgb(232, 196, 104)),
         );
+        // Wrapped: on a narrow panel "Forget" goes to a second line, not under
+        // the scrollbar.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(if s.session_saved {
+                "A session is saved."
+            } else {
+                "No session saved."
+            });
+            ui.add(
+                egui::TextEdit::singleline(&mut s.session_input)
+                    .password(true)
+                    .hint_text("paste POESESSID")
+                    .desired_width(200.0),
+            );
+            if ui
+                .add_enabled(
+                    !s.session_input.trim().is_empty(),
+                    egui::Button::new("Save session"),
+                )
+                .clicked()
+            {
+                outcome = Outcome::SaveSession(std::mem::take(&mut s.session_input));
+            }
+            if ui
+                .add_enabled(s.session_saved, egui::Button::new("Forget"))
+                .clicked()
+            {
+                outcome = Outcome::ForgetSession;
+            }
+        });
+        if !s.session_status.is_empty() {
+            ui.label(RichText::new(&s.session_status).small());
+        }
+        // Looked at once while the Settings are open (it decrypts the file).
+        let unreadable = !s.session_saved
+            && *s.session_unreadable.get_or_insert_with(|| {
+                super::session::unreadable(&super::session::file(&paths.cache_dir))
+            });
+        if unreadable {
+            ui.label(
+                RichText::new(
+                    "A POESESSID is saved, but this Windows account can't open it (it was saved on \
+                 another PC or account): paste it again.",
+                )
+                .small()
+                .color(egui::Color32::from_rgb(232, 196, 104)),
+            );
+        }
     }
 
     super::look::separator(ui);

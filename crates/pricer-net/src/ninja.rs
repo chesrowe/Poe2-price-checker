@@ -3,12 +3,14 @@
 //! Every answer is kept on disk with its ETag (and in memory, for when the
 //! disk can't take it). An entry younger than
 //! [`MAX_AGE`] is used without asking; an older one is asked for with
-//! `If-None-Match`. No more than [`HOURLY_BUDGET`] requests go out an hour:
-//! past that, or when poe.ninja fails, an old answer is used if there is one.
+//! `If-None-Match`. No more than [`HOURLY_BUDGET`] requests go out an hour,
+//! counted by every program on the cache folder: past that, or when
+//! poe.ninja fails, an old answer is used if there is one. Lookups of one
+//! answer at once send one request.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pricer_core::ninja::{ExchangeOverview, ItemOverview, NinjaLeague};
@@ -45,9 +47,7 @@ pub struct Aged<T> {
 
 impl<T> Aged<T> {
     pub fn age(&self) -> Duration {
-        SystemTime::now()
-            .duration_since(self.fetched_at)
-            .unwrap_or_default()
+        crate::cache::age(self.fetched_at)
     }
 }
 
@@ -60,6 +60,9 @@ pub struct NinjaClient {
     /// Every answer this client got or read, by key: what the disk holds,
     /// and what it couldn't take.
     memory: Mutex<HashMap<String, DiskEntry>>,
+    /// One lookup of a key at a time: a second waits for the first's
+    /// answer rather than ask poe.ninja again.
+    lookups: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl NinjaClient {
@@ -91,16 +94,36 @@ impl NinjaClient {
             budget: Mutex::new(budget),
             sent: AtomicU64::new(0),
             memory: Mutex::default(),
+            lookups: Mutex::default(),
         })
     }
 
-    /// Keeps the budget's use for the next run (written outside the lock).
+    /// Takes in the budget's use as kept on disk: another program on this
+    /// cache folder (a `check` or `preview` beside the overlay) spends the
+    /// same hour (rule 6).
+    fn merge_budget(&self) {
+        let Some(saved) = self
+            .disk
+            .read_file(BUDGET_FILE)
+            .and_then(|text| serde_json::from_str::<Snapshot>(&text).ok())
+        else {
+            return;
+        };
+        self.budget
+            .lock()
+            .unwrap()
+            .merge(&saved, Instant::now(), SystemTime::now());
+    }
+
+    /// Keeps the budget's use for the next run, with the other programs'
+    /// kept meanwhile (written outside the lock).
     fn keep_budget(&self) -> std::io::Result<()> {
+        self.merge_budget();
         let snapshot = self
             .budget
             .lock()
             .unwrap()
-            .snapshot(Instant::now(), SystemTime::now());
+            .snapshot_kept(Instant::now(), SystemTime::now());
         let json = serde_json::to_vec(&snapshot).expect("a snapshot always serializes");
         let kept = self.disk.write_file(BUDGET_FILE, &json);
         if let Err(e) = &kept {
@@ -220,13 +243,23 @@ impl NinjaClient {
         path: &[&str],
         query: &[(&str, &str)],
     ) -> Result<Aged<T>, NetError> {
+        // A lookup of this key already under way answers this one too: wait
+        // for it, then read what it kept.
+        let lookup = Arc::clone(
+            self.lookups
+                .lock()
+                .unwrap()
+                .entry(key.to_owned())
+                .or_default(),
+        );
+        let _turn = lookup.lock().await;
         // Only a kept answer that reads counts: one that doesn't (an older
         // version's) is asked for afresh, without its ETag.
         let cached = self
             .kept(key)
             .and_then(|entry| Some((read::<T>(&entry).ok()?, entry)));
         let cached = match cached {
-            Some((value, entry)) if entry.age() < MAX_AGE => return Ok(value),
+            Some((value, entry)) if entry.is_fresh(MAX_AGE) => return Ok(value),
             other => other,
         };
         // Failed a moment ago: not asked again yet (it would fail again, and
@@ -276,6 +309,8 @@ impl NinjaClient {
         query: &[(&str, &str)],
         cached: Option<&DiskEntry>,
     ) -> Result<Aged<T>, NetError> {
+        // What another program spent of the hour counts first.
+        self.merge_budget();
         let reserved_at = {
             let mut budget = self.budget.lock().unwrap();
             let now = Instant::now();

@@ -537,3 +537,94 @@ fn no_client_without_a_contact() {
         Err(NetError::NoContact)
     ));
 }
+
+/// Two programs at once on one cache folder (the overlay, and a `check` or
+/// `preview` on the user's files): the hourly budget is the program's
+/// (rule 6), so each counts the other's requests. Sixth audit, finding 3.
+#[tokio::test]
+async fn two_programs_share_the_hourly_budget() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(json("exchange_currency_empty.json"))
+        .mount(&s.server)
+        .await;
+    // Both start before either has sent anything.
+    let overlay = s.client();
+    let check = s.client();
+    overlay.exchange("Early Access", "Overlay").await.unwrap();
+    for i in 1..HOURLY_BUDGET {
+        check
+            .exchange("Early Access", &format!("K{i}"))
+            .await
+            .unwrap();
+    }
+    for (who, client) in [("the check", &check), ("the overlay", &overlay)] {
+        let err = client
+            .exchange("Early Access", "One too many")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, NetError::RateLimited { .. }),
+            "{who}: {err:?}"
+        );
+    }
+    let sent = s.server.received_requests().await.unwrap().len();
+    assert_eq!(
+        sent as u32, HOURLY_BUDGET,
+        "requests to poe.ninja in the hour"
+    );
+    // And the file holds them all, whoever saved last.
+    let kept: pricer_net::rate_limit::Snapshot =
+        serde_json::from_str(&s.disk().read_file("budget.json").unwrap()).unwrap();
+    assert_eq!(kept.rules[0].hits_unix_ms.len() as u32, HOURLY_BUDGET);
+}
+
+/// Two lookups of one answer at once (a check's rates and the Market's,
+/// which run beside each other) ask poe.ninja once. Sixth audit, finding 5.
+#[tokio::test]
+async fn two_lookups_at_once_ask_poe_ninja_once() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(json("exchange_currency.json").set_delay(Duration::from_millis(300)))
+        .mount(&s.server)
+        .await;
+    let ninja = s.client();
+    let (a, b) = tokio::join!(
+        ninja.exchange("Early Access", "Currency"),
+        ninja.exchange("Early Access", "Currency")
+    );
+    assert!(a.is_ok() && b.is_ok(), "{a:?} {b:?}");
+    assert_eq!(s.server.received_requests().await.unwrap().len(), 1);
+}
+
+/// An answer kept with a time ahead of the clock (the clock was set back
+/// since: a dual-boot's or NTP's correction) isn't new until the clock
+/// catches up: it is asked for again. Sixth audit, finding 6.
+#[tokio::test]
+async fn an_answer_from_the_future_is_not_new_forever() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(json("exchange_currency.json"))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    s.disk()
+        .put(
+            "exchange-Early Access-Currency",
+            &DiskEntry {
+                body: fixture("exchange_currency.json"),
+                etag: None,
+                fetched_at: SystemTime::now() + Duration::from_secs(5 * 3600),
+            },
+        )
+        .unwrap();
+    let answer = s
+        .client()
+        .exchange("Early Access", "Currency")
+        .await
+        .unwrap();
+    assert!(answer.fetched_at <= SystemTime::now(), "the new answer");
+}

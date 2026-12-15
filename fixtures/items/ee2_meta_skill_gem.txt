@@ -1,5 +1,5 @@
 Rarity: Gem
-Mirage Archer
+Cast on Freeze
 --------
 Buff, Persistent, Trigger, Duration, Meta
 Level: 14

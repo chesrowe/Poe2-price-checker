@@ -48,9 +48,34 @@ pub struct DiskEntry {
 
 impl DiskEntry {
     pub fn age(&self) -> Duration {
-        SystemTime::now()
-            .duration_since(self.fetched_at)
-            .unwrap_or_default()
+        age(self.fetched_at)
+    }
+
+    /// Whether it is younger than `max_age` ([`is_fresh`]).
+    pub fn is_fresh(&self, max_age: Duration) -> bool {
+        is_fresh(self.fetched_at, max_age)
+    }
+}
+
+/// How far ahead of the clock a kept time may be and still count as now:
+/// the clock may have been set back a little since it was kept.
+pub const FUTURE_TOLERANCE: Duration = Duration::from_secs(60);
+
+/// How long ago `fetched_at` was (zero if it is ahead of the clock).
+pub fn age(fetched_at: SystemTime) -> Duration {
+    SystemTime::now()
+        .duration_since(fetched_at)
+        .unwrap_or_default()
+}
+
+/// Whether an answer fetched at `fetched_at` is younger than `max_age`. One
+/// kept further ahead of the clock than [`FUTURE_TOLERANCE`] (the clock was
+/// set back since: a dual boot, a correction) is not: it would otherwise
+/// count as new until the clock caught up, hours maybe.
+pub fn is_fresh(fetched_at: SystemTime, max_age: Duration) -> bool {
+    match SystemTime::now().duration_since(fetched_at) {
+        Ok(age) => age < max_age,
+        Err(ahead) => ahead.duration() <= FUTURE_TOLERANCE,
     }
 }
 
@@ -80,10 +105,12 @@ impl DiskCache {
         let (body_path, meta_path) = self.paths(key);
         let body = fs::read_to_string(body_path).ok()?;
         let meta: Meta = serde_json::from_str(&fs::read_to_string(meta_path).ok()?).ok()?;
+        // A garbled time (too far out for the clock) reads as no entry.
+        let fetched_at = UNIX_EPOCH.checked_add(Duration::from_secs(meta.fetched_at_unix))?;
         Some(DiskEntry {
             body,
             etag: meta.etag,
-            fetched_at: UNIX_EPOCH + Duration::from_secs(meta.fetched_at_unix),
+            fetched_at,
         })
     }
 
@@ -205,5 +232,26 @@ mod tests {
             cache.get("exchange/Early Access/Fragments").is_none(),
             "other keys are other files"
         );
+    }
+
+    /// A garbled meta file (a huge time) reads as no entry: no panic.
+    /// Sixth audit, finding 7.
+    #[test]
+    fn a_garbled_meta_file_does_not_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = DiskCache::new(dir.path());
+        let entry = DiskEntry {
+            body: "{}".into(),
+            etag: None,
+            fetched_at: SystemTime::now(),
+        };
+        cache.put("k", &entry).unwrap();
+        let (_, meta) = cache.paths("k");
+        fs::write(
+            &meta,
+            r#"{"etag":null,"fetched_at_unix":18446744073709551615}"#,
+        )
+        .unwrap();
+        assert_eq!(cache.get("k"), None);
     }
 }

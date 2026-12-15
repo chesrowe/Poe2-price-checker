@@ -1,0 +1,33 @@
+{
+  "about": "Ticking an empty-suffix filter sends the site's empty suffix count.",
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "2 Empty Suffix Modifiers"
+    },
+    {
+      "mock": {
+        "forget": true
+      }
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "pseudo_number_of_empty_suffix_mods",
+        "count": 1
+      }
+    }
+  ]
+}

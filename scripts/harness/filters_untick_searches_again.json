@@ -1,0 +1,63 @@
+{
+  "about": "After a search, unticking a stat and pressing Search searches again without it.",
+  "needs": [
+    "lists"
+  ],
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/kind",
+        "equals": "trade"
+      }
+    },
+    {
+      "mock": {
+        "forget": true
+      }
+    },
+    {
+      "click": "Adds 9 to 13 Cold Damage"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "stat_1037193709",
+        "count": 0
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "stat_709508406",
+        "count": 1
+      }
+    }
+  ]
+}

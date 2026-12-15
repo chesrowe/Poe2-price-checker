@@ -210,20 +210,147 @@ fn send_copy(ctrl_held: bool, alt_held: bool) -> Result<(), CaptureError> {
     }
 }
 
-/// The virtual key of a hotkey's main key ("Ctrl+D" -> D), for letters,
-/// digits and F1 to F24.
+/// The virtual key of a hotkey's main key ("Ctrl+D" -> D), read by
+/// global-hotkey's own parser, so every spelling it registers (`KeyD`,
+/// `Digit1`, `Numpad1`, `Space`...) is waited on. `None` for a key with no
+/// one virtual key here (a hotkey that doesn't parse, or Pause).
 pub fn main_key_vk(hotkey: &str) -> Option<u16> {
-    let key = hotkey.rsplit('+').next()?.trim().to_ascii_uppercase();
-    let mut chars = key.chars();
-    match (chars.next(), chars.next()) {
-        (Some(c), None) if c.is_ascii_alphanumeric() => Some(c as u16),
-        (Some('F'), Some(_)) => key[1..]
-            .parse::<u16>()
-            .ok()
-            .filter(|n| (1..=24).contains(n))
-            .map(|n| 0x6F + n),
-        _ => None,
+    let key = hotkey.parse::<global_hotkey::hotkey::HotKey>().ok()?.key;
+    code_vk(key)
+}
+
+/// A key's Windows virtual-key code, as global-hotkey (0.11) registers it.
+fn code_vk(code: global_hotkey::hotkey::Code) -> Option<u16> {
+    use global_hotkey::hotkey::Code;
+    let letters = [
+        Code::KeyA,
+        Code::KeyB,
+        Code::KeyC,
+        Code::KeyD,
+        Code::KeyE,
+        Code::KeyF,
+        Code::KeyG,
+        Code::KeyH,
+        Code::KeyI,
+        Code::KeyJ,
+        Code::KeyK,
+        Code::KeyL,
+        Code::KeyM,
+        Code::KeyN,
+        Code::KeyO,
+        Code::KeyP,
+        Code::KeyQ,
+        Code::KeyR,
+        Code::KeyS,
+        Code::KeyT,
+        Code::KeyU,
+        Code::KeyV,
+        Code::KeyW,
+        Code::KeyX,
+        Code::KeyY,
+        Code::KeyZ,
+    ];
+    let digits = [
+        Code::Digit0,
+        Code::Digit1,
+        Code::Digit2,
+        Code::Digit3,
+        Code::Digit4,
+        Code::Digit5,
+        Code::Digit6,
+        Code::Digit7,
+        Code::Digit8,
+        Code::Digit9,
+    ];
+    let numpad = [
+        Code::Numpad0,
+        Code::Numpad1,
+        Code::Numpad2,
+        Code::Numpad3,
+        Code::Numpad4,
+        Code::Numpad5,
+        Code::Numpad6,
+        Code::Numpad7,
+        Code::Numpad8,
+        Code::Numpad9,
+    ];
+    let f_keys = [
+        Code::F1,
+        Code::F2,
+        Code::F3,
+        Code::F4,
+        Code::F5,
+        Code::F6,
+        Code::F7,
+        Code::F8,
+        Code::F9,
+        Code::F10,
+        Code::F11,
+        Code::F12,
+        Code::F13,
+        Code::F14,
+        Code::F15,
+        Code::F16,
+        Code::F17,
+        Code::F18,
+        Code::F19,
+        Code::F20,
+        Code::F21,
+        Code::F22,
+        Code::F23,
+        Code::F24,
+    ];
+    // Runs of codes with consecutive virtual keys: A-Z, 0-9, numpad 0-9, F1-F24.
+    for (run, first) in [
+        (&letters[..], 0x41),
+        (&digits[..], 0x30),
+        (&numpad[..], 0x60),
+        (&f_keys[..], 0x70),
+    ] {
+        if let Some(i) = run.iter().position(|c| *c == code) {
+            return Some(first + i as u16);
+        }
     }
+    Some(match code {
+        Code::Equal => 0xBB,
+        Code::Comma => 0xBC,
+        Code::Minus => 0xBD,
+        Code::Period => 0xBE,
+        Code::Semicolon => 0xBA,
+        Code::Slash => 0xBF,
+        Code::Backquote => 0xC0,
+        Code::BracketLeft => 0xDB,
+        Code::Backslash | Code::IntlYen => 0xDC,
+        Code::BracketRight => 0xDD,
+        Code::Quote => 0xDE,
+        Code::IntlBackslash | Code::IntlRo => 0xE2,
+        Code::Backspace => 0x08,
+        Code::Tab => 0x09,
+        Code::Space => 0x20,
+        Code::Enter | Code::NumpadEnter => 0x0D,
+        Code::CapsLock => 0x14,
+        Code::Escape => 0x1B,
+        Code::PageUp => 0x21,
+        Code::PageDown => 0x22,
+        Code::End => 0x23,
+        Code::Home => 0x24,
+        Code::ArrowLeft => 0x25,
+        Code::ArrowUp => 0x26,
+        Code::ArrowRight => 0x27,
+        Code::ArrowDown => 0x28,
+        Code::PrintScreen => 0x2C,
+        Code::Insert => 0x2D,
+        Code::Delete => 0x2E,
+        Code::NumpadMultiply => 0x6A,
+        Code::NumpadAdd => 0x6B,
+        Code::NumpadComma => 0x6C,
+        Code::NumpadSubtract => 0x6D,
+        Code::NumpadDecimal => 0x6E,
+        Code::NumpadDivide => 0x6F,
+        Code::NumLock => 0x90,
+        Code::ScrollLock => 0x91,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -252,5 +379,29 @@ mod tests {
         // Ctrl still held from Ctrl+D: the game sees it held throughout.
         assert_eq!(names(copy_keys(true, false)), ["altv", "cv", "c^", "alt^"]);
         assert_eq!(names(copy_keys(true, true)), ["cv", "c^"]);
+    }
+
+    /// Every spelling global-hotkey reads gives its main key, so the capture
+    /// waits for that key to be let go. Sixth audit, finding 3.
+    #[test]
+    fn the_main_key_is_found_in_every_spelling_global_hotkey_reads() {
+        for (hotkey, vk) in [
+            ("Ctrl+D", 0x44),
+            ("ctrl + d", 0x44),
+            ("Ctrl+KeyD", 0x44),
+            ("Ctrl+1", 0x31),
+            ("Ctrl+Digit1", 0x31),
+            ("Ctrl+Numpad1", 0x61),
+            ("Ctrl+Num1", 0x61),
+            ("Ctrl+Space", 0x20),
+            ("Alt+F5", 0x74),
+            ("Shift+F24", 0x87),
+            ("Ctrl+Shift+Backquote", 0xC0),
+            ("Ctrl+Enter", 0x0D),
+        ] {
+            assert_eq!(main_key_vk(hotkey), Some(vk), "{hotkey}");
+        }
+        assert_eq!(main_key_vk("Ctrl+NoSuchKey"), None);
+        assert_eq!(main_key_vk(""), None);
     }
 }
