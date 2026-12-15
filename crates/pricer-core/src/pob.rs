@@ -39,6 +39,10 @@ pub struct Build {
     pub sets: Vec<ItemSet>,
     /// The set worn (`<Items activeItemSet>`).
     pub active_set: u32,
+    /// The character it was last imported from, as PoB names it: the
+    /// SHA-1 of its name in hex (`<Import lastCharacterHash>`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character_hash: Option<String>,
 }
 
 /// An item set: which item is in which slot.
@@ -152,6 +156,12 @@ pub fn read(xml: &str) -> Result<Build, PobError> {
                         }
                     }
                     b"Items" => build.active_set = num("activeItemSet").unwrap_or(1),
+                    b"Import" if root => {
+                        build.character_hash = a
+                            .get("lastCharacterHash")
+                            .filter(|h| !h.is_empty())
+                            .map(|h| h.to_ascii_lowercase());
+                    }
                     b"Item" => {
                         let id = num("id").unwrap_or(0);
                         item = Some((id, a.get("variant").cloned(), String::new()));
@@ -841,6 +851,20 @@ mod tests {
         // The other set isn't worn.
         assert_eq!(b.sets.len(), 2);
         assert!(b.items.contains_key(&30));
+        // Never imported: no character named.
+        assert_eq!(b.character_hash, None);
+    }
+
+    #[test]
+    fn a_build_names_the_character_it_was_imported_from() {
+        let imported = BUILD.replace(
+            r#"<Import exportParty="false"/>"#,
+            r#"<Import lastRealm="PoE2" lastCharacterHash="A9993E364706816ABA3E25717850C26C9CD0D89D" exportParty="false"/>"#,
+        );
+        assert_eq!(
+            read(&imported).unwrap().character_hash.as_deref(),
+            Some("a9993e364706816aba3e25717850c26c9cd0d89d")
+        );
     }
 
     #[test]

@@ -18,7 +18,7 @@ mod look;
 mod market;
 mod panel;
 mod preview;
-mod session;
+pub(crate) mod session;
 mod settings;
 mod textures;
 mod win;
@@ -227,6 +227,8 @@ struct App {
     pob: crate::pob::Watched,
     /// Path of Building's own calculations (a helper process).
     calc: crate::pob_calc::Service,
+    /// Importing the character into the PoB build (signed in to GGG).
+    importer: crate::pob_import::Importer,
     /// What the Settings drawn in the panel (a harness run) asked for.
     settings_clicked: Option<settings::Outcome>,
     /// How far a scripted run moves the panel's window from where it is
@@ -331,6 +333,9 @@ impl App {
         let history = std::fs::read_to_string(history_file(&paths))
             .map(|j| pricer_core::history::History::from_json(&j))
             .unwrap_or_default();
+        // A scripted run never uses the GGG sign-in.
+        let importer =
+            crate::pob_import::Importer::new((!scripted).then_some(paths.cache_dir.as_path()));
         let mut app = Self {
             paths,
             shared: Arc::clone(&shared),
@@ -377,6 +382,7 @@ impl App {
                 let waker = ctx.clone();
                 crate::pob_calc::Service::new(move || waker.request_repaint())
             },
+            importer,
         };
         app.refresh_look(&ctx);
         app.market.history = history;
@@ -405,6 +411,7 @@ impl App {
             return Ok(app);
         }
         app.register_hotkey(&config.hotkey);
+        app.import_if_due(&ctx, &config);
         // Get Path of Building started and the build loaded now, so the
         // first price check doesn't wait for it.
         if app.pob.current(&config.pob_build).is_some()
@@ -792,6 +799,35 @@ impl App {
             },
             anchor,
         ));
+    }
+
+    /// What an import is asked with: the config's PoB settings.
+    fn import_request(&self, config: &Config) -> crate::pob_import::Request {
+        crate::pob_import::Request {
+            contact_email: config.contact_email.clone(),
+            cache_dir: self.paths.cache_dir.clone(),
+            pob_dir: config.pob_dir.clone(),
+            pob_build: config.pob_build.clone(),
+            character: config.pob_character.clone(),
+            file: None,
+            tree: true,
+        }
+    }
+
+    /// Imports the character into the PoB build by itself, when signed in
+    /// and `pob_import_minutes` have passed since the last (never in a
+    /// scripted run, which is never signed in).
+    fn import_if_due(&mut self, ctx: &egui::Context, config: &Config) {
+        if self.harness.is_some()
+            || self.preview.is_some()
+            || config.contact().is_none()
+            || !self.importer.due(config.pob_import_minutes)
+        {
+            return;
+        }
+        let req = self.import_request(config);
+        let waker = ctx.clone();
+        self.importer.import(req, move || waker.request_repaint());
     }
 
     /// Prices item text given by hand (the clipboard, or Settings' test box).
@@ -1363,13 +1399,22 @@ impl eframe::App for App {
         }
 
         while let Ok(message) = self.rx.try_recv() {
-            if let ToUi::Started { .. } = message
-                && let Some((game, title)) = win::foreground()
-                && title == self.config().window_title
-            {
-                self.game = Some(game);
+            if let ToUi::Started { .. } = message {
+                if let Some((game, title)) = win::foreground()
+                    && title == self.config().window_title
+                {
+                    self.game = Some(game);
+                }
+                let config = self.config();
+                self.import_if_due(&ctx, &config);
             }
             self.handle(message);
+        }
+        self.importer.poll();
+        if let Some(s) = self.settings.as_mut() {
+            s.pob_account.clone_from(&self.importer.account);
+            s.pob_import_status.clone_from(&self.importer.status);
+            s.pob_import_busy = self.importer.busy();
         }
         if std::mem::take(&mut self.look_stale) {
             self.refresh_look(&ctx);
@@ -1909,6 +1954,34 @@ impl App {
                 if self.harness.is_some() =>
             {
                 settings.session_status = "Not in a harness run.".into();
+                self.settings = Some(settings);
+            }
+            // A scripted run never signs in to GGG or writes a build.
+            settings::Outcome::PobSignIn
+            | settings::Outcome::PobSignOut
+            | settings::Outcome::PobImportNow(_)
+                if self.harness.is_some() =>
+            {
+                self.importer.status = "Not in a harness run.".into();
+                self.settings = Some(settings);
+            }
+            settings::Outcome::PobSignIn => {
+                let waker = ctx.clone();
+                self.importer.sign_in(
+                    self.config().contact_email,
+                    self.paths.cache_dir.clone(),
+                    move || waker.request_repaint(),
+                );
+                self.settings = Some(settings);
+            }
+            settings::Outcome::PobSignOut => {
+                self.importer.sign_out(&self.paths.cache_dir);
+                self.settings = Some(settings);
+            }
+            settings::Outcome::PobImportNow(config) => {
+                let req = self.import_request(&config);
+                let waker = ctx.clone();
+                self.importer.import(req, move || waker.request_repaint());
                 self.settings = Some(settings);
             }
             settings::Outcome::Open => self.settings = Some(settings),

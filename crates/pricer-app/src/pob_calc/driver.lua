@@ -9,6 +9,10 @@
 -- line on standard output:
 --   {"op":"load","path":"<build.xml>","xml":"<its text>"} -> {"ok":true,"skill":...,"main":{...}}
 --   {"op":"compare","item":"<copy>"}    -> {"ok":true,"slots":[...]}
+--   {"op":"import","character":{...},"tree":true} -> {"ok":true,"xml":"<the build>",...}
+--     (the build loaded, with the character GGG's API gave imported by
+--     PoB's own import code, as its Import tab's buttons do; the build's
+--     new text is answered, for the app to save)
 -- Anything PoB prints goes to standard error. Files may be written and
 -- removed only under POE2_PRICER_CALC_DIR (PoB's settings live there, not
 -- in the user's own PoB folder); nothing is spawned, and the network
@@ -416,6 +420,69 @@ function ops.compare(req)
 	end
 	table.sort(slots, function(a, c) return a.slot < c.slot end)
 	return { ok = true, slots = slots }
+end
+
+-- PoB's Import tab, as its two buttons do it with their default ticks:
+-- items and skills (the old ones cleared, the weapon swap kept), then the
+-- passive tree and jewels when asked.
+function ops.import(req)
+	local b = build()
+	local char = req.character
+	if type(char) ~= "table" or type(char.equipment) ~= "table" then
+		error("no character to import", 0)
+	end
+	local tab = b.importTab
+	local controls = tab.controls
+	local function tick(name, state)
+		if controls[name] then controls[name].state = state end
+	end
+	tick("charImportItemsClearItems", true)
+	tick("charImportItemsClearSkills", true)
+	tick("charImportItemsIgnoreWeaponSwap", false)
+	tick("charImportTreeClearJewels", true)
+	__mainObject__.promptMsg = nil
+	-- The import may open a message (unrecognised gems): kept to report.
+	local messages = setmetatable({}, { __jsontype = "array" })
+	local main = __mainObject__.main
+	local raw_popup = main.OpenMessagePopup
+	main.OpenMessagePopup = function(_, title, text)
+		messages[#messages + 1] = StripEscapes(tostring(title) .. ": " .. tostring(text)):gsub("\n", " ")
+	end
+	local ok, err = pcall(function()
+		if req.tree and type(char.passives) == "table" then
+			char.jewels = char.jewels or {}
+			tab:ImportPassiveTreeAndJewels(char)
+		end
+		char.skills = char.skills or {}
+		tab:ImportItemsAndSkills(char)
+	end)
+	main.OpenMessagePopup = raw_popup
+	if not ok then error(err, 0) end
+	tab.lastCharacterHash = common.sha1(char.name)
+	if char.league then tab.lastLeague = char.league end
+	tab.lastRealm = "PoE2"
+	runCallback("OnFrame")
+	if __mainObject__.promptMsg then
+		error(prompt_text(__mainObject__.promptMsg), 0)
+	end
+	local xml = b:SaveDB("import")
+	if not xml then error("Path of Building couldn't write the build", 0) end
+	local base = b.calcsTab.mainOutput
+	local minion = is_minion(b)
+	local stat, value = headline(base, minion)
+	return {
+		ok = true,
+		xml = xml,
+		status = StripEscapes(type(tab.charImportStatus) == "string" and tab.charImportStatus or ""),
+		messages = messages,
+		skill = main_skill_name(b),
+		minion = minion,
+		dps_stat = stat,
+		dps = value,
+		life = base.Life,
+		energy_shield = base.EnergyShield,
+		ehp = base.TotalEHP,
+	}
 end
 
 reply({ ok = true, ready = true })

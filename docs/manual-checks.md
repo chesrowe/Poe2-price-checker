@@ -661,6 +661,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the old dagger (the file was two days old). Since then the panel
       names the build and when it was saved ("..., saved in Path of
       Building 2 days ago"), so an unsaved import is easy to spot.
+- [ ] Importing the character into PoB (`pob-import`, Settings' "Path of
+      Building import"): sign in once in the browser (GGG's page for PoB's
+      client), then "Import now": the build is saved with the character's
+      items, skills and tree, the old one is in `pob-import\backups`, and
+      the next price check compares with the new gear. With the overlay
+      running, an import happens at start and on a price check after
+      `pob_import_minutes`. Automated: the sign-in's redirect, the token and
+      character requests and their 429 handling (stand-ins), PoB's import
+      of a hand-written character (`the_installed_pob_imports_a_character`,
+      ignored, with PoB installed). The real sign-in needs a person.
 - [x] PoB's own DPS numbers (2026-12-13): `pob --item --dps` and a harness
       run against the installed PoB and the user's real build: a test ring
       came out at -6.8% Full DPS in Ring 1 and -3.8% in Ring 2, with PoB's

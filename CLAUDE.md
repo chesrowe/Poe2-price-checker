@@ -39,8 +39,13 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    socket announces (the site refuses a token fetched without the session
    it was sent to: "Token is invalid"; the user allowed this on
    2026-12-14); live searches open only when the user asks, never reopen by
-   themselves, and stop at a few at once. Everything else (searches,
-   fetches) stays anonymous.
+   themselves, and stop at a few at once. The PoB import signs in to GGG's
+   account API with OAuth (PKCE) as Path of Building's public client
+   (`pob`): GGG registers no new clients, and the user chose this on
+   2026-12-15 knowing GGG's rules don't allow it. Its token is kept with
+   DPAPI in `account.dat`, never in the config, a log, a test or a fixture,
+   and is sent only to GGG's token endpoint and character API. Everything
+   else (searches, fetches) stays anonymous.
 8. **Per price check:** at most three searches (the first; again as
    `available` if instant buyout finds fewer than 5; again without the
    lowest-tier mod if nothing matches). Then fetches of 10, in order, until
@@ -89,6 +94,7 @@ crates/
     client_log.rs                      Client.txt lines -> events; Session
     game_data.rs                       what's read from the game's tables (areas, exchange)
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
+    account.rs                         GGG's account API: OAuth as PoB, characters, which one
     config.rs                          Config, its TOML, validation
     craft/                             the crafting simulator: the game's mods and
                                        bases (mod.rs), stat descriptions (desc.rs),
@@ -102,6 +108,7 @@ crates/
     trade.rs, ninja.rs                 HttpTradeClient, NinjaClient
     cache.rs, http.rs, error.rs        TtlCache, DiskCache, the client, NetError
     pricer.rs                          Pricer: one whole check
+    account.rs                         AccountClient: GGG's token and character requests
     coe.rs                             Craft of Exile's data: fetched at most daily,
                                        kept in the cache (never in the repo)
   pricer-bundle/ reads the game's Steam install (Bundles2), read-only
@@ -122,6 +129,8 @@ crates/
     game_data.rs                       the game's tables -> cache game/data.json, applied
     craft_data.rs                      the simulator's tables -> cache game/craft.json
     pob.rs                             the PoB build in use: found, read again when saved; `pob`
+    pob_import.rs (Windows)            the character into the PoB build: GGG sign-in (as PoB),
+                                       PoB's own import code in the helper; `pob-import`
     pob_calc/ (Windows)                PoB's own DPS numbers: `pob-calc` helper on PoB's
                                        lua51.dll, driver.lua (adapted from PoB, MIT), Service
     paths.rs, config_file.rs           where files live; config load/save
@@ -138,7 +147,7 @@ crates/
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
-fixtures/pob/     a Path of Building build (hand-written)
+fixtures/pob/     a Path of Building build and a GGG character answer (hand-written)
 docs/             spec.md, manual-checks.md
 scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   preview_mock.py: `preview` pictures against them;

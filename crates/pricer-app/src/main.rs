@@ -16,6 +16,8 @@ mod paths;
 mod pob;
 #[cfg(windows)]
 mod pob_calc;
+#[cfg(windows)]
+mod pob_import;
 mod screen;
 mod self_update;
 
@@ -214,6 +216,30 @@ enum Command {
         /// item changes the build's DPS, life and defences (Windows).
         #[arg(long, requires = "item")]
         dps: bool,
+    },
+    /// Import your character into the Path of Building build, as PoB's
+    /// Import tab does, without opening PoB (Windows): signs in to GGG the
+    /// first time (in the browser, as Path of Building does), fetches the
+    /// character and runs PoB's own import code, then saves the build (the
+    /// old one is kept in the cache).
+    PobImport {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The character (default: the config's pob_character, else the
+        /// one the build was imported from, else the last one played).
+        #[arg(long)]
+        character: Option<String>,
+        /// Items and skills only: leave the passive tree as it is.
+        #[arg(long)]
+        items_only: bool,
+        /// Sign in again first.
+        #[arg(long)]
+        sign_in: bool,
+        /// Forget the sign-in, and import nothing.
+        #[arg(long, conflicts_with_all = ["sign_in", "file", "character"])]
+        sign_out: bool,
     },
     /// Path of Building's calculations, for the overlay and `pob --dps`:
     /// runs the installed PoB without its window, answering on standard
@@ -418,6 +444,34 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 calc,
             )?;
             Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::PobImport {
+            file,
+            character,
+            items_only,
+            sign_in,
+            sign_out,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            #[cfg(windows)]
+            {
+                let req = pob_import::Request {
+                    contact_email: config.contact_email.clone(),
+                    cache_dir: paths.cache_dir.clone(),
+                    pob_dir: config.pob_dir.clone(),
+                    pob_build: config.pob_build.clone(),
+                    character: character.unwrap_or(config.pob_character),
+                    file,
+                    tree: !items_only,
+                };
+                pob_import::run(&req, sign_in, sign_out)?;
+                Ok(ExitCode::SUCCESS)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = (config, file, character, items_only, sign_in, sign_out);
+                anyhow::bail!("pob-import needs Windows (Path of Building runs there)")
+            }
         }
         Some(Command::PobCalc { pob_dir }) => {
             #[cfg(windows)]

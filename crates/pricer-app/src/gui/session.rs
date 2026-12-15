@@ -59,7 +59,7 @@ pub fn forget(path: &Path) -> std::io::Result<()> {
     }
 }
 
-fn protect(plain: &[u8]) -> anyhow::Result<Vec<u8>> {
+pub(crate) fn protect(plain: &[u8]) -> anyhow::Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: u32::try_from(plain.len())?,
         pbData: plain.as_ptr().cast_mut(),
@@ -81,7 +81,7 @@ fn protect(plain: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(take(output))
 }
 
-fn unprotect(sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
+pub(crate) fn unprotect(sealed: &[u8]) -> anyhow::Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: u32::try_from(sealed.len())?,
         pbData: sealed.as_ptr().cast_mut(),
