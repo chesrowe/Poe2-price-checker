@@ -290,8 +290,11 @@ trade site shows asking prices, not sales:
   fixing is a token amount of a dearer currency (a regal, an annul).
 - **Worth an exalted or less is worthless too:** in the endgame an item
   whose estimate is 1 exalted or less never actually sells, so the panel
-  says so ("Vendor it"), beside the estimate. Not when the estimate is only
-  "at least" (a stat was dropped to find listings).
+  says so ("Vendor it"). Not when the estimate is only "at least" (a stat
+  was dropped to find listings).
+- **A worthless item shows no price:** where the worth would be, the panel
+  says "Worthless" (and `check` says `worth: Worthless`); the lowest asking
+  price and the reason stay below it.
 - **The ten cheapest that are left are weighed:** instant buyout counts
   most, then a seller online, away, offline; a listing from today counts
   more than one weeks old; and a listing whose rolls are like yours counts

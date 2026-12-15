@@ -1,0 +1,12 @@
+{
+  "about": "An exact target doesn't take a widget that only holds its text: a worthless item's explanation line isn't the \"Worthless\" headline.",
+  "scenario": "fixed",
+  "fails": {"step": 4, "with": "no widget"},
+  "steps": [
+    {"price": "../../fixtures/items/magic_low_level_dagger.txt"},
+    {"wait": "ready"},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect": {"label": "a low-level item", "exact": true}}
+  ]
+}

@@ -672,8 +672,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       1-regal listings counted; an item-level-80 rare with the same listings
       still says "likely price fixing". In game the user saw a level 1
       Basket Trap called price-fixed before this.
-- [ ] In game: a campaign item (an act 1 drop) priced: "Worthless", no
-      price-fixing line.
+- [ ] In game: a campaign item (an act 1 drop) priced: "Worthless" where
+      the worth would be (no price there), no price-fixing line.
       Partly automated: `worthless_low_level` script, 2026-12-15. A real act
       1 drop needs a person.
 - [x] After a PoB update (2026-12-13, 0.23.1 to 0.25.0, PoE2 1.0): the
