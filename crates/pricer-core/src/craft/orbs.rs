@@ -152,6 +152,9 @@ pub enum Step {
     Reroll,
     /// Fractures a modifier: the person picks one of [`CraftItem::removable`].
     Fracture,
+    /// Picks which of an essence's modifiers it adds (before it removes
+    /// one, as that depends on it).
+    Choose,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +261,7 @@ impl CraftItem {
             lines: Vec::new(),
             values,
             fractured: false,
+            crafted: false,
         };
         item_mod.lines = lines_of(m, &item_mod.values, descriptions);
         self.mods.push(item_mod);
@@ -390,6 +394,7 @@ mod tests {
             ),
             orb_levels: vec![("Greater Exalted Orb".into(), 35)],
             omens: vec![],
+            essences: vec![],
         };
         let mut coe = CoeData::default();
         coe.base_class.insert("Ring1".into(), 1);
@@ -461,6 +466,7 @@ mod tests {
             lines: Vec::new(),
             values: Vec::new(),
             fractured: true,
+            crafted: false,
         });
         assert_eq!(
             it.refuses(plain, &d).as_deref(),

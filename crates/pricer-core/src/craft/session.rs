@@ -7,12 +7,12 @@
 //! and a value in its range, evenly (the game says only "a random
 //! modifier"; even odds are the usual assumption, and the window says so).
 
-use super::coe::CoeData;
+use super::coe::{CoeData, CoeEssence};
 use super::desc::Descriptions;
 use super::omens::{OmenKind, Rule};
 use super::orbs::{CraftItem, Orb, OrbKind, Rarity, Step};
 use super::pool::{self, Entry};
-use super::{Affix, BaseDef, CraftData, ModDef};
+use super::{Affix, BaseDef, CraftData, CurrencyDef, ModDef};
 
 /// A small random number source (SplitMix64): seeded from the clock in the
 /// window, from a number in tests and harness runs.
@@ -57,6 +57,20 @@ pub enum Ask {
     Fracture,
     /// Set the mods' values, or roll them (a Divine Orb).
     Reroll,
+    /// Pick which of the essence's mods it adds, or roll for it.
+    Choose,
+}
+
+/// An essence in use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EssenceUse {
+    /// The mods it can add (the game's ids).
+    mods: Vec<String>,
+    /// The one picked (a Perfect or Corrupted essence picks before it
+    /// removes).
+    chosen: Option<String>,
+    /// It adds a fractured mod (Essence of the Breach).
+    fractures: bool,
 }
 
 /// What an orb can take back: the session as it was before it.
@@ -73,6 +87,9 @@ pub struct Session {
     pub base: BaseDef,
     /// The orb in use and the steps it still has to do.
     pub orb: Option<Orb>,
+    /// The essence in use (its name), when not an orb.
+    pub essence: Option<String>,
+    essence_use: Option<EssenceUse>,
     steps: Vec<Step>,
     /// How the omens used with the orb in use change it.
     rule: Rule,
@@ -96,6 +113,8 @@ impl Session {
             item,
             base,
             orb: None,
+            essence: None,
+            essence_use: None,
             steps: Vec::new(),
             rule: Rule::default(),
             omens: Vec::new(),
@@ -112,9 +131,15 @@ impl Session {
             Some(Step::Remove) => Ask::Remove,
             Some(Step::Fracture) => Ask::Fracture,
             Some(Step::Reroll) => Ask::Reroll,
+            Some(Step::Choose) => Ask::Choose,
             // Done as soon as they come up (`advance`).
             Some(Step::Become(_) | Step::Clear) => Ask::Orb,
         }
+    }
+
+    /// The orb or essence in use, by name.
+    pub fn using(&self) -> Option<String> {
+        self.orb.map(Orb::name).or_else(|| self.essence.clone())
     }
 
     /// Makes `omen` active, or not (when it is). One that can't go with an
@@ -135,7 +160,7 @@ impl Session {
     /// Uses `orb`, with the active omens of its kind, unless the item
     /// refuses it (why, then). Those omens are used up.
     pub fn use_orb(&mut self, orb: Orb, data: &CraftData, pool: &[Entry]) -> Result<(), String> {
-        if self.orb.is_some() {
+        if !self.steps.is_empty() {
             return Err("Finish the orb in use first".into());
         }
         if let Some(why) = self.item.refuses(orb, data) {
@@ -145,7 +170,7 @@ impl Session {
             .omens
             .iter()
             .copied()
-            .filter(|o| o.orb() == orb.kind)
+            .filter(|o| o.orb() == Some(orb.kind))
             .collect();
         let rule = Rule::of(&omens);
         if let Some(why) = self.omen_refuses(rule, pool) {
@@ -165,8 +190,16 @@ impl Session {
         if rule.extra_remove {
             self.steps.push(Step::Remove);
         }
+        self.spend(orb.name(), &omens, data);
+        self.advance(data, pool);
+        Ok(())
+    }
+
+    /// Notes `what` used with `omens` (used up): counted, and logged as
+    /// "Exalted Orb with Omen of Greater Exaltation".
+    fn spend(&mut self, what: String, omens: &[OmenKind], data: &CraftData) {
         self.omens.retain(|o| !omens.contains(o));
-        let mut names = vec![orb.name()];
+        let mut names = vec![what];
         names.extend(omens.iter().filter_map(|&o| omen_name(o, data)));
         for name in &names {
             match self.used.iter_mut().find(|(n, _)| n == name) {
@@ -174,15 +207,145 @@ impl Session {
                 None => self.used.push((name.clone(), 1)),
             }
         }
-        // "Exalted Orb with Omen of Greater Exaltation".
         let mut entry = names[0].clone();
         if names.len() > 1 {
             entry.push_str(" with ");
             entry.push_str(&names[1..].join(" and "));
         }
         self.log.push(entry);
+    }
+
+    /// The mods `essence` could add to the item now (the game's ids), or
+    /// why it can't be used. Lesser to Greater essences make a Magic item
+    /// Rare; Perfect and Corrupted essences and alloys take a Rare item. An
+    /// item holds one crafted mod at most, and none of a family it has.
+    pub fn essence_mods(
+        &self,
+        essence: &CoeEssence,
+        coe: &CoeData,
+        data: &CraftData,
+    ) -> Result<Vec<String>, String> {
+        if self.item.corrupted {
+            return Err("The item is corrupted".into());
+        }
+        let mods = coe.essence_mods(essence, &self.base.id);
+        if mods.is_empty() {
+            return Err(format!("Can't be used on {}", self.base.class));
+        }
+        let rarity = if essence.removes {
+            Rarity::Rare
+        } else {
+            Rarity::Magic
+        };
+        if self.item.rarity != rarity {
+            return Err(format!("Needs a {} item", rarity_name(rarity)));
+        }
+        if self.item.mods.iter().any(|m| m.crafted) {
+            return Err("The item already has a crafted modifier".into());
+        }
+        let taken: Vec<&str> = self
+            .item
+            .mods
+            .iter()
+            .flat_map(|m| m.families.iter().map(String::as_str))
+            .collect();
+        let fit: Vec<String> = mods
+            .iter()
+            .filter(|id| {
+                data.mod_by_id(id)
+                    .is_some_and(|m| !m.families.iter().any(|f| taken.contains(&f.as_str())))
+            })
+            .cloned()
+            .collect();
+        if fit.is_empty() {
+            return Err("A modifier of the same kind is already on the item".into());
+        }
+        Ok(fit)
+    }
+
+    /// Uses an essence (`def`, the game's; `essence`, what it adds), with
+    /// the active Crystallisation omens when it removes a mod; or says why
+    /// not. One of its mods is added (the person picks, or rolls: each is
+    /// as likely), after a mod is removed if it removes one: of the
+    /// omen's side, or of the added mod's side when that side is full.
+    pub fn use_essence(
+        &mut self,
+        def: &CurrencyDef,
+        essence: &CoeEssence,
+        coe: &CoeData,
+        data: &CraftData,
+        pool: &[Entry],
+    ) -> Result<(), String> {
+        if !self.steps.is_empty() {
+            return Err("Finish the orb in use first".into());
+        }
+        let mut mods = self.essence_mods(essence, coe, data)?;
+        let omens: Vec<OmenKind> = if essence.removes {
+            self.omens
+                .iter()
+                .copied()
+                .filter(|o| o.orb().is_none())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let rule = Rule::of(&omens);
+        if essence.removes {
+            // Only mods that a removal can make room for: something to
+            // remove, and a free slot of their side after it.
+            mods.retain(|id| {
+                data.mod_by_id(id).is_some_and(|m| {
+                    let a = m.affix;
+                    let free =
+                        self.item.mods.iter().filter(|x| x.affix == a).count() < pool::slots(true);
+                    !self.removal(a, rule).is_empty()
+                        && (free || rule.remove_only.is_none_or(|side| side == a))
+                })
+            });
+            if mods.is_empty() {
+                return Err(match rule.remove_only {
+                    Some(Affix::Prefix) => "No prefix modifier can be removed to make room",
+                    Some(Affix::Suffix) => "No suffix modifier can be removed to make room",
+                    None => "No modifier can be removed",
+                }
+                .into());
+            }
+        }
+        self.undo.push(Before {
+            item: self.item.clone(),
+            omens: self.omens.clone(),
+            used: self.used.clone(),
+        });
+        self.essence = Some(def.name.clone());
+        self.rule = rule;
+        self.steps = if !essence.removes {
+            vec![Step::Become(Rarity::Rare), Step::Add]
+        } else if mods.len() > 1 {
+            vec![Step::Choose, Step::Remove, Step::Add]
+        } else {
+            vec![Step::Remove, Step::Add]
+        };
+        let chosen = (essence.removes && mods.len() == 1).then(|| mods[0].clone());
+        self.essence_use = Some(EssenceUse {
+            mods,
+            chosen,
+            fractures: def.text.contains("Fractured"),
+        });
+        self.spend(def.name.clone(), &omens, data);
         self.advance(data, pool);
         Ok(())
+    }
+
+    /// The mods a removal before adding a mod of side `adds` can take: the
+    /// omen's side, or `adds` when its slots are full (else any).
+    fn removal(&self, adds: Affix, rule: Rule) -> Vec<usize> {
+        let full = self.item.mods.iter().filter(|m| m.affix == adds).count() >= pool::slots(true);
+        let side = rule.remove_only.or(full.then_some(adds));
+        self.item
+            .removable()
+            .into_iter()
+            .filter(|&i| side.is_none_or(|a| self.item.mods[i].affix == a))
+            .collect()
     }
 
     /// Why the omens make `orb` do nothing on the item (an Omen of
@@ -256,6 +419,8 @@ impl Session {
                 Some(_) => return,
                 None => {
                     self.orb = None;
+                    self.essence = None;
+                    self.essence_use = None;
                     self.rule = Rule::default();
                     return;
                 }
@@ -272,7 +437,10 @@ impl Session {
     }
 
     /// The mods the current Add step can add (as the omens in use allow).
-    pub fn addable<'a>(&self, data: &CraftData, pool: &[Entry<'a>]) -> Vec<Entry<'a>> {
+    pub fn addable<'a>(&self, data: &'a CraftData, pool: &[Entry<'a>]) -> Vec<Entry<'a>> {
+        if let Some(e) = &self.essence_use {
+            return self.essence_entries(e, data);
+        }
         let Some(orb) = self.orb else {
             return Vec::new();
         };
@@ -299,12 +467,45 @@ impl Session {
         out
     }
 
+    /// The essence's mods the step can take, each as likely: to choose
+    /// (Perfect ones), those something can make room for; to add, the one
+    /// chosen, or any with a free slot.
+    fn essence_entries<'a>(&self, e: &EssenceUse, data: &'a CraftData) -> Vec<Entry<'a>> {
+        let ask = self.ask();
+        if !matches!(ask, Ask::Add | Ask::Choose) {
+            return Vec::new();
+        }
+        let free =
+            |a: Affix| self.item.mods.iter().filter(|m| m.affix == a).count() < pool::slots(true);
+        let ids: Vec<&String> = match (&e.chosen, ask) {
+            (Some(id), Ask::Add) => vec![id],
+            _ => e.mods.iter().collect(),
+        };
+        ids.into_iter()
+            .filter_map(|id| data.mod_by_id(id))
+            .filter(|m| ask == Ask::Choose || free(m.affix))
+            .map(|m| Entry {
+                m,
+                weight: 1,
+                tags: &[],
+            })
+            .collect()
+    }
+
     /// The mods the current step can pick: for a Remove, those the omens in
     /// use allow (a side; the lowest level), else every one not fractured.
     pub fn pick_candidates(&self, data: &CraftData) -> Vec<usize> {
         let mut out = self.item.removable();
         if self.ask() != Ask::Remove {
             return out;
+        }
+        if let Some(adds) = self
+            .essence_use
+            .as_ref()
+            .and_then(|e| e.chosen.as_deref())
+            .and_then(|id| data.mod_by_id(id))
+        {
+            return self.removal(adds.affix, self.rule);
         }
         if let Some(a) = self.rule.remove_only {
             out.retain(|&i| self.item.mods[i].affix == a);
@@ -335,21 +536,39 @@ impl Session {
         d: &Descriptions,
         dice: &mut Dice,
     ) -> Result<(), String> {
-        if self.ask() != Ask::Add {
+        let ask = self.ask();
+        if !matches!(ask, Ask::Add | Ask::Choose) {
             return Err("No mod is being added".into());
         }
         if !self.addable(data, pool).iter().any(|e| e.m.id == m.id) {
             return Err(format!("{} can't be added now", m.name));
         }
+        if ask == Ask::Choose {
+            if let Some(e) = &mut self.essence_use {
+                e.chosen = Some(m.id.clone());
+            }
+            self.steps.remove(0);
+            self.advance(data, pool);
+            return Ok(());
+        }
         let values: Vec<i64> = m.stats.iter().map(|s| dice.roll(s.min, s.max)).collect();
         self.item.add(m, &values, d);
-        let added = self
+        let fractures = self.essence_use.as_ref().map(|e| e.fractures);
+        let added = match self
             .item
             .mods
-            .iter()
+            .iter_mut()
             .find(|x| x.id.as_deref() == Some(m.id.as_str()))
-            .map(described)
-            .unwrap_or_else(|| m.name.clone());
+        {
+            Some(x) => {
+                if let Some(fractures) = fractures {
+                    x.crafted = true;
+                    x.fractured = fractures;
+                }
+                described(x)
+            }
+            None => m.name.clone(),
+        };
         self.note(&format!("added {added}"));
         self.steps.remove(0);
         self.advance(data, pool);
@@ -456,6 +675,8 @@ impl Session {
         self.omens = before.omens;
         self.used = before.used;
         self.orb = None;
+        self.essence = None;
+        self.essence_use = None;
         self.rule = Rule::default();
         self.steps.clear();
         self.log.pop();
@@ -571,6 +792,7 @@ mod tests {
             ),
             orb_levels: vec![],
             omens: vec![],
+            essences: vec![],
         };
         let mut coe = CoeData::default();
         coe.base_class.insert("Ring1".into(), 1);
@@ -737,11 +959,11 @@ mod tests {
     /// The setup with every omen named, the elemental resistances and life
     /// tagged, and a rare ring holding `ids`.
     fn omen_setup(ids: &[&str]) -> (CraftData, CoeData, Descriptions, CraftItem) {
-        use crate::craft::omens::OmenDef;
+        use crate::craft::CurrencyDef;
         let (mut data, mut coe, d) = setup();
         data.omens = OmenKind::ALL
             .iter()
-            .map(|k| OmenDef {
+            .map(|k| CurrencyDef {
                 id: k.id().into(),
                 name: format!("Omen of {k:?}"),
                 text: String::new(),
@@ -983,5 +1205,189 @@ mod tests {
             s.use_orb(Orb::new(OrbKind::Exalted, Tier::Normal), &data, &pool)
                 .is_err()
         );
+    }
+
+    fn essence(item: &str, removes: bool, mods: &[&str]) -> (CurrencyDef, CoeEssence) {
+        let def = CurrencyDef {
+            id: format!("Metadata/Items/Currency/{item}"),
+            name: item.into(),
+            text: if item.contains("Breach") {
+                "Removes a random modifier and augments a Rare item with a new guaranteed Fractured Crafted modifier".into()
+            } else {
+                String::new()
+            },
+        };
+        let e = CoeEssence {
+            item: def.id.clone(),
+            removes,
+            mods: [(1, mods.iter().map(|m| (*m).to_owned()).collect())].into(),
+        };
+        (def, e)
+    }
+
+    #[test]
+    fn a_lesser_essence_makes_a_magic_item_rare_with_its_crafted_mod() {
+        let (data, coe, d, mut item) = omen_setup(&["Life1"]);
+        item.rarity = Rarity::Magic;
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut dice = Dice::new(4);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let (def, e) = essence("LesserEssenceOfFire", false, &["Fire1", "Life1"]);
+        // Life is on the item already: only Fire is offered.
+        assert_eq!(s.essence_mods(&e, &coe, &data).unwrap(), ["Fire1"]);
+        s.use_essence(&def, &e, &coe, &data, &pool).unwrap();
+        assert_eq!((s.ask(), s.item.rarity), (Ask::Add, Rarity::Rare));
+        assert_eq!(s.using().as_deref(), Some("LesserEssenceOfFire"));
+        let offered: Vec<&str> = s
+            .addable(&data, &pool)
+            .iter()
+            .map(|e| e.m.id.as_str())
+            .collect();
+        assert_eq!(offered, ["Fire1"]);
+        s.roll_add(&data, &pool, &d, &mut dice).unwrap();
+        assert_eq!(s.ask(), Ask::Orb);
+        assert_eq!(s.using(), None);
+        let fire = s
+            .item
+            .mods
+            .iter()
+            .find(|m| m.id.as_deref() == Some("Fire1"))
+            .unwrap();
+        assert!(fire.crafted && !fire.fractured);
+        assert!(
+            s.log[0].starts_with("LesserEssenceOfFire: added "),
+            "{}",
+            s.log[0]
+        );
+        // One crafted mod at most; and only on a Magic item.
+        let (def2, e2) = essence("LesserEssenceOfCold", false, &["Cold1"]);
+        assert_eq!(
+            s.use_essence(&def2, &e2, &coe, &data, &pool).unwrap_err(),
+            "Needs a Magic item"
+        );
+        let (_, perfect) = essence("PerfectEssenceOfCold", true, &["Cold1"]);
+        assert_eq!(
+            s.essence_mods(&perfect, &coe, &data).unwrap_err(),
+            "The item already has a crafted modifier"
+        );
+        // Undo takes it back.
+        assert!(s.undo());
+        assert_eq!((s.item.rarity, s.item.mods.len()), (Rarity::Magic, 1));
+        assert!(s.used.is_empty());
+        // A class the essence has nothing for.
+        let (_, none) = essence("EssenceOfNothing", false, &[]);
+        assert!(
+            s.essence_mods(&none, &coe, &data)
+                .unwrap_err()
+                .starts_with("Can't be used on")
+        );
+    }
+
+    #[test]
+    fn a_perfect_essence_removes_from_its_side_when_full_then_adds() {
+        let (data, coe, d, item) = omen_setup(&["Life1", "Str1", "Fire1", "Light1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut dice = Dice::new(6);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let (def, e) = essence("PerfectEssenceOfCold", true, &["Cold1"]);
+        s.use_essence(&def, &e, &coe, &data, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Remove);
+        // The suffixes are full: one of them goes.
+        assert_eq!(s.pick_candidates(&data), [1, 2, 3]);
+        assert!(s.pick_mod(0, &data, &pool).is_err());
+        s.roll_mod(&data, &pool, &mut dice).unwrap();
+        assert_eq!(s.ask(), Ask::Add);
+        s.roll_add(&data, &pool, &d, &mut dice).unwrap();
+        assert_eq!(s.ask(), Ask::Orb);
+        let cold = s
+            .item
+            .mods
+            .iter()
+            .find(|m| m.id.as_deref() == Some("Cold1"))
+            .unwrap();
+        assert!(cold.crafted);
+        assert_eq!(s.item.mods.len(), 4);
+        // With room on the side, any mod can go.
+        let (data, coe, _, item) = omen_setup(&["Life1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.use_essence(&def, &e, &coe, &data, &pool).unwrap();
+        assert_eq!(s.pick_candidates(&data), [0, 1]);
+    }
+
+    #[test]
+    fn crystallisation_picks_the_removed_side() {
+        let (data, coe, _, item) = omen_setup(&["Life1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item.clone(), data.bases[0].clone());
+        let (def, e) = essence("PerfectEssenceOfCold", true, &["Cold1"]);
+        s.toggle_omen(OmenKind::SinistralCrystallisation, &data);
+        s.toggle_omen(OmenKind::DextralExaltation, &data);
+        s.use_essence(&def, &e, &coe, &data, &pool).unwrap();
+        assert_eq!(s.pick_candidates(&data), [0], "prefixes only");
+        assert_eq!(
+            s.omens,
+            [OmenKind::DextralExaltation],
+            "the Exalted Orb's waits"
+        );
+        assert!(s.log[0].starts_with("PerfectEssenceOfCold with Omen of SinistralCrystallisation"));
+        // The suffixes full and the omen taking a prefix: no room is made.
+        let (data, coe, _, item) = omen_setup(&["Life1", "Str1", "Fire1", "Light1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::SinistralCrystallisation, &data);
+        assert_eq!(
+            s.use_essence(&def, &e, &coe, &data, &pool).unwrap_err(),
+            "No prefix modifier can be removed to make room"
+        );
+        assert_eq!(s.omens, [OmenKind::SinistralCrystallisation]);
+    }
+
+    #[test]
+    fn a_corrupted_essence_with_two_mods_picks_first_and_breach_fractures() {
+        let (data, coe, d, item) = omen_setup(&["Life1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut dice = Dice::new(8);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let (def, e) = essence("CorruptedEssenceAbyss", true, &["Mana1", "Cold1"]);
+        s.use_essence(&def, &e, &coe, &data, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Choose);
+        let offered: Vec<&str> = s
+            .addable(&data, &pool)
+            .iter()
+            .map(|e| e.m.id.as_str())
+            .collect();
+        assert_eq!(offered, ["Mana1", "Cold1"]);
+        s.add(
+            data.mod_by_id("Cold1").unwrap(),
+            &data,
+            &pool,
+            &d,
+            &mut dice,
+        )
+        .unwrap();
+        assert_eq!(
+            (s.ask(), s.item.mods.len()),
+            (Ask::Remove, 2),
+            "nothing added yet"
+        );
+        s.pick_mod(0, &data, &pool).unwrap();
+        s.roll_add(&data, &pool, &d, &mut dice).unwrap();
+        assert_eq!(mod_ids(&s), ["Str1", "Cold1"]);
+        // Essence of the Breach: its mod is fractured too.
+        let (data, coe, d, item) = omen_setup(&["Life1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let (def, e) = essence("CorruptedEssenceBreach", true, &["Fire1"]);
+        s.use_essence(&def, &e, &coe, &data, &pool).unwrap();
+        s.roll_mod(&data, &pool, &mut dice).unwrap();
+        s.roll_add(&data, &pool, &d, &mut dice).unwrap();
+        let fire = s
+            .item
+            .mods
+            .iter()
+            .find(|m| m.id.as_deref() == Some("Fire1"))
+            .unwrap();
+        assert!(fire.crafted && fire.fractured);
     }
 }

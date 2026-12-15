@@ -50,7 +50,23 @@ pub fn from_parsed<'a>(
         .iter()
         .find(|b| !coe.mods_of(&b.id).is_empty())
         .ok_or_else(|| format!("Craft of Exile has no mod pool for {name}"))?;
-    let (pool, _) = pool::pool_for(data, coe, base);
+    let (mut pool, _) = pool::pool_for(data, coe, base);
+    // Essence mods too (Perfect essences' are of their own), so a mod an
+    // essence added is matched.
+    for e in &coe.essences {
+        for id in coe.essence_mods(e, &base.id) {
+            if pool.iter().any(|p| p.m.id == *id) {
+                continue;
+            }
+            if let Some(m) = data.mod_by_id(id) {
+                pool.push(Entry {
+                    m,
+                    weight: 0,
+                    tags: &[],
+                });
+            }
+        }
+    }
     let rarity = match item.rarity {
         item::Rarity::Normal => Rarity::Normal,
         item::Rarity::Magic => Rarity::Magic,
@@ -96,6 +112,7 @@ fn match_mod(m: &ParsedMod, affix: Affix, pool: &[Entry], d: &Descriptions) -> I
         lines: lines.clone(),
         values: Vec::new(),
         fractured,
+        crafted: m.kind == ModKind::Crafted,
     };
     // Same name and affix; the tier the copy shows first. Only a mod that
     // shows exactly the item's lines counts: a name alone could be an

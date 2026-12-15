@@ -11,10 +11,13 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const PAGE_V1: &str = r#"<script src="json/poe2/1.0.0.1/data.json?v=1"></script>"#;
 const PAGE_V2: &str = r#"<script src="json/poe2/1.0.0.2/data.json?v=2"></script>"#;
 const DATA: &str = r#"coedata={"items":{"entries":[
-    {"id":1,"key":"Metadata/Items/Rings/FourRing1","class":33}]},
+    {"id":1,"key":"Metadata/Items/Rings/FourRing1","class":33},
+    {"id":2,"key":"Metadata/Items/Currency/CurrencyEssenceAttribute"}]},
     "mods":{"entries":[{"id":0,"key":"Strength1","group":1}]},
     "modgroups":{"entries":[{"id":1,"tags":[7]}]},
     "tags":{"entries":[{"id":7,"key":"attribute","label":1}]},
+    "classes":{"entries":[{"id":33,"class":5}]},
+    "essences":{"entries":[{"id":0,"item":2,"type":1}],"byessences":{"0":{"5":[0]}}},
     "classmods":{"33":{"0":1000}}};trailing"#;
 
 async fn page(server: &MockServer, body: &str, times: u64) {

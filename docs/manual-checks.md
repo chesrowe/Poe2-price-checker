@@ -715,6 +715,19 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       rules follow the game's text, and Craft of Exile's simulator where
       the text leaves room (Alchemy's fourth mod; Whittling with an Erasure
       takes the lowest of that side). Needs the game's files.
+- [ ] (Harness, `craft_essences`) Essences: only the base's are shown;
+      a Lesser essence makes the magic ring Rare and offers its mods the
+      item can take, each as likely (of the Infinite: Dexterity or
+      Intelligence, the ring having Strength); its mod is crafted; a
+      second crafted mod is refused; a Perfect essence with Dextral
+      Crystallisation removes a suffix, then adds its own crafted prefix.
+      Needs the game's files.
+- [x] (2026-12-15, `craft_real`) All 95 of Craft of Exile's essences and
+      alloys are named in the game's files, and every mod they add is one
+      of the game's.
+- [ ] In game: one crafted modifier per item (0.5's rule) still holds in
+      1.0, and a Perfect essence removes from its own side when that side
+      is full (Craft of Exile's reading). Not automated: needs a person.
 - [ ] In game: an omen does what the simulator does (Whittling takes the
       lowest-level modifier; Sinistral Alchemy gives three prefixes).
       Not automated: needs a person crafting in game.

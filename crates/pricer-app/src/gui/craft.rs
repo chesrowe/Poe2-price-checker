@@ -11,6 +11,8 @@ use std::time::SystemTime;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::ParsedItem;
+use pricer_core::craft::CurrencyDef;
+use pricer_core::craft::coe::CoeEssence;
 use pricer_core::craft::kit::{Kit, Pool};
 use pricer_core::craft::omens::OmenKind;
 use pricer_core::craft::orbs::{self, Orb, OrbKind};
@@ -135,6 +137,7 @@ impl Craft {
                     .data
                     .omens
                     .iter()
+                    .chain(&l.kit.data.essences)
                     .filter_map(|o| item_art(&o.name).map(str::to_owned)),
             );
         }
@@ -199,12 +202,14 @@ impl Craft {
                 "rarity": session::rarity_name(s.item.rarity),
                 "ask": format!("{:?}", s.ask()),
                 "orb": s.orb.map(Orb::name),
+                "using": s.using(),
                 "mods": s.item.mods.iter().map(|m| serde_json::json!({
                     "id": m.id,
                     "name": m.name,
                     "lines": m.lines,
                     "values": m.values,
                     "fractured": m.fractured,
+                    "crafted": m.crafted,
                 })).collect::<Vec<_>>(),
                 "slots": slots_json(s),
                 "log": s.log,
@@ -293,7 +298,7 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
                 changed = true;
             }
         }
-        Ask::Add => {
+        Ask::Add | Ask::Choose => {
             changed |= add_list(
                 ui,
                 o,
@@ -312,7 +317,7 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
             };
             ui.label(format!(
                 "{}: pick the modifier to {what} above, or roll for it.",
-                o.session.orb.map(Orb::name).unwrap_or_default()
+                o.session.using().unwrap_or_default()
             ));
             if ui
                 .button("Roll")
@@ -428,10 +433,19 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
         }
         let def = m.id.as_deref().and_then(|id| kit.find(id));
         ui.horizontal_wrapped(|ui| {
-            let tier = def.map(|d| format!(" (Tier {})", orbs::tier(d, entries)));
+            let tier = def.map(|d| {
+                if entries.iter().any(|e| e.m.id == d.id) {
+                    format!(" (Tier {})", orbs::tier(d, entries))
+                } else {
+                    " (an essence's)".to_owned()
+                }
+            });
             let mut title = format!("{} \"{}\"{}", m.affix.label(), m.name, tier.unwrap_or_default());
             if m.fractured {
                 title.push_str(", fractured");
+            }
+            if m.crafted {
+                title.push_str(", crafted");
             }
             let colour = if m.fractured { FRACTURED } else { MUTED };
             ui.label(RichText::new(title).small().color(colour));
@@ -527,6 +541,96 @@ fn item_art(name: &str) -> Option<&'static str> {
     pricer_core::items::index()
         .find(name)
         .find_map(|i| i.art.as_deref())
+}
+
+/// The essences and alloys the base can take, as their pictures in two
+/// rows: those that make a Magic item Rare, and those that remove a
+/// modifier from a Rare one first. Each is greyed out, with the reason,
+/// when the item refuses it; its name, the game's text and what it adds
+/// show on hover. The one clicked, if any.
+fn essence_buttons<'k>(
+    ui: &mut Ui,
+    s: &Session,
+    kit: &'k Kit,
+    icons: &mut Icons,
+) -> Option<&'k CurrencyDef> {
+    let usable: Vec<(&CurrencyDef, &CoeEssence)> = kit
+        .data
+        .essences
+        .iter()
+        .filter_map(|d| Some((d, kit.coe.essence(&d.id)?)))
+        .filter(|(_, e)| !kit.coe.essence_mods(e, &s.base.id).is_empty())
+        .collect();
+    if usable.is_empty() {
+        return None;
+    }
+    let mut used = None;
+    ui.add_space(4.0);
+    for (removes, heading, about) in [
+        (
+            false,
+            "Essences",
+            "Make a Magic item Rare, adding the essence's modifier",
+        ),
+        (
+            true,
+            "Perfect and Corrupted essences, alloys",
+            "Remove a modifier from a Rare item (of the added one's side when that side is full), then add theirs",
+        ),
+    ] {
+        let row: Vec<_> = usable
+            .iter()
+            .filter(|(_, e)| e.removes == removes)
+            .collect();
+        if row.is_empty() {
+            continue;
+        }
+        ui.label(RichText::new(heading).strong())
+            .on_hover_text(about);
+        ui.horizontal_wrapped(|ui| {
+            for (def, e) in row {
+                let refused = s.essence_mods(e, &kit.coe, &kit.data).err();
+                let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
+                let button = match &texture {
+                    Some(t) => egui::Button::image(
+                        egui::Image::new(t).fit_to_exact_size(egui::vec2(OMEN_ICON, OMEN_ICON)),
+                    ),
+                    None => egui::Button::new(def.name.as_str()).small(),
+                };
+                let enabled = refused.is_none();
+                let response = ui.add_enabled(enabled, button);
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, enabled, &def.name)
+                });
+                let adds: Vec<String> = kit
+                    .coe
+                    .essence_mods(e, &s.base.id)
+                    .iter()
+                    .filter_map(|id| kit.find(id))
+                    .map(|m| orbs::range_lines(m, &kit.descriptions).join(", "))
+                    .collect();
+                let tooltip = |ui: &mut Ui| {
+                    ui.label(RichText::new(&def.name).strong());
+                    ui.label(&def.text);
+                    if !adds.is_empty() {
+                        ui.label(RichText::new(format!("Adds {}", adds.join(" or "))).color(MAGIC));
+                    }
+                    if let Some(why) = &refused {
+                        ui.colored_label(BAD, why);
+                    }
+                };
+                let response = if enabled {
+                    response.on_hover_ui(tooltip)
+                } else {
+                    response.on_disabled_hover_ui(tooltip)
+                };
+                if response.clicked() {
+                    used = Some(*def);
+                }
+            }
+        });
+    }
+    used
 }
 
 /// The side of an omen's button picture, in points.
@@ -642,7 +746,7 @@ fn orb_buttons(
             let with: Vec<&str> = s
                 .omens
                 .iter()
-                .filter(|o| o.orb() == orb.kind)
+                .filter(|o| o.orb() == Some(orb.kind))
                 .filter_map(|o| kit.data.omens.iter().find(|d| d.id == o.id()))
                 .map(|d| d.name.as_str())
                 .collect();
@@ -666,11 +770,17 @@ fn orb_buttons(
         }
     });
     omen_buttons(ui, s, kit, icons);
+    let essence = essence_buttons(ui, s, kit, icons);
     ui.label(
-        RichText::new("Not simulated yet: essences, desecration and Vaal Orbs.")
+        RichText::new("Not simulated yet: desecration and Vaal Orbs.")
             .small()
             .color(MUTED),
     );
+    if let Some(def) = essence
+        && let Some(e) = kit.coe.essence(&def.id)
+    {
+        return s.use_essence(def, e, &kit.coe, &kit.data, entries).err();
+    }
     let orb = used?;
     s.use_orb(orb, &kit.data, entries).err()
 }
@@ -702,16 +812,29 @@ fn add_list(
             .collect()
     });
     let mut changed = false;
-    let orb = o.session.orb.map(Orb::name).unwrap_or_default();
-    ui.label(format!(
-        "{orb}: pick the modifier it adds ({} can be), or roll for one.",
-        rows.len()
-    ));
+    let using = o.session.using().unwrap_or_default();
+    let essence = o.session.essence.is_some();
+    ui.label(if o.session.ask() == Ask::Choose {
+        format!(
+            "{using}: pick which modifier it adds (it removes one first, to make room), or roll: each is as likely."
+        )
+    } else if essence {
+        format!("{using}: pick the modifier it adds, or roll: each is as likely.")
+    } else {
+        format!(
+            "{using}: pick the modifier it adds ({} can be), or roll for one.",
+            rows.len()
+        )
+    });
     let mut picked: Option<String> = None;
     ui.horizontal(|ui| {
         if ui
             .button("Roll")
-            .on_hover_text("Picks by Craft of Exile's estimated weights")
+            .on_hover_text(if essence {
+                "Picks one of the essence's modifiers, each as likely"
+            } else {
+                "Picks by Craft of Exile's estimated weights"
+            })
             .clicked()
         {
             o.session
@@ -722,6 +845,16 @@ fn add_list(
         ui.add(egui::TextEdit::singleline(filter).desired_width(160.0));
     });
     let wanted = filter.to_lowercase();
+    let add_label = if o.session.ask() == Ask::Choose {
+        "Pick"
+    } else {
+        "Add"
+    };
+    let chance_about = if essence {
+        "Each of the essence's modifiers that fits is as likely"
+    } else {
+        "Craft of Exile's estimate, among the modifiers that can be added now"
+    };
     egui::ScrollArea::vertical()
         .id_salt("craft add list")
         .max_height(height)
@@ -740,16 +873,20 @@ fn add_list(
                     continue;
                 }
                 ui.label(
-                    RichText::new(if affix == Affix::Prefix { "Prefixes" } else { "Suffixes" })
-                        .strong(),
+                    RichText::new(if affix == Affix::Prefix {
+                        "Prefixes"
+                    } else {
+                        "Suffixes"
+                    })
+                    .strong(),
                 );
                 for r in shown {
                     ui.horizontal(|ui| {
-                        if ui.small_button("Add").clicked() {
+                        if ui.small_button(add_label).clicked() {
                             picked = Some(r.id.clone());
                         }
                         ui.label(RichText::new(format!("{:.2}%", r.chance)).color(PRICE))
-                            .on_hover_text("Craft of Exile's estimate, among the modifiers that can be added now");
+                            .on_hover_text(chance_about);
                         ui.label(RichText::new(&r.title).small().color(MUTED));
                     });
                     for line in &r.lines {
@@ -771,6 +908,10 @@ fn add_list(
 
 /// `Tier 3 "of the Wrestler", level 44`.
 fn title(m: &ModDef, entries: &[pool::Entry]) -> String {
+    if !entries.iter().any(|e| e.m.id == m.id) {
+        // An essence's own mod: no tier among the base's.
+        return format!("\"{}\" (an essence's), level {}", m.name, m.level);
+    }
     format!(
         "Tier {} \"{}\", level {}",
         orbs::tier(m, entries),

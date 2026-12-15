@@ -406,6 +406,21 @@ Elemental...) with one on the item, by Craft of Exile's tags. An omen that
 would leave the orb nothing to do (Sinistral Exaltation with the prefixes
 full) is refused and stays active; Undo gives back the omens an orb used.
 
+Essences and alloys sit under the omens: only those that can be used on
+the base are shown, as their pictures with the game's text and what each
+adds on hover (greyed out, with the reason, when the item can't take
+one). Lesser, normal and Greater essences make a Magic item Rare and add
+their modifier; Perfect and Corrupted essences and alloys remove a
+modifier from a Rare item first (of the added modifier's side when that
+side is full; an Omen of Sinistral or Dextral Crystallisation picks the
+side), then add theirs. Where an essence has several modifiers for the
+base (Essence of the Infinite on a ring: Strength, Dexterity or
+Intelligence), you pick or roll, each as likely, among those the item can
+take. An essence's modifier is crafted, and an item holds one crafted
+modifier at most; Essence of the Breach's is fractured too. Which
+modifier each essence adds comes from Craft of Exile; the names and text
+from the game's files.
+
 The game's files don't say which modifiers each base can roll, or how
 often: those are [Craft of Exile](https://www.craftofexile.com/)'s
 community estimates (with the Prohibited Library's research), which the app
@@ -413,8 +428,8 @@ fetches from Craft of Exile on your PC, at most once a day, and keeps in
 the cache (`coe/`); they are never part of this repository or its
 releases. Everything else (tiers, ranges, levels, families, the
 modifiers' wording, the orbs' levels) is read from the game's own files,
-kept as `game/craft.json`, the omens' names and text too. Essences,
-desecration and Vaal Orbs aren't simulated yet.
+kept as `game/craft.json`, the omens' and essences' names and text too.
+Desecration and Vaal Orbs aren't simulated yet.
 
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on

@@ -30,6 +30,22 @@ pub struct CoeData {
     /// match on.
     #[serde(default)]
     pub mod_tags: HashMap<String, Vec<String>>,
+    /// The essences (and alloys): each one's mods by class.
+    #[serde(default)]
+    pub essences: Vec<CoeEssence>,
+}
+
+/// An essence as Craft of Exile has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoeEssence {
+    /// The game's base item id: `Metadata/Items/Currency/CurrencyEssenceLife`.
+    pub item: String,
+    /// Lesser, Normal and Greater ones make a Magic item Rare; Perfect,
+    /// Corrupted ones and alloys remove a mod from a Rare item first.
+    pub removes: bool,
+    /// The mods it adds (the game's ids), by class: one is picked evenly
+    /// among those the item can take.
+    pub mods: HashMap<u32, Vec<String>>,
 }
 
 impl CoeData {
@@ -45,6 +61,19 @@ impl CoeData {
     /// A mod's shown tags (empty: none known).
     pub fn tags_of(&self, mod_id: &str) -> &[String] {
         self.mod_tags.get(mod_id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The essence with this game id.
+    pub fn essence(&self, item: &str) -> Option<&CoeEssence> {
+        self.essences.iter().find(|e| e.item == item)
+    }
+
+    /// The mods `essence` adds to `base` (none: it can't be used on it).
+    pub fn essence_mods<'a>(&self, essence: &'a CoeEssence, base: &str) -> &'a [String] {
+        self.base_class
+            .get(base)
+            .and_then(|c| essence.mods.get(c))
+            .map_or(&[], Vec::as_slice)
     }
 }
 
@@ -69,6 +98,10 @@ struct Raw {
     modgroups: Option<Entries<RawGroup>>,
     #[serde(default)]
     tags: Option<Entries<RawTag>>,
+    #[serde(default)]
+    essences: Option<RawEssences>,
+    #[serde(default)]
+    classes: Option<Entries<RawClass>>,
     /// Class → mod (Craft of Exile's id) → weight.
     classmods: HashMap<String, HashMap<String, serde_json::Value>>,
 }
@@ -80,6 +113,8 @@ struct Entries<T> {
 
 #[derive(Deserialize)]
 struct RawItem {
+    #[serde(default)]
+    id: Option<u32>,
     key: String,
     class: Option<u32>,
 }
@@ -90,6 +125,33 @@ struct RawMod {
     key: String,
     #[serde(default)]
     group: Option<u32>,
+}
+
+/// A class, and the item class it belongs to (what essences go by: rings
+/// are one, whatever the base).
+#[derive(Deserialize)]
+struct RawClass {
+    id: u32,
+    #[serde(default)]
+    class: Option<u32>,
+}
+
+/// The essences: each one's item and type, and (by essence, then class)
+/// the mods it adds, by Craft of Exile's ids.
+#[derive(Deserialize)]
+struct RawEssences {
+    entries: Vec<RawEssence>,
+    #[serde(default)]
+    byessences: HashMap<String, HashMap<String, Vec<u32>>>,
+}
+
+#[derive(Deserialize)]
+struct RawEssence {
+    id: u32,
+    item: u32,
+    /// 0 Lesser, 1 Normal, 2 Greater, 3 Perfect, 4 Corrupted, 5 Alloy.
+    #[serde(rename = "type")]
+    kind: u32,
 }
 
 /// A group of mods: their tags (Craft of Exile's ids).
@@ -181,11 +243,53 @@ pub fn parse(text: &str, patch: &str) -> Result<CoeData, String> {
             (!tags.is_empty()).then(|| (m.key.clone(), tags.clone()))
         })
         .collect();
+    let item_keys: HashMap<u32, &str> = raw
+        .items
+        .entries
+        .iter()
+        .filter_map(|i| Some((i.id?, i.key.as_str())))
+        .collect();
+    let classes: Vec<(u32, u32)> = raw
+        .classes
+        .iter()
+        .flat_map(|c| &c.entries)
+        .filter_map(|c| Some((c.id, c.class?)))
+        .collect();
+    let none = HashMap::new();
+    let by_essence = raw.essences.as_ref().map_or(&none, |e| &e.byessences);
+    let mut essences: Vec<CoeEssence> = raw
+        .essences
+        .iter()
+        .flat_map(|e| &e.entries)
+        .filter_map(|e| {
+            let item = item_keys.get(&e.item)?;
+            let by_class = by_essence.get(&e.id.to_string())?;
+            // By the class the bases have (essences go by item class).
+            let mods = classes
+                .iter()
+                .filter_map(|&(class, item_class)| {
+                    let ids = by_class.get(&item_class.to_string())?;
+                    let list: Vec<String> = ids
+                        .iter()
+                        .filter_map(|id| keys.get(id).map(|k| (*k).to_owned()))
+                        .collect();
+                    Some((class, list))
+                })
+                .collect();
+            Some(CoeEssence {
+                item: (*item).to_owned(),
+                removes: e.kind >= 3,
+                mods,
+            })
+        })
+        .collect();
+    essences.sort_by(|a, b| a.item.cmp(&b.item));
     Ok(CoeData {
         patch: patch.to_owned(),
         base_class,
         class_mods,
         mod_tags,
+        essences,
     })
 }
 
@@ -196,10 +300,17 @@ mod tests {
     const DATA: &str = r#"coedata={"categories":{"entries":[]},
         "items":{"entries":[
             {"id":1,"key":"Metadata/Items/Rings/FourRing1","class":33,"domain":1},
-            {"id":2,"key":"Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1","class":57,"domain":1}]},
+            {"id":2,"key":"Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1","class":57,"domain":1},
+            {"id":9,"key":"Metadata/Items/Currency/CurrencyLesserEssenceAttribute"},
+            {"id":10,"key":"Metadata/Items/Currency/CurrencyCorruptedEssenceAbyss"}]},
         "mods":{"entries":[
             {"id":0,"key":"Strength1","minlvl":1,"group":4},
-            {"id":520,"key":"LocalAddedFireDamage9","minlvl":75}]},
+            {"id":520,"key":"LocalAddedFireDamage9","minlvl":75},
+            {"id":7,"key":"EssenceAbyssPrefix","minlvl":1}]},
+        "classes":{"entries":[{"id":33,"class":5},{"id":57,"class":9}]},
+        "essences":{"entries":[
+            {"id":0,"item":9,"type":0},{"id":60,"item":10,"type":4}],
+            "byessences":{"0":{"5":[0]},"60":{"9":[7,520]}}},
         "modgroups":{"entries":[{"id":4,"tags":[1,2]}]},
         "tags":{"entries":[{"id":1,"key":"default","label":null},{"id":2,"key":"attribute","label":5538}]},
         "classmods":{"33":{"0":1000},"57":{"520":"200","999":5}}};"#;
@@ -221,6 +332,23 @@ mod tests {
         // Only the tags the game shows.
         assert_eq!(d.tags_of("Strength1"), ["attribute"]);
         assert!(d.tags_of("LocalAddedFireDamage9").is_empty());
+        // Essences: their mods by class, and whether they remove one first.
+        let ring = "Metadata/Items/Rings/FourRing1";
+        let bow = "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1";
+        let lesser = d
+            .essence("Metadata/Items/Currency/CurrencyLesserEssenceAttribute")
+            .unwrap();
+        assert!(!lesser.removes);
+        assert_eq!(d.essence_mods(lesser, ring), ["Strength1"]);
+        assert!(d.essence_mods(lesser, bow).is_empty());
+        let abyss = d
+            .essence("Metadata/Items/Currency/CurrencyCorruptedEssenceAbyss")
+            .unwrap();
+        assert!(abyss.removes);
+        assert_eq!(
+            d.essence_mods(abyss, bow),
+            ["EssenceAbyssPrefix", "LocalAddedFireDamage9"]
+        );
         assert!(parse("coedata=1;", "x").is_err());
         assert!(
             parse(
