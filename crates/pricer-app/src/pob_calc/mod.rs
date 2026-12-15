@@ -991,6 +991,16 @@ mod tests {
         let (slots, _) = calc.compare(ring, None).unwrap();
         println!("{slots:#?}");
         assert!(!slots.is_empty());
+        // Another of the build's skills picked, then the build's own back.
+        if let Some(other) = b.skills.iter().find(|s| Some(s.at) != b.main) {
+            let (_, picked) = calc.compare(ring, Some(other.at)).unwrap();
+            println!("for {}: {picked:?}", other.name);
+            assert_eq!(picked.main, Some(other.at));
+            assert_eq!(picked.main_name(), Some(other.name.as_str()));
+            let (_, back) = calc.compare(ring, None).unwrap();
+            assert_eq!(back.main, b.main);
+            assert_eq!(back.dps, b.dps);
+        }
     }
 
     /// PoB's own import code, with the installed PoB: run by hand like

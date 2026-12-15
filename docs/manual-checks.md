@@ -700,6 +700,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       full tooltip lines on hover; first answer about 4 s (PoB starting),
       the next item 43 ms. Nothing was written in PoB's install or the
       user's PoB folder. The live ignored test passes.
+- [ ] The skill dropdown on your own build: pick another skill on a
+      price check, the DPS line names it and changes; the next check keeps
+      it; "the build's main skill" goes back; open the build in PoB after
+      and its main skill is still yours (the app never saves the pick
+      into the file, nor when an import saves the build). The harness's
+      `pob_skill.json` covers the fixture build.
 - [ ] In the running overlay: PoB starts in the background at launch (the
       log says "Path of Building's calculations are ready"), and the first
       price check's DPS line comes without the start-up wait.
