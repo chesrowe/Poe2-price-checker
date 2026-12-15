@@ -1138,6 +1138,36 @@ mod tests {
         assert_eq!(p.stats[0].trade_ids, ["explicit.stat_803737631"]);
     }
 
+    /// A weapon's `#% increased Critical Hit Chance` is local (1.0's "of
+    /// Menace" on a Longsword): the site lists its id (`stat_2375316951`)
+    /// beside the global one under the same text, with no `(Local)` mark,
+    /// and the global id alone found nothing for a crafted Longsword.
+    #[test]
+    fn a_weapons_critical_hit_chance_is_its_local_stat() {
+        let text = format!(
+            "{BOW}{{ Suffix Modifier \"of Menace\" }}\n16(10-16)% increased Critical Hit Chance"
+        );
+        let list = TradeStatList::from_json(
+            r##"{"result":[{"entries":[{"id":"explicit.stat_587431675","text":"#% increased Critical Hit Chance"},{"id":"explicit.stat_2375316951","text":"#% increased Critical Hit Chance"}]}]}"##,
+        )
+        .unwrap();
+        let with_list = QueryOptions {
+            trade_stats: Some(&list),
+            ..options()
+        };
+        let ids = |text: &str| {
+            build(&parse(text).unwrap(), &with_list)
+                .stats
+                .into_iter()
+                .find(|s| s.text.contains("Critical Hit Chance"))
+                .unwrap()
+                .trade_ids
+        };
+        assert_eq!(ids(&text), ["explicit.stat_2375316951"]);
+        let helmet = "Item Class: Helmets\nRarity: Rare\nX\nIron Greathelm\n--------\n{ Suffix Modifier \"x\" }\n16(10-16)% increased Critical Hit Chance";
+        assert_eq!(ids(helmet), ["explicit.stat_587431675"]);
+    }
+
     /// Two ids for one stat that aren't a local/global pair (EE2 has about
     /// twenty, `# to all Attributes` among them): which an item carries can't
     /// be told, so both are searched, with the live list as without it.

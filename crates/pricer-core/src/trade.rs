@@ -258,6 +258,11 @@ pub struct PriceFilter {
 
 // ---------------------------------------------------------------- /data/stats
 
+/// Local stats the site lists without `(Local)`, under the same text as
+/// their global twin: a weapon's `#% increased Critical Hit Chance`
+/// (`local_critical_strike_chance_+%`; the global one is `stat_587431675`).
+const UNMARKED_LOCAL: &[&str] = &["stat_2375316951"];
+
 /// The live list of trade stats (`GET /api/trade2/data/stats`): which ids
 /// exist, and which are local (`+# to Accuracy Rating (Local)`).
 #[derive(Debug, Clone, Default)]
@@ -302,9 +307,12 @@ impl TradeStatList {
     }
 
     pub fn is_local(&self, id: &str) -> bool {
-        self.text_by_id
-            .get(id)
-            .is_some_and(|t| t.ends_with("(Local)"))
+        self.text_by_id.get(id).is_some_and(|t| {
+            t.ends_with("(Local)")
+                || id
+                    .split_once('.')
+                    .is_some_and(|(_, stat)| UNMARKED_LOCAL.contains(&stat))
+        })
     }
 
     /// Whether `id` is a local stat that armour has as its own: its

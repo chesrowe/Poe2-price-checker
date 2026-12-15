@@ -166,6 +166,37 @@ const LESS_IS_BETTER: &[&str] = &[
     "# Intelligence Requirement",
 ];
 
+/// Trade ids the vendored data lacks, added to the stat with that `ref`:
+/// 1.0's weapons have a local `#% increased Critical Hit Chance` ("of
+/// Menace" on a Longsword), which this copy of EE2's data only knows as the
+/// global stat. The ids are EE2's newer `local_critical_strike_chance_+%`;
+/// which of a stat's ids an item has is [`crate::query`]'s choice, by the
+/// live list's locality.
+const ADDED_IDS: &[(&str, &[(&str, &str)])] = &[(
+    "#% increased Critical Hit Chance",
+    &[
+        ("explicit", "explicit.stat_2375316951"),
+        ("fractured", "fractured.stat_2375316951"),
+        ("desecrated", "desecrated.stat_2375316951"),
+        ("crafted", "crafted.stat_2375316951"),
+    ],
+)];
+
+fn with_added_ids(
+    reference: &str,
+    mut ids: HashMap<String, Vec<String>>,
+) -> HashMap<String, Vec<String>> {
+    for (_, added) in ADDED_IDS.iter().filter(|(r, _)| *r == reference) {
+        for (kind, id) in *added {
+            let list = ids.entry((*kind).to_owned()).or_default();
+            if !list.iter().any(|i| i == id) {
+                list.push((*id).to_owned());
+            }
+        }
+    }
+    ids
+}
+
 /// A stat's `better`, EE2's own but for [`LESS_IS_BETTER`].
 fn better_of(raw: &RawStat) -> i8 {
     if raw.better > 0 && LESS_IS_BETTER.contains(&raw.reference.as_str()) {
@@ -183,9 +214,9 @@ impl StatIndex {
             .map(|raw| Stat {
                 inverted: raw.trade.inverted || counted_as_reduced(&raw),
                 better: better_of(&raw),
+                trade_ids: with_added_ids(&raw.reference, raw.trade.ids.unwrap_or_default()),
                 reference: raw.reference,
                 dp: raw.dp,
-                trade_ids: raw.trade.ids.unwrap_or_default(),
                 option: raw.trade.option,
                 matchers: raw
                     .matchers
