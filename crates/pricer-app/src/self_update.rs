@@ -15,8 +15,16 @@ use std::path::{Path, PathBuf};
 /// this id (the one being replaced) to end before starting.
 pub const WAIT_FOR: &str = "--wait-for";
 
-/// How often the overlay asks GitHub for a newer release.
-pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+/// How often the overlay asks GitHub for a newer release (one request; an
+/// unsigned-in client may make 60 an hour).
+pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// Set by `main` when this start is the first since an update: the overlay
+/// then says so.
+pub static JUST_UPDATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long the "Updated to" notice stays up.
+pub const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(20);
 
 fn with_suffix(exe: &Path, suffix: &str) -> PathBuf {
     let mut name = exe.as_os_str().to_owned();

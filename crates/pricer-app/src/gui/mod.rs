@@ -399,6 +399,16 @@ impl App {
                 exe.clone(),
             );
         }
+        if crate::self_update::JUST_UPDATED.load(Ordering::Relaxed) {
+            app.notice(
+                format!("Updated to version {}.", pricer_net::VERSION),
+                Some(format!(
+                    "https://github.com/{}/releases/tag/v{}",
+                    pricer_net::update::REPO,
+                    pricer_net::VERSION
+                )),
+            );
+        }
         spawn_front_thread(Arc::clone(&shared), ctx.clone());
         spawn_hotkey_thread(shared, worker);
         if config.contact().is_none() {
@@ -693,6 +703,25 @@ impl App {
         }
     }
 
+    /// Shows a word from the app in the panel (unless a panel is open),
+    /// for [`NOTICE_FOR`](crate::self_update::NOTICE_FOR).
+    fn notice(&mut self, text: String, url: Option<String>) {
+        if self.open.is_some() {
+            return;
+        }
+        let (x, y) = win::cursor();
+        let anchor = Anchor {
+            area: win::work_area_at(x, y),
+        };
+        let until = Instant::now() + crate::self_update::NOTICE_FOR;
+        self.open = Some(Open::new(
+            0,
+            None,
+            Content::Notice { text, url, until },
+            anchor,
+        ));
+    }
+
     /// Prices item text given by hand (the clipboard, or Settings' test box).
     fn price_text(&self, text: String) {
         // A harness run opens panels where its script says, not by the mouse.
@@ -919,6 +948,14 @@ impl App {
         | Content::Pricing = open.content
         {
             ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        if let Content::Notice { until, .. } = open.content {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() && action.is_none() {
+                self.close();
+                return;
+            }
+            ctx.request_repaint_after(left);
         }
 
         match action {

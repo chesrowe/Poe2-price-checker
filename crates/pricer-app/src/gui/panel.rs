@@ -57,6 +57,13 @@ pub enum Content {
     Market,
     /// The Settings in the panel (only the harness does this).
     Settings,
+    /// A word from the app (it was updated), with a link; closes by itself
+    /// at `until`.
+    Notice {
+        text: String,
+        url: Option<String>,
+        until: Instant,
+    },
 }
 
 /// The bulk exchange's offers for a stackable priced by poe.ninja.
@@ -147,6 +154,12 @@ pub fn draw(
         }
         // Drawn by the app itself (`market::contents`, `settings::contents`).
         Content::Market | Content::Settings => None,
+        Content::Notice { text, url, .. } => {
+            ui.label(RichText::new(text.as_str()).strong());
+            url.as_ref()
+                .filter(|_| ui.link("What's new").clicked())
+                .map(|u| Action::Open(u.clone()))
+        }
         Content::Error {
             message,
             retry_at,

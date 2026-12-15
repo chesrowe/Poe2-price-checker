@@ -301,7 +301,7 @@ pub(super) fn contents(
             ui.label("");
             ui.checkbox(&mut c.auto_update, "Install updates by themselves")
                 .on_hover_text(
-                    "Looks for a new release on GitHub at start and every 6 hours, \
+                    "Looks for a new release on GitHub at start and every 30 minutes, \
                      installs it, and restarts into it once no panel or window is open.",
                 );
             ui.end_row();

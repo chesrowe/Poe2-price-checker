@@ -637,6 +637,7 @@ fn no_command(paths: &paths::Paths, wait_for: Option<u32>) -> Result<ExitCode> {
         && self_update::clean_up(&exe)
     {
         tracing::info!(version = pricer_net::VERSION, "updated");
+        self_update::JUST_UPDATED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     let loaded = load_config(&paths.config_file)?;
     gui::run(loaded.config, paths.clone())?;
