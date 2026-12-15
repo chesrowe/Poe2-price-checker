@@ -18,6 +18,8 @@ const RELEASE_WAIT: Duration = Duration::from_millis(300);
 /// How long the game has to put the item on the clipboard.
 const COPY_WAIT: Duration = Duration::from_millis(500);
 const POLL: Duration = Duration::from_millis(10);
+/// How long Ctrl and Alt stay down after C, before they're let go.
+const RELEASE_DELAY: Duration = Duration::from_millis(10);
 
 #[derive(Debug)]
 pub struct Captured {
@@ -160,8 +162,16 @@ fn wait_released(hotkey_vk: Option<u16>) -> Result<(), CaptureError> {
     }
 }
 
-/// The key presses for Ctrl+Alt+C, leaving out the modifiers already held.
-fn copy_keys(ctrl_held: bool, alt_held: bool) -> Vec<(VIRTUAL_KEY, bool)> {
+/// Ctrl+Alt+C in two parts: the presses (Ctrl and Alt down, C down and up)
+/// and, sent [`RELEASE_DELAY`] later, the releases (Alt and Ctrl up). A
+/// modifier the user already holds is left out of both.
+#[derive(Debug, PartialEq, Eq)]
+struct CopyKeys {
+    press: Vec<(VIRTUAL_KEY, bool)>,
+    release: Vec<(VIRTUAL_KEY, bool)>,
+}
+
+fn copy_keys(ctrl_held: bool, alt_held: bool) -> CopyKeys {
     let mut down = Vec::new();
     if !ctrl_held {
         down.push(VK_CONTROL);
@@ -169,18 +179,41 @@ fn copy_keys(ctrl_held: bool, alt_held: bool) -> Vec<(VIRTUAL_KEY, bool)> {
     if !alt_held {
         down.push(VK_MENU);
     }
-    let mut keys: Vec<(VIRTUAL_KEY, bool)> = down.iter().map(|&vk| (vk, false)).collect();
-    keys.push((VK_C, false));
-    keys.push((VK_C, true));
-    keys.extend(down.iter().rev().map(|&vk| (vk, true)));
-    keys
+    let mut press: Vec<(VIRTUAL_KEY, bool)> = down.iter().map(|&vk| (vk, false)).collect();
+    press.push((VK_C, false));
+    press.push((VK_C, true));
+    let release = down.iter().rev().map(|&vk| (vk, true)).collect();
+    CopyKeys { press, release }
 }
 
-/// Ctrl+Alt+C, once, as one input: Ctrl and Alt down, C down and up, Alt and
-/// Ctrl up. A Ctrl or Alt the user still holds (from a hotkey like Ctrl+D)
-/// isn't pressed and let go again: that would leave it up for the game while
-/// the user holds it, and the next press of D would reach the game as d.
+/// Ctrl+Alt+C, once: Ctrl and Alt down, C down and up, then, a moment
+/// later, Alt and Ctrl up. Sent in one go, the game sometimes dropped the
+/// releases (the spec and EE2 both wait about 10 ms): it then saw Alt still
+/// held, and Alt over an item locks its tooltip, so the tooltip stayed
+/// pinned on screen until the item was picked up.
+///
+/// A Ctrl or Alt the user still holds (from a hotkey like Ctrl+D) isn't
+/// pressed and let go again: that would leave it up for the game while the
+/// user holds it, and the next press of D would reach the game as d.
 fn send_copy(ctrl_held: bool, alt_held: bool) -> Result<(), CaptureError> {
+    let keys = copy_keys(ctrl_held, alt_held);
+    let pressed = send_keys(&keys.press);
+    sleep(RELEASE_DELAY);
+    // Always let go, even if the presses failed part-way: a modifier left
+    // down is what pins the tooltip.
+    let released = send_keys(&keys.release);
+    if pressed && released {
+        Ok(())
+    } else {
+        Err(CaptureError::Keystroke)
+    }
+}
+
+/// Sends key events as one input; true if every one went.
+fn send_keys(keys: &[(VIRTUAL_KEY, bool)]) -> bool {
+    if keys.is_empty() {
+        return true;
+    }
     let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -197,17 +230,10 @@ fn send_copy(ctrl_held: bool, alt_held: bool) -> Result<(), CaptureError> {
             },
         },
     };
-    let inputs = copy_keys(ctrl_held, alt_held)
-        .into_iter()
-        .map(|(vk, up)| key(vk, up))
-        .collect::<Vec<_>>();
+    let inputs = keys.iter().map(|&(vk, up)| key(vk, up)).collect::<Vec<_>>();
     // SAFETY: a valid array of keyboard inputs and its element size.
     let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
-    if sent as usize == inputs.len() {
-        Ok(())
-    } else {
-        Err(CaptureError::Keystroke)
-    }
+    sent as usize == inputs.len()
 }
 
 /// The virtual key of a hotkey's main key ("Ctrl+D" -> D), read by
@@ -372,13 +398,31 @@ mod tests {
                 })
                 .collect()
         };
+        let both = |ctrl, alt| {
+            let keys = copy_keys(ctrl, alt);
+            (names(keys.press), names(keys.release))
+        };
+        // The releases are sent apart from the presses, after a pause: sent
+        // together, the game dropped Alt's release and pinned the tooltip.
         assert_eq!(
-            names(copy_keys(false, false)),
-            ["ctrlv", "altv", "cv", "c^", "alt^", "ctrl^"]
+            both(false, false),
+            (
+                vec!["ctrlv".to_owned(), "altv".into(), "cv".into(), "c^".into()],
+                vec!["alt^".to_owned(), "ctrl^".into()]
+            )
         );
         // Ctrl still held from Ctrl+D: the game sees it held throughout.
-        assert_eq!(names(copy_keys(true, false)), ["altv", "cv", "c^", "alt^"]);
-        assert_eq!(names(copy_keys(true, true)), ["cv", "c^"]);
+        assert_eq!(
+            both(true, false),
+            (
+                vec!["altv".to_owned(), "cv".into(), "c^".into()],
+                vec!["alt^".to_owned()]
+            )
+        );
+        assert_eq!(
+            both(true, true),
+            (vec!["cv".to_owned(), "c^".into()], vec![])
+        );
     }
 
     /// Every spelling global-hotkey reads gives its main key, so the capture
