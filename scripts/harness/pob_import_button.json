@@ -4,7 +4,7 @@
     {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
     {"wait": "ready"},
     {"expect_text": "saved in Path of Building"},
-    {"click": {"text": "Import from game"}},
+    {"click": "Import from game"},
     {"wait": "ready"},
     {"expect_state": {"path": "/panel/content/kind", "equals": "settings"}},
     {"expect_text": "Path of Building import"},
