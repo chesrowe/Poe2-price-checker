@@ -226,7 +226,7 @@ fn clipboard() -> (Option<String>, Option<Vec<u8>>) {
                 .as_chunks::<2>()
                 .0
                 .iter()
-                .map(|&c| u16::from_le_bytes(c))
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             String::from_utf16_lossy(&wide)
                 .trim_end_matches('\0')

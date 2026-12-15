@@ -1,0 +1,44 @@
+{
+  "about": "A searched rare's estimate shows how sure it is: the meter's level, and how many sellers it rests on.",
+  "needs": [
+    "lists"
+  ],
+  "steps": [
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/quote/summary/estimate/one_price",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/content/quote/summary/estimate/confidence",
+        "exists": true
+      }
+    },
+    {
+      "expect_text": " confidence"
+    },
+    {
+      "expect_text": " sellers"
+    },
+    {
+      "shot": "confidence.png"
+    },
+    {
+      "expect_no_log": "ERROR"
+    }
+  ]
+}
