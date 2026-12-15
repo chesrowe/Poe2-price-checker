@@ -363,13 +363,24 @@ fn unsellable(estimate: &Estimate, rates: Option<&Rates>) -> bool {
     }
 }
 
+/// Whether a listing's price looks like a token: asked in a currency
+/// other than [`PRICE_CURRENCIES`] and, by `rates`, worth less than a
+/// divine (or of no known worth). A mirror is a real price.
+pub(crate) fn is_token(l: &Listing, rates: Option<&Rates>) -> bool {
+    if PRICE_CURRENCIES.contains(&l.price.currency.as_str()) {
+        return false;
+    }
+    let divine = rates.and_then(|r| r.to_primary(1.0, "divine"));
+    match (l.value, divine) {
+        (Some(value), Some(divine)) => value < divine,
+        _ => true,
+    }
+}
+
 /// Whether listings look price-fixed (adapted from EE2's
 /// `isLikelyPriceFixed`, which looks at more listings than a check fetches).
-pub fn likely_price_fixed(listings: &[Listing]) -> bool {
-    let real = listings
-        .iter()
-        .filter(|l| PRICE_CURRENCIES.contains(&l.price.currency.as_str()))
-        .count();
+pub fn likely_price_fixed(listings: &[Listing], rates: Option<&Rates>) -> bool {
+    let real = listings.iter().filter(|l| !is_token(l, rates)).count();
     listings.len() >= FIXING_MIN_LISTINGS && real * FIXING_SHARE < listings.len()
 }
 
@@ -400,12 +411,7 @@ pub fn summarize(
                 value,
                 price,
                 account: r.listing.account.name.clone(),
-                age: r
-                    .listing
-                    .indexed
-                    .as_deref()
-                    .and_then(parse_time)
-                    .and_then(|t| now.duration_since(t).ok()),
+                age: listing_age(r.listing.indexed.as_deref(), now),
                 seller: Seller::of(&r.listing.account),
                 instant: r.listing.fee.is_some(),
                 listed_times: 1,
@@ -460,7 +466,7 @@ pub fn summarize(
         None
     };
     // Token prices on a worthless item are its price, not price fixing.
-    let price_fixed = likely_price_fixed(&listings) && worthless_why.is_none();
+    let price_fixed = likely_price_fixed(&listings, rates) && worthless_why.is_none();
     let estimate = estimate::estimate(
         &mut listings,
         price_fixed,
@@ -488,6 +494,13 @@ pub fn summarize(
 
 /// The trade site's listing times, `2026-12-10T18:22:04Z` (fractions and
 /// offsets allowed).
+/// How long ago a listing was indexed (`indexed`, the site's time), as of
+/// `now`: a time a little ahead of this PC's clock is now, not unknown.
+pub fn listing_age(indexed: Option<&str>, now: SystemTime) -> Option<Duration> {
+    let at = parse_time(indexed?)?;
+    Some(now.duration_since(at).unwrap_or_default())
+}
+
 pub fn parse_time(text: &str) -> Option<SystemTime> {
     let text = text.trim();
     let (date, time) = text.split_once(['T', ' '])?;
@@ -1081,6 +1094,73 @@ pub(crate) mod tests {
             SearchFacts::default(),
         );
         assert!(!floor_rule(s));
+    }
+
+    /// Eight sellers asking a mirror or so each are asking a real price, in
+    /// a currency worth more than a divine: not tokens, not price fixing.
+    /// Fifth audit, finding 12.
+    #[test]
+    fn dear_currencies_are_real_prices_not_tokens() {
+        let rates = Rates::from_overview(&overview(
+            r#"{"core":{"primary":"divine","rates":{"exalted":400,"chaos":20},
+                "items":[{"id":"divine","name":"Divine Orb"},{"id":"exalted","name":"Exalted Orb"}]},
+                "lines":[{"id":"mirror","primaryValue":12950},{"id":"annul","primaryValue":0.1}],
+                "items":[{"id":"mirror","name":"Mirror of Kalandra"},
+                    {"id":"annul","name":"Orb of Annulment"}]}"#,
+        ))
+        .unwrap();
+        let sum = |currency: &str| {
+            let l: Vec<String> = (0..8)
+                .map(|i| listing(&format!("s{i}"), 1.0 + f64::from(i) / 10.0, currency))
+                .collect();
+            summarize(
+                &fetched(&l),
+                8,
+                false,
+                Some(&rates),
+                "divine",
+                SystemTime::now(),
+                SearchFacts::default(),
+            )
+        };
+        let mirrors = sum("mirror");
+        assert!(!mirrors.price_fixed);
+        assert!(mirrors.estimate.is_some());
+        assert!(
+            mirrors.listings.iter().all(|l| l.left_out.is_none()),
+            "{:?}",
+            mirrors
+                .listings
+                .iter()
+                .map(|l| l.left_out)
+                .collect::<Vec<_>>()
+        );
+        // A tenth of a divine each, in annuls: tokens still.
+        assert!(sum("annul").price_fixed);
+    }
+
+    /// A listing indexed a few seconds after this PC's clock (the site's
+    /// clock runs ahead) is new, not of unknown age. Fifth audit, finding 13.
+    #[test]
+    fn a_listing_from_a_moment_ahead_is_new() {
+        let indexed = parse_time("2026-12-10T18:00:00Z").unwrap();
+        let now = indexed - std::time::Duration::from_secs(5);
+        let s = summarize(
+            &fetched(&[listing("a", 10.0, "exalted")]),
+            1,
+            false,
+            Some(&rates()),
+            "exalted",
+            now,
+            SearchFacts::default(),
+        );
+        assert_eq!(s.listings[0].age, Some(std::time::Duration::ZERO));
+        assert_eq!(
+            listing_age(Some("2026-12-10T18:00:00Z"), now),
+            Some(std::time::Duration::ZERO)
+        );
+        assert_eq!(listing_age(Some("not a time"), now), None);
+        assert_eq!(listing_age(None, now), None);
     }
 
     #[test]

@@ -418,13 +418,20 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         }
         add_totals(&mut plan, &matched.stats, options);
         add_empty_affixes(&mut plan, item, category, options);
-        if item.rarity == Rarity::Normal {
-            // A normal item is priced as its base: its implicit (and a total
-            // made of it) is the base's own, and on it would also match
-            // magic and rare items with the stat, and hide the good-base
-            // verdict. They stay listed, to be turned on by hand.
+        if no_mods {
+            // A normal or unidentified item is priced as its base: its
+            // implicit (and a total made of it), its DPS and its defences
+            // are the base's own, and on they would also match items with
+            // mods, and hide the good-base verdict. They stay listed, to be
+            // turned on by hand.
             for s in &mut plan.stats {
                 s.enabled = false;
+            }
+            if let Some(d) = &mut plan.dps {
+                d.enabled = false;
+            }
+            for d in &mut plan.defences {
+                d.enabled = false;
             }
         }
     } else {
@@ -597,7 +604,7 @@ fn stat_filter(
     let trade_ids = pick_ids(&s.trade_ids, options.trade_stats, local);
     let gear = matches!(item.rarity, Rarity::Normal | Rarity::Magic | Rarity::Rare);
     let (option, (min, max)) = if s.option {
-        (s.value.map(|v| v as i64), (None, None))
+        (s.choice, (None, None))
     } else {
         (
             None,
@@ -1083,6 +1090,21 @@ mod tests {
         assert!(crate::base::is_base_search(&p));
     }
 
+    /// An item with no mods of its own (normal, or unidentified) is
+    /// searched as its base: its DPS, defences and implicit totals are the
+    /// base's, so they start off and the good-base verdict can be given.
+    /// Fifth audit, finding 11.
+    #[test]
+    fn an_item_without_mods_of_its_own_is_a_base_search() {
+        let normal_bow = BOW.replace("Rarity: Rare\nX\n", "Rarity: Normal\n") + "Item Level: 80\n";
+        let unid_chest = "Item Class: Body Armours\nRarity: Rare\nSilk Robe\n--------\nEnergy Shield: 110\n--------\nItem Level: 80\n--------\nUnidentified\n";
+        let unid_ring = "Item Class: Rings\nRarity: Magic\nSapphire Ring\n--------\nItem Level: 54\n--------\n{ Implicit Modifier }\n+23(20-30)% to Cold Resistance (implicit)\n--------\nUnidentified\n";
+        for text in [normal_bow.as_str(), unid_chest, unid_ring] {
+            let p = plan(text);
+            assert!(crate::base::is_base_search(&p), "{text}\n{p:#?}");
+        }
+    }
+
     #[test]
     fn a_downside_starts_off() {
         let p = plan(&format!(
@@ -1187,6 +1209,65 @@ mod tests {
             sent("15% less maximum Life"),
             Some(Range::new(None, Some(16.0)))
         );
+    }
+
+    /// Stats EE2's data marks `better: 1` though less of them is better:
+    /// reduced curses on you start on and ask for at least as much
+    /// reduction, as reduced chill does; the "increased" form of a stat that
+    /// hurts (ailment duration on you) asks for at most as much. Fifth
+    /// audit, finding 9 and the suspected list.
+    #[test]
+    fn stats_where_less_is_better_ask_the_right_way_round() {
+        let helmet = |line: &str| {
+            let p = plan(&format!(
+                "Item Class: Helmets\nRarity: Rare\nX\nHorned Crown\n--------\nItem Level: 80\n--------\n{{ Suffix Modifier \"a\" }}\n{line}"
+            ));
+            let s = p.stats[0].clone();
+            (s.enabled, stat_json(&s.trade_ids[0], &s).value)
+        };
+        for (line, range) in [
+            (
+                "30(26-30)% reduced effect of Curses on you",
+                Range::new(Some(27.0), None),
+            ),
+            (
+                "30(26-30)% reduced Effect of Chill on you",
+                Range::new(Some(27.0), None),
+            ),
+            (
+                "Undead Minions have 30% reduced Reservation",
+                Range::new(Some(27.0), None),
+            ),
+            (
+                "30% reduced Duration of Ailments on You",
+                Range::new(None, Some(-27.0)),
+            ),
+        ] {
+            assert_eq!(helmet(line), (true, Some(range)), "{line}");
+        }
+        // (A filler mod, so it starts off, but ticked asks the right way.)
+        assert_eq!(
+            helmet("30% reduced Poison Duration on you").1,
+            Some(Range::new(None, Some(-27.0)))
+        );
+        // More of a stat that hurts is a downside: off, and at most as much.
+        assert_eq!(
+            helmet("20% increased Duration of Ailments on You"),
+            (false, Some(Range::new(None, Some(22.0))))
+        );
+    }
+
+    /// "+2 to Level of all Blink Skills": the 2 is the roll, Blink (3 in
+    /// EE2's list) the option; the roll must not be sent as the option.
+    /// Fifth audit, finding 10.
+    #[test]
+    fn a_skill_level_stat_sends_the_skill_not_the_level() {
+        let p = plan(
+            "Item Class: Amulets\nRarity: Rare\nX\nGold Amulet\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"a\" }\n+2 to Level of all Blink Skills",
+        );
+        let s = &p.stats[0];
+        assert_eq!(s.option, Some(3), "{s:?}");
+        assert!(stat_json(&s.trade_ids[0], s).id.ends_with("|3"));
     }
 
     #[test]

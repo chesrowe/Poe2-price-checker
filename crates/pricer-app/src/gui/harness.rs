@@ -1549,6 +1549,13 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         })
     });
     let m = &app.market;
+    let c = app.config();
+    let config = json!({
+        "hotkey": c.hotkey,
+        "league": c.league,
+        "display_currency": c.display_currency,
+        "match_base_type": c.match_base_type,
+    });
     json!({
         "panel": panel,
         // Whether the game's tooltip art is drawn (game_look, extracted).
@@ -1564,6 +1571,14 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "recent_checks": m.history.entries.len(),
         },
         "settings_open": app.settings.is_some(),
+        // The Settings' own status lines, apart: "No session saved." is
+        // always shown and holds "saved.", so text alone can't tell a save.
+        "settings": app.settings.as_ref().map(|s| json!({
+            "status": s.status,
+            "session_status": s.session_status,
+        })),
+        // What the running app has, as a save leaves it.
+        "config": config,
     })
 }
 

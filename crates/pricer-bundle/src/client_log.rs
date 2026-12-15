@@ -50,6 +50,13 @@ fn modified(file: &Path) -> Option<SystemTime> {
 /// The complete lines in the last `max` bytes of the log (at most
 /// [`MAX_READ`]), oldest first: what happened lately, read at start.
 pub fn last_lines(log: &Path, max: u64) -> io::Result<Vec<String>> {
+    Ok(last_lines_to(log, max)?.0)
+}
+
+/// [`last_lines`], and the byte after the last complete line read: where a
+/// [`Tail`] goes on from, so nothing written meanwhile (or a line still
+/// being written) is lost.
+pub fn last_lines_to(log: &Path, max: u64) -> io::Result<(Vec<String>, u64)> {
     let mut file = File::open(log)?;
     let len = file.metadata()?.len();
     let start = len.saturating_sub(max.min(MAX_READ));
@@ -65,12 +72,11 @@ pub fn last_lines(log: &Path, max: u64) -> io::Result<Vec<String>> {
             .position(|&b| b == b'\n')
             .map_or(bytes.len(), |i| i + 1)
     };
-    let mut lines = split(&bytes[from..]);
-    // A last line without its newline may still be being written.
-    if !bytes.ends_with(b"\n") {
-        lines.pop();
-    }
-    Ok(lines)
+    // A last line without its newline may still be being written: left
+    // for the tail.
+    let complete = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let lines = split(&bytes[from.min(complete)..complete]);
+    Ok((lines, start + complete as u64))
 }
 
 /// Follows the log from where it was opened: each [`Tail::poll`] gives the

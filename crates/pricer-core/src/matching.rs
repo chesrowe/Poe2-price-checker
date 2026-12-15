@@ -41,6 +41,10 @@ pub struct MatchedStat {
     /// Filtered by a named option, which needs the live stat list.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub option: bool,
+    /// The option the line names (Blink in "+2 to Level of all Blink
+    /// Skills"), when it is filtered by one: not the roll, which is `value`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choice: Option<i64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub inverted: bool,
 }
@@ -161,6 +165,11 @@ impl Found<'_> {
             better: self.stat.better,
             dp,
             option: self.stat.option,
+            choice: self
+                .matcher
+                .value
+                .filter(|_| self.stat.option)
+                .map(|v| v as i64),
             inverted: self.stat.inverted,
         }
     }

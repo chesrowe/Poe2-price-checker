@@ -123,6 +123,10 @@ fn secs_u64(s: u64) -> Duration {
 pub struct Snapshot {
     pub rules: Vec<SavedRule>,
     pub blocked_until_unix_ms: Option<u64>,
+    /// How long the block had left when saved: a restored block is never
+    /// longer, whatever the clock did between the runs.
+    #[serde(default)]
+    pub blocked_for_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +252,14 @@ impl Limiter {
             - now
     }
 
+    /// [`Self::has_room_at`] with the hit reserved for `reserved` left out.
+    #[cfg(test)]
+    fn has_room_at_without(&self, t: Instant, reserved: Instant) -> bool {
+        let mut other = self.clone();
+        other.cancel(reserved);
+        other.has_room_at(t)
+    }
+
     /// Whether a request at `t` keeps every window within its rule. A window
     /// is any span of one period, so hits on either side of `t` count.
     fn has_room_at(&self, t: Instant) -> bool {
@@ -286,6 +298,21 @@ impl Limiter {
         let pos = self.hits.partition_point(|h| *h <= at);
         self.hits.insert(pos, at);
         Ok(wait)
+    }
+
+    /// A request reserved for `reserved_at` is due (`now`): checked again,
+    /// since others' slow answers ([`Self::settle`]) or a server's counts
+    /// may have filled its window meanwhile. `Ok(ZERO)`: it goes now (its
+    /// hit is counted from `now`); `Ok(wait)`: it is reserved again, that
+    /// much later; `Err`: the wait is past `max_wait` (nothing reserved).
+    pub fn recheck(
+        &mut self,
+        reserved_at: Instant,
+        now: Instant,
+        max_wait: Duration,
+    ) -> Result<Duration, Limited> {
+        self.cancel(reserved_at);
+        self.reserve(now, max_wait)
     }
 
     /// A request reserved for `reserved_at` was answered at `now`: its hit is
@@ -383,6 +410,9 @@ impl Limiter {
                 })
                 .collect(),
             blocked_until_unix_ms: self.blocked_until(now).map(to_wall),
+            blocked_for_ms: self
+                .blocked_until(now)
+                .map(|b| (b - now).as_millis() as u64),
         }
     }
 
@@ -420,9 +450,16 @@ impl Limiter {
             hits.sort();
             limiter.server_only[i] = hits.into();
         }
+        // Never longer than it had left when saved (the clock may have been
+        // set back since), nor than the longest wait.
+        let longest = saved
+            .blocked_for_ms
+            .map_or(LONGEST_WAIT, Duration::from_millis)
+            .min(LONGEST_WAIT);
         limiter.blocked_until = saved
             .blocked_until_unix_ms
             .and_then(to_instant)
+            .map(|b| b.min(now + longest))
             .filter(|b| *b > now);
         limiter.forget_old(now);
         limiter
@@ -771,6 +808,59 @@ mod tests {
         // An hour on, nothing is left.
         let restored = Limiter::restore(&saved, Instant::now(), later + s(3600));
         assert_eq!(restored.wait_needed(Instant::now()), s(0));
+    }
+
+    /// A saved penalty is never restored longer than it had left, whatever
+    /// the clock did meanwhile (set back an hour), nor than the longest
+    /// wait. Fifth audit, finding 16.
+    #[tokio::test(start_paused = true)]
+    async fn a_restored_penalty_is_no_longer_than_it_had_left() {
+        let wall = SystemTime::UNIX_EPOCH + s(1_800_000_000);
+        let mut l = Limiter::default();
+        l.block_for(s(60), Instant::now());
+        let saved = l.snapshot(Instant::now(), wall);
+        let saved: Snapshot =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        // The clock set back an hour before the next run.
+        let restored = Limiter::restore(&saved, Instant::now(), wall - s(3600));
+        assert_eq!(restored.wait_needed(Instant::now()), s(60));
+        // An older file without the length: at most the longest wait.
+        let old = Snapshot {
+            rules: Vec::new(),
+            blocked_until_unix_ms: Some(u64::MAX / 2),
+            blocked_for_ms: None,
+        };
+        let restored = Limiter::restore(&old, Instant::now(), wall);
+        assert_eq!(restored.wait_needed(Instant::now()), LONGEST_WAIT);
+    }
+
+    /// Two slow answers move their hits later ([`Limiter::settle`]): a
+    /// third request reserved before they came would make three in a window
+    /// for two if sent at its time, so its turn checks again. Fifth audit,
+    /// suspected list (a waiting request isn't checked for room again).
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_request_is_checked_again_when_its_turn_comes() {
+        let mut l = Limiter::exact(vec![Rule {
+            max_hits: 2,
+            period: s(10),
+            penalty: Duration::ZERO,
+        }]);
+        let t0 = Instant::now();
+        assert_eq!(l.reserve(t0, s(20)), Ok(s(0)));
+        assert_eq!(l.reserve(t0, s(20)), Ok(s(0)));
+        let third = l.reserve(t0, s(20)).unwrap();
+        assert_eq!(third, s(11));
+        // Both first answers were slow: 5 s and 6 s.
+        l.settle(t0, t0 + s(5));
+        l.settle(t0, t0 + s(6));
+        let due = t0 + third;
+        assert!(
+            !l.has_room_at_without(due, due),
+            "sent at its time: three in a window"
+        );
+        // Its turn: 11 s more from the first slow answer (5 s + 11 s).
+        assert_eq!(l.recheck(due, due, s(20)), Ok(s(5)));
+        assert_eq!(l.recheck(due + s(5), due + s(5), s(20)), Ok(s(0)));
     }
 
     #[tokio::test(start_paused = true)]

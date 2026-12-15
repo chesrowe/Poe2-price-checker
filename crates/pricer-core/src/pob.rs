@@ -435,17 +435,34 @@ fn apply_ranges(text: &str, range: f64) -> String {
             let decimals = lo.contains('.') || hi.contains('.');
             Some((lo_v, hi_v, decimals))
         });
-        out.push_str(&rest[..open]);
         match parsed {
             Some((lo, hi, decimals)) => {
-                let v = lo + (hi - lo) * range.clamp(0.0, 1.0);
-                if decimals {
-                    out.push_str(&format!("{:.1}", v));
-                } else {
-                    out.push_str(&format!("{}", v.round()));
+                // A sign just before the range is PoB's too: `-` negates the
+                // value, and `+` stays only on a value above zero.
+                let before = &rest[..open];
+                let (before, sign) = match before.strip_suffix(['+', '-']) {
+                    Some(b) => (b, &before[b.len()..]),
+                    None => (before, ""),
+                };
+                out.push_str(before);
+                let mut v = lo + (hi - lo) * range.clamp(0.0, 1.0);
+                if sign == "-" {
+                    v = -v;
                 }
+                let v = if decimals {
+                    format!("{v:.1}")
+                } else {
+                    format!("{}", v.round())
+                };
+                if sign == "+"
+                    && !v.starts_with('-')
+                    && !v.trim_start_matches(['0', '.']).is_empty()
+                {
+                    out.push('+');
+                }
+                out.push_str(&v);
             }
-            None => out.push_str(&rest[open..=close]),
+            None => out.push_str(&rest[..=close]),
         }
         rest = &rest[close + 1..];
     }
@@ -865,6 +882,24 @@ mod tests {
         assert_eq!(apply_ranges("(0.5-1.5)% Leech", 0.0), "0.5% Leech");
         assert_eq!(apply_ranges("(-10--5)% to Chaos", 0.0), "-10% to Chaos");
         assert_eq!(apply_ranges("no range (here)", 0.5), "no range (here)");
+    }
+
+    /// A `+` before a range whose value comes out negative goes, as PoB's
+    /// `applyRange` drops it (`sign == "+" and value > 0`); a `-` before one
+    /// negates it. Fifth audit, finding 22.
+    #[test]
+    fn a_sign_before_a_range_is_applied_as_pob_does() {
+        assert_eq!(
+            apply_ranges("+(-25-25)% to Fire Resistance", 0.2),
+            "-15% to Fire Resistance"
+        );
+        assert_eq!(
+            apply_ranges("+(-25-25)% to Fire Resistance", 0.8),
+            "+15% to Fire Resistance"
+        );
+        assert_eq!(apply_ranges("+(0-10) to Strength", 0.0), "0 to Strength");
+        assert_eq!(apply_ranges("-(10-20) to Strength", 0.0), "-10 to Strength");
+        assert_eq!(apply_ranges("+(10-20) to Strength", 0.0), "+10 to Strength");
     }
 
     #[test]

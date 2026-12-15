@@ -103,7 +103,15 @@ pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
     let stamp = format!("{}{VERSION}\n", stamp(&game_dir)?);
     let wanted = wanted(cache_dir);
     let stamped = std::fs::read_to_string(dir.join(STAMP)).ok();
-    if stamped.as_deref() == Some(&stamp) && wanted.iter().all(|(_, file)| file.is_file()) {
+    // Up to date: each is there, or failed under this same install and
+    // index (one that can't be taken mustn't make every start open the
+    // index and write all the others again).
+    let known_failed = crate::icons::failed_under(stamped.as_deref(), &stamp);
+    if let Some(known_failed) = &known_failed
+        && wanted
+            .iter()
+            .all(|(path, file)| known_failed.contains(path) || file.is_file())
+    {
         return Ok(Outcome {
             game_dir,
             written: 0,
@@ -134,7 +142,10 @@ pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
             }
         }
     }
-    write_atomically(&dir.join(STAMP), stamp.as_bytes())?;
+    write_atomically(
+        &dir.join(STAMP),
+        crate::icons::stamp_text(&stamp, &failed).as_bytes(),
+    )?;
     Ok(Outcome {
         game_dir,
         written,

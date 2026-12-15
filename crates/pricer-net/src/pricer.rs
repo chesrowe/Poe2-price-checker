@@ -286,12 +286,18 @@ impl Pricer {
         let mut note = None;
         if route != Route::Trade {
             match self.ninja_league(&league).await {
-                Some(ninja_league) => match self.ninja_quote(&ninja_league, &route, item).await {
-                    Ok(Some(quote)) => return Ok(Check::Ninja(Box::new(quote))),
-                    Ok(None) => note = Some(format!("not priced on poe.ninja ({ninja_league})")),
-                    Err(e) => note = Some(format!("poe.ninja unavailable: {e}")),
-                },
-                None => note = Some(format!("poe.ninja doesn't track the league {league:?}")),
+                Ok(Some(ninja_league)) => {
+                    match self.ninja_quote(&ninja_league, &route, item).await {
+                        Ok(Some(quote)) => return Ok(Check::Ninja(Box::new(quote))),
+                        Ok(None) => {
+                            note = Some(format!("not priced on poe.ninja ({ninja_league})"));
+                        }
+                        Err(e) => note = Some(format!("poe.ninja unavailable: {e}")),
+                    }
+                }
+                Ok(None) => note = Some(format!("poe.ninja doesn't track the league {league:?}")),
+                // Down, or its budget spent: not a league it doesn't track.
+                Err(e) => note = Some(format!("poe.ninja unavailable: {e}")),
             }
         }
         let stats = self
@@ -305,7 +311,11 @@ impl Pricer {
             &QueryOptions::from_config(&self.config, stats.as_ref()),
         );
         let mut quote = self.search_in(&league, plan).await?;
-        quote.note = note;
+        // poe.ninja's note first, then the search's own.
+        quote.note = match (note, quote.note.take()) {
+            (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+            (a, b) => a.or(b),
+        };
         if item.rarity == pricer_core::item::Rarity::Unique && item.flags.unidentified {
             quote.could_be = self.could_be(&league, item).await;
         }
@@ -330,7 +340,7 @@ impl Pricer {
             .collect();
         let (Some(types), Some(ninja_league)) = (
             pricer_core::route::unique_types(item),
-            self.ninja_league(league).await,
+            self.ninja_league(league).await.ok().flatten(),
         ) else {
             return out;
         };
@@ -393,10 +403,22 @@ impl Pricer {
     async fn search_in(&self, league: &str, mut plan: QueryPlan) -> Result<TradeQuote, NetError> {
         let sent_before = self.trade.requests_sent();
         let mut found = self.trade.search(league, &plan.to_request()).await?;
-        let widened = plan.status == ListingStatus::Securable && found.total < MIN_SECURABLE;
+        let mut note = None;
+        let mut widened = plan.status == ListingStatus::Securable && found.total < MIN_SECURABLE;
         if widened {
             plan.status = ListingStatus::Available;
-            found = self.trade.search(league, &plan.to_request()).await?;
+            match self.trade.search(league, &plan.to_request()).await {
+                Ok(more) => found = more,
+                // What instant buyout found is still worth showing (when it
+                // found anything: otherwise the error says more).
+                Err(e) if found.total > 0 => {
+                    tracing::warn!(error = %e, "the widened search failed; showing instant buyout's");
+                    note = Some(format!("not widened to \"available\": {e}"));
+                    plan.status = ListingStatus::Securable;
+                    widened = false;
+                }
+                Err(e) => return Err(e),
+            }
         }
         let mut dropped = Vec::new();
         if found.total == 0 {
@@ -468,7 +490,7 @@ impl Pricer {
             summary,
             dropped,
             widened,
-            note: None,
+            note,
         })
     }
 
@@ -506,19 +528,21 @@ impl Pricer {
 
     /// poe.ninja's name for the trade league, if it tracks it. Not known
     /// (poe.ninja down) counts as not tracked, and is asked again next time.
-    async fn ninja_league(&self, league: &str) -> Option<String> {
+    /// poe.ninja's id of the trade league: `None` if it doesn't track it,
+    /// an error if it couldn't be asked (down, its budget spent).
+    async fn ninja_league(&self, league: &str) -> Result<Option<String>, NetError> {
         if let Some(known) = self.ninja_league.lock().unwrap().clone() {
-            return known;
+            return Ok(known);
         }
         match self.ninja.league_for(league).await {
             Ok(found) => {
                 let id = found.map(|l| l.id);
                 *self.ninja_league.lock().unwrap() = Some(id.clone());
-                id
+                Ok(id)
             }
             Err(e) => {
                 tracing::warn!(error = %e, "poe.ninja leagues unavailable");
-                None
+                Err(e)
             }
         }
     }
@@ -529,7 +553,7 @@ impl Pricer {
         let league = self.league().await?;
         let ninja_league = self
             .ninja_league(&league)
-            .await
+            .await?
             .ok_or(NetError::NoNinjaLeague { league })?;
         let overview = self.ninja.exchange(&ninja_league, tab.kind).await?;
         let rates = self.rates_for(&ninja_league).await;
@@ -548,7 +572,7 @@ impl Pricer {
 
     /// The display rates, from poe.ninja's currency overview for the league.
     async fn rates(&self, league: &str) -> Option<Rates> {
-        let ninja_league = self.ninja_league(league).await?;
+        let ninja_league = self.ninja_league(league).await.ok().flatten()?;
         self.rates_for(&ninja_league).await
     }
 

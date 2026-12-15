@@ -1,5 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
+assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_requires_one_attribute.txt
 ---
@@ -26,13 +27,6 @@ input_file: fixtures/items/ee2_requires_one_attribute.txt
           },
           "ilvl": {
             "min": 68
-          }
-        }
-      },
-      "equipment_filters": {
-        "filters": {
-          "es": {
-            "min": 63
           }
         }
       },

@@ -65,7 +65,8 @@ const KNOWN_OTHER_KEYS: &[&str] = &[
 
 /// Parses an item's clipboard text. Pure: no I/O.
 pub fn parse(text: &str) -> Result<ParsedItem, ParseError> {
-    let text = text.replace('\u{200b}', ""); // gem icons in copied text
+    // Gem icons in copied text; a file saved with a BOM (Notepad can).
+    let text = text.trim_start_matches('\u{feff}').replace('\u{200b}', "");
     let lines: Vec<&str> = text
         .lines()
         .map(str::trim_end)
