@@ -608,7 +608,9 @@ character), which tells the app its limits; a 429 stops them until it ends.
 shows what PoB's own calculation says the item does in each slot it could
 go in: "PoB, Ring 1, for Lightning Arrow: -6.8% DPS (253,606 -> 236,280) ·
 +23 Total Life (+1.2%)", for the main skill your build has selected (Full
-DPS when the build uses it), named on the line. "DPS unchanged" for a
+DPS when the build uses it; for a skill PoB gives no DPS, such as Viper
+Strike, its Combined Total Damage, poison included: "+33.8% damage"),
+named on the line. "DPS unchanged" for a
 weapon usually means that skill's damage doesn't come from the weapon
 (Thorns, say): pick your attack as the main skill in PoB and save. Hover the line for every change PoB lists, as its item
 tooltip does. The app runs your installed PoB without its window, in a
