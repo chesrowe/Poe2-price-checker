@@ -69,55 +69,27 @@ async fn the_trade_site_searches_and_fetches() {
     }
 }
 
-/// Which search path the site takes: `SEARCH_PATH` should be the one that works.
-#[tokio::test]
-#[ignore = "talks to the trade site"]
-async fn probe_search_paths() {
-    let http = pricer_net::http::client(&contact()).unwrap();
-    let body =
-        r#"{"query":{"status":{"option":"online"},"type":"Recurve Bow"},"sort":{"price":"asc"}}"#;
-    for path in ["api/trade2/search/poe2", "api/trade2/search"] {
-        let url = format!(
-            "{}/{path}/{}",
-            trade::BASE_URL,
-            league().replace(' ', "%20")
-        );
+/// Posts `body` to `<base>/<path>/<league>` for each of `paths`, one each
+/// 6 s (the starting rule is one per 5 s), printing what came back. Stops
+/// at the first success when `until_success`, and always at a 429: the
+/// server's penalty covers every path (rule 4). The statuses, in order.
+async fn probe_paths(
+    base: &str,
+    paths: &[&str],
+    body: &str,
+    until_success: bool,
+) -> Vec<(reqwest::StatusCode, String)> {
+    let http = pricer_net::http::client(&contact_or_test()).unwrap();
+    let mut seen = Vec::new();
+    for (i, path) in paths.iter().enumerate() {
+        if i > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+        }
+        let url = format!("{base}/{path}/{}", league().replace(' ', "%20"));
         let response = http
             .post(&url)
             .header("content-type", "application/json")
-            .body(body)
-            .send()
-            .await
-            .unwrap();
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        println!(
-            "{path}: HTTP {status}: {}",
-            text.chars().take(160).collect::<String>()
-        );
-        // One request per 5 s until the server says otherwise.
-        tokio::time::sleep(std::time::Duration::from_secs(6)).await;
-    }
-    println!("SEARCH_PATH is {:?}", trade::SEARCH_PATH);
-}
-
-/// Which bulk exchange path the site takes, and its answer's shape. With
-/// `POE2_PRICER_SAVE` set, the first good answer is written there.
-#[tokio::test]
-#[ignore = "talks to the trade site"]
-async fn probe_exchange_paths() {
-    let http = pricer_net::http::client(&contact()).unwrap();
-    let body = r#"{"engine":"new","query":{"status":{"option":"online"},"have":["exalted","divine"],"want":["chaos"]},"sort":{"have":"asc"}}"#;
-    for path in ["api/trade2/exchange/poe2", "api/trade2/exchange"] {
-        let url = format!(
-            "{}/{path}/{}",
-            trade::BASE_URL,
-            league().replace(' ', "%20")
-        );
-        let response = http
-            .post(&url)
-            .header("content-type", "application/json")
-            .body(body)
+            .body(body.to_owned())
             .send()
             .await
             .unwrap();
@@ -131,16 +103,82 @@ async fn probe_exchange_paths() {
         println!(
             "{path}: HTTP {status}: {} bytes, {}",
             text.len(),
-            text.chars().take(120).collect::<String>()
+            text.chars().take(160).collect::<String>()
         );
-        if status.is_success() {
-            if let Ok(file) = std::env::var("POE2_PRICER_SAVE") {
-                std::fs::write(file, &text).unwrap();
-            }
+        seen.push((status, text));
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            println!("rate limited: no more paths until the Retry-After above ends");
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+        if until_success && status.is_success() {
+            break;
+        }
     }
+    seen
+}
+
+/// The contact for a live probe; a stand-in's tests make do without one.
+fn contact_or_test() -> String {
+    std::env::var("POE2_PRICER_CONTACT").unwrap_or_else(|_| "tester@example.com".into())
+}
+
+/// Which search path the site takes: `SEARCH_PATH` should be the one that works.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn probe_search_paths() {
+    contact();
+    let body =
+        r#"{"query":{"status":{"option":"online"},"type":"Recurve Bow"},"sort":{"price":"asc"}}"#;
+    probe_paths(
+        trade::BASE_URL,
+        &["api/trade2/search/poe2", "api/trade2/search"],
+        body,
+        false,
+    )
+    .await;
+    println!("SEARCH_PATH is {:?}", trade::SEARCH_PATH);
+}
+
+/// Which bulk exchange path the site takes, and its answer's shape. With
+/// `POE2_PRICER_SAVE` set, the first good answer is written there.
+#[tokio::test]
+#[ignore = "talks to the trade site"]
+async fn probe_exchange_paths() {
+    contact();
+    let body = r#"{"engine":"new","query":{"status":{"option":"online"},"have":["exalted","divine"],"want":["chaos"]},"sort":{"have":"asc"}}"#;
+    let seen = probe_paths(
+        trade::BASE_URL,
+        &["api/trade2/exchange/poe2", "api/trade2/exchange"],
+        body,
+        true,
+    )
+    .await;
+    if let Some((_, text)) = seen.iter().find(|(status, _)| status.is_success())
+        && let Ok(file) = std::env::var("POE2_PRICER_SAVE")
+    {
+        std::fs::write(file, text).unwrap();
+    }
+}
+
+/// The probes stop at a 429 rather than send the next path into the
+/// penalty (rule 4). Against wiremock, so not ignored. Sixth audit.
+#[tokio::test]
+async fn a_probe_stops_at_a_429() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "60"))
+        .mount(&server)
+        .await;
+    let seen = probe_paths(&server.uri(), &["a", "b"], "{}", false).await;
+    assert_eq!(
+        seen.len(),
+        1,
+        "{:?}",
+        seen.iter().map(|s| s.0).collect::<Vec<_>>()
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
 /// What `trade_filters.collapse` does: the same search with and without it,

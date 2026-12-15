@@ -6,9 +6,11 @@ use pricer_core::Config;
 use pricer_core::query::{QueryOptions, build};
 use pricer_core::trade::TradeRequest;
 use pricer_net::cache::DiskCache;
-use pricer_net::trade::{HttpTradeClient, Policy, TradeClient};
+use pricer_net::live::Session;
+use pricer_net::rate_limit::{Limiter, Rule};
+use pricer_net::trade::{HttpTradeClient, LIMITS_FILE, Policy, TradeClient};
 use pricer_net::{NetError, VERSION};
-use wiremock::matchers::{body_partial_json, header, method, path, query_param};
+use wiremock::matchers::{body_partial_json, header, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const CONTACT: &str = "tester@example.com";
@@ -564,4 +566,190 @@ async fn two_clients_of_one_site_share_its_limits() {
         matches!(second, Err(NetError::Penalized { .. })),
         "the new client knows the block: {second:?}"
     );
+}
+
+/// A 429 on an anonymous fetch stops a live alert's token fetch too: GGG
+/// counts both against `trade-fetch-request-limit` (rule 4). Sixth audit,
+/// finding 1.
+#[tokio::test]
+async fn a_fetch_429_stops_live_token_fetches_too() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/api/trade2/fetch/.*"))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("X-Rate-Limit-Policy", "trade-fetch-request-limit")
+                .insert_header("X-Rate-Limit-Rules", "Ip")
+                .insert_header("X-Rate-Limit-Ip", "12:4:60")
+                .insert_header("X-Rate-Limit-Ip-State", "13:4:60")
+                .insert_header("Retry-After", "60"),
+        )
+        .mount(&server)
+        .await;
+    let trade = client(&server);
+    let first = trade.fetch("Q1", &["a".to_owned()]).await;
+    assert!(
+        matches!(first, Err(NetError::Penalized { .. })),
+        "{first:?}"
+    );
+    let session = Session::new("0123456789abcdef").unwrap();
+    let live = trade.fetch_live("Q1", "token1", &session).await;
+    assert!(matches!(live, Err(NetError::Penalized { .. })), "{live:?}");
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        1,
+        "the token fetch was sent during the fetch policy's penalty"
+    );
+}
+
+/// And the other way: a 429 on a token fetch stops anonymous fetches.
+#[tokio::test]
+async fn a_token_fetch_429_stops_anonymous_fetches_too() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/api/trade2/fetch/.*"))
+        .respond_with(
+            with_limits(ResponseTemplate::new(429), "trade-fetch-request-limit")
+                .insert_header("Retry-After", "60"),
+        )
+        .mount(&server)
+        .await;
+    let trade = client(&server);
+    let session = Session::new("0123456789abcdef").unwrap();
+    let live = trade.fetch_live("Q1", "token1", &session).await;
+    assert!(matches!(live, Err(NetError::Penalized { .. })), "{live:?}");
+    let fetch = trade.fetch("Q1", &["a".to_owned()]).await;
+    assert!(
+        matches!(fetch, Err(NetError::Penalized { .. })),
+        "{fetch:?}"
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+/// Another program on the same cache folder (a `check` or `preview` while
+/// the overlay runs) got a 429 and kept its block on disk: the running
+/// client reads it before sending, and its own saves keep it. Sixth audit,
+/// finding 2.
+#[tokio::test]
+async fn a_429_another_program_kept_on_disk_stops_this_one() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(with_limits(
+            json("search.json"),
+            "trade-search-request-limit",
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/leagues"))
+        .respond_with(with_limits(
+            json("leagues.json"),
+            "trade-data-request-limit",
+        ))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let disk = DiskCache::new(dir.path().join("trade"));
+    let overlay = HttpTradeClient::new(CONTACT, &server.uri(), Some(disk.clone())).unwrap();
+    overlay
+        .search("Standard", &request("Recurve Bow"))
+        .await
+        .unwrap();
+    // The other program's 429 (Retry-After 600), as it writes it: its own
+    // client, on the same folder, after the overlay's last save.
+    let mut blocked = Limiter::default();
+    let now = tokio::time::Instant::now();
+    blocked.block_for(Duration::from_secs(600), now);
+    let mut file: serde_json::Value =
+        serde_json::from_str(&disk.read_file(LIMITS_FILE).unwrap()).unwrap();
+    file[overlay.base()]["search"] =
+        serde_json::to_value(blocked.snapshot(now, std::time::SystemTime::now())).unwrap();
+    disk.write_file(LIMITS_FILE, file.to_string().as_bytes())
+        .unwrap();
+    // A request of another policy saves the overlay's limits: the block stays.
+    overlay.leagues().await.unwrap();
+    let kept: serde_json::Value =
+        serde_json::from_str(&disk.read_file(LIMITS_FILE).unwrap()).unwrap();
+    assert!(
+        kept[overlay.base()]["search"]["blocked_until_unix_ms"].is_u64(),
+        "the other program's block was wiped: {kept}"
+    );
+    let during = overlay.search("Standard", &request("Short Bow")).await;
+    assert!(
+        matches!(during, Err(NetError::Penalized { .. })),
+        "{during:?}"
+    );
+    let searches = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == SEARCH)
+        .count();
+    assert_eq!(searches, 1, "searched into the other program's penalty");
+}
+
+/// Hits another program counted on the same cache folder count here too,
+/// though this client started before them.
+#[tokio::test]
+async fn hits_another_program_saved_are_kept_and_counted() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json("search.json"))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let disk = DiskCache::new(dir.path().join("trade"));
+    let overlay = HttpTradeClient::new(CONTACT, &server.uri(), Some(disk.clone())).unwrap();
+    // The other program searched a moment ago, under one search a minute.
+    let mut other = Limiter::new(vec![Rule {
+        max_hits: 1,
+        period: Duration::from_secs(60),
+        penalty: Duration::from_secs(60),
+    }]);
+    let now = tokio::time::Instant::now();
+    other.reserve(now, Duration::ZERO).unwrap();
+    let mut file = serde_json::json!({});
+    file[overlay.base()]["search"] =
+        serde_json::to_value(other.snapshot(now, std::time::SystemTime::now())).unwrap();
+    disk.write_file(LIMITS_FILE, file.to_string().as_bytes())
+        .unwrap();
+    let search = overlay.search("Standard", &request("Recurve Bow")).await;
+    assert!(
+        matches!(search, Err(NetError::RateLimited { .. })),
+        "{search:?}"
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// A league list stamped ahead of the clock (the clock set back since) is
+/// asked for again, not used as new for hours. Sixth audit, finding 6.
+#[tokio::test]
+async fn a_data_list_from_the_future_is_asked_for_again() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/leagues"))
+        .respond_with(with_limits(
+            json("leagues.json"),
+            "trade-data-request-limit",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let disk = DiskCache::new(dir.path().join("trade"));
+    disk.put(
+        "leagues",
+        &pricer_net::cache::DiskEntry {
+            body: r#"{"result":[{"id":"Old League","text":"Old League"}]}"#.into(),
+            etag: None,
+            fetched_at: std::time::SystemTime::now() + Duration::from_secs(5 * 3600),
+        },
+    )
+    .unwrap();
+    let trade = HttpTradeClient::new(CONTACT, &server.uri(), Some(disk)).unwrap();
+    let leagues = trade.leagues().await.unwrap();
+    assert!(leagues.iter().all(|l| l.id != "Old League"), "{leagues:?}");
 }

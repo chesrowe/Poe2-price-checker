@@ -40,6 +40,10 @@ pub const TARGET_SELLERS: usize = 10;
 /// `available` (instant buyout and in person).
 pub const MIN_SECURABLE: u64 = 5;
 
+/// How long the challenge league found on the trade site is used before it
+/// is looked up again (the trade client keeps the list as long).
+pub const LEAGUE_MEMO: Duration = trade::LEAGUES_MAX_AGE;
+
 /// Where the two sites are (other servers in tests).
 #[derive(Debug, Clone)]
 pub struct Endpoints {
@@ -144,9 +148,14 @@ pub struct Pricer {
     league_override: Option<String>,
     trade: HttpTradeClient,
     ninja: NinjaClient,
-    league: Mutex<Option<String>>,
-    /// The trade league -> poe.ninja's, once known (`None`: not tracked).
-    ninja_league: Mutex<Option<Option<String>>>,
+    /// The challenge league found on the trade site, and when: looked up
+    /// again after [`LEAGUE_MEMO`], so a league that starts while the
+    /// overlay runs is seen.
+    league: Mutex<Option<(String, std::time::Instant)>>,
+    /// The trade league and poe.ninja's id for it, once found. "Not
+    /// tracked" isn't kept: it may come from an old list read while
+    /// poe.ninja was down, and the client keeps its list an hour anyway.
+    ninja_league: Mutex<Option<(String, String)>>,
     /// Where live searches' sockets are opened: always the real trade site
     /// (the user's session goes nowhere else, rule 7), whatever stand-in
     /// `endpoints` names, unless `with_live_base` says otherwise.
@@ -224,6 +233,14 @@ impl Pricer {
         .await;
     }
 
+    /// Makes what the Pricer remembers `by` older (for tests).
+    #[cfg(test)]
+    fn age_memos(&self, by: Duration) {
+        if let Some((_, at)) = self.league.lock().unwrap().as_mut() {
+            *at = at.checked_sub(by).expect("a clock that far back");
+        }
+    }
+
     /// Searches this league instead of the config's.
     pub fn with_league(mut self, league: impl Into<String>) -> Self {
         self.league_override = Some(league.into());
@@ -260,7 +277,9 @@ impl Pricer {
         if let Some(league) = chosen {
             return Ok(league);
         }
-        if let Some(league) = self.league.lock().unwrap().clone() {
+        if let Some((league, at)) = self.league.lock().unwrap().clone()
+            && at.elapsed() < LEAGUE_MEMO
+        {
             return Ok(league);
         }
         let leagues = self.trade.leagues().await?;
@@ -275,7 +294,7 @@ impl Pricer {
             .find(|id| softcore(id))
             .unwrap_or("Standard")
             .to_owned();
-        *self.league.lock().unwrap() = Some(league.clone());
+        *self.league.lock().unwrap() = Some((league.clone(), std::time::Instant::now()));
         Ok(league)
     }
 
@@ -519,18 +538,21 @@ impl Pricer {
         })
     }
 
-    /// poe.ninja's name for the trade league, if it tracks it. Not known
-    /// (poe.ninja down) counts as not tracked, and is asked again next time.
-    /// poe.ninja's id of the trade league: `None` if it doesn't track it,
-    /// an error if it couldn't be asked (down, its budget spent).
+    /// poe.ninja's id of the trade league: `None` if it doesn't track it
+    /// (as its league list says now: asked again next time), an error if
+    /// it couldn't be asked (down, its budget spent). An id found is kept.
     async fn ninja_league(&self, league: &str) -> Result<Option<String>, NetError> {
-        if let Some(known) = self.ninja_league.lock().unwrap().clone() {
-            return Ok(known);
+        if let Some((trade_league, id)) = self.ninja_league.lock().unwrap().clone()
+            && trade_league == league
+        {
+            return Ok(Some(id));
         }
         match self.ninja.league_for(league).await {
             Ok(found) => {
                 let id = found.map(|l| l.id);
-                *self.ninja_league.lock().unwrap() = Some(id.clone());
+                if let Some(id) = &id {
+                    *self.ninja_league.lock().unwrap() = Some((league.to_owned(), id.clone()));
+                }
                 Ok(id)
             }
             Err(e) => {
@@ -663,4 +685,56 @@ fn sellers(results: &[FetchResult]) -> usize {
         .map(|r| r.listing.account.name.as_str())
         .collect::<HashSet<_>>()
         .len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// The challenge league found on the trade site is looked up again
+    /// after a while, not kept for the Pricer's life: a new league starts
+    /// while the overlay runs. Sixth audit, finding 4.
+    #[tokio::test]
+    async fn the_trade_league_found_is_looked_up_again_later() {
+        let trade = MockServer::start().await;
+        let leagues = |id: &str| {
+            ResponseTemplate::new(200).set_body_raw(
+                format!(r#"{{"result":[{{"id":"{id}","text":"{id}"}},{{"id":"Standard","text":"Standard"}}]}}"#),
+                "application/json",
+            )
+        };
+        Mock::given(method("GET"))
+            .and(path("/api/trade2/data/leagues"))
+            .respond_with(leagues("Old League"))
+            .up_to_n_times(1)
+            .mount(&trade)
+            .await;
+        let cache = tempfile::tempdir().unwrap();
+        let config = Config {
+            contact_email: "tester@example.com".into(),
+            ..Config::default()
+        };
+        let endpoints = Endpoints {
+            trade: trade.uri(),
+            ninja: trade.uri(),
+        };
+        let pricer = Pricer::new(&config, cache.path(), &endpoints).unwrap();
+        assert_eq!(pricer.league().await.unwrap(), "Old League");
+        // Two hours on: the trade site's list (kept an hour) and what the
+        // Pricer found are both old; the site now lists the new league.
+        let two_hours = Duration::from_secs(2 * 60 * 60);
+        let disk = DiskCache::new(cache.path().join("trade"));
+        let mut kept = disk.get("leagues").unwrap();
+        kept.fetched_at -= two_hours;
+        disk.put("leagues", &kept).unwrap();
+        pricer.age_memos(two_hours);
+        Mock::given(method("GET"))
+            .and(path("/api/trade2/data/leagues"))
+            .respond_with(leagues("New League"))
+            .mount(&trade)
+            .await;
+        assert_eq!(pricer.league().await.unwrap(), "New League");
+    }
 }

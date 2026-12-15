@@ -118,6 +118,31 @@ fn secs_u64(s: u64) -> Duration {
     Duration::from_secs(s)
 }
 
+/// `wall` in unix milliseconds.
+fn unix_ms(wall: SystemTime) -> u64 {
+    wall.duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// `wall` since the epoch, to the nanosecond.
+fn since_epoch(wall: SystemTime) -> Duration {
+    wall.duration_since(UNIX_EPOCH).unwrap_or_default()
+}
+
+/// A kept time (unix ms) as an [`Instant`], given that `now` is `wall`:
+/// to the nanosecond, so that kept again ([`Limiter::snapshot`] rounds to
+/// the nearest millisecond) it is the same number, whichever program
+/// reads and keeps it.
+fn to_instant(ms: u64, now: Instant, wall: Duration) -> Option<Instant> {
+    let at = Duration::from_millis(ms);
+    if at >= wall {
+        now.checked_add(at - wall)
+    } else {
+        now.checked_sub(wall - at)
+    }
+}
+
 /// A [`Limiter`] as kept on disk, in wall-clock time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -188,6 +213,9 @@ pub struct Limiter {
     /// Keep a spare tenth under each rule ([`Rule::usable_hits`]): for a
     /// server's rules, not a budget this program sets itself.
     spare: bool,
+    /// The hits (unix ms) this limiter has kept on disk or read from it:
+    /// what [`Self::merge`] finds there again is not counted twice.
+    known: Vec<u64>,
 }
 
 impl Default for Limiter {
@@ -204,6 +232,7 @@ impl Limiter {
             hits: VecDeque::new(),
             blocked_until: None,
             spare: true,
+            known: Vec::new(),
         }
     }
 
@@ -376,12 +405,95 @@ impl Limiter {
         self.block_until(now.checked_add(duration).unwrap_or(now));
     }
 
-    fn block_until(&mut self, until: Instant) {
+    /// Blocks the policy until `until`, or later if it already was (the
+    /// same server policy's block, seen by another limiter).
+    pub fn block_until(&mut self, until: Instant) {
         self.blocked_until = Some(self.blocked_until.map_or(until, |b| b.max(until)));
     }
 
     pub fn blocked_until(&self, now: Instant) -> Option<Instant> {
         self.blocked_until.filter(|b| *b > now)
+    }
+
+    /// A hit the server counts against this policy's rules though another
+    /// limiter sent it (a fetch with the session and one without share the
+    /// site's fetch policy): counted against every rule, which may count
+    /// it where the server doesn't (an `Account` rule), never the reverse.
+    pub fn count_hit(&mut self, at: Instant) {
+        for extra in &mut self.server_only {
+            let pos = extra.partition_point(|h| *h <= at);
+            extra.insert(pos, at);
+        }
+    }
+
+    /// Takes in what other programs on the same cache folder kept
+    /// (`saved`, as read from disk): its block, if it ends later, and the
+    /// hits it holds that this limiter hasn't kept or read before (by their
+    /// millisecond, which reading and keeping again doesn't change; two
+    /// programs' hits in one millisecond count once). So this limiter's own
+    /// hits, kept there before, are not counted twice, even once settled
+    /// or cancelled since. Each of
+    /// this limiter's rules takes the hits of the saved rule of its period,
+    /// else of the longest saved rule; this limiter's rules stay.
+    pub fn merge(&mut self, saved: &Snapshot, now: Instant, wall: SystemTime) {
+        let other = Self::restore(saved, now, wall);
+        if let Some(until) = other.blocked_until {
+            self.block_until(until);
+        }
+        let known = |ms: u64| self.known.contains(&ms);
+        let mut added: Vec<Vec<u64>> = vec![Vec::new(); self.rules.len()];
+        for (i, rule) in self.rules.iter().enumerate() {
+            let same = saved
+                .rules
+                .iter()
+                .position(|r| secs_u64(r.period_secs) == rule.period);
+            let longest = (0..saved.rules.len()).max_by_key(|&j| saved.rules[j].period_secs);
+            let Some(j) = same.or(longest) else { continue };
+            added[i] = saved.rules[j]
+                .hits_unix_ms
+                .iter()
+                .copied()
+                .filter(|ms| !known(*ms))
+                .collect();
+        }
+        for (extra, added) in self.server_only.iter_mut().zip(&added) {
+            for at in added
+                .iter()
+                .filter_map(|ms| to_instant(*ms, now, since_epoch(wall)))
+            {
+                let pos = extra.partition_point(|h| *h <= at);
+                extra.insert(pos, at);
+            }
+        }
+        self.known.extend(added.into_iter().flatten());
+        self.known.sort_unstable();
+        self.known.dedup();
+        self.forget_old(now);
+        self.forget_known(unix_ms(wall));
+    }
+
+    /// [`Self::snapshot`], to be kept on disk: its hits are known after.
+    pub fn snapshot_kept(&mut self, now: Instant, wall: SystemTime) -> Snapshot {
+        let snapshot = self.snapshot(now, wall);
+        self.known
+            .extend(snapshot.rules.iter().flat_map(|r| &r.hits_unix_ms));
+        self.known.sort_unstable();
+        self.known.dedup();
+        self.forget_known(unix_ms(wall));
+        snapshot
+    }
+
+    /// Drops known hits too old to count against any rule.
+    fn forget_known(&mut self, wall_ms: u64) {
+        let longest = self
+            .rules
+            .iter()
+            .map(|r| r.period + SAFETY_MARGIN)
+            .max()
+            .unwrap_or_default()
+            .as_millis() as u64;
+        self.known
+            .retain(|ms| wall_ms.saturating_sub(*ms) < longest);
     }
 
     /// The limiter as wall-clock times, to be kept on disk: a program started
@@ -393,9 +505,9 @@ impl Limiter {
             } else {
                 wall - (now - t)
             };
-            at.duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64
+            // Rounded, not cut: read back elsewhere a few microseconds off,
+            // it keeps its number ([`to_instant`]).
+            ((since_epoch(at).as_micros() + 500) / 1000) as u64
         };
         Snapshot {
             rules: self
@@ -418,17 +530,8 @@ impl Limiter {
 
     /// A limiter from a [`Snapshot`]; hits too old to count are left out.
     pub fn restore(saved: &Snapshot, now: Instant, wall: SystemTime) -> Self {
-        let wall_ms = wall
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        let to_instant = |ms: u64| -> Option<Instant> {
-            if ms >= wall_ms {
-                Some(now + Duration::from_millis(ms - wall_ms))
-            } else {
-                now.checked_sub(Duration::from_millis(wall_ms - ms))
-            }
-        };
+        let wall_at = since_epoch(wall);
+        let to_instant = |ms: u64| to_instant(ms, now, wall_at);
         let rules = saved
             .rules
             .iter()
@@ -449,6 +552,7 @@ impl Limiter {
                 .collect();
             hits.sort();
             limiter.server_only[i] = hits.into();
+            limiter.known.extend(&rule.hits_unix_ms);
         }
         // Never longer than it had left when saved (the clock may have been
         // set back since), nor than the longest wait.
@@ -936,5 +1040,66 @@ mod tests {
         advance(s(3600)).await;
         l.update(&limits("2:10:60", "0:10:0"), Instant::now());
         assert!(l.hits.is_empty());
+    }
+
+    /// What this limiter kept on disk, read back (by itself or after
+    /// another program rewrote it), counts once; another program's hits
+    /// count, once however often they are read.
+    #[tokio::test(start_paused = true)]
+    async fn merging_counts_each_hit_once() {
+        let rule = Rule {
+            max_hits: 30,
+            period: s(3600),
+            penalty: s(0),
+        };
+        let wall = SystemTime::now();
+        let hits = |l: &Limiter| l.snapshot(Instant::now(), wall).rules[0].hits_unix_ms.len();
+        let mut ours = Limiter::exact(vec![rule]);
+        let mut theirs = Limiter::exact(vec![rule]);
+        let start = Instant::now();
+        let reserved = start + ours.reserve(start, s(0)).unwrap();
+        let kept = ours.snapshot_kept(start, wall);
+        // Answered a second later: the hit moves; the disk still has it
+        // where it was reserved.
+        advance(s(1)).await;
+        ours.settle(reserved, Instant::now());
+        let wall = wall + s(1);
+        ours.merge(&kept, Instant::now(), wall);
+        assert_eq!(hits(&ours), 1, "its own hit, settled since, counted twice");
+        // The other program reads it, sends one of its own, and keeps both.
+        theirs.merge(&kept, Instant::now(), wall);
+        theirs.reserve(Instant::now(), s(0)).unwrap();
+        let both = theirs.snapshot_kept(Instant::now(), wall);
+        ours.merge(&both, Instant::now(), wall);
+        assert_eq!(hits(&ours), 2);
+        ours.merge(&both, Instant::now(), wall);
+        assert_eq!(hits(&ours), 2, "read twice, counted twice");
+        // A hit reserved, kept, then given back isn't taken back from disk.
+        let at = Instant::now() + ours.reserve(Instant::now(), s(0)).unwrap();
+        let kept = ours.snapshot_kept(Instant::now(), wall);
+        ours.cancel(at);
+        ours.merge(&kept, Instant::now(), wall);
+        assert_eq!(hits(&ours), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_merged_block_ending_later_is_taken() {
+        let now = Instant::now();
+        let wall = SystemTime::now();
+        let mut ours = Limiter::default();
+        ours.block_for(s(10), now);
+        let mut theirs = Limiter::default();
+        theirs.block_for(s(600), now);
+        // Kept to the millisecond.
+        let about = |l: &Limiter, d: Duration| {
+            let until = l.blocked_until(now).unwrap();
+            until.max(now + d) - until.min(now + d) <= Duration::from_millis(1)
+        };
+        ours.merge(&theirs.snapshot(now, wall), now, wall);
+        assert!(about(&ours, s(600)), "{:?}", ours.blocked_until(now));
+        let mut shorter = Limiter::default();
+        shorter.block_for(s(5), now);
+        ours.merge(&shorter.snapshot(now, wall), now, wall);
+        assert!(about(&ours, s(600)), "{:?}", ours.blocked_until(now));
     }
 }

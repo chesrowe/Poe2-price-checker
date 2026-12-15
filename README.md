@@ -293,7 +293,11 @@ trade site shows asking prices, not sales:
 The trade site's rate limits, as its answers state them, are kept in the
 cache's `trade/rate_limits.json`, so a `check` or `preview` run straight after
 another knows what the last one used, and a penalty the site gave is waited out
-by the next run too. The app keeps a tenth under each of the site's limits (at
+by the next run too. Programs running at once on one cache folder (a `check`
+while the overlay runs) read it before every request, so each counts the
+other's requests and stops at the other's 429; poe.ninja's hourly budget
+(`ninja/budget.json`) is shared the same way. A 429 on a fetch stops live
+alerts' fetches too, and the other way round: the site counts them as one. The app keeps a tenth under each of the site's limits (at
 least one request), so a request counted differently (the trade website opened
 in a browser counts against the same limits) can't earn a penalty, which lasts
 minutes. Each request counts from when its answer came, not when it was sent,

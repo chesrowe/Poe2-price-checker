@@ -169,6 +169,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       froze before 2026-12-12's fix.)
 - [ ] Two `check` runs in a row: the second waits for, or refuses with, the
       limits the first used (`trade/rate_limits.json` in the cache).
+- [ ] With the overlay running, a `check` on the same cache folder (no
+      `--cache-dir`) counts the overlay's recent requests, and a price check
+      in the overlay right after counts the `check`'s (both read
+      `trade/rate_limits.json` and `ninja/budget.json` before each request;
+      neither file loses the other's hits). Added 2026-12-15.
 - [x] An instant-buyout search's listings all carry a `fee` (shown as
       "instant"): seen live on 2026-12-12, 7 of 7.
 - [x] The API marks an away seller `"status": "afk"`: seen live in a bulk
