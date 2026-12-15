@@ -102,7 +102,13 @@ pub fn capture(
         }
     }
     tracing::debug!(elapsed = ?started.elapsed(), copied = text.is_some(), "clipboard");
+    // SAFETY: a plain query. (Read again: a copy may have come late.)
+    let moved = changed || unsafe { GetClipboardSequenceNumber() } != before;
     match previous {
+        // Nothing was copied: the clipboard is as it was, every format of
+        // it, so it isn't emptied and written again (what couldn't be kept,
+        // a GDI format or one over 64 MB, would be lost for nothing).
+        Some(_) if !moved => {}
         Some(previous) => {
             if previous.incomplete {
                 tracing::info!(

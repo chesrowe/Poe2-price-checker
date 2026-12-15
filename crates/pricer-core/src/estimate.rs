@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 
-use crate::price::{Listing, Money, PRICE_CURRENCIES, Rates, Seller};
+use crate::price::{Listing, Money, Rates, Seller};
 
 /// "Sell fast" is where this share of the counted listings' weight is
 /// reached: about the second-cheapest of several, the cheapest of few.
@@ -162,7 +162,7 @@ pub fn estimate(
 
     if price_fixed {
         for l in listings.iter_mut() {
-            if l.left_out.is_none() && !PRICE_CURRENCIES.contains(&l.price.currency.as_str()) {
+            if l.left_out.is_none() && crate::price::is_token(l, rates) {
                 l.left_out = Some(LeftOut::TokenPrice);
             }
         }

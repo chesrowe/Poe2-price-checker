@@ -426,20 +426,50 @@ impl HttpTradeClient {
             at: reserved_at,
             sent: false,
         };
-        let wait = reserved_at.saturating_duration_since(Instant::now());
-        if !wait.is_zero() {
-            tokio::time::sleep(wait).await;
-        }
-        // A 429 another request got while this one waited blocks it too.
-        {
+        let started = Instant::now();
+        let mut reserved_at = reserved_at;
+        loop {
+            let wait = reserved_at.saturating_duration_since(Instant::now());
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
             let now = Instant::now();
-            let limiters = self.limiters.lock().unwrap();
-            if let Some(until) = limiters.get(&policy).and_then(|l| l.blocked_until(now)) {
+            let mut limiters = self.limiters.lock().unwrap();
+            let Some(limiter) = limiters.get_mut(&policy) else {
+                break;
+            };
+            // A 429 another request got while this one waited blocks it too.
+            if let Some(until) = limiter.blocked_until(now) {
                 return Err(NetError::Penalized {
                     service: SERVICE,
                     retry_in: until - now,
                 });
             }
+            // Limits an answer brought while this one waited may leave no
+            // room at its time after all: it waits again, within what is
+            // left of the longest wait, or is refused.
+            let left = MAX_WAIT.saturating_sub(now - started);
+            let again = limiter
+                .recheck(reserved_at, now, left)
+                .map_err(|l| limited(l, SERVICE));
+            match again {
+                Ok(again) => {
+                    reserved_at = now + again;
+                    reservation.at = reserved_at;
+                    if again.is_zero() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    // `recheck` already gave the hit back.
+                    reservation.sent = true;
+                    return Err(e);
+                }
+            }
+        }
+        {
+            let now = Instant::now();
+            let limiters = self.limiters.lock().unwrap();
             // The next run must be able to learn of this request and of a
             // 429 it may bring (rule 4): if the limits can't be kept, it
             // isn't sent.

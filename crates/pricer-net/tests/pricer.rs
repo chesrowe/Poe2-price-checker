@@ -602,6 +602,90 @@ async fn a_league_poe_ninja_doesnt_track_goes_to_the_trade_site() {
     );
 }
 
+/// poe.ninja down (a 503 for its league list) is said as such, not as a
+/// league it doesn't track. Fifth audit, finding 15.
+#[tokio::test]
+async fn poe_ninja_down_is_said_as_such() {
+    let sites = Sites::new().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json(r#"{"id":"c","result":[],"total":0}"#))
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let chaos = item(
+        "Item Class: Stackable Currency\nRarity: Currency\nChaos Orb\n--------\nStack Size: 1/20\n",
+    );
+    let quote = trade_quote(pricer.check(&chaos).await.unwrap());
+    let note = quote.note.unwrap_or_default();
+    assert!(note.starts_with("poe.ninja unavailable"), "{note}");
+    assert!(note.contains("503"), "{note}");
+    let tab = pricer_core::market::tab("Ritual").unwrap();
+    let err = pricer.market(tab).await.unwrap_err();
+    // (It failed a moment ago, so it isn't asked again yet.)
+    assert!(
+        matches!(err, pricer_net::NetError::FailedRecently { .. }),
+        "{err:?}"
+    );
+}
+
+/// The widened search (as "available") refused: the listings instant
+/// buyout found are still shown, with why it wasn't widened. Fifth audit,
+/// finding 17.
+#[tokio::test]
+async fn a_refused_second_search_keeps_what_the_first_found() {
+    let sites = Sites::new().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/stats"))
+        .respond_with(json(fixture("http/trade", "stats.json")))
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(SECURABLE))
+        .respond_with(json(r#"{"id":"s1","result":["a1","a2","a3"],"total":3}"#))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(AVAILABLE))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "30")
+                .insert_header("X-Rate-Limit-Policy", "trade-search-request-limit")
+                .insert_header("X-Rate-Limit-Rules", "Ip")
+                .insert_header("X-Rate-Limit-Ip", "100:10:60")
+                .insert_header("X-Rate-Limit-Ip-State", "101:10:30"),
+        )
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/a1,a2,a3"))
+        .respond_with(json(fixture("http/trade", "fetch.json")))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let quote = trade_quote(pricer.check(&rare()).await.unwrap());
+    assert!(!quote.widened);
+    assert!(!quote.summary.listings.is_empty());
+    let note = quote.note.unwrap_or_default();
+    assert!(
+        note.contains("blocked") || note.contains("rate limited"),
+        "{note}"
+    );
+}
+
 #[tokio::test]
 async fn without_poe_ninja_prices_stay_as_listed() {
     let sites = Sites::new().await;

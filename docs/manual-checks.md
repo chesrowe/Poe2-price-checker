@@ -218,6 +218,29 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       no move flagged.
 - [ ] A hotkey of `CommandOrCtrl+Alt+C` is refused by Settings and in
       `config.toml` (fifth audit, finding 2).
+- [ ] Fifth audit, findings 9 to 24 (each proven by a test first; these
+      are what the tests can't reach):
+  - [ ] Finding 9: a helmet with "reduced effect of Curses on you" (or a
+        ring with "reduced Duration of Ailments on you") searches with a
+        `min` the site honours: the search finds listings with as much or
+        more. EE2's data said the wrong way round for 19 stats; the app
+        corrects them in `stats.rs` (`LESS_IS_BETTER`).
+  - [ ] Finding 10: a "+2 to Level of all Blink Skills" item searches for
+        Blink (option 3), not for option 2: the trade site shows Blink in
+        the filter it opens.
+  - [ ] Finding 18: write a new `hotkey` in `config.toml` by hand while
+        the overlay runs, then save Settings: the new hotkey works at once
+        (before, it needed a restart).
+  - [ ] Finding 19: copy a picture (or rich text from a browser), press the
+        hotkey over empty ground (nothing copied): the picture can still be
+        pasted afterwards.
+  - [ ] Finding 21: `log --follow` on a Client.txt the game is writing
+        shows each line once, none cut in two at the start.
+  - [ ] Finding 23: after a game patch, art the game no longer has is not
+        looked for again on every start (one "icons" log line per patch).
+  - [ ] A rare with "+# to maximum Runic Ward" on armour searches for its
+        local Runic Ward id (suspected item; the site's stat list must say
+        "(Local)" for it).
 - [x] "Reduced"/"less" stats the site words that way are stored positive:
       live on 2026-12-14 (`reduced_stats_are_counted_which_way_round`),
       `min 1` finds 2,781 helmets with "reduced Effect of Chill on you", 91

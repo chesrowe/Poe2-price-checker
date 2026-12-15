@@ -1,0 +1,19 @@
+{
+  "about": "The save check can't pass on the session's \"No session saved.\": with nothing saved, it fails.",
+  "fails": {
+    "step": 2,
+    "with": "/settings/status"
+  },
+  "steps": [
+    "settings",
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/settings/status",
+        "contains": "Saved. Hotkey"
+      }
+    }
+  ]
+}

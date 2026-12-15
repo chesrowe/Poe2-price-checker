@@ -37,9 +37,13 @@ const BY_NAME: &[(&[&str], &[&str])] = &[
     (&["Uncut "], &["UncutGems"]),
     (&["Essence"], &["Essences"]),
     (&["Omen"], &["Ritual", "Abyss"]),
+    // "Medved's Saga": poe.ninja lists the Sagas under Ritual.
+    (&["'s Saga"], &["Ritual"]),
     (&["Idol"], &["Idols"]),
     (&["Soul Core"], &["SoulCores"]),
-    (&["Rune"], &["Runes", "SoulCores"]),
+    (&["Rune", "'s Legacy"], &["Runes", "SoulCores"]),
+    // Before "Splinter" (Breach's).
+    (&["Simulacrum Splinter"], &["Delirium"]),
     (
         &["Catalyst", "Splinter", "Breachstone"],
         &["Breach", "Fragments"],
@@ -62,10 +66,7 @@ const BY_NAME: &[(&[&str], &[&str])] = &[
         ],
         &["Forgemarks"],
     ),
-    (
-        &["Liquid ", "Distilled", "Simulacrum Splinter"],
-        &["Delirium"],
-    ),
+    (&["Liquid ", "Distilled"], &["Delirium"]),
     (
         &[
             "Flux",
@@ -320,6 +321,22 @@ mod tests {
         route(&item(&format!(
             "Item Class: Stackable Currency\nRarity: Currency\n{name}\n--------\nStack Size: 1/20\n"
         )))
+    }
+
+    /// Routing by name (the game's tables unread): each goes to the
+    /// overview poe.ninja lists it in (the recorded `exchange_ritual.json`
+    /// and `exchange_runes.json`). Fifth audit, finding 14.
+    #[test]
+    fn names_go_to_the_overview_that_lists_them() {
+        let guessed = |name: &str| {
+            guessed_types(&item(&format!(
+                "Item Class: Stackable Currency\nRarity: Currency\n{name}\n--------\nStack Size: 1/20\n"
+            )))
+        };
+        assert_eq!(guessed("Simulacrum Splinter")[0], "Delirium");
+        assert_eq!(guessed("Breach Splinter")[0], "Breach");
+        assert_eq!(guessed("Medved's Saga")[0], "Ritual");
+        assert_eq!(guessed("Aldur's Legacy")[0], "Runes");
     }
 
     #[test]

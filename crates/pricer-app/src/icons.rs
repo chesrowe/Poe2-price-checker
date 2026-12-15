@@ -107,7 +107,11 @@ impl ItemArt {
                 return Err(e);
             }
             self.files = None;
+            // Listed by a fresh index but unreadable (a picture that won't
+            // decode): missing too, so each later look doesn't load the
+            // whole index again.
             self.png(art)
+                .inspect_err(|_| _ = self.missing.insert(art.to_owned()))
         })?;
         if let Some(parent) = file.parent() {
             std::fs::create_dir_all(parent)
@@ -183,7 +187,8 @@ pub fn update(game_dir: &str, list: &CurrencyList, cache_dir: &Path) -> Result<O
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let stamp = stamp(&game_dir)?;
     let stamped = std::fs::read_to_string(dir.join(STAMP)).ok();
-    if stamped.as_deref() != Some(&stamp) {
+    let known_failed = failed_under(stamped.as_deref(), &stamp);
+    if known_failed.is_none() {
         // Item pictures are extracted as needed: after a patch, again.
         let items = dir.join(ITEMS);
         if let Err(e) = std::fs::remove_dir_all(&items)
@@ -199,10 +204,13 @@ pub fn update(game_dir: &str, list: &CurrencyList, cache_dir: &Path) -> Result<O
         .filter(|e| safe_id(&e.id))
         .filter_map(|e| Some((e.id.as_str(), e.art.as_deref()?)))
         .collect();
-    let all_there = wanted
-        .iter()
-        .all(|(id, _)| dir.join(format!("{id}.png")).is_file());
-    if all_there && stamped.as_deref() == Some(&stamp) {
+    // Up to date: each is there, or failed under this same index (one that
+    // can't be taken mustn't make every start take all the others again).
+    if let Some(known_failed) = &known_failed
+        && wanted
+            .iter()
+            .all(|(id, _)| known_failed.contains(*id) || dir.join(format!("{id}.png")).is_file())
+    {
         return Ok(Outcome {
             game_dir,
             written: 0,
@@ -236,7 +244,7 @@ pub fn update(game_dir: &str, list: &CurrencyList, cache_dir: &Path) -> Result<O
             None => failed.push((*id).to_owned()),
         }
     }
-    write_atomically(&dir.join(STAMP), stamp.as_bytes())?;
+    write_atomically(&dir.join(STAMP), stamp_text(&stamp, &failed).as_bytes())?;
     Ok(Outcome {
         game_dir,
         written,
@@ -262,6 +270,27 @@ pub(crate) fn stamp(game_dir: &Path) -> Result<String> {
     ))
 }
 
+/// A stamp file's text: `stamp`, then each name that couldn't be taken
+/// from the game under it (not tried again until the game changes).
+pub(crate) fn stamp_text(stamp: &str, failed: &[String]) -> String {
+    let mut text = stamp.to_owned();
+    for name in failed {
+        text.push_str("failed\t");
+        text.push_str(name);
+        text.push('\n');
+    }
+    text
+}
+
+/// The names that failed under `stamp`, if the stamp file `stamped` is of
+/// it (`None`: another install or index, or none).
+pub(crate) fn failed_under(stamped: Option<&str>, stamp: &str) -> Option<HashSet<String>> {
+    let rest = stamped?.strip_prefix(stamp)?;
+    rest.lines()
+        .map(|l| l.strip_prefix("failed\t").map(str::to_owned))
+        .collect()
+}
+
 /// A cache file, written whole or not at all.
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     crate::config_file::write_atomically(path, bytes)
@@ -270,6 +299,24 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What failed under an index is remembered with its stamp: the next
+    /// start isn't out of date for it. Fifth audit, finding 23.
+    #[test]
+    fn a_stamp_remembers_what_failed_under_it() {
+        let stamp = "D:/PoE2\n123\n456\n";
+        let text = stamp_text(stamp, &["chaos".to_owned(), "odd".to_owned()]);
+        let failed = failed_under(Some(&text), stamp).unwrap();
+        assert!(failed.contains("chaos") && failed.contains("odd") && failed.len() == 2);
+        assert_eq!(failed_under(Some(stamp), stamp), Some(HashSet::new()));
+        assert_eq!(
+            failed_under(Some(&text), "D:/PoE2\n123\n999\n"),
+            None,
+            "a new index"
+        );
+        assert_eq!(failed_under(None, stamp), None);
+        assert_eq!(failed_under(Some("D:/PoE2\n123\n456\njunk\n"), stamp), None);
+    }
 
     #[test]
     fn only_plain_ids_become_file_names() {

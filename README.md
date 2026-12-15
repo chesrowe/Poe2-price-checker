@@ -142,7 +142,8 @@ the trade site for one listing a seller (EE2's "collapse listings"), so each
 fetch reaches more sellers; untick "one a seller" (or set
 `collapse_listings = false`) to see repeats, where "×3" means the seller
 listed it three times at that price. When most listings ask a token
-price in some lesser currency (price fixing), a red line says so, with a
+price in some lesser currency, one worth less than a divine (price fixing),
+a red line says so, with a
 button that searches exalted and divine prices only.
 
 Above the stats, the panel has the item's own filters: its base (off: the
@@ -529,9 +530,9 @@ key (`alert_move_pct: invalid type …`).
 | `league` | `""` | Trade league; empty means the first non-Standard league |
 | `hotkey` | `"Ctrl+D"` | The price-check hotkey (not Ctrl+Alt+C: the app sends those keys to copy) |
 | `window_title` | `"Path of Exile 2"` | The copy shortcut is sent only to this window |
-| `restore_clipboard` | `true` | Put back what was on the clipboard |
+| `restore_clipboard` | `true` | Put back what was on the clipboard (only when the copy changed it) |
 | `stat_range_pct` | `10` | How far below each rolled value a stat filter starts |
-| `listing_status` | `"securable"` | `securable` (instant buyout), `available` (instant buyout and in person), `online` or `any`. A `securable` search finding fewer than 5 is searched again as `available` |
+| `listing_status` | `"securable"` | `securable` (instant buyout), `available` (instant buyout and in person), `online` or `any`. A `securable` search finding fewer than 5 is searched again as `available` (if that search is refused, what the first found is kept, with a note) |
 | `match_base_type` | `false` | Add the base type to rare searches |
 | `display_currency` | `"exalted"` | Currency prices are shown in |
 | `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |

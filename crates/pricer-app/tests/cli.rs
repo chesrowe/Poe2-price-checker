@@ -59,6 +59,24 @@ fn parse_prints_the_item_as_json() {
     assert_eq!(json["base_type"], "Rider Bow");
 }
 
+/// An item file saved as UTF-8 with a BOM (Notepad can) reads like one
+/// without. Fifth audit, finding 24.
+#[test]
+fn an_item_file_with_a_bom_parses() {
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/items/ee2_rare_item.txt"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bom.txt");
+    let text = std::fs::read_to_string(fixture).unwrap();
+    std::fs::write(&path, format!("\u{feff}{text}")).unwrap();
+    let out = pricer(&["parse", "--file", path.to_str().unwrap()]);
+    assert!(out.status.success(), "{out:?}");
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["name"], "Oblivion Strike");
+}
+
 #[test]
 fn parse_explains_text_that_is_not_an_item() {
     let dir = tempfile::tempdir().unwrap();

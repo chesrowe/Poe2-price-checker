@@ -308,13 +308,13 @@ impl TradeStatList {
     }
 
     /// Whether `id` is a local stat that armour has as its own: its
-    /// defences and block (`# to Armour (Local)`). Armour's other local ids
-    /// (accuracy, attack speed) are only on weapons; on armour those mods are
-    /// global.
+    /// defences, Runic Ward among them, and block (`# to Armour (Local)`).
+    /// Armour's other local ids (accuracy, attack speed) are only on weapons;
+    /// on armour those mods are global.
     pub fn is_armour_local(&self, id: &str) -> bool {
         self.is_local(id)
             && self.text_by_id.get(id).is_some_and(|t| {
-                ["Armour", "Evasion", "Energy Shield", "Block"]
+                ["Armour", "Evasion", "Energy Shield", "Runic Ward", "Block"]
                     .iter()
                     .any(|d| t.contains(d))
             })
@@ -1119,5 +1119,22 @@ mod tests {
         assert!(list.is_local("explicit.stat_691932474"));
         assert!(!list.is_local("explicit.stat_803737631"));
         assert!(!list.has("explicit.stat_1"));
+    }
+
+    #[test]
+    fn runic_ward_is_a_defence_armour_has_as_its_own() {
+        // EE2 gives `# to maximum Runic Ward` a local id (`local_ward`) and a
+        // global one; on armour the local one is the item's own, as with
+        // its other defences.
+        let list = TradeStatList::from_json(
+            r#"{"result":[{"id":"explicit","label":"Explicit","entries":[
+                {"id":"explicit.stat_3336230913","text":"+# to maximum Runic Ward (Local)","type":"explicit"},
+                {"id":"explicit.stat_774059442","text":"+# to maximum Runic Ward","type":"explicit"},
+                {"id":"explicit.stat_691932474","text":"+# to Accuracy Rating (Local)","type":"explicit"}]}]}"#,
+        )
+        .unwrap();
+        assert!(list.is_armour_local("explicit.stat_3336230913"));
+        assert!(!list.is_armour_local("explicit.stat_774059442"));
+        assert!(!list.is_armour_local("explicit.stat_691932474"));
     }
 }

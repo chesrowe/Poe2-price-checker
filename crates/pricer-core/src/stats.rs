@@ -139,6 +139,42 @@ fn counted_as_reduced(raw: &RawStat) -> bool {
         && !wording(false).any(|w| w == raw.reference)
 }
 
+/// Stats EE2's data marks `better: 1` though less of them is better: a
+/// reduction of something that hurts you ("reduced effect of Curses on
+/// you"), or the "increased" form of one ("increased Duration of Ailments
+/// on You", "increased Strength Requirement"). Their sign is turned round,
+/// so a reduction starts on and asks for at least as much reduction.
+const LESS_IS_BETTER: &[&str] = &[
+    "#% reduced effect of Curses on you",
+    "#% reduced Slowing Potency of Debuffs on You if you've used a Charm Recently",
+    "Undead Minions have #% reduced Reservation",
+    "#% increased Duration of Ailments on You",
+    "#% increased Effect of Non-Damaging Ailments on you",
+    "#% increased Poison Duration on you",
+    "#% increased Strength Requirement",
+    "Equipment and Skill Gems have #% increased Attribute Requirements",
+    "#% increased Cost of Skills for each 200 total Mana Spent Recently",
+    "Bonded: #% increased Effect of Non-Damaging Ailments on you",
+    "Bonded: #% increased Magnitude of Bleeding on You",
+    "Bonded: #% increased Slowing Potency of Debuffs on You",
+    "Notable Passive Skills in Radius also grant #% increased Slowing Potency of Debuffs on You",
+    "# Physical Damage taken from Attack Hits",
+    "# Physical Damage taken from Hits",
+    "# Physical damage taken from Projectile Attacks",
+    "# Strength Requirement",
+    "# Dexterity Requirement",
+    "# Intelligence Requirement",
+];
+
+/// A stat's `better`, EE2's own but for [`LESS_IS_BETTER`].
+fn better_of(raw: &RawStat) -> i8 {
+    if raw.better > 0 && LESS_IS_BETTER.contains(&raw.reference.as_str()) {
+        -1
+    } else {
+        raw.better.signum()
+    }
+}
+
 impl StatIndex {
     /// Builds an index from EE2's ndjson; lines that don't parse are skipped.
     pub fn from_ndjson(ndjson: &str) -> Self {
@@ -146,8 +182,8 @@ impl StatIndex {
             .filter_map(|line| serde_json::from_str::<RawStat>(line).ok())
             .map(|raw| Stat {
                 inverted: raw.trade.inverted || counted_as_reduced(&raw),
+                better: better_of(&raw),
                 reference: raw.reference,
-                better: raw.better.signum(),
                 dp: raw.dp,
                 trade_ids: raw.trade.ids.unwrap_or_default(),
                 option: raw.trade.option,

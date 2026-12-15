@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use serde::Serialize;
 
 use crate::config::ListingStatus;
-use crate::price::{Seller, parse_time};
+use crate::price::Seller;
 use crate::trade::{Choice, ExchangeQuery, ExchangeRequest, ExchangeResponse, ExchangeSort};
 
 /// How many offers a group shows (EE2's `SHOW_RESULTS`).
@@ -118,12 +118,7 @@ pub fn summarize(response: &ExchangeResponse, want: &str, now: SystemTime) -> Bu
         group.offers.push(BulkOffer {
             account: r.listing.account.name.clone(),
             seller: Seller::of(&r.listing.account),
-            age: r
-                .listing
-                .indexed
-                .as_deref()
-                .and_then(parse_time)
-                .and_then(|t| now.duration_since(t).ok()),
+            age: crate::price::listing_age(r.listing.indexed.as_deref(), now),
             pay: offer.exchange.amount,
             get: offer.item.amount,
             stock: offer.item.stock.unwrap_or(0.0),
@@ -183,7 +178,7 @@ mod tests {
         assert_eq!(response.result.len(), 12);
         assert_eq!(response.result[0].listing.account.name, "Seller1#0001");
 
-        let now = parse_time("2026-12-12T12:00:00Z").unwrap();
+        let now = crate::price::parse_time("2026-12-12T12:00:00Z").unwrap();
         let book = summarize(&response, "chaos", now);
         let shape: Vec<(&str, usize, usize)> = book
             .groups

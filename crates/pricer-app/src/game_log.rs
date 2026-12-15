@@ -43,11 +43,8 @@ pub fn run(args: Args) -> Result<()> {
             })?
         }
     };
-    let lines: Vec<Line> = client_log::last_lines(&log, TAIL_BYTES)
-        .with_context(|| format!("can't read {}", log.display()))?
-        .iter()
-        .filter_map(|l| parse_line(l))
-        .collect();
+    let (texts, mut tail) = start(&log).with_context(|| format!("can't read {}", log.display()))?;
+    let lines: Vec<Line> = texts.iter().filter_map(|l| parse_line(l)).collect();
     let mut session = Session::default();
     let shown: Vec<&Line> = lines
         .iter()
@@ -65,7 +62,6 @@ pub fn run(args: Args) -> Result<()> {
     if !args.follow {
         return Ok(());
     }
-    let mut tail = Tail::from_end(&log)?;
     // A log that can't be read for a while (deleted, replaced, locked by
     // another program) is waited for, as `tail -F` would: said once, and
     // read from its start when it's back.
@@ -102,6 +98,12 @@ pub fn run(args: Args) -> Result<()> {
             }
         }
     }
+}
+
+/// The log's last lines, and a [`Tail`] that follows on from them.
+fn start(log: &Path) -> std::io::Result<(Vec<String>, Tail)> {
+    let (lines, end) = client_log::last_lines_to(log, TAIL_BYTES)?;
+    Ok((lines, Tail::from(log, end)))
 }
 
 /// Applies `line` to the session; whether to show it. Public chat shows
@@ -245,4 +247,34 @@ fn where_now(s: &Session, game: Option<&GameData>) -> String {
         out += &format!(", since {t}");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    fn append(file: &Path, text: &str) {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(file)
+            .unwrap();
+        f.write_all(text.as_bytes()).unwrap();
+    }
+
+    /// `--follow` goes on from where the tail read stopped: a line being
+    /// written then (no newline yet), or written just after, isn't lost.
+    /// Fifth audit, finding 21.
+    #[test]
+    fn following_goes_on_from_where_the_tail_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("Client.txt");
+        append(&log, "one\ntwo\nthr");
+        let (lines, mut tail) = start(&log).unwrap();
+        assert_eq!(lines, ["one", "two"]);
+        append(&log, "ee\nfour\n");
+        assert_eq!(tail.poll().unwrap(), ["three", "four"]);
+    }
 }

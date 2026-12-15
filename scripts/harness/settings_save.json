@@ -1,17 +1,59 @@
 {
-  "about": "The Settings: a session is never saved in a harness run; a setting is saved to the (scratch) config.",
+  "about": "The Settings: a session is never saved in a harness run; a setting is saved to the (scratch) config, and the save says so in its own status (not the session's \"No session saved.\").",
   "steps": [
     "settings",
-    {"wait": "ready"},
-    {"move_to": [200, 300]},
-    {"scroll": [0, -500]},
-    {"click": {"role": "PasswordInput"}},
-    {"type": "madeupsession123"},
-    {"click": "Save session"},
-    {"expect_text": "Not in a harness run."},
-    {"scroll": [0, 500]},
-    {"click": "Search rares by their base type too"},
-    {"click": "Save"},
-    {"expect_text": "Saved."}
+    {
+      "wait": "ready"
+    },
+    {
+      "move_to": [
+        200,
+        300
+      ]
+    },
+    {
+      "scroll": [
+        0,
+        -500
+      ]
+    },
+    {
+      "click": {
+        "role": "PasswordInput"
+      }
+    },
+    {
+      "type": "madeupsession123"
+    },
+    {
+      "click": "Save session"
+    },
+    {
+      "expect_text": "Not in a harness run."
+    },
+    {
+      "scroll": [
+        0,
+        500
+      ]
+    },
+    {
+      "click": "Search rares by their base type too"
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect_state": {
+        "path": "/settings/status",
+        "contains": "Saved. Hotkey"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/config/match_base_type",
+        "equals": true
+      }
+    }
   ]
 }

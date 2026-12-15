@@ -1,6 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 210
+assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_unidentified_tier.txt
 ---
@@ -13,14 +13,7 @@ input_file: fixtures/items/ee2_unidentified_tier.txt
     "stats": [
       {
         "type": "and",
-        "filters": [
-          {
-            "id": "pseudo.pseudo_total_elemental_resistance",
-            "value": {
-              "min": 21
-            }
-          }
-        ]
+        "filters": []
       }
     ],
     "filters": {

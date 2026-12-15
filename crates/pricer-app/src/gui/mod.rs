@@ -1578,6 +1578,12 @@ impl App {
                             }
                         }
                         Ok(saved) => {
+                            // A hotkey edited by hand in the file meanwhile
+                            // (and not here) is the one saved: register it,
+                            // so the status says what is really in place.
+                            if saved.hotkey != config.hotkey && self.hotkeys.is_some() {
+                                self.register_hotkey(&saved.hotkey);
+                            }
                             let look_changed = saved.game_look != before.game_look;
                             *self.shared.config.lock().unwrap() = saved.clone();
                             self.worker.reload(&saved);
