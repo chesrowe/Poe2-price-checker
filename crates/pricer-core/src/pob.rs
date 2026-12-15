@@ -565,6 +565,11 @@ pub struct Yours {
     pub deltas: Vec<Delta>,
 }
 
+/// What "vs your <slot>" says when none of the totals it adds up differ:
+/// it adds up life, mana, resistances, attributes, spirit and movement
+/// speed, never a weapon's damage (Path of Building's line says that).
+pub const NO_TOTALS_CHANGE: &str = "no change to life, resistances or attributes";
+
 /// The item priced against each worn item of its slot(s).
 pub fn compare(priced: &ParsedItem, build: &Build) -> Vec<Yours> {
     let Some(category) = category::trade_category(priced) else {
@@ -733,6 +738,20 @@ pub struct CalcAnswer {
 pub struct CalcLine {
     pub text: String,
     pub good: bool,
+}
+
+impl CalcAnswer {
+    /// `PoB, Weapon 1, for Thorns`: the slot, and the skill PoB's numbers
+    /// are for (the build's main skill; a minion's when it is one).
+    pub fn slot_label(&self, slot: &CalcSlot) -> String {
+        match self.build.skill.as_deref().filter(|s| !s.is_empty()) {
+            Some(skill) if self.build.minion => {
+                format!("PoB, {}, for {skill}'s minion", slot.slot)
+            }
+            Some(skill) => format!("PoB, {}, for {skill}", slot.slot),
+            None => format!("PoB, {}", slot.slot),
+        }
+    }
 }
 
 impl CalcSlot {
@@ -923,6 +942,23 @@ mod tests {
         };
         assert_eq!(none.dps_text(), None);
         assert_eq!(thousands(-1234567.6), "-1,234,568");
+        // Each line names the skill PoB's numbers are for.
+        let build: CalcBuild =
+            serde_json::from_str(r#"{"skill":"Thorns","dps_stat":"CombinedDPS","dps":0.675}"#)
+                .unwrap();
+        let mut answer = CalcAnswer {
+            build,
+            slots: slots.clone(),
+        };
+        assert_eq!(answer.slot_label(&slots[0]), "PoB, Ring 1, for Thorns");
+        answer.build.minion = true;
+        answer.build.skill = Some("Raise Zombie".to_owned());
+        assert_eq!(
+            answer.slot_label(&slots[1]),
+            "PoB, Ring 2, for Raise Zombie's minion"
+        );
+        answer.build.skill = None;
+        assert_eq!(answer.slot_label(&slots[0]), "PoB, Ring 1");
         assert_eq!(thousands(999.0), "999");
         assert_eq!(dps_number(0.5525), "0.55");
         assert_eq!(dps_number(12.34), "12.3");
