@@ -286,6 +286,14 @@ local function headline(output, minion)
 	for _, stat in ipairs(DPS_STATS) do
 		local v = out[stat]
 		if type(v) == "number" and v > 0 then
+			-- A skill PoB shows average damage for (Viper Strike) has its
+			-- hit's average as CombinedDPS; CombinedAvg adds the poison and
+			-- bleeding to it.
+			local avg, combined = out.AverageDamage, out.CombinedAvg
+			if stat == "CombinedDPS" and type(avg) == "number" and type(combined) == "number"
+				and math.abs(v - avg) <= 1e-9 * math.max(1, avg) and combined > v then
+				return "CombinedAvg", combined
+			end
 			return stat, v
 		end
 	end
