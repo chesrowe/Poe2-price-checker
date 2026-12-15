@@ -66,7 +66,11 @@
 //! ```
 //!
 //! A hover or click acts only on a widget egui has under the pointer: one
-//! scrolled out of view fails the step until a `scroll` brings it in.
+//! scrolled out of view fails the step until a `scroll` brings it in. A
+//! click waits for the target to keep its place a few frames, and is
+//! checked against the widget egui says took it: one nothing took (the
+//! layout moved between the aim and the press) is aimed again, up to three
+//! tries; one another widget took fails the step.
 //!
 //! Each step's result goes to `transcript.jsonl` in the output folder; a
 //! failing step stops the script, saves `failed.png` and `failed-tree.json`,
@@ -95,6 +99,9 @@ const WAIT_TIMEOUT: Duration = Duration::from_secs(200);
 const FIND_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often a hover or click moves the pointer a hair before giving up.
 const NUDGES: u32 = 6;
+/// How often a click that egui didn't take (the widget moved between the
+/// aim and the press: a chart or a status line came in late) is aimed again.
+const CLICK_TRIES: u32 = 3;
 
 /// The tooltip delay while a click aims: none shows.
 const NO_TOOLTIPS: f32 = 3600.0;
@@ -871,9 +878,13 @@ pub struct Harness {
     held: Option<global_hotkey::GlobalHotKeyManager>,
     /// egui's tooltip delay, kept while a click aims with tooltips off.
     tooltip_delay: Option<f32>,
-    /// The window's rect and for how many frames it has kept it, while a
-    /// hover or click waits to aim.
-    window: Option<(egui::Rect, u32)>,
+    /// The window's rect and the target's bounds, and for how many frames
+    /// both have kept still, while a hover or click waits to aim.
+    window: Option<(egui::Rect, Option<[f32; 4]>, u32)>,
+    /// The widget egui reported clicked since the press was queued.
+    clicked: Option<u64>,
+    /// How often this click step has pressed.
+    tries: u32,
     /// How often the pointer was moved a hair to get the hover.
     nudges: u32,
 }
@@ -926,6 +937,8 @@ impl Harness {
             tooltip_delay: None,
             window: None,
             nudges: 0,
+            clicked: None,
+            tries: 0,
         };
         Ok((harness, outcome))
     }
@@ -1009,6 +1022,7 @@ impl Harness {
         self.i += 1;
         self.phase = 0;
         self.frames = 0;
+        self.tries = 0;
         self.step_started = Instant::now();
     }
 
@@ -1203,29 +1217,34 @@ impl Harness {
                         }
                         return;
                     }
-                    // Only once the window has kept its size a few frames and
-                    // holds the target: the panel grows after a price comes,
-                    // and egui reads no pointer outside the window (the tree
-                    // lays widgets out before the window has grown to them).
+                    // Only once the window has kept its size and the target its
+                    // place a few frames, and the window holds the target: the
+                    // panel grows after a price comes, egui reads no pointer
+                    // outside the window (the tree lays widgets out before the
+                    // window has grown to them), and a part drawn late (the
+                    // bulk offers' chart) moves what is below it.
                     let rect = ctx.viewport_rect();
                     match self.window {
-                        Some((r, n)) if r == rect => self.window = Some((r, n + 1)),
-                        _ => self.window = Some((rect, 0)),
+                        Some((r, b, n)) if r == rect && b == widget.bounds => {
+                            self.window = Some((r, b, n + 1));
+                        }
+                        _ => self.window = Some((rect, widget.bounds, 0)),
                     }
-                    let steady = self.window.is_some_and(|(_, n)| n >= AFTER_INPUT_FRAMES);
+                    let steady = self.window.is_some_and(|(_, _, n)| n >= AFTER_INPUT_FRAMES);
                     if !steady || !rect.contains(at) {
                         ctx.request_repaint();
                         if elapsed > FIND_TIMEOUT {
-                            self.fail(
-                                app,
-                                ctx,
+                            let why = if rect.contains(at) {
+                                format!("{} kept moving", target.label())
+                            } else {
                                 format!(
                                     "{} at {:.0},{:.0} is outside the window ({rect:?})",
                                     target.label(),
                                     at.x,
                                     at.y
-                                ),
-                            );
+                                )
+                            };
+                            self.fail(app, ctx, why);
                         }
                         return;
                     }
@@ -1294,13 +1313,63 @@ impl Harness {
                     }
                     if click {
                         self.press();
+                        self.tries += 1;
+                        self.clicked = None;
                     }
                     self.phase = 2;
                     self.frames = 0;
                     return;
                 }
+                if click {
+                    // egui says which widget a click went to, the frame the
+                    // button comes up (every pass: a pass may be discarded).
+                    if let Some(id) = ctx.interaction_snapshot(|s| s.clicked) {
+                        self.clicked.get_or_insert(id.accesskit_id().0);
+                    }
+                    if self.frames <= AFTER_INPUT_FRAMES {
+                        return;
+                    }
+                    match check_click(self.clicked, self.aim, self.tries) {
+                        Click::Took => {}
+                        Click::Elsewhere(other) => {
+                            let what = self
+                                .widgets
+                                .iter()
+                                .find(|w| w.node == other)
+                                .map_or_else(|| format!("node {other}"), Widget::line);
+                            return self.fail(
+                                app,
+                                ctx,
+                                format!("the click on {} went to {what}", target.label()),
+                            );
+                        }
+                        Click::Again => {
+                            // Nothing took it: the widget moved between the
+                            // aim and the press. Aim again where it is now.
+                            tracing::info!(
+                                target = %target.label(),
+                                tries = self.tries,
+                                "harness: a click wasn't taken; aiming again"
+                            );
+                            self.phase = 0;
+                            self.frames = 0;
+                            return;
+                        }
+                        Click::Missed => {
+                            return self.fail(
+                                app,
+                                ctx,
+                                format!(
+                                    "{} didn't take the click ({} tries)",
+                                    target.label(),
+                                    self.tries
+                                ),
+                            );
+                        }
+                    }
+                }
                 let settled = if click {
-                    self.frames > AFTER_INPUT_FRAMES
+                    true
                 } else {
                     self.moved.elapsed() >= HOVER_SETTLE
                 };
@@ -1308,7 +1377,10 @@ impl Harness {
                     if let Some(delay) = self.tooltip_delay.take() {
                         ctx.global_style_mut(|s| s.interaction.tooltip_delay = delay);
                     }
-                    let note = format!("at {:.0},{:.0}", self.pointer.x, self.pointer.y);
+                    let mut note = format!("at {:.0},{:.0}", self.pointer.x, self.pointer.y);
+                    if self.tries > 1 {
+                        note += &format!(" (taken on try {})", self.tries);
+                    }
                     self.next(&note);
                 }
             }
@@ -1641,6 +1713,28 @@ impl Harness {
             Some(Err(e)) => Err(anyhow!(e)),
             None => Err(anyhow!("the harness stopped before the script ended")),
         }
+    }
+}
+
+/// What became of a click, as egui reported it.
+#[derive(Debug, PartialEq)]
+enum Click {
+    /// The aimed-at widget took it.
+    Took,
+    /// Another widget took it: the script acted on the wrong thing.
+    Elsewhere(u64),
+    /// No widget took it: aim and press again.
+    Again,
+    /// No widget took it, and the tries are spent.
+    Missed,
+}
+
+fn check_click(clicked: Option<u64>, aim: u64, tries: u32) -> Click {
+    match clicked {
+        Some(id) if id == aim => Click::Took,
+        Some(id) => Click::Elsewhere(id),
+        None if tries < CLICK_TRIES => Click::Again,
+        None => Click::Missed,
     }
 }
 
@@ -2091,6 +2185,15 @@ mod tests {
             spec(Some("min"), Some("Button"), 2).label(),
             "\"min\" (Button) #2"
         );
+    }
+
+    #[test]
+    fn a_click_nothing_took_is_aimed_again_a_few_times() {
+        assert_eq!(check_click(Some(7), 7, 1), Click::Took);
+        assert_eq!(check_click(Some(8), 7, 1), Click::Elsewhere(8));
+        assert_eq!(check_click(None, 7, 1), Click::Again);
+        assert_eq!(check_click(None, 7, CLICK_TRIES - 1), Click::Again);
+        assert_eq!(check_click(None, 7, CLICK_TRIES), Click::Missed);
     }
 
     #[test]
