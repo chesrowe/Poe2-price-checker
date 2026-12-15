@@ -3063,7 +3063,7 @@ dependencies = [
 
 [[package]]
 name = "pricer-app"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3092,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "pricer-bundle"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "ddsfile",
  "oozextract",
@@ -3106,7 +3106,7 @@ dependencies = [
 
 [[package]]
 name = "pricer-core"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "insta",
  "proptest",
@@ -3120,7 +3120,7 @@ dependencies = [
 
 [[package]]
 name = "pricer-net"
-version = "0.1.24"
+version = "0.1.25"
 dependencies = [
  "futures-util",
  "pricer-core",
