@@ -223,8 +223,10 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   user before starting the next.
 - **No CI** (the user removed it on 2026-12-14: not worth it for this
   project yet). The checks above run locally before each commit. Only
-  `.github/workflows/release.yml` is left: it runs when a `v*` tag is
-  pushed. Code outside `gui/` that only the overlay calls needs
+  `.github/workflows/release.yml` is left: every push to `main` (docs
+  aside) raises the patch version, commits that bump to `main`, and
+  publishes a release; pull from `main` before branching. Don't bump the
+  version in a PR unless you mean a minor or major release. Code outside `gui/` that only the overlay calls needs
   `#[cfg_attr(not(windows), allow(dead_code))]` to keep a Linux build clean.
 - **Tests sit beside what they test.**
   - Parser and query changes get fixture snapshots.
@@ -244,6 +246,6 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   - The message says what changed and what was checked (tests, clippy, live
     runs), and anything left unchecked.
   - Push only when the user asks; the user owns the repo
-    (github.com/chesrowe/Poe2-price-checker, private).
+    (github.com/chesrowe/Poe2-price-checker).
 - **The README and `docs/manual-checks.md`** are kept up to date with what a
   user can do and what needs checking by hand.

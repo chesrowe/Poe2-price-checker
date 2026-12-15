@@ -1,19 +1,98 @@
 name: Release
 
-# Pushing a tag like v0.2.0 builds the Windows overlay and attaches
-# poe2-pricer-<version>-windows-x64.zip to a draft GitHub release.
+# Every push to main that changes more than docs publishes a release:
+#   1. `version` picks the version. If Cargo.toml's version has no tag yet
+#      (the first release, or a PR that bumped it by hand), that version is
+#      released as it is. Otherwise the patch number goes up by one (or the
+#      part chosen when run by hand), and the bump is committed to main, so
+#      a local build reports the same version as the release.
+#   2. `windows` tests that commit, builds the overlay, and publishes
+#      release v<version> with poe2-pricer-<version>-windows-x64.zip and
+#      notes made from the merged pull requests. The tag is made only here,
+#      so a failed build leaves no tag and the next run tries that version
+#      again.
+# "Run workflow" on the Actions tab does the same by hand.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
   contents: write
 
+# One release at a time; a push during a run waits, then releases the
+# newest main.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pick.outputs.version }}
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - id: pick
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+        run: |
+          set -euo pipefail
+          cur=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ -z "$cur" ]; then echo "No version in Cargo.toml" >&2; exit 1; fi
+          if ! git rev-parse -q --verify "refs/tags/v$cur" >/dev/null; then
+            # Not released yet: release it as it is.
+            echo "version=$cur" >> "$GITHUB_OUTPUT"
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$(git rev-list --count "v$cur..HEAD")" = 0 ]; then
+            echo "v$cur is already the newest main; nothing to release."
+            echo "version=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          IFS=. read -r major minor patch <<< "$cur"
+          next() {
+            case "$BUMP" in
+              major) major=$((major + 1)); minor=0; patch=0 ;;
+              minor) minor=$((minor + 1)); patch=0 ;;
+              *) patch=$((patch + 1)) ;;
+            esac
+            new="$major.$minor.$patch"
+          }
+          next
+          while git rev-parse -q --verify "refs/tags/v$new" >/dev/null; do BUMP=patch; next; done
+          sed -i "0,/^version = \"$cur\"$/s//version = \"$new\"/" Cargo.toml
+          perl -0pi -e "s/(name = \"pricer-[a-z]+\"\nversion = \")\Q$cur\E\"/\${1}$new\"/g" Cargo.lock
+          git diff --stat
+          git config user.name "github-actions[bot]"
+          git config user.email "41898579+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Version $new"
+          git push origin HEAD:main
+          echo "version=$new" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: version
+    if: needs.version.outputs.version != ''
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test
@@ -23,5 +102,9 @@ jobs:
         run: scripts/package.ps1
       - uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          tag_name: v${{ needs.version.outputs.version }}
+          target_commitish: ${{ needs.version.outputs.sha }}
+          name: poe2-pricer ${{ needs.version.outputs.version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
           files: dist/*.zip

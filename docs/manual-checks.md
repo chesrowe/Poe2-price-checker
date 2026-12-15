@@ -318,10 +318,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the filter on and searches.
 - [x] Packaging: `scripts/package.ps1` builds
       `dist\poe2-pricer-0.1.0-windows-x64.zip` (the exe and README)
-      (2026-12-12). The release workflow hasn't run yet (no tag pushed).
-- [ ] "Check for updates" in the tray: with the repository private it says
-      no public release was found; with a newer public release it offers
-      the release page.
+      (2026-12-12).
+- [ ] The release workflow: a merge to `main` commits "Version x.y.z" and
+      publishes release vx.y.z with the zip; a docs-only merge makes none.
+- [ ] "Check for updates" in the tray: with a newer release it offers the
+      release page; on the newest it says so.
 - [ ] A fresh machine: unzip, run, Settings opens with the welcome line.
 - [x] Live alerts, offline: `preview --live` against the stand-in opens
       the socket with a cookie, the site's Origin and the app's User-Agent,
