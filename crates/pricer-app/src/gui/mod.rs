@@ -44,6 +44,7 @@ pub use harness::Harness;
 use panel::{Action, Bulk, Content, Failure};
 pub use preview::Preview;
 use win::Window;
+pub use win::wait_for_exit;
 use worker::{Anchor, ToUi, Worker};
 
 /// Physical pixels between the cursor and the panel.
@@ -223,6 +224,13 @@ struct App {
     /// How far a scripted run moves the panel's window from where it is
     /// laid out (on the main monitor) to its `--screen`; (0, 0) otherwise.
     stage: (i32, i32),
+    /// The program to update in place: the running exe, unless this is a
+    /// scripted run or a build in a Cargo `target` folder.
+    exe: Option<std::path::PathBuf>,
+    /// A newer release is installed: start it once nothing is open.
+    restart_pending: bool,
+    /// ... or at once: the user pressed "Update now".
+    restart_now: bool,
 }
 
 /// Whether live search alerts are offered (the Live alert button, the
@@ -352,6 +360,9 @@ impl App {
             look_stale: false,
             market_iconed: false,
             pob: crate::pob::Watched::default(),
+            exe: None,
+            restart_pending: false,
+            restart_now: false,
             calc: {
                 let waker = ctx.clone();
                 crate::pob_calc::Service::new(move || waker.request_repaint())
@@ -396,6 +407,29 @@ impl App {
                 build: path.to_owned(),
                 item: None,
             });
+        }
+        app.exe = std::env::current_exe()
+            .ok()
+            .filter(|exe| !crate::self_update::is_dev_build(exe));
+        if let Some(exe) = &app.exe {
+            let shared = Arc::clone(&shared);
+            worker.auto_update(
+                move || {
+                    let config = shared.config.lock().unwrap();
+                    (config.contact_email.clone(), config.auto_update)
+                },
+                exe.clone(),
+            );
+        }
+        if crate::self_update::JUST_UPDATED.load(Ordering::Relaxed) {
+            app.notice(
+                format!("Updated to version {}.", pricer_net::VERSION),
+                Some(format!(
+                    "https://github.com/{}/releases/tag/v{}",
+                    pricer_net::update::REPO,
+                    pricer_net::VERSION
+                )),
+            );
         }
         spawn_front_thread(Arc::clone(&shared), ctx.clone());
         spawn_hotkey_thread(shared, worker);
@@ -564,11 +598,16 @@ impl App {
             } => self.market.answered_for(tab, made_for, result),
             ToUi::Update(result) => {
                 let current = pricer_net::VERSION;
+                let mut offer = None;
                 let note = match result {
-                    Ok(Some(r)) if pricer_core::update::is_newer(&r.tag_name, current) => (
-                        format!("Version {} is out (you have {current}).", r.tag_name),
-                        Some(r.html_url),
-                    ),
+                    Ok(Some(r)) if pricer_core::update::is_newer(&r.tag_name, current) => {
+                        let note = format!("Version {} is out (you have {current}).", r.tag_name);
+                        let url = r.html_url.clone();
+                        if self.exe.is_some() && pricer_core::update::exe_asset(&r).is_some() {
+                            offer = Some(r);
+                        }
+                        (note, Some(url))
+                    }
                     Ok(Some(_)) => (format!("You have the newest version ({current})."), None),
                     Ok(None) => (
                         "No public release found: GitHub shows releases of a private \
@@ -583,6 +622,23 @@ impl App {
                     settings::Settings::new(&config, self.session.is_some())
                 });
                 settings.update_note = Some(note);
+                settings.update_offer = offer;
+            }
+            ToUi::Installed { version, asked } => {
+                self.restart_pending = true;
+                if let Some(settings) = &mut self.settings {
+                    settings.update_offer = None;
+                    settings.update_note = Some((
+                        format!("Version {version} is installed; the app restarts into it."),
+                        None,
+                    ));
+                }
+                self.restart_now = asked;
+            }
+            ToUi::InstallFailed(e) => {
+                if let Some(settings) = &mut self.settings {
+                    settings.update_note = Some((format!("Couldn't update: {e}"), None));
+                }
             }
             ToUi::Live { alert, run, event } => {
                 if let Some(a) = self.market.live.iter_mut().find(|a| a.id == alert) {
@@ -608,6 +664,31 @@ impl App {
             && let Some(game) = self.game
         {
             win::activate(game);
+        }
+    }
+
+    /// Nothing the user is looking at or waiting on: a restart loses nothing.
+    fn idle(&self) -> bool {
+        self.open.is_none()
+            && self.settings.is_none()
+            && !self.market.open
+            && !self.market.live.iter().any(market::LiveAlert::running)
+    }
+
+    /// Starts the installed release and quits; it waits for this process
+    /// to end before taking the hotkey and the tray.
+    fn restart(&mut self, ctx: &egui::Context) {
+        self.restart_pending = false;
+        let Some(exe) = &self.exe else { return };
+        let args =
+            crate::self_update::restart_args(std::env::args_os().skip(1), std::process::id());
+        match std::process::Command::new(exe).args(args).spawn() {
+            Ok(_) => {
+                tracing::info!("restarting into the update");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            // It runs from the next start instead.
+            Err(e) => tracing::warn!(error = %e, "could not start the update"),
         }
     }
 
@@ -637,6 +718,25 @@ impl App {
         } else if *id == self.menu.market {
             self.market.open = !self.market.open;
         }
+    }
+
+    /// Shows a word from the app in the panel (unless a panel is open),
+    /// for [`NOTICE_FOR`](crate::self_update::NOTICE_FOR).
+    fn notice(&mut self, text: String, url: Option<String>) {
+        if self.open.is_some() {
+            return;
+        }
+        let (x, y) = win::cursor();
+        let anchor = Anchor {
+            area: win::work_area_at(x, y),
+        };
+        let until = Instant::now() + crate::self_update::NOTICE_FOR;
+        self.open = Some(Open::new(
+            0,
+            None,
+            Content::Notice { text, url, until },
+            anchor,
+        ));
     }
 
     /// Prices item text given by hand (the clipboard, or Settings' test box).
@@ -869,6 +969,14 @@ impl App {
         };
         if counting {
             ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        if let Content::Notice { until, .. } = open.content {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() && action.is_none() {
+                self.close();
+                return;
+            }
+            ctx.request_repaint_after(left);
         }
 
         match action {
@@ -1182,6 +1290,13 @@ impl eframe::App for App {
         }
         while let Ok(event) = self.menu_rx.try_recv() {
             self.menu_event(&ctx, &event);
+        }
+        if self.restart_pending {
+            if self.restart_now || self.idle() {
+                self.restart(&ctx);
+            } else {
+                ctx.request_repaint_after(Duration::from_secs(30));
+            }
         }
 
         if let Some(window) = self.window {
@@ -1722,6 +1837,15 @@ impl App {
                 };
                 self.settings = Some(settings);
             }
+            settings::Outcome::UpdateNow(release) => {
+                if let Some(exe) = &self.exe {
+                    settings.update_note =
+                        Some((format!("Downloading version {}...", release.tag_name), None));
+                    self.worker
+                        .install_update(self.config().contact_email, *release, exe.clone());
+                }
+                self.settings = Some(settings);
+            }
             settings::Outcome::OpenUrl(url) => {
                 if let Some(harness) = &mut self.harness {
                     harness.opened(url);
@@ -1861,7 +1985,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         .ok();
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
-        .with_tooltip("poe2-pricer");
+        .with_tooltip(format!("poe2-pricer {}", pricer_net::VERSION));
     if let Some(icon) = icon {
         builder = builder.with_icon(icon);
     }

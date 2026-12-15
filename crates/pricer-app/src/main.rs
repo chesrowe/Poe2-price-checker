@@ -16,6 +16,7 @@ mod pob;
 #[cfg(windows)]
 mod pob_calc;
 mod screen;
+mod self_update;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -42,6 +43,11 @@ struct Cli {
     /// Keep downloaded data here instead of the standard cache folder.
     #[arg(long, global = true, value_name = "PATH")]
     cache_dir: Option<PathBuf>,
+
+    /// Set when the app restarts itself after an update: wait for the
+    /// process it replaces (this id) to end first.
+    #[arg(long, hide = true, value_name = "PID")]
+    wait_for: Option<u32>,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -268,6 +274,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         paths.cache_dir = path;
     }
     let config_path = paths.config_file.clone();
+    let wait_for = cli.wait_for;
     logging::init(LOG_VAR, cli.command.is_none().then_some(&paths.log_dir));
     match cli.command {
         Some(Command::Parse { file }) => {
@@ -511,7 +518,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             print!("{}", loaded.config.to_toml());
             Ok(ExitCode::SUCCESS)
         }
-        None => no_command(&paths),
+        None => no_command(&paths, wait_for),
     }
 }
 
@@ -623,14 +630,25 @@ fn preview(
 }
 
 #[cfg(windows)]
-fn no_command(paths: &paths::Paths) -> Result<ExitCode> {
+fn no_command(paths: &paths::Paths, wait_for: Option<u32>) -> Result<ExitCode> {
+    // Restarted after an update: the old process lets go of the hotkey and
+    // the tray as it ends.
+    if let Some(pid) = wait_for {
+        gui::wait_for_exit(pid, std::time::Duration::from_secs(20));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && self_update::clean_up(&exe)
+    {
+        tracing::info!(version = pricer_net::VERSION, "updated");
+        self_update::JUST_UPDATED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let loaded = load_config(&paths.config_file)?;
     gui::run(loaded.config, paths.clone())?;
     Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(not(windows))]
-fn no_command(_paths: &paths::Paths) -> Result<ExitCode> {
+fn no_command(_paths: &paths::Paths, _wait_for: Option<u32>) -> Result<ExitCode> {
     eprintln!("The overlay runs on Windows only; here, use a subcommand.\n");
     <Cli as clap::CommandFactory>::command().print_help()?;
     Ok(ExitCode::from(2))

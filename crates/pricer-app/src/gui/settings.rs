@@ -20,6 +20,8 @@ pub struct Settings {
     pub session_unreadable: Option<bool>,
     /// What the update check found, and the release's page if newer.
     pub update_note: Option<(String, Option<String>)>,
+    /// A newer release this program can install ("Update now").
+    pub update_offer: Option<pricer_core::update::Release>,
     /// What an empty Game folder means here: the install found, or that
     /// none was (looked for once, when the window opens).
     /// The Path of Building build in use, or why there is none (looked
@@ -42,6 +44,8 @@ pub enum Outcome {
     ForgetSession,
     /// Open this page (a release).
     OpenUrl(String),
+    /// Install this release and restart into it.
+    UpdateNow(Box<pricer_core::update::Release>),
 }
 
 impl Settings {
@@ -56,6 +60,7 @@ impl Settings {
             session_status: String::new(),
             session_unreadable: None,
             update_note: None,
+            update_offer: None,
             pob_found: pob_hint(&config.pob_build),
             pob_install: match crate::pob_calc::find(&config.pob_dir) {
                 Ok(dir) => format!("found: {}", dir.display()),
@@ -156,6 +161,11 @@ pub(super) fn contents(
     if let Some((note, url)) = &s.update_note {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(note).strong());
+            if let Some(release) = &s.update_offer
+                && ui.button("Update now").clicked()
+            {
+                outcome = Outcome::UpdateNow(Box::new(release.clone()));
+            }
             if let Some(url) = url
                 && ui.button("Open the release page").clicked()
             {
@@ -288,6 +298,13 @@ pub(super) fn contents(
             ui.checkbox(&mut c.game_look, "Use the game's fonts and tooltip frames")
                 .on_hover_text("Read from the game's files, like the icons. Off: the plain look.");
             ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut c.auto_update, "Install updates by themselves")
+                .on_hover_text(
+                    "Looks for a new release on GitHub at start and every 30 minutes, \
+                     installs it, and restarts into it once no panel or window is open.",
+                );
+            ui.end_row();
         });
     ui.horizontal(|ui| {
         if ui.button("Save").clicked() {
@@ -310,8 +327,9 @@ pub(super) fn contents(
         ui.label(
             "A trade search's \"Live alert\" tells you as new listings appear. The trade site \
          only does that for a logged-in account, so it needs your POESESSID: the session \
-         cookie of pathofexile.com in your browser (F12, Application, Cookies).",
+         cookie of pathofexile.com in your browser.",
         );
+        session_guide(ui, s.session_saved, &mut outcome);
         ui.label(
             RichText::new(
                 "Anyone with it can act as you on pathofexile.com, and GGG's terms don't allow \
@@ -322,7 +340,9 @@ pub(super) fn contents(
             .small()
             .color(egui::Color32::from_rgb(232, 196, 104)),
         );
-        ui.horizontal(|ui| {
+        // Wrapped: on a narrow panel "Forget" goes to a second line, not under
+        // the scrollbar.
+        ui.horizontal_wrapped(|ui| {
             ui.label(if s.session_saved {
                 "A session is saved."
             } else {
@@ -403,6 +423,48 @@ pub(super) fn contents(
         }
     });
     outcome
+}
+
+/// The page the guide's button opens: the trade site's login.
+const LOGIN_URL: &str = "https://www.pathofexile.com/login";
+
+/// The guide's steps, in order, for finding the POESESSID in a browser.
+const SESSION_STEPS: [&str; 5] = [
+    "In your web browser, log in to pathofexile.com with the account you trade on \
+     (the button below opens the login page).",
+    "With a pathofexile.com page open, press F12: the browser's developer tools open.",
+    "Chrome, Edge, Brave or Opera: open the Application tab (behind the >> if it's hidden), \
+     then on the left Cookies, then https://www.pathofexile.com. \
+     Firefox: the Storage tab, then Cookies, then https://www.pathofexile.com.",
+    "Find the row whose Name is POESESSID. Double-click its Value (32 letters and digits), \
+     press Ctrl+A, then Ctrl+C to copy it.",
+    "Click the box below, press Ctrl+V, then Save session. You can close the developer tools.",
+];
+
+/// "How to get your POESESSID": the steps, open while no session is saved.
+fn session_guide(ui: &mut egui::Ui, session_saved: bool, outcome: &mut Outcome) {
+    egui::CollapsingHeader::new("How to get your POESESSID")
+        .default_open(!session_saved)
+        .show(ui, |ui| {
+            for (n, step) in SESSION_STEPS.iter().enumerate() {
+                ui.horizontal_top(|ui| {
+                    ui.label(RichText::new(format!("{}.", n + 1)).strong());
+                    ui.add(egui::Label::new(*step).wrap());
+                });
+            }
+            if ui.button("Open the pathofexile.com login").clicked() {
+                *outcome = Outcome::OpenUrl(LOGIN_URL.to_owned());
+            }
+            ui.label(
+                RichText::new(
+                    "It lasts until you log out of pathofexile.com in that browser (closing \
+                     the tab or the browser is fine). If live alerts stop being accepted, \
+                     log in again and paste the new one.",
+                )
+                .small()
+                .weak(),
+            );
+        });
 }
 
 #[cfg(test)]

@@ -457,6 +457,21 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Partly automated: the newest release is read (live test
       `the_newest_release_is_read`, 2026-12-15). The tray menu's click needs
       a person.
+- [x] **Automatic updates** (once two releases carry the bare exe): run
+      the older release's exe from a writable folder outside any `target`
+      folder, with a contact email set. Within a minute (no panel or
+      Settings open) it replaces itself and restarts: a panel says
+      "Updated to version x.y.z." (its "What's new" opens the release) and
+      closes after 20 s, the tray icon's tooltip shows the new version, the log says "update installed"
+      then (in the new run) "updated", and `poe2-pricer.exe.old` is gone.
+      With Settings open it waits, and restarts once it is closed.
+      Seen 2026-12-15: the Google Drive copy updated itself from 0.1.4 to
+      0.1.5 (Ches confirmed it worked).
+- [ ] "Update now" in Settings after "Check for updates" finds a newer
+      release: it downloads, installs and restarts at once.
+- [x] The updater on the Google Drive copy (`F:\Google Drive\My Drive\`):
+      Drive's folder lets a running exe be renamed, or the log says why not.
+      It does (2026-12-15, 0.1.4 to 0.1.5).
 - [ ] A fresh machine: unzip, run, Settings opens with the welcome line.
       Partly automated: the exe needs no VC++ runtime
       (`scripts/check_exe.py`, 2026-12-15); a first start opens the Settings
@@ -466,6 +481,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       and the three announced listings are fetched and listed in the Live
       tab (2026-12-12). wiremock and a local socket test the cookie, the
       fetch and a refused session.
+- [ ] **The POESESSID guide** (Settings, "How to get your POESESSID";
+      open while no session is saved, closed once one is): follow its steps
+      in your own browser (Chrome or Edge, and Firefox if you have it) and
+      check each one matches what the browser shows; its button opens the
+      pathofexile.com login page. The harness checks it is there and the
+      button's link (`session_guide.json`), not the browsers.
 - [ ] **Live alerts on the real site** (needs your POESESSID, so only you
       can run it): save it in Settings, search an item that gets listed
       often, press "Live alert", and watch the Live tab: the state goes to

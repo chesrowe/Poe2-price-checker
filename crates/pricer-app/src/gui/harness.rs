@@ -1705,7 +1705,7 @@ fn ready(app: &App) -> bool {
             bulk, searching, ..
         } => !matches!(bulk, Bulk::Asking) && !searching,
         Content::Market => app.market.settled(),
-        Content::Settings | Content::Error { .. } => true,
+        Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }
 
@@ -1768,6 +1768,9 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             }),
             Content::Market => json!({ "kind": "market" }),
             Content::Settings => json!({ "kind": "settings" }),
+            Content::Notice { text, url, .. } => {
+                json!({ "kind": "notice", "text": text, "url": url })
+            }
         };
         // No failure: no `error` key (an `exists: false` check).
         if let Some(fields) = content.as_object_mut()

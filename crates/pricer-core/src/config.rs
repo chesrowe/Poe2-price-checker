@@ -69,6 +69,9 @@ pub struct Config {
     /// item changes the build's DPS; empty means the usual one
     /// (`%APPDATA%\Path of Building Community (PoE2)`).
     pub pob_dir: String,
+    /// Install newer releases from GitHub by itself: looked for at start
+    /// and every 30 minutes, and the app restarts into one when idle.
+    pub auto_update: bool,
 }
 
 impl Default for Config {
@@ -105,6 +108,7 @@ impl Default for Config {
             alert_move_pct: 15,
             pob_build: String::new(),
             pob_dir: String::new(),
+            auto_update: true,
         }
     }
 }
@@ -184,6 +188,7 @@ const KEYS: &[(&str, &str)] = &[
         "pob_dir",
         "PoB's install folder, for its DPS numbers; empty = the usual one",
     ),
+    ("auto_update", "install new releases from GitHub by itself"),
     (
         "waystone_avoid",
         "waystone mods marked red (click a mark in the panel)",
@@ -474,6 +479,7 @@ mod tests {
             alert_move_pct: 0,
             pob_build: "D:/PoB/Builds/Bleed.xml".into(),
             pob_dir: "D:/PoB".into(),
+            auto_update: false,
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
     }
