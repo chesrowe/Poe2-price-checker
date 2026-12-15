@@ -65,7 +65,7 @@ impl Campaign {
     /// was kept, then the log from where it stopped, and every second after.
     /// `save`: whether to keep it (not on a run on the user's own cache
     /// that must not write it). `contact`: the app's contact, to ask GGG
-    /// for the character's quest stats when signed in (None: never).
+    /// for the character's passives when signed in (None: never).
     pub fn start(
         &mut self,
         ctx: &egui::Context,
@@ -197,9 +197,9 @@ fn follow(
     // again whenever the import lists them anew.
     let account_file = crate::campaign::account_file(cache_dir);
     let mut account_seen = None;
-    // The quest stats: kept by the PoB import and by the asks below, read
+    // The passives used: kept by the PoB import and by the asks below, read
     // again when the file changes.
-    let quests_file = crate::campaign::quests_file(cache_dir);
+    let quests_file = crate::campaign::passives_file(cache_dir);
     let mut quests_seen = None;
     // GGG is asked for the character playing as it starts, then after
     // each change of area, at most every [`ASK_EVERY`].
@@ -252,13 +252,16 @@ fn follow(
                 asked = Some((std::time::Instant::now(), tracker.area.clone()));
                 match crate::pob_import::fetch_character(contact, cache_dir, &name) {
                     Ok(character) => {
-                        if let Err(e) = crate::campaign::save_quests(cache_dir, &character) {
-                            tracing::warn!(error = format!("{e:#}"), "keeping the quest stats");
+                        if let Err(e) = crate::campaign::save_passives(cache_dir, &character) {
+                            tracing::warn!(
+                                error = format!("{e:#}"),
+                                "keeping the character's passives"
+                            );
                         }
                     }
                     Err(e) => tracing::info!(
                         error = format!("{e:#}"),
-                        "asking GGG for the character's quest stats"
+                        "asking GGG for the character's passives"
                     ),
                 }
             }
@@ -268,8 +271,8 @@ fn follow(
             .ok();
         if modified.is_some() && modified != quests_seen {
             quests_seen = modified;
-            let quests = crate::campaign::load_quests(cache_dir);
-            changed |= crate::campaign::apply_quests(&mut tracker, &data, &quests);
+            let all = crate::campaign::load_passives(cache_dir);
+            changed |= crate::campaign::apply_passives(&mut tracker, &data, &all);
         }
         let keep = {
             let mut k = known.lock().unwrap();

@@ -831,9 +831,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "<name> has received ..." for campaign bonuses (older leagues did);
       the books' "You have received N Weapon Set Passive Skill Points"
       still come.
-- [ ] Signed in: after using a bonus item (Candlemass' Essence, say) and
-      changing zone, the bonus ticks within a couple of minutes, from
-      GGG's `passives.quest_stats` (`campaign --ask` shows the count).
+- [x] (2026-12-15, Ches's RearFuker) In 1.0 a used bonus is a passive in
+      GGG's character answer (`passives.hashes`, the PassiveSkills row's
+      tree id: Candlemass' Essence 17386); `passives.quest_stats` holds
+      only Broken Boss Faces. The ignored real-table test checks that
+      character's hashes give the three act 1 bonuses.
+- [ ] Signed in: after using a bonus item and changing zone, the bonus
+      ticks within a couple of minutes (`campaign --ask` asks once).
 - [ ] Each act's quest items and where to find them read right to a
       player who knows the campaign. Needs a person.
 

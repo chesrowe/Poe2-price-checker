@@ -226,10 +226,11 @@ fn utf16(bytes: &[u8]) -> String {
 }
 
 /// A passive skill (`PassiveSkills`: id 0, stats 16 (a list), their values
-/// 32/36/40/44, name 50).
+/// 32/36/40/44, its place in the tree 48 (u16), name 50).
 struct Passive {
     id: String,
     name: String,
+    hash: u32,
     stats: Vec<(String, i64)>,
 }
 
@@ -246,6 +247,7 @@ fn passive(passives: &Dat, row: usize, stats: &[String]) -> Result<Passive, Erro
     Ok(Passive {
         id: passives.string(row, 0)?,
         name: passives.string(row, 50)?,
+        hash: passives.i32(row, 48)?.cast_unsigned() & 0xFFFF,
         stats: list,
     })
 }
@@ -310,6 +312,13 @@ fn bonuses(
             "the Head of the Winter Wolf doesn't read as Beira's, in act 1",
         ));
     }
+    // GGG's character answer lists it by this (`passives.hashes`).
+    if known.p.hash != 34570 {
+        return Err(changed(
+            passives,
+            "the Head of the Winter Wolf's place in the tree isn't 34570",
+        ));
+    }
     let lines = |p: &Passive| -> Vec<String> {
         let values: Vec<(&str, Value)> = p
             .stats
@@ -333,6 +342,7 @@ fn bonuses(
             id: r.p.id.clone(),
             name: r.p.name.clone(),
             lines: lines(&r.p),
+            hash: r.p.hash,
         };
         let head = r.parent.and_then(|p| heads.get(&p).copied()).or_else(|| {
             last_head
@@ -350,6 +360,7 @@ fn bonuses(
                 hint: r.hint.clone(),
                 areas: areas_named(areas, &r.hint, act),
                 options: Vec::new(),
+                hash: r.p.hash,
             });
             continue;
         }
@@ -364,6 +375,7 @@ fn bonuses(
                     hint: r.hint.clone(),
                     areas: areas_named(areas, &r.hint, act),
                     options: vec![option],
+                    hash: r.p.hash,
                 });
             }
         }
@@ -655,6 +667,28 @@ mod tests {
             })
         };
         let data = read_with(&read).unwrap();
+        // A real character's passives (GGG's answer, 2026-12-15): the act 1
+        // bonuses used, among tree nodes.
+        let hashes = [
+            5655, 7576, 10364, 11604, 12237, 12925, 16387, 17088, 17386, 33866, 34570, 36479,
+            36778, 40462, 41601, 42857, 44360, 46213, 49220, 51741, 55982, 56045, 58915, 61196,
+            64667,
+        ];
+        let used = pricer_core::campaign::used_rewards(&data, &hashes);
+        let names: Vec<&str> = data
+            .bonuses
+            .iter()
+            .filter(|b| used.contains_key(&b.id))
+            .map(|b| b.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Head of the Winter Wolf",
+                "Gembloom Skull",
+                "Candlemass' Essence"
+            ]
+        );
         for b in &data.bonuses {
             println!("bonus act {} {} [{}] {:?}", b.act, b.name, b.hint, b.areas);
             for o in &b.options {

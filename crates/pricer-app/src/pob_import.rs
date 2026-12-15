@@ -196,7 +196,7 @@ async fn token(client: &AccountClient, file: &Path) -> Result<Token> {
 }
 
 /// The character's whole answer from GGG (for the campaign tracker's
-/// quest stats), when signed in.
+/// bonuses), when signed in.
 pub fn fetch_character(
     contact_email: &str,
     cache_dir: &Path,
@@ -289,12 +289,9 @@ pub fn import(req: &Request) -> Result<Outcome> {
         )?
         .clone();
         let character = client.character(&token, &chosen.name).await?;
-        // Its campaign bonuses, for the campaign tracker.
-        if let Err(e) = crate::campaign::save_quests(&req.cache_dir, &character) {
-            tracing::warn!(
-                error = format!("{e:#}"),
-                "keeping the character's quest stats"
-            );
+        // The campaign bonuses it has used, for the campaign tracker.
+        if let Err(e) = crate::campaign::save_passives(&req.cache_dir, &character) {
+            tracing::warn!(error = format!("{e:#}"), "keeping the character's passives");
         }
         anyhow::Ok((chosen, character))
     })?;

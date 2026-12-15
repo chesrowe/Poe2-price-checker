@@ -67,6 +67,10 @@ pub struct Bonus {
     pub areas: Vec<String>,
     /// One for a plain bonus; each choice's for a choice.
     pub options: Vec<BonusOption>,
+    /// Its passive's place in the tree (`PassiveSkillGraphId`): GGG's
+    /// character answer lists it in `passives.hashes` once used.
+    #[serde(default)]
+    pub hash: u32,
 }
 
 impl Bonus {
@@ -82,6 +86,9 @@ pub struct BonusOption {
     pub name: String,
     /// What it gives, as the game shows it ("+30 to Spirit").
     pub lines: Vec<String>,
+    /// Its passive's place in the tree, as [`Bonus::hash`].
+    #[serde(default)]
+    pub hash: u32,
 }
 
 /// A reward of weapon set passive skill points (a Book of Specialisation,
@@ -607,157 +614,38 @@ fn same(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
-/// A stat line reduced to its wording and number (`+30 to [Spirit|Spirit]`
-/// -> `+# to spirit`, 30), as Path of Building's import adds them up.
-fn stat_key(line: &str) -> (String, f64) {
-    let text = crate::trade::plain_text(line).trim().to_lowercase();
-    let mut key = String::with_capacity(text.len());
-    let mut value = None;
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch.is_ascii_digit() {
-            let mut number = String::from(ch);
-            while let Some(&next) = chars.peek() {
-                if next.is_ascii_digit() || next == '.' {
-                    number.push(next);
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            key.push('#');
-            value.get_or_insert(number.trim_end_matches('.').parse().unwrap_or(0.0));
-        } else {
-            key.push(ch);
-        }
-    }
-    (key, value.unwrap_or(0.0))
-}
-
-/// The bonuses (and the choice taken in each) that a character's quest
-/// stats add up to: GGG's character answer lists them
-/// (`passives.quest_stats`), one line a stat each reward gave. The game's
-/// log stopped telling them in 1.0. The rewards are found whose lines
-/// account for every such total exactly (two +30 Spirit skulls and +40
-/// make 70 two ways: the earlier acts are taken first); when no set does
-/// (a stat from something else), the first that fit are taken.
-pub fn quest_rewards(data: &CampaignData, stats: &[String]) -> BTreeMap<String, Had> {
-    struct Candidate {
-        bonus: usize,
-        choice: Option<String>,
-        lines: Vec<(String, f64)>,
-    }
-    let mut candidates = Vec::new();
-    for (i, b) in data.bonuses.iter().enumerate() {
-        for o in &b.options {
-            candidates.push(Candidate {
-                bonus: i,
-                choice: b.is_choice().then(|| o.id.clone()),
-                lines: o.lines.iter().map(|l| stat_key(l)).collect(),
-            });
-        }
-    }
-    let known: std::collections::BTreeSet<&str> = candidates
-        .iter()
-        .flat_map(|c| c.lines.iter().map(|(k, _)| k.as_str()))
-        .collect();
-    let mut totals: BTreeMap<String, f64> = BTreeMap::new();
-    for line in stats {
-        let (key, value) = stat_key(line);
-        if known.contains(key.as_str()) {
-            *totals.entry(key).or_default() += value;
-        }
-    }
-    const EPS: f64 = 1e-6;
-    let fits = |c: &Candidate, totals: &BTreeMap<String, f64>| {
-        c.lines
-            .iter()
-            .all(|(k, v)| totals.get(k).copied().unwrap_or(0.0) + EPS >= *v)
-    };
-    // Exactly: take or skip each candidate in order, taking first.
-    fn search(
-        at: usize,
-        candidates: &[Candidate],
-        totals: &mut BTreeMap<String, f64>,
-        used: &mut Vec<bool>,
-        taken: &mut Vec<usize>,
-        steps: &mut u32,
-        fits: &dyn Fn(&Candidate, &BTreeMap<String, f64>) -> bool,
-    ) -> bool {
-        *steps += 1;
-        if *steps > 200_000 {
-            return false;
-        }
-        if at == candidates.len() {
-            return totals.values().all(|v| v.abs() < EPS);
-        }
-        let c = &candidates[at];
-        if !used[c.bonus] && fits(c, totals) {
-            for (k, v) in &c.lines {
-                *totals.get_mut(k).unwrap() -= v;
-            }
-            used[c.bonus] = true;
-            taken.push(at);
-            if search(at + 1, candidates, totals, used, taken, steps, fits) {
-                return true;
-            }
-            taken.pop();
-            used[c.bonus] = false;
-            for (k, v) in &c.lines {
-                *totals.get_mut(k).unwrap() += v;
-            }
-        }
-        search(at + 1, candidates, totals, used, taken, steps, fits)
-    }
-    let mut used = vec![false; data.bonuses.len()];
-    let mut taken = Vec::new();
-    let mut steps = 0;
-    let exact = search(
-        0,
-        &candidates,
-        &mut totals.clone(),
-        &mut used,
-        &mut taken,
-        &mut steps,
-        &fits,
-    );
-    if !exact {
-        // Greedy, as PoB does.
-        taken.clear();
-        used = vec![false; data.bonuses.len()];
-        for (i, c) in candidates.iter().enumerate() {
-            if !used[c.bonus] && fits(c, &totals) {
-                for (k, v) in &c.lines {
-                    *totals.get_mut(k).unwrap() -= v;
-                }
-                used[c.bonus] = true;
-                taken.push(i);
-            }
-        }
-    }
-    taken
-        .into_iter()
-        .map(|i| {
-            let c = &candidates[i];
-            (
-                data.bonuses[c.bonus].id.clone(),
+/// The bonuses (and the choice taken in each) a character has used, by
+/// the passives GGG's character answer lists (`passives.hashes`): in 1.0 a
+/// bonus is a passive skill the character gains, and the game's log no
+/// longer says so.
+pub fn used_rewards(data: &CampaignData, hashes: &[u32]) -> BTreeMap<String, Had> {
+    let has = |h: u32| h != 0 && hashes.contains(&h);
+    let mut out = BTreeMap::new();
+    for b in &data.bonuses {
+        let chosen = b.options.iter().find(|o| has(o.hash));
+        if let Some(o) = chosen {
+            out.insert(
+                b.id.clone(),
                 Had {
-                    choice: c.choice.clone(),
+                    choice: b.is_choice().then(|| o.id.clone()),
                 },
-            )
-        })
-        .collect()
+            );
+        } else if has(b.hash) {
+            out.insert(b.id.clone(), Had::default());
+        }
+    }
+    out
 }
 
 impl Tracker {
-    /// What GGG's character answer says the character has (its quest
-    /// stats): the bonuses had are those, whatever the log said. Returns
-    /// whether anything changed. Only the player's own characters.
-    pub fn apply_quest_stats(&mut self, data: &CampaignData, name: &str, stats: &[String]) -> bool {
+    /// What GGG's character answer says the character has used (its
+    /// passives): the bonuses had are those, whatever the log said.
+    /// Returns whether anything changed. Only the player's own characters.
+    pub fn apply_passives(&mut self, data: &CampaignData, name: &str, hashes: &[u32]) -> bool {
         if !self.is_mine(name) {
             return false;
         }
-        let rewards = quest_rewards(data, stats);
+        let rewards = used_rewards(data, hashes);
         let c = self.character_mut(name);
         let before = c.had.clone();
         c.had
@@ -786,6 +674,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             lines: lines.iter().map(|l| (*l).to_owned()).collect(),
+            hash: 0,
         }
     }
 
@@ -797,6 +686,7 @@ mod tests {
             hint: String::new(),
             areas: areas.iter().map(|a| (*a).to_owned()).collect(),
             options,
+            hash: 0,
         }
     }
 
@@ -1089,36 +979,31 @@ mod tests {
     }
 
     #[test]
-    fn quest_stats_from_the_account_tell_the_bonuses_and_choices() {
+    fn the_accounts_passives_tell_the_bonuses_and_choices() {
         let mut data = data();
-        data.bonuses.push(bonus(
-            "skull5",
-            5,
-            &[],
-            vec![option("skull5", "Gemcrust", &["+40 to Spirit"])],
-        ));
-        let had = |stats: &[&str]| {
-            let stats: Vec<String> = stats.iter().map(|s| (*s).to_owned()).collect();
-            quest_rewards(&data, &stats)
+        let hash = |id: &str| match id {
+            "wolf" => 34570,
+            "skull1" => 46213,
+            "kabala" => 59392,
+            "sun" => 53229,
+            "relics" => 22820,
+            _ => 0,
         };
-        let r = had(&[
-            "+10% to [Resistances|Cold Resistance]",
-            "+1 [Charm] Slot",
-            "30% increased [Charm] Effect Duration",
-            "+30 to [Spirit|Spirit]",
-            "3 broken boss faces",
-        ]);
+        for b in &mut data.bonuses {
+            b.hash = hash(&b.id);
+            for o in &mut b.options {
+                o.hash = hash(&o.id);
+            }
+        }
+        let r = used_rewards(&data, &[5655, 34570, 53229, 46213]);
         let ids: Vec<&str> = r.keys().map(String::as_str).collect();
         assert_eq!(ids, ["relics", "skull1", "wolf"]);
         assert_eq!(r["relics"].choice.as_deref(), Some("sun"));
         assert_eq!(r["wolf"].choice, None);
-        // 70 Spirit: the first skull and the act 5 one, not both 30s.
-        let r = had(&["+30 to Spirit", "+40 to Spirit"]);
-        let ids: Vec<&str> = r.keys().map(String::as_str).collect();
-        assert_eq!(ids, ["skull1", "skull5"]);
-        let r = had(&["+30 to Spirit", "+30 to Spirit"]);
-        let ids: Vec<&str> = r.keys().map(String::as_str).collect();
-        assert_eq!(ids, ["skull1", "skull2"]);
+        assert!(used_rewards(&data, &[]).is_empty());
+        // The choice's own passive alone: had, the choice not known.
+        let r = used_rewards(&data, &[22820]);
+        assert_eq!(r["relics"].choice, None);
 
         // The account's word replaces the log's for bonuses, not books.
         let mut t = Tracker::default();
@@ -1131,10 +1016,10 @@ mod tests {
                 ": You have received 2 Weapon Set Passive Skill Points.",
             ]),
         );
-        assert!(t.apply_quest_stats(&data, "Hero", &["+30 to [Spirit|Spirit]".to_owned()]));
+        assert!(t.apply_passives(&data, "Hero", &[46213]));
         let hero = t.character("Hero").unwrap();
         assert!(hero.done("skull1") && !hero.done("wolf") && hero.done("crowbell"));
-        assert!(!t.apply_quest_stats(&data, "Hero", &["+30 to Spirit".to_owned()]));
+        assert!(!t.apply_passives(&data, "Hero", &[46213]));
     }
 
     #[test]

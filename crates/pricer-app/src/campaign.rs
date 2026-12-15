@@ -20,7 +20,7 @@ use crate::icons;
 const FILE: &str = "campaign.json";
 
 /// Bumped when the way a table is read changes.
-const LAYOUT: &str = "1";
+const LAYOUT: &str = "2";
 
 /// Points the tracker at another log than the game's (a harness run's).
 pub const LOG_VAR: &str = "POE2_PRICER_CLIENT_LOG";
@@ -71,55 +71,56 @@ pub fn apply_account(tracker: &mut Tracker, list: &[CharacterSummary]) {
     tracker.set_mine(list.iter().map(|c| c.name.clone()).collect(), last);
 }
 
-/// Each character's quest stats as GGG's character answer last gave them
-/// (`passives.quest_stats`; the PoB import and the campaign tracker fetch
-/// it): which bonuses it has, now that the game's log doesn't say.
-pub fn quests_file(cache_dir: &Path) -> PathBuf {
-    cache_dir.join("account_quests.json")
+/// Each character's passives as GGG's character answer last gave them
+/// (`passives.hashes`; the PoB import and the campaign tracker fetch it):
+/// which bonuses it has used, now that the game's log doesn't say.
+pub fn passives_file(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("account_passives.json")
 }
 
-pub type QuestStats = std::collections::BTreeMap<String, Vec<String>>;
+pub type Passives = std::collections::BTreeMap<String, Vec<u32>>;
 
-pub fn load_quests(cache_dir: &Path) -> QuestStats {
-    std::fs::read(quests_file(cache_dir))
+pub fn load_passives(cache_dir: &Path) -> Passives {
+    std::fs::read(passives_file(cache_dir))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
-/// Keeps one character's quest stats (from its whole character answer);
-/// an answer without them changes nothing.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn save_quests(cache_dir: &Path, character: &serde_json::Value) -> Result<()> {
-    let Some(name) = character.get("name").and_then(|n| n.as_str()) else {
-        return Ok(());
-    };
-    let Some(stats) = character
-        .pointer("/passives/quest_stats")
-        .and_then(|q| q.as_array())
-    else {
-        return Ok(());
-    };
-    let stats: Vec<String> = stats
+/// The passives in a whole character answer (None: it has none).
+pub fn passives_of(character: &serde_json::Value) -> Option<(String, Vec<u32>)> {
+    let name = character.get("name")?.as_str()?.to_owned();
+    let hashes = character.pointer("/passives/hashes")?.as_array()?;
+    let hashes = hashes
         .iter()
-        .filter_map(|s| s.as_str().map(str::to_owned))
+        .filter_map(|h| h.as_u64().and_then(|h| u32::try_from(h).ok()))
         .collect();
-    let mut all = load_quests(cache_dir);
-    if all.get(name) == Some(&stats) {
-        return Ok(());
-    }
-    all.insert(name.to_owned(), stats);
-    std::fs::create_dir_all(cache_dir)
-        .with_context(|| format!("creating {}", cache_dir.display()))?;
-    icons::write_atomically(&quests_file(cache_dir), &serde_json::to_vec_pretty(&all)?)
+    Some((name, hashes))
 }
 
-/// Gives the tracker every character's quest stats kept; whether that
+/// Keeps one character's passives (from its whole character answer); an
+/// answer without them changes nothing.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn save_passives(cache_dir: &Path, character: &serde_json::Value) -> Result<()> {
+    let Some((name, hashes)) = passives_of(character) else {
+        return Ok(());
+    };
+    let mut all = load_passives(cache_dir);
+    if all.get(&name) == Some(&hashes) {
+        return Ok(());
+    }
+    all.insert(name, hashes);
+    std::fs::create_dir_all(cache_dir)
+        .with_context(|| format!("creating {}", cache_dir.display()))?;
+    icons::write_atomically(&passives_file(cache_dir), &serde_json::to_vec_pretty(&all)?)
+}
+
+/// Gives the tracker every character's passives kept; whether that
 /// changed anything.
-pub fn apply_quests(tracker: &mut Tracker, data: &CampaignData, quests: &QuestStats) -> bool {
+pub fn apply_passives(tracker: &mut Tracker, data: &CampaignData, all: &Passives) -> bool {
     let mut changed = false;
-    for (name, stats) in quests {
-        changed |= tracker.apply_quest_stats(data, name, stats);
+    for (name, hashes) in all {
+        changed |= tracker.apply_passives(data, name, hashes);
     }
     changed
 }
@@ -261,7 +262,7 @@ pub fn run(
         apply_account(&mut tracker, &list);
     }
     catch_up(&mut tracker, &data, &log)?;
-    apply_quests(&mut tracker, &data, &load_quests(cache_dir));
+    apply_passives(&mut tracker, &data, &load_passives(cache_dir));
     for c in &mut tracker.characters {
         if let Some(s) = saved.character(&c.name) {
             c.ticks.clone_from(&s.ticks);

@@ -264,7 +264,7 @@ enum Command {
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
-        /// Ask GGG for the character's quest stats first (Windows; signed
+        /// Ask GGG for the character's passives first (Windows; signed
         /// in for the PoB import): the bonuses it has.
         #[arg(long)]
         ask: bool,
@@ -533,7 +533,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }) => {
             let config = load_config(&config_path)?.config;
             if ask {
-                ask_quest_stats(
+                ask_passives(
                     &config,
                     &paths.cache_dir,
                     file.as_deref(),
@@ -775,9 +775,9 @@ fn parse_file(path: &std::path::Path) -> Result<pricer_core::ParsedItem> {
 }
 
 /// `campaign --ask`: GGG's answer for the character (named, else the one
-/// the log last saw playing), its quest stats kept for the tracker.
+/// the log last saw playing), its passives kept for the tracker.
 #[cfg(windows)]
-fn ask_quest_stats(
+fn ask_passives(
     config: &pricer_core::config::Config,
     cache_dir: &std::path::Path,
     file: Option<&std::path::Path>,
@@ -792,17 +792,14 @@ fn ask_quest_stats(
             .context("the log names no character yet: give --character")?,
     };
     let answer = pob_import::fetch_character(contact, cache_dir, &name)?;
-    campaign::save_quests(cache_dir, &answer)?;
-    let stats = answer
-        .pointer("/passives/quest_stats")
-        .and_then(|q| q.as_array())
-        .map_or(0, Vec::len);
-    eprintln!("{name}: {stats} quest stats from GGG");
+    campaign::save_passives(cache_dir, &answer)?;
+    let passives = campaign::passives_of(&answer).map_or(0, |(_, h)| h.len());
+    eprintln!("{name}: {passives} passives from GGG");
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn ask_quest_stats(
+fn ask_passives(
     _config: &pricer_core::config::Config,
     _cache_dir: &std::path::Path,
     _file: Option<&std::path::Path>,
