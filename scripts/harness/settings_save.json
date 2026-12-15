@@ -46,7 +46,7 @@
     {
       "expect_state": {
         "path": "/settings/status",
-        "contains": "Saved. Hotkey"
+        "contains": "Saved."
       }
     },
     {

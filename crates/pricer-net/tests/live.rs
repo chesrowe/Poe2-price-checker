@@ -486,17 +486,24 @@ async fn a_reduced_curse_effect_finds_as_much_or_more() {
     assert_eq!(filters.len(), 1, "one stat filter: {filters:?}");
     let found = trade.search(&league(), &request).await.unwrap();
     println!("found {}", found.total);
-    assert!(found.total > 0, "the filter the app builds finds nothing");
+    assert!(
+        found.total > 0,
+        "the filter the app builds finds nothing in {} (POE2_PRICER_LEAGUE)",
+        league()
+    );
     let ids: Vec<String> = found.result.iter().take(10).cloned().collect();
     let listings = trade.fetch(&found.id, &ids).await.unwrap();
     assert!(!listings.is_empty());
     for r in &listings {
-        let line = [&r.item.implicit_mods, &r.item.explicit_mods]
+        // In any of the item's mod groups: a desecrated mod counts too.
+        let line = r
+            .item
+            .details()
+            .mods
             .into_iter()
-            .flatten()
-            .map(|m| m.text().to_owned())
+            .map(|m| m.text)
             .find(|t| t.to_lowercase().contains("effect of curses on you"))
-            .unwrap_or_else(|| panic!("{}: no curse line", r.item.details().title));
+            .unwrap_or_else(|| panic!("no curse line: {:?}", r.item.details()));
         println!("    {} | {line}", r.item.details().title);
         let value = first_number(&line).unwrap();
         assert!(
@@ -507,8 +514,8 @@ async fn a_reduced_curse_effect_finds_as_much_or_more() {
 }
 
 /// Fifth audit, finding 10: "+2 to Level of all Blink Skills" is the stat
-/// with Blink as its option. The app's search must find amulets with
-/// Blink levels, not some other skill's.
+/// with Blink as its option. The app's search must find items with Blink
+/// levels, not some other skill's (a listing without a Blink line fails).
 #[tokio::test]
 #[ignore = "talks to the trade site"]
 async fn a_blink_skill_level_finds_blink() {
@@ -529,19 +536,26 @@ async fn a_blink_skill_level_finds_blink() {
     );
     let found = trade.search(&league(), &request).await.unwrap();
     println!("found {}", found.total);
-    assert!(found.total > 0, "the filter the app builds finds nothing");
+    assert!(
+        found.total > 0,
+        "the filter the app builds finds nothing in {} (POE2_PRICER_LEAGUE)",
+        league()
+    );
     let ids: Vec<String> = found.result.iter().take(10).cloned().collect();
     let listings = trade.fetch(&found.id, &ids).await.unwrap();
     assert!(!listings.is_empty());
     for r in &listings {
-        let line = [&r.item.implicit_mods, &r.item.explicit_mods]
+        let line = r
+            .item
+            .details()
+            .mods
             .into_iter()
-            .flatten()
-            .map(|m| m.text().to_owned())
-            .find(|t| t.contains("to Level of all"))
-            .unwrap_or_else(|| panic!("{}: no skill level line", r.item.details().title));
+            .map(|m| m.text)
+            .find(|t| t.contains("Blink Skills"))
+            .unwrap_or_else(|| panic!("no Blink line: {:?}", r.item.details()));
         println!("    {} | {line}", r.item.details().title);
-        assert!(line.contains("Blink"), "another skill: {line}");
-        assert!(first_number(&line).unwrap() >= 2.0, "{line}");
+        // The option names the skill only: like EE2, no level is asked
+        // for, so +1 is found too.
+        assert!(first_number(&line).unwrap() >= 1.0, "{line}");
     }
 }
