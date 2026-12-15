@@ -1950,6 +1950,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "market_favourites": c.market_favourites,
             "waystone_avoid": c.waystone_avoid,
             "waystone_want": c.waystone_want,
+            "ui_scale_pct": c.ui_scale_pct,
         })
     };
     let config = keys(&c);
