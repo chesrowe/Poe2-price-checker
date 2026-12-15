@@ -190,7 +190,11 @@ fn plain(text: &str) -> String {
         .to_owned()
 }
 
-/// The notes of the releases an update brought, newest first: those newer
+/// The most releases [`notes_since`] gives: older ones are on GitHub.
+pub const MOST_NOTES: usize = 5;
+
+/// The notes of the releases an update brought, newest first (at most
+/// [`MOST_NOTES`]): those newer
 /// than `from` and not newer than `to` (the running version). Without
 /// `from` (the version updated from isn't known), only `to`'s own. A
 /// release with nothing for a user is left out.
@@ -219,6 +223,7 @@ pub fn notes_since(releases: &[Release], from: Option<&str>, to: &str) -> Vec<No
             items: whats_changed(r.body.as_deref().unwrap_or_default()),
         })
         .filter(|n| !n.items.is_empty())
+        .take(MOST_NOTES)
         .collect()
 }
 
@@ -371,5 +376,12 @@ mod tests {
         assert_eq!(only.len(), 1, "without where it came from: only its own");
         assert_eq!(only[0].version, "v0.1.16");
         assert!(notes_since(&releases, None, "0.2.0").is_empty());
+
+        let many: Vec<Release> = (1..=9)
+            .map(|n| release(&format!("v0.2.{n}"), "## What's changed\n- Something.\n"))
+            .collect();
+        let shown = notes_since(&many, Some("0.1.0"), "0.2.9");
+        assert_eq!(shown.len(), MOST_NOTES, "a long gap shows the newest few");
+        assert_eq!(shown[0].version, "v0.2.9");
     }
 }
