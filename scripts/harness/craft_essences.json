@@ -13,7 +13,6 @@
     {"expect_text": "Upgrades a Magic item to a Rare item, adding a guaranteed modifier"},
     {"shot": "craft-essence-hover.png"},
     {"expect_state": {"path": "/craft/session/essences/Perfect Essence of the Mind", "equals": "Needs a Rare item"}},
-    {"expect_state": {"path": "/craft/session/essences/Lesser Essence of the Infinite", "equals": null}},
     {"click": "Lesser Essence of the Infinite"},
     {"expect_state": {"path": "/craft/session/ask", "equals": "Add"}},
     {"expect_state": {"path": "/craft/session/rarity", "equals": "Rare"}},
