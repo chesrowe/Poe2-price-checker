@@ -409,12 +409,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       (`Xopecs_Soul_Core_of_Power`; `%27` is a 404). The wiki blocked the
       automated check (a bot challenge), so its pages weren't confirmed
       (2026-12-12).
-- [ ] The panel's poe2db, wiki and Craft of Exile links open the right
-      pages, and "Import item" on Craft of Exile takes the copied text.
-      Partly automated: the right pages open (`links_open` script) and load
-      (live test `the_panels_links_load`: all 200, the wiki too),
-      2026-12-15. Craft of Exile's "Import item" taking the text needs a
-      person.
+- [x] The panel's poe2db and wiki links open the right pages: the right
+      pages open (`links_open` script) and load (live test
+      `the_panels_links_load`: all 200, the wiki too), 2026-12-15.
+- [ ] The title row's links (poe2db, wiki, Craft) brighten, underline and
+      get a faint backdrop under the pointer. Needs a person's eye (the
+      `links_open` script takes a picture of a hovered one).
 - [x] Thin poe.ninja prices are flagged: live on 2026-12-12, Death
       Articulated (4 listings) and Xopec's Soul Core of Power (0.67 ex
       traded at 4 ex) showed the warning in `check` and `preview`; Divine

@@ -157,8 +157,6 @@ pub enum Action {
     /// The bulk exchange's offers for the item.
     Bulk,
     Open(String),
-    /// Copy the item's text, then open this (Craft of Exile's import).
-    CopyItemAndOpen(String),
     /// Watch the trade search shown for new listings (a live alert).
     LiveAlert,
     /// Mark a waystone mod (by its lines' templates) to avoid, to want, or
@@ -409,17 +407,9 @@ fn links_and_close(ui: &mut Ui, item: Option<&ParsedItem>) -> Option<Action> {
     }
     if let Some(item) = item
         && pricer_core::craft::item::refuses(item).is_none()
+        && title_link(ui, "Craft", "Open the item in the crafting simulator").clicked()
     {
-        let button = egui::Button::new(RichText::new("Craft").small().color(MUTED)).frame(false);
-        let response = ui
-            .add(button)
-            .on_hover_text("Open the item in the crafting simulator");
-        if response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            action = Some(Action::Craft);
-        }
+        action = Some(Action::Craft);
     }
     for link in item
         .map(pricer_core::links::for_item)
@@ -427,20 +417,48 @@ fn links_and_close(ui: &mut Ui, item: Option<&ParsedItem>) -> Option<Action> {
         .into_iter()
         .rev()
     {
-        let button = egui::Button::new(RichText::new(link.label).small().color(MUTED)).frame(false);
-        let response = ui.add(button).on_hover_text(&link.hint);
-        if response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            action = Some(if link.copies_item {
-                Action::CopyItemAndOpen(link.url)
-            } else {
-                Action::Open(link.url)
-            });
+        if title_link(ui, link.label, &link.hint).clicked() {
+            action = Some(Action::Open(link.url));
         }
     }
     action
+}
+
+/// The text of a title-row link when the pointer is over it.
+const LINK_HOVER: Color32 = Color32::from_gray(230);
+/// The faint backdrop behind a hovered title-row link.
+const LINK_HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
+
+/// A title-row link: muted small text that, hovered, brightens, gets an
+/// underline and a faint backdrop (so it reads as a button) and shows the
+/// hand cursor and `hint`. Read by the harness as a button named `text`.
+fn title_link(ui: &mut Ui, text: &str, hint: &str) -> egui::Response {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let pad = egui::vec2(4.0, 1.0);
+    let (rect, response) = ui.allocate_exact_size(galley.size() + 2.0 * pad, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text));
+    let colour = if response.hovered() {
+        ui.painter().rect_filled(rect, 3.0, LINK_HOVER_FILL);
+        LINK_HOVER
+    } else {
+        MUTED
+    };
+    let at = rect.min + pad;
+    if response.hovered() {
+        let y = at.y + galley.size().y - 1.0;
+        ui.painter().hline(
+            at.x..=at.x + galley.size().x,
+            y,
+            egui::Stroke::new(1.0, colour),
+        );
+    }
+    ui.painter().galley(at, galley, colour);
+    response
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// The square an item's picture sits in, in points, and the room around it:

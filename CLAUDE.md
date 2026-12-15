@@ -82,7 +82,7 @@ crates/
     history.rs                         recent checks, kept between runs
     market.rs                          Market at a glance: tabs, boards, key rates
     alerts.rs                          price-move alerts on favourites
-    links.rs                           poe2db, wiki and Craft of Exile links
+    links.rs                           poe2db and wiki links
     live.rs                            the live-search socket's messages
     waystone.rs                        the waystone check: mods to avoid / want
     versus.rs                          each listing's rolls against the item's

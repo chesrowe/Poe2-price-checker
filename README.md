@@ -375,10 +375,7 @@ monster crit chance, and want more rare monsters. In the config they're `wayston
 
 **Links out:** the panel's title row links the item to poe2db (mods, tiers
 and weights) and the Path of Exile 2 wiki: a unique's own page, gear's base,
-a currency's or gem's own. Gear that can still be crafted on also gets
-"Craft of Exile": it copies the item's text and opens Craft of Exile's PoE2
-simulator, where "Import item" takes it (Craft of Exile can't be linked to
-a base directly).
+a currency's or gem's own. Each link lights up under the pointer.
 
 **Crafting simulator:** a Normal, Magic or Rare item's panel has "Craft"
 in its title row. It opens the item in a window of its own, drawn like
