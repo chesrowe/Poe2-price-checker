@@ -26,7 +26,7 @@ use pricer_core::price::Money;
 use pricer_net::pricer::{Check, NinjaQuote, TradeQuote};
 
 use super::look;
-use super::panel::{BAD, MUTED, PRICE, SURE, money};
+use super::panel::{BAD, MUTED, PRICE, PobCalc, SURE, money};
 use super::textures::Icons;
 
 pub const WINDOW_TITLE: &str = "Crafting simulator";
@@ -66,6 +66,10 @@ struct Row {
 struct Opened {
     session: Session,
     pool: Pool,
+    /// The checked item's copy, for the crafted item's ([`item_copy`]).
+    copied: String,
+    /// A slot of a Path of Building build can take the item.
+    slotted: bool,
     /// The Add list for the step shown (cleared after every change).
     rows: Option<Vec<Row>>,
     /// The item as it was checked: what the crafted one is made from to
@@ -167,6 +171,20 @@ pub struct Craft {
     /// The item last changed: it is priced once it rests.
     changed_at: Instant,
     next_price: u64,
+    /// What Path of Building says the crafted item does to the build.
+    pub pob: CraftPob,
+}
+
+/// Path of Building's answer for the item as crafted: asked again after
+/// each orb (the newest only, when they come faster than PoB answers).
+#[derive(Default)]
+pub struct CraftPob {
+    /// No build to ask about (none found, or none set in the Settings).
+    pub no_build: bool,
+    /// The item text last asked about, and its job's id.
+    pub asked: Option<(u64, String)>,
+    count: u64,
+    pub answer: Option<PobCalc>,
 }
 
 impl Craft {
@@ -187,6 +205,42 @@ impl Craft {
             prices: HashMap::new(),
             changed_at: Instant::now(),
             next_price: 1,
+            pob: CraftPob::default(),
+        }
+    }
+
+    /// The crafted item's copy text to ask Path of Building about, when it
+    /// changed since last asked (and no orb is part way through); `None`
+    /// otherwise. The id to ask with comes with it.
+    pub fn wants_pob(&mut self) -> Option<(u64, String)> {
+        let text = self.pob_due()?;
+        self.pob.count += 1;
+        let id = crate::pob_calc::CRAFT | self.pob.count;
+        self.pob.asked = Some((id, text.clone()));
+        self.pob.answer = Some(PobCalc::Asking);
+        Some((id, text))
+    }
+
+    /// The crafted item's copy text, when PoB hasn't been asked about it.
+    fn pob_due(&self) -> Option<String> {
+        let o = self.opened.as_ref().filter(|o| o.slotted)?;
+        if !self.open || o.session.ask() != Ask::Orb {
+            return None;
+        }
+        let text = item_copy(o);
+        let asked = self.pob.asked.as_ref().is_some_and(|(_, t)| *t == text);
+        (!asked).then_some(text)
+    }
+
+    /// Path of Building's answer for the job `id`, kept if it's the newest.
+    pub fn pob_answered(&mut self, id: u64, answer: PobCalc) {
+        if self
+            .pob
+            .asked
+            .as_ref()
+            .is_some_and(|(asked, _)| *asked == id)
+        {
+            self.pob.answer = Some(answer);
         }
     }
 
@@ -317,10 +371,14 @@ impl Craft {
         }
     }
 
-    /// The data isn't being loaded, nor a price asked for.
+    /// The data isn't being loaded, nor a price or Path of Building asked.
     pub fn settled(&self) -> bool {
         let asking = self.prices.values().any(|p| matches!(p, Priced::Asking(_)));
-        (!matches!(self.load, Load::Loading | Load::NotAsked) && !asking) || !self.open
+        (!matches!(self.load, Load::Loading | Load::NotAsked)
+            && !asking
+            && !matches!(self.pob.answer, Some(PobCalc::Asking))
+            && self.pob_due().is_none())
+            || !self.open
     }
 
     fn take_waiting(&mut self) {
@@ -330,12 +388,18 @@ impl Craft {
         };
         match l.kit.open(&item) {
             Ok((session, pool)) => {
+                let slotted = pricer_core::category::trade_category(&item)
+                    .is_some_and(|c| !pricer_core::pob::slots_for(c).is_empty());
                 self.opened = Some(Opened {
                     session,
                     pool,
+                    copied: item.copied.clone(),
+                    slotted,
                     rows: None,
                     found: item,
                 });
+                self.pob.asked = None;
+                self.pob.answer = None;
                 self.filter.clear();
             }
             Err(e) => {
@@ -417,6 +481,9 @@ impl Craft {
                 "now": now,
                 "asked": self.next_price - 1,
             },
+            "pob": self.pob.answer.as_ref().map(PobCalc::json),
+            "pob_item": self.pob.asked.as_ref().map(|(_, text)| text),
+            "pob_no_build": self.pob.no_build,
         })
     }
 }
@@ -654,6 +721,7 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
 
     let mut changed = false;
     changed |= item_box(ui, o, kit, &entries);
+    pob_line(ui, o, &c.pob);
     ui.add_space(4.0);
     price_box(ui, icons, found_price.as_ref(), &now);
     ui.add_space(6.0);
@@ -778,6 +846,33 @@ fn item_box(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> 
             })
             .inner
     })
+}
+
+/// The crafted item as the game would copy it.
+fn item_copy(o: &Opened) -> String {
+    pricer_core::craft::item::copy_text(&o.copied, &o.session.item)
+}
+
+/// What Path of Building says the item as crafted does to the build, in
+/// each slot it could go in, against what's worn there.
+fn pob_line(ui: &mut Ui, o: &Opened, pob: &CraftPob) {
+    if !o.slotted {
+        return;
+    }
+    ui.add_space(4.0);
+    if pob.no_build {
+        ui.label(
+            RichText::new(
+                "Path of Building: no build found (set it in the Settings) to see DPS changes",
+            )
+            .small()
+            .color(MUTED),
+        );
+        return;
+    }
+    if let Some(answer) = &pob.answer {
+        super::panel::pob_says(ui, answer);
+    }
 }
 
 /// The name the game gives the item: a magic one's mods' names around its

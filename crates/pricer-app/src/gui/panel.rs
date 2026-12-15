@@ -174,6 +174,17 @@ pub enum PobCalc {
     Failed(String),
 }
 
+impl PobCalc {
+    /// For the harness's state: `"asking"`, PoB's answer, or `{failed}`.
+    pub fn json(&self) -> serde_json::Value {
+        match self {
+            PobCalc::Asking => serde_json::json!("asking"),
+            PobCalc::Got(a) => serde_json::json!(a),
+            PobCalc::Failed(e) => serde_json::json!({ "failed": e }),
+        }
+    }
+}
+
 /// What the panel says about the item beside its price: the waystone
 /// check, how it compares with the gear the PoB build wears, and what
 /// PoB's own calculation says.
@@ -827,6 +838,19 @@ fn estimate(ui: &mut Ui, icons: &mut Icons, e: &Estimate) {
     confidence(ui, e);
 }
 
+/// The headline of a worthless item: "worth Worthless" in place of a price
+/// (the line below the listings says why), and how sure that is.
+fn worthless(ui: &mut Ui, e: Option<&Estimate>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("worth").color(MUTED));
+        ui.label(RichText::new("Worthless").size(BIG).strong().color(UNSURE))
+            .on_hover_text("It won't sell for anything worth the trouble: vendor it");
+    });
+    if let Some(e) = e {
+        confidence(ui, e);
+    }
+}
+
 /// How sure the estimate is, at a glance: a three-bar meter, the level, how
 /// many sellers it rests on and what most of them ask, and the main reason
 /// it isn't sure (the rest on hover).
@@ -1071,16 +1095,19 @@ fn trade(
     if !quote.could_be.is_empty() {
         could_be(ui, &quote.could_be, icons);
     }
-    if let Some(e) = &s.estimate {
+    if s.worthless {
+        worthless(ui, s.estimate.as_ref());
+    } else if let Some(e) = &s.estimate {
         estimate(ui, icons, e);
     }
+    // The headline is the estimate, or "Worthless", when there is one.
+    let headline = s.estimate.is_some() || s.worthless;
     ui.horizontal_wrapped(|ui| {
         match &s.lowest {
             Some(lowest) => {
                 ui.label(RichText::new("lowest").color(MUTED));
-                // The headline is the estimate when there is one.
-                let size = s.estimate.is_none().then_some(BIG);
-                let color = if s.estimate.is_none() { PRICE } else { MUTED };
+                let size = (!headline).then_some(BIG);
+                let color = if headline { MUTED } else { PRICE };
                 money(ui, icons, lowest, color, size);
             }
             None => {
@@ -1727,7 +1754,7 @@ fn versus_worn(ui: &mut Ui, y: &Yours) {
 /// "PoB, Ring 1: -6.8% DPS (253,606 -> 236,280) · +23 Total Life": Path of
 /// Building's own calculation for each slot the item could go in; the
 /// line's tooltip has all PoB's changes, as its item tooltip lists them.
-fn pob_says(ui: &mut Ui, pob: &PobCalc) {
+pub(super) fn pob_says(ui: &mut Ui, pob: &PobCalc) {
     let small = |t: &str| RichText::new(t).small();
     match pob {
         PobCalc::Asking => {

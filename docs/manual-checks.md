@@ -672,8 +672,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       1-regal listings counted; an item-level-80 rare with the same listings
       still says "likely price fixing". In game the user saw a level 1
       Basket Trap called price-fixed before this.
-- [ ] In game: a campaign item (an act 1 drop) priced: "Worthless", no
-      price-fixing line.
+- [ ] In game: a campaign item (an act 1 drop) priced: "Worthless" where
+      the worth would be (no price there), no price-fixing line.
       Partly automated: `worthless_low_level` script, 2026-12-15. A real act
       1 drop needs a person.
 - [x] After a PoB update (2026-12-13, 0.23.1 to 0.25.0, PoE2 1.0): the
@@ -741,6 +741,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       craft (within a point or so: the base is taken back out of the
       copy's rounded numbers). Not automated: needs a person crafting in
       game.
+- [ ] (Harness, `craft_pob`, needs PoB and the game) Path of Building
+      is asked about the item as opened, and again after each orb on the
+      item as crafted (Magic, then Rare with its new mods); its "PoB,
+      Ring 1" line shows under the item, with PoB's full list on hover.
+- [ ] By hand: craft a mod your build wants (life on a ring, say) and
+      check the DPS or life change matches what PoB shows when you paste
+      the crafted item into it.
 - [ ] In the overlay: Craft opens a window of its own ("Crafting
       simulator", on the taskbar with the app's icon), always on top; it
       loads within a few seconds the first time (the game's tables and

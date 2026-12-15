@@ -290,8 +290,11 @@ trade site shows asking prices, not sales:
   fixing is a token amount of a dearer currency (a regal, an annul).
 - **Worth an exalted or less is worthless too:** in the endgame an item
   whose estimate is 1 exalted or less never actually sells, so the panel
-  says so ("Vendor it"), beside the estimate. Not when the estimate is only
-  "at least" (a stat was dropped to find listings).
+  says so ("Vendor it"). Not when the estimate is only "at least" (a stat
+  was dropped to find listings).
+- **A worthless item shows no price:** where the worth would be, the panel
+  says "Worthless" (and `check` says `worth: Worthless`); the lowest asking
+  price and the reason stay below it.
 - **The ten cheapest that are left are weighed:** instant buyout counts
   most, then a seller online, away, offline; a listing from today counts
   more than one weeks old; and a listing whose rolls are like yours counts
@@ -420,6 +423,15 @@ take. An essence's modifier is crafted, and an item holds one crafted
 modifier at most; Essence of the Breach's is fractured too. Which
 modifier each essence adds comes from Craft of Exile; the names and text
 from the game's files.
+
+With a Path of Building build set up (as for the panel's "PoB" lines),
+the simulator shows under the item what Path of Building's own
+calculation says it would do to your build in each slot it fits, against
+what you wear there: the DPS change and life, energy shield and effective
+hit pool, the full list on hover. It's worked out again after every orb,
+on the item as crafted (its copy text, as the game would give it, with
+the new rarity and modifiers), so you can see a craft help or hurt before
+spending the currency.
 
 The game's files don't say which modifiers each base can roll, or how
 often: those are [Craft of Exile](https://www.craftofexile.com/)'s
