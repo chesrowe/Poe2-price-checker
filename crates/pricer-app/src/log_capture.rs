@@ -29,6 +29,18 @@ pub fn lines() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The first line kept so far that holds `text`, in its case: `ERROR`
+/// finds error-level lines, not a warning's `error=` field.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn line_holding(text: &str) -> Option<String> {
+    first_holding(lines(), text)
+}
+
+/// The first of `lines` that holds `text`, in its case.
+fn first_holding(lines: Vec<String>, text: &str) -> Option<String> {
+    lines.into_iter().find(|l| l.contains(text))
+}
+
 /// The layer to add to the program's subscriber.
 pub struct Capture;
 
@@ -76,6 +88,26 @@ impl Visit for Fields {
 mod tests {
     use super::*;
     use tracing_subscriber::layer::SubscriberExt;
+
+    #[test]
+    fn a_line_holds_a_text_in_its_case_only() {
+        let lines = vec![
+            "WARN poe2_pricer::game_ui: no game fonts error=not found".to_owned(),
+            "INFO poe2_pricer::pob_calc: Path of Building's calculations are ready".to_owned(),
+        ];
+        // `expect_no_log: "ERROR"` looks for error-level lines, not a
+        // warning's `error=` field.
+        assert_eq!(first_holding(lines.clone(), "ERROR"), None);
+        assert_eq!(
+            first_holding(lines.clone(), "WARN").as_deref(),
+            Some(lines[0].as_str())
+        );
+        assert_eq!(
+            first_holding(lines.clone(), "calculations are ready").as_deref(),
+            Some(lines[1].as_str())
+        );
+        assert_eq!(first_holding(lines, "Calculations Are Ready"), None);
+    }
 
     #[test]
     fn events_are_kept_once_started() {

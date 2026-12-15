@@ -48,7 +48,8 @@
 //!                                     // pointer: "equals", "contains" (text, any case)
 //!                                     // or "exists" (true/false)
 //!   {"expect_log": "calculations are ready"},  // a log line (info and up) holds this
-//!   {"expect_no_log": "WARN"},        // no log line so far holds this
+//!                                     // (in its case: lines start with the level)
+//!   {"expect_no_log": "WARN"},        // no log line so far holds this (in its case)
 //!   {"log": "log.txt"},               // the log lines so far
 //!   {"config": {"pob_build": ""}},    // config keys changed in the running app (not on
 //!                                     // disk), checked as a config file is
@@ -1426,29 +1427,17 @@ impl Harness {
                     _ => {}
                 }
             }
-            Step::ExpectLog(text) => {
-                let lower = text.to_lowercase();
-                let found = crate::log_capture::lines()
-                    .into_iter()
-                    .find(|l| l.to_lowercase().contains(&lower));
-                match found {
-                    Some(line) => self.next(&line),
-                    None if elapsed > FIND_TIMEOUT => {
-                        self.fail(app, ctx, format!("no log line holds {text:?}"));
-                    }
-                    None => {}
+            Step::ExpectLog(text) => match crate::log_capture::line_holding(&text) {
+                Some(line) => self.next(&line),
+                None if elapsed > FIND_TIMEOUT => {
+                    self.fail(app, ctx, format!("no log line holds {text:?}"));
                 }
-            }
-            Step::ExpectNoLog(text) => {
-                let lower = text.to_lowercase();
-                match crate::log_capture::lines()
-                    .into_iter()
-                    .find(|l| l.to_lowercase().contains(&lower))
-                {
-                    None => self.next(""),
-                    Some(line) => self.fail(app, ctx, format!("the log says {line:?}")),
-                }
-            }
+                None => {}
+            },
+            Step::ExpectNoLog(text) => match crate::log_capture::line_holding(&text) {
+                None => self.next(""),
+                Some(line) => self.fail(app, ctx, format!("the log says {line:?}")),
+            },
             Step::Log(path) => {
                 let path = self.path(&path);
                 let lines = crate::log_capture::lines();

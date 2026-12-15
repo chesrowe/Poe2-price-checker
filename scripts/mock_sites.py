@@ -221,7 +221,9 @@ class Mock:
     def __init__(self, results=20, scenario="varied", log=None, lists=None):
         if scenario not in SCENARIOS:
             raise ValueError(f"unknown scenario {scenario!r}")
-        self.results = 0 if scenario == "empty" else results
+        # Listings a search finds, kept while the scenario is `empty` (which
+        # finds none: see `found`) so another scenario finds them again.
+        self.results = results
         self.scenario = scenario
         self.log = Path(log) if log else None
         self.stats = trade_list("stats", lists)
@@ -263,8 +265,6 @@ class Mock:
                 if change["scenario"] not in SCENARIOS:
                     raise ValueError(f"unknown scenario {change['scenario']!r}")
                 self.scenario = change["scenario"]
-                if self.scenario == "empty":
-                    self.results = 0
             if "results" in change:
                 self.results = int(change["results"])
             if "dearer_mod" in change:
@@ -285,6 +285,11 @@ class Mock:
                         raise ValueError(f"a fault needs \"on\", and knows no {sorted(unknown)}")
                     faults.append(dict(f))
                 self.faults = faults
+
+    def found(self):
+        """How many listings a search finds: none while the scenario is
+        `empty`, else `results`."""
+        return 0 if self.scenario == "empty" else self.results
 
     def fault_for(self, method, path):
         """The fault that answers this request, if any (one use taken)."""
@@ -512,18 +517,19 @@ class Mock:
                     collapse = trade.get("collapse", {}).get("option") == "true"
                 except (ValueError, KeyError, AttributeError):
                     mock.priced_in = None
-                ids = [f"L{i}" for i in range(mock.results)]
+                found = mock.found()
+                ids = [f"L{i}" for i in range(found)]
                 if collapse:
                     # One listing a seller: the varied list's repeats go.
                     seen = set()
                     kept = []
-                    for i in range(mock.results):
+                    for i in range(found):
                         seller = VARIED[i][0] if i < len(VARIED) else i
                         if mock.scenario != "varied" or seller not in seen:
                             kept.append(f"L{i}")
                         seen.add(seller)
                     ids = kept
-                self.send({"id": "mock", "result": ids, "total": mock.results})
+                self.send({"id": "mock", "result": ids, "total": found})
 
             def log_message(self, *args):
                 pass
