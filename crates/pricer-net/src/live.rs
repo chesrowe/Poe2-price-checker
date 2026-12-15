@@ -330,14 +330,36 @@ async fn connect(
                 .get("content-type")
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|t| t.contains("html"));
+            // What the site said, for the log and the message; no cookie
+            // header is logged (the answer may set one).
+            let said = response
+                .body()
+                .as_deref()
+                .and_then(|b| serde_json::from_slice::<pricer_core::trade::ErrorBody>(b).ok())
+                .and_then(|b| b.error)
+                .map(|e| e.message)
+                .filter(|m| !m.trim().is_empty());
+            let headers: Vec<String> = response
+                .headers()
+                .iter()
+                .filter(|(k, _)| !k.as_str().eq_ignore_ascii_case("set-cookie"))
+                .map(|(k, v)| format!("{k}: {}", v.to_str().unwrap_or("?")))
+                .collect();
+            tracing::info!(status, said = ?said, headers = ?headers, "live: handshake refused");
             Err(match status {
                 403 if html => NetError::Challenged { service: SERVICE },
                 401 | 403 => NetError::Api {
                     service: SERVICE,
                     code: i64::from(status),
-                    message:
-                        "the session was refused: log in on the site and paste a fresh POESESSID"
+                    message: match said {
+                        Some(said) => format!(
+                            "the site said \"{said}\" (if that's about the session, log in \
+                             on the site and paste a fresh POESESSID)"
+                        ),
+                        None => "the session was refused: log in on the site and paste a \
+                                 fresh POESESSID"
                             .into(),
+                    },
                 },
                 404 => NetError::Api {
                     service: SERVICE,

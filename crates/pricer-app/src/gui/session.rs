@@ -191,6 +191,18 @@ mod live_tests {
         let paths = crate::paths::Paths::discover().unwrap();
         let session = super::load(&super::file(&paths.cache_dir))
             .expect("no POESESSID saved in Settings on this Windows account");
+        // Its shape only, never the session itself: GGG's are 32 hex digits.
+        let id = session.expose();
+        println!(
+            "session: {} characters, all hex digits: {}",
+            id.len(),
+            id.chars().all(|c| c.is_ascii_hexdigit())
+        );
+        // Info and above only: the socket's trace lines carry the cookie.
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_test_writer()
+            .try_init();
         let config = Config {
             contact_email: std::env::var("POE2_PRICER_CONTACT")
                 .expect("set POE2_PRICER_CONTACT to the email to send in the User-Agent"),
