@@ -416,7 +416,7 @@ impl App {
             match job.market {
                 Some(tab) => {
                     app.market.open = true;
-                    app.market.tab = tab;
+                    app.market.show_tab(tab);
                     app.open = Some(Open::new(0, None, Content::Market, anchor));
                 }
                 None => app.price_text_at(job.text.clone(), anchor),
@@ -1901,7 +1901,7 @@ impl App {
             self.start_live(id);
         }
         self.market.open = true;
-        self.market.tab = market::LIVE;
+        self.market.show_tab(market::LIVE);
     }
 
     /// Opens live alert `id`'s socket, unless too many are open.

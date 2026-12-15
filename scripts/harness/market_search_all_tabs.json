@@ -1,0 +1,48 @@
+{
+  "about": "The Market's search box searches every tab: from Currency, typing \"omen\" lists the Ritual tab's omens (that tab asked for), and picking a tab ends the search.",
+  "steps": [
+    {
+      "market": "Currency"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "role": "TextInput",
+        "nth": 0
+      }
+    },
+    {
+      "type": "omen of light"
+    },
+    {
+      "expect": "Omen of Light"
+    },
+    {
+      "expect": "Omens"
+    },
+    {
+      "expect_state": {
+        "path": "/market/filter",
+        "equals": "omen of light"
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "GET",
+        "path": "type=Ritual",
+        "min": 1
+      }
+    },
+    {
+      "click": "Runes"
+    },
+    {
+      "expect_state": {
+        "path": "/market/filter",
+        "equals": ""
+      }
+    }
+  ]
+}
