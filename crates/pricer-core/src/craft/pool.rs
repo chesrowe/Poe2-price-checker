@@ -68,6 +68,8 @@ pub struct ItemMod {
     /// The roll of each stat, when known.
     pub values: Vec<i64>,
     pub fractured: bool,
+    /// Crafted (an essence's): an item holds one at most.
+    pub crafted: bool,
 }
 
 /// Affix slots: magic items have one of each, rare items three (the
@@ -224,6 +226,7 @@ mod tests {
             lines: Vec::new(),
             values: Vec::new(),
             fractured: false,
+            crafted: false,
         };
         // Magic: the one prefix slot is taken.
         assert_eq!(

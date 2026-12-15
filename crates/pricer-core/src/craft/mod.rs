@@ -91,7 +91,22 @@ pub struct CraftData {
     /// The omens the simulator applies, as the game names and describes
     /// them.
     #[serde(default)]
-    pub omens: Vec<omens::OmenDef>,
+    pub omens: Vec<CurrencyDef>,
+    /// The essences and alloys, as the game names and describes them (what
+    /// each adds is Craft of Exile's).
+    #[serde(default)]
+    pub essences: Vec<CurrencyDef>,
+}
+
+/// An omen, essence or alloy as the game's files have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CurrencyDef {
+    /// The base item's id: `Metadata/Items/Currency/OmenOnExaltAddTwoMods`.
+    pub id: String,
+    /// `Omen of Greater Exaltation`.
+    pub name: String,
+    /// What it does, in the game's words.
+    pub text: String,
 }
 
 impl CraftData {

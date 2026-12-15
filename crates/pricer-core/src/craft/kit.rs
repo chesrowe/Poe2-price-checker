@@ -127,6 +127,7 @@ mod tests {
             ),
             orb_levels: vec![],
             omens: vec![],
+            essences: vec![],
         };
         let mut coe = CoeData::default();
         coe.base_class

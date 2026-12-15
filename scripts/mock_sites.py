@@ -94,13 +94,38 @@ COE_MOD_TAGS = {
 }
 
 
+# A few essences and what each adds to rings (item class 5), by the game's
+# ids, in the site's shape: Lesser and Perfect ones, and a Corrupted one.
+COE_ESSENCES = {
+    "CurrencyLesserEssenceAttribute": (0, ["Strength2", "Dexterity2", "Intelligence2"]),
+    "CurrencyPerfectEssenceMana": (3, ["EssenceIncreasedManaPercent1"]),
+    "CurrencyCorruptedEssenceBreach": (4, ["EssenceBreach"]),
+}
+
+
 def coe_data():
     def group(key):
         return next(i for i, kind in enumerate(COE_MOD_TAGS) if key.startswith(kind))
     mods = [{"id": i, "key": key, "group": group(key)} for i, key in enumerate(COE_RING_MODS)]
     weights = {str(i): w for i, w in enumerate(COE_RING_MODS.values())}
+    # The essences' own mods follow the ring's, with no group (no tags).
+    keys = list(COE_RING_MODS)
+    for _, ess_mods in COE_ESSENCES.values():
+        for key in ess_mods:
+            if key not in keys:
+                keys.append(key)
+                mods.append({"id": len(keys) - 1, "key": key})
+    items = [{"id": 1, "key": "Metadata/Items/Rings/FourRing1", "class": 33}]
+    essences = []
+    by_essence = {}
+    for n, (item, (kind, ess_mods)) in enumerate(COE_ESSENCES.items()):
+        items.append({"id": 100 + n, "key": f"Metadata/Items/Currency/{item}"})
+        essences.append({"id": n, "item": 100 + n, "type": kind})
+        by_essence[str(n)] = {"5": [keys.index(k) for k in ess_mods]}
     return "coedata=" + json.dumps({
-        "items": {"entries": [{"id": 1, "key": "Metadata/Items/Rings/FourRing1", "class": 33}]},
+        "items": {"entries": items},
+        "classes": {"entries": [{"id": 33, "class": 5}]},
+        "essences": {"entries": essences, "byessences": by_essence},
         "mods": {"entries": mods},
         "modgroups": {"entries": [
             {"id": i, "tags": [COE_TAGS.index(t) for t in tags]}

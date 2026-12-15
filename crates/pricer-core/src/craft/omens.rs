@@ -1,26 +1,13 @@
 //! Omens: while one is active, the next orb of its kind behaves
 //! differently (adds only prefixes, removes two modifiers...). Their names
-//! and the game's own text come from the game's files (`OmenDef`); what
+//! and the game's own text come from the game's files (`CurrencyDef`); what
 //! each does follows the game's text, and Craft of Exile's simulator where
 //! the text leaves room (an Omen of Sinistral Alchemy fills the prefixes,
 //! then the fourth mod is a suffix; Homogenising matches the tags the game
 //! shows).
 
-use serde::{Deserialize, Serialize};
-
 use super::Affix;
 use super::orbs::OrbKind;
-
-/// An omen as the game's files have it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OmenDef {
-    /// The base item's id: `Metadata/Items/Currency/OmenOnExaltAddTwoMods`.
-    pub id: String,
-    /// `Omen of Greater Exaltation`.
-    pub name: String,
-    /// What it does, in the game's words.
-    pub text: String,
-}
 
 /// The omens the simulator knows how to apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,10 +27,12 @@ pub enum OmenKind {
     GreaterAnnulment,
     SinistralAnnulment,
     DextralAnnulment,
+    SinistralCrystallisation,
+    DextralCrystallisation,
 }
 
 impl OmenKind {
-    pub const ALL: [OmenKind; 15] = [
+    pub const ALL: [OmenKind; 17] = [
         OmenKind::Whittling,
         OmenKind::SinistralErasure,
         OmenKind::DextralErasure,
@@ -59,6 +48,8 @@ impl OmenKind {
         OmenKind::GreaterAnnulment,
         OmenKind::SinistralAnnulment,
         OmenKind::DextralAnnulment,
+        OmenKind::SinistralCrystallisation,
+        OmenKind::DextralCrystallisation,
     ];
 
     /// The game's base item id.
@@ -83,12 +74,20 @@ impl OmenKind {
             OmenKind::GreaterAnnulment => "Metadata/Items/Currency/OmenOnAnnulRemoveTwoMods",
             OmenKind::SinistralAnnulment => "Metadata/Items/Currency/OmenOnAnnulRemovePrefixes",
             OmenKind::DextralAnnulment => "Metadata/Items/Currency/OmenOnAnnulRemoveSuffixes",
+            OmenKind::SinistralCrystallisation => {
+                "Metadata/Items/Currency/OmenOnPerfectEssencePrefix"
+            }
+            OmenKind::DextralCrystallisation => {
+                "Metadata/Items/Currency/OmenOnPerfectEssenceSuffix"
+            }
         }
     }
 
-    /// The orb it changes (whatever its tier).
-    pub fn orb(self) -> OrbKind {
-        match self {
+    /// The orb it changes (whatever its tier); `None` for the
+    /// Crystallisation omens, which change an essence that removes a
+    /// modifier (a Perfect or Corrupted essence, an alloy).
+    pub fn orb(self) -> Option<OrbKind> {
+        Some(match self {
             OmenKind::Whittling | OmenKind::SinistralErasure | OmenKind::DextralErasure => {
                 OrbKind::Chaos
             }
@@ -103,7 +102,8 @@ impl OmenKind {
             OmenKind::GreaterAnnulment
             | OmenKind::SinistralAnnulment
             | OmenKind::DextralAnnulment => OrbKind::Annulment,
-        }
+            OmenKind::SinistralCrystallisation | OmenKind::DextralCrystallisation => return None,
+        })
     }
 
     /// The side a Sinistral (prefixes) or Dextral (suffixes) omen keeps to.
@@ -113,18 +113,20 @@ impl OmenKind {
             | OmenKind::SinistralAlchemy
             | OmenKind::SinistralCoronation
             | OmenKind::SinistralExaltation
-            | OmenKind::SinistralAnnulment => Some(Affix::Prefix),
+            | OmenKind::SinistralAnnulment
+            | OmenKind::SinistralCrystallisation => Some(Affix::Prefix),
             OmenKind::DextralErasure
             | OmenKind::DextralAlchemy
             | OmenKind::DextralCoronation
             | OmenKind::DextralExaltation
-            | OmenKind::DextralAnnulment => Some(Affix::Suffix),
+            | OmenKind::DextralAnnulment
+            | OmenKind::DextralCrystallisation => Some(Affix::Suffix),
             _ => None,
         }
     }
 
     /// Whether the two can't be active together: the Sinistral and Dextral
-    /// omens of one orb (as Craft of Exile has it).
+    /// omens of one orb, or of essences (as Craft of Exile has it).
     pub fn rivals(self, other: OmenKind) -> bool {
         self != other
             && self.orb() == other.orb()
@@ -167,7 +169,9 @@ impl Rule {
                 OmenKind::SinistralErasure
                 | OmenKind::DextralErasure
                 | OmenKind::SinistralAnnulment
-                | OmenKind::DextralAnnulment => r.remove_only = o.side(),
+                | OmenKind::DextralAnnulment
+                | OmenKind::SinistralCrystallisation
+                | OmenKind::DextralCrystallisation => r.remove_only = o.side(),
                 OmenKind::SinistralAlchemy | OmenKind::DextralAlchemy => r.fill_first = o.side(),
                 OmenKind::SinistralCoronation
                 | OmenKind::DextralCoronation
@@ -194,7 +198,9 @@ mod tests {
             OmenKind::from_id(OmenKind::Whittling.id()),
             Some(OmenKind::Whittling)
         );
-        assert_eq!(OmenKind::SinistralCoronation.orb(), OrbKind::Regal);
+        assert_eq!(OmenKind::SinistralCoronation.orb(), Some(OrbKind::Regal));
+        assert!(OmenKind::SinistralCrystallisation.rivals(OmenKind::DextralCrystallisation));
+        assert!(!OmenKind::SinistralCrystallisation.rivals(OmenKind::DextralAnnulment));
         assert!(OmenKind::SinistralExaltation.rivals(OmenKind::DextralExaltation));
         assert!(!OmenKind::SinistralExaltation.rivals(OmenKind::GreaterExaltation));
         assert!(!OmenKind::SinistralExaltation.rivals(OmenKind::DextralAnnulment));

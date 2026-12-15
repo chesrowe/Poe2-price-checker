@@ -16,7 +16,7 @@ use crate::icons;
 const FILE: &str = "craft.json";
 
 /// Bumped when the way a table is read changes.
-const LAYOUT: &str = "2";
+const LAYOUT: &str = "3";
 
 /// The environment variable that points Craft of Exile's client at another
 /// server (tests, the harness's stand-in).

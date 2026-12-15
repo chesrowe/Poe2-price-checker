@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use pricer_core::craft::desc;
-use pricer_core::craft::omens::{OmenDef, OmenKind};
-use pricer_core::craft::{Affix, BaseDef, CraftData, ModDef, StatRange};
+use pricer_core::craft::omens::OmenKind;
+use pricer_core::craft::{Affix, BaseDef, CraftData, CurrencyDef, ModDef, StatRange};
 
 use crate::dat::Dat;
 use crate::{Error, GameFiles};
@@ -76,13 +76,14 @@ pub fn read_with(read: &dyn Fn(&str) -> Result<Vec<u8>, Error>) -> Result<CraftD
         ));
     }
     let orb_levels = orb_levels(&dat(TIERED_CURRENCY)?, &base_dat)?;
-    let omens = omens(&dat(CURRENCY_ITEMS)?, &base_dat)?;
+    let (omens, essences) = currency(&dat(CURRENCY_ITEMS)?, &base_dat)?;
     Ok(CraftData {
         mods,
         bases,
         descriptions,
         orb_levels,
         omens,
+        essences,
     })
 }
 
@@ -226,31 +227,55 @@ fn orb_levels(dat: &Dat, bases: &Dat) -> Result<Vec<(String, u32)>, Error> {
 }
 
 /// `CurrencyItems`: the item 0 (a base item; its name at 32), what it
-/// does 56. Only the omens the simulator applies ([`OmenKind`]).
-fn omens(dat: &Dat, bases: &Dat) -> Result<Vec<OmenDef>, Error> {
-    let mut out = Vec::new();
+/// does 56. The omens the simulator applies ([`OmenKind`]), and the
+/// essences and alloys.
+fn currency(dat: &Dat, bases: &Dat) -> Result<(Vec<CurrencyDef>, Vec<CurrencyDef>), Error> {
+    let mut omens = Vec::new();
+    let mut essences = Vec::new();
     for row in 0..dat.rows() {
         let Some(base) = dat.row_ref(row, 0)?.filter(|&b| b < bases.rows()) else {
             continue;
         };
         let id = bases.string(base, 0)?;
-        if OmenKind::from_id(&id).is_none() {
+        let omen = OmenKind::from_id(&id).is_some();
+        let essence = id.starts_with("Metadata/Items/Currency/Currency")
+            && (id.contains("Essence") || id.contains("VerisiumAlloy"));
+        if !omen && !essence {
             continue;
         }
         let name = bases.string(base, 32)?;
-        if !name.starts_with("Omen of ") {
-            return Err(changed(dat, "an omen's name reads wrong"));
-        }
         let text = shown(&dat.string(row, 56)?);
-        out.push(OmenDef { id, name, text });
+        if omen {
+            if !name.starts_with("Omen of ") {
+                return Err(changed(dat, "an omen's name reads wrong"));
+            }
+            omens.push(CurrencyDef { id, name, text });
+        } else if text.starts_with("Upgrades a Magic item to a Rare item")
+            || text.starts_with("Removes a random modifier and augments")
+        {
+            // Incubators and fossils that name essences say otherwise.
+            essences.push(CurrencyDef { id, name, text });
+        }
     }
-    let greater = out
-        .iter()
-        .find(|o| o.id == OmenKind::GreaterExaltation.id());
-    if greater.is_none_or(|o| o.name != "Omen of Greater Exaltation" || o.text.is_empty()) {
+    let named = |list: &[CurrencyDef], id: &str, name: &str| {
+        list.iter()
+            .any(|o| o.id == id && o.name == name && !o.text.is_empty())
+    };
+    if !named(
+        &omens,
+        OmenKind::GreaterExaltation.id(),
+        "Omen of Greater Exaltation",
+    ) {
         return Err(changed(dat, "no Omen of Greater Exaltation"));
     }
-    Ok(out)
+    if !named(
+        &essences,
+        "Metadata/Items/Currency/CurrencyEssenceLife",
+        "Essence of the Body",
+    ) {
+        return Err(changed(dat, "no Essence of the Body"));
+    }
+    Ok((omens, essences))
 }
 
 /// The game's text as it shows: `[Prefix|prefix]` → `prefix`, lines
@@ -317,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn omens_read_with_their_text_as_shown() {
+    fn omens_and_essences_read_with_their_text_as_shown() {
         let mut var = Vec::new();
         let mut put = |s: &str| {
             let at = 8 + var.len() as u64;
@@ -341,27 +366,59 @@ mod tests {
                 "Metadata/Items/Currency/CurrencyAddModToRare",
                 "Exalted Orb",
             ),
+            base(
+                &mut put,
+                "Metadata/Items/Currency/CurrencyEssenceLife",
+                "Essence of the Body",
+            ),
+            base(
+                &mut put,
+                "Metadata/Items/Currency/CurrencyIncubationEssence",
+                "Whispering Incubator",
+            ),
         ];
         let bases = Dat::parse(table(&base_rows, &var), "bases").unwrap();
-        let var = utf16z(
+        let mut var = Vec::new();
+        let mut put = |s: &str| {
+            let at = 8 + var.len() as u64;
+            var.extend(utf16z(s));
+            at.to_le_bytes()
+        };
+        let omen = put(
             "While this item is active in your inventory your next\r\n[ExaltedOrb|Exalted Orb] will add two random [Modifier|modifiers]",
         );
-        let text = 8u64.to_le_bytes();
+        let essence = put(
+            "Upgrades a [ItemRarity|Magic] item to a [ItemRarity|Rare] item, adding a guaranteed modifier",
+        );
+        let incubator = put("Adds an incubated Essence item to an equippable item");
         let row = |base: u64, text: [u8; 8]| {
             let mut r = base.to_le_bytes().to_vec();
             r.extend([0; 48]);
             r.extend(text);
             r
         };
-        let items = Dat::parse(table(&[row(0, text), row(1, text)], &var), "currency").unwrap();
-        let read = omens(&items, &bases).unwrap();
-        assert_eq!(read.len(), 1, "only omens");
-        assert_eq!(read[0].name, "Omen of Greater Exaltation");
+        let rows = [
+            row(0, omen),
+            row(1, omen),
+            row(2, essence),
+            row(3, incubator),
+        ];
+        let items = Dat::parse(table(&rows, &var), "currency").unwrap();
+        let (omens, essences) = currency(&items, &bases).unwrap();
+        assert_eq!(omens.len(), 1, "only omens");
+        assert_eq!(omens[0].name, "Omen of Greater Exaltation");
         assert_eq!(
-            read[0].text,
+            omens[0].text,
             "While this item is active in your inventory your next Exalted Orb will add two random modifiers"
         );
-        let none = Dat::parse(table(&[row(1, text)], &var), "currency").unwrap();
-        assert!(omens(&none, &bases).is_err());
+        assert_eq!(essences.len(), 1, "not the incubator");
+        assert_eq!(
+            essences[0].text,
+            "Upgrades a Magic item to a Rare item, adding a guaranteed modifier"
+        );
+        let no_essence = Dat::parse(table(&rows[..2], &var), "currency").unwrap();
+        assert!(currency(&no_essence, &bases).is_err());
+        let no_omen = Dat::parse(table(&rows[1..], &var), "currency").unwrap();
+        assert!(currency(&no_omen, &bases).is_err());
     }
 }
