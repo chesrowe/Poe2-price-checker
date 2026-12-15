@@ -489,6 +489,14 @@ fn the_overlay_against_a_stand_in_game() {
         !game_open,
         "Path of Exile 2 is open: close it first (this test presses keys)"
     );
+    // Window rects and the screen capture in real pixels, as the overlay
+    // (per-monitor aware) sees them, not scaled for a DPI-unaware test.
+    // SAFETY: a plain process setting, made before any window.
+    let _ = unsafe {
+        windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+            windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        )
+    };
     let area = side_monitor();
     open_windows(area);
     let (_mock, url) = mock_sites();

@@ -1770,6 +1770,11 @@ fn spawn_front_thread(shared: Arc<Shared>, ctx: egui::Context) {
                 let title = shared.config.lock().unwrap().window_title.clone();
                 let in_front = win::game_or_ours_in_front(&title);
                 if shared.game_in_front.swap(in_front, Ordering::Relaxed) != in_front {
+                    // The button's window follows at once; the frame that
+                    // draws (or drops) it may come later.
+                    if let Some(button) = win::find(market::BUTTON_TITLE) {
+                        win::set_shown(button, in_front);
+                    }
                     ctx.request_repaint();
                 }
                 std::thread::sleep(FRONT_EVERY);

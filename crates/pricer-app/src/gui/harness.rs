@@ -93,6 +93,9 @@ use super::{Anchor, App, Art, Open, win};
 /// load the build and answer first (90 + 60 + 30 s at worst).
 const WAIT_TIMEOUT: Duration = Duration::from_secs(200);
 const FIND_TIMEOUT: Duration = Duration::from_secs(10);
+/// The tooltip delay while a click aims: none shows.
+const NO_TOOLTIPS: f32 = 3600.0;
+
 /// After a hover, egui's tooltip delay and a frame or two.
 const HOVER_SETTLE: Duration = Duration::from_millis(800);
 /// egui scrolls smoothly: the wheel's motion takes this long to end.
@@ -863,6 +866,8 @@ pub struct Harness {
     live: bool,
     /// Hotkeys held as another program would (`hold_hotkey`).
     held: Option<global_hotkey::GlobalHotKeyManager>,
+    /// egui's tooltip delay, kept while a click aims with tooltips off.
+    tooltip_delay: Option<f32>,
 }
 
 impl Harness {
@@ -910,6 +915,7 @@ impl Harness {
             done: false,
             live,
             held: None,
+            tooltip_delay: None,
         };
         Ok((harness, outcome))
     }
@@ -1187,6 +1193,16 @@ impl Harness {
                         }
                         return;
                     }
+                    // No tooltips while a click aims: one shown after its
+                    // delay can open over the pointer (the panel is small) and
+                    // take the hover or the click.
+                    if click {
+                        ctx.global_style_mut(|s| {
+                            self.tooltip_delay
+                                .get_or_insert(s.interaction.tooltip_delay);
+                            s.interaction.tooltip_delay = NO_TOOLTIPS;
+                        });
+                    }
                     // The pointer first; the button only once egui has it
                     // over this widget, topmost (not one scrolled out of view, or
                     // covered).
@@ -1241,6 +1257,9 @@ impl Harness {
                     self.moved.elapsed() >= HOVER_SETTLE
                 };
                 if settled {
+                    if let Some(delay) = self.tooltip_delay.take() {
+                        ctx.global_style_mut(|s| s.interaction.tooltip_delay = delay);
+                    }
                     let note = format!("at {:.0},{:.0}", self.pointer.x, self.pointer.y);
                     self.next(&note);
                 }

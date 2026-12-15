@@ -14,9 +14,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST,
     ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW, MONITORINFOF_PRIMARY,
     SM_CXICON, SM_CXSMICON, SM_CXVIRTUALSCREEN, SM_CYICON, SM_CYSMICON, SM_CYVIRTUALSCREEN,
-    SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WM_SETICON,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_SETICON, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 
 /// A rectangle on the screen, in physical pixels.
@@ -110,6 +111,14 @@ pub fn find(title: &str) -> Option<Window> {
     // SAFETY: a valid, nul-terminated title.
     let hwnd = unsafe { FindWindowW(None, windows::core::PCWSTR(wide.as_ptr())) }.ok()?;
     (!hwnd.is_invalid()).then_some(Window(hwnd.0 as isize))
+}
+
+/// Shows (without activating) or hides `window` at once, outside egui's
+/// frames: the Market button follows the game even if no frame is drawn.
+pub fn set_shown(window: Window, shown: bool) {
+    let command = if shown { SW_SHOWNOACTIVATE } else { SW_HIDE };
+    // SAFETY: a plain call on a window handle; a stale one is refused.
+    let _ = unsafe { ShowWindow(window.hwnd(), command) };
 }
 
 /// The foreground window and its title.
