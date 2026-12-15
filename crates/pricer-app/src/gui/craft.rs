@@ -19,15 +19,20 @@ use pricer_core::craft::orbs::{self, Orb, OrbKind};
 use pricer_core::craft::pool;
 use pricer_core::craft::session::{self, Ask, Dice, Session};
 use pricer_core::craft::{Affix, ModDef};
+use pricer_core::item;
 
+use super::look;
 use super::panel::{BAD, MUTED, PRICE};
 use super::textures::Icons;
 
 pub const WINDOW_TITLE: &str = "Crafting simulator";
 
-const FRACTURED: Color32 = Color32::from_rgb(160, 140, 200);
+/// The game's colours for fractured and crafted mods' lines.
+const FRACTURED: Color32 = Color32::from_rgb(163, 141, 109);
+const CRAFTED: Color32 = Color32::from_rgb(184, 218, 242);
+/// The ground of the game's item tooltips.
+const TOOLTIP_GROUND: Color32 = Color32::from_rgb(10, 8, 7);
 const MAGIC: Color32 = Color32::from_rgb(136, 136, 255);
-const RARE: Color32 = Color32::from_rgb(255, 255, 119);
 
 /// What was loaded for the simulator.
 pub struct Loaded {
@@ -284,10 +289,8 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
     let kit = &loaded.kit;
     let entries = kit.entries(&o.pool);
 
-    header(ui, &o.session);
-    ui.add_space(4.0);
     let mut changed = false;
-    changed |= item_mods(ui, o, kit, &entries);
+    changed |= item_box(ui, o, kit, &entries);
     ui.add_space(6.0);
     ui.separator();
     match o.session.ask() {
@@ -370,32 +373,72 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
     }
 }
 
-fn header(ui: &mut Ui, s: &Session) {
-    let colour = match s.item.rarity {
-        orbs::Rarity::Normal => Color32::from_gray(200),
-        orbs::Rarity::Magic => MAGIC,
-        orbs::Rarity::Rare => RARE,
+/// The item as the game draws it: its name in the rarity's header bar,
+/// then (centred, on the tooltip's dark ground) its class and level, the
+/// slots, and each mod with the advanced copy's line over it (`{ Prefix
+/// Modifier "Glinting" (Tier: 9) }`), and the buttons the step in progress
+/// needs (pick to remove or fracture; values for a Divine Orb).
+fn item_box(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> bool {
+    let rarity = match o.session.item.rarity {
+        orbs::Rarity::Normal => item::Rarity::Normal,
+        orbs::Rarity::Magic => item::Rarity::Magic,
+        orbs::Rarity::Rare => item::Rarity::Rare,
     };
-    ui.label(
-        RichText::new(&s.base.name)
-            .strong()
-            .size(16.0)
-            .color(colour),
-    );
-    let mut facts = format!(
-        "{} {}, item level {}",
-        session::rarity_name(s.item.rarity),
-        s.base.class,
-        s.item.item_level
-    );
-    if s.item.corrupted {
-        facts.push_str(", corrupted");
-    }
-    ui.label(RichText::new(facts).color(MUTED));
+    look::with_dress(ui, &rarity, |ui| {
+        egui::Frame::new()
+            .fill(TOOLTIP_GROUND)
+            .stroke(egui::Stroke::new(1.0, Color32::from_gray(45)))
+            .inner_margin(egui::Margin::symmetric(6, 6))
+            .show(ui, |ui| {
+                look::heading(ui, &item_name(&o.session));
+                ui.vertical_centered(|ui| {
+                    let s = &o.session;
+                    let mut facts = format!(
+                        "{} {}, Item Level {}",
+                        session::rarity_name(s.item.rarity),
+                        s.base.class,
+                        s.item.item_level
+                    );
+                    if s.item.corrupted {
+                        facts.push_str(", Corrupted");
+                    }
+                    ui.label(RichText::new(facts).color(MUTED));
+                    look::separator(ui);
+                    item_mods(ui, o, kit, entries)
+                })
+                .inner
+            })
+            .inner
+    })
 }
 
-/// The item's mods: tier and name, the lines, and the buttons the step in
-/// progress needs (pick to remove or fracture; values for a Divine Orb).
+/// The name the game gives the item: a magic one's mods' names around its
+/// base ("Glinting Crone Knife of the Pupil"); a rare one's (made up in
+/// game) isn't known, so its base.
+fn item_name(s: &Session) -> String {
+    if s.item.rarity != orbs::Rarity::Magic {
+        return s.base.name.clone();
+    }
+    let named = |a: Affix| {
+        s.item
+            .mods
+            .iter()
+            .find(|m| m.affix == a && !m.name.is_empty())
+            .map(|m| m.name.as_str())
+    };
+    [
+        named(Affix::Prefix),
+        Some(s.base.name.as_str()),
+        named(Affix::Suffix),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
+/// The item's mods, centred as in the game, with the buttons the step in
+/// progress needs.
 fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> bool {
     let mut changed = false;
     let ask = o.session.ask();
@@ -407,6 +450,7 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
             RichText::new(format!(
                 "Prefixes {prefixes} of {room} · Suffixes {suffixes} of {room}"
             ))
+            .small()
             .color(MUTED),
         );
     }
@@ -431,37 +475,54 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
             empty(ui, "prefix", room.saturating_sub(prefixes));
             open_prefixes_shown = true;
         }
+        ui.add_space(3.0);
         let def = m.id.as_deref().and_then(|id| kit.find(id));
-        ui.horizontal_wrapped(|ui| {
-            let tier = def.map(|d| {
-                if entries.iter().any(|e| e.m.id == d.id) {
-                    format!(" (Tier {})", orbs::tier(d, entries))
-                } else {
-                    " (an essence's)".to_owned()
-                }
-            });
-            let mut title = format!("{} \"{}\"{}", m.affix.label(), m.name, tier.unwrap_or_default());
-            if m.fractured {
-                title.push_str(", fractured");
-            }
-            if m.crafted {
-                title.push_str(", crafted");
-            }
-            let colour = if m.fractured { FRACTURED } else { MUTED };
-            ui.label(RichText::new(title).small().color(colour));
-            if def.is_none() {
-                ui.label(RichText::new("not in the base's pool").small().color(BAD))
-                    .on_hover_text("Not one of the base's prefixes or suffixes (an essence or desecrated modifier, or one from an older patch): it takes a slot and can be removed, but can't be rolled again");
-            }
-            if matches!(ask, Ask::Remove | Ask::Fracture) && removable.contains(&i) {
-                let label = if ask == Ask::Remove { "Remove" } else { "Fracture" };
-                if ui.small_button(label).clicked() {
-                    picked = Some(i);
-                }
+        // The advanced copy's line: `{ Fractured Prefix Modifier "Glinting"
+        // (Tier: 9) }`.
+        let mut kind = String::new();
+        if m.fractured {
+            kind.push_str("Fractured ");
+        }
+        if m.crafted {
+            kind.push_str("Crafted ");
+        }
+        let tier = def.map(|d| {
+            if entries.iter().any(|e| e.m.id == d.id) {
+                format!(" (Tier: {})", orbs::tier(d, entries))
+            } else {
+                " (an essence's)".to_owned()
             }
         });
+        let title = format!(
+            "{{ {kind}{} Modifier \"{}\"{} }}",
+            m.affix.label(),
+            m.name,
+            tier.unwrap_or_default()
+        );
+        ui.label(RichText::new(title).small().color(MUTED));
+        if def.is_none() {
+            ui.label(RichText::new("not in the base's pool").small().color(BAD))
+                .on_hover_text("Not one of the base's prefixes or suffixes (an essence or desecrated modifier, or one from an older patch): it takes a slot and can be removed, but can't be rolled again");
+        }
+        let colour = if m.fractured {
+            FRACTURED
+        } else if m.crafted {
+            CRAFTED
+        } else {
+            MAGIC
+        };
         for line in &m.lines {
-            ui.label(RichText::new(line).color(if m.fractured { FRACTURED } else { MAGIC }));
+            ui.label(RichText::new(line).color(colour));
+        }
+        if matches!(ask, Ask::Remove | Ask::Fracture) && removable.contains(&i) {
+            let label = if ask == Ask::Remove {
+                "Remove"
+            } else {
+                "Fracture"
+            };
+            if ui.small_button(label).clicked() {
+                picked = Some(i);
+            }
         }
         if ask == Ask::Reroll
             && !m.fractured
@@ -469,17 +530,15 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
         {
             let mut values = m.values.clone();
             let mut moved = false;
-            ui.horizontal(|ui| {
-                for (v, s) in values.iter_mut().zip(&def.stats) {
-                    if s.min == s.max {
-                        continue;
-                    }
-                    moved |= ui
-                        .add(egui::DragValue::new(v).range(s.min.min(s.max)..=s.min.max(s.max)))
-                        .on_hover_text(format!("{} to {}", s.min, s.max))
-                        .changed();
+            for (v, s) in values.iter_mut().zip(&def.stats) {
+                if s.min == s.max {
+                    continue;
                 }
-            });
+                moved |= ui
+                    .add(egui::DragValue::new(v).range(s.min.min(s.max)..=s.min.max(s.max)))
+                    .on_hover_text(format!("{} to {}", s.min, s.max))
+                    .changed();
+            }
             if moved {
                 set = Some((i, values));
             }

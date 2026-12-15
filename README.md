@@ -381,7 +381,10 @@ simulator, where "Import item" takes it (Craft of Exile can't be linked to
 a base directly).
 
 **Crafting simulator:** a Normal, Magic or Rare item's panel has "Craft"
-in its title row. It opens the item in a window of its own, its prefixes
+in its title row. It opens the item in a window of its own, drawn like
+the game's item tooltip (its name in the rarity's header bar, the mods
+centred under the advanced copy's `{ Prefix Modifier "..." (Tier: N) }`
+lines, crafted and fractured mods in the game's colours), its prefixes
 and suffixes matched to the game's mods (tier, range and rolls), with
 how many prefix and suffix slots are taken and which are open. Use an orb
 (shown as their pictures from the game, named on hover: Transmutation,
