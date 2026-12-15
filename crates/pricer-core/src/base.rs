@@ -142,7 +142,6 @@ mod tests {
                 confidence: crate::estimate::Confidence::High,
                 why: Vec::new(),
                 sellers: 5,
-                cheapest: ex(f),
                 one_price: true,
                 at_least: false,
             }),
