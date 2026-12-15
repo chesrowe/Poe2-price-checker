@@ -217,6 +217,10 @@ enum Command {
         /// item changes the build's DPS, life and defences (Windows).
         #[arg(long, requires = "item")]
         dps: bool,
+        /// With --dps: the skill PoB's numbers are for (default: the
+        /// config's pob_skill, else the build's own main skill).
+        #[arg(long, requires = "dps", value_name = "NAME")]
+        skill: Option<String>,
     },
     /// Import your character into the Path of Building build, as PoB's
     /// Import tab does, without opening PoB (Windows): signs in to GGG the
@@ -446,11 +450,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
             item,
             json,
             dps,
+            skill,
         }) => {
             let config = load_config(&config_path)?.config;
             let calc = dps.then(|| pob::CalcPlace {
                 pob_dir: config.pob_dir.clone(),
                 calc_dir: paths.cache_dir.join("pob-calc"),
+                skill: skill.unwrap_or_else(|| config.pob_skill.clone()),
             });
             pob::run(
                 &config.pob_build,

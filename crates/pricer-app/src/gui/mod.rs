@@ -451,6 +451,7 @@ impl App {
                 calc_dir: app.paths.cache_dir.join("pob-calc"),
                 build: path.to_owned(),
                 item: None,
+                skill: String::new(),
             });
         }
         app.exe = std::env::current_exe()
@@ -937,6 +938,7 @@ impl App {
                     calc_dir: self.paths.cache_dir.join("pob-calc"),
                     build: path.to_owned(),
                     item: Some(item.copied.clone()),
+                    skill: config.pob_skill.clone(),
                 });
             }
         }
@@ -1189,6 +1191,12 @@ impl App {
                 if harnessed {
                     open.content = Content::Settings;
                 }
+            }
+            // Kept, and PoB asked again (with the gear compared again).
+            Some(Action::PobSkill(skill)) => {
+                open.yours = None;
+                self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+                ctx.request_repaint();
             }
             Some(Action::LiveAlert) => self.live_alert(),
             Some(Action::MarkWaystone(templates, mark)) => {
@@ -1679,6 +1687,10 @@ impl App {
         if let Some((n, item)) = self.craft.wants_price() {
             self.worker.craft_price(n, item);
         }
+        // A skill picked in the simulator's dropdown: kept, and asked again.
+        if let Some(skill) = self.craft.pob.picked_skill.take() {
+            self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+        }
         // Path of Building's numbers for the item as crafted, after each orb.
         if let Some((id, item)) = self.craft.wants_pob() {
             let config = self.config();
@@ -1692,6 +1704,7 @@ impl App {
                         calc_dir: self.paths.cache_dir.join("pob-calc"),
                         build: path.to_owned(),
                         item: Some(item),
+                        skill: config.pob_skill.clone(),
                     });
                 }
                 _ => {

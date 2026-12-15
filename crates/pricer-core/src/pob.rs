@@ -716,6 +716,50 @@ pub struct CalcBuild {
     pub energy_shield: Option<f64>,
     #[serde(default)]
     pub ehp: Option<f64>,
+    /// Every skill the build can be told by, as PoB's sidebar lists them.
+    #[serde(default)]
+    pub skills: Vec<CalcSkill>,
+    /// Where the main skill the numbers are for sits in `skills`.
+    #[serde(default)]
+    pub main: Option<SkillAt>,
+}
+
+/// A skill of the build: its name, and where it sits (its socket group,
+/// and its place among the group's active skills, both from 1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalcSkill {
+    pub name: String,
+    #[serde(flatten)]
+    pub at: SkillAt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillAt {
+    pub group: u32,
+    pub active: u32,
+}
+
+impl CalcBuild {
+    /// The skill named `name` (the first, if two share it), to tell the
+    /// build by; `None` for an empty name or one the build no longer has
+    /// (then PoB's own main skill).
+    pub fn skill_named(&self, name: &str) -> Option<SkillAt> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        self.skills.iter().find(|s| s.name == name).map(|s| s.at)
+    }
+
+    /// The name of the skill the numbers are for, as the list names it
+    /// (PoB's own name for it when it isn't in the list).
+    pub fn main_name(&self) -> Option<&str> {
+        self.main
+            .and_then(|at| self.skills.iter().find(|s| s.at == at))
+            .map(|s| s.name.as_str())
+            .or(self.skill.as_deref())
+            .filter(|s| !s.is_empty())
+    }
 }
 
 /// Path of Building's answer for one slot the item could go in: what
@@ -754,7 +798,7 @@ impl CalcAnswer {
     /// `PoB, Weapon 1, for Thorns`: the slot, and the skill PoB's numbers
     /// are for (the build's main skill; a minion's when it is one).
     pub fn slot_label(&self, slot: &CalcSlot) -> String {
-        match self.build.skill.as_deref().filter(|s| !s.is_empty()) {
+        match self.build.main_name() {
             Some(skill) if self.build.minion => {
                 format!("PoB, {}, for {skill}'s minion", slot.slot)
             }
@@ -1014,6 +1058,58 @@ mod tests {
         assert_eq!(dps_number(0.5525), "0.55");
         assert_eq!(dps_number(12.34), "12.3");
         assert_eq!(dps_number(262654.6), "262,655");
+    }
+
+    #[test]
+    fn a_skill_is_picked_by_name_and_the_lines_name_the_one_used() {
+        // As the helper answers: each group's active skills, and the main one.
+        let build: CalcBuild = serde_json::from_str(
+            r#"{"skill":"FragmentationRoundsAmmoPlayer","dps":1.0,
+                "skills":[{"name":"Fragmentation Rounds","group":1,"active":1},
+                          {"name":"High Velocity Rounds","group":2,"active":1},
+                          {"name":"High Velocity Rounds","group":3,"active":1}],
+                "main":{"group":2,"active":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(build.main_name(), Some("High Velocity Rounds"));
+        assert_eq!(
+            build.skill_named(" Fragmentation Rounds "),
+            Some(SkillAt {
+                group: 1,
+                active: 1
+            })
+        );
+        // Two of one name: the first.
+        assert_eq!(
+            build.skill_named("High Velocity Rounds"),
+            Some(SkillAt {
+                group: 2,
+                active: 1
+            })
+        );
+        // None asked, or one the build no longer has: PoB's own main skill.
+        assert_eq!(build.skill_named(""), None);
+        assert_eq!(build.skill_named("Ice Shot"), None);
+        let answer = CalcAnswer {
+            build,
+            slots: Vec::new(),
+        };
+        let slot = CalcSlot {
+            slot: "Ring 1".to_owned(),
+            replacing: None,
+            dps_stat: None,
+            dps_before: None,
+            dps_after: None,
+            lines: Vec::new(),
+        };
+        assert_eq!(
+            answer.slot_label(&slot),
+            "PoB, Ring 1, for High Velocity Rounds"
+        );
+        // A main skill not in the list: PoB's own name for it.
+        let mut odd = answer.build.clone();
+        odd.main = None;
+        assert_eq!(odd.main_name(), Some("FragmentationRoundsAmmoPlayer"));
     }
 
     #[test]

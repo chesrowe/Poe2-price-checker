@@ -8,7 +8,11 @@
 -- It answers one JSON object a line on standard input, one JSON object a
 -- line on standard output:
 --   {"op":"load","path":"<build.xml>","xml":"<its text>"} -> {"ok":true,"skill":...,"main":{...}}
---   {"op":"compare","item":"<copy>"}    -> {"ok":true,"slots":[...]}
+--   {"op":"compare","item":"<copy>","main":{"group":2,"active":1}}
+--                                       -> {"ok":true,"slots":[...],"skill":...,"main":{...}}
+--     (for the skill named by "main", one of the load's "skills": PoB's
+--     main skill picked in the build in memory, never saved; without it,
+--     the build's own main skill)
 --   {"op":"import","character":{...},"tree":true} -> {"ok":true,"xml":"<the build>",...}
 --     (the build loaded, with the character GGG's API gave imported by
 --     PoB's own import code, as its Import tab's buttons do; the build's
@@ -316,6 +320,69 @@ local function is_minion(b)
 	return ok and m
 end
 
+-- The skills the build can be told by, as PoB's sidebar lists them: each
+-- socket group's active skills, by group and place in it.
+local function skill_list(b)
+	local list = setmetatable({}, { __jsontype = "array" })
+	local calcs = b.calcsTab.calcs
+	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		for a, active in ipairs(group.displaySkillList or {}) do
+			local ok, name = pcall(calcs.getActiveSkillDisplayName, active)
+			if not ok or type(name) ~= "string" then
+				ok, name = pcall(function() return active.activeEffect.grantedEffect.name end)
+			end
+			if ok and type(name) == "string" and name ~= "" then
+				list[#list + 1] = { name = StripEscapes(name), group = g, active = a }
+			end
+		end
+	end
+	return list
+end
+
+-- The main skill PoB has picked: its group and place in the group.
+local function main_of(b)
+	local g = tonumber(b.mainSocketGroup) or 1
+	local group = (b.skillsTab.socketGroupList or {})[g]
+	return { group = g, active = group and tonumber(group.mainActiveSkill) or 1 }
+end
+
+-- The build's own main skill, as it was loaded (or imported): what a
+-- comparison with no skill named goes back to.
+local own_main = nil
+
+-- Makes `want` ({group, active}) the main skill and works the build out
+-- again, if it isn't already.
+local function pick_main(b, want)
+	local groups = b.skillsTab.socketGroupList or {}
+	local group = want and groups[tonumber(want.group) or 0]
+	if not group then return end
+	local now = main_of(b)
+	local active = tonumber(want.active) or 1
+	if now.group == want.group and now.active == active then return end
+	b.mainSocketGroup = want.group
+	group.mainActiveSkill = active
+	b.buildFlag = true
+	runCallback("OnFrame")
+end
+
+-- The build's facts beside a comparison or a load: its main skill and the
+-- numbers PoB has for it.
+local function build_facts(b, into)
+	local base = b.calcsTab.mainOutput
+	local minion = is_minion(b)
+	local stat, value = headline(base, minion)
+	into.skill = main_skill_name(b)
+	into.minion = minion
+	into.dps_stat = stat
+	into.dps = value
+	into.life = base.Life
+	into.energy_shield = base.EnergyShield
+	into.ehp = base.TotalEHP
+	into.skills = skill_list(b)
+	into.main = main_of(b)
+	return into
+end
+
 local ops = {}
 
 function ops.load(req)
@@ -339,19 +406,8 @@ function ops.load(req)
 		error(prompt_text(__mainObject__.promptMsg), 0)
 	end
 	local b = build()
-	local base = b.calcsTab.mainOutput
-	local minion = is_minion(b)
-	local stat, value = headline(base, minion)
-	return {
-		ok = true,
-		skill = main_skill_name(b),
-		minion = minion,
-		dps_stat = stat,
-		dps = value,
-		life = base.Life,
-		energy_shield = base.EnergyShield,
-		ehp = base.TotalEHP,
-	}
+	own_main = main_of(b)
+	return build_facts(b, { ok = true })
 end
 
 -- A tooltip that keeps PoB's comparison lines.
@@ -385,6 +441,7 @@ end
 
 function ops.compare(req)
 	local b = build()
+	pick_main(b, type(req.main) == "table" and req.main or own_main)
 	local itemsTab = b.itemsTab
 	local item = new_item(req.item)
 	if not item.base then
@@ -429,7 +486,7 @@ function ops.compare(req)
 		end
 	end
 	table.sort(slots, function(a, c) return a.slot < c.slot end)
-	return { ok = true, slots = slots }
+	return build_facts(b, { ok = true, slots = slots })
 end
 
 -- PoB's Import tab, as its two buttons do it with their default ticks:
@@ -437,6 +494,9 @@ end
 -- passive tree and jewels when asked.
 function ops.import(req)
 	local b = build()
+	-- The build's own main skill back (a comparison may have picked
+	-- another): the build saved keeps the user's choice.
+	pick_main(b, own_main)
 	local char = req.character
 	if type(char) ~= "table" or type(char.equipment) ~= "table" then
 		error("no character to import", 0)
@@ -477,22 +537,13 @@ function ops.import(req)
 	end
 	local xml = b:SaveDB("import")
 	if not xml then error("Path of Building couldn't write the build", 0) end
-	local base = b.calcsTab.mainOutput
-	local minion = is_minion(b)
-	local stat, value = headline(base, minion)
-	return {
+	own_main = main_of(b)
+	return build_facts(b, {
 		ok = true,
 		xml = xml,
 		status = StripEscapes(type(tab.charImportStatus) == "string" and tab.charImportStatus or ""),
 		messages = messages,
-		skill = main_skill_name(b),
-		minion = minion,
-		dps_stat = stat,
-		dps = value,
-		life = base.Life,
-		energy_shield = base.EnergyShield,
-		ehp = base.TotalEHP,
-	}
+	})
 end
 
 reply({ ok = true, ready = true })

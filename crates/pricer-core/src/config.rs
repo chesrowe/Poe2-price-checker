@@ -79,6 +79,9 @@ pub struct Config {
     /// The character to import; empty = the one the build was imported
     /// from, else the last one played.
     pub pob_character: String,
+    /// The skill Path of Building's numbers are for (picked on the price
+    /// panel); empty = the build's own main skill.
+    pub pob_skill: String,
     /// Install newer releases from GitHub by itself: looked for at start
     /// and every 30 minutes, and the app restarts into one when idle.
     pub auto_update: bool,
@@ -121,6 +124,7 @@ impl Default for Config {
             pob_dir: String::new(),
             pob_import_minutes: 15,
             pob_character: String::new(),
+            pob_skill: String::new(),
             auto_update: true,
         }
     }
@@ -215,6 +219,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "pob_character",
         "character to import; empty = the build's, else last played",
+    ),
+    (
+        "pob_skill",
+        "skill PoB's DPS is for (pick it on the panel); empty = the build's",
     ),
     ("auto_update", "install new releases from GitHub by itself"),
     (
@@ -513,6 +521,7 @@ mod tests {
             pob_dir: "D:/PoB".into(),
             pob_import_minutes: 0,
             pob_character: "Poison Shadow".into(),
+            pob_skill: "Fragmentation Rounds".into(),
             auto_update: false,
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);
