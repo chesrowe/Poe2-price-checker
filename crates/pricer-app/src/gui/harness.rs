@@ -93,6 +93,9 @@ use super::{Anchor, App, Art, Open, win};
 /// load the build and answer first (90 + 60 + 30 s at worst).
 const WAIT_TIMEOUT: Duration = Duration::from_secs(200);
 const FIND_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a hover or click moves the pointer a hair before giving up.
+const NUDGES: u32 = 6;
+
 /// The tooltip delay while a click aims: none shows.
 const NO_TOOLTIPS: f32 = 3600.0;
 
@@ -871,6 +874,8 @@ pub struct Harness {
     /// The window's rect and for how many frames it has kept it, while a
     /// hover or click waits to aim.
     window: Option<(egui::Rect, u32)>,
+    /// How often the pointer was moved a hair to get the hover.
+    nudges: u32,
 }
 
 impl Harness {
@@ -920,6 +925,7 @@ impl Harness {
             held: None,
             tooltip_delay: None,
             window: None,
+            nudges: 0,
         };
         Ok((harness, outcome))
     }
@@ -1224,6 +1230,7 @@ impl Harness {
                         return;
                     }
                     self.window = None;
+                    self.nudges = 0;
                     // No tooltips while a click aims: one shown after its
                     // delay can open over the pointer (the panel is small) and
                     // take the hover or the click.
@@ -1260,6 +1267,16 @@ impl Harness {
                             && elapsed < FIND_TIMEOUT
                         {
                             self.point(at, false);
+                            self.frames = 0;
+                            return;
+                        }
+                        // Over the widget but not hovered (seen on a Windows
+                        // PC now and then, the window steady): move the
+                        // pointer a hair and look again, a few times.
+                        if self.frames > AFTER_INPUT_FRAMES * 4 && self.nudges < NUDGES {
+                            self.nudges += 1;
+                            let hair = if self.nudges % 2 == 1 { 0.5 } else { -0.5 };
+                            self.point(self.pointer + egui::vec2(hair, 0.0), false);
                             self.frames = 0;
                             return;
                         }
