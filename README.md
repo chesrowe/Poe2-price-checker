@@ -453,8 +453,37 @@ you set each value. Undo and Start over take steps back.
 An Orb of Chance (on a Normal item) lists the uniques made on its base,
 with their pictures, and Destroyed: you pick which happened (the game
 keeps the odds on its servers, so there is no Roll). A unique is shown by
-its name and priced by poe.ninja like any unique; its own modifiers aren't
-simulated. A destroyed item takes nothing more; Undo brings it back.
+its name and priced by poe.ninja like any unique. With Path of Building
+installed, its modifiers are rolled from Path of Building's own list of
+uniques (the current version's lines), so a later Vaal Orb has something
+to change. A destroyed item takes nothing more; Undo brings it back.
+
+**Corruption.** A Vaal Orb lists its outcomes with their chances (Craft of
+Exile's): no change, one to three modifiers replaced (picked or rolled, as
+by Chaos Orbs), a corruption enchantment added (the base's own, by Craft
+of Exile's weights), or a socket past the item's limit (quality on wands,
+staves and sceptres; nothing on jewellery). On a unique, the replaced
+modifiers become every value rolled again within 78% to 122%. An Omen of
+Corruption takes "no change" away. An Architect's Orb on a corrupted item
+either destroys it or adds a corruption enchantment, even odds. An Orb of
+Sacrifice for the item's slot upgrades one of its enchantments (at
+random) and removes a modifier (picked or rolled). Corruption enchantments
+show above the modifiers in the game's enchant colour.
+
+**Desecration.** The bones for the item's slot (Jawbones for weapons and
+quivers, Ribs for armour, Collarbones for jewellery; Gnawed, Preserved,
+Ancient, and the Altered Collarbone) add an Unrevealed modifier to a Rare
+item, removing one first when the side is full: you pick the side when
+both are open, or roll it. Gnawed bones take items of level 64 at most,
+Ancient ones offer only modifiers of level 40 or more. The Abyssal Lord's
+Marks on an item are replaced the same way. Then "Reveal at the Well of
+Souls" rolls the three options the game shows (a desecrated modifier,
+then the base's own, by Craft of Exile's weights) and you pick one; it
+stays marked Desecrated. The desecration omens work too: Sovereign,
+Liege and Blackblooded (that lich's modifier offered), Abyssal Echoes
+(roll the options once more), Light (Annulment takes only a desecrated
+modifier), Putrefaction (all modifiers Unrevealed, item corrupted), and
+Sinistral and Dextral Necromancy (the side).
 
 Omens sit under the orbs, as their pictures with the game's own text on
 hover: click one to make it active (the other side's omen of the same orb
@@ -501,7 +530,8 @@ the cache (`coe/`); they are never part of this repository or its
 releases. Everything else (tiers, ranges, levels, families, the
 modifiers' wording, the orbs' levels) is read from the game's own files,
 kept as `game/craft.json`, the omens' and essences' names and text too.
-Desecration and Vaal Orbs aren't simulated yet.
+Craft of Exile's groups also say which modifiers come from other mechanics
+(desecration, corruption, the Genesis Tree, Breach): orbs never add those.
 
 Under the item, the window shows what it is worth: "As found" is the
 panel's price for the item as it came, and "Crafted" prices the item as

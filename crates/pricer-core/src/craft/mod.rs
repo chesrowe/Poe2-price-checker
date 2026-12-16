@@ -14,6 +14,7 @@
 //! An orb lists every outcome it can have; the person picks one, or rolls
 //! one by the estimated weights.
 
+pub mod abyss;
 pub mod coe;
 pub mod desc;
 pub mod item;
@@ -23,6 +24,8 @@ pub mod orbs;
 pub mod pool;
 pub mod priced;
 pub mod session;
+pub mod uniques;
+pub mod vaal;
 
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +68,10 @@ pub struct ModDef {
     /// Its families: an item has at most one mod of a family.
     pub families: Vec<String>,
     pub stats: Vec<StatRange>,
+    /// A corruption enchantment (a Vaal Orb's), not a prefix or suffix:
+    /// `affix` means nothing then.
+    #[serde(default)]
+    pub enchant: bool,
 }
 
 /// An item base of the game's `BaseItemTypes`.
@@ -97,6 +104,11 @@ pub struct CraftData {
     /// each adds is Craft of Exile's).
     #[serde(default)]
     pub essences: Vec<CurrencyDef>,
+    /// The other currency the simulator uses (the Vaal Orb, Architect's
+    /// Orb, the Orbs of Sacrifice, the bones), as the game names and
+    /// describes them.
+    #[serde(default)]
+    pub currencies: Vec<CurrencyDef>,
 }
 
 /// An omen, essence or alloy as the game's files have it.
@@ -117,5 +129,10 @@ impl CraftData {
 
     pub fn mod_by_id(&self, id: &str) -> Option<&ModDef> {
         self.mods.iter().find(|m| m.id == id)
+    }
+
+    /// The currency with this game id, when the game's files have it.
+    pub fn currency(&self, id: &str) -> Option<&CurrencyDef> {
+        self.currencies.iter().find(|c| c.id == id)
     }
 }

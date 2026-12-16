@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use pricer_core::craft::desc;
 use pricer_core::craft::omens::OmenKind;
 use pricer_core::craft::{Affix, BaseDef, CraftData, CurrencyDef, ModDef, StatRange};
+use pricer_core::craft::{abyss, vaal};
 
 use crate::dat::Dat;
 use crate::{Error, GameFiles};
@@ -40,6 +41,9 @@ pub const FILES: &[&str] = &[
 /// The mod domain of items (gear); other domains (jewels, flasks...) aren't
 /// simulated yet.
 const ITEM_DOMAIN: u32 = 1;
+/// The domain of the prefixes and suffixes only a desecration reveals
+/// (Ulaman's, Amanamu's and Kurgal's, among others).
+const DESECRATED_DOMAIN: u32 = 28;
 
 /// Reads it all from the install (`files` opened for [`FILES`]).
 pub fn read(files: &GameFiles) -> Result<CraftData, Error> {
@@ -76,7 +80,7 @@ pub fn read_with(read: &dyn Fn(&str) -> Result<Vec<u8>, Error>) -> Result<CraftD
         ));
     }
     let orb_levels = orb_levels(&dat(TIERED_CURRENCY)?, &base_dat)?;
-    let (omens, essences) = currency(&dat(CURRENCY_ITEMS)?, &base_dat)?;
+    let (omens, essences, currencies) = currency(&dat(CURRENCY_ITEMS)?, &base_dat)?;
     Ok(CraftData {
         mods,
         bases,
@@ -84,6 +88,7 @@ pub fn read_with(read: &dyn Fn(&str) -> Result<Vec<u8>, Error>) -> Result<CraftD
         orb_levels,
         omens,
         essences,
+        currencies,
     })
 }
 
@@ -142,15 +147,19 @@ fn bases(dat: &Dat, classes: &[String]) -> Result<Vec<BaseDef>, Error> {
 fn mods(dat: &Dat, stats: &[String], families: &[String]) -> Result<Vec<ModDef>, Error> {
     let mut out = Vec::new();
     for row in 0..dat.rows() {
-        let affix = match dat.i32(row, 106)? {
-            1 => Affix::Prefix,
-            2 => Affix::Suffix,
+        let domain = u32::try_from(dat.i32(row, 94)?).unwrap_or(0);
+        // Prefixes and suffixes of gear (and the desecrated ones); the
+        // corruption enchantments (generation type 5) and their Orb of
+        // Sacrifice upgrades (kept with the uniques' type, 3).
+        let (affix, enchant) = match (dat.i32(row, 106)?, domain) {
+            (1, ITEM_DOMAIN | DESECRATED_DOMAIN) => (Affix::Prefix, false),
+            (2, ITEM_DOMAIN | DESECRATED_DOMAIN) => (Affix::Suffix, false),
+            (5, ITEM_DOMAIN) => (Affix::Prefix, true),
+            (3, ITEM_DOMAIN) if dat.string(row, 0)?.starts_with("CorruptionUpgrade") => {
+                (Affix::Prefix, true)
+            }
             _ => continue,
         };
-        let domain = u32::try_from(dat.i32(row, 94)?).unwrap_or(0);
-        if domain != ITEM_DOMAIN {
-            continue;
-        }
         let mut mod_stats = Vec::new();
         for k in 0..4 {
             if let Some(s) = dat.row_ref(row, 30 + 16 * k)? {
@@ -175,6 +184,7 @@ fn mods(dat: &Dat, stats: &[String], families: &[String]) -> Result<Vec<ModDef>,
                 .filter_map(|f| families.get(f).cloned())
                 .collect(),
             stats: mod_stats,
+            enchant,
         });
     }
     let known = out
@@ -226,17 +236,29 @@ fn orb_levels(dat: &Dat, bases: &Dat) -> Result<Vec<(String, u32)>, Error> {
     Ok(out)
 }
 
+/// The omens, the essences and alloys, and the other currency the simulator
+/// uses ([`pricer_core::craft::vaal`], [`pricer_core::craft::abyss`]).
+type Currencies = (Vec<CurrencyDef>, Vec<CurrencyDef>, Vec<CurrencyDef>);
+
 /// `CurrencyItems`: the item 0 (a base item; its name at 32), what it
-/// does 56. The omens the simulator applies ([`OmenKind`]), and the
-/// essences and alloys.
-fn currency(dat: &Dat, bases: &Dat) -> Result<(Vec<CurrencyDef>, Vec<CurrencyDef>), Error> {
+/// does 56. The omens the simulator applies ([`OmenKind`]), the essences
+/// and alloys, and the Vaal Orb, Architect's Orb, Orbs of Sacrifice and
+/// bones.
+fn currency(dat: &Dat, bases: &Dat) -> Result<Currencies, Error> {
     let mut omens = Vec::new();
     let mut essences = Vec::new();
+    let mut others = Vec::new();
     for row in 0..dat.rows() {
         let Some(base) = dat.row_ref(row, 0)?.filter(|&b| b < bases.rows()) else {
             continue;
         };
         let id = bases.string(base, 0)?;
+        if vaal::Corrupting::from_id(&id).is_some() || abyss::Bone::from_id(&id).is_some() {
+            let name = bases.string(base, 32)?;
+            let text = shown(&dat.string(row, 56)?);
+            others.push(CurrencyDef { id, name, text });
+            continue;
+        }
         let omen = OmenKind::from_id(&id).is_some();
         let essence = id.starts_with("Metadata/Items/Currency/Currency")
             && (id.contains("Essence") || id.contains("VerisiumAlloy"));
@@ -275,7 +297,17 @@ fn currency(dat: &Dat, bases: &Dat) -> Result<(Vec<CurrencyDef>, Vec<CurrencyDef
     ) {
         return Err(changed(dat, "no Essence of the Body"));
     }
-    Ok((omens, essences))
+    if !named(&others, vaal::VAAL_ORB, "Vaal Orb") {
+        return Err(changed(dat, "no Vaal Orb"));
+    }
+    if !named(
+        &others,
+        "Metadata/Items/Currency/AbyssalBenchTicketWeaponLow",
+        "Gnawed Jawbone",
+    ) {
+        return Err(changed(dat, "no Gnawed Jawbone"));
+    }
+    Ok((omens, essences, others))
 }
 
 /// The game's text as it shows: `[Prefix|prefix]` → `prefix`, lines
@@ -376,6 +408,12 @@ mod tests {
                 "Metadata/Items/Currency/CurrencyIncubationEssence",
                 "Whispering Incubator",
             ),
+            base(&mut put, vaal::VAAL_ORB, "Vaal Orb"),
+            base(
+                &mut put,
+                "Metadata/Items/Currency/AbyssalBenchTicketWeaponLow",
+                "Gnawed Jawbone",
+            ),
         ];
         let bases = Dat::parse(table(&base_rows, &var), "bases").unwrap();
         let mut var = Vec::new();
@@ -391,6 +429,8 @@ mod tests {
             "Upgrades a [ItemRarity|Magic] item to a [ItemRarity|Rare] item, adding a guaranteed modifier",
         );
         let incubator = put("Adds an incubated Essence item to an equippable item");
+        let vaal_text = put("Modifies an item unpredictably and [Corrupted|Corrupts] it");
+        let bone = put("[Abyssalify|Desecrates] a [ItemRarity|Rare] Weapon or [Quiver]");
         let row = |base: u64, text: [u8; 8]| {
             let mut r = base.to_le_bytes().to_vec();
             r.extend([0; 48]);
@@ -402,9 +442,21 @@ mod tests {
             row(1, omen),
             row(2, essence),
             row(3, incubator),
+            row(4, vaal_text),
+            row(5, bone),
         ];
         let items = Dat::parse(table(&rows, &var), "currency").unwrap();
-        let (omens, essences) = currency(&items, &bases).unwrap();
+        let (omens, essences, others) = currency(&items, &bases).unwrap();
+        assert_eq!(
+            others
+                .iter()
+                .map(|c| (c.name.as_str(), c.text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("Vaal Orb", "Modifies an item unpredictably and Corrupts it"),
+                ("Gnawed Jawbone", "Desecrates a Rare Weapon or Quiver")
+            ]
+        );
         assert_eq!(omens.len(), 1, "only omens");
         assert_eq!(omens[0].name, "Omen of Greater Exaltation");
         assert_eq!(
@@ -416,8 +468,19 @@ mod tests {
             essences[0].text,
             "Upgrades a Magic item to a Rare item, adding a guaranteed modifier"
         );
-        let no_essence = Dat::parse(table(&rows[..2], &var), "currency").unwrap();
-        assert!(currency(&no_essence, &bases).is_err());
+        let without = |skip: usize| {
+            let kept: Vec<Vec<u8>> = rows
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| i != skip)
+                .map(|(_, r)| r.clone())
+                .collect();
+            Dat::parse(table(&kept, &var), "currency").unwrap()
+        };
+        // Each one the reader checks for: missing, the table isn't read.
+        for skip in [2, 4, 5] {
+            assert!(currency(&without(skip), &bases).is_err(), "row {skip}");
+        }
         let no_omen = Dat::parse(table(&rows[1..], &var), "currency").unwrap();
         assert!(currency(&no_omen, &bases).is_err());
     }

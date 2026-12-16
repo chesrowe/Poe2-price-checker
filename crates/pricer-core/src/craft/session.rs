@@ -7,11 +7,14 @@
 //! and a value in its range, evenly (the game says only "a random
 //! modifier"; even odds are the usual assumption, and the window says so).
 
-use super::coe::{CoeData, CoeEssence};
+use super::abyss::{self, Bone, Veil};
+use super::coe::{CoeData, CoeEssence, ModKind};
 use super::desc::Descriptions;
-use super::omens::{OmenKind, Rule};
+use super::omens::{OmenKind, Rule, Target};
 use super::orbs::{CraftItem, Orb, OrbKind, Rarity, Step};
 use super::pool::{self, Entry};
+use super::uniques::UniqueDef;
+use super::vaal::{self, Extra, Outcome};
 use super::{Affix, BaseDef, CraftData, CurrencyDef, ModDef};
 
 /// A small random number source (SplitMix64): seeded from the clock in the
@@ -62,6 +65,50 @@ pub enum Ask {
     /// Pick what an Orb of Chance made: one of [`Session::chance_uniques`],
     /// or the item destroyed.
     Chance,
+    /// Pick what a Vaal Orb or Architect's Orb did (of
+    /// [`Session::outcomes`]), or roll.
+    Outcome,
+    /// Pick the corruption enchantment added (of [`Session::enchants`]),
+    /// or roll.
+    Enchant,
+    /// Pick the side of a desecration's Unrevealed mod, or roll.
+    Side,
+    /// Pick the mod revealed (of [`Session::reveal_offers`], or of the
+    /// options rolled), or roll the options.
+    Reveal,
+}
+
+/// A desecration in use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DesecrationUse {
+    veil: Veil,
+    /// A Necromancy omen's side.
+    side_only: Option<Affix>,
+    /// The side picked (or the only one free).
+    side: Option<Affix>,
+}
+
+/// A mod a reveal can offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RevealOffer {
+    id: String,
+    weight: u32,
+    desecrated: bool,
+    lich: Option<super::coe::Lich>,
+}
+
+/// A reveal in progress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RevealUse {
+    /// The Unrevealed mod's place on the item.
+    index: usize,
+    offers: Vec<RevealOffer>,
+    lich: Option<super::coe::Lich>,
+    /// The options rolled (empty: none yet).
+    options: Vec<String>,
+    /// How many times the options can still be rolled (two with an Omen
+    /// of Abyssal Echoes).
+    rolls_left: u8,
 }
 
 /// An essence in use.
@@ -107,6 +154,8 @@ pub struct Session {
     pub log: Vec<String>,
     /// Orbs used since the start, by name.
     pub used: Vec<(String, u32)>,
+    desecration: Option<DesecrationUse>,
+    reveal: Option<RevealUse>,
 }
 
 impl Session {
@@ -124,6 +173,8 @@ impl Session {
             undo: Vec::new(),
             log: Vec::new(),
             used: Vec::new(),
+            desecration: None,
+            reveal: None,
         }
     }
 
@@ -136,8 +187,12 @@ impl Session {
             Some(Step::Reroll) => Ask::Reroll,
             Some(Step::Choose) => Ask::Choose,
             Some(Step::Chance) => Ask::Chance,
+            Some(Step::Outcome) => Ask::Outcome,
+            Some(Step::Enchant) => Ask::Enchant,
+            Some(Step::Side) => Ask::Side,
+            Some(Step::Reveal) => Ask::Reveal,
             // Done as soon as they come up (`advance`).
-            Some(Step::Become(_) | Step::Clear) => Ask::Orb,
+            Some(Step::Become(_) | Step::Clear | Step::Veil | Step::Corrupt) => Ask::Orb,
         }
     }
 
@@ -174,7 +229,7 @@ impl Session {
             .omens
             .iter()
             .copied()
-            .filter(|o| o.orb() == Some(orb.kind))
+            .filter(|o| o.target() == Target::Orb(orb.kind))
             .collect();
         let rule = Rule::of(&omens);
         if let Some(why) = self.omen_refuses(rule, pool) {
@@ -202,10 +257,16 @@ impl Session {
     /// Notes `what` used with `omens` (used up): counted, and logged as
     /// "Exalted Orb with Omen of Greater Exaltation".
     fn spend(&mut self, what: String, omens: &[OmenKind], data: &CraftData) {
+        self.spend_counting(what, true, omens, data);
+    }
+
+    /// As [`Session::spend`]; `count` false for what costs nothing (a
+    /// reveal at the Well of Souls).
+    fn spend_counting(&mut self, what: String, count: bool, omens: &[OmenKind], data: &CraftData) {
         self.omens.retain(|o| !omens.contains(o));
         let mut names = vec![what];
         names.extend(omens.iter().filter_map(|&o| omen_name(o, data)));
-        for name in &names {
+        for name in names.iter().skip(usize::from(!count)) {
             match self.used.iter_mut().find(|(n, _)| n == name) {
                 Some((_, count)) => *count += 1,
                 None => self.used.push((name.clone(), 1)),
@@ -291,7 +352,7 @@ impl Session {
             self.omens
                 .iter()
                 .copied()
-                .filter(|o| o.orb().is_none())
+                .filter(|o| o.target() == Target::Essence)
                 .collect()
         } else {
             Vec::new()
@@ -379,6 +440,15 @@ impl Session {
         {
             return Some(format!("No {} modifier can be removed", side(a)));
         }
+        if rule.desecrated_only
+            && !self
+                .item
+                .removable()
+                .iter()
+                .any(|&i| self.item.mods[i].desecrated)
+        {
+            return Some("No desecrated modifier can be removed".into());
+        }
         if rule.homogenise && self.item_tags(pool).is_empty() {
             return Some("No modifier on the item has a type to match".into());
         }
@@ -422,12 +492,50 @@ impl Session {
                 Some(Step::Remove) if self.pick_candidates(data).is_empty() => {
                     self.note("nothing left that could be removed");
                     self.steps.remove(0);
+                    // A Vaal Orb's Chaos Orb effect adds only what it removed.
+                    if self.orb.is_some_and(|o| o.kind == OrbKind::Vaal)
+                        && self.steps.first() == Some(&Step::Add)
+                    {
+                        self.steps.remove(0);
+                    }
+                }
+                Some(Step::Side) => {
+                    let Some(d) = &mut self.desecration else {
+                        self.steps.remove(0);
+                        continue;
+                    };
+                    let free = |a: Affix| {
+                        self.item.mods.iter().filter(|m| m.affix == a).count() < pool::slots(true)
+                    };
+                    match abyss::side(free(Affix::Prefix), free(Affix::Suffix), d.side_only) {
+                        Some(a) => {
+                            d.side = Some(a);
+                            self.steps.remove(0);
+                        }
+                        None => return,
+                    }
+                }
+                Some(Step::Veil) => {
+                    self.steps.remove(0);
+                    if let Some(d) = self.desecration.clone()
+                        && let Some(side) = d.side
+                    {
+                        self.item.mods.push(unrevealed(side, d.veil));
+                        self.item.mods.sort_by_key(|m| m.affix == Affix::Suffix);
+                        self.note(&format!("added an Unrevealed {}", side_word(side)));
+                    }
+                }
+                Some(Step::Corrupt) => {
+                    self.item.corrupted = true;
+                    self.steps.remove(0);
                 }
                 Some(_) => return,
                 None => {
                     self.orb = None;
                     self.essence = None;
                     self.essence_use = None;
+                    self.desecration = None;
+                    self.reveal = None;
                     self.rule = Rule::default();
                     return;
                 }
@@ -516,6 +624,9 @@ impl Session {
         }
         if let Some(a) = self.rule.remove_only {
             out.retain(|&i| self.item.mods[i].affix == a);
+        }
+        if self.rule.desecrated_only {
+            out.retain(|&i| self.item.mods[i].desecrated);
         }
         if self.rule.lowest {
             let level = |i: usize| {
@@ -681,11 +792,15 @@ impl Session {
 
     /// Ends an Orb of Chance: the item becomes `unique` (one of
     /// [`Session::chance_uniques`]), or is destroyed (`None`).
+    /// Its mods are rolled from `uniques` (Path of Building's list; none
+    /// when it doesn't have the unique).
     pub fn chance(
         &mut self,
         unique: Option<&str>,
+        uniques: &[UniqueDef],
         data: &CraftData,
         pool: &[Entry],
+        dice: &mut Dice,
     ) -> Result<(), String> {
         if self.ask() != Ask::Chance {
             return Err("No Orb of Chance is in use".into());
@@ -698,6 +813,12 @@ impl Session {
                 self.item.rarity = Rarity::Unique;
                 self.item.unique = Some(name.to_owned());
                 self.item.mods.clear();
+                self.item.unique_lines = uniques
+                    .iter()
+                    .find(|u| u.name == name && u.base == self.base.name)
+                    .or_else(|| uniques.iter().find(|u| u.name == name))
+                    .map(|u| u.lines.iter().map(|l| l.roll(dice)).collect())
+                    .unwrap_or_default();
                 self.note(&format!("became {name}"));
             }
             None => {
@@ -721,10 +842,617 @@ impl Session {
         self.orb = None;
         self.essence = None;
         self.essence_use = None;
+        self.desecration = None;
+        self.reveal = None;
         self.rule = Rule::default();
         self.steps.clear();
         self.log.pop();
         true
+    }
+
+    fn keep_for_undo(&mut self) {
+        self.undo.push(Before {
+            item: self.item.clone(),
+            omens: self.omens.clone(),
+            used: self.used.clone(),
+        });
+    }
+
+    /// What the Vaal Orb or Architect's Orb in use can do, each with its
+    /// chance in percent.
+    pub fn outcomes(&self) -> Vec<(Outcome, f64)> {
+        match self.orb.map(|o| o.kind) {
+            Some(OrbKind::Vaal) => vaal::vaal_outcomes(
+                &self.base.class,
+                self.item.rarity == Rarity::Unique,
+                self.rule.always_changes,
+            ),
+            Some(OrbKind::Architect) => vaal::architect_outcomes(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Ends the outcome step with `outcome` (one of [`Session::outcomes`]).
+    pub fn pick_outcome(
+        &mut self,
+        outcome: Outcome,
+        data: &CraftData,
+        coe: &CoeData,
+        pool: &[Entry],
+        dice: &mut Dice,
+    ) -> Result<(), String> {
+        if self.ask() != Ask::Outcome {
+            return Err("No Vaal Orb is in use".into());
+        }
+        if !self.outcomes().iter().any(|(o, _)| *o == outcome) {
+            return Err("That can't happen to this item".into());
+        }
+        let vaal = self.orb.is_some_and(|o| o.kind == OrbKind::Vaal);
+        self.steps.remove(0);
+        let mut then = Vec::new();
+        match outcome {
+            Outcome::NoChange => self.note("no change"),
+            Outcome::Reroll(n) => {
+                self.note(&match n {
+                    1 => "a modifier replaced".to_owned(),
+                    n => format!("{n} modifiers replaced"),
+                });
+                for _ in 0..n {
+                    then.extend([Step::Remove, Step::Add]);
+                }
+            }
+            Outcome::Enchant => {
+                if self.enchants(data, coe).is_empty() {
+                    self.note("no corruption enchantment fits the item");
+                } else {
+                    then.push(Step::Enchant);
+                }
+            }
+            Outcome::Extra(Extra::Socket) => {
+                self.item.added_sockets += 1;
+                self.note("a socket added past its limit");
+            }
+            Outcome::Extra(Extra::Quality) => {
+                self.note("its quality changed by up to 10% (not simulated)");
+            }
+            Outcome::Extra(Extra::Nothing) => self.note("no change (it can't hold a socket)"),
+            Outcome::Values => {
+                for line in &mut self.item.unique_lines {
+                    line.scale(dice.roll(vaal::WILD_DIVINE.0, vaal::WILD_DIVINE.1));
+                }
+                self.note("its modifiers' rolls scaled");
+            }
+            Outcome::Destroyed => {
+                self.item.destroyed = true;
+                self.note("destroyed the item");
+            }
+        }
+        if vaal {
+            then.push(Step::Corrupt);
+        }
+        then.append(&mut self.steps);
+        self.steps = then;
+        self.advance(data, pool);
+        Ok(())
+    }
+
+    /// Picks the outcome by the chances.
+    pub fn roll_outcome(
+        &mut self,
+        data: &CraftData,
+        coe: &CoeData,
+        pool: &[Entry],
+        dice: &mut Dice,
+    ) -> Option<Outcome> {
+        let outcomes = self.outcomes();
+        // In ten-thousandths, so thirds and twelfths add up.
+        let weights: Vec<u64> = outcomes
+            .iter()
+            .map(|(_, c)| (c * 100.0).round() as u64)
+            .collect();
+        let mut at = dice.below(weights.iter().sum());
+        let picked = outcomes.iter().zip(&weights).find_map(|(o, &w)| {
+            if at < w {
+                Some(o.0)
+            } else {
+                at -= w;
+                None
+            }
+        })?;
+        self.pick_outcome(picked, data, coe, pool, dice).ok()?;
+        Some(picked)
+    }
+
+    /// The corruption enchantments the item could get now: the base's own
+    /// (Craft of Exile's list, by its weights), up to the item's level,
+    /// none of a kind it has.
+    pub fn enchants<'a>(&self, data: &'a CraftData, coe: &CoeData) -> Vec<Entry<'a>> {
+        let taken: Vec<&str> = self
+            .item
+            .enchants
+            .iter()
+            .flat_map(|m| m.families.iter().map(String::as_str))
+            .collect();
+        coe.mods_of(&self.base.id)
+            .iter()
+            .filter(|(id, _)| coe.kind_of(id) == ModKind::Corruption)
+            .filter_map(|(id, weight)| {
+                let m = data.mod_by_id(id)?;
+                (m.enchant
+                    && m.level <= self.item.item_level
+                    && !m.families.iter().any(|f| taken.contains(&f.as_str())))
+                .then_some(Entry {
+                    m,
+                    weight: *weight,
+                    tags: &[],
+                })
+            })
+            .collect()
+    }
+
+    /// Adds the corruption enchantment `m` (of [`Session::enchants`]).
+    pub fn add_enchant(
+        &mut self,
+        m: &ModDef,
+        data: &CraftData,
+        coe: &CoeData,
+        pool: &[Entry],
+        d: &Descriptions,
+        dice: &mut Dice,
+    ) -> Result<(), String> {
+        if self.ask() != Ask::Enchant {
+            return Err("No enchantment is being added".into());
+        }
+        if !self.enchants(data, coe).iter().any(|e| e.m.id == m.id) {
+            return Err("That enchantment can't be added".into());
+        }
+        let e = enchant_mod(m, dice, d);
+        self.note(&format!("enchanted with {}", described(&e)));
+        self.item.enchants.push(e);
+        self.steps.remove(0);
+        self.advance(data, pool);
+        Ok(())
+    }
+
+    /// Adds an enchantment picked by the weights.
+    pub fn roll_enchant(
+        &mut self,
+        data: &CraftData,
+        coe: &CoeData,
+        pool: &[Entry],
+        d: &Descriptions,
+        dice: &mut Dice,
+    ) -> Option<String> {
+        let entries = self.enchants(data, coe);
+        let picked = pool::pick(&entries, dice.below(pool::total_weight(&entries)))?;
+        self.add_enchant(picked.m, data, coe, pool, d, dice).ok()?;
+        Some(picked.m.id.clone())
+    }
+
+    /// Why the Orb of Sacrifice `slot`'s can't be used now, or `None`.
+    pub fn sacrifice_refuses(&self, slot: super::coe::BoneSlot, coe: &CoeData) -> Option<String> {
+        if self.item.destroyed {
+            return Some("The item was destroyed".into());
+        }
+        if coe.bone_slot(&self.base.id) != Some(slot) {
+            return Some(format!("Can't be used on {}", self.base.class));
+        }
+        if self.item.rarity != Rarity::Rare {
+            return Some("Needs a Rare item".into());
+        }
+        if self.upgradable(coe).is_empty() {
+            return Some("No corruption enchantment it can upgrade".into());
+        }
+        None
+    }
+
+    /// The enchantments an Orb of Sacrifice can upgrade: their places, and
+    /// what each becomes.
+    fn upgradable(&self, coe: &CoeData) -> Vec<(usize, String)> {
+        self.item
+            .enchants
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| Some((i, coe.corruption_upgrades.get(e.id.as_deref()?)?.clone())))
+            .collect()
+    }
+
+    /// Uses an Orb of Sacrifice (`def`, the game's): an enchantment
+    /// upgraded (one of them at random, rolled anew), then a mod removed
+    /// (picked, or rolled).
+    #[allow(clippy::too_many_arguments)]
+    pub fn use_sacrifice(
+        &mut self,
+        def: &CurrencyDef,
+        slot: super::coe::BoneSlot,
+        data: &CraftData,
+        coe: &CoeData,
+        pool: &[Entry],
+        d: &Descriptions,
+        dice: &mut Dice,
+    ) -> Result<(), String> {
+        if !self.steps.is_empty() {
+            return Err("Finish the orb in use first".into());
+        }
+        if let Some(why) = self.sacrifice_refuses(slot, coe) {
+            return Err(why);
+        }
+        let choices: Vec<(usize, &ModDef)> = self
+            .upgradable(coe)
+            .into_iter()
+            .filter_map(|(i, id)| Some((i, data.mod_by_id(&id)?)))
+            .collect();
+        let Some(&(at, upgrade)) = choices.get(dice.below(choices.len() as u64) as usize) else {
+            return Err("The game's files don't have the upgraded enchantment".into());
+        };
+        self.keep_for_undo();
+        self.essence = Some(def.name.clone());
+        self.spend(def.name.clone(), &[], data);
+        let e = enchant_mod(upgrade, dice, d);
+        self.note(&format!("upgraded to {}", described(&e)));
+        self.item.enchants[at] = e;
+        self.steps = vec![Step::Remove];
+        self.advance(data, pool);
+        Ok(())
+    }
+
+    /// Why `bone` can't be used now, or `None`.
+    pub fn bone_refuses(&self, bone: Bone, coe: &CoeData) -> Option<String> {
+        if self.item.destroyed {
+            return Some("The item was destroyed".into());
+        }
+        if self.item.corrupted {
+            return Some("The item is corrupted".into());
+        }
+        if coe.bone_slot(&self.base.id) != Some(bone.slot) {
+            return Some(format!("Can't be used on {}", self.base.class));
+        }
+        if self.item.rarity != Rarity::Rare {
+            return Some("Needs a Rare item".into());
+        }
+        if let Some(max) = bone.max_item_level()
+            && self.item.item_level > max
+        {
+            return Some(format!("Takes items of level {max} at most"));
+        }
+        if self.item.desecrated() {
+            return Some("The item already has a desecrated modifier".into());
+        }
+        None
+    }
+
+    /// Uses `bone` (`def`, the game's) with the active desecration omens:
+    /// see [`super::abyss`].
+    pub fn use_bone(
+        &mut self,
+        def: &CurrencyDef,
+        bone: Bone,
+        data: &CraftData,
+        coe: &CoeData,
+        pool: &[Entry],
+    ) -> Result<(), String> {
+        if !self.steps.is_empty() {
+            return Err("Finish the orb in use first".into());
+        }
+        if let Some(why) = self.bone_refuses(bone, coe) {
+            return Err(why);
+        }
+        let mut omens: Vec<OmenKind> = self
+            .omens
+            .iter()
+            .copied()
+            .filter(|o| o.target() == Target::Desecration)
+            // The lords' omens are for weapons and jewellery.
+            .filter(|o| o.lich().is_none() || bone.slot != super::coe::BoneSlot::Rib)
+            .collect();
+        let mut veil = Veil {
+            min_level: bone.min_level(),
+            lich: omens.iter().find_map(|o| o.lich()),
+            otherworldly: bone.tier == abyss::BoneTier::Altered,
+        };
+        let mark = self.item.mods.iter().position(|m| {
+            !m.fractured
+                && m.id
+                    .as_deref()
+                    .is_some_and(|id| abyss::ABYSS_MARKS.contains(&id))
+        });
+        let putrefy = mark.is_none() && omens.contains(&OmenKind::Putrefaction);
+        let mut side_only = None;
+        let mut steps = Vec::new();
+        if let Some(at) = mark {
+            // The Mark is replaced: its side, and mods of 40% of the item's
+            // level or more. Necromancy isn't asked.
+            omens.retain(|o| o.side().is_none() && *o != OmenKind::Putrefaction);
+            veil.min_level = veil.min_level.max(self.item.item_level * 2 / 5);
+            side_only = Some(self.item.mods[at].affix);
+        } else if !putrefy {
+            omens.retain(|o| *o != OmenKind::Putrefaction);
+            side_only = omens.iter().find_map(|o| o.side());
+            let full = |a: Affix| {
+                self.item.mods.iter().filter(|m| m.affix == a).count() >= pool::slots(true)
+            };
+            let needs_room = match side_only {
+                Some(a) => full(a),
+                None => full(Affix::Prefix) && full(Affix::Suffix),
+            };
+            if needs_room {
+                let can = self
+                    .item
+                    .removable()
+                    .into_iter()
+                    .any(|i| side_only.is_none_or(|a| self.item.mods[i].affix == a));
+                if !can {
+                    return Err("No modifier can be removed to make room".into());
+                }
+                steps.push(Step::Remove);
+            }
+        }
+        self.keep_for_undo();
+        self.essence = Some(def.name.clone());
+        self.rule = Rule {
+            remove_only: side_only,
+            ..Rule::default()
+        };
+        self.spend(def.name.clone(), &omens, data);
+        if let Some(at) = mark {
+            let gone = self.item.mods.remove(at);
+            self.note(&format!("replaced {}", described(&gone)));
+        }
+        if putrefy {
+            self.item.mods.retain(|m| m.fractured);
+            for side in [Affix::Prefix, Affix::Suffix] {
+                let room = pool::slots(true)
+                    .saturating_sub(self.item.mods.iter().filter(|m| m.affix == side).count());
+                for _ in 0..room {
+                    self.item.mods.push(unrevealed(side, veil));
+                }
+            }
+            self.item.mods.sort_by_key(|m| m.affix == Affix::Suffix);
+            self.item.corrupted = true;
+            self.note("every modifier replaced by an Unrevealed one; corrupted");
+        } else {
+            steps.extend([Step::Side, Step::Veil]);
+        }
+        self.desecration = Some(DesecrationUse {
+            veil,
+            side_only,
+            side: None,
+        });
+        self.steps = steps;
+        self.advance(data, pool);
+        Ok(())
+    }
+
+    /// The sides a desecration's Unrevealed mod can go on now (both, when
+    /// it is asked).
+    pub fn pick_side(
+        &mut self,
+        side: Affix,
+        data: &CraftData,
+        pool: &[Entry],
+    ) -> Result<(), String> {
+        if self.ask() != Ask::Side {
+            return Err("No side is being picked".into());
+        }
+        if let Some(d) = &mut self.desecration {
+            d.side = Some(side);
+        }
+        self.steps.remove(0);
+        self.advance(data, pool);
+        Ok(())
+    }
+
+    /// Picks the side evenly.
+    pub fn roll_side(
+        &mut self,
+        data: &CraftData,
+        pool: &[Entry],
+        dice: &mut Dice,
+    ) -> Option<Affix> {
+        let side = if dice.below(2) == 0 {
+            Affix::Prefix
+        } else {
+            Affix::Suffix
+        };
+        self.pick_side(side, data, pool).ok()?;
+        Some(side)
+    }
+
+    /// Whether a mod is waiting to be revealed (and nothing is in use).
+    pub fn can_reveal(&self) -> bool {
+        self.steps.is_empty()
+            && !self.item.destroyed
+            && self.item.mods.iter().any(|m| m.veil.is_some())
+    }
+
+    /// Starts revealing the first Unrevealed mod at the Well of Souls,
+    /// with an active Omen of Abyssal Echoes (used up).
+    pub fn start_reveal(&mut self, data: &CraftData, coe: &CoeData) -> Result<(), String> {
+        if !self.steps.is_empty() {
+            return Err("Finish the orb in use first".into());
+        }
+        let Some(index) = self.item.mods.iter().position(|m| m.veil.is_some()) else {
+            return Err("No modifier is Unrevealed".into());
+        };
+        let side = self.item.mods[index].affix;
+        let veil = self.item.mods[index].veil.unwrap_or_default();
+        let taken: Vec<&str> = self
+            .item
+            .mods
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i != index)
+            .flat_map(|(_, m)| m.families.iter().map(String::as_str))
+            .collect();
+        let offers: Vec<RevealOffer> = coe
+            .mods_of(&self.base.id)
+            .iter()
+            .filter_map(|(id, weight)| {
+                let (desecrated, lich) = match coe.kind_of(id) {
+                    ModKind::Affix => (false, None),
+                    ModKind::Desecrated { lich } => (true, lich),
+                    ModKind::Otherworldly if veil.otherworldly => (false, None),
+                    _ => return None,
+                };
+                let m = data.mod_by_id(id)?;
+                (!m.enchant
+                    && m.affix == side
+                    && m.level <= self.item.item_level
+                    && m.level >= veil.min_level
+                    && !m.families.iter().any(|f| taken.contains(&f.as_str())))
+                .then(|| RevealOffer {
+                    id: id.clone(),
+                    weight: *weight,
+                    desecrated,
+                    lich,
+                })
+            })
+            .collect();
+        let omens: Vec<OmenKind> = self
+            .omens
+            .iter()
+            .copied()
+            .filter(|o| o.target() == Target::Reveal)
+            .collect();
+        self.keep_for_undo();
+        let rolls_left = if omens.is_empty() { 1 } else { 2 };
+        self.spend_counting("Revealed at the Well of Souls".into(), false, &omens, data);
+        self.reveal = Some(RevealUse {
+            index,
+            offers,
+            lich: veil.lich,
+            options: Vec::new(),
+            rolls_left,
+        });
+        self.steps = vec![Step::Reveal];
+        Ok(())
+    }
+
+    /// The mods the reveal can offer (all of them, before the options are
+    /// rolled; the options, after).
+    pub fn reveal_offers<'a>(&self, data: &'a CraftData) -> Vec<abyss::Offer<'a>> {
+        let Some(r) = &self.reveal else {
+            return Vec::new();
+        };
+        r.offers
+            .iter()
+            .filter(|o| r.options.is_empty() || r.options.contains(&o.id))
+            .filter_map(|o| {
+                Some(abyss::Offer {
+                    m: data.mod_by_id(&o.id)?,
+                    weight: o.weight,
+                    desecrated: o.desecrated,
+                    lich: o.lich,
+                })
+            })
+            .collect()
+    }
+
+    /// How many more times the reveal's options can be rolled.
+    pub fn reveal_rolls_left(&self) -> u8 {
+        self.reveal.as_ref().map_or(0, |r| r.rolls_left)
+    }
+
+    /// Whether the options were rolled (else every mod that could be
+    /// offered is listed).
+    pub fn reveal_rolled(&self) -> bool {
+        self.reveal.as_ref().is_some_and(|r| !r.options.is_empty())
+    }
+
+    /// Rolls the reveal's three options (three more, the second time).
+    pub fn roll_reveal(&mut self, data: &CraftData, dice: &mut Dice) -> Result<(), String> {
+        let Some(r) = &self.reveal else {
+            return Err("Nothing is being revealed".into());
+        };
+        if r.rolls_left == 0 {
+            return Err("The options can't be rolled again".into());
+        }
+        let all: Vec<abyss::Offer> = r
+            .offers
+            .iter()
+            .filter_map(|o| {
+                Some(abyss::Offer {
+                    m: data.mod_by_id(&o.id)?,
+                    weight: o.weight,
+                    desecrated: o.desecrated,
+                    lich: o.lich,
+                })
+            })
+            .collect();
+        let picked: Vec<String> = abyss::roll_options(&all, r.lich, dice)
+            .into_iter()
+            .map(|m| m.id.clone())
+            .collect();
+        let rolled_again = !r.options.is_empty();
+        if let Some(r) = &mut self.reveal {
+            for id in picked {
+                if !r.options.contains(&id) {
+                    r.options.push(id);
+                }
+            }
+            r.rolls_left -= 1;
+        }
+        if rolled_again {
+            self.note("options rolled again");
+        }
+        Ok(())
+    }
+
+    /// Reveals the Unrevealed mod as `m` (one of [`Session::reveal_offers`]).
+    pub fn reveal(
+        &mut self,
+        m: &ModDef,
+        data: &CraftData,
+        pool: &[Entry],
+        d: &Descriptions,
+        dice: &mut Dice,
+    ) -> Result<(), String> {
+        if self.ask() != Ask::Reveal {
+            return Err("Nothing is being revealed".into());
+        }
+        if !self.reveal_offers(data).iter().any(|o| o.m.id == m.id) {
+            return Err(format!("{} isn't offered", m.name));
+        }
+        let Some(index) = self.reveal.as_ref().map(|r| r.index) else {
+            return Err("Nothing is being revealed".into());
+        };
+        let fractured = self.item.mods[index].fractured;
+        self.item.mods.remove(index);
+        let values: Vec<i64> = m.stats.iter().map(|s| dice.roll(s.min, s.max)).collect();
+        self.item.add(m, &values, d);
+        let mut shown = m.name.clone();
+        if let Some(x) = self
+            .item
+            .mods
+            .iter_mut()
+            .find(|x| x.id.as_deref() == Some(m.id.as_str()) && !x.desecrated)
+        {
+            x.desecrated = true;
+            x.fractured = fractured;
+            shown = described(x);
+        }
+        self.note(&format!("revealed {shown}"));
+        self.steps.remove(0);
+        self.advance(data, pool);
+        Ok(())
+    }
+
+    /// Rolls the options if they weren't, then picks one of them evenly
+    /// (the game shows them; which is best is the person's to say).
+    pub fn roll_reveal_pick(
+        &mut self,
+        data: &CraftData,
+        pool: &[Entry],
+        d: &Descriptions,
+        dice: &mut Dice,
+    ) -> Option<String> {
+        if !self.reveal_rolled() {
+            self.roll_reveal(data, dice).ok()?;
+        }
+        let offers = self.reveal_offers(data);
+        let m = offers.get(dice.below(offers.len() as u64) as usize)?.m;
+        self.reveal(m, data, pool, d, dice).ok()?;
+        Some(m.id.clone())
     }
 
     /// Back to the item as it came (no omen active).
@@ -734,6 +1462,46 @@ impl Session {
 
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
+    }
+}
+
+/// An Unrevealed mod of `side`, as a bone leaves it.
+fn unrevealed(side: Affix, veil: Veil) -> pool::ItemMod {
+    pool::ItemMod {
+        id: None,
+        affix: side,
+        name: String::new(),
+        families: Vec::new(),
+        lines: vec![format!("Unrevealed {} modifier", side_word(side))],
+        values: Vec::new(),
+        fractured: false,
+        crafted: false,
+        desecrated: true,
+        veil: Some(veil),
+    }
+}
+
+fn side_word(a: Affix) -> &'static str {
+    match a {
+        Affix::Prefix => "prefix",
+        Affix::Suffix => "suffix",
+    }
+}
+
+/// A corruption enchantment, rolled.
+fn enchant_mod(m: &ModDef, dice: &mut Dice, d: &Descriptions) -> pool::ItemMod {
+    let values: Vec<i64> = m.stats.iter().map(|s| dice.roll(s.min, s.max)).collect();
+    pool::ItemMod {
+        id: Some(m.id.clone()),
+        affix: m.affix,
+        name: m.name.clone(),
+        families: m.families.clone(),
+        lines: super::orbs::lines_of(m, &values, d),
+        values,
+        fractured: false,
+        crafted: false,
+        desecrated: false,
+        veil: None,
     }
 }
 
@@ -813,6 +1581,7 @@ mod tests {
                 min,
                 max,
             }],
+            enchant: false,
         };
         let data = CraftData {
             mods: vec![
@@ -838,6 +1607,7 @@ mod tests {
             orb_levels: vec![],
             omens: vec![],
             essences: vec![],
+            currencies: vec![],
         };
         let mut coe = CoeData::default();
         coe.base_class.insert("Ring1".into(), 1);
@@ -862,6 +1632,9 @@ mod tests {
                 corrupted: false,
                 unique: None,
                 destroyed: false,
+                enchants: Vec::new(),
+                added_sockets: 0,
+                unique_lines: Vec::new(),
             },
             data.bases[0].clone(),
         )
@@ -877,20 +1650,34 @@ mod tests {
             s.chance_uniques(),
             ["Blackheart", "Icefang Orbit", "Prized Pain", "Venopuncture"]
         );
+        let uniques = crate::craft::uniques::parse_pob(
+            "[[\nBlackheart\nIron Ring\nImplicits: 1\n+(2-4) to all Attributes\n(10-20)% increased Chaos Damage\n]]",
+        );
+        let mut dice = Dice::new(5);
         // Nothing to pick before the orb is used.
-        assert!(s.chance(Some("Blackheart"), &data, &pool).is_err());
+        assert!(
+            s.chance(Some("Blackheart"), &uniques, &data, &pool, &mut dice)
+                .is_err()
+        );
         s.use_orb(chance, &data, &pool).unwrap();
         assert_eq!(s.ask(), Ask::Chance);
         // Another base's unique isn't an outcome.
-        assert!(s.chance(Some("Headhunter"), &data, &pool).is_err());
-        s.chance(Some("Blackheart"), &data, &pool).unwrap();
+        assert!(
+            s.chance(Some("Headhunter"), &uniques, &data, &pool, &mut dice)
+                .is_err()
+        );
+        s.chance(Some("Blackheart"), &uniques, &data, &pool, &mut dice)
+            .unwrap();
+        // Its own mods (PoB's list), rolled; the implicit is the base's.
+        assert_eq!(s.item.unique_lines.len(), 1);
+        assert!((10..=20).contains(&s.item.unique_lines[0].values[0]));
         assert_eq!(s.ask(), Ask::Orb, "the orb is done");
         assert_eq!(
             (s.item.rarity, s.item.unique.as_deref()),
             (Rarity::Unique, Some("Blackheart"))
         );
         assert_eq!(s.log, ["Orb of Chance: became Blackheart"]);
-        // A unique takes no more orbs here.
+        // A unique takes no more orbs here (but a Vaal Orb).
         for kind in [OrbKind::Chance, OrbKind::Transmutation, OrbKind::Exalted] {
             assert!(
                 s.use_orb(Orb::new(kind, Tier::Normal), &data, &pool)
@@ -904,7 +1691,7 @@ mod tests {
             (Rarity::Normal, None)
         );
         s.use_orb(chance, &data, &pool).unwrap();
-        s.chance(None, &data, &pool).unwrap();
+        s.chance(None, &uniques, &data, &pool, &mut dice).unwrap();
         assert!(s.item.destroyed);
         assert_eq!(s.log, ["Orb of Chance: destroyed the item"]);
         assert_eq!(
@@ -1064,12 +1851,12 @@ mod tests {
         assert!((10..=19).contains(&s.item.mods[0].values[0]));
         s.done(&data, &pool);
         assert_eq!(s.ask(), Ask::Orb);
-        assert_eq!(orbs().len(), 20);
+        assert_eq!(orbs().len(), 22);
     }
 
     /// The setup with every omen named, the elemental resistances and life
     /// tagged, and a rare ring holding `ids`.
-    fn omen_setup(ids: &[&str]) -> (CraftData, CoeData, Descriptions, CraftItem) {
+    pub(super) fn omen_setup(ids: &[&str]) -> (CraftData, CoeData, Descriptions, CraftItem) {
         use crate::craft::CurrencyDef;
         let (mut data, mut coe, d) = setup();
         data.omens = OmenKind::ALL
@@ -1105,6 +1892,9 @@ mod tests {
             corrupted: false,
             unique: None,
             destroyed: false,
+            enchants: Vec::new(),
+            added_sockets: 0,
+            unique_lines: Vec::new(),
         };
         for id in ids {
             let m = data.mod_by_id(id).unwrap().clone();
@@ -1502,5 +2292,405 @@ mod tests {
             .find(|m| m.id.as_deref() == Some("Fire1"))
             .unwrap();
         assert!(fire.crafted && fire.fractured);
+    }
+}
+
+#[cfg(test)]
+mod corruption_and_desecration {
+    use super::*;
+    use crate::craft::coe::{BoneSlot, Lich};
+    use crate::craft::orbs::Tier;
+    use crate::craft::{CurrencyDef, StatRange};
+
+    fn def(id: &str, name: &str) -> CurrencyDef {
+        CurrencyDef {
+            id: id.into(),
+            name: name.into(),
+            text: String::new(),
+        }
+    }
+
+    fn extra(id: &str, affix: Affix, level: u32, family: &str, enchant: bool) -> ModDef {
+        ModDef {
+            id: id.into(),
+            name: id.into(),
+            affix,
+            level,
+            families: vec![family.into()],
+            stats: vec![StatRange {
+                id: format!("{family}_stat"),
+                min: 1,
+                max: 3,
+            }],
+            enchant,
+        }
+    }
+
+    /// The omen setup with desecrated mods (one Ulaman's), corruption
+    /// enchantments (one an Orb of Sacrifice upgrades), the Mark of the
+    /// Abyssal Lord, and the ring's class a jewellery one.
+    fn setup(ids: &[&str]) -> (CraftData, CoeData, Descriptions, CraftItem) {
+        let (mut data, mut coe, d, item) = super::tests::omen_setup(ids);
+        data.mods.extend([
+            extra("AbyssUlamanPrefix", Affix::Prefix, 1, "Ulaman", false),
+            extra("AbyssPlainSuffix", Affix::Suffix, 1, "AbyssSuffix", false),
+            extra("AbyssHighPrefix", Affix::Prefix, 60, "AbyssHigh", false),
+            extra("CorruptFire", Affix::Prefix, 1, "CorruptFire", true),
+            extra("CorruptCold", Affix::Prefix, 1, "CorruptCold", true),
+            extra("UpgradeFire", Affix::Prefix, 1, "CorruptFire", true),
+            extra("EssenceAbyssSuffix", Affix::Suffix, 1, "AbyssMark", false),
+        ]);
+        let kinds = [
+            (
+                "AbyssUlamanPrefix",
+                ModKind::Desecrated {
+                    lich: Some(Lich::Ulaman),
+                },
+            ),
+            ("AbyssPlainSuffix", ModKind::Desecrated { lich: None }),
+            ("AbyssHighPrefix", ModKind::Desecrated { lich: None }),
+            ("CorruptFire", ModKind::Corruption),
+            ("CorruptCold", ModKind::Corruption),
+        ];
+        let list = coe.class_mods.get_mut(&1).unwrap();
+        for (id, kind) in kinds {
+            list.push((id.into(), 100));
+            coe.mod_kinds.insert(id.into(), kind);
+        }
+        coe.class_group.insert(1, 5);
+        coe.corruption_upgrades
+            .insert("CorruptFire".into(), "UpgradeFire".into());
+        (data, coe, d, item)
+    }
+
+    const FULL: [&str; 6] = ["Life1", "Mana1", "Armour1", "Str1", "Fire1", "Cold1"];
+
+    fn collarbone() -> (CurrencyDef, Bone) {
+        let bone = Bone {
+            tier: abyss::BoneTier::Preserved,
+            slot: BoneSlot::Collarbone,
+        };
+        (def(&bone.id(), "Preserved Collarbone"), bone)
+    }
+
+    #[test]
+    fn a_vaal_orb_replaces_mods_as_chaos_orbs_then_corrupts() {
+        let (data, coe, d, item) = setup(&["Life1", "Str1", "Fire1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let mut dice = Dice::new(9);
+        let vaal = Orb::new(OrbKind::Vaal, Tier::Normal);
+        // Architect's Orb takes only corrupted items.
+        let architect = Orb::new(OrbKind::Architect, Tier::Normal);
+        assert_eq!(
+            s.item.refuses(architect, &data).as_deref(),
+            Some("Needs a corrupted item")
+        );
+        s.use_orb(vaal, &data, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Outcome);
+        let outcomes = s.outcomes();
+        assert_eq!(outcomes.len(), 6);
+        // A ring holds no socket.
+        assert!(
+            s.pick_outcome(Outcome::Extra(Extra::Socket), &data, &coe, &pool, &mut dice)
+                .is_err()
+        );
+        s.pick_outcome(Outcome::Reroll(2), &data, &coe, &pool, &mut dice)
+            .unwrap();
+        for _ in 0..2 {
+            assert_eq!(s.ask(), Ask::Remove);
+            s.roll_mod(&data, &pool, &mut dice).unwrap();
+            assert_eq!(s.ask(), Ask::Add);
+            s.roll_add(&data, &pool, &d, &mut dice).unwrap();
+        }
+        assert_eq!(s.ask(), Ask::Orb);
+        assert!(s.item.corrupted);
+        assert_eq!(s.item.mods.len(), 3);
+        assert!(s.log[0].starts_with("Vaal Orb: 2 modifiers replaced; removed"));
+        // Corrupted: no more Vaal Orbs, but Architect's Orb.
+        assert!(s.use_orb(vaal, &data, &pool).is_err());
+        s.use_orb(architect, &data, &pool).unwrap();
+        assert_eq!(s.outcomes().len(), 2);
+        s.pick_outcome(Outcome::Enchant, &data, &coe, &pool, &mut dice)
+            .unwrap();
+        assert_eq!(s.ask(), Ask::Enchant);
+        assert_eq!(s.enchants(&data, &coe).len(), 2);
+        s.roll_enchant(&data, &coe, &pool, &d, &mut dice).unwrap();
+        assert_eq!((s.ask(), s.item.enchants.len()), (Ask::Orb, 1));
+        // A second one is of another kind.
+        let taken = s.item.enchants[0].id.clone().unwrap();
+        assert!(!s.enchants(&data, &coe).iter().any(|e| e.m.id == taken));
+        // Undo takes the whole orb back.
+        assert!(s.undo());
+        assert!(s.item.enchants.is_empty() && s.item.corrupted);
+    }
+
+    #[test]
+    fn an_omen_of_corruption_always_changes_the_item_and_uniques_scale() {
+        let (data, coe, _, mut item) = setup(&[]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        item.rarity = Rarity::Unique;
+        item.unique_lines = crate::craft::uniques::parse_pob("[[\nX\nIron Ring\n(10-20)% more\n]]")
+            [0]
+        .lines
+        .iter()
+        .map(|l| crate::craft::uniques::Rolled {
+            def: l.clone(),
+            values: vec![100],
+        })
+        .collect();
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::Corruption, &data);
+        s.use_orb(Orb::new(OrbKind::Vaal, Tier::Normal), &data, &pool)
+            .unwrap();
+        assert!(s.omens.is_empty(), "used up");
+        let outcomes: Vec<Outcome> = s.outcomes().into_iter().map(|(o, _)| o).collect();
+        assert_eq!(
+            outcomes,
+            [
+                Outcome::Values,
+                Outcome::Enchant,
+                Outcome::Extra(Extra::Nothing)
+            ]
+        );
+        let mut dice = Dice::new(1);
+        s.pick_outcome(Outcome::Values, &data, &coe, &pool, &mut dice)
+            .unwrap();
+        assert!((78..=122).contains(&s.item.unique_lines[0].values[0]));
+        assert!(s.item.corrupted);
+    }
+
+    #[test]
+    fn a_bone_makes_room_on_a_full_item_then_the_reveal_offers_three() {
+        let (data, coe, d, item) = setup(&FULL);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let mut dice = Dice::new(4);
+        let (def, bone) = collarbone();
+        // A rib isn't for rings; a gnawed bone takes level 64 at most.
+        let rib = Bone {
+            tier: abyss::BoneTier::Preserved,
+            slot: BoneSlot::Rib,
+        };
+        assert_eq!(
+            s.bone_refuses(rib, &coe).as_deref(),
+            Some("Can't be used on Rings")
+        );
+        let gnawed = Bone {
+            tier: abyss::BoneTier::Gnawed,
+            ..bone
+        };
+        assert!(s.bone_refuses(gnawed, &coe).unwrap().contains("64"));
+        s.use_bone(&def, bone, &data, &coe, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Remove, "full: a mod goes first");
+        let prefix = s
+            .pick_candidates(&data)
+            .into_iter()
+            .find(|&i| s.item.mods[i].affix == Affix::Prefix)
+            .unwrap();
+        s.pick_mod(prefix, &data, &pool).unwrap();
+        // Only the prefix side is free: no side to pick.
+        assert_eq!(s.ask(), Ask::Orb);
+        let veiled: Vec<&pool::ItemMod> = s.item.mods.iter().filter(|m| m.veil.is_some()).collect();
+        assert_eq!(veiled.len(), 1);
+        assert_eq!(veiled[0].affix, Affix::Prefix);
+        assert!(s.bone_refuses(bone, &coe).unwrap().contains("desecrated"));
+        // The reveal: desecrated and the base's own prefixes, none taken.
+        assert!(s.can_reveal());
+        s.start_reveal(&data, &coe).unwrap();
+        assert_eq!(s.ask(), Ask::Reveal);
+        let offered: Vec<String> = s
+            .reveal_offers(&data)
+            .iter()
+            .map(|o| o.m.id.clone())
+            .collect();
+        assert!(offered.contains(&"AbyssUlamanPrefix".to_owned()));
+        assert!(offered.contains(&"AbyssHighPrefix".to_owned()));
+        assert!(!offered.iter().any(|id| id.contains("Suffix")));
+        s.roll_reveal(&data, &mut dice).unwrap();
+        assert_eq!(s.reveal_rolls_left(), 0);
+        let options = s.reveal_offers(&data);
+        assert!(!options.is_empty() && options.len() <= 3);
+        assert!(options.iter().any(|o| o.desecrated));
+        let pick = options[0].m;
+        s.reveal(pick, &data, &pool, &d, &mut dice).unwrap();
+        assert_eq!(s.ask(), Ask::Orb);
+        let revealed = s
+            .item
+            .mods
+            .iter()
+            .find(|m| m.id.as_deref() == Some(pick.id.as_str()))
+            .unwrap();
+        assert!(revealed.desecrated && revealed.veil.is_none());
+        assert!(!s.can_reveal());
+        assert!(s.log.last().unwrap().contains("revealed"));
+        assert!(!s.used.iter().any(|(n, _)| n.contains("Well")), "free");
+    }
+
+    #[test]
+    fn necromancy_lords_and_echoes_shape_the_desecration() {
+        let (data, coe, _, item) = setup(&["Life1", "Mana1", "Armour1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let mut dice = Dice::new(2);
+        let (def, bone) = collarbone();
+        s.toggle_omen(OmenKind::SinistralNecromancy, &data);
+        s.toggle_omen(OmenKind::Sovereign, &data);
+        s.use_bone(&def, bone, &data, &coe, &pool).unwrap();
+        // Prefixes are full: a prefix goes.
+        assert_eq!(s.ask(), Ask::Remove);
+        assert!(
+            s.pick_candidates(&data)
+                .iter()
+                .all(|&i| s.item.mods[i].affix == Affix::Prefix)
+        );
+        s.roll_mod(&data, &pool, &mut dice).unwrap();
+        assert_eq!(s.ask(), Ask::Orb);
+        assert!(s.omens.is_empty());
+        s.toggle_omen(OmenKind::AbyssalEchoes, &data);
+        s.start_reveal(&data, &coe).unwrap();
+        assert_eq!(s.reveal_rolls_left(), 2);
+        s.roll_reveal(&data, &mut dice).unwrap();
+        // The Sovereign's lord is always offered.
+        assert!(
+            s.reveal_offers(&data)
+                .iter()
+                .any(|o| o.m.id == "AbyssUlamanPrefix")
+        );
+        s.roll_reveal(&data, &mut dice).unwrap();
+        assert!(s.roll_reveal(&data, &mut dice).is_err());
+        assert!(s.reveal_offers(&data).len() <= 6);
+        s.roll_reveal_pick(&data, &pool, &Descriptions::new(vec![]), &mut dice)
+            .unwrap();
+        assert_eq!(s.ask(), Ask::Orb);
+    }
+
+    #[test]
+    fn a_free_choice_of_side_is_asked() {
+        let (data, coe, _, item) = setup(&["Life1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let (def, bone) = collarbone();
+        s.use_bone(&def, bone, &data, &coe, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Side);
+        s.pick_side(Affix::Suffix, &data, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Orb);
+        assert!(
+            s.item
+                .mods
+                .iter()
+                .any(|m| m.veil.is_some() && m.affix == Affix::Suffix)
+        );
+    }
+
+    #[test]
+    fn putrefaction_veils_every_slot_and_corrupts() {
+        let (data, coe, _, item) = setup(&["Life1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let (def, bone) = collarbone();
+        s.toggle_omen(OmenKind::Putrefaction, &data);
+        s.use_bone(&def, bone, &data, &coe, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Orb);
+        assert_eq!(s.item.mods.len(), 6);
+        assert!(s.item.mods.iter().all(|m| m.veil.is_some()));
+        assert!(s.item.corrupted);
+        // Revealed one at a time, corrupted or not.
+        assert!(s.start_reveal(&data, &coe).is_ok());
+    }
+
+    #[test]
+    fn the_mark_of_the_abyssal_lord_is_what_a_bone_replaces() {
+        let (data, coe, _, mut item) = setup(&FULL);
+        let d = Descriptions::new(vec![]);
+        item.mods.retain(|m| m.id.as_deref() != Some("Cold1"));
+        item.add(data.mod_by_id("EssenceAbyssSuffix").unwrap(), &[1], &d);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let (def, bone) = collarbone();
+        s.use_bone(&def, bone, &data, &coe, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Orb, "no removal asked");
+        assert!(
+            !s.item
+                .mods
+                .iter()
+                .any(|m| m.id.as_deref() == Some("EssenceAbyssSuffix"))
+        );
+        let veiled = s.item.mods.iter().find(|m| m.veil.is_some()).unwrap();
+        assert_eq!(veiled.affix, Affix::Suffix);
+        assert_eq!(veiled.veil.unwrap().min_level, 32, "40% of level 80");
+    }
+
+    #[test]
+    fn an_omen_of_light_removes_only_desecrated_mods() {
+        let (data, coe, _, item) = setup(&["Life1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let annul = Orb::new(OrbKind::Annulment, Tier::Normal);
+        s.toggle_omen(OmenKind::Light, &data);
+        assert_eq!(
+            s.use_orb(annul, &data, &pool).unwrap_err(),
+            "No desecrated modifier can be removed"
+        );
+        let (def, bone) = collarbone();
+        s.use_bone(&def, bone, &data, &coe, &pool).unwrap();
+        s.pick_side(Affix::Prefix, &data, &pool).unwrap();
+        s.use_orb(annul, &data, &pool).unwrap();
+        let can = s.pick_candidates(&data);
+        assert_eq!(can.len(), 1);
+        assert!(s.item.mods[can[0]].veil.is_some());
+    }
+
+    #[test]
+    fn an_orb_of_sacrifice_upgrades_an_enchantment_and_removes_a_mod() {
+        let (data, coe, d, item) = setup(&["Life1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = Session::new(item, data.bases[0].clone());
+        let mut dice = Dice::new(3);
+        let yaomac = def("Yaomac", "Yaomac's Orb of Sacrifice");
+        let kamasa = def("Kamasa", "Kamasa's Orb of Sacrifice");
+        assert!(
+            s.sacrifice_refuses(BoneSlot::Jawbone, &coe)
+                .unwrap()
+                .contains("Can't be used")
+        );
+        assert!(
+            s.sacrifice_refuses(BoneSlot::Collarbone, &coe)
+                .unwrap()
+                .contains("No corruption enchantment")
+        );
+        s.item.enchants.push(enchant_mod(
+            data.mod_by_id("CorruptFire").unwrap(),
+            &mut dice,
+            &d,
+        ));
+        s.item.corrupted = true;
+        assert!(
+            s.use_sacrifice(
+                &yaomac,
+                BoneSlot::Jawbone,
+                &data,
+                &coe,
+                &pool,
+                &d,
+                &mut dice
+            )
+            .is_err()
+        );
+        s.use_sacrifice(
+            &kamasa,
+            BoneSlot::Collarbone,
+            &data,
+            &coe,
+            &pool,
+            &d,
+            &mut dice,
+        )
+        .unwrap();
+        assert_eq!(s.item.enchants[0].id.as_deref(), Some("UpgradeFire"));
+        assert_eq!(s.ask(), Ask::Remove);
+        s.roll_mod(&data, &pool, &mut dice).unwrap();
+        assert_eq!((s.ask(), s.item.mods.len()), (Ask::Orb, 1));
+        assert_eq!(s.used, [("Kamasa's Orb of Sacrifice".to_owned(), 1)]);
     }
 }

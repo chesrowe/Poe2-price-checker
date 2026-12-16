@@ -16,7 +16,7 @@ use crate::icons;
 const FILE: &str = "craft.json";
 
 /// Bumped when the way a table is read changes.
-const LAYOUT: &str = "3";
+const LAYOUT: &str = "4";
 
 /// The environment variable that points Craft of Exile's client at another
 /// server (tests, the harness's stand-in).
@@ -69,4 +69,50 @@ pub fn load(game_dir: &str, cache_dir: &Path) -> Result<CraftData> {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn coe_url() -> String {
     std::env::var(COE_URL_VAR).unwrap_or_else(|_| pricer_core::craft::coe::SITE.to_owned())
+}
+
+/// Path of Building's list of uniques' mods (`Data/Uniques/*.lua` in its
+/// install `pob_dir`), for an Orb of Chance's unique. Empty when PoB isn't
+/// there: the unique is then priced by its name alone.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn pob_uniques(pob_dir: &Path) -> Vec<pricer_core::craft::uniques::UniqueDef> {
+    let dir = pob_dir.join("Data").join("Uniques");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "lua"))
+        .collect();
+    files.sort();
+    let uniques: Vec<_> = files
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .flat_map(|text| pricer_core::craft::uniques::parse_pob(&text))
+        .collect();
+    tracing::info!(count = uniques.len(), dir = %dir.display(), "read Path of Building's uniques");
+    uniques
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pobs_uniques_are_read_from_its_install_or_none() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(pob_uniques(dir.path()).is_empty(), "no PoB there");
+        let uniques = dir.path().join("Data").join("Uniques");
+        std::fs::create_dir_all(&uniques).unwrap();
+        std::fs::write(
+            uniques.join("ring.lua"),
+            "return {\n[[\nAndvarius\nGold Ring\nImplicits: 1\n(6-15)% increased Rarity of Items found\n(50-70)% increased Rarity of Items found\n]],\n}",
+        )
+        .unwrap();
+        std::fs::write(uniques.join("notes.txt"), "[[\nNot\nA Unique\n]]").unwrap();
+        let read = pob_uniques(dir.path());
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].name, "Andvarius");
+        assert_eq!(read[0].lines.len(), 1);
+    }
 }

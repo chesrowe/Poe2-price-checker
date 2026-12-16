@@ -20,9 +20,12 @@
 //!   is destroyed. Which, and how likely each is, the game keeps on its
 //!   servers: the person picks.
 //!
+//! - Vaal Orb and Architect's Orb: see [`super::vaal`].
+//!
 //! Greater and Perfect orbs add only modifiers of at least their level
 //! (the game's `orb_levels`). Fractured modifiers can't be removed or
-//! rolled again, and a corrupted item can't be changed.
+//! rolled again, and a corrupted item can't be changed (but by Architect's
+//! Orb, which takes only corrupted ones).
 
 use super::desc::{Descriptions, Value};
 use super::pool::{self, Entry, ItemMod};
@@ -40,6 +43,8 @@ pub enum OrbKind {
     Divine,
     Fracturing,
     Chance,
+    Vaal,
+    Architect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,7 +61,7 @@ pub struct Orb {
 }
 
 impl OrbKind {
-    pub const ALL: [OrbKind; 10] = [
+    pub const ALL: [OrbKind; 12] = [
         OrbKind::Transmutation,
         OrbKind::Augmentation,
         OrbKind::Regal,
@@ -67,6 +72,8 @@ impl OrbKind {
         OrbKind::Divine,
         OrbKind::Fracturing,
         OrbKind::Chance,
+        OrbKind::Vaal,
+        OrbKind::Architect,
     ];
 
     /// Whether the game has Greater and Perfect versions.
@@ -100,6 +107,8 @@ impl Orb {
             OrbKind::Divine => "Divine Orb",
             OrbKind::Fracturing => "Fracturing Orb",
             OrbKind::Chance => "Orb of Chance",
+            OrbKind::Vaal => "Vaal Orb",
+            OrbKind::Architect => "Architect's Orb",
         };
         match self.tier {
             Tier::Normal => base.to_owned(),
@@ -141,6 +150,7 @@ impl Orb {
             OrbKind::Divine => vec![Step::Reroll],
             OrbKind::Fracturing => vec![Step::Fracture],
             OrbKind::Chance => vec![Step::Chance],
+            OrbKind::Vaal | OrbKind::Architect => vec![Step::Outcome],
         }
     }
 }
@@ -165,6 +175,19 @@ pub enum Step {
     /// An Orb of Chance's outcome: the person picks one of the base's
     /// uniques, or the item destroyed.
     Chance,
+    /// A Vaal Orb's or Architect's Orb's outcome ([`super::vaal::Outcome`]):
+    /// the person picks, or rolls.
+    Outcome,
+    /// A corruption enchantment to add: picked, or rolled by the weights.
+    Enchant,
+    /// The side of a desecration's Unrevealed mod, when both are free.
+    Side,
+    /// Puts the Unrevealed mod on the side picked (no pick).
+    Veil,
+    /// Corrupts the item (no pick).
+    Corrupt,
+    /// A reveal at the Well of Souls: one of the options picked.
+    Reveal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +211,13 @@ pub struct CraftItem {
     pub unique: Option<String>,
     /// An Orb of Chance destroyed it: nothing more can be used on it.
     pub destroyed: bool,
+    /// Its corruption enchantments (a Vaal Orb's, Architect's Orb's).
+    pub enchants: Vec<ItemMod>,
+    /// Sockets a Vaal Orb added past the item's limit.
+    pub added_sockets: u32,
+    /// The unique's own mods, as rolled (empty when Path of Building's
+    /// list didn't have it).
+    pub unique_lines: Vec<super::uniques::Rolled>,
 }
 
 impl CraftItem {
@@ -195,6 +225,9 @@ impl CraftItem {
     pub fn refuses(&self, orb: Orb, data: &CraftData) -> Option<String> {
         if self.destroyed {
             return Some("The item was destroyed".into());
+        }
+        if orb.kind == OrbKind::Architect {
+            return (!self.corrupted).then(|| "Needs a corrupted item".into());
         }
         if self.corrupted {
             return Some("The item is corrupted".into());
@@ -243,7 +276,14 @@ impl CraftItem {
                 }
             }),
             OrbKind::Chance => need(&[Rarity::Normal], "a Normal"),
+            OrbKind::Vaal | OrbKind::Architect => None,
         }
+    }
+
+    /// Whether a mod of the item is desecrated (revealed or not): a bone
+    /// takes only items with none.
+    pub fn desecrated(&self) -> bool {
+        self.mods.iter().any(|m| m.desecrated)
     }
 
     /// The mods a step can remove or fracture: every one not fractured.
@@ -282,6 +322,8 @@ impl CraftItem {
             values,
             fractured: false,
             crafted: false,
+            desecrated: false,
+            veil: None,
         };
         item_mod.lines = lines_of(m, &item_mod.values, descriptions);
         self.mods.push(item_mod);
@@ -368,6 +410,7 @@ mod tests {
                 min,
                 max,
             }],
+            enchant: false,
         };
         let data = CraftData {
             mods: vec![
@@ -415,6 +458,7 @@ mod tests {
             orb_levels: vec![("Greater Exalted Orb".into(), 35)],
             omens: vec![],
             essences: vec![],
+            currencies: vec![],
         };
         let mut coe = CoeData::default();
         coe.base_class.insert("Ring1".into(), 1);
@@ -432,6 +476,9 @@ mod tests {
             corrupted: false,
             unique: None,
             destroyed: false,
+            enchants: Vec::new(),
+            added_sockets: 0,
+            unique_lines: Vec::new(),
         }
     }
 
@@ -489,6 +536,8 @@ mod tests {
             values: Vec::new(),
             fractured: true,
             crafted: false,
+            desecrated: false,
+            veil: None,
         });
         assert_eq!(
             it.refuses(plain, &d).as_deref(),
