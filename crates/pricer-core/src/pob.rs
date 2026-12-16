@@ -794,6 +794,65 @@ pub struct CalcLine {
     pub good: bool,
 }
 
+/// One change to the build loaded in PoB, made as PoB's own tabs make it,
+/// and kept (unsaved) until the build is saved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Change {
+    /// Allocate a passive and the passives on the way to it.
+    Alloc { node: u32 },
+    /// Unallocate a passive and the passives that hang from it.
+    Dealloc { node: u32 },
+    /// A Configuration setting by PoB's name (`enemyIsBoss`...): a number,
+    /// on/off, a choice's value or text; `None` for PoB's default.
+    Config {
+        var: String,
+        #[serde(default)]
+        value: Option<serde_json::Value>,
+    },
+    /// A gem's level, quality, or whether it's enabled (group and gem from 1).
+    Gem {
+        group: u32,
+        gem: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quality: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enabled: Option<bool>,
+    },
+    /// A socket group turned on or off.
+    Group { group: u32, enabled: bool },
+    /// An item (PoB's or the game's text) added and worn in a slot.
+    Equip { slot: String, item: String },
+    /// Nothing worn in a slot.
+    Unequip { slot: String },
+    /// The character's level.
+    Level { level: u32 },
+}
+
+/// The edits held in PoB's copy of the build.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edits {
+    /// Edits that can be undone, and undone ones that can be redone.
+    pub undo: u32,
+    pub redo: u32,
+    /// Edits not yet saved to the build's file.
+    pub unsaved: bool,
+}
+
+/// PoB's answer to an edit, undo or redo: the build's facts after it, and
+/// PoB's lines for what it changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Edited {
+    #[serde(flatten)]
+    pub build: CalcBuild,
+    #[serde(default)]
+    pub lines: Vec<CalcLine>,
+    #[serde(default)]
+    pub edits: Edits,
+}
+
 impl CalcAnswer {
     /// `PoB, Weapon 1, for Thorns`: the slot, and the skill PoB's numbers
     /// are for (the build's main skill; a minion's when it is one).
@@ -876,6 +935,34 @@ pub fn thousands(v: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_change_is_the_json_pobs_driver_reads() {
+        let alloc = serde_json::to_value(Change::Alloc { node: 5 }).unwrap();
+        assert_eq!(alloc, serde_json::json!({ "kind": "alloc", "node": 5 }));
+        let back: Change =
+            serde_json::from_str(r#"{"kind":"config","var":"enemyIsBoss"}"#).unwrap();
+        assert_eq!(
+            back,
+            Change::Config {
+                var: "enemyIsBoss".into(),
+                value: None
+            }
+        );
+        let gem = serde_json::to_value(Change::Gem {
+            group: 1,
+            gem: 2,
+            level: Some(20),
+            quality: None,
+            enabled: None,
+        })
+        .unwrap();
+        assert_eq!(
+            gem,
+            serde_json::json!({ "kind": "gem", "group": 1, "gem": 2, "level": 20 })
+        );
+        assert!(serde_json::from_str::<Change>(r#"{"kind":"delete_everything"}"#).is_err());
+    }
+
     use super::*;
 
     const BUILD: &str = include_str!("../../../fixtures/pob/build.xml");

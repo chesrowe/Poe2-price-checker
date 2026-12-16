@@ -387,6 +387,14 @@ end
 -- comparison with no skill named goes back to.
 local own_main = nil
 
+-- The edits made since the build was loaded (see ops.edit): one undo list
+-- across PoB's tabs, and whether the build has edits not yet saved.
+local history = { undo = {}, redo = {}, unsaved = false }
+
+local function reset_history()
+	history.undo, history.redo, history.unsaved = {}, {}, false
+end
+
 -- Makes `want` ({group, active}) the main skill and works the build out
 -- again, if it isn't already.
 local function pick_main(b, want)
@@ -444,6 +452,7 @@ function ops.load(req)
 	end
 	local b = build()
 	own_main = main_of(b)
+	reset_history()
 	return build_facts(b, { ok = true })
 end
 
@@ -596,6 +605,8 @@ function ops.import(req)
 	local xml = b:SaveDB("import")
 	if not xml then error("Path of Building couldn't write the build", 0) end
 	own_main = main_of(b)
+	-- The app writes this text: what's in memory is what's saved.
+	reset_history()
 	return build_facts(b, {
 		ok = true,
 		xml = xml,
@@ -853,7 +864,240 @@ function ops.trade_equip(req)
 	runCallback("OnFrame")
 	local xml = b:SaveDB("trade")
 	if not xml then error("Path of Building couldn't write the build", 0) end
+	reset_history()
 	return build_facts(b, { ok = true, xml = xml, item = item.name })
+end
+
+-- Editing the build in memory, as PoB's own tabs do, with one undo list
+-- across them all (PoB keeps one per tab: each entry here names the tab
+-- whose undo to call). Nothing is written: `save` gives the build's text
+-- for the app to write.
+local function edit_state()
+	return { undo = #history.undo, redo = #history.redo, unsaved = history.unsaved }
+end
+
+-- The tab whose undo list holds an edit of `kind`.
+local function undo_handler(b, tab)
+	if tab == "tree" then return b.spec end
+	if tab == "config" then return b.configTab end
+	if tab == "skills" then return b.skillsTab end
+	if tab == "items" then return b.itemsTab end
+	return nil
+end
+
+local function recalc(b)
+	b.buildFlag = true
+	runCallback("OnFrame")
+end
+
+local function set_level(b, level)
+	b.characterLevel = math.min(math.max(math.floor(level), 1), 100)
+	b.characterLevelAutoMode = false
+	b.configTab:BuildModList()
+	b.modFlag = true
+end
+
+local function node_of(b, id)
+	local node = b.spec.nodes[tonumber(id) or id]
+	if not node then error("the tree has no passive " .. tostring(id), 0) end
+	return node
+end
+
+local config_vars = nil
+local function config_var(name)
+	if not config_vars then
+		config_vars = {}
+		for _, v in ipairs(require("Modules.ConfigOptions")) do
+			if v.var then config_vars[v.var] = v end
+		end
+	end
+	local v = config_vars[tostring(name)]
+	if not v then error("PoB has no setting " .. tostring(name), 0) end
+	return v
+end
+
+local function gem_at(b, change)
+	local group = (b.skillsTab.socketGroupList or {})[tonumber(change.group) or 0]
+	if not group then error("the build has no skill group " .. tostring(change.group), 0) end
+	local gem = (group.gemList or {})[tonumber(change.gem) or 0]
+	if not gem then error("that skill group has no gem " .. tostring(change.gem), 0) end
+	return group, gem
+end
+
+-- Each change: what it does to the build, and the tab it's undone by.
+local changes = {}
+local CHANGE_TAB = {
+	alloc = "tree", dealloc = "tree", config = "config", gem = "skills", group = "skills",
+	equip = "items", unequip = "items", level = "level",
+}
+
+function changes.alloc(b, c)
+	local node = node_of(b, c.node)
+	if node.alloc then error((node.dn or "that passive") .. " is already allocated", 0) end
+	b.spec:AllocNode(node)
+	if not node.alloc then error((node.dn or "that passive") .. " can't be reached", 0) end
+	b.spec:AddUndoState()
+	return "tree"
+end
+
+function changes.dealloc(b, c)
+	local node = node_of(b, c.node)
+	if not node.alloc then error((node.dn or "that passive") .. " isn't allocated", 0) end
+	b.spec:DeallocNode(node)
+	b.spec:AddUndoState()
+	return "tree"
+end
+
+function changes.config(b, c)
+	local var = config_var(c.var)
+	local value = c.value
+	if value ~= nil then
+		local t = var.type
+		if t == "check" and type(value) ~= "boolean" then
+			error(var.var .. " is on or off", 0)
+		elseif (t == "count" or t == "integer" or t == "countAllowZero" or t == "float") and type(value) ~= "number" then
+			error(var.var .. " is a number", 0)
+		elseif t == "list" then
+			local found = false
+			for _, entry in ipairs(var.list or {}) do
+				if entry.val == value then found = true end
+			end
+			if not found then error(tostring(value) .. " isn't one of " .. var.var .. "'s choices", 0) end
+		elseif t == "text" and type(value) ~= "string" then
+			error(var.var .. " is text", 0)
+		end
+	end
+	local tab = b.configTab
+	tab.configSets[tab.activeConfigSetId].input[var.var] = value
+	tab:AddUndoState()
+	tab:BuildModList()
+	return "config"
+end
+
+function changes.gem(b, c)
+	local group, gem = gem_at(b, c)
+	if c.level ~= nil then gem.level = math.min(math.max(math.floor(tonumber(c.level) or 1), 1), 40) end
+	if c.quality ~= nil then gem.quality = math.min(math.max(math.floor(tonumber(c.quality) or 0), 0), 23) end
+	if c.enabled ~= nil then gem.enabled = c.enabled and true or false end
+	b.skillsTab:ProcessSocketGroup(group)
+	b.skillsTab:AddUndoState()
+	return "skills"
+end
+
+function changes.group(b, c)
+	local group = (b.skillsTab.socketGroupList or {})[tonumber(c.group) or 0]
+	if not group then error("the build has no skill group " .. tostring(c.group), 0) end
+	group.enabled = c.enabled and true or false
+	b.skillsTab:AddUndoState()
+	return "skills"
+end
+
+function changes.equip(b, c)
+	local itemsTab = b.itemsTab
+	local slot = slot_named(b, c.slot)
+	itemsTab:CreateDisplayItemFromRaw(tostring(c.item))
+	local item = itemsTab.displayItem
+	if not item or not item.base then error("Path of Building couldn't read the item", 0) end
+	if not itemsTab:IsItemValidForSlot(item, slot.slotName) then
+		error("it doesn't go in " .. slot.slotName, 0)
+	end
+	itemsTab:AddDisplayItem(true)
+	slot:SetSelItemId(item.id)
+	itemsTab:PopulateSlots()
+	itemsTab:AddUndoState()
+	return "items"
+end
+
+function changes.unequip(b, c)
+	local slot = slot_named(b, c.slot)
+	if (slot.selItemId or 0) == 0 then error("nothing is worn in " .. slot.slotName, 0) end
+	slot:SetSelItemId(0)
+	b.itemsTab:PopulateSlots()
+	b.itemsTab:AddUndoState()
+	return "items"
+end
+
+function changes.level(b, c)
+	local level = tonumber(c.level)
+	if not level then error("a level is a number", 0) end
+	local was = b.characterLevel
+	set_level(b, level)
+	return "level", { was = was, now = b.characterLevel }
+end
+
+-- The build's facts after an edit, undo or redo, and PoB's lines for what
+-- changed against `before` (the output before it).
+local function after_edit(b, before, into)
+	into.ok = true
+	into.edits = edit_state()
+	into.lines = compare_lines(b, before, b.calcsTab.mainOutput)
+	return build_facts(b, into)
+end
+
+-- One change to the build (`change`: {kind = alloc, dealloc, config, gem,
+-- group, equip, unequip, level, ...}), kept until saved, undone by `undo`.
+function ops.edit(req)
+	local b = build()
+	local c = type(req.change) == "table" and req.change or {}
+	local apply = changes[c.kind]
+	if not apply then error("no such change: " .. tostring(c.kind), 0) end
+	pick_main(b, main_asked(req))
+	local before = b.calcsTab.mainOutput
+	-- How many undo states the change adds to its tab's list (adding an
+	-- item adds two: the item, then wearing it). A tab whose list has no
+	-- state from before (PoB starts some lists at their first edit) gets
+	-- one first, or the change couldn't be undone.
+	local handler = undo_handler(b, CHANGE_TAB[c.kind])
+	if handler and not handler.undo[1] then handler:ResetUndo() end
+	local had = handler and #handler.undo or 0
+	local tab, level = apply(b, c)
+	local states = handler and math.max(#handler.undo - had, 1) or 0
+	history.undo[#history.undo + 1] = { tab = tab, level = level, states = states }
+	history.redo = {}
+	history.unsaved = true
+	recalc(b)
+	return after_edit(b, before, {})
+end
+
+local function step(req, from, to, how)
+	local b = build()
+	local entry = table.remove(from)
+	if not entry then error("nothing to " .. how, 0) end
+	pick_main(b, main_asked(req))
+	local before = b.calcsTab.mainOutput
+	if entry.tab == "level" then
+		set_level(b, how == "undo" and entry.level.was or entry.level.now)
+	else
+		local handler = undo_handler(b, entry.tab)
+		for _ = 1, entry.states or 1 do
+			handler[how == "undo" and "Undo" or "Redo"](handler)
+		end
+		if entry.tab == "items" then b.itemsTab:PopulateSlots() end
+	end
+	to[#to + 1] = entry
+	history.unsaved = true
+	recalc(b)
+	return after_edit(b, before, { tab = entry.tab })
+end
+
+function ops.undo(req)
+	return step(req, history.undo, history.redo, "undo")
+end
+
+function ops.redo(req)
+	return step(req, history.redo, history.undo, "redo")
+end
+
+-- The build's text with its edits, for the app to write. The build's own
+-- main skill is put back first: a skill picked for a comparison is never
+-- saved.
+function ops.save(req)
+	local b = build()
+	pick_main(b, own_main)
+	local xml = b:SaveDB(req.name or "save")
+	if not xml then error("Path of Building couldn't write the build", 0) end
+	history.unsaved = false
+	return build_facts(b, { ok = true, xml = xml, edits = edit_state() })
 end
 
 -- The next passive points: each passive the tree can reach within a few

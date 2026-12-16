@@ -364,6 +364,84 @@ pub fn run(
     Ok(())
 }
 
+/// `pob-edit`: the changes made in turn to the build in PoB's memory, each
+/// with PoB's lines for what it does; then saved if `save` (`Some(anyway)`).
+pub fn edit(
+    setting: &str,
+    file: Option<&Path>,
+    place: &CalcPlace,
+    changes: &[String],
+    save: Option<bool>,
+) -> Result<()> {
+    let path = match file {
+        Some(f) => f.to_owned(),
+        None => {
+            let mut watched = Watched::default();
+            watched.current(setting).with_context(|| {
+                watched.problem.clone().unwrap_or_default()
+                    + ": save a build in PoB, or set pob_build (or --file)"
+            })?;
+            watched.path().unwrap_or(Path::new("")).to_owned()
+        }
+    };
+    // Every change read before PoB starts: a typo costs nothing.
+    let steps = changes
+        .iter()
+        .map(|c| match c.trim() {
+            "undo" | "redo" => Ok(None),
+            text => serde_json::from_str::<pob::Change>(text)
+                .map(Some)
+                .with_context(|| format!("the change {text}")),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let dir = crate::pob_calc::resolve(
+        &place.pob_dir,
+        place.calc_dir.parent().unwrap_or(&place.calc_dir),
+    )?;
+    let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
+    let start = calc.load(&path)?.clone();
+    let main = start.skill_named(&place.skill);
+    println!("build: {}", path.display());
+    let numbers = |b: &pob::CalcBuild| {
+        let dps = match (b.dps, b.dps_stat.as_deref()) {
+            (Some(v), Some(stat)) => format!("{} {stat}", pob::dps_number(v)),
+            _ => "no DPS".to_owned(),
+        };
+        let life = b.life.map(|l| format!(", {l:.0} life")).unwrap_or_default();
+        format!("{dps}{life}")
+    };
+    println!("  {}", numbers(&start));
+    for (text, step) in changes.iter().zip(steps) {
+        let edited = match step {
+            Some(change) => calc.edit(&change, main),
+            None if text.trim() == "undo" => calc.undo(main),
+            None => calc.redo(main),
+        }
+        .with_context(|| format!("the change {}", text.trim()))?;
+        println!("{}: {}", text.trim(), numbers(&edited.build));
+        for line in &edited.lines {
+            println!("    {}", line.text);
+        }
+    }
+    match save {
+        Some(anyway) => {
+            let backup = calc.save(anyway)?;
+            println!(
+                "saved {} (the old one: {})",
+                path.display(),
+                backup.display()
+            );
+        }
+        None => {
+            let edits = calc.edits();
+            if edits.unsaved {
+                println!("not saved (--save writes it): {} edits to undo", edits.undo);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Path of Building's own answer for the item: its build summary and each
 /// slot's changes.
 fn ask_pob(

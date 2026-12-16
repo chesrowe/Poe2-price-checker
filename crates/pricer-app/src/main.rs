@@ -225,6 +225,34 @@ enum Command {
         #[arg(long, requires = "dps", value_name = "NAME")]
         skill: Option<String>,
     },
+    /// Edit the Path of Building build as PoB's own tabs do, without
+    /// opening PoB: each change in turn, with what it does to the build's
+    /// numbers. Nothing is written without --save (the old file is kept in
+    /// the cache). A change is JSON: {"kind":"alloc","node":N},
+    /// {"kind":"dealloc","node":N}, {"kind":"config","var":"enemyIsBoss",
+    /// "value":"Uber"}, {"kind":"gem","group":1,"gem":2,"level":20},
+    /// {"kind":"group","group":1,"enabled":false}, {"kind":"equip","slot":
+    /// "Ring 1","item":"<item text>"}, {"kind":"unequip","slot":"Gloves"},
+    /// {"kind":"level","level":90}, or "undo" / "redo".
+    PobEdit {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The skill PoB's numbers are for (default: the config's
+        /// pob_skill, else the build's own main skill).
+        #[arg(long, value_name = "NAME")]
+        skill: Option<String>,
+        /// Write the edited build to its file.
+        #[arg(long)]
+        save: bool,
+        /// With --save: even if the file changed while editing.
+        #[arg(long, requires = "save")]
+        anyway: bool,
+        /// The changes, in order.
+        #[arg(required = true, value_name = "CHANGE")]
+        changes: Vec<String>,
+    },
     /// Import your character into the Path of Building build, as PoB's
     /// Import tab does, without opening PoB (Windows): signs in to GGG the
     /// first time (in the browser, as Path of Building does), fetches the
@@ -568,6 +596,28 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 item.as_deref(),
                 json,
                 calc,
+            )?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::PobEdit {
+            file,
+            skill,
+            save,
+            anyway,
+            changes,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            let place = pob::CalcPlace {
+                pob_dir: config.pob_dir.clone(),
+                calc_dir: paths.cache_dir.join("pob-calc"),
+                skill: skill.unwrap_or_else(|| config.pob_skill.clone()),
+            };
+            pob::edit(
+                &config.pob_build,
+                file.as_deref(),
+                &place,
+                &changes,
+                save.then_some(anyway),
             )?;
             Ok(ExitCode::SUCCESS)
         }
