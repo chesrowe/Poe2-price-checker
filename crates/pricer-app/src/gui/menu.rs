@@ -37,7 +37,7 @@ pub const BUTTON_SIZE: [f32; 2] = [61.0, 34.0];
 /// keyboard and to tell a click on it from one outside).
 pub const LIST_TITLE: &str = "poe2-pricer menu";
 /// The list's width, and each row's height, in points.
-const LIST_WIDTH: f32 = 210.0;
+const LIST_WIDTH: f32 = 260.0;
 const ROW_HEIGHT: f32 = 28.0;
 const LIST_MARGIN: f32 = 6.0;
 
@@ -105,6 +105,8 @@ pub struct Row {
     pub enabled: bool,
     /// A count shown on it (favourites moved); 0: none.
     pub news: usize,
+    /// Its hotkey (`market_hotkey`...), shown on it; empty: none.
+    pub keys: String,
 }
 
 /// What the button was used for this frame.
@@ -260,6 +262,14 @@ pub fn contents(ui: &mut Ui, rows: &[Row]) -> Option<Entry> {
                 rect.right_center() - vec2(10.0, 0.0),
                 egui::Align2::RIGHT_CENTER,
                 "open",
+                egui::FontId::proportional(11.0),
+                MUTED,
+            );
+        } else if row.news == 0 && !row.keys.is_empty() {
+            painter.text(
+                rect.right_center() - vec2(10.0, 0.0),
+                egui::Align2::RIGHT_CENTER,
+                &row.keys,
                 egui::FontId::proportional(11.0),
                 MUTED,
             );

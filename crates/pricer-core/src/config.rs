@@ -114,6 +114,16 @@ pub struct Config {
     /// What the Support gems window ranks by: `damage`, `both`, `defence`
     /// or one of Path of Building's stats; empty = damage. Picked there.
     pub gems_rank: String,
+    /// Hotkeys that open and close each of the app's windows (as the menu
+    /// button's rows do) while the game or one of the app's windows is in
+    /// front; empty = none. Written like `hotkey` (`Ctrl+M`).
+    pub market_hotkey: String,
+    pub campaign_hotkey: String,
+    pub trader_hotkey: String,
+    pub craft_hotkey: String,
+    pub passives_hotkey: String,
+    pub gems_hotkey: String,
+    pub settings_hotkey: String,
     /// The Campaign window shows only what's still to get (its "Hide done"
     /// box, ticked there).
     pub campaign_hide_done: bool,
@@ -182,6 +192,13 @@ impl Default for Config {
             pob_character: String::new(),
             pob_skill: String::new(),
             passive_tree_key: crate::passives::DEFAULT_TREE_KEY.into(),
+            market_hotkey: String::new(),
+            campaign_hotkey: String::new(),
+            trader_hotkey: String::new(),
+            craft_hotkey: String::new(),
+            passives_hotkey: String::new(),
+            gems_hotkey: String::new(),
+            settings_hotkey: String::new(),
             passives_rank: String::new(),
             gems_rank: String::new(),
             campaign_hide_done: false,
@@ -341,6 +358,16 @@ const KEYS: &[(&str, &str)] = &[
         "passive_tree_key",
         "the game's tree key: opens Next passives with it; empty = off",
     ),
+    (
+        "market_hotkey",
+        "opens/closes Market at a glance (e.g. Ctrl+M); empty = none",
+    ),
+    ("campaign_hotkey", "the campaign tracker"),
+    ("trader_hotkey", "Trade for items (PoB)"),
+    ("craft_hotkey", "the crafting simulator"),
+    ("passives_hotkey", "Next passives"),
+    ("gems_hotkey", "Support gems"),
+    ("settings_hotkey", "the Settings"),
     (
         "passives_rank",
         "what Next passives ranks by (pick it there); empty = both",
@@ -567,7 +594,41 @@ impl Config {
         if self.display_currency.trim().is_empty() {
             return invalid("display_currency", "must not be empty");
         }
+        let mut taken = vec![("hotkey", self.hotkey.as_str())];
+        for (key, keys) in self.window_hotkeys() {
+            if keys.trim().is_empty() {
+                continue;
+            }
+            if is_copy_keys(keys) {
+                return invalid(
+                    key,
+                    "can't be Ctrl+Alt+C, the keys the app sends to copy the item",
+                );
+            }
+            if let Some((other, _)) = taken.iter().find(|(_, t)| same_keys(t, keys)) {
+                let problem = if *other == "hotkey" {
+                    format!("{keys} is already the price hotkey")
+                } else {
+                    format!("{keys} is already {other}")
+                };
+                return Err(ConfigError::Invalid { key, problem });
+            }
+            taken.push((key, keys));
+        }
         Ok(())
+    }
+
+    /// The windows' hotkeys: each key's name and what it holds.
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 7] {
+        [
+            ("market_hotkey", &self.market_hotkey),
+            ("campaign_hotkey", &self.campaign_hotkey),
+            ("trader_hotkey", &self.trader_hotkey),
+            ("craft_hotkey", &self.craft_hotkey),
+            ("passives_hotkey", &self.passives_hotkey),
+            ("gems_hotkey", &self.gems_hotkey),
+            ("settings_hotkey", &self.settings_hotkey),
+        ]
     }
 
     /// The contact email, if one is set and usable. Trade requests need it.
@@ -597,6 +658,29 @@ pub fn is_copy_keys(hotkey: &str) -> bool {
         }
     }
     ctrl && alt && c
+}
+
+/// Whether two hotkeys as written are the same keys: the same parts in any
+/// order and case, Ctrl and Control alike (`ctrl + m` is `Control+M`).
+pub fn same_keys(a: &str, b: &str) -> bool {
+    let parts = |text: &str| {
+        let mut parts: Vec<String> =
+            text.split('+')
+                .map(|p| match p.trim().to_uppercase().as_str() {
+                    "CONTROL" | "COMMANDORCONTROL" | "COMMANDORCTRL" | "CMDORCTRL"
+                    | "CMDORCONTROL" => "CTRL".to_owned(),
+                    "OPTION" => "ALT".to_owned(),
+                    k => k
+                        .strip_prefix("KEY")
+                        .filter(|r| r.len() == 1)
+                        .unwrap_or(k)
+                        .to_owned(),
+                })
+                .collect();
+        parts.sort();
+        parts
+    };
+    parts(a) == parts(b)
 }
 
 pub fn is_valid_contact(email: &str) -> bool {
@@ -703,6 +787,13 @@ mod tests {
             pob_character: "Poison Shadow".into(),
             pob_skill: "Fragmentation Rounds".into(),
             passive_tree_key: "F7".into(),
+            market_hotkey: "Ctrl+M".into(),
+            campaign_hotkey: "Ctrl+Shift+C".into(),
+            trader_hotkey: "F8".into(),
+            craft_hotkey: "F9".into(),
+            passives_hotkey: "F10".into(),
+            gems_hotkey: "F11".into(),
+            settings_hotkey: "Ctrl+Shift+S".into(),
             passives_rank: "PoisonDPS".into(),
             gems_rank: "BleedDPS".into(),
             campaign_hide_done: true,
@@ -737,6 +828,44 @@ overlay_timeout_secs = 8
         assert_eq!(parsed.config, Config::default());
         assert!(parsed.unknown_keys.is_empty());
         assert!(!parsed.config.to_toml().contains("overlay_timeout_secs"));
+    }
+
+    #[test]
+    fn a_window_hotkey_must_not_clash() {
+        let ok = Config {
+            market_hotkey: "Ctrl+M".into(),
+            gems_hotkey: "Ctrl+Shift+G".into(),
+            ..Config::default()
+        };
+        assert_eq!(ok.validate(), Ok(()));
+        let price = Config {
+            craft_hotkey: "d + ctrl".into(),
+            ..Config::default()
+        };
+        assert!(
+            matches!(price.validate(), Err(ConfigError::Invalid { key: "craft_hotkey", ref problem }) if problem.contains("already the price hotkey")),
+            "{:?}",
+            price.validate()
+        );
+        let twice = Config {
+            market_hotkey: "Ctrl+M".into(),
+            settings_hotkey: "control+KeyM".into(),
+            ..Config::default()
+        };
+        assert!(matches!(
+            twice.validate(),
+            Err(ConfigError::Invalid {
+                key: "settings_hotkey",
+                ..
+            })
+        ));
+        let copy = Config {
+            trader_hotkey: "Ctrl+Alt+C".into(),
+            ..Config::default()
+        };
+        assert!(copy.validate().is_err());
+        assert!(same_keys("Ctrl+Shift+M", "shift + control + KeyM"));
+        assert!(!same_keys("Ctrl+M", "Ctrl+Shift+M"));
     }
 
     #[test]
