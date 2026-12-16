@@ -777,6 +777,11 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
     ui.add_space(6.0);
     ui.separator();
     match o.session.ask() {
+        Ask::Orb if o.session.item.destroyed => {
+            ui.label(
+                RichText::new("The item is gone: Undo or Start over to craft again.").color(MUTED),
+            );
+        }
         Ask::Orb => {
             // Only an orb or essence used changes the item: a frame without
             // a click must not (the item is priced once it rests).
@@ -927,7 +932,9 @@ fn item_copy(o: &Opened) -> String {
 /// What Path of Building says the item as crafted does to the build, in
 /// each slot it could go in, against what's worn there.
 fn pob_line(ui: &mut Ui, o: &Opened, pob: &CraftPob) -> Option<String> {
-    if !o.slotted {
+    // A unique's mods aren't simulated, and a destroyed item is gone:
+    // PoB isn't asked about either.
+    if !o.slotted || o.session.item.destroyed || o.session.item.unique.is_some() {
         return None;
     }
     ui.add_space(4.0);
