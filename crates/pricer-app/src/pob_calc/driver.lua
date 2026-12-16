@@ -1,6 +1,6 @@
 -- poe2-pricer's driver for Path of Building's own calculations, run with
--- PoB's LuaJIT (lua51.dll) inside `poe2-pricer pob-calc`, in the installed
--- PoB's folder, with no window.
+-- the LuaJIT built into `poe2-pricer pob-calc`, in the installed PoB's
+-- folder (or a copy of PoB's source: its src folder), with no window.
 --
 -- Adapted from Path of Building's HeadlessWrapper.lua and
 -- _SimpleGraphic.def.lua (Path of Building Community, MIT licence).
@@ -100,20 +100,31 @@ io.output = function(file)
 end
 os.execute = nil
 io.popen = nil
--- Native code: only the two modules PoB's calculations use; no other DLL
--- is loaded, LuaJIT's FFI stays out, and so do sockets. They're asked for
--- by bare name: the app has loaded its copies of them already (PoB's own
--- files stay unloaded, so PoB's updater can replace them), and Windows
--- hands back a loaded module of that name. Without a copy, the search
--- finds PoB's own (the working folder).
-local raw_loadlib = package.loadlib
-local NATIVE = { ["lua-utf8"] = "luaopen_utf8", lzip = "luaopen_lzip" }
-for name, open in pairs(NATIVE) do
-	package.preload[name] = function()
-		local loader, err = raw_loadlib(name .. ".dll", open)
-		if not loader then error("poe2-pricer: loading " .. name .. ": " .. tostring(err)) end
-		return loader(name)
+-- Native code: none is loaded. The app's stand-ins (zlib's Deflate and
+-- Inflate) come in a global it set, taken here; PoB's lua-utf8 is the
+-- app's stand-in too, put in package.preload. LuaJIT's FFI stays out, and
+-- so do sockets.
+local NATIVE = __poe2_pricer_native or {}
+__poe2_pricer_native = nil
+-- PoB's own launch files start with a "#@ SimpleGraphic" line, which
+-- SimpleGraphic's LuaJIT skips as a header; this LuaJIT reads a first
+-- "#" line as a line-number directive and refuses it. Files are loaded
+-- with that line blanked, so line numbers stay as PoB's.
+local raw_open = io.open
+function loadfile(name)
+	local f, err = raw_open(name, "rb")
+	if not f then return nil, err end
+	local text = f:read("*a")
+	f:close()
+	if text:sub(1, 1) == "#" then
+		text = text:gsub("^[^\n]*", "", 1)
 	end
+	return loadstring(text, "@" .. name)
+end
+function dofile(name)
+	local func, err = loadfile(name)
+	if not func then error(err, 2) end
+	return func()
 end
 package.loadlib = nil
 package.cpath = ""
@@ -130,7 +141,9 @@ os.exit = function()
 	error("poe2-pricer: os.exit refused")
 end
 
-package.path = "lua/?.lua;lua/?/init.lua;" .. package.path
+-- An install keeps its Lua libraries in lua/; PoB's source, in
+-- ../runtime/lua/.
+package.path = "lua/?.lua;lua/?/init.lua;../runtime/lua/?.lua;../runtime/lua/?/init.lua;" .. package.path
 
 -- No command line: PoB would open a build link given as its first argument.
 arg = {}
@@ -195,10 +208,13 @@ function ShowCursor() end
 function IsKeyDown() return false end
 function Copy() end
 function Paste() end
-function Deflate() return "" end
-function Inflate() return "" end
+Deflate = NATIVE.deflate or function() return nil, "no zlib" end
+Inflate = NATIVE.inflate or function() return nil, "no zlib" end
 function GetTime() return math.floor(os.clock() * 1000) end
-function GetScriptPath() return "" end
+-- PoB's folder is the working folder. Its runtime path differs from the
+-- script path, so PoB keeps its settings under the user path (ours), as an
+-- installed PoB does, even run from a copy of its source.
+function GetScriptPath() return "." end
 function GetRuntimePath() return "" end
 -- PoB keeps its settings (Settings.xml) under the user path: ours, so the
 -- user's own PoB settings, which hold its sign-in, are never read.
@@ -225,6 +241,12 @@ function PCall(func, ...)
 	return ret[2]
 end
 function PLoadModule(name, ...)
+	-- PoB run from a copy of its source sees a repository's manifest and
+	-- turns on its developer mode, which keeps its settings beside itself
+	-- and saves builds by itself. Never here: off before its main module.
+	if name == "Modules/Main" and launch then
+		launch.devMode = false
+	end
 	if not name:match("%.lua") then name = name .. ".lua" end
 	local func, err = loadfile(name)
 	if func then return PCall(func, ...) end

@@ -849,8 +849,11 @@ weapon usually means that skill's damage doesn't come from the weapon
 (Thorns, say): pick your attack in the dropdown. Hover the line for every change PoB lists, as its item
 tooltip does. The app runs your installed PoB without its window, in a
 helper process (`poe2-pricer pob-calc`, started when the overlay starts),
-with PoB's own Lua runtime: nothing of PoB is shipped, and when PoB updates
-itself the numbers follow. The helper is offline (PoB's network library is
+with the LuaJIT built into the app (none of PoB's DLLs is loaded, so PoB's
+updater is never kept waiting): nothing of PoB is shipped, and when PoB
+updates itself the numbers follow. The same helper runs on Linux, given a
+copy of PoB's source (`pob_dir` naming a clone of PathOfBuilding-PoE2), so
+`pob --dps`, `passives` and `gems` work there too. The helper is offline (PoB's network library is
 never loaded), keeps PoB's settings in the app's cache folder (your own PoB
 settings, which hold its sign-in, are never read), and lets PoB write files
 only there. The first answer takes a few seconds while PoB starts; later

@@ -366,7 +366,6 @@ pub fn run(
 
 /// Path of Building's own answer for the item: its build summary and each
 /// slot's changes.
-#[cfg(windows)]
 fn ask_pob(
     place: &CalcPlace,
     build: &Path,
@@ -380,19 +379,6 @@ fn ask_pob(
     }
     let (slots, b) = calc.compare(item_text, main)?;
     Ok((b, slots))
-}
-
-#[cfg(not(windows))]
-fn ask_pob(
-    place: &CalcPlace,
-    _build: &Path,
-    _item_text: &str,
-) -> Result<(pob::CalcBuild, Vec<pob::CalcSlot>)> {
-    anyhow::bail!(
-        "Path of Building's calculations need Windows (PoB install {:?}, folder {})",
-        place.pob_dir,
-        place.calc_dir.display()
-    )
 }
 
 /// `level 92 Witchhunter (Mercenary) · 2450 life · res 75/75/75/-3`.
