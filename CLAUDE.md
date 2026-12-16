@@ -100,6 +100,8 @@ crates/
     campaign.rs                        the campaign's missable rewards and quest items; Tracker
     game_data.rs                       what's read from the game's tables (areas, exchange)
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
+    pob_copy.rs                        the app's own PoB copy: PoB's manifest.xml, files kept,
+                                       an update's plan, State (in use, previous, held back)
     trader.rs                          PoB's "Trade for these items": listings as PoB text,
                                        the weighted search's least weight, sort orders
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
@@ -119,6 +121,7 @@ crates/
     account.rs                         AccountClient: GGG's token and character requests
     coe.rs                             Craft of Exile's data: fetched at most daily,
                                        kept in the cache (never in the repo)
+    pob_copy.rs                        PoB's files from raw.githubusercontent.com, SHA-1 checked
   pricer-bundle/ reads the game's Steam install (Bundles2), read-only
     bundle.rs, index.rs                Oodle bundles; the index (path hash -> file,
                                        and every path: `game-files <words>`)
@@ -140,6 +143,8 @@ crates/
     campaign.rs                        the campaign tracker: tables -> cache game/campaign.json,
                                        the log followed into cache campaign.json; `campaign`
     pob.rs                             the PoB build in use: found, read again when saved; `pob`
+    pob_copy.rs                        the app's own PoB copy (cache pob/<version>): fetched,
+                                       checked by running it, switched to; `pob-update`
     pob_import.rs (Windows)            the character into the PoB build: GGG sign-in (as PoB),
                                        PoB's own import code in the helper; `pob-import`
     pob_calc/                          PoB's own DPS numbers: `pob-calc` helper, PoB's Lua
@@ -165,7 +170,8 @@ crates/
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
-fixtures/pob/     a Path of Building build and a GGG character answer (hand-written)
+fixtures/pob/     a Path of Building build and a GGG character answer (hand-written),
+                  PoB 0.26.0's manifest.xml (recorded)
 docs/             spec.md, manual-checks.md
 scripts/          mock_sites.py: stand-in trade site and poe.ninja;
                   preview_mock.py: `preview` pictures against them;
@@ -259,7 +265,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   `POE2_PRICER_COE_URL` points the crafting simulator at a stand-in Craft
   of Exile (`mock_sites.py` serves one at `/coe/`); `POE2_PRICER_GITHUB_URL`
   points the "Updated to" notice's release notes at a stand-in GitHub API.
-  `POE2_PRICER_CLIENT_LOG` names the game log the campaign tracker follows
+  `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
+  raw.githubusercontent.com. `POE2_PRICER_CLIENT_LOG` names the game log the campaign tracker follows
   (the harness's `client_log` step appends to it).
 - **Building on Windows** needs the MSVC build tools (Visual Studio Build
   Tools, "Desktop development with C++"): `ring`, the TLS crypto, compiles C.

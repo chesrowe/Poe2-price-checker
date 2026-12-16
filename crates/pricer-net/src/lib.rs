@@ -10,6 +10,7 @@ pub mod error;
 pub mod http;
 pub mod live;
 pub mod ninja;
+pub mod pob_copy;
 pub mod pricer;
 pub mod rate_limit;
 pub mod trade;

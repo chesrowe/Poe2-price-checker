@@ -91,9 +91,10 @@ pub struct Config {
     /// with: a build file, or a folder (its newest build); empty means the
     /// newest build in PoB's own folder.
     pub pob_build: String,
-    /// Path of Building's install folder, whose own calculations say how an
-    /// item changes the build's DPS; empty means the usual one
-    /// (`%APPDATA%\Path of Building Community (PoE2)`).
+    /// Path of Building's folder, whose own calculations say how an item
+    /// changes the build's DPS; empty means the app's own copy (`pob/` in
+    /// the cache), or the usual install
+    /// (`%APPDATA%\Path of Building Community (PoE2)`) until it has one.
     pub pob_dir: String,
     /// Import the character into the PoB build by itself (once signed in
     /// to GGG, as Path of Building does): at start and before a price check
@@ -340,7 +341,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     (
         "pob_dir",
-        "PoB's install folder, for its DPS numbers; empty = the usual one",
+        "PoB's folder, for its DPS numbers; empty = the app's own copy",
     ),
     (
         "pob_import_minutes",

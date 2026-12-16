@@ -16,3 +16,8 @@ level 91 character wearing one rare ring, no skills, an empty tree. The
 build container can't reach GGG, and a real answer would hold an account's
 character. `pob_calc`'s ignored `the_installed_pob_imports_a_character`
 test imports it into `build.xml` with the installed PoB.
+
+`manifest-0.26.0.xml` is **recorded**: Path of Building (PoE2)'s own
+`manifest.xml` at its release tag `v0.26.0`, from
+raw.githubusercontent.com (the file list, parts and SHA-1s PoB's updater
+works from). `pricer-core`'s `pob_copy` tests read it.

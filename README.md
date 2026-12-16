@@ -836,7 +836,7 @@ beside the cache, never in the config or the logs), and Sign out forgets
 it. Each import is two requests to GGG's API (the character list and the
 character), which tells the app its limits; a 429 stops them until it ends.
 
-**DPS, from Path of Building itself:** with PoB installed, the panel also
+**DPS, from Path of Building itself:** the panel also
 shows what PoB's own calculation says the item does in each slot it could
 go in: "PoB, Ring 1, for Lightning Arrow: -6.8% DPS (253,606 -> 236,280) ·
 +23 Total Life (+1.2%)", for the main skill your build has selected (Full
@@ -849,13 +849,29 @@ build's main skill" goes back to the one picked in PoB. Your build file
 isn't changed. "DPS unchanged" for a
 weapon usually means that skill's damage doesn't come from the weapon
 (Thorns, say): pick your attack in the dropdown. Hover the line for every change PoB lists, as its item
-tooltip does. The app runs your installed PoB without its window, in a
+tooltip does. The app runs Path of Building without its window, in a
 helper process (`poe2-pricer pob-calc`, started when the overlay starts),
-with the LuaJIT built into the app (none of PoB's DLLs is loaded, so PoB's
-updater is never kept waiting): nothing of PoB is shipped, and when PoB
-updates itself the numbers follow. The same helper runs on Linux, given a
-copy of PoB's source (`pob_dir` naming a clone of PathOfBuilding-PoE2), so
-`pob --dps`, `passives` and `gems` work there too. The helper is offline (PoB's network library is
+with the LuaJIT built into the app (none of PoB's DLLs is loaded).
+
+**The app's own copy of PoB:** PoB doesn't need to be installed. The app
+keeps its own copy in its cache (`pob\<version>`), fetched from PoB's
+GitHub (raw.githubusercontent.com, PoB's own update source, with the app's
+User-Agent): about 1,500 files (90 MB) the first time, a minute or two
+after the overlay starts, and only the changed files after that. With the
+app's own update check (every 30 minutes, while "Install updates" is on)
+it asks once for PoB's newest release; a new one is fetched beside the
+version in use, checked by running it (a build loaded, an item compared,
+next passives and support gems worked out), and used from then on only if
+every check passes. One that fails is held back (the Settings say why) and
+the version in use stays. The version before is kept: Settings, beside
+"PoB install", has **Newest PoB** (fetch and check the newest now, even
+one held back) and **Back** (use the version before). `poe2-pricer
+pob-update` does the same from the terminal (`--now`, `--back`). Until the
+first copy is fetched, an installed PoB is used; a folder named in "PoB
+install" (`pob_dir`) is always used instead of the copy. The same helper
+runs on Linux (with the app's copy, or `pob_dir` naming a clone of
+PathOfBuilding-PoE2), so `pob --dps`, `passives` and `gems` work there
+too. The helper is offline (PoB's network library is
 never loaded), keeps PoB's settings in the app's cache folder (your own PoB
 settings, which hold its sign-in, are never read), and lets PoB write files
 only there. The first answer takes a few seconds while PoB starts; later
@@ -963,7 +979,7 @@ key (`alert_move_pct: invalid type …`).
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
-| `pob_dir` | `""` | Path of Building's install folder, for its DPS numbers; empty = `%APPDATA%\Path of Building Community (PoE2)` |
+| `pob_dir` | `""` | Path of Building's folder, for its DPS numbers; empty = the app's own copy (or `%APPDATA%\Path of Building Community (PoE2)` until it has one) |
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |

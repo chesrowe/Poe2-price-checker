@@ -23,7 +23,7 @@ use pricer_net::trade::Bearer;
 
 use crate::pob;
 use crate::pob_calc::files::{keep_backup, write_replacing};
-use crate::pob_calc::{Calc, find};
+use crate::pob_calc::{Calc, resolve};
 
 /// Where the sign-in lives: beside the cache folder (like `session.dat`).
 pub fn token_file(cache_dir: &Path) -> PathBuf {
@@ -301,7 +301,7 @@ pub fn import(req: &Request) -> Result<Outcome> {
         std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
     let build = pricer_core::pob::read(&before).with_context(|| path.display().to_string())?;
-    let pob_dir = find(&req.pob_dir)?;
+    let pob_dir = resolve(&req.pob_dir, &req.cache_dir)?;
 
     let client = client(&req.contact_email)?;
     let file = token_file(&req.cache_dir);
