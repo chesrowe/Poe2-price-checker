@@ -287,6 +287,21 @@ impl NextPassive {
         out
     }
 
+    /// PoB's comparison lines, less those whose change rounds to nothing
+    /// (`+0.0 Mana Leech per second (+33.3%)`).
+    pub fn useful_lines(&self) -> impl Iterator<Item = &CalcLine> {
+        self.lines.iter().filter(|l| {
+            let number: String = l
+                .text
+                .trim_start_matches(['+', '-'])
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+                .filter(|c| *c != ',')
+                .collect();
+            number.parse::<f64>().is_ok_and(|v| v != 0.0) || number.is_empty()
+        })
+    }
+
     /// `143,455 -> 149,480`, the damage before and after.
     pub fn dps_before_after(&self, build: &CalcBuild) -> Option<String> {
         Some(format!(
@@ -331,6 +346,9 @@ pub fn ranked<'a>(info: &'a PassivesInfo, by: &RankBy, small: bool) -> Vec<&'a N
             RankBy::Stat(stat) => n.stats_after.contains_key(stat),
             _ => n.does_something(build),
         })
+        // Only gains by what it's ranked by: a passive that only costs
+        // damage isn't a next point.
+        .filter(|n| info.rank(n, by) > 0.0)
         .collect();
     list.sort_by(|a, b| {
         info.rank(b, by)
@@ -502,11 +520,29 @@ mod tests {
                 .map(|n| n.name.as_str())
                 .collect()
         };
-        assert_eq!(names(RankBy::Damage), ["Near", "Far", "Tough"]);
-        // No defence from the others: fewer points first.
-        assert_eq!(names(RankBy::Defence), ["Tough", "Near", "Far"]);
+        // Only gains are listed: Tough adds no damage, the others no defence.
+        assert_eq!(names(RankBy::Damage), ["Near", "Far"]);
+        assert_eq!(names(RankBy::Defence), ["Tough"]);
         // 5% EHP beats 3% DPS beats 2% a point.
         assert_eq!(names(RankBy::Both), ["Tough", "Near", "Far"]);
+    }
+
+    #[test]
+    fn losses_and_nothing_lines_are_left_out() {
+        let i = info(vec![node("Reach", "Notable", 2, 90_000.0, 10_000.0)]);
+        assert!(ranked(&i, &RankBy::Both, false).is_empty());
+        let mut n = node("Reach", "Notable", 2, 90_000.0, 10_000.0);
+        let line = |t: &str| CalcLine {
+            text: t.into(),
+            good: true,
+        };
+        n.lines = vec![
+            line("+0.0 Mana Leech per second (+33.3%)"),
+            line("+6.2 Hit DPS (+42.8%)"),
+            line("-1,200 Evasion"),
+        ];
+        let kept: Vec<&str> = n.useful_lines().map(|l| l.text.as_str()).collect();
+        assert_eq!(kept, ["+6.2 Hit DPS (+42.8%)", "-1,200 Evasion"]);
     }
 
     #[test]

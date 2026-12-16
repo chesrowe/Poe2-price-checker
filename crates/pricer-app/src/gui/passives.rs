@@ -350,13 +350,13 @@ pub fn contents(ui: &mut Ui, p: &mut Passives, height: f32) {
                         super::look::separator(ui);
                         ui.label(text);
                     }
-                    if !n.lines.is_empty() {
+                    if n.useful_lines().next().is_some() {
                         super::look::separator(ui);
                         ui.label(
                             RichText::new("Allocating it and the passives on the way gives:")
                                 .color(MUTED),
                         );
-                        for line in &n.lines {
+                        for line in n.useful_lines() {
                             ui.label(RichText::new(&line.text).color(if line.good {
                                 RISING
                             } else {
