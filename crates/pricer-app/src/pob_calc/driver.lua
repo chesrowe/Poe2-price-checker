@@ -471,7 +471,13 @@ function ops.compare(req)
 	if not item.base then
 		error("Path of Building couldn't read the item", 0)
 	end
-	item:NormaliseQuality()
+	-- At its own quality: PoB's NormaliseQuality (what its paste does)
+	-- raises an item without a Unique ID, which copied text never has, to
+	-- the default quality, so a worn 0% weapon read as an upgrade over
+	-- itself. Only a missing quality is made 0, as that function does.
+	if item.base and item.base.quality and not item.quality then
+		item.quality = 0
+	end
 	item:BuildModList()
 	itemsTab:UpdateSockets()
 	local calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
