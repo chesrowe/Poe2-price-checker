@@ -107,6 +107,7 @@ poe2-pricer campaign                    # the campaign's rewards you can miss, a
 poe2-pricer pob --item item.txt         # your Path of Building gear, and how an item compares
 poe2-pricer pob --item item.txt --dps   # and Path of Building's own DPS numbers for it (Windows)
 poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
+poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
@@ -877,6 +878,15 @@ settings, which hold its sign-in, are never read), and lets PoB write files
 only there. The first answer takes a few seconds while PoB starts; later
 ones a fraction of a second. If PoB isn't installed, or a PoB update
 changes what the app uses, the panel says so and the rest works as before.
+`poe2-pricer pob-edit` edits the build in PoB's memory as PoB's own tabs
+do (allocate or unallocate a passive, a Configuration setting, a gem's
+level, quality or whether it's on, a skill group on or off, an item worn or
+taken off, the character's level), printing PoB's lines for what each
+change does; `"undo"` and `"redo"` step back and forward across them all.
+Nothing is written without `--save`; the old file is kept in the cache
+(`pob-calc\backups`), and a file changed meanwhile (PoB saved it, an
+import) isn't written over unless `--anyway`. The app's own windows for
+these come later.
 `poe2-pricer pob --item item.txt --dps` prints the same in the terminal
 (`--skill "<name>"` for another of the build's skills).
 

@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result, anyhow, bail};
 use pricer_core::gems::GemsInfo;
 use pricer_core::passives::PassivesInfo;
-use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, SkillAt};
+use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, SkillAt};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
 use serde_json::{Value, json};
 
@@ -161,6 +161,10 @@ pub struct Calc {
     /// The build loaded, by file and modified time.
     loaded: Option<(PathBuf, SystemTime)>,
     pub build: Option<CalcBuild>,
+    /// PoB's settings folder (backups of saved builds go in it).
+    calc_dir: PathBuf,
+    /// The edits held in PoB's copy of the loaded build.
+    edits: Edits,
 }
 
 impl Calc {
@@ -225,6 +229,8 @@ impl Calc {
             install: String::new(),
             loaded: None,
             build: None,
+            calc_dir: calc_dir.clone(),
+            edits: Edits::default(),
         };
         calc.answer(START_TIMEOUT)
             .context("Path of Building didn't start")?;
@@ -292,7 +298,9 @@ impl Calc {
         self.answer(timeout)
     }
 
-    /// Loads the build file, unless it's the one loaded and unchanged.
+    /// Loads the build file, unless it's the one loaded and unchanged, or
+    /// the one loaded with edits not yet saved (kept: [`Calc::save`] says
+    /// if the file changed meanwhile). Another build drops those edits.
     pub fn load(&mut self, path: &Path) -> Result<&CalcBuild> {
         // PoB runs in its own folder: a relative path would mean another file.
         let path =
@@ -300,10 +308,17 @@ impl Calc {
         let modified = std::fs::metadata(path)
             .and_then(|m| m.modified())
             .with_context(|| format!("reading {}", path.display()))?;
+        let same = self.loaded.as_ref().is_some_and(|(p, _)| p == path);
         let current = self
             .loaded
             .as_ref()
-            .is_some_and(|(p, t)| p == path && *t == modified);
+            .is_some_and(|(p, t)| p == path && (*t == modified || self.edits.unsaved));
+        if self.edits.unsaved && !same && self.build.is_some() {
+            tracing::warn!(
+                build = %path.display(),
+                "another build loaded: the edits not saved are dropped"
+            );
+        }
         if !current || self.build.is_none() {
             self.loaded = None;
             let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
@@ -317,6 +332,7 @@ impl Calc {
             )?;
             self.build = Some(serde_json::from_value(v).context("PoB's build answer")?);
             self.loaded = Some((path.to_owned(), modified));
+            self.edits = Edits::default();
         }
         self.build.as_ref().context("no build")
     }
@@ -348,7 +364,9 @@ impl Calc {
     pub fn import(&mut self, path: &Path, character: &Value, tree: bool) -> Result<Imported> {
         self.load(path)?;
         // The loaded build changes: the next load reads the file again.
+        // The caller saves PoB's text, edits and all.
         self.loaded = None;
+        self.edits = Edits::default();
         let v = self.ask(
             json!({ "op": "import", "character": character, "tree": tree }),
             LOAD_TIMEOUT,
@@ -441,6 +459,7 @@ impl Calc {
     pub fn trade_equip(&mut self, path: &Path, slot: &str, item: &str) -> Result<String> {
         self.load(path)?;
         self.loaded = None;
+        self.edits = Edits::default();
         let v = self.ask(
             json!({ "op": "trade_equip", "slot": slot, "item": item }),
             LOAD_TIMEOUT,
@@ -450,6 +469,73 @@ impl Calc {
             .as_str()
             .map(str::to_owned)
             .context("PoB wrote no build")
+    }
+
+    /// The edits held in PoB's copy of the loaded build.
+    pub fn edits(&self) -> Edits {
+        self.edits
+    }
+
+    /// One change to the loaded build in PoB's memory, worked out for the
+    /// skill `main` (`None`: the build's own main skill). Kept until
+    /// [`Calc::save`], undone by [`Calc::undo`]; the file isn't touched.
+    pub fn edit(&mut self, change: &Change, main: Option<SkillAt>) -> Result<Edited> {
+        let mut request = json!({ "op": "edit", "change": change });
+        self.edit_like(&mut request, main)
+    }
+
+    /// Takes back the last edit (or redo).
+    pub fn undo(&mut self, main: Option<SkillAt>) -> Result<Edited> {
+        self.edit_like(&mut json!({ "op": "undo" }), main)
+    }
+
+    /// Makes again the last edit undone.
+    pub fn redo(&mut self, main: Option<SkillAt>) -> Result<Edited> {
+        self.edit_like(&mut json!({ "op": "redo" }), main)
+    }
+
+    fn edit_like(&mut self, request: &mut Value, main: Option<SkillAt>) -> Result<Edited> {
+        if self.loaded.is_none() || self.build.is_none() {
+            bail!("no build loaded");
+        }
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request.take(), COMPARE_TIMEOUT)?;
+        let edited: Edited = serde_json::from_value(v).context("PoB's edit answer")?;
+        self.edits = edited.edits;
+        Ok(edited)
+    }
+
+    /// Writes the loaded build, with its edits, to its file (the file as
+    /// it was kept in the backups folder). Refused if the file changed
+    /// since it was loaded (PoB saved it, an import), unless `anyway`.
+    /// The backup's path.
+    pub fn save(&mut self, anyway: bool) -> Result<PathBuf> {
+        let (path, loaded_at) = self.loaded.clone().context("no build loaded")?;
+        let modified = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .with_context(|| format!("reading {}", path.display()))?;
+        if modified != loaded_at && !anyway {
+            bail!(
+                "{} was changed since it was loaded; save anyway to replace it",
+                path.display()
+            );
+        }
+        let before = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+        let v = self.ask(json!({ "op": "save", "name": name }), LOAD_TIMEOUT)?;
+        let xml = v["xml"].as_str().context("PoB wrote no build")?;
+        let backup = files::keep_backup(&self.calc_dir.join("backups"), &path, &before)?;
+        files::write_replacing(&path, xml)?;
+        let saved_at = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .with_context(|| format!("reading {}", path.display()))?;
+        self.loaded = Some((path, saved_at));
+        self.build = serde_json::from_value(v.clone()).ok().or(self.build.take());
+        self.edits = serde_json::from_value(v["edits"].clone()).unwrap_or_default();
+        Ok(backup)
     }
 
     /// Whether the helper still runs and can be used.
@@ -1039,6 +1125,8 @@ mod tests {
             install: install.to_string_lossy().into_owned(),
             loaded: None,
             build: None,
+            calc_dir: install.to_owned(),
+            edits: Edits::default(),
         }
     }
 
@@ -1156,6 +1244,148 @@ mod tests {
         assert!(!gems.candidates.is_empty());
         // Nothing of PoB's is written but under the cache folder.
         assert!(calc.alive());
+    }
+
+    /// Editing the loaded build in PoB's memory: passives, settings, gems,
+    /// items and level, one undo list across them, and saving (with a
+    /// backup, refused over a file changed meanwhile). Run by hand like the
+    /// test above.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_edits_undoes_and_saves() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let build = builds.path().join("Edited.xml");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        std::fs::copy(&fixture, &build).unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        let start = calc.load(&build).unwrap().clone();
+        let used = calc.passives(1, None).unwrap().used.unwrap();
+        let node = calc.passives(1, None).unwrap().nodes[0].id.unwrap() as u32;
+
+        let close = |a: Option<f64>, b: Option<f64>| {
+            let (a, b) = (a.unwrap(), b.unwrap());
+            (a - b).abs() <= 1e-6 * a.abs().max(1.0)
+        };
+        let alloc = calc.edit(&Change::Alloc { node }, None).unwrap();
+        println!("alloc: {:?}", alloc.lines);
+        assert_eq!(calc.passives(1, None).unwrap().used, Some(used + 1));
+        let boss = calc
+            .edit(
+                &Change::Config {
+                    var: "enemyIsBoss".into(),
+                    value: Some(json!("Uber")),
+                },
+                None,
+            )
+            .unwrap();
+        println!("boss: {:?}", boss.lines);
+        let gem = calc
+            .edit(
+                &Change::Gem {
+                    group: 1,
+                    gem: 1,
+                    level: Some(1),
+                    quality: None,
+                    enabled: None,
+                },
+                None,
+            )
+            .unwrap();
+        assert!(gem.build.dps.unwrap() < boss.build.dps.unwrap(), "{gem:?}");
+        assert!(!gem.lines.is_empty());
+        let level = calc.edit(&Change::Level { level: 1 }, None).unwrap();
+        assert!(level.build.life.unwrap() < gem.build.life.unwrap());
+        let off = calc
+            .edit(
+                &Change::Unequip {
+                    slot: "Gloves".into(),
+                },
+                None,
+            )
+            .unwrap();
+        assert!(!off.lines.is_empty(), "{off:?}");
+        let ring = "Item Class: Rings\nRarity: Rare\nGlyph Loop\nAmethyst Ring\n--------\n\
+                    Item Level: 80\n--------\n+12% to Chaos Resistance (implicit)\n--------\n\
+                    +80 to maximum Life\n+40% to Fire Resistance\n+20 to Dexterity";
+        let on = calc
+            .edit(
+                &Change::Equip {
+                    slot: "Ring 1".into(),
+                    item: ring.into(),
+                },
+                None,
+            )
+            .unwrap();
+        assert!(on.lines.iter().any(|l| l.text.contains("Life")), "{on:?}");
+        assert_eq!(on.edits.undo, 6);
+        assert!(on.edits.unsaved);
+        // A wrong change is refused and leaves nothing to undo.
+        assert!(calc.edit(&Change::Dealloc { node: 1 }, None).is_err());
+        assert!(
+            calc.edit(
+                &Change::Config {
+                    var: "enemyIsBoss".into(),
+                    value: Some(json!("Nope"))
+                },
+                None
+            )
+            .is_err()
+        );
+        assert_eq!(calc.edits().undo, 6);
+
+        // Loading the same file keeps the edits.
+        let kept = calc.load(&build).unwrap().clone();
+        assert_eq!(calc.edits().undo, 6, "{kept:?}");
+
+        // Each undo lands on the numbers before its edit, across tabs.
+        let before = [
+            (off.build.dps, off.build.life),
+            (level.build.dps, level.build.life),
+            (gem.build.dps, gem.build.life),
+            (boss.build.dps, boss.build.life),
+            (alloc.build.dps, alloc.build.life),
+            (start.dps, start.life),
+        ];
+        for (dps, life) in before {
+            let u = calc.undo(None).unwrap();
+            assert!(
+                close(u.build.dps, dps) && close(u.build.life, life),
+                "{u:?}"
+            );
+        }
+        assert!(calc.undo(None).is_err());
+        let back = calc.redo(None).unwrap();
+        assert_eq!((back.edits.undo, back.edits.redo), (1, 5));
+        assert!(close(back.build.dps, alloc.build.dps) && close(back.build.life, alloc.build.life));
+        let again = back;
+
+        // Saved: a backup of the file as it was, and the edits in the file.
+        let backup = calc.save(false).unwrap();
+        assert_eq!(
+            std::fs::read(&backup).unwrap(),
+            std::fs::read(&fixture).unwrap()
+        );
+        assert!(!calc.edits().unsaved);
+        let mut fresh = Calc::start(&pob, cache.path()).unwrap();
+        let reread = fresh.load(&build).unwrap().clone();
+        assert!(close(reread.dps, again.build.dps) && close(reread.life, again.build.life));
+        assert_eq!(fresh.passives(1, None).unwrap().used, Some(used + 1));
+
+        // A file changed meanwhile isn't written over unless asked.
+        calc.edit(&Change::Level { level: 50 }, None).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        let theirs = std::fs::read_to_string(&build).unwrap() + "\n";
+        std::fs::write(&build, &theirs).unwrap();
+        let err = calc.save(false).unwrap_err().to_string();
+        assert!(err.contains("was changed since it was loaded"), "{err}");
+        assert_eq!(std::fs::read_to_string(&build).unwrap(), theirs);
+        calc.save(true).unwrap();
+        assert_ne!(std::fs::read_to_string(&build).unwrap(), theirs);
     }
 
     /// The real thing, with the installed PoB and its newest build: run by

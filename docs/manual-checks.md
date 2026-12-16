@@ -1007,6 +1007,21 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       -p pricer-app --bin poe2-pricer the_real_latest_pob -- --ignored
       --nocapture` fetches PoB's newest release and passes its checks.
 
+### Editing the PoB build (`pob-edit`)
+
+- [ ] On a copy of a real build (`--file`): `pob-edit '{"kind":"level","level":1}'
+      undo --save` writes a file PoB opens with the same passives, gems,
+      items and settings as before (diff it against the backup in
+      `pob-calc\backups`: only attribute order and PoB's own defaults may
+      differ).
+- [ ] A passive next to the tree (an id from `passives`), a Configuration
+      setting, a gem's level, `unequip` and `equip`, each printing PoB's
+      lines; `undo` as many times lands on the starting numbers.
+- [ ] Save over a file saved meanwhile in PoB: refused, unless `--anyway`.
+- [ ] By hand on any system: `POE2_PRICER_POB_DIR=<clone> cargo test -p
+      pricer-app --bin poe2-pricer a_copy_of_pobs_source_edits -- --ignored
+      --nocapture` (after `cargo build -p pricer-app`).
+
 ### The Trader (Path of Building's "Trade for these items")
 
 - [ ] (Harness, `trader`) The Trader lists the fixture build's slots;

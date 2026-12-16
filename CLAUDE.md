@@ -142,7 +142,8 @@ crates/
     craft_data.rs                      the simulator's tables -> cache game/craft.json
     campaign.rs                        the campaign tracker: tables -> cache game/campaign.json,
                                        the log followed into cache campaign.json; `campaign`
-    pob.rs                             the PoB build in use: found, read again when saved; `pob`
+    pob.rs                             the PoB build in use: found, read again when saved; `pob`,
+                                       `pob-edit` (edits, undo, save: Calc::edit/undo/save)
     pob_copy.rs                        the app's own PoB copy (cache pob/<version>): fetched,
                                        checked by running it, switched to; `pob-update`
     pob_import.rs (Windows)            the character into the PoB build: GGG sign-in (as PoB),
