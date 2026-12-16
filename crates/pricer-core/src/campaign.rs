@@ -14,8 +14,9 @@
 //! - `<name> has lost …` follows a choice changed back (the Venom Draughts,
 //!   the Clan Relics): the reward stays had, its choice is forgotten.
 //! - `You have received 2 Weapon Set Passive Skill Points.` names no
-//!   character and no book: it goes to the character playing, and to the
-//!   book of the area (else the act) the player is in.
+//!   character and no book: it goes to the character playing (after a
+//!   login, the one the log names next), and to the book of the area
+//!   (else the act) the player was in.
 //!
 //! Ticks set by hand override what the log says, both ways.
 
@@ -165,13 +166,14 @@ impl CampaignData {
 
 /// The ids of the campaign areas `text` names, longest names first, a
 /// leading "The" ignored ("the Venom Crypts" is "The Venom Crypts"). Only
-/// areas of act `act` (0: any act) count, and each part of the text names
+/// areas of act `act` count (0, after the campaign: none, as "the Ruins of
+/// Kingsmarch" isn't act 4's Kingsmarch), and each part of the text names
 /// one area at most ("Spires of Deshar" isn't Deshar too).
 pub fn areas_named(areas: &[Area], text: &str, act: u32) -> Vec<String> {
     let lower = text.to_lowercase();
     let mut names: Vec<(String, &Area)> = areas
         .iter()
-        .filter(|a| act == 0 || a.act == act)
+        .filter(|a| act != 0 && a.act == act)
         .map(|a| {
             let n = a.name.to_lowercase();
             (n.strip_prefix("the ").map(str::to_owned).unwrap_or(n), a)
@@ -304,6 +306,10 @@ pub struct Tracker {
     /// another character be playing.
     #[serde(default)]
     pub logged_in: bool,
+    /// What the log told since that login, before naming the character
+    /// playing: it goes to the one named next (before another login).
+    #[serde(default, skip_serializing_if = "Waiting::is_empty")]
+    pub waiting: Waiting,
     /// How the log was read ([`Tracker::READING`]): an older reading is
     /// done again from the log's start.
     #[serde(default)]
@@ -313,6 +319,23 @@ pub struct Tracker {
     pub log: Option<String>,
     #[serde(default)]
     pub log_pos: u64,
+}
+
+/// What waits to learn whose it is ([`Tracker::waiting`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    /// The furthest campaign act entered.
+    #[serde(default)]
+    pub act: u32,
+    /// Weapon set points received: how many, and the area they were in.
+    #[serde(default)]
+    pub points: Vec<(u32, Option<String>)>,
+}
+
+impl Waiting {
+    pub fn is_empty(&self) -> bool {
+        self.act == 0 && self.points.is_empty()
+    }
 }
 
 /// What a line changed, for whoever shows it.
@@ -329,8 +352,9 @@ const OTHERS: usize = 200;
 
 impl Tracker {
     /// Raised when the log is read differently (2: party members are
-    /// never the player).
-    pub const READING: u32 = 2;
+    /// never the player; 3: nothing after a login goes to the character
+    /// played before it).
+    pub const READING: u32 = 3;
 
     /// A tracker to read the log again from its start, keeping what the
     /// log can't tell: the account's characters and the ticks by hand.
@@ -433,13 +457,42 @@ impl Tracker {
         self.area.as_deref().and_then(|a| data.act_of(a))
     }
 
+    /// The character a line names is playing: what waited since a login
+    /// (when one did) is theirs. The rewards it gives them.
+    fn named(&mut self, data: &CampaignData, name: &str) -> Vec<Change> {
+        let waited = self.logged_in.then(|| std::mem::take(&mut self.waiting));
+        self.playing(name);
+        let Some(waited) = waited else {
+            return Vec::new();
+        };
+        let c = self.character_mut(name);
+        c.act = c.act.max(waited.act);
+        let mut got = Vec::new();
+        for (count, area) in waited.points {
+            if let Some(id) = self.match_book(data, name, count, area.as_deref()) {
+                self.character_mut(name)
+                    .had
+                    .insert(id.clone(), Had::default());
+                got.push(Change::Got {
+                    character: name.to_owned(),
+                    reward: id,
+                });
+            }
+        }
+        got
+    }
+
     /// Applies one line of the log.
     pub fn apply(&mut self, data: &CampaignData, line: &Line) -> Option<Change> {
         match &line.event {
             Event::AreaGenerated { id, .. } => {
                 self.area = Some(id.clone());
                 let act = data.act_of(id);
-                if let (Some(act), Some(name)) = (act, self.current.clone()) {
+                if self.logged_in {
+                    // Not known whose yet.
+                    let w = &mut self.waiting;
+                    w.act = w.act.max(act.unwrap_or(0));
+                } else if let (Some(act), Some(name)) = (act, self.current.clone()) {
                     let c = self.character_mut(&name);
                     c.act = c.act.max(act);
                 }
@@ -458,14 +511,17 @@ impl Tracker {
                 (self.current != was).then_some(Change::Moved)
             }
             Event::LoggedIn => {
+                // What waited for a character never named is nobody's
+                // for sure: left to tick by hand.
                 self.logged_in = true;
+                self.waiting = Waiting::default();
                 None
             }
             Event::LevelUp { name, class, level } => {
                 if !self.plays(name) {
                     return None;
                 }
-                self.playing(name);
+                let got = self.named(data, name);
                 let act = self.area_act(data);
                 let c = self.character_mut(name);
                 c.class.clone_from(class);
@@ -473,14 +529,14 @@ impl Tracker {
                 if let Some(act) = act {
                     c.act = c.act.max(act);
                 }
-                Some(Change::Moved)
+                Some(got.into_iter().next().unwrap_or(Change::Moved))
             }
             Event::Bonus { name, text } => {
                 // A party member's rewards are told too.
                 if !self.plays(name) {
                     return None;
                 }
-                self.playing(name);
+                self.named(data, name);
                 let (id, choice) = self.match_bonus(data, name, text)?;
                 let c = self.character_mut(name);
                 let had = c.had.entry(id.clone()).or_default();
@@ -507,8 +563,13 @@ impl Tracker {
                 None
             }
             Event::SkillPoints { count, kind } if kind == "Weapon Set Passive" => {
+                if self.logged_in {
+                    // Not known whose yet.
+                    self.waiting.points.push((*count, self.area.clone()));
+                    return None;
+                }
                 let name = self.current.clone()?;
-                let id = self.match_book(data, &name, *count)?;
+                let id = self.match_book(data, &name, *count, self.area.as_deref())?;
                 self.character_mut(&name)
                     .had
                     .insert(id.clone(), Had::default());
@@ -543,6 +604,7 @@ impl Tracker {
             .collect();
         let bonus = self.best(
             data,
+            self.area.as_deref(),
             &candidates,
             |b| had.is_some_and(|h| h.contains_key(&b.id)),
             |b| (&b.areas, b.act),
@@ -561,8 +623,14 @@ impl Tracker {
     }
 
     /// The book `count` weapon set points are from: one giving that many,
-    /// not had yet, in the player's area, else act, else the first.
-    fn match_book(&self, data: &CampaignData, name: &str, count: u32) -> Option<String> {
+    /// not had yet, in the area they came in, else its act, else the first.
+    fn match_book(
+        &self,
+        data: &CampaignData,
+        name: &str,
+        count: u32,
+        area: Option<&str>,
+    ) -> Option<String> {
         let had = self.character(name).map(|c| &c.had);
         let candidates: Vec<&Book> = data.books.iter().filter(|b| b.points == count).collect();
         let fresh = |b: &&Book| had.is_none_or(|h| !h.contains_key(&b.id));
@@ -571,25 +639,22 @@ impl Tracker {
         if open.is_empty() {
             return None;
         }
-        self.best(data, &open, |_| false, |b| (&b.areas, b.act))
+        self.best(data, area, &open, |_| false, |b| (&b.areas, b.act))
             .map(|b| b.id.clone())
     }
 
-    /// Picks from `candidates`: not had, then in the area, then in the
-    /// act, then first.
+    /// Picks from `candidates`: not had, then in `area`, then in its act,
+    /// then first.
     fn best<'a, T>(
         &self,
         data: &CampaignData,
+        area: Option<&str>,
         candidates: &[&'a T],
         had: impl Fn(&T) -> bool,
         place: impl Fn(&T) -> (&Vec<String>, u32),
     ) -> Option<&'a T> {
-        let act = self.area_act(data);
-        let here = |t: &T| {
-            self.area
-                .as_ref()
-                .is_some_and(|a| place(t).0.iter().any(|x| x == a))
-        };
+        let act = area.and_then(|a| data.act_of(a));
+        let here = |t: &T| area.is_some_and(|a| place(t).0.iter().any(|x| x == a));
         let in_act = |t: &T| act.is_some_and(|a| place(t).1 == a);
         let score = |t: &T| (!had(t), here(t), in_act(t));
         let mut best: Option<&'a T> = None;
@@ -1076,6 +1141,94 @@ mod tests {
             ["G1_11", "G1_town"]
         );
         assert_eq!(named("Clearfellish", 1), Vec::<String>::new());
+    }
+
+    #[test]
+    fn after_a_login_nothing_goes_to_the_character_played_before() {
+        let data = data();
+        let mut t = Tracker::default();
+        t.set_mine(vec!["Hero".into(), "Alt".into()], None);
+        run(
+            &mut t,
+            &data,
+            &lines(&[
+                ": Hero (Witch) is now level 9",
+                "Generating level 2 area \"G1_2\" with seed 1",
+            ]),
+        );
+        // Another character chosen: the log doesn't say who until it
+        // levels up, so its book and act wait for that.
+        let log = lines(&[
+            "Connected to dal.login.pathofexile2.com in 47ms.",
+            "Generating level 10 area \"G1_11\" with seed 1",
+            ": You have received 2 Weapon Set Passive Skill Points.",
+            "Generating level 32 area \"G2_8\" with seed 1",
+            ": Alt (Monk) is now level 31",
+        ]);
+        run(&mut t, &data, &log);
+        let hero = t.character("Hero").unwrap();
+        assert!(!hero.done("crowbell"), "Hero wasn't playing");
+        assert_eq!(hero.act, 1);
+        let alt = t.character("Alt").unwrap();
+        assert!(alt.done("crowbell"));
+        assert_eq!(alt.act, 2);
+        // The same character again after a login: its own once it levels.
+        let log = lines(&[
+            "Connected to dal.login.pathofexile2.com in 47ms.",
+            "Generating level 15 area \"G1_town\" with seed 1",
+            ": You have received 2 Weapon Set Passive Skill Points.",
+            ": Alt (Monk) is now level 32",
+        ]);
+        run(&mut t, &data, &log);
+        assert!(t.character("Alt").unwrap().done("una"));
+        assert!(!t.character("Hero").unwrap().done("una"));
+        // A login with nobody named before the next one: not guessed.
+        let log = lines(&[
+            "Connected to dal.login.pathofexile2.com in 47ms.",
+            "Generating level 32 area \"G2_8\" with seed 1",
+            ": You have received 2 Weapon Set Passive Skill Points.",
+            "Connected to dal.login.pathofexile2.com in 47ms.",
+            ": Hero (Witch) is now level 10",
+        ]);
+        run(&mut t, &data, &log);
+        assert!(!t.character("Hero").unwrap().done("letter"));
+        assert!(!t.character("Alt").unwrap().done("letter"));
+        // Kept between runs while it waits.
+        let log = lines(&[
+            "Connected to dal.login.pathofexile2.com in 47ms.",
+            "Generating level 32 area \"G2_8\" with seed 1",
+            ": You have received 2 Weapon Set Passive Skill Points.",
+        ]);
+        run(&mut t, &data, &log);
+        let json = serde_json::to_string(&t).unwrap();
+        let mut again: Tracker = serde_json::from_str(&json).unwrap();
+        run(
+            &mut again,
+            &data,
+            &lines(&[": Hero (Witch) is now level 11"]),
+        );
+        assert!(again.character("Hero").unwrap().done("letter"));
+        assert_eq!(again.character("Hero").unwrap().act, 2);
+    }
+
+    #[test]
+    fn rewards_after_the_campaign_are_in_no_campaign_area() {
+        let mut data = data();
+        data.areas.push(area("G4_town", "Kingsmarch", 4));
+        // Olroth's Boon is near the Ruins of Kingsmarch (the endgame's
+        // town), not in act 4's Kingsmarch.
+        assert_eq!(
+            areas_named(
+                &data.areas,
+                "Complete Expedition Remnant encounters near the Ruins of Kingsmarch",
+                0
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            areas_named(&data.areas, "Return to Kingsmarch", 4),
+            ["G4_town"]
+        );
     }
 
     #[test]
