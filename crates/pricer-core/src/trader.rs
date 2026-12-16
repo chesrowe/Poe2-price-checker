@@ -240,6 +240,49 @@ pub fn search_body(query: &Value) -> Option<Value> {
     Some(json!({ "query": query, "sort": { "statgroup.0": "desc" } }))
 }
 
+/// The weighted mods an anonymous search starts with: the site refuses a
+/// search too complex for one not logged in ("Query is too complex"; PoB
+/// counts on a logged-in user's room, 22 mods were refused on 2026-12-16).
+/// PoB lists them heaviest first, so the ones left out add the least.
+pub const START_MODS: usize = 12;
+/// Fewer than this isn't worth a search.
+pub const MIN_MODS: usize = 3;
+
+/// The query with only its first `keep` weighted mods, and without the
+/// empty `and` and `not` groups PoB adds (each counts against the site's
+/// limit too).
+pub fn trimmed(query: &Value, keep: usize) -> Value {
+    let mut q = query.clone();
+    if let Some(stats) = q.get_mut("stats").and_then(Value::as_array_mut) {
+        stats.retain(|g| {
+            g.get("type").and_then(Value::as_str) == Some("weight")
+                || g.get("filters")
+                    .and_then(Value::as_array)
+                    .is_some_and(|f| !f.is_empty())
+        });
+        if let Some(filters) = stats
+            .get_mut(0)
+            .and_then(|g| g.get_mut("filters"))
+            .and_then(Value::as_array_mut)
+        {
+            filters.truncate(keep.max(1));
+        }
+    }
+    q
+}
+
+/// The weighted mods in a query.
+pub fn mod_count(query: &Value) -> usize {
+    query["stats"][0]["filters"].as_array().map_or(0, Vec::len)
+}
+
+/// Fewer mods to try after a "too complex" answer with `tried` (none left
+/// to try: `None`).
+pub fn fewer_mods(tried: usize) -> Option<usize> {
+    let next = tried * 2 / 3;
+    (next >= MIN_MODS && next < tried).then_some(next)
+}
+
 /// The weight group's least sum.
 pub fn min_weight(query: &Value) -> f64 {
     query["stats"][0]["value"]["min"].as_f64().unwrap_or(0.0)
@@ -650,6 +693,28 @@ mod tests {
         assert_eq!(min_weight(&with_min_weight(&q, 20.254)), 20.25);
         assert!(search_body(&json!({"stats": [{"type": "and", "filters": []}]})).is_none());
         assert!(search_body(&json!({"stats": [{"type": "weight", "filters": []}]})).is_none());
+    }
+
+    #[test]
+    fn a_search_keeps_its_heaviest_mods_and_drops_empty_groups() {
+        let q = json!({
+            "stats": [
+                {"type": "weight", "value": {"min": 10}, "filters": [
+                    {"id": "a", "value": {"weight": 7}}, {"id": "b", "value": {"weight": 5}},
+                    {"id": "c", "value": {"weight": 1}}
+                ]},
+                {"type": "and", "filters": []},
+                {"type": "not", "filters": [{"id": "x"}]}
+            ]
+        });
+        let t = trimmed(&q, 2);
+        assert_eq!(mod_count(&t), 2);
+        assert_eq!(t["stats"][0]["filters"][1]["id"], "b");
+        // The empty `and` goes; the `not` with a filter stays.
+        assert_eq!(t["stats"].as_array().unwrap().len(), 2);
+        assert_eq!(t["stats"][1]["type"], "not");
+        assert_eq!(fewer_mods(12), Some(8));
+        assert_eq!(fewer_mods(4), None);
     }
 
     fn found(amount: f64, currency: &str, weight: Option<f64>) -> Found {

@@ -177,6 +177,9 @@ pub struct Pricer {
     /// (the user's session goes nowhere else, rule 7), whatever stand-in
     /// `endpoints` names, unless `with_live_base` says otherwise.
     live_base: String,
+    /// How many weighted mods the Trader's searches may hold (fewer once
+    /// the site has found one too complex).
+    trader_mods: Mutex<usize>,
 }
 
 impl Pricer {
@@ -200,6 +203,7 @@ impl Pricer {
             league: Mutex::new(None),
             ninja_league: Mutex::new(None),
             live_base: trade::BASE_URL.to_owned(),
+            trader_mods: Mutex::new(trader::START_MODS),
         })
     }
 
@@ -622,7 +626,11 @@ impl Pricer {
         let league = self.league().await?;
         let want = want.clamp(1, trader::MAX_LISTINGS);
         let sent_before = self.trade.requests_sent();
-        let mut query = query.clone();
+        // As many of PoB's mods as an anonymous search may hold: fewer
+        // after the site said too complex (and remembered for the next).
+        let mut keep = (*self.trader_mods.lock().unwrap()).min(trader::mod_count(query));
+        let mut query = trader::trimmed(query, keep);
+        let full = query.clone();
         let mut done = 0;
         let mut note = None;
         // A capped search's best ten, kept to fill a later search's few.
@@ -635,6 +643,29 @@ impl Pricer {
             })?;
             let found = match self.trade.search_value(&league, &body).await {
                 Ok(found) => found,
+                Err(NetError::Api { message, .. })
+                    if message.contains("too complex") && done + 1 < trader::MAX_SEARCHES =>
+                {
+                    done += 1;
+                    let Some(fewer) = trader::fewer_mods(keep) else {
+                        return Err(NetError::Unexpected {
+                            service: "the trade site",
+                            message: format!(
+                                "it found the search too complex even with {keep} mods"
+                            ),
+                        });
+                    };
+                    tracing::info!(
+                        from = keep,
+                        to = fewer,
+                        "the weighted search was too complex"
+                    );
+                    keep = fewer;
+                    *self.trader_mods.lock().unwrap() = fewer;
+                    let min = trader::min_weight(&query);
+                    query = trader::with_min_weight(&trader::trimmed(&full, keep), min);
+                    continue;
+                }
                 // An earlier search's answer is still worth fetching.
                 Err(e) if last.is_some() => {
                     tracing::warn!(error = %e, "a weight-moved search failed; using the one before");

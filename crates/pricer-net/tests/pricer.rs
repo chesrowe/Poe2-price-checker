@@ -1042,3 +1042,55 @@ async fn the_trader_refuses_a_search_without_weights() {
     let e = sites.pricer().trader_search(&query, 20).await.unwrap_err();
     assert!(e.to_string().contains("no weighted mods"), "{e}");
 }
+
+#[tokio::test]
+async fn a_search_too_complex_is_sent_again_with_fewer_mods_and_that_is_kept() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    let mut query = weighted_query();
+    query["stats"][0]["filters"] = (1..=20)
+        .map(|i| serde_json::json!({"id": format!("explicit.stat_{i}x"), "value": {"weight": 21 - i}}))
+        .collect();
+    // The heaviest 12 (no 13th), without the empty groups: too complex.
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains("stat_12x"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_raw(
+                r#"{"error":{"code":2,"message":"Query is too complex. Please reduce the amount of filters used."}}"#,
+                "application/json",
+            ),
+        )
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    // Eight: found.
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains("stat_8x"))
+        .respond_with(json(search_answer("q8", &ids("c", 2), 2)))
+        .expect(2)
+        .mount(&sites.trade)
+        .await;
+    let two = ids("c", 2);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/trade2/fetch/{}", two.join(","))))
+        .respond_with(json(weighted_fetch(&two, 50.0)))
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let found = pricer.trader_search(&query, 2).await.unwrap();
+    assert_eq!(found.searches, 2);
+    assert_eq!(found.results.len(), 2);
+    // The next starts with eight: the too-complex one isn't sent again.
+    let again = pricer.trader_search(&query, 2).await.unwrap();
+    assert_eq!(again.searches, 1);
+    let requests = sites.trade.received_requests().await.unwrap();
+    let bodies: Vec<String> = requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST")
+        .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+        .collect();
+    assert!(!bodies.iter().any(|b| b.contains("stat_13x")));
+    assert!(!bodies.iter().any(|b| b.contains(r#""type":"and""#)));
+}
