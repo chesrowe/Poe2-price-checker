@@ -623,7 +623,7 @@ impl Service {
                         if let Some(ask) = &job.trader {
                             let result = run_trader(&mut calc, &mut memo, &job, ask, &start);
                             if let Err(e) = &result {
-                                tracing::warn!(error = %e, "Path of Building's Trader");
+                                tracing::warn!(error = %e, ask = ask.what(), "Path of Building's calculation");
                             }
                             if trader_tx.send((job.id, result)).is_err() {
                                 return;
@@ -783,6 +783,17 @@ pub enum TraderAsk {
     Passives { depth: u32 },
     /// The skill gem planner's numbers (the Support gems window's).
     Gems,
+}
+
+impl TraderAsk {
+    /// Which window asked, for the log.
+    pub fn what(&self) -> &'static str {
+        match self {
+            TraderAsk::Passives { .. } => "Next passives",
+            TraderAsk::Gems => "Support gems",
+            _ => "Trader",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

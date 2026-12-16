@@ -10,7 +10,7 @@
     },
     {
       "expect_state": {
-        "path": "/panel/kind",
+        "path": "/panel/content/kind",
         "equals": "gems"
       }
     },

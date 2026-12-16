@@ -46,7 +46,24 @@ pub fn run(req: Request) -> Result<()> {
     };
     let list = ranked(&info, &req.by, Place::Best, filter);
     if req.json {
-        let top: Vec<_> = list.iter().take(req.top).collect();
+        let top: Vec<_> = list
+            .iter()
+            .take(req.top)
+            .map(|(c, t)| {
+                serde_json::json!({
+                    "name": c.name,
+                    "family": c.family,
+                    "lineage": c.lineage,
+                    "level_required": c.level_required,
+                    "used_by": c.used_by,
+                    "place": info.place_text(t.target),
+                    "gain": info.gain(&t.outcome, &req.by),
+                    "changes": info.changes(&t.outcome, &req.by)
+                        .into_iter().map(|c| c.0).collect::<Vec<_>>(),
+                    "dps_after": t.outcome.dps_after,
+                })
+            })
+            .collect();
         println!("{}", serde_json::to_string_pretty(&top)?);
         return Ok(());
     }
@@ -62,7 +79,19 @@ pub fn run(req: Request) -> Result<()> {
     for (s, worth) in weakest_first(&info, &req.by) {
         println!("  {:<32} {:+.1}%", s.name, worth);
     }
+    if let RankBy::Stat(stat) = &req.by
+        && !info.stat_list.iter().any(|s| &s.stat == stat)
+    {
+        let known: Vec<&str> = info.stat_list.iter().map(|s| s.stat.as_str()).collect();
+        anyhow::bail!(
+            "no support gem changes {stat} for this skill; stats that some do: {}",
+            known.join(", ")
+        );
+    }
     println!("support gems:");
+    if list.is_empty() {
+        println!("  none adds to it (--all lists every gem tried)");
+    }
     for (c, t) in list.iter().take(req.top) {
         let changes: Vec<String> = info
             .changes(&t.outcome, &req.by)
