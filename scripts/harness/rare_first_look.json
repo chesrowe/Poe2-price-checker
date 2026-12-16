@@ -1,0 +1,25 @@
+{
+  "about": "A rare gets a first look from its mod tiers before any search: trash for a bow with only low-tier mods, worth a search for armour with top-tier mods; it stays (small) once searched, and a unique gets none.",
+  "steps": [
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "planned"}},
+    {"expect": "Probably trash"},
+    {"expect_state": {"path": "/panel/triage/call", "equals": "trash"}},
+    {"expect_requests": {"method": "POST", "path": "/search", "max": 0}},
+    {"shot": "first_look_trash.png"},
+    {"price": "../../fixtures/items/ee2_armour_high_value_rare_item.txt"},
+    {"wait": "ready"},
+    {"expect": "Worth a search"},
+    {"expect_state": {"path": "/panel/triage/call", "equals": "search"}},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "trade"}},
+    {"expect": "Worth a search"},
+    {"shot": "first_look_searched.png"},
+    {"price": "../../fixtures/items/ee2_unique_item.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/triage/call", "exists": false}},
+    {"expect_gone": "Worth a search"}
+  ]
+}

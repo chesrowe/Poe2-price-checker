@@ -436,6 +436,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       and attribute requirements show "filler" (grey tier badge) and are
       left out of its search; six request snapshots lost exactly their
       filler stat and nothing else (2026-12-12).
+- [ ] A rare's first look ("Worth a search" / "Probably trash") agrees
+      with what you'd do with it, over an evening of drops; say which
+      verdicts were wrong (the panel's line and the item).
+      Not automated: a judgement, for a person. The panel side is the
+      `rare_first_look` script.
 - [ ] The filler list matches what you'd skip when pricing by hand; say
       which mods to add or take off.
       Not automated: a judgement, for a person.
