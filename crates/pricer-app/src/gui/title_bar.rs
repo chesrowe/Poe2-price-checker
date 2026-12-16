@@ -28,7 +28,20 @@ pub fn undecorated(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
 /// handle that moves the window, and the close button. True when the close
 /// button was clicked (the window closes itself, as on Windows' own x).
 pub fn show(ui: &mut Ui, title: &str) -> bool {
-    let mut closed = false;
+    show_with(ui, title, false).closed
+}
+
+/// What was clicked in a bar drawn by [`show_with`].
+#[derive(Default)]
+pub struct BarUse {
+    pub closed: bool,
+    pub settings: bool,
+}
+
+/// [`show`], with the game's options gear left of the close button when
+/// `settings` (it opens the app's Settings).
+pub fn show_with(ui: &mut Ui, title: &str, settings: bool) -> BarUse {
+    let mut used = BarUse::default();
     egui::Panel::top("title bar")
         .exact_size(HEIGHT)
         .resizable(false)
@@ -50,7 +63,10 @@ pub fn show(ui: &mut Ui, title: &str) -> bool {
                     .unwrap_or_else(|| ui.small_button("x"))
                     .on_hover_text("Close")
                     .on_hover_cursor(CursorIcon::PointingHand);
-                closed = close.clicked();
+                used.closed = close.clicked();
+                if settings {
+                    used.settings = settings_gear(ui).clicked();
+                }
                 // The rest of the bar: the name, and a handle that moves it.
                 let room = ui.available_rect_before_wrap();
                 let handle = ui.allocate_rect(room, Sense::click_and_drag());
@@ -73,7 +89,16 @@ pub fn show(ui: &mut Ui, title: &str) -> bool {
                 }
             });
         });
-    closed
+    used
+}
+
+/// The game's options gear, as wide as the close button (a plain one
+/// without its art): read as a button named "\u{2699}".
+pub fn settings_gear(ui: &mut Ui) -> egui::Response {
+    super::look::options_button(ui, CLOSE_SIDE)
+        .unwrap_or_else(|| ui.small_button("\u{2699}"))
+        .on_hover_text("Settings")
+        .on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// The window's thin gold outline, and its edges and corners as handles
