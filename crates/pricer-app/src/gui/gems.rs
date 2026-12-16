@@ -46,6 +46,16 @@ pub struct Gems {
     asks: Vec<(u64, TraderAsk)>,
     /// Why the build can't be used (no PoB build...), from the app.
     pub problem: Option<String>,
+    /// The build or skill changed while PoB worked: its answer is stale.
+    stale: bool,
+    /// The skill PoB's numbers are for, as configured (`pob_skill`).
+    skill: Option<String>,
+    /// A skill picked in the window, for the app to keep (`pob_skill`).
+    pub picked_skill: Option<String>,
+    /// Whose build it is (`Hero's build "Poison Shadow"`), from the app.
+    pub whose: Option<String>,
+    /// The character playing has no build of their own, from the app.
+    pub mismatch: Option<String>,
 }
 
 impl Gems {
@@ -62,11 +72,23 @@ impl Gems {
             next: 0,
             asks: Vec::new(),
             problem: None,
+            stale: false,
+            skill: None,
+            picked_skill: None,
+            whose: None,
+            mismatch: None,
         }
     }
 
     /// The config's choice of what to rank by, the first time.
     pub fn configure(&mut self, config: &pricer_core::Config) {
+        // Another skill picked (here, on the price panel, in Next passives
+        // or the simulator): PoB is asked again for it.
+        let skill = config.pob_skill.trim().to_owned();
+        if self.skill.as_ref().is_some_and(|s| *s != skill) {
+            self.build_changed();
+        }
+        self.skill = Some(skill);
         if !std::mem::replace(&mut self.configured, true) {
             self.by = rank_from(&config.gems_rank);
         }
@@ -95,6 +117,7 @@ impl Gems {
 
     pub fn build_changed(&mut self) {
         self.info = None;
+        self.stale = self.asking.is_some();
         // The supports' places are the old build's.
         self.place = Place::Best;
         if self.open {
@@ -112,6 +135,12 @@ impl Gems {
             return;
         }
         self.asking = None;
+        if std::mem::take(&mut self.stale) {
+            if self.open {
+                self.refresh();
+            }
+            return;
+        }
         self.info = Some(match answer {
             Ok(TraderAnswer::Gems(info)) => Ok(info),
             Ok(other) => Err(format!("unexpected answer {other:?}")),
@@ -148,6 +177,8 @@ impl Gems {
             "used_elsewhere": self.filter.used_elsewhere,
             "losses": self.filter.losses,
             "problem": self.problem,
+            "whose": self.whose,
+            "mismatch": self.mismatch,
         });
         match &self.info {
             Some(Ok(info)) => {
@@ -253,15 +284,21 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32) {
         Some(Ok(info)) => info,
     };
     let skill = info.build.main_name().unwrap_or("the build's main skill");
-    let whose = if info.build.minion { "'s minion" } else { "" };
+    let minion = if info.build.minion { "'s minion" } else { "" };
+    let build = g.whose.as_deref().unwrap_or("your PoB build");
     ui.label(
         RichText::new(format!(
-            "How each support gem would change {skill}{whose}, by Path of Building's numbers \
-             for your PoB build. The skill is the one picked on the price panel (or the \
-             build's main skill)."
+            "How each support gem would change {skill}{minion}, by Path of Building's \
+             numbers for {build}."
         ))
         .color(MUTED),
     );
+    if let Some(m) = &g.mismatch {
+        ui.colored_label(BAD, m);
+    }
+    if let Some(skill) = super::panel::skill_picker(ui, &info.build) {
+        g.picked_skill = Some(skill);
+    }
     let mut ask_again = false;
     ui.horizontal_wrapped(|ui| {
         ui.label("Rank by");

@@ -1959,11 +1959,46 @@ impl App {
         }
     }
 
+    /// Whose the PoB build is (`Hero's build "Poison Shadow"`), and a
+    /// warning when the character being played has no build of their own.
+    fn whose_build(
+        &self,
+        b: &pricer_core::pob::Build,
+        path: &std::path::Path,
+    ) -> (String, Option<String>) {
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let playing = self.pob.playing.clone().filter(|n| !n.is_empty());
+        let theirs = playing.as_deref().is_some_and(|n| {
+            b.character_hash
+                .as_deref()
+                .is_some_and(|h| h.eq_ignore_ascii_case(&pricer_net::account::character_hash(n)))
+        });
+        let whose = match (&playing, theirs) {
+            (Some(n), true) => format!("{n}'s build \"{name}\""),
+            _ => format!("the build \"{name}\""),
+        };
+        let mismatch = match (&playing, theirs) {
+            (Some(n), false) => Some(format!(
+                "You're playing {n}, but no Path of Building build was imported \
+                 from {n}: these numbers are for \"{name}\". Import {n} into a \
+                 build (Settings > Path of Building import) to see theirs."
+            )),
+            _ => None,
+        };
+        (whose, mismatch)
+    }
+
     /// The Support gems window, while open (in the panel for a harness
     /// run): asked again when the build is saved.
     fn show_gems(&mut self, ctx: &egui::Context) {
         let config = self.config();
         self.gems.configure(&config);
+        if let Some(skill) = self.gems.picked_skill.take() {
+            self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+        }
         if let Some(rank) = self.gems.take_keep() {
             self.change_config("what Support gems ranks by", |c| {
                 c.gems_rank = rank.clone();
@@ -1974,8 +2009,11 @@ impl App {
         } else {
             let build = self.pob.current(&config.pob_build);
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(_), Some(path)) => {
+                (Some(b), Some(path)) => {
                     self.gems.problem = None;
+                    let (whose, mismatch) = self.whose_build(&b, &path);
+                    self.gems.whose = Some(whose);
+                    self.gems.mismatch = mismatch;
                     let now = Some((path, self.pob.saved()));
                     if self.gems_build != now {
                         let first = self.gems_build.is_none();
@@ -2066,28 +2104,9 @@ impl App {
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
                 (Some(b), Some(path)) => {
                     self.passives.problem = None;
-                    let name = path
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    let playing = self.pob.playing.clone().filter(|n| !n.is_empty());
-                    let theirs = playing.as_deref().is_some_and(|n| {
-                        b.character_hash.as_deref().is_some_and(|h| {
-                            h.eq_ignore_ascii_case(&pricer_net::account::character_hash(n))
-                        })
-                    });
-                    self.passives.whose = Some(match (&playing, theirs) {
-                        (Some(n), true) => format!("{n}'s build \"{name}\""),
-                        _ => format!("the build \"{name}\""),
-                    });
-                    self.passives.mismatch = match (&playing, theirs) {
-                        (Some(n), false) => Some(format!(
-                            "You're playing {n}, but no Path of Building build was imported \
-                             from {n}: these numbers are for \"{name}\". Import {n} into a \
-                             build (Settings > Path of Building import) to see theirs."
-                        )),
-                        _ => None,
-                    };
+                    let (whose, mismatch) = self.whose_build(&b, &path);
+                    self.passives.whose = Some(whose);
+                    self.passives.mismatch = mismatch;
                     let now = Some((path, self.pob.saved()));
                     if self.passives_build != now {
                         let first = self.passives_build.is_none();
