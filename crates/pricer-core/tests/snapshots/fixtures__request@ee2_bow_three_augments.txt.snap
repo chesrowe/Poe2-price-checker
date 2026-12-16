@@ -73,7 +73,7 @@ input_file: fixtures/items/ee2_bow_three_augments.txt
       "equipment_filters": {
         "filters": {
           "pdps": {
-            "min": 469
+            "min": 408
           }
         }
       },

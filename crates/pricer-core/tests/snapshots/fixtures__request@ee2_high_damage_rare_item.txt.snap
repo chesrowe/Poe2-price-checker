@@ -99,7 +99,7 @@ input_file: fixtures/items/ee2_high_damage_rare_item.txt
       "equipment_filters": {
         "filters": {
           "pdps": {
-            "min": 1357
+            "min": 1230
           }
         }
       },

@@ -479,7 +479,37 @@ fn socketed_off(plan: &mut QueryPlan, item: &ParsedItem) {
     {
         s.enabled = false;
     }
+    // A weapon's physical DPS holds those runes' "increased Physical
+    // Damage", which a listing without them lacks: its minimum is taken
+    // from the DPS without it (the local increases add up, so the rune's
+    // share comes off their sum).
+    let local_phys = |s: &&StatFilter| {
+        s.kind != ModKind::Pseudo && s.trade_ids.iter().any(|id| id.ends_with(LOCAL_PHYSICAL))
+    };
+    let increased: f64 = plan
+        .stats
+        .iter()
+        .filter(local_phys)
+        .filter_map(|s| s.value)
+        .sum();
+    let from_runes: f64 = plan
+        .stats
+        .iter()
+        .filter(local_phys)
+        .filter(|s| s.kind == ModKind::Rune && socketed.explained.contains(&s.text))
+        .filter_map(|s| s.value)
+        .sum();
+    if let Some(d) = plan.dps.as_mut().filter(|d| d.kind == DpsKind::Pdps)
+        && from_runes > 0.0
+        && increased > -100.0
+    {
+        let without = d.value * (100.0 + increased - from_runes) / (100.0 + increased);
+        d.min = (without * DPS_SHARE + EPSILON).floor();
+    }
 }
+
+/// The local "#% increased Physical Damage" stat's trade id, after its kind.
+const LOCAL_PHYSICAL: &str = ".stat_1509134228";
 
 /// One stat on two mods of a kind (a hybrid "Physical Damage and Accuracy"
 /// prefix beside a plain "Physical Damage" one) is one filter, its values
@@ -1295,6 +1325,27 @@ mod tests {
         assert!(!rune("Physical Damage").enabled);
         // No socketable adds 17%: it stays a search term.
         assert!(rune("Projectile Speed").enabled);
+    }
+
+    #[test]
+    fn a_weapon_s_dps_minimum_leaves_out_its_runes_increase() {
+        let bow = "Item Class: Bows\nRarity: Rare\nX\nRider Bow\n--------\n\
+                   Physical Damage: 100-100\nAttacks per Second: 1.00\n--------\n\
+                   Sockets: S \n--------\nItem Level: 80\n--------\n";
+        let with_rune = plan(&format!(
+            "{bow}18% increased Physical Damage (rune)\n--------\n\
+             {{ Prefix Modifier \"x\" (Tier: 1) }}\n100(90-110)% increased Physical Damage\n"
+        ));
+        let d = with_rune.dps.unwrap();
+        assert_eq!(d.value, 120.0, "at 20% quality");
+        // 120 at 218% (100 + 100 + 18) is 110.09 at 200%: 90% of it.
+        assert_eq!(d.min, 99.0, "{d:?}");
+        // An unexplained rune line (17%) counts as the item's own.
+        let odd = plan(&format!(
+            "{bow}17% increased Physical Damage (rune)\n--------\n\
+             {{ Prefix Modifier \"x\" (Tier: 1) }}\n100(90-110)% increased Physical Damage\n"
+        ));
+        assert_eq!(odd.dps.unwrap().min, 108.0);
     }
 
     #[test]

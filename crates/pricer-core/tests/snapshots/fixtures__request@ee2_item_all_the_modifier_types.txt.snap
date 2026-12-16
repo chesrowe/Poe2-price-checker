@@ -85,7 +85,7 @@ input_file: fixtures/items/ee2_item_all_the_modifier_types.txt
       "equipment_filters": {
         "filters": {
           "pdps": {
-            "min": 259
+            "min": 219
           }
         }
       },

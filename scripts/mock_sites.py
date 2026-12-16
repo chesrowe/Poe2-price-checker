@@ -278,7 +278,9 @@ def like_item(text, i, dearer_mod=None):
         explicit.append(EXTRA_MOD)
     extended = {}
     # A weapon's damage per second, as the site works it out, scaled alike.
-    aps = next((float(l.split(":")[1]) for l in lines if l.startswith("Attacks per Second:")), 0)
+    # "1.27 (augmented)": the number alone.
+    aps = next((float(re.findall(r"\d+(?:\.\d+)?", l)[0]) for l in lines
+                if l.startswith("Attacks per Second:")), 0)
     for key, prop in (("pdps", "Physical Damage:"), ("edps", "Elemental Damage:")):
         ranges = [l for l in lines if l.startswith(prop)]
         if ranges and aps:

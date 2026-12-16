@@ -79,7 +79,7 @@ input_file: fixtures/items/ee2_fractured_item_no_mod_marked.txt
       "equipment_filters": {
         "filters": {
           "pdps": {
-            "min": 562
+            "min": 499
           }
         }
       },

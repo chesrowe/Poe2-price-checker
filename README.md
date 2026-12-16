@@ -188,7 +188,9 @@ that item). The game's copy names no socketable, only the lines they add
 from those lines: the fewest socketables that add up to them exactly, the
 same one repeated before a mix ("likely" when another set fits as well).
 Those rune lines' filters start off, since the same socketables can be
-bought and socketed into any listing; a rune line no socketable explains is
+bought and socketed into any listing, and a weapon's physical DPS minimum
+leaves out their "increased Physical Damage" (a listing without them
+lacks it); a rune line no socketable explains is
 said so and stays a search term. `check` prints the same as `sockets:` and
 `socketed:` lines. The list of socketables and their effects is EE2's
 (`data/en/items.ndjson`).
