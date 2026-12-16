@@ -892,6 +892,19 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Each act's quest items and where to find them read right to a
       player who knows the campaign. Needs a person.
 
+### Next passives
+
+- [ ] (Harness, `passives`) The window lists the fixture build's
+      reachable passives, small ones once ticked. Needs PoB.
+- [ ] `poe2-pricer passives` on your own build: the top passives read
+      like PoB's own tree tooltips ("Allocating this node and all nodes
+      leading to it") for the same build and skill, and the time printed
+      is bearable.
+- [ ] In game, with the overlay running: P opens the Next passives window
+      with the tree and P or Esc closes it; typing a P in chat doesn't;
+      alt-tabbing away closes it; clicking in the window leaves the game
+      with the keyboard (P still closes the tree).
+
 ### The Trader (Path of Building's "Trade for these items")
 
 - [ ] (Harness, `trader`) The Trader lists the fixture build's slots;
