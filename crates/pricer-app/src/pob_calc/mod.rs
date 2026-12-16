@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
+use pricer_core::gems::GemsInfo;
 use pricer_core::passives::PassivesInfo;
 use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, SkillAt};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
@@ -220,6 +221,8 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(240);
 const SCORE_TIMEOUT: Duration = Duration::from_secs(180);
 /// A calculation for each passive within reach (a few hundred).
 const PASSIVES_TIMEOUT: Duration = Duration::from_secs(240);
+/// A calculation for each support gem in each place (several hundred).
+const GEMS_TIMEOUT: Duration = Duration::from_secs(300);
 /// PoB's answer to an import.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Imported {
@@ -514,6 +517,18 @@ impl Calc {
         serde_json::from_value(v).context("PoB's passives answer")
     }
 
+    /// The skill gem planner's numbers: the skill `main`'s supports, what
+    /// each adds, and every support gem that can support it, tried in
+    /// each support's place and in a new socket. Nothing is kept.
+    pub fn gems(&mut self, main: Option<SkillAt>) -> Result<GemsInfo> {
+        let mut request = json!({ "op": "gems" });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, GEMS_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's support gems answer")
+    }
+
     /// PoB's "Import Item": the build at `path` with `item` (PoB's text)
     /// added and worn in `slot`. The build's new text, for the caller to
     /// save; the build loaded is then PoB's in-memory copy.
@@ -608,7 +623,7 @@ impl Service {
                         if let Some(ask) = &job.trader {
                             let result = run_trader(&mut calc, &mut memo, &job, ask, &start);
                             if let Err(e) = &result {
-                                tracing::warn!(error = %e, "Path of Building's Trader");
+                                tracing::warn!(error = %e, ask = ask.what(), "Path of Building's calculation");
                             }
                             if trader_tx.send((job.id, result)).is_err() {
                                 return;
@@ -720,6 +735,7 @@ fn run_trader(
             .trade_score(slot, items, options, main)
             .map(TraderAnswer::Scores),
         TraderAsk::Passives { depth } => c.passives(*depth, main).map(TraderAnswer::Passives),
+        TraderAsk::Gems => c.gems(main).map(TraderAnswer::Gems),
         TraderAsk::Equip { slot, item } => equip(c, &job.build, &job.calc_dir, slot, item)
             .map(|backup| TraderAnswer::Equipped { backup }),
     };
@@ -765,6 +781,19 @@ pub enum TraderAsk {
     /// The passives within this many points, and what each gives (the
     /// Next passives window's).
     Passives { depth: u32 },
+    /// The skill gem planner's numbers (the Support gems window's).
+    Gems,
+}
+
+impl TraderAsk {
+    /// Which window asked, for the log.
+    pub fn what(&self) -> &'static str {
+        match self {
+            TraderAsk::Passives { .. } => "Next passives",
+            TraderAsk::Gems => "Support gems",
+            _ => "Trader",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -773,6 +802,7 @@ pub enum TraderAnswer {
     Query(Value),
     Scores(Vec<Score>),
     Passives(PassivesInfo),
+    Gems(GemsInfo),
     /// Saved; the build's old text kept here.
     Equipped {
         backup: PathBuf,
@@ -1223,6 +1253,82 @@ mod tests {
             assert_eq!(back.main, b.main);
             assert_eq!(back.dps, b.dps);
         }
+    }
+
+    /// The skill gem planner, with the installed PoB: run by hand like the
+    /// tests above. The fixture build's main skill gets Brutality I; PoB
+    /// says what it adds, tries other supports in its place and in a new
+    /// socket (Brutality's family only in its place), and keeps nothing.
+    #[test]
+    #[ignore]
+    fn the_installed_pob_plans_support_gems() {
+        let pob = find("").unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        let xml = include_str!("../../../../fixtures/pob/build.xml").replacen(
+            "</Skill>",
+            "\t<Gem nameSpec=\"Brutality I\" skillId=\"SupportBrutalityPlayer\" \
+             gemId=\"Metadata/Items/Gems/SkillGemBrutalitySupport\" level=\"1\" quality=\"0\" \
+             enabled=\"true\" count=\"1\"/>\n\t\t\t</Skill>",
+            1,
+        );
+        std::fs::write(&build, xml).unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("calc")).unwrap();
+        let before = calc.load(&build).unwrap().clone();
+        let started = std::time::Instant::now();
+        let info = calc.gems(None).unwrap();
+        println!(
+            "{} gems, {} supports, in {:.1}s; dps {:?}",
+            info.candidates.len(),
+            info.supports.len(),
+            started.elapsed().as_secs_f64(),
+            info.build.dps
+        );
+        let brutality = info
+            .supports
+            .iter()
+            .find(|s| s.name == "Brutality I")
+            .expect("Brutality I is the skill's support");
+        println!("{brutality:?}");
+        let without = brutality.without.as_ref().unwrap().dps_after.unwrap();
+        assert!(without < before.dps.unwrap(), "Brutality adds damage");
+        assert!(!info.candidates.is_empty());
+        let new_socket = info.new_socket.unwrap();
+        assert!(
+            info.candidates
+                .iter()
+                .any(|c| c.tries.iter().any(|t| t.target == new_socket))
+        );
+        for c in info
+            .candidates
+            .iter()
+            .filter(|c| c.family.as_deref() == Some("Brutality"))
+        {
+            assert!(
+                c.tries.iter().all(|t| t.target == brutality.index),
+                "{} only in Brutality's place: {:?}",
+                c.name,
+                c.tries.iter().map(|t| t.target).collect::<Vec<_>>()
+            );
+        }
+        let top = pricer_core::gems::ranked(
+            &info,
+            &pricer_core::passives::RankBy::Damage,
+            pricer_core::gems::Place::Best,
+            Default::default(),
+        );
+        for (c, t) in top.iter().take(10) {
+            println!(
+                "{} {}: {:?}",
+                c.name,
+                info.place_text(t.target),
+                info.changes(&t.outcome, &pricer_core::passives::RankBy::Damage)
+            );
+        }
+        // Nothing was kept: the build's numbers are as they were.
+        let again = calc.gems(None).unwrap();
+        assert_eq!(again.build.dps, before.dps);
+        assert_eq!(again.supports.len(), info.supports.len());
     }
 
     /// The item a price check sends PoB is taken at its own quality: an

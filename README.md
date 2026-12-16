@@ -639,6 +639,26 @@ keyboard from the game. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
 Building installed and a saved build.
 
+**Support gems (the skill gem planner):** "Support gems" in the menu
+button's list, the tray's "Support gems (PoB)"
+(or "Support gems" in Market at a glance) opens a window showing how each
+support gem would change your skill, by Path of Building's own
+calculation on your PoB build. It lists your skill's supports with what
+each adds now (the least one marked: the first to swap out), then every
+support gem that can support the skill, best first, each tried in place
+of each of your supports and in a socket of its own: put "where each does
+best" or pick a support to replace (or a new socket). A gem of the same
+family as one of yours (Brutality I and II) is only tried in its place.
+Rank by damage (the default), damage and EHP, defence, or any stat PoB
+counts that some gem changes (Poison DPS, Bleed DPS...; kept in
+`gems_rank`). Gems above your level, gems another of your skills has (a
+support gem goes in one skill only) and gems that only lose are hidden
+unless ticked. Hover a row for its tags, where else it was tried, and
+PoB's full comparison. The skill is the one picked on the price panel (or
+the build's main skill); nothing in the build is changed.
+`poe2-pricer gems` lists the same from the command line (`--by PoisonDPS`,
+`--all`). Needs Path of Building installed and a saved build.
+
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on
 poe.ninja: the price may be off"), or a stackable traded less than half a
@@ -933,6 +953,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the Next passives window too (a letter, a digit or F1 to F24; picked in its window); empty = off |
 | `passives_rank` | `""` | What Next passives ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
+| `gems_rank` | `""` | What Support gems ranks by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
