@@ -850,6 +850,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### The campaign tracker
 
+- [ ] In game: the "Campaign" button shows over the game below the Market
+      button, a click opens and closes the tracker, dragging moves it (and
+      it comes back there after a restart: `campaign_x`, `campaign_y`), and
+      unticking "Show the Campaign button" in Settings hides it. The
+      Market window no longer has a Campaign button.
+
 - [ ] (Harness, `campaign_tracker`) Lines added to the game's log tick
       the rewards (Crone's cold resistance, the Hyena choice, the Crowbell
       book's points), the zone shows "(you are here)", a second player's

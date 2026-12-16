@@ -247,9 +247,10 @@ struct App {
     /// The saved POESESSID, for live alerts (`session::load`).
     session: Option<pricer_net::live::Session>,
     next_alert: u64,
-    /// The Market button's window, once found (to keep it from taking the
-    /// keyboard from the game).
-    market_button: Option<Window>,
+    /// The Market button's window and drag.
+    market_button: Floating,
+    /// The Campaign button's.
+    campaign_button: Floating,
     /// A click in the Market drawn in the panel, done after drawing.
     market_clicked: Option<market::MarketUse>,
     /// The panel, while its title is being dragged.
@@ -410,7 +411,8 @@ impl App {
             checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
-            market_button: None,
+            market_button: Floating::default(),
+            campaign_button: Floating::default(),
             market_clicked: None,
             panel_grab: None,
             settings_clicked: None,
@@ -1828,11 +1830,32 @@ impl App {
         }
     }
 
-    /// The campaign tracker's window, while open.
+    /// The Campaign button (unless turned off, and only while the game or
+    /// one of our windows is in front) and the campaign tracker's window,
+    /// while open.
     fn show_campaign(&mut self, ctx: &egui::Context) {
         // A preview or harness run shows the tracker in the panel.
         if self.preview.is_some() || self.harness.is_some() {
             return;
+        }
+        let config = self.config();
+        let shown = config.campaign_button && self.shared.game_in_front.load(Ordering::Relaxed);
+        let used = self.campaign_button.show(
+            ctx,
+            shown,
+            &market::CAMPAIGN_BUTTON,
+            (config.campaign_x, config.campaign_y),
+            self.campaign.open,
+            0,
+        );
+        if used.clicked {
+            self.campaign.open = !self.campaign.open;
+        }
+        if let Some((x, y)) = used.dropped {
+            self.change_config("the Campaign button's place", |c| {
+                c.campaign_x = x;
+                c.campaign_y = y;
+            });
         }
         if !self.campaign.open {
             self.campaign_iconed = false;
@@ -1929,41 +1952,22 @@ impl App {
         if config.alert_move_pct > 0 && !config.market_favourites.is_empty() {
             ctx.request_repaint_after(ALERT_WAKE);
         }
-        if config.market_button && self.shared.game_in_front.load(Ordering::Relaxed) {
-            let saved = (config.market_x, config.market_y);
-            let news =
-                self.market.moves.len() + self.market.live.iter().map(|a| a.unseen).sum::<usize>();
-            let used = market::button(ctx, saved, self.market.open, news);
-            if used.clicked {
-                self.market.open = !self.market.open;
-            }
-            if self.market_button.is_none() {
-                self.market_button = win::find(market::BUTTON_TITLE);
-            }
-            // Dragged: it follows the cursor while the button is held, and
-            // where it is let go is saved (in points, as the config keeps it).
-            if used.drag_started
-                && let Some(button) = self.market_button
-            {
-                self.market.grab = win::Grab::start(button, "the Market button");
-            }
-            match self.market.grab.as_ref().map(win::Grab::follow) {
-                None => {}
-                Some(win::Grabbed::Moving(_)) => ctx.request_repaint(),
-                Some(win::Grabbed::Dropped((x, y))) => {
-                    self.market.grab = None;
-                    let points = |v: i32| (v as f32 / used.ppp.max(0.1)).round() as i32;
-                    self.save_market_position(points(x), points(y));
-                }
-            }
-            if let Some(button) = self.market_button {
-                win::set_styles(button, true);
-            }
-        } else {
-            // Not drawn this frame, so egui closes its window: find the new
-            // one when it is back.
-            self.market_button = None;
-            self.market.grab = None;
+        let shown = config.market_button && self.shared.game_in_front.load(Ordering::Relaxed);
+        let news =
+            self.market.moves.len() + self.market.live.iter().map(|a| a.unseen).sum::<usize>();
+        let used = self.market_button.show(
+            ctx,
+            shown,
+            &market::MARKET_BUTTON,
+            (config.market_x, config.market_y),
+            self.market.open,
+            news,
+        );
+        if used.clicked {
+            self.market.open = !self.market.open;
+        }
+        if let Some((x, y)) = used.dropped {
+            self.save_market_position(x, y);
         }
         let saved = [
             config.market_window_x,
@@ -2042,7 +2046,6 @@ impl App {
                 self.save_history();
             }
             market::MarketUse::Seen => self.market.seen(),
-            market::MarketUse::Campaign => self.campaign.open = !self.campaign.open,
             market::MarketUse::Trader => self.trader.open = !self.trader.open,
             market::MarketUse::Settings => self.open_settings(),
             market::MarketUse::StopLive(id) => {
@@ -2488,7 +2491,70 @@ const SETTINGS_HEIGHT: f32 = 680.0;
 /// one is 2048 points tall).
 const CRAFT_PANEL_HEIGHT: f32 = 1500.0;
 
-/// How often the foreground window is looked at, for the Market button.
+/// A floating button over the game (the Market's, the Campaign's): its
+/// window, once found (to keep it from taking the keyboard from the game),
+/// and its drag.
+#[derive(Default)]
+struct Floating {
+    window: Option<Window>,
+    grab: Option<win::Grab>,
+}
+
+/// What a floating button was used for this frame.
+#[derive(Default)]
+struct FloatingUse {
+    clicked: bool,
+    /// Let go after a drag here, in unscaled points (as the config keeps it).
+    dropped: Option<(i32, i32)>,
+}
+
+impl Floating {
+    /// Draws the button `which` at `at` when `shown`; while it is dragged it
+    /// follows the cursor.
+    fn show(
+        &mut self,
+        ctx: &egui::Context,
+        shown: bool,
+        which: &market::Floating,
+        at: (i32, i32),
+        open: bool,
+        alerts: usize,
+    ) -> FloatingUse {
+        let mut out = FloatingUse::default();
+        if !shown {
+            // Not drawn this frame, so egui closes its window: find the
+            // new one when it is back.
+            self.window = None;
+            self.grab = None;
+            return out;
+        }
+        let used = market::button(ctx, which, at, open, alerts);
+        out.clicked = used.clicked;
+        if self.window.is_none() {
+            self.window = win::find(which.title);
+        }
+        if used.drag_started
+            && let Some(button) = self.window
+        {
+            self.grab = win::Grab::start(button, which.title);
+        }
+        match self.grab.as_ref().map(win::Grab::follow) {
+            None => {}
+            Some(win::Grabbed::Moving(_)) => ctx.request_repaint(),
+            Some(win::Grabbed::Dropped((x, y))) => {
+                self.grab = None;
+                let points = |v: i32| (v as f32 / used.ppp.max(0.1)).round() as i32;
+                out.dropped = Some((points(x), points(y)));
+            }
+        }
+        if let Some(button) = self.window {
+            win::set_styles(button, true);
+        }
+        out
+    }
+}
+
+/// How often the foreground window is looked at, for the floating buttons.
 const FRONT_EVERY: Duration = Duration::from_millis(250);
 
 /// Watches which window is in front and wakes the UI when the game (or one

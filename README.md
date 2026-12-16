@@ -499,8 +499,9 @@ using orbs for a couple of seconds (never halfway through an orb), and
 each state of it only once: Undo, or rolling the same thing again, shows
 the price it had without asking the trade site again.
 
-**Campaign tracker:** the tray's "Campaign tracker" (or "Campaign" in
-Market at a glance) opens a window for the campaign. "Rewards" lists, act
+**Campaign tracker:** the "Campaign" button (over the game, below the
+Market button; drag it to move it, or hide it in Settings) or the tray's
+"Campaign tracker" opens a window for the campaign. "Rewards" lists, act
 by act, every permanent bonus the campaign gives that you could walk past
 (spirit, resistances, life, charm slots, the reward choices) and the
 Books of Specialisation with their weapon set passive points, each with
@@ -816,9 +817,11 @@ key (`alert_move_pct: invalid type …`).
 | `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |
 | `wait_for_search` | `true` | Rare and magic items and gems wait for Search (EE2's smart initial search) |
 | `market_button` | `true` | Show the "Market" button (Market at a glance) |
+| `campaign_button` | `true` | Show the "Campaign" button (the campaign tracker) |
 | `game_look` | `true` | Draw the panel with the game's fonts and tooltip frames (read from its files) |
 | `ui_scale_pct` | `100` | How big the panel, the Settings, the Market (and its button) and the crafting window are drawn, 50 to 300 percent; "UI scale" in Settings |
 | `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
+| `campaign_x`, `campaign_y` | `16`, `276` | Where the Campaign button is, in points; dragging it sets them |
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
 | `panel_x`, `panel_y` | `1300`, `120` | Where the price panel opens (its top left, in pixels; kept on the nearest screen); dragging its title sets them. (`overlay_timeout_secs`, from before the panel closed only by its x, is read and dropped.) |
