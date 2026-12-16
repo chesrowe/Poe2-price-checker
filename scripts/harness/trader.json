@@ -9,7 +9,7 @@
     {"expect_state": {"path": "/trader/info/stats", "exists": true}},
     {"expect_state": {"path": "/trader/rows/7/slot", "equals": "Ring 1"}},
     {"expect_state": {"path": "/trader/rows/7/step", "equals": "idle"}},
-    {"click": {"text": "Find best", "nth": 7}},
+    {"click": {"label": "Find best", "nth": 7}},
     {"wait": "ready"},
     {"expect_state": {"path": "/trader/rows/7/step", "equals": "done"}},
     {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"type\":\"weight\"", "count": 1}},
