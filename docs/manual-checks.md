@@ -227,6 +227,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       (closes the window as Windows' x did; Alt+F4 too), dragging the bar
       moves the window, a double-click maximizes and restores it, and each
       edge and corner resizes it (resize cursors over them).
+- [ ] Market at a glance opens where it was last moved to (dragged by
+      its title bar, or its top or left edge resized), also after closing
+      it and after a restart (`market_window_x`/`_y`); a place on a monitor
+      that is gone opens on the nearest one. Minimizing or maximizing it
+      doesn't change where it opens.
 - [ ] The Market button is drawn in the game's HUD button frame (its
       Portal button's, `ingame/hud/4k/portal*`, the spiral painted out with
       no seam), brighter hovered or while the Market is open, darker
