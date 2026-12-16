@@ -118,7 +118,18 @@ pub fn run(req: Request) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let found = runtime.block_on(pricer.trader_search(&query, want))?;
+    let found = runtime.block_on(async {
+        // The real site takes these only signed in (PoB's sign-in, with trade).
+        let bearer = if pricer.trades_on_the_real_site() {
+            Some(
+                crate::pob_import::trade_bearer(req.config.contact().unwrap_or(""), &req.cache_dir)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        anyhow::Ok(pricer.trader_search(&query, want, bearer.as_ref()).await?)
+    })?;
     let mut list: Vec<Found> = found.results.into_iter().map(Found::new).collect();
     let texts: Vec<String> = list.iter().map(|f| f.text.clone()).collect();
     let scores = calc.trade_score(&slot, &texts, &options, main)?;

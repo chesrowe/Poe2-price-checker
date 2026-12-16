@@ -382,6 +382,36 @@ pub trait TradeClient {
     ) -> impl Future<Output = Result<Vec<FetchResult>, NetError>> + Send;
 }
 
+/// Who a request goes as: anonymous unless the user's own session (a live
+/// alert's token fetch) or GGG sign-in (the Trader) is needed (rule 7).
+#[derive(Clone, Copy)]
+enum Auth<'a> {
+    Anonymous,
+    Session(&'a Session),
+    Bearer(&'a Bearer),
+}
+
+/// The user's GGG sign-in (an OAuth access token with `account:trade`), for
+/// the Trader's searches and fetches. Never printed: its `Debug` hides it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Bearer(String);
+
+impl Bearer {
+    pub fn new(access_token: &str) -> Self {
+        Self(access_token.to_owned())
+    }
+
+    fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Bearer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Bearer(hidden)")
+    }
+}
+
 pub struct HttpTradeClient {
     http: reqwest::Client,
     base: Url,
@@ -458,18 +488,21 @@ impl HttpTradeClient {
         url: Url,
         body: Option<String>,
     ) -> Result<T, NetError> {
-        self.send_as(policy, method, url, body, None).await
+        self.send_as(policy, method, url, body, Auth::Anonymous)
+            .await
     }
 
-    /// [`Self::send`], with the user's session as a cookie when given: only
-    /// for a live alert's token fetch ([`TradeClient::fetch_live`]).
+    /// [`Self::send`], with the user's session as a cookie (only for a live
+    /// alert's token fetch, [`TradeClient::fetch_live`]) or their GGG
+    /// sign-in as a bearer token (only for the Trader's searches and
+    /// fetches) when given.
     async fn send_as<T: DeserializeOwned>(
         &self,
         policy: Policy,
         method: Method,
         url: Url,
         body: Option<String>,
-        session: Option<&Session>,
+        auth: Auth<'_>,
     ) -> Result<T, NetError> {
         let reserved_at = {
             let mut limiters = self.limiters.lock().unwrap();
@@ -581,7 +614,18 @@ impl HttpTradeClient {
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body);
         }
-        if let Some(session) = session {
+        if let Auth::Bearer(bearer) = auth {
+            let mut value =
+                reqwest::header::HeaderValue::from_str(&format!("Bearer {}", bearer.expose()))
+                    .map_err(|_| NetError::Unexpected {
+                        service: SERVICE,
+                        message: "the sign-in can't go in a header".into(),
+                    })?;
+            // Kept out of any debug print of the request.
+            value.set_sensitive(true);
+            request = request.header(reqwest::header::AUTHORIZATION, value);
+        }
+        if let Auth::Session(session) = auth {
             let mut cookie =
                 reqwest::header::HeaderValue::from_str(&format!("POESESSID={}", session.expose()))
                     .map_err(|_| NetError::Unexpected {
@@ -710,25 +754,73 @@ impl HttpTradeClient {
 impl HttpTradeClient {
     /// A search with a request already made: PoB's weighted search for the
     /// Trader (its JSON as PoB built it).
+    /// With `bearer` (the user's GGG sign-in) it goes signed in, as PoB's
+    /// own Trader sends it: the site refuses a weighted search from anyone
+    /// else. The caller sends `bearer` only to the real site (rule 7).
     pub async fn search_value(
         &self,
         league: &str,
         request: &serde_json::Value,
+        bearer: Option<&Bearer>,
     ) -> Result<SearchResult, NetError> {
-        self.search_body(league, request.to_string()).await
+        let auth = bearer.map_or(Auth::Anonymous, Auth::Bearer);
+        self.search_body(league, request.to_string(), auth).await
     }
 
-    async fn search_body(&self, league: &str, body: String) -> Result<SearchResult, NetError> {
+    /// [`TradeClient::fetch`], signed in with `bearer` when given: the
+    /// Trader's fetches, as PoB's go.
+    pub async fn fetch_signed_in(
+        &self,
+        search_id: &str,
+        ids: &[String],
+        bearer: Option<&Bearer>,
+    ) -> Result<Vec<FetchResult>, NetError> {
+        let auth = bearer.map_or(Auth::Anonymous, Auth::Bearer);
+        self.fetch_as(search_id, ids, auth).await
+    }
+
+    async fn fetch_as(
+        &self,
+        search_id: &str,
+        ids: &[String],
+        auth: Auth<'_>,
+    ) -> Result<Vec<FetchResult>, NetError> {
+        let ids = &ids[..ids.len().min(FETCH_BATCH)];
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let joined = ids.join(",");
+        let key = format!("{search_id}\n{joined}");
+        if let Some(hit) = self.fetches.lock().unwrap().get(&key) {
+            return Ok(hit);
+        }
+        let mut url = self.url(FETCH_PATH, &[&joined]);
+        url.query_pairs_mut().append_pair("query", search_id);
+        let response: FetchResponse = self
+            .send_as(Policy::Fetch, Method::GET, url, None, auth)
+            .await?;
+        let results: Vec<FetchResult> = response.result.into_iter().flatten().collect();
+        self.fetches.lock().unwrap().insert(key, results.clone());
+        Ok(results)
+    }
+
+    async fn search_body(
+        &self,
+        league: &str,
+        body: String,
+        auth: Auth<'_>,
+    ) -> Result<SearchResult, NetError> {
         let key = format!("{league}\n{body}");
         if let Some(hit) = self.searches.lock().unwrap().get(&key) {
             return Ok(hit);
         }
         let result: SearchResult = self
-            .send(
+            .send_as(
                 Policy::Search,
                 Method::POST,
                 self.url(SEARCH_PATH, &[league]),
                 Some(body),
+                auth,
             )
             .await?;
         self.searches.lock().unwrap().insert(key, result.clone());
@@ -760,24 +852,11 @@ impl TradeClient for HttpTradeClient {
             service: SERVICE,
             message: e.to_string(),
         })?;
-        self.search_body(league, body).await
+        self.search_body(league, body, Auth::Anonymous).await
     }
+
     async fn fetch(&self, search_id: &str, ids: &[String]) -> Result<Vec<FetchResult>, NetError> {
-        let ids = &ids[..ids.len().min(FETCH_BATCH)];
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let joined = ids.join(",");
-        let key = format!("{search_id}\n{joined}");
-        if let Some(hit) = self.fetches.lock().unwrap().get(&key) {
-            return Ok(hit);
-        }
-        let mut url = self.url(FETCH_PATH, &[&joined]);
-        url.query_pairs_mut().append_pair("query", search_id);
-        let response: FetchResponse = self.send(Policy::Fetch, Method::GET, url, None).await?;
-        let results: Vec<FetchResult> = response.result.into_iter().flatten().collect();
-        self.fetches.lock().unwrap().insert(key, results.clone());
-        Ok(results)
+        self.fetch_as(search_id, ids, Auth::Anonymous).await
     }
 
     async fn fetch_live(
@@ -792,7 +871,13 @@ impl TradeClient for HttpTradeClient {
             .append_pair("query", search_id)
             .append_pair("realm", "poe2");
         let response: FetchResponse = self
-            .send_as(Policy::SessionFetch, Method::GET, url, None, Some(session))
+            .send_as(
+                Policy::SessionFetch,
+                Method::GET,
+                url,
+                None,
+                Auth::Session(session),
+            )
             .await?;
         Ok(response.result.into_iter().flatten().collect())
     }

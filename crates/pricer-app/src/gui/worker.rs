@@ -473,16 +473,37 @@ impl Worker {
 
     /// The Trader's search for a slot (PoB's weighted query), beside any
     /// check: a check doesn't stop it, nor it a check.
-    pub fn trader_search(self: &Arc<Self>, id: u64, query: serde_json::Value, want: usize) {
+    /// On the real site it goes with the user's GGG sign-in (PoB's, with
+    /// trade): the site takes weighted searches from no one else.
+    pub fn trader_search(
+        self: &Arc<Self>,
+        id: u64,
+        query: serde_json::Value,
+        want: usize,
+        contact_email: String,
+    ) {
         let pricer = self.pricer();
         let worker = Arc::clone(self);
         self.runtime.spawn(async move {
             let result = match pricer {
-                Ok(p) => p
-                    .trader_search(&query, want)
-                    .await
-                    .map(Box::new)
-                    .map_err(|e| e.to_string()),
+                Ok(p) => {
+                    let bearer = if p.trades_on_the_real_site() {
+                        crate::pob_import::trade_bearer(&contact_email, &worker.cache_dir)
+                            .await
+                            .map(Some)
+                            .map_err(|e| format!("{e:#}"))
+                    } else {
+                        Ok(None)
+                    };
+                    match bearer {
+                        Ok(bearer) => p
+                            .trader_search(&query, want, bearer.as_ref())
+                            .await
+                            .map(Box::new)
+                            .map_err(|e| e.to_string()),
+                        Err(message) => Err(message),
+                    }
+                }
                 Err(message) => Err(message),
             };
             worker.send(ToUi::TraderFound { id, result });

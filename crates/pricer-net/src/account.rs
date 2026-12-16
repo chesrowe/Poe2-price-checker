@@ -86,8 +86,14 @@ impl AccountClient {
         sign_in: &SignIn,
         port: u16,
     ) -> Result<Token, NetError> {
-        self.token(account::code_form(code, &sign_in.verifier, port), None)
-            .await
+        let mut t = self
+            .token(account::code_form(code, &sign_in.verifier, port), None)
+            .await?;
+        // GGG says what it granted; if it ever doesn't, it is what was asked.
+        if t.scope.is_none() {
+            t.scope = Some(account::SCOPES.to_owned());
+        }
+        Ok(t)
     }
 
     /// A new token for `old`, by its refresh token.
@@ -102,6 +108,10 @@ impl AccountClient {
             .await?;
         if t.account.is_none() {
             t.account.clone_from(&old.account);
+        }
+        // A refresh keeps what was granted when GGG doesn't say it again.
+        if t.scope.is_none() {
+            t.scope.clone_from(&old.scope);
         }
         Ok(t)
     }

@@ -44,8 +44,12 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    (`pob`): GGG registers no new clients, and the user chose this on
    2026-12-15 knowing GGG's rules don't allow it. Its token is kept with
    DPAPI in `account.dat`, never in the config, a log, a test or a fixture,
-   and is sent only to GGG's token endpoint and character API. Everything
-   else (searches, fetches) stays anonymous.
+   and is sent only to GGG's token endpoint and character API, and (with
+   the `account:trade` scope) with the Trader's searches and fetches on the
+   real trade site: the site refuses a weighted search to anyone not signed
+   in, and the user chose on 2026-12-16 that these go signed in, as PoB's
+   own Trader's do. Never to a stand-in. Everything else (price checks'
+   searches and fetches, the exchange) stays anonymous.
 8. **Per price check:** at most three searches (the first; again as
    `available` if instant buyout finds fewer than 5; again without the
    lowest-tier mod if nothing matches). Then fetches of 10, in order, until

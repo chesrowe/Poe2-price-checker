@@ -1536,6 +1536,7 @@ impl eframe::App for App {
         }
         if let Some(s) = self.settings.as_mut() {
             s.pob_account.clone_from(&self.importer.account);
+            s.pob_can_trade = self.importer.can_trade;
             s.pob_import_status.clone_from(&self.importer.status);
             s.pob_import_busy = self.importer.busy();
         }
@@ -1756,7 +1757,8 @@ impl App {
             }
         }
         for (id, query, want) in self.trader.take_searches() {
-            self.worker.trader_search(id, query, want);
+            self.worker
+                .trader_search(id, query, want, config.contact_email.clone());
         }
         for used in self.trader.take_uses() {
             match used {

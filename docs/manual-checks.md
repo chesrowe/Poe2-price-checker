@@ -855,8 +855,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       scored by PoB, best first, and the total adds them up. Needs PoB.
 - [ ] `poe2-pricer trader --slot Helmet` on your own build: PoB weighs
       the slot's mods (the count and time printed) and prints its search.
-- [ ] `poe2-pricer trader --slot Helmet --search`: the live trade site
-      takes the weighted search, and the listings' scores read like PoB's
+- [ ] A sign-in from before the Trader: Settings > Path of Building
+      import says it can't search the trade site; after signing out and
+      in again (GGG's page asks for trade too) the note is gone.
+- [ ] `poe2-pricer trader --slot Helmet --search`, signed in: the live
+      trade site takes the weighted search (every mod PoB weighs), and the listings' scores read like PoB's
       own Trader's for the same build and weights.
 - [ ] In the window: "Put in build" on a listing saves the build with it
       worn (PoB shows it there after opening the build again), and the

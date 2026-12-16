@@ -160,6 +160,14 @@ pub struct TraderFound {
     pub rates: Option<Rates>,
 }
 
+/// Why the Trader can't search the real site: the sign-in it needs.
+pub const TRADER_SIGN_IN: &str = "the trade site only takes these searches signed in: sign in again under Settings > Path of Building import to give the Trader trade access";
+
+/// Whether `base` is the real trade site.
+fn is_real(base: &str) -> bool {
+    base.trim_end_matches('/') == trade::BASE_URL.trim_end_matches('/')
+}
+
 pub struct Pricer {
     config: Config,
     league_override: Option<String>,
@@ -177,9 +185,13 @@ pub struct Pricer {
     /// (the user's session goes nowhere else, rule 7), whatever stand-in
     /// `endpoints` names, unless `with_live_base` says otherwise.
     live_base: String,
-    /// How many weighted mods the Trader's searches may hold (fewer once
-    /// the site has found one too complex).
-    trader_mods: Mutex<usize>,
+    /// How many weighted mods the Trader's searches may hold, once the site
+    /// has found one too complex (until then: all of PoB's when signed in,
+    /// [`trader::START_MODS`] when not).
+    trader_mods: Mutex<Option<usize>>,
+    /// The Trader's GGG sign-in goes to a stand-in too: only for tests
+    /// ([`Self::with_sign_in_anywhere`]).
+    sign_in_anywhere: bool,
 }
 
 impl Pricer {
@@ -203,8 +215,21 @@ impl Pricer {
             league: Mutex::new(None),
             ninja_league: Mutex::new(None),
             live_base: trade::BASE_URL.to_owned(),
-            trader_mods: Mutex::new(trader::START_MODS),
+            trader_mods: Mutex::new(None),
+            sign_in_anywhere: false,
         })
+    }
+
+    /// Sends the Trader's sign-in to whatever trade site `endpoints` named:
+    /// only for tests against a stand-in, never the overlay (rule 7).
+    pub fn with_sign_in_anywhere(mut self) -> Self {
+        self.sign_in_anywhere = true;
+        self
+    }
+
+    /// Whether searches go to the real trade site (not a stand-in).
+    pub fn trades_on_the_real_site(&self) -> bool {
+        is_real(self.trade.base())
     }
 
     /// Opens live searches' sockets at `base`: a stand-in, for tests and
@@ -228,8 +253,7 @@ impl Pricer {
         // client: with the socket at the real site but searches at a
         // stand-in, it would go to the stand-in (rule 7). Tests and `preview`
         // name both.
-        let real = |u: &str| u.trim_end_matches('/') == trade::BASE_URL.trim_end_matches('/');
-        if real(&self.live_base) && !real(self.trade.base()) {
+        if is_real(&self.live_base) && !is_real(self.trade.base()) {
             return report(crate::live::Event::Ended(Some(
                 "live alerts need the real trade site, not a stand-in".into(),
             )));
@@ -612,10 +636,16 @@ impl Pricer {
     /// [`trader::MAX_SEARCHES`] searches), then up to `want` listings
     /// fetched, ten at a time, best first. A fetch that fails after the
     /// first ends the fetching, keeping what was found.
+    ///
+    /// `bearer` is the user's GGG sign-in (with `account:trade`): the real
+    /// site refuses a weighted search from anyone else, so there it is
+    /// needed, and sent with these searches and fetches only. A stand-in
+    /// never gets it (unless [`Self::with_sign_in_anywhere`]).
     pub async fn trader_search(
         &self,
         query: &serde_json::Value,
         want: usize,
+        bearer: Option<&trade::Bearer>,
     ) -> Result<TraderFound, NetError> {
         if trader::search_body(query).is_none() {
             return Err(NetError::Unexpected {
@@ -623,12 +653,23 @@ impl Pricer {
                 message: "its search has no weighted mods".into(),
             });
         }
+        let real = self.trades_on_the_real_site();
+        if real && bearer.is_none() {
+            return Err(NetError::NotReady(TRADER_SIGN_IN.into()));
+        }
+        let bearer = bearer.filter(|_| real || self.sign_in_anywhere);
         let league = self.league().await?;
         let want = want.clamp(1, trader::MAX_LISTINGS);
         let sent_before = self.trade.requests_sent();
-        // As many of PoB's mods as an anonymous search may hold: fewer
-        // after the site said too complex (and remembered for the next).
-        let mut keep = (*self.trader_mods.lock().unwrap()).min(trader::mod_count(query));
+        // As many of PoB's mods as the site takes: fewer after it said too
+        // complex (and remembered for the next).
+        let start = if bearer.is_some() {
+            usize::MAX
+        } else {
+            trader::START_MODS
+        };
+        let told = *self.trader_mods.lock().unwrap();
+        let mut keep = told.unwrap_or(start).min(trader::mod_count(query));
         let mut query = trader::trimmed(query, keep);
         let full = query.clone();
         let mut done = 0;
@@ -641,7 +682,7 @@ impl Pricer {
                 service: "Path of Building",
                 message: "its search has no weighted mods".into(),
             })?;
-            let found = match self.trade.search_value(&league, &body).await {
+            let found = match self.trade.search_value(&league, &body, bearer).await {
                 Ok(found) => found,
                 Err(NetError::Api { message, .. })
                     if message.contains("too complex") && done + 1 < trader::MAX_SEARCHES =>
@@ -661,7 +702,7 @@ impl Pricer {
                         "the weighted search was too complex"
                     );
                     keep = fewer;
-                    *self.trader_mods.lock().unwrap() = fewer;
+                    *self.trader_mods.lock().unwrap() = Some(fewer);
                     let min = trader::min_weight(&query);
                     query = trader::with_min_weight(&trader::trimmed(&full, keep), min);
                     continue;
@@ -684,7 +725,7 @@ impl Pricer {
                 }
                 trader::Next::Raise => {
                     let first = &found.result[..found.result.len().min(FETCH_BATCH)];
-                    let best = self.trade.fetch(&found.id, first).await?;
+                    let best = self.trade.fetch_signed_in(&found.id, first, bearer).await?;
                     let top = best
                         .iter()
                         .filter_map(|r| trader::listed_weight(&r.item))
@@ -701,7 +742,7 @@ impl Pricer {
         let ids = &found.result[..found.result.len().min(want)];
         let mut results: Vec<FetchResult> = Vec::new();
         for (i, batch) in ids.chunks(FETCH_BATCH).enumerate() {
-            match self.trade.fetch(&found.id, batch).await {
+            match self.trade.fetch_signed_in(&found.id, batch, bearer).await {
                 Ok(more) => results.extend(more),
                 Err(e) if i == 0 && earlier.is_empty() => return Err(e),
                 Err(e) => {

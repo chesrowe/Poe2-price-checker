@@ -4,7 +4,8 @@ use pricer_core::estimate::Confidence;
 use pricer_core::{Config, ListingStatus, ParsedItem};
 use pricer_net::NetError;
 use pricer_net::pricer::{Check, Endpoints, NinjaQuote, Pricer, TradeQuote};
-use wiremock::matchers::{body_string_contains, method, path, path_regex, query_param};
+use pricer_net::trade::Bearer;
+use wiremock::matchers::{body_string_contains, header, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const NINJA_LEAGUES: &str = "/poe2/api/economy/leagues";
@@ -969,7 +970,7 @@ async fn the_trader_halves_the_least_weight_when_too_few_match() {
     let found = sites
         .pricer()
         .with_league("Standard")
-        .trader_search(&weighted_query(), 20)
+        .trader_search(&weighted_query(), 20, None)
         .await
         .unwrap();
     assert_eq!(found.searches, 2);
@@ -1025,7 +1026,7 @@ async fn the_trader_raises_the_least_weight_of_a_capped_search_and_fills_from_it
     let found = sites
         .pricer()
         .with_league("Standard")
-        .trader_search(&weighted_query(), 10)
+        .trader_search(&weighted_query(), 10, None)
         .await
         .unwrap();
     // Three searches at most: capped, raised (too few), lowered again.
@@ -1039,7 +1040,11 @@ async fn the_trader_raises_the_least_weight_of_a_capped_search_and_fills_from_it
 async fn the_trader_refuses_a_search_without_weights() {
     let sites = Sites::new().await;
     let query = serde_json::json!({"stats": [{"type": "and", "filters": []}]});
-    let e = sites.pricer().trader_search(&query, 20).await.unwrap_err();
+    let e = sites
+        .pricer()
+        .trader_search(&query, 20, None)
+        .await
+        .unwrap_err();
     assert!(e.to_string().contains("no weighted mods"), "{e}");
 }
 
@@ -1079,11 +1084,11 @@ async fn a_search_too_complex_is_sent_again_with_fewer_mods_and_that_is_kept() {
         .mount(&sites.trade)
         .await;
     let pricer = sites.pricer().with_league("Standard");
-    let found = pricer.trader_search(&query, 2).await.unwrap();
+    let found = pricer.trader_search(&query, 2, None).await.unwrap();
     assert_eq!(found.searches, 2);
     assert_eq!(found.results.len(), 2);
     // The next starts with eight: the too-complex one isn't sent again.
-    let again = pricer.trader_search(&query, 2).await.unwrap();
+    let again = pricer.trader_search(&query, 2, None).await.unwrap();
     assert_eq!(again.searches, 1);
     let requests = sites.trade.received_requests().await.unwrap();
     let bodies: Vec<String> = requests
@@ -1093,4 +1098,113 @@ async fn a_search_too_complex_is_sent_again_with_fewer_mods_and_that_is_kept() {
         .collect();
     assert!(!bodies.iter().any(|b| b.contains("stat_13x")));
     assert!(!bodies.iter().any(|b| b.contains(r#""type":"and""#)));
+}
+
+/// A weighted query of `n` mods, heaviest first.
+fn query_of(n: usize) -> serde_json::Value {
+    let mut query = weighted_query();
+    query["stats"][0]["filters"] = (1..=n)
+        .map(|i| serde_json::json!({"id": format!("explicit.stat_{i}x"), "value": {"weight": 100 - i}}))
+        .collect();
+    query
+}
+
+#[tokio::test]
+async fn signed_in_the_trader_searches_and_fetches_with_the_bearer_and_every_mod() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    // All 20 of PoB's mods: a signed-in search isn't trimmed to 12.
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(header("authorization", "Bearer at-trade"))
+        .and(body_string_contains("stat_20x"))
+        .respond_with(json(search_answer("qs", &ids("s", 12), 12)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let twelve = ids("s", 12);
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/api/trade2/fetch/{}",
+            twelve[..10].join(",")
+        )))
+        .and(header("authorization", "Bearer at-trade"))
+        .respond_with(json(weighted_fetch(&twelve[..10], 60.0)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/api/trade2/fetch/{}",
+            twelve[10..].join(",")
+        )))
+        .and(header("authorization", "Bearer at-trade"))
+        .respond_with(json(weighted_fetch(&twelve[10..], 50.0)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let bearer = Bearer::new("at-trade");
+    let found = sites
+        .pricer()
+        .with_league("Standard")
+        .with_sign_in_anywhere()
+        .trader_search(&query_of(20), 12, Some(&bearer))
+        .await
+        .unwrap();
+    assert_eq!(found.results.len(), 12);
+    // Nothing else (the rates) went signed in.
+    let ninja = sites.ninja.received_requests().await.unwrap();
+    assert!(
+        ninja
+            .iter()
+            .all(|r| !r.headers.contains_key("authorization"))
+    );
+}
+
+#[tokio::test]
+async fn a_stand_in_never_gets_the_sign_in() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(json(search_answer("qa", &ids("n", 5), 5)))
+        .mount(&sites.trade)
+        .await;
+    let five = ids("n", 5);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/trade2/fetch/{}", five.join(","))))
+        .respond_with(json(weighted_fetch(&five, 60.0)))
+        .mount(&sites.trade)
+        .await;
+    let bearer = Bearer::new("at-trade");
+    let found = sites
+        .pricer()
+        .with_league("Standard")
+        .trader_search(&weighted_query(), 5, Some(&bearer))
+        .await
+        .unwrap();
+    assert_eq!(found.results.len(), 5);
+    let requests = sites.trade.received_requests().await.unwrap();
+    assert!(!requests.is_empty());
+    assert!(
+        requests
+            .iter()
+            .all(|r| !r.headers.contains_key("authorization"))
+    );
+}
+
+#[tokio::test]
+async fn the_real_site_without_a_sign_in_is_refused_before_anything_is_sent() {
+    let cache = tempfile::tempdir().unwrap();
+    let config = Config {
+        contact_email: "tester@example.com".into(),
+        ..Config::default()
+    };
+    let pricer = Pricer::new(&config, cache.path(), &Endpoints::default()).unwrap();
+    assert!(pricer.trades_on_the_real_site());
+    let e = pricer
+        .trader_search(&weighted_query(), 20, None)
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("Path of Building import"), "{e}");
 }

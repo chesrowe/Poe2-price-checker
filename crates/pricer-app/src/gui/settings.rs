@@ -33,6 +33,8 @@ pub struct Settings {
     /// The GGG sign-in for importing the character into PoB: the account
     /// (`Some("")`: signed in, name unknown), and the last thing done.
     pub pob_account: Option<String>,
+    /// The sign-in may search the trade site (the Trader).
+    pub pob_can_trade: bool,
     pub pob_import_status: String,
     /// An import or sign-in is running.
     pub pob_import_busy: bool,
@@ -79,6 +81,7 @@ impl Settings {
                 Err(e) => format!("{e:#}"),
             },
             pob_account: None,
+            pob_can_trade: false,
             pob_import_status: String::new(),
             pob_import_busy: false,
         }
@@ -404,13 +407,26 @@ pub(super) fn contents(
             }
         }
     });
+    if s.pob_account.is_some() && !s.pob_can_trade {
+        ui.add(
+            egui::Label::new(
+                RichText::new(
+                    "This sign-in can't search the trade site: sign out and in again to let \
+                     the Trader (Trade for items) search with it.",
+                )
+                .small(),
+            )
+            .wrap(),
+        );
+    }
     if !s.pob_import_status.is_empty() {
         ui.add(egui::Label::new(RichText::new(&s.pob_import_status).small()).wrap());
     }
     ui.label(
         RichText::new(
             "The sign-in uses Path of Building's own GGG client, which GGG's rules don't allow \
-             other tools to use. It is kept encrypted for your Windows account only. The build \
+             other tools to use. It also goes with the Trader's searches (the trade site takes \
+             them only signed in), as PoB's own do; nothing else is sent signed in. It is kept encrypted for your Windows account only. The build \
              is overwritten (the old one is kept in the cache); if PoB has it open, reopen it \
              there to see the import.",
         )

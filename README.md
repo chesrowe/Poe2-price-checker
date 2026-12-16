@@ -519,12 +519,14 @@ picked listing is added to your build, worn in that slot, and the build
 saved (the old file is kept in the cache's `pob-calc/backups`). The
 picked listings' prices add up at the bottom. Each "Find best" sends at
 most three searches (a second one with a lower least weight when too few
-match, as PoB does, or a higher one when too many; the site allows a
-search not logged in fewer mods than PoB weighs, so the heaviest 12 are
-searched, fewer if the site says the search is too complex) and fetches
-`trader_listings` (20) listings, ten at a time, under the same rate
-limits as a price check. Needs Path of Building installed and a saved
-build. `poe2-pricer trader` does the same from the command line
+match, as PoB does, or a higher one when too many; fewer mods if the
+site says the search is too complex) and fetches `trader_listings` (20)
+listings, ten at a time, under the same rate limits as a price check.
+The trade site takes these weighted searches only signed in, so they go
+with your GGG sign-in from Settings > Path of Building import, as PoB's
+own Trader's do (nothing else is sent signed in). A sign-in made before
+the Trader came can't trade: sign out and in again once. Needs Path of
+Building installed, a saved build and that sign-in. `poe2-pricer trader` does the same from the command line
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
 it finds, scored).
 

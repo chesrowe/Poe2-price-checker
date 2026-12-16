@@ -23,6 +23,7 @@ fn token() -> Token {
         refresh_token: Some("rt-1".into()),
         expires_at: u64::MAX,
         account: None,
+        scope: None,
     }
 }
 
