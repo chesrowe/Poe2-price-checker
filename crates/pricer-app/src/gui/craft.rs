@@ -168,6 +168,8 @@ pub struct Craft {
     dice: Dice,
     /// Shows only the Add list's mods holding this.
     filter: String,
+    /// The socket whose list of socketables is open.
+    socket_picker: SocketPicker,
     /// The tier picked for each orb that has Greater and Perfect versions
     /// (Normal when not here): one button per orb uses the picked one.
     tiers: HashMap<OrbKind, Tier>,
@@ -215,6 +217,7 @@ impl Craft {
             problem: None,
             dice: Dice::new(seed),
             filter: String::new(),
+            socket_picker: SocketPicker::default(),
             tiers: HashMap::new(),
             art_asked: false,
             omen_art_asked: false,
@@ -864,7 +867,7 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
                 Some(Err(why)) => c.problem = Some(why),
                 None => {}
             }
-            match socket_pickers(ui, &mut o.session, kit) {
+            match socket_pickers(ui, &mut o.session, kit, &mut c.socket_picker) {
                 Some(Ok(())) => changed = true,
                 Some(Err(why)) => c.problem = Some(why),
                 None => {}
@@ -1302,54 +1305,99 @@ fn orb_does(kind: OrbKind) -> &'static str {
     }
 }
 
-/// A drop-down per socket to put a rune, soul core, idol or abyssal eye
-/// into it (over what's there, which the game destroys); each choice's
-/// effect in this item shows on hover. `Some` when one was picked: done,
-/// or why it was refused.
-fn socket_pickers(ui: &mut Ui, s: &mut Session, kit: &Kit) -> Option<Result<(), String>> {
+/// A button per socket ("Socket 1: Greater Iron Rune"); the one pressed
+/// opens a list, with a Find box, of the runes, soul cores, idols and
+/// abyssal eyes that do something in the item, each one's effect on hover.
+/// The one picked goes into that socket, over what's there (the game
+/// destroys it). `Some` when one was picked: done, or why it was refused.
+fn socket_pickers(
+    ui: &mut Ui,
+    s: &mut Session,
+    kit: &Kit,
+    picker: &mut SocketPicker,
+) -> Option<Result<(), String>> {
     let count = s.item.socket_count() as usize;
     let category = s.item.sockets.category.clone()?;
     if count == 0 || s.item.destroyed {
         return None;
     }
-    let mut fits = socketables::for_category(&category);
-    fits.sort_by_key(|f| (kind_order(f.kind), f.name.as_str()));
+    if picker.open.is_some_and(|i| i >= count) {
+        picker.open = None;
+    }
     ui.add_space(4.0);
     ui.label(RichText::new("Socket a rune, soul core or idol").strong())
         .on_hover_text(
             "Over what's in the socket: the game destroys it. A corrupted item still takes them.",
         );
-    let mut picked = None;
     ui.horizontal_wrapped(|ui| {
         for i in 0..count {
-            let now = s.item.in_socket(i).unwrap_or("empty").to_owned();
-            let mut chosen = now.clone();
-            egui::ComboBox::from_id_salt(("craft socket", i))
-                .selected_text(format!("Socket {}: {now}", i + 1))
-                .height(360.0)
-                .show_ui(ui, |ui| {
-                    for f in &fits {
-                        let effects: Vec<String> = f
-                            .effects_in(&category)
-                            .map(|e| {
-                                if e.bonded {
-                                    format!("Bonded: {}", e.text())
-                                } else {
-                                    e.text()
-                                }
-                            })
-                            .collect();
-                        ui.selectable_value(&mut chosen, f.name.clone(), f.name.as_str())
-                            .on_hover_text(format!("{} ({})", effects.join("\n"), f.kind.label()));
-                    }
-                });
-            if chosen != now {
-                picked = Some((i, chosen));
+            let now = s.item.in_socket(i).unwrap_or("empty");
+            let open = picker.open == Some(i);
+            if ui
+                .selectable_label(open, format!("Socket {}: {now}", i + 1))
+                .clicked()
+            {
+                picker.open = if open { None } else { Some(i) };
+                picker.find.clear();
+                picker.focus = picker.open.is_some();
             }
         }
     });
-    let (i, name) = picked?;
+    let i = picker.open?;
+    let mut fits = socketables::for_category(&category);
+    fits.sort_by_key(|f| (kind_order(f.kind), f.name.as_str()));
+    let wanted = picker.find.to_lowercase();
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.label("Find:");
+        let find = ui.add(egui::TextEdit::singleline(&mut picker.find).desired_width(160.0));
+        if std::mem::take(&mut picker.focus) {
+            find.request_focus();
+        }
+    });
+    super::look::inner_scroll(
+        ui,
+        egui::ScrollArea::vertical()
+            .id_salt(("craft socket list", i))
+            .max_height(220.0),
+        |ui| {
+            for f in fits
+                .iter()
+                .filter(|f| wanted.is_empty() || f.name.to_lowercase().contains(&wanted))
+            {
+                let effects: Vec<String> = f
+                    .effects_in(&category)
+                    .map(|e| {
+                        if e.bonded {
+                            format!("Bonded: {}", e.text())
+                        } else {
+                            e.text()
+                        }
+                    })
+                    .collect();
+                if ui
+                    .selectable_label(s.item.in_socket(i) == Some(f.name.as_str()), &f.name)
+                    .on_hover_text(format!("{} ({})", effects.join("\n"), f.kind.label()))
+                    .clicked()
+                {
+                    picked = Some(f.name.clone());
+                }
+            }
+        },
+    );
+    let name = picked?;
+    picker.open = None;
+    picker.find.clear();
     Some(s.socket(i, &name, &kit.data))
+}
+
+/// Which socket's list is open, and its Find box.
+#[derive(Default)]
+struct SocketPicker {
+    open: Option<usize>,
+    find: String,
+    /// The Find box takes the keyboard on the next frame (just opened).
+    focus: bool,
 }
 
 /// Runes first, then soul cores, idols and abyssal eyes.
