@@ -17,7 +17,6 @@ mod logging;
 mod passives;
 mod paths;
 mod pob;
-#[cfg(windows)]
 mod pob_calc;
 #[cfg(windows)]
 mod pob_import;
@@ -667,11 +666,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::PobCalc { pob_dir }) => {
-            #[cfg(windows)]
             pob_calc::host(&pob_dir)?;
-            #[cfg(not(windows))]
-            anyhow::bail!("pob-calc needs Windows ({})", pob_dir.display());
-            #[cfg(windows)]
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Log {

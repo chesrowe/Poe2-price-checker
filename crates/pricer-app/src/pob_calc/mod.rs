@@ -2,8 +2,8 @@
 //! build's DPS, life and defences, as PoB's item tooltip says it.
 //!
 //! The installed PoB (PoE2) is run without its window in a helper process,
-//! `poe2-pricer pob-calc`: [`host`] loads PoB's own LuaJIT (`lua51.dll`)
-//! and runs [`DRIVER`], which starts PoB as its headless mode does and
+//! `poe2-pricer pob-calc`: [`host`] runs [`DRIVER`] with the LuaJIT built
+//! into this program, which starts PoB as its headless mode does and
 //! answers JSON lines. [`Calc`] starts the helper and asks it things. A
 //! separate process, so nothing PoB does can stop the overlay. Nothing of
 //! PoB is shipped: when PoB updates itself, its numbers here do too.
@@ -13,9 +13,12 @@
 //! it may write and remove files only there, and the network library is
 //! never loaded.
 
+// The overlay (Windows) uses all of it; the CLI, elsewhere, some.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::collections::VecDeque;
-use std::ffi::{CStr, c_char, c_int, c_void};
 use std::io::{BufRead, BufReader, Write};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -30,7 +33,10 @@ use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, SkillAt};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
 use serde_json::{Value, json};
 
-/// The driver run with PoB's LuaJIT.
+pub mod files;
+mod native;
+
+/// The driver run with LuaJIT.
 pub const DRIVER: &str = include_str!("driver.lua");
 
 /// The usual install folder: `%APPDATA%\Path of Building Community (PoE2)`.
@@ -39,7 +45,10 @@ pub fn default_dir() -> Option<PathBuf> {
     Some(roaming.join("Path of Building Community (PoE2)"))
 }
 
-/// The PoB install the setting names (empty: the usual one), checked.
+/// The PoB install the setting names (empty: the usual one), checked: the
+/// folder PoB runs from (`Launch.lua` in it). A copy of PoB's source
+/// (its repository: `src/Launch.lua`, `runtime/lua/`) is taken too, as
+/// its `src` folder.
 pub fn find(setting: &str) -> Result<PathBuf> {
     let dir = if setting.trim().is_empty() {
         default_dir().context("no AppData folder")?
@@ -48,9 +57,14 @@ pub fn find(setting: &str) -> Result<PathBuf> {
         std::path::absolute(setting.trim())
             .with_context(|| format!("the PoB install {}", setting.trim()))?
     };
-    if !dir.join("Launch.lua").is_file() || !dir.join("lua51.dll").is_file() {
+    let dir = if !dir.join("Launch.lua").is_file() && dir.join("src").join("Launch.lua").is_file() {
+        dir.join("src")
+    } else {
+        dir
+    };
+    if !dir.join("Launch.lua").is_file() {
         bail!(
-            "no Path of Building (PoE2) install at {} (Launch.lua and lua51.dll)",
+            "no Path of Building (PoE2) install at {} (Launch.lua)",
             dir.display()
         );
     }
@@ -62,152 +76,28 @@ pub fn find(setting: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
-type State = *mut c_void;
-type NewState = unsafe extern "C" fn() -> State;
-type OpenLibs = unsafe extern "C" fn(State);
-type LoadBuffer = unsafe extern "C" fn(State, *const c_char, usize, *const c_char) -> c_int;
-type PCall = unsafe extern "C" fn(State, c_int, c_int, c_int) -> c_int;
-type ToLString = unsafe extern "C" fn(State, c_int, *mut usize) -> *const c_char;
-type Close = unsafe extern "C" fn(State);
-
-/// `poe2-pricer pob-calc`: runs [`DRIVER`] with the LuaJIT of the PoB
-/// install at `dir`, in that folder, until standard input ends.
+/// `poe2-pricer pob-calc`: runs [`DRIVER`] with the LuaJIT built into this
+/// program, in PoB's folder `dir`, until standard input ends.
+///
+/// No DLL of PoB's is loaded: LuaJIT is ours (`mlua`, vendored), and the
+/// two native helpers PoB's calculations use are stood in for by
+/// [`native`] (zlib's Deflate and Inflate) and the driver (`lua-utf8`).
+/// So it runs wherever this program does, and PoB's updater is never kept
+/// from replacing a file this helper holds.
 pub fn host(dir: &Path) -> Result<()> {
-    use windows::Win32::System::LibraryLoader::{
-        GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW,
-    };
-    use windows::core::{PCSTR, PCWSTR};
-
     std::env::set_current_dir(dir).with_context(|| format!("entering {}", dir.display()))?;
-    // PoB's DLLs are loaded from copies of ours: a loaded DLL can't be
-    // written, and PoB's updater retries writing each updated file until it
-    // can, so it would hang while this helper runs.
-    let calc_dir = std::env::var_os("POE2_PRICER_CALC_DIR")
-        .map(PathBuf::from)
-        .context("POE2_PRICER_CALC_DIR is not set")?;
-    let native = native_copies(dir, &calc_dir.join("native"))?;
-    let load = |path: &Path| {
-        let wide: Vec<u16> = path.as_os_str().encode_wide_nul();
-        // SAFETY: a valid, nul-terminated path; the altered search path
-        // finds the DLL's own dependencies (lua51.dll) beside it.
-        unsafe { LoadLibraryExW(PCWSTR(wide.as_ptr()), None, LOAD_WITH_ALTERED_SEARCH_PATH) }
-    };
-    let lib = load(&native.join("lua51.dll")).context("loading Path of Building's lua51.dll")?;
-    // The native modules the driver asks for by bare name (and zlib, which
-    // lzip asks for so): loaded now, so that name finds these copies
-    // already in memory, not PoB's files.
-    for name in &NATIVE_FILES[1..] {
-        let copy = native.join(name);
-        if copy.is_file()
-            && let Err(e) = load(&copy)
-        {
-            eprintln!("poe2-pricer: loading the copy of {name}: {e}");
-        }
-    }
-    macro_rules! sym {
-        ($name:literal, $t:ty) => {{
-            // SAFETY: a nul-terminated name; the symbol is LuaJIT's C API
-            // function of that name, whose signature `$t` is (Lua 5.1).
-            let f = unsafe { GetProcAddress(lib, PCSTR(concat!($name, "\0").as_ptr())) }
-                .ok_or_else(|| anyhow!("lua51.dll has no {}", $name))?;
-            // SAFETY: as above: the C function's signature.
-            unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, $t>(f) }
-        }};
-    }
-    let new_state = sym!("luaL_newstate", NewState);
-    let open_libs = sym!("luaL_openlibs", OpenLibs);
-    let load_buffer = sym!("luaL_loadbuffer", LoadBuffer);
-    let pcall = sym!("lua_pcall", PCall);
-    let to_string = sym!("lua_tolstring", ToLString);
-    let close = sym!("lua_close", Close);
-
-    // SAFETY: LuaJIT's C API used as documented: one state, used on this
-    // thread only, closed at the end; strings read while on the stack.
-    unsafe {
-        let l = new_state();
-        if l.is_null() {
-            bail!("LuaJIT couldn't make a state");
-        }
-        open_libs(l);
-        let error = |l: State| {
-            let p = to_string(l, -1, std::ptr::null_mut());
-            if p.is_null() {
-                "an error without a message".to_owned()
-            } else {
-                CStr::from_ptr(p).to_string_lossy().into_owned()
-            }
-        };
-        let name = c"=poe2-pricer-driver";
-        let result = if load_buffer(l, DRIVER.as_ptr().cast(), DRIVER.len(), name.as_ptr()) != 0 {
-            Err(anyhow!("the driver doesn't load: {}", error(l)))
-        } else if pcall(l, 0, 0, 0) != 0 {
-            Err(anyhow!("the driver stopped: {}", error(l)))
-        } else {
-            Ok(())
-        };
-        close(l);
-        result
-    }
-}
-
-/// PoB's DLLs the helper loads: LuaJIT first, then zlib (lzip's own
-/// dependency, found by name once loaded), then the native modules PoB's
-/// calculations use.
-const NATIVE_FILES: [&str; 4] = ["lua51.dll", "z.dll", "lua-utf8.dll", "lzip.dll"];
-
-/// Copies of PoB's [`NATIVE_FILES`] under `root`, in a folder named for the
-/// originals' sizes and times: a PoB update gets new copies, and a copy
-/// another helper has loaded is never written over. Older folders go when
-/// nothing holds them.
-fn native_copies(pob_dir: &Path, root: &Path) -> Result<PathBuf> {
-    let stamp: Vec<String> = NATIVE_FILES
-        .iter()
-        .filter_map(|name| {
-            let meta = std::fs::metadata(pob_dir.join(name)).ok()?;
-            let modified = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_secs());
-            Some(format!("{}-{modified}", meta.len()))
-        })
-        .collect();
-    let name = stamp.join("_");
-    let dir = root.join(&name);
-    for file in NATIVE_FILES {
-        let (from, to) = (pob_dir.join(file), dir.join(file));
-        if !from.is_file() || to.is_file() {
-            continue;
-        }
-        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-        // Whole or not at all: another helper may start meanwhile.
-        let part = dir.join(format!("{file}.{}.part", std::process::id()));
-        std::fs::copy(&from, &part).with_context(|| format!("copying {}", from.display()))?;
-        if let Err(e) = std::fs::rename(&part, &to) {
-            let _ = std::fs::remove_file(&part);
-            if !to.is_file() {
-                return Err(e).with_context(|| format!("copying {}", from.display()));
-            }
-        }
-    }
-    if let Ok(entries) = std::fs::read_dir(root) {
-        for old in entries.flatten().filter(|e| e.file_name() != name.as_str()) {
-            // Fails while another helper has its copies loaded: kept then.
-            let _ = std::fs::remove_dir_all(old.path());
-        }
-    }
-    Ok(dir)
-}
-
-trait WideNul {
-    fn encode_wide_nul(&self) -> Vec<u16>;
-}
-
-impl WideNul for std::ffi::OsStr {
-    fn encode_wide_nul(&self) -> Vec<u16> {
-        use std::os::windows::ffi::OsStrExt;
-        self.encode_wide().chain([0]).collect()
-    }
+    // The safe libraries, and the debug library (the driver keeps only
+    // traceback and getinfo of it, as PoB uses); never LuaJIT's FFI.
+    let libs = mlua::StdLib::ALL_SAFE | mlua::StdLib::DEBUG;
+    // SAFETY: `unsafe_new_with` is unsafe only because the debug library
+    // can break Lua's memory safety; the driver removes all of it but
+    // traceback and getinfo before any of PoB's code runs.
+    let lua = unsafe { mlua::Lua::unsafe_new_with(libs, mlua::LuaOptions::new()) };
+    native::install(&lua).map_err(|e| anyhow!("the native helpers: {e}"))?;
+    lua.load(DRIVER)
+        .set_name("=poe2-pricer-driver")
+        .exec()
+        .map_err(|e| anyhow!("the driver stopped: {e}"))
 }
 
 /// How long PoB may take to start (it loads all its data), to read a
@@ -242,6 +132,7 @@ pub struct Imported {
 const KEEP_PRINTED: usize = 6;
 
 /// Don't open a console window for the helper.
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// A running helper.
@@ -268,7 +159,8 @@ impl Calc {
             .with_context(|| format!("creating {}", calc_dir.display()))?;
         let calc_dir = std::fs::canonicalize(calc_dir).unwrap_or_else(|_| calc_dir.to_owned());
         let exe = helper_exe()?;
-        let mut child = Command::new(exe)
+        let mut command = Command::new(exe);
+        command
             .arg("pob-calc")
             .arg("--pob-dir")
             .arg(pob_dir)
@@ -276,8 +168,10 @@ impl Calc {
             .env("POE2_PRICER_CALC_DIR", plain(&calc_dir))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .creation_flags(CREATE_NO_WINDOW)
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        let mut child = command
             .spawn()
             .context("starting the Path of Building helper")?;
         // Bound to this program: if it ends while PoB is stuck, Windows
@@ -755,8 +649,8 @@ fn equip(c: &mut Calc, build: &Path, calc_dir: &Path, slot: &str, item: &str) ->
     if std::fs::metadata(build).and_then(|m| m.modified()).ok() != modified {
         bail!("{} was saved meanwhile; try again", build.display());
     }
-    let backup = crate::pob_import::keep_backup(&calc_dir.join("backups"), build, &before)?;
-    crate::pob_import::write_replacing(build, &xml)?;
+    let backup = files::keep_backup(&calc_dir.join("backups"), build, &before)?;
+    files::write_replacing(build, &xml)?;
     Ok(backup)
 }
 
@@ -877,6 +771,7 @@ fn prepare(
 
 /// Puts the helper in a job that ends with this program: the job's handle
 /// is ours alone and closes when we exit, killing what's in it.
+#[cfg(windows)]
 fn bind_to_us(child: &Child) -> Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
@@ -888,7 +783,15 @@ fn bind_to_us(child: &Child) -> Result<()> {
         .context("assigning the helper to the job")
 }
 
+/// Elsewhere the helper ends when its standard input does: when this
+/// program ends, and the pipe with it.
+#[cfg(not(windows))]
+fn bind_to_us(_child: &Child) -> Result<()> {
+    Ok(())
+}
+
 /// The program's one kill-on-close job, made on first use.
+#[cfg(windows)]
 fn our_job() -> Option<windows::Win32::Foundation::HANDLE> {
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::{
@@ -914,19 +817,20 @@ fn our_job() -> Option<windows::Win32::Foundation::HANDLE> {
             Some(job.0 as usize)
         }
     });
-    job.map(|j| HANDLE(j as *mut c_void))
+    job.map(|j| HANDLE(j as *mut std::ffi::c_void))
 }
 
 /// The program to run as the helper: this one (its `pob-calc` mode). A
 /// test binary isn't the program: tests use the one built beside it
 /// (`cargo build` first).
 fn helper_exe() -> Result<PathBuf> {
-    let exe = std::env::current_exe().context("finding poe2-pricer.exe")?;
+    let exe = std::env::current_exe().context("finding poe2-pricer")?;
     if cfg!(test) {
+        let name = format!("poe2-pricer{}", std::env::consts::EXE_SUFFIX);
         let built = exe
             .parent()
             .and_then(Path::parent)
-            .map(|d| d.join("poe2-pricer.exe"))
+            .map(|d| d.join(name))
             .context("no target folder")?;
         return Ok(built);
     }
@@ -1026,10 +930,18 @@ mod tests {
                 .contains("no Path of Building")
         );
         std::fs::write(dir.path().join("Launch.lua"), "").unwrap();
-        std::fs::write(dir.path().join("lua51.dll"), "").unwrap();
         assert_eq!(find(d).unwrap(), dir.path());
         std::fs::write(dir.path().join("first.run"), "").unwrap();
         assert!(find(d).unwrap_err().to_string().contains("start it once"));
+    }
+
+    #[test]
+    fn a_copy_of_pobs_source_runs_from_its_src_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("Launch.lua"), "").unwrap();
+        assert_eq!(find(dir.path().to_str().unwrap()).unwrap(), src);
     }
 
     fn job(id: u64, dir: &Path, item: bool) -> Job {
@@ -1073,14 +985,20 @@ mod tests {
     /// A "helper" that is gone at once: every request to it fails and
     /// leaves it dead, as a build that stops PoB would.
     fn dead_helper(install: &Path) -> Calc {
-        let mut child = Command::new("cmd")
-            .args(["/c", "exit 0"])
+        let mut command = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/c", "exit 0"]);
+            c
+        } else {
+            Command::new("true")
+        };
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        let mut child = command.spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         let _ = child.wait();
         let (_, lines) = channel();
@@ -1136,6 +1054,7 @@ mod tests {
         assert_eq!(starts.get(), 3);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_helper_is_bound_to_the_app() {
         use std::os::windows::io::AsRawHandle;
@@ -1182,33 +1101,33 @@ mod tests {
         );
     }
 
+    /// PoB's own source (a clone of its repository, `POE2_PRICER_POB_DIR`)
+    /// run by the built-in LuaJIT, on any system: run by hand (`cargo
+    /// build`, then `--ignored`).
     #[test]
-    fn pobs_dlls_are_copied_once_and_again_after_an_update() {
-        let pob = tempfile::tempdir().unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path().join("native");
-        for name in NATIVE_FILES {
-            std::fs::write(pob.path().join(name), name).unwrap();
-        }
-        let first = native_copies(pob.path(), &root).unwrap();
-        for name in NATIVE_FILES {
-            assert_eq!(std::fs::read_to_string(first.join(name)).unwrap(), name);
-        }
-        assert_eq!(native_copies(pob.path(), &root).unwrap(), first, "kept");
-
-        // PoB updated lua51.dll: new copies in a folder of their own, and the
-        // old folder goes (nothing holds it here).
-        std::fs::write(pob.path().join("lua51.dll"), "lua51.dll, newer").unwrap();
-        let second = native_copies(pob.path(), &root).unwrap();
-        assert_ne!(second, first);
-        assert_eq!(
-            std::fs::read_to_string(second.join("lua51.dll")).unwrap(),
-            "lua51.dll, newer"
-        );
-        assert!(!first.exists());
-        // No part-copies left.
-        let left: Vec<_> = std::fs::read_dir(&second).unwrap().flatten().collect();
-        assert_eq!(left.len(), NATIVE_FILES.len(), "{left:?}");
+    #[ignore]
+    fn a_copy_of_pobs_source_answers_on_any_system() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        println!("{b:?}");
+        assert!(b.dps.unwrap_or(0.0) > 0.0 && b.life.unwrap_or(0.0) > 0.0);
+        let ring = "Item Class: Rings\nRarity: Rare\nGlyph Loop\nAmethyst Ring\n--------\n\
+                    Item Level: 80\n--------\n+12% to Chaos Resistance (implicit)\n--------\n\
+                    +80 to maximum Life\n+40% to Fire Resistance\n+20 to Dexterity";
+        let (slots, _) = calc.compare(ring, None).unwrap();
+        println!("{slots:?}");
+        assert!(slots.iter().any(|s| s.slot.starts_with("Ring")));
+        let passives = calc.passives(3, None).unwrap();
+        assert!(!passives.nodes.is_empty());
+        let gems = calc.gems(None).unwrap();
+        assert!(!gems.candidates.is_empty());
+        // Nothing of PoB's is written but under the cache folder.
+        assert!(calc.alive());
     }
 
     /// The real thing, with the installed PoB and its newest build: run by

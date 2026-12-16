@@ -20,7 +20,6 @@ pub struct Request {
     pub json: bool,
 }
 
-#[cfg(windows)]
 pub fn run(req: Request) -> Result<()> {
     use pricer_core::passives::ranked;
 
@@ -77,15 +76,4 @@ pub fn run(req: Request) -> Result<()> {
         );
     }
     Ok(())
-}
-
-#[cfg(not(windows))]
-pub fn run(req: Request) -> Result<()> {
-    let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
-    let _ = (req.depth, req.by, req.small, req.top, req.json);
-    anyhow::bail!(
-        "the next passives need Path of Building's calculations, which need Windows (build {}, cache {})",
-        path.display(),
-        req.cache_dir.display()
-    )
 }

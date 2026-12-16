@@ -19,7 +19,6 @@ pub struct Request {
     pub json: bool,
 }
 
-#[cfg(windows)]
 pub fn run(req: Request) -> Result<()> {
     use pricer_core::gems::{Filter, Place, ranked, weakest_first};
 
@@ -116,15 +115,4 @@ pub fn run(req: Request) -> Result<()> {
         );
     }
     Ok(())
-}
-
-#[cfg(not(windows))]
-pub fn run(req: Request) -> Result<()> {
-    let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
-    let _ = (req.by, req.all, req.top, req.json);
-    anyhow::bail!(
-        "the support gems need Path of Building's calculations, which need Windows (build {}, cache {})",
-        path.display(),
-        req.cache_dir.display()
-    )
 }

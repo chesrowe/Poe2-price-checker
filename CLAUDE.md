@@ -142,8 +142,10 @@ crates/
     pob.rs                             the PoB build in use: found, read again when saved; `pob`
     pob_import.rs (Windows)            the character into the PoB build: GGG sign-in (as PoB),
                                        PoB's own import code in the helper; `pob-import`
-    pob_calc/ (Windows)                PoB's own DPS numbers: `pob-calc` helper on PoB's
-                                       lua51.dll, driver.lua (adapted from PoB, MIT), Service;
+    pob_calc/                          PoB's own DPS numbers: `pob-calc` helper, PoB's Lua
+                                       on the built-in LuaJIT (mlua, vendored), driver.lua
+                                       (adapted from PoB, MIT), native.rs and lua_utf8.lua
+                                       (stand-ins for PoB's zlib and lua-utf8), Service;
                                        the Trader's ops (PoB's TradeQueryGenerator)
     trader.rs                          `trader`: the Trader from the command line
     paths.rs, config_file.rs           where files live; config load/save
@@ -241,7 +243,10 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   `cargo build -p pricer-app && cargo test -p pricer-app
   the_installed_pob_answers -- --ignored --nocapture`. The helper keeps
   PoB to `<cache>/pob-calc` (writes, its Settings.xml); never point it at
-  the user's own PoB settings.
+  the user's own PoB settings. On any system, against a clone of
+  PathOfBuilding-PoE2: `cargo build -p pricer-app &&
+  POE2_PRICER_POB_DIR=<clone> cargo test -p pricer-app --bin poe2-pricer
+  a_copy_of_pobs_source -- --ignored --nocapture`.
 - **Live checks**, run by hand: `POE2_PRICER_CONTACT=you@example.com cargo
   test -p pricer-net --test live -- --ignored --nocapture`.
 - **Snapshots** use insta. After an intended change, run
