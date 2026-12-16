@@ -271,10 +271,19 @@ pub fn inner_scroll<R>(ui: &mut Ui, area: egui::ScrollArea, add: impl FnOnce(&mu
 /// A window's contents, scrolled across when wider than it (a high UI
 /// scale): its lists scroll up and down themselves, in the window's height.
 pub fn across<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    // A solid bar, shown whenever it scrolls (a floating one hides until hovered).
+    let floating = std::mem::replace(
+        &mut ui.spacing_mut().scroll,
+        egui::style::ScrollStyle::solid(),
+    );
     egui::ScrollArea::horizontal()
         .id_salt("across")
         .auto_shrink([false, false])
-        .show(ui, add)
+        .show(ui, |ui| {
+            // The lists inside keep the usual bars.
+            ui.spacing_mut().scroll = floating;
+            add(ui)
+        })
         .inner
 }
 

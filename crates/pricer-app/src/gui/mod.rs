@@ -1002,6 +1002,9 @@ impl App {
             egui::vec2(screen_width, PANEL_ROOM),
         );
         let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+            // A solid bar, shown whenever it scrolls: a floating one hides
+            // until hovered, and nothing would say the panel goes on.
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             egui::ScrollArea::horizontal()
                 .id_salt("panel across")
                 .show(ui, |ui| {

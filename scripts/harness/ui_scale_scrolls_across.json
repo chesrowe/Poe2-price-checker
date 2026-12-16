@@ -1,5 +1,5 @@
 {
-  "about": "At a UI scale too wide for the screen, the panel is no wider than the screen and scrolls across: the title's links at the right are reached by scrolling.",
+  "about": "At 300% the panel still works and scrolling across reaches the title's links. Only a real check where the panel's saved place is on a screen narrower than the panel (about 1450 px at 300%); on a wide screen it fits and nothing scrolls (see docs/manual-checks.md).",
   "steps": [
     {"config": {"ui_scale_pct": 300}},
     {"price": "../../fixtures/items/ee2_rare_item.txt"},
