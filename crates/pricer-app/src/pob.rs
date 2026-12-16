@@ -135,6 +135,10 @@ pub struct Watched {
     chosen: Option<PathBuf>,
     /// Why there is none (shown in Settings), once looked for.
     pub problem: Option<String>,
+    /// The character the game's log says is playing: from a folder, the
+    /// build last imported from it comes first (another character's
+    /// newer build doesn't take its place).
+    pub playing: Option<String>,
 }
 
 impl Watched {
@@ -152,7 +156,13 @@ impl Watched {
             return None;
         }
         let mut first_read = None;
+        let mut first_geared = None;
         let mut problem = None;
+        let playing = self
+            .playing
+            .as_deref()
+            .filter(|n| !n.trim().is_empty())
+            .map(pricer_net::account::character_hash);
         for (path, modified) in found.into_iter().take(MAX_READ) {
             let fresh = self.read.get(&path).is_some_and(|(t, _)| *t == modified);
             if !fresh {
@@ -175,12 +185,32 @@ impl Watched {
                     continue;
                 }
             };
-            if !build.equipped().is_empty() {
+            let theirs = playing.is_some()
+                && build
+                    .character_hash
+                    .as_deref()
+                    .is_some_and(|h| Some(h.to_ascii_lowercase()) == playing);
+            if theirs {
                 self.chosen = Some(path);
                 self.problem = None;
                 return Some(build);
             }
+            if !build.equipped().is_empty() {
+                // Without a character playing, the newest with gear on.
+                if playing.is_none() {
+                    self.chosen = Some(path);
+                    self.problem = None;
+                    return Some(build);
+                }
+                first_geared.get_or_insert((path.clone(), Arc::clone(&build)));
+            }
             first_read.get_or_insert((path, build));
+        }
+        // None imported from the character playing: the newest with gear on.
+        if let Some((path, build)) = first_geared {
+            self.chosen = Some(path);
+            self.problem = None;
+            return Some(build);
         }
         // None wears anything: the newest that reads.
         match first_read {
@@ -436,6 +466,39 @@ mod tests {
         let mut w = Watched::default();
         assert_eq!(w.current(empty.to_str().unwrap()).unwrap().level, Some(1));
         assert!(candidates(&format!("{folder}/missing")).is_empty());
+    }
+
+    #[test]
+    fn the_build_of_the_character_playing_comes_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = std::fs::read_to_string(FIXTURE).unwrap();
+        let of = |name: &str| {
+            fixture.replace(
+                "<Import exportParty=\"false\"/>",
+                &format!(
+                    "<Import exportParty=\"false\" lastCharacterHash=\"{}\"/>",
+                    pricer_net::account::character_hash(name)
+                ),
+            )
+        };
+        let shadow = dir.path().join("Poison Shadow.xml");
+        std::fs::write(&shadow, of("PoisonShadow")).unwrap();
+        let ranger = dir.path().join("Bleed Ranger.xml");
+        std::fs::write(&ranger, of("BleedRanger")).unwrap();
+        touch(&ranger, 60);
+        let folder = dir.path().to_str().unwrap();
+        // Nobody playing: the newest.
+        let mut w = Watched::default();
+        w.current(folder).unwrap();
+        assert_eq!(w.path(), Some(ranger.as_path()));
+        // The Shadow playing: its build, though older.
+        w.playing = Some("PoisonShadow".into());
+        w.current(folder).unwrap();
+        assert_eq!(w.path(), Some(shadow.as_path()));
+        // A character with no build: the newest with gear on.
+        w.playing = Some("NewWitch".into());
+        w.current(folder).unwrap();
+        assert_eq!(w.path(), Some(ranger.as_path()));
     }
 
     #[test]

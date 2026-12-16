@@ -294,6 +294,10 @@ enum Command {
         /// List small passives too.
         #[arg(long)]
         small: bool,
+        /// The skill PoB's numbers are for (default: the config's
+        /// pob_skill, else the build's own main skill).
+        #[arg(long)]
+        skill: Option<String>,
         /// How many to list.
         #[arg(long, default_value_t = 25)]
         top: usize,
@@ -580,10 +584,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
             depth,
             by,
             small,
+            skill,
             top,
             json,
         }) => {
-            let config = load_config(&config_path)?.config;
+            let mut config = load_config(&config_path)?.config;
+            if let Some(skill) = skill {
+                config.pob_skill = skill;
+            }
             let by = pricer_core::passives::RankBy::parse(
                 by.as_deref().unwrap_or(&config.passives_rank),
             );

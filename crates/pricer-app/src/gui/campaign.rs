@@ -158,6 +158,13 @@ impl Campaign {
         })
     }
 
+    /// The name of the character playing (the one played last, between
+    /// sessions), as the game's log tells.
+    pub fn playing(&self) -> Option<String> {
+        let k = self.known.lock().unwrap();
+        self.shown(&k.tracker).map(|c| c.name.clone())
+    }
+
     /// The character playing (the one played last, between sessions).
     fn shown<'a>(&self, tracker: &'a Tracker) -> Option<&'a Character> {
         tracker
