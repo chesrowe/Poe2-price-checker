@@ -200,8 +200,49 @@ pub struct CraftPob {
     pub asked: Option<(u64, String)>,
     count: u64,
     pub answer: Option<PobCalc>,
+    /// PoB's last answer (always `Got`), shown while it works out the next:
+    /// the rows keep their place, so the orbs below don't jump up and back
+    /// down with every click.
+    before: Option<PobCalc>,
     /// A skill picked in the dropdown, for the app to keep (`pob_skill`).
     pub picked_skill: Option<String>,
+}
+
+impl CraftPob {
+    /// What to draw: the answer, or while PoB works out a new one, the
+    /// last it gave (`true`: out of date).
+    fn shown(&self) -> Option<(&PobCalc, bool)> {
+        match (&self.answer, &self.before) {
+            (Some(PobCalc::Asking), Some(before)) => Some((before, true)),
+            (answer, _) => answer.as_ref().map(|a| (a, false)),
+        }
+    }
+
+    /// PoB asked about `text` as job `id`: its last answer stays shown
+    /// until the new one comes.
+    fn ask(&mut self, id: u64, text: String) {
+        self.asked = Some((id, text));
+        self.answer = Some(PobCalc::Asking);
+    }
+
+    /// The answer to job `id`, kept if it's the newest asked.
+    fn answered(&mut self, id: u64, answer: PobCalc) {
+        if self.asked.as_ref().is_some_and(|(asked, _)| *asked == id) {
+            self.answer = Some(answer);
+        }
+    }
+
+    /// Nothing to show (no build).
+    pub fn forget_answer(&mut self) {
+        self.answer = None;
+        self.before = None;
+    }
+
+    /// Nothing asked or shown: a new item.
+    fn clear(&mut self) {
+        self.asked = None;
+        self.forget_answer();
+    }
 }
 
 impl Craft {
@@ -236,8 +277,7 @@ impl Craft {
         let text = self.pob_due()?;
         self.pob.count += 1;
         let id = crate::pob_calc::CRAFT | self.pob.count;
-        self.pob.asked = Some((id, text.clone()));
-        self.pob.answer = Some(PobCalc::Asking);
+        self.pob.ask(id, text.clone());
         Some((id, text))
     }
 
@@ -259,14 +299,7 @@ impl Craft {
 
     /// Path of Building's answer for the job `id`, kept if it's the newest.
     pub fn pob_answered(&mut self, id: u64, answer: PobCalc) {
-        if self
-            .pob
-            .asked
-            .as_ref()
-            .is_some_and(|(asked, _)| *asked == id)
-        {
-            self.pob.answer = Some(answer);
-        }
+        self.pob.answered(id, answer);
     }
 
     /// Whether an item was opened in it (from a price check), so the menu
@@ -440,8 +473,7 @@ impl Craft {
                     rows: None,
                     found: item,
                 });
-                self.pob.asked = None;
-                self.pob.answer = None;
+                self.pob.clear();
                 self.filter.clear();
             }
             Err(e) => {
@@ -591,6 +623,8 @@ impl Craft {
                 "asked": self.next_price - 1,
             },
             "pob": self.pob.answer.as_ref().map(PobCalc::json),
+            // While PoB works out a new answer, its last one stays drawn.
+            "pob_stale": self.pob.shown().is_some_and(|(_, stale)| stale),
             "pob_item": self.pob.asked.as_ref().map(|(_, text)| text),
             "pob_no_build": self.pob.no_build,
         })
@@ -1101,9 +1135,23 @@ fn pob_line(ui: &mut Ui, o: &Opened, pob: &CraftPob) -> Option<String> {
         );
         return None;
     }
-    pob.answer
-        .as_ref()
-        .and_then(|answer| super::panel::pob_says(ui, answer))
+    let (answer, stale) = pob.shown()?;
+    if !stale {
+        return super::panel::pob_says(ui, answer);
+    }
+    // The last answer, greyed, with a spinner over its top right corner
+    // (taking no room): the layout stays as it was.
+    let shown = ui.add_enabled_ui(false, |ui| super::panel::pob_says(ui, answer));
+    let rect = shown.response.rect;
+    let side = 12.0;
+    egui::Spinner::new().size(side).paint_at(
+        ui,
+        egui::Rect::from_min_size(
+            egui::pos2(rect.right() - side, rect.top() + 2.0),
+            egui::vec2(side, side),
+        ),
+    );
+    None
 }
 
 /// The name the game gives the item: a magic one's mods' names around its
@@ -2361,4 +2409,62 @@ fn currency_button(
         response.on_disabled_hover_ui(tooltip)
     };
     response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pricer_core::pob::{CalcAnswer, CalcBuild};
+
+    fn got(dps: f64) -> PobCalc {
+        PobCalc::Got(Box::new(CalcAnswer {
+            build: CalcBuild {
+                dps: Some(dps),
+                ..CalcBuild::default()
+            },
+            slots: Vec::new(),
+        }))
+    }
+
+    fn dps(shown: Option<(&PobCalc, bool)>) -> Option<(Option<f64>, bool)> {
+        shown.map(|(calc, stale)| match calc {
+            PobCalc::Got(a) => (a.build.dps, stale),
+            _ => (None, stale),
+        })
+    }
+
+    /// Undo or an orb asks PoB again: its last answer stays drawn (out of
+    /// date) instead of a one-line "working" row, so the orbs below don't
+    /// jump up ~80 points and back down when the answer comes (seen as
+    /// harness clicks landing on the "As found" row after Undo).
+    #[test]
+    fn the_last_answer_stays_shown_while_pob_works_out_the_next() {
+        let mut pob = CraftPob::default();
+        pob.ask(1, "first".into());
+        // Nothing to keep yet: the "working" row.
+        assert!(matches!(pob.shown(), Some((PobCalc::Asking, false))));
+        pob.answered(1, got(100.0));
+        assert_eq!(dps(pob.shown()), Some((Some(100.0), false)));
+
+        pob.ask(2, "second".into());
+        assert_eq!(dps(pob.shown()), Some((Some(100.0), true)));
+        // An answer to an older job doesn't count.
+        pob.answered(1, got(50.0));
+        assert_eq!(dps(pob.shown()), Some((Some(100.0), true)));
+        pob.answered(2, got(120.0));
+        assert_eq!(dps(pob.shown()), Some((Some(120.0), false)));
+
+        // Asked twice before an answer: still the last answer.
+        pob.ask(3, "third".into());
+        pob.ask(4, "fourth".into());
+        assert_eq!(dps(pob.shown()), Some((Some(120.0), true)));
+
+        // A failure shows; a new item shows nothing of the old one.
+        pob.answered(4, PobCalc::Failed("boom".into()));
+        assert!(matches!(pob.shown(), Some((PobCalc::Failed(_), false))));
+        pob.clear();
+        assert!(pob.shown().is_none());
+        pob.ask(5, "new item".into());
+        assert!(matches!(pob.shown(), Some((PobCalc::Asking, false))));
+    }
 }
