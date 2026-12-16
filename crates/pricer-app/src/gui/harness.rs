@@ -2108,6 +2108,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "open": r.open,
             "enabled": r.enabled,
             "news": r.news,
+            "hotkey": r.keys,
         })).collect::<Vec<_>>(),
         "passives": app.passives.state(),
         "gems": app.gems.state(),

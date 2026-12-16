@@ -22,6 +22,6 @@
     {"expect_state": {"path": "/config/market_hotkey", "equals": "Ctrl+Shift+F6"}},
     "menu",
     {"wait": "ready"},
-    {"expect_text": "Ctrl+Shift+F6"}
+    {"expect_state": {"path": "/menu/0/hotkey", "equals": "Ctrl+Shift+F6"}}
   ]
 }
