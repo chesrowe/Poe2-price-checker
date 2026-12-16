@@ -30,6 +30,8 @@ pub struct Settings {
     /// The Path of Building install whose calculations give DPS, or why
     /// there is none.
     pob_install: String,
+    /// The app's PoB copy: which version is used, and which was before.
+    pub pob_copy: String,
     /// The GGG sign-in for importing the character into PoB: the account
     /// (`Some("")`: signed in, name unknown), and the last thing done.
     pub pob_account: Option<String>,
@@ -54,6 +56,10 @@ pub enum Outcome {
     OpenUrl(String),
     /// Ask GitHub now whether a newer release is out.
     CheckForUpdates,
+    /// Fetch and check PoB's newest release now, even one held back.
+    PobUpdateNow,
+    /// Go back to the PoB copy used before.
+    PobGoBack,
     /// Install this release and restart into it.
     UpdateNow(Box<pricer_core::update::Release>),
     /// Sign in to GGG (as Path of Building does), for the import.
@@ -66,7 +72,7 @@ pub enum Outcome {
 
 impl Settings {
     /// `session_saved`: a POESESSID is saved for live alerts.
-    pub fn new(config: &Config, session_saved: bool) -> Self {
+    pub fn new(config: &Config, session_saved: bool, cache_dir: &std::path::Path) -> Self {
         Self {
             config: config.clone(),
             test_text: String::new(),
@@ -78,7 +84,8 @@ impl Settings {
             update_note: None,
             update_offer: None,
             pob_found: pob_hint(&config.pob_build),
-            pob_install: match crate::pob_calc::find(&config.pob_dir) {
+            pob_copy: pob_copy_line(cache_dir),
+            pob_install: match crate::pob_calc::resolve(&config.pob_dir, cache_dir) {
                 Ok(dir) => format!("found: {}", dir.display()),
                 Err(e) => format!("{e:#}"),
             },
@@ -285,7 +292,40 @@ pub(super) fn contents(
                  window, offline, and never sees your PoB settings. Empty: the \
                  usual install",
             );
-            ui.add(egui::TextEdit::singleline(&mut c.pob_dir).hint_text(&s.pob_install));
+            // On the install's row: a row more would push Save below the
+            // window's edge on small screens.
+            ui.horizontal(|ui| {
+                let hint = if c.pob_dir.trim().is_empty() {
+                    &s.pob_copy
+                } else {
+                    &s.pob_install
+                };
+                ui.add(
+                    egui::TextEdit::singleline(&mut c.pob_dir)
+                        .hint_text(hint)
+                        .desired_width(220.0),
+                )
+                .on_hover_text(&s.pob_install);
+                if ui
+                    .small_button("Newest PoB")
+                    .on_hover_text(
+                        "The app keeps its own copy of Path of Building (used while this \
+                         is empty), updated with the app: fetched from PoB's GitHub, \
+                         checked by running it, used only if every check passes. This \
+                         fetches and checks PoB's newest release now.",
+                    )
+                    .clicked()
+                {
+                    outcome = Outcome::PobUpdateNow;
+                }
+                if ui
+                    .small_button("Back")
+                    .on_hover_text("Uses the PoB version from before the last update.")
+                    .clicked()
+                {
+                    outcome = Outcome::PobGoBack;
+                }
+            });
             ui.end_row();
             ui.label("PoB character").on_hover_text(
                 "The character imported into the PoB build. Empty: the one the build \
@@ -647,6 +687,22 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
             .small(),
         );
     });
+}
+
+/// The app's PoB copy, as the Settings say it.
+pub fn pob_copy_line(cache_dir: &std::path::Path) -> String {
+    let state = crate::pob_copy::load_state(cache_dir);
+    let mut line = match crate::pob_copy::in_use(cache_dir) {
+        Some((v, _)) => format!("the app's PoB {v}"),
+        None => "the app's PoB (fetched at start)".to_owned(),
+    };
+    if let Some(p) = &state.previous {
+        line.push_str(&format!(", {p} kept"));
+    }
+    if let Some(h) = &state.held_back {
+        line.push_str(&format!("; {} held back: {}", h.version, h.reason));
+    }
+    line
 }
 
 #[cfg(test)]

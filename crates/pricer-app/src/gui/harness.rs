@@ -1240,7 +1240,11 @@ impl Harness {
             Step::Settings => {
                 let session_saved = app.session.is_some();
                 let config = app.config();
-                app.settings = Some(super::settings::Settings::new(&config, session_saved));
+                app.settings = Some(super::settings::Settings::new(
+                    &config,
+                    session_saved,
+                    &app.paths.cache_dir,
+                ));
                 app.open = Some(Open::new(0, None, Content::Settings, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");

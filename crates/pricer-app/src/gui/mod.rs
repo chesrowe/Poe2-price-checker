@@ -556,6 +556,17 @@ impl App {
         app.exe = std::env::current_exe()
             .ok()
             .filter(|exe| !crate::self_update::is_dev_build(exe));
+        if !scripted {
+            let shared = Arc::clone(&shared);
+            worker.auto_pob_update(move || {
+                let config = shared.config.lock().unwrap();
+                // A PoB install named in the settings is used instead.
+                (
+                    config.contact_email.clone(),
+                    config.auto_update && config.pob_dir.trim().is_empty(),
+                )
+            });
+        }
         if let Some(exe) = &app.exe {
             let shared = Arc::clone(&shared);
             worker.auto_update(
@@ -575,7 +586,11 @@ impl App {
         spawn_clipboard_thread(Arc::clone(&shared), Arc::clone(&worker));
         spawn_hotkey_thread(shared, worker, ctx.clone());
         if config.contact().is_none() {
-            app.settings = Some(settings::Settings::new(&config, app.session.is_some()));
+            app.settings = Some(settings::Settings::new(
+                &config,
+                app.session.is_some(),
+                &app.paths.cache_dir,
+            ));
         }
         tracing::info!(hotkey = %config.hotkey, "poe2-pricer is running; the tray icon has its menu");
         Ok(app)
@@ -848,7 +863,7 @@ impl App {
                 };
                 let config = self.config();
                 let settings = self.settings.get_or_insert_with(|| {
-                    settings::Settings::new(&config, self.session.is_some())
+                    settings::Settings::new(&config, self.session.is_some(), &self.paths.cache_dir)
                 });
                 settings.update_note = Some(note);
                 settings.update_offer = offer;
@@ -878,6 +893,12 @@ impl App {
                 {
                     *shown = notes;
                     *until = (*until).max(Instant::now() + crate::self_update::NOTES_FOR);
+                }
+            }
+            ToUi::PobCopy(note) => {
+                if let Some(settings) = &mut self.settings {
+                    settings.update_note = Some((note, None));
+                    settings.pob_copy = settings::pob_copy_line(&self.paths.cache_dir);
                 }
             }
             ToUi::InstallFailed(e) => {
@@ -1451,7 +1472,11 @@ impl App {
             // the sign-in is (drawn in the panel in a scripted run).
             Some(Action::ImportPob) => {
                 if self.settings.is_none() {
-                    self.settings = Some(settings::Settings::new(&config, self.session.is_some()));
+                    self.settings = Some(settings::Settings::new(
+                        &config,
+                        self.session.is_some(),
+                        &self.paths.cache_dir,
+                    ));
                 }
                 if harnessed {
                     open.content = Content::Settings;
@@ -2514,9 +2539,10 @@ impl App {
         if asks_for_session(self.session.is_some(), self.live_refused()) {
             // An open Settings window keeps what was typed in it.
             let config = self.config();
+            let cache_dir = self.paths.cache_dir.clone();
             let s = self
                 .settings
-                .get_or_insert_with(|| settings::Settings::new(&config, false));
+                .get_or_insert_with(|| settings::Settings::new(&config, false, &cache_dir));
             s.session_status =
                 "Live alerts need your POESESSID: paste it below and save it.".into();
             return;
@@ -2823,7 +2849,11 @@ impl App {
     fn open_settings(&mut self) {
         if self.settings.is_none() {
             let config = self.config();
-            self.settings = Some(settings::Settings::new(&config, self.session.is_some()));
+            self.settings = Some(settings::Settings::new(
+                &config,
+                self.session.is_some(),
+                &self.paths.cache_dir,
+            ));
         } else {
             self.settings_to_front = true;
         }
@@ -2995,6 +3025,24 @@ impl App {
                         Err(e) => format!("Could not save it: {e:#}"),
                     },
                 };
+                self.settings = Some(settings);
+            }
+            settings::Outcome::PobUpdateNow => {
+                settings.update_note = Some((
+                    "Asking PoB's GitHub for its newest release...".to_owned(),
+                    None,
+                ));
+                self.worker.pob_update_now(self.config().contact_email);
+                self.settings = Some(settings);
+            }
+            settings::Outcome::PobGoBack => {
+                let note = match crate::pob_copy::go_back(&self.paths.cache_dir) {
+                    Ok(Some((from, to))) => format!("Back to PoB {to} (from {from})."),
+                    Ok(None) => "There's no earlier PoB copy to go back to.".to_owned(),
+                    Err(e) => format!("Couldn't go back: {e:#}"),
+                };
+                settings.pob_copy = settings::pob_copy_line(&self.paths.cache_dir);
+                settings.update_note = Some((note, None));
                 self.settings = Some(settings);
             }
             settings::Outcome::CheckForUpdates => {

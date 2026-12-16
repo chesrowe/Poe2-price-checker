@@ -24,7 +24,7 @@ pub fn run(req: Request) -> Result<()> {
     use pricer_core::passives::ranked;
 
     let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
-    let dir = crate::pob_calc::find(&req.config.pob_dir)?;
+    let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let main = calc.load(&path)?.skill_named(&req.config.pob_skill);
     let started = std::time::Instant::now();

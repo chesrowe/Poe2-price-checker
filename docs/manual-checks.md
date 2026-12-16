@@ -988,6 +988,25 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       match PoB's own gem list sorted by DPS (hover a gem in PoB's
       support slot) for the same skill, and the time printed is bearable.
 
+### The app's own copy of Path of Building
+
+- [ ] With no PoB copy yet (no `pob` folder in the cache) and "PoB install"
+      empty, start the overlay: a minute or two later the cache has
+      `pob\<version>` and `pob\state.json`, and Settings' "PoB install"
+      hint reads "the app's PoB <version>". The panel's "vs your" lines
+      still come (from the copy now; the log says which folder).
+- [ ] Settings, "Newest PoB" when already on the newest: the note says
+      "PoB <version> is the newest". "Back" with no earlier copy: "There's
+      no earlier PoB copy to go back to."
+- [ ] `poe2-pricer pob-update` prints the files' count, then "PoB <v>
+      fetched" or "is the newest"; `--back` after a second version goes back.
+- [ ] Rename `PathOfBuilding-PoE2`'s Launch.lua in a stand-in (or set
+      `POE2_PRICER_POB_RAW_URL` to one serving a broken release): the new
+      version is held back with a reason, the old one stays in use.
+- [ ] The real thing, by hand: `POE2_PRICER_CONTACT=<contact> cargo test
+      -p pricer-app --bin poe2-pricer the_real_latest_pob -- --ignored
+      --nocapture` fetches PoB's newest release and passes its checks.
+
 ### The Trader (Path of Building's "Trade for these items")
 
 - [ ] (Harness, `trader`) The Trader lists the fixture build's slots;

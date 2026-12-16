@@ -371,7 +371,10 @@ fn ask_pob(
     build: &Path,
     item_text: &str,
 ) -> Result<(pob::CalcBuild, Vec<pob::CalcSlot>)> {
-    let dir = crate::pob_calc::find(&place.pob_dir)?;
+    let dir = crate::pob_calc::resolve(
+        &place.pob_dir,
+        place.calc_dir.parent().unwrap_or(&place.calc_dir),
+    )?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
     let main = calc.load(build)?.skill_named(&place.skill);
     if main.is_none() && !place.skill.trim().is_empty() {

@@ -62,6 +62,8 @@ pub enum ToUi {
         n: u64,
         result: Result<Check, NetError>,
     },
+    /// The app's PoB copy: what an update is doing, or did.
+    PobCopy(String),
     /// The crafting simulator's data, or why there is none.
     CraftData(Result<Arc<super::craft::Loaded>, String>),
     /// The currency icons on disk were checked or written: load them again.
@@ -266,7 +268,7 @@ impl Worker {
     pub fn craft_data(self: &Arc<Self>, config: &Config) {
         let worker = Arc::clone(self);
         let (game_dir, email) = (config.game_dir.clone(), config.contact_email.clone());
-        let pob_dir = crate::pob_calc::find(&config.pob_dir).ok();
+        let pob_dir = crate::pob_calc::resolve(&config.pob_dir, &self.cache_dir).ok();
         self.runtime.spawn(async move {
             let cache_dir = worker.cache_dir.clone();
             let result = load_craft(game_dir, email, cache_dir, pob_dir).await;
@@ -285,6 +287,10 @@ impl Worker {
         {
             tracing::warn!(error = %e, "could not clear {}", dir.display());
         }
+    }
+
+    pub(super) fn send_pob_copy(&self, note: String) {
+        self.send(ToUi::PobCopy(note));
     }
 
     fn send(&self, message: ToUi) {
@@ -751,6 +757,42 @@ impl Worker {
         });
     }
 
+    /// Keeps the app's own copy of Path of Building up to date: a check 90 s
+    /// after start and then every [`CHECK_EVERY`](crate::self_update::CHECK_EVERY),
+    /// while `settings()` (the contact email, and whether `auto_update` is
+    /// on) allow. Without a copy (and the setting naming no install) the
+    /// first one is fetched then.
+    pub fn auto_pob_update(
+        self: &Arc<Self>,
+        settings: impl Fn() -> (String, bool) + Send + 'static,
+    ) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let mut due = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
+            loop {
+                tokio::time::sleep_until(
+                    due.min(tokio::time::Instant::now() + std::time::Duration::from_secs(600)),
+                )
+                .await;
+                let (contact, on) = settings();
+                if tokio::time::Instant::now() < due || !on || contact.is_empty() {
+                    continue;
+                }
+                due = tokio::time::Instant::now() + crate::self_update::CHECK_EVERY;
+                run_pob_update(&worker, contact, false, false).await;
+            }
+        });
+    }
+
+    /// Fetches and checks PoB's newest release now ("Use newest PoB now"),
+    /// even one held back.
+    pub fn pob_update_now(self: &Arc<Self>, contact: String) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            run_pob_update(&worker, contact, true, true).await;
+        });
+    }
+
     /// Stops live alert `alert`'s socket.
     pub fn stop_live(&self, alert: u64) {
         if let Some(handle) = self.lives.lock().unwrap().remove(&alert) {
@@ -878,6 +920,54 @@ async fn load_craft(
         checked: fetched.checked_at,
         stale: fetched.stale,
     }))
+}
+
+/// One update of the app's PoB copy ([`crate::pob_copy::update`]), on a
+/// blocking thread (the check runs PoB); what it does is told to the UI.
+/// `asked`: by hand, so "already the newest" is said too.
+async fn run_pob_update(worker: &Arc<Worker>, contact: String, force: bool, asked: bool) {
+    let handle = tokio::runtime::Handle::current();
+    let cache = worker.cache_dir.clone();
+    let w = Arc::clone(worker);
+    let result = tokio::task::spawn_blocking(move || {
+        let progress = |n: usize, total: usize| {
+            if n == 0 || n.is_multiple_of(100) {
+                w.send_pob_copy(format!(
+                    "Fetching Path of Building: {n} of {total} files..."
+                ));
+            }
+        };
+        let check = |dir: &std::path::Path| {
+            w.send_pob_copy("Checking the new Path of Building...".to_owned());
+            crate::pob_copy::check(dir, &cache)
+        };
+        crate::pob_copy::update(
+            &handle,
+            &contact,
+            &cache,
+            &crate::pob_copy::raw_base(),
+            force,
+            &check,
+            &progress,
+        )
+    })
+    .await;
+    let note = match result {
+        Ok(Ok(outcome @ crate::pob_copy::Outcome::UpToDate { .. })) if !asked => {
+            tracing::debug!(%outcome, "PoB copy");
+            return;
+        }
+        Ok(Ok(outcome)) => {
+            tracing::info!(%outcome, "PoB copy");
+            format!("{outcome}.")
+        }
+        Ok(Err(e)) => {
+            tracing::warn!(error = %format!("{e:#}"), "PoB copy not updated");
+            format!("Couldn't update Path of Building: {e:#}")
+        }
+        Err(e) => format!("Couldn't update Path of Building: {e}"),
+    };
+    worker.send(ToUi::PobCopy(note));
 }
 
 #[cfg(test)]

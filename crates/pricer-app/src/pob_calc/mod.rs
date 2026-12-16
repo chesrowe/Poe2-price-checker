@@ -45,6 +45,18 @@ pub fn default_dir() -> Option<PathBuf> {
     Some(roaming.join("Path of Building Community (PoE2)"))
 }
 
+/// The PoB the helper runs: the install the setting names; with none, the
+/// app's own copy ([`crate::pob_copy`]) when it has one, else the usual
+/// install. `cache_dir` is the app's cache.
+pub fn resolve(setting: &str, cache_dir: &Path) -> Result<PathBuf> {
+    if setting.trim().is_empty()
+        && let Some((_, dir)) = crate::pob_copy::in_use(cache_dir)
+    {
+        return Ok(dir);
+    }
+    find(setting)
+}
+
 /// The PoB install the setting names (empty: the usual one), checked: the
 /// folder PoB runs from (`Launch.lua` in it). A copy of PoB's source
 /// (its repository: `src/Launch.lua`, `runtime/lua/`) is taken too, as
@@ -482,6 +494,21 @@ pub struct Job {
     pub trader: Option<TraderAsk>,
 }
 
+impl Job {
+    /// The app's cache (the helper's folder is in it).
+    fn cache_dir(&self) -> &Path {
+        self.calc_dir.parent().unwrap_or(&self.calc_dir)
+    }
+
+    /// The PoB this job runs on, to tell a change (the setting, or the
+    /// app's copy switched to a newer version).
+    fn install(&self) -> String {
+        resolve(&self.pob_dir, self.cache_dir())
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| self.pob_dir.clone())
+    }
+}
+
 /// A failed start is tried again only after this long (or for another
 /// install folder), never in a loop.
 const RETRY_AFTER: Duration = Duration::from_secs(120);
@@ -512,7 +539,7 @@ impl Service {
                     waiting.extend(rx.try_iter());
                     for job in newest_of_each(waiting) {
                         let start = |job: &Job| {
-                            find(&job.pob_dir).and_then(|dir| Calc::start(&dir, &job.calc_dir))
+                            resolve(&job.pob_dir, job.cache_dir()).and_then(|dir| Calc::start(&dir, &job.calc_dir))
                         };
                         if let Some(ask) = &job.trader {
                             let result = run_trader(&mut calc, &mut memo, &job, ask, &start);
@@ -526,7 +553,7 @@ impl Service {
                             continue;
                         }
                         let result = run(&mut calc, &mut memo, &job, &|job: &Job| {
-                            find(&job.pob_dir).and_then(|dir| Calc::start(&dir, &job.calc_dir))
+                            resolve(&job.pob_dir, job.cache_dir()).and_then(|dir| Calc::start(&dir, &job.calc_dir))
                         });
                         if let Err(e) = &result {
                             tracing::warn!(error = %e, "Path of Building's calculation");
@@ -710,25 +737,26 @@ fn prepare(
     job: &Job,
     start: &dyn Fn(&Job) -> Result<Calc>,
 ) -> Result<CalcBuild, String> {
+    let install = job.install();
     let modified = std::fs::metadata(&job.build)
         .and_then(|m| m.modified())
         .ok();
-    if let (Some((path, at, install, e)), Some(t)) = (memo.bad_build.as_ref(), modified)
+    if let (Some((path, at, bad_install, e)), Some(t)) = (memo.bad_build.as_ref(), modified)
         && *path == job.build
         && *at == t
-        && *install == job.pob_dir
+        && *bad_install == install
     {
         return Err(e.clone());
     }
     let failed = &mut memo.failed_start;
     // The install setting changed: the old helper gives way.
-    if calc.as_ref().is_some_and(|c| c.install != job.pob_dir) {
+    if calc.as_ref().is_some_and(|c| c.install != install) {
         *calc = None;
     }
     if !calc.as_mut().is_some_and(Calc::alive) {
         *calc = None;
         if let Some((dir, at, e)) = failed.as_ref()
-            && *dir == job.pob_dir
+            && *dir == install
             && at.elapsed() < RETRY_AFTER
         {
             return Err(e.clone());
@@ -736,14 +764,14 @@ fn prepare(
         let started = start(job);
         match started {
             Ok(mut c) => {
-                c.install = job.pob_dir.clone();
+                c.install = install.clone();
                 tracing::info!("Path of Building's calculations are ready");
                 *calc = Some(c);
                 *failed = None;
             }
             Err(e) => {
                 let e = format!("{e:#}");
-                *failed = Some((job.pob_dir.clone(), std::time::Instant::now(), e.clone()));
+                *failed = Some((install.clone(), std::time::Instant::now(), e.clone()));
                 return Err(e);
             }
         }
@@ -760,7 +788,7 @@ fn prepare(
                 // The build stopped PoB (too long, or worse): not tried
                 // again until it's saved again.
                 if let Some(t) = modified {
-                    memo.bad_build = Some((job.build.clone(), t, job.pob_dir.clone(), e.clone()));
+                    memo.bad_build = Some((job.build.clone(), t, install.clone(), e.clone()));
                 }
             }
             return Err(e);

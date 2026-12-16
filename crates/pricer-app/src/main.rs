@@ -18,6 +18,7 @@ mod passives;
 mod paths;
 mod pob;
 mod pob_calc;
+mod pob_copy;
 #[cfg(windows)]
 mod pob_import;
 mod screen;
@@ -334,9 +335,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The app's own copy of Path of Building: fetches PoB's newest
+    /// release from its GitHub, checks it by running it, and uses it from
+    /// then on (the version before is kept).
+    PobUpdate {
+        /// Fetch and check the newest even if it was held back.
+        #[arg(long)]
+        now: bool,
+        /// Go back to the version used before.
+        #[arg(long, conflicts_with = "now")]
+        back: bool,
+    },
     /// Path of Building's calculations, for the overlay and `pob --dps`:
-    /// runs the installed PoB without its window, answering on standard
-    /// input and output (Windows).
+    /// runs PoB without its window, answering on standard input and
+    /// output.
     #[command(hide = true)]
     PobCalc {
         #[arg(long)]
@@ -663,6 +675,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 top,
                 json,
             })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::PobUpdate { now, back }) => {
+            let config = load_config(&config_path)?.config;
+            let contact = config.contact().unwrap_or("").to_owned();
+            pob_copy::run(&contact, &paths.cache_dir, now, back)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::PobCalc { pob_dir }) => {
