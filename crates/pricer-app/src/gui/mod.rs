@@ -2238,7 +2238,7 @@ impl App {
 }
 
 /// The most the Settings drawn in the panel (a harness run) take, in points.
-const SETTINGS_HEIGHT: f32 = 640.0;
+const SETTINGS_HEIGHT: f32 = 680.0;
 /// The crafting simulator drawn in the panel (harness and preview runs
 /// only): tall enough for the item, the orbs, omens and essences and the
 /// history without scrolling, on any monitor the harness uses (the side
