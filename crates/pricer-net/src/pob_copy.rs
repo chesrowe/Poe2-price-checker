@@ -64,7 +64,7 @@ pub async fn fetch(
                 let url = pob_copy::raw_url(raw_base, tag, &w.repo_path);
                 let bytes = get(client, &url).await?;
                 let got = hex(&Sha1::digest(&bytes));
-                if got != w.sha1 {
+                if got != w.sha1 && crlf_sha1(&bytes) != w.sha1 {
                     return Err(unexpected(format!(
                         "{} isn't what PoB's manifest says (sha1 {got}, not {})",
                         w.repo_path, w.sha1
@@ -114,6 +114,23 @@ fn unexpected(message: String) -> NetError {
 
 fn io(path: &Path, e: std::io::Error) -> NetError {
     unexpected(format!("writing {}: {e}", path.display()))
+}
+
+/// The sha1 PoB's manifest gives a text file: taken with every "\n" made
+/// "\r\n", as PoB's own updater (UpdateCheck.lua) also accepts. GitHub
+/// serves "\n"; the file is kept as served.
+fn crlf_sha1(bytes: &[u8]) -> String {
+    let mut h = Sha1::new();
+    for part in bytes.split_inclusive(|b| *b == b'\n') {
+        match part.strip_suffix(b"\n") {
+            Some(line) => {
+                h.update(line);
+                h.update(b"\r\n");
+            }
+            None => h.update(part),
+        }
+    }
+    hex(&h.finalize())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -241,6 +258,36 @@ mod tests {
             "{err}"
         );
         assert!(!dir.path().join("Launch.lua").exists());
+    }
+
+    #[tokio::test]
+    async fn a_text_file_hashed_with_windows_line_endings_is_taken() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(at("v0.27.0/LICENSE.md")))
+            .respond_with(ResponseTemplate::new(200).set_body_string("one\ntwo\n"))
+            .mount(&server)
+            .await;
+        let files = [Wanted {
+            repo_path: "LICENSE.md".into(),
+            local: "LICENSE.md".into(),
+            sha1: sha1_of(b"one\r\ntwo\r\n"),
+        }];
+        let dir = tempfile::tempdir().unwrap();
+        fetch(
+            CONTACT,
+            &server.uri(),
+            "v0.27.0",
+            &files,
+            dir.path(),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read(dir.path().join("LICENSE.md")).unwrap(),
+            b"one\ntwo\n"
+        );
     }
 
     #[tokio::test]
