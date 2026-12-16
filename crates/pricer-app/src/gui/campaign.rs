@@ -45,6 +45,8 @@ pub struct Campaign {
     pub open: bool,
     pub tab: Tab,
     pub hide_done: bool,
+    /// "Hide done" was changed: to keep in the config.
+    keep_hide_done: bool,
     known: Arc<Mutex<Known>>,
     started: bool,
     /// Whether the window was open last frame.
@@ -52,11 +54,13 @@ pub struct Campaign {
 }
 
 impl Campaign {
-    pub fn new() -> Campaign {
+    /// `hide_done`: as the config keeps it.
+    pub fn new(hide_done: bool) -> Campaign {
         Campaign {
             open: false,
             tab: Tab::Rewards,
-            hide_done: false,
+            hide_done,
+            keep_hide_done: false,
             known: Arc::new(Mutex::new(Known {
                 status: Some("Reading the game's quest rewards...".into()),
                 ..Known::default()
@@ -101,6 +105,11 @@ impl Campaign {
         self.was_open = self.open;
     }
 
+    /// "Hide done" as changed in the window, to keep in the config.
+    pub fn take_hide_done(&mut self) -> Option<bool> {
+        std::mem::take(&mut self.keep_hide_done).then_some(self.hide_done)
+    }
+
     /// Nothing more to wait for: the data and the log are read (or can't be).
     pub fn settled(&self) -> bool {
         let k = self.known.lock().unwrap();
@@ -140,6 +149,7 @@ impl Campaign {
         serde_json::json!({
             "load": load,
             "open": self.open,
+            "hide_done": self.hide_done,
             "tab": match self.tab { Tab::Rewards => "rewards", Tab::Items => "items" },
             "character": shown.as_ref().map(|c| c.name.clone()),
             "class": shown.as_ref().map(|c| c.class.clone()),
@@ -223,6 +233,11 @@ fn follow(
     // each change of area, a while in one, or the window opening
     // (`campaign::Asks`).
     let mut asks = crate::campaign::Asks::default();
+    // The log never names the character at a login (only at its next
+    // level-up): GGG's list of the account's characters says which was
+    // played last. Asked at start, and after a login once an area is
+    // entered, until the log or the list names who is playing.
+    let mut listed: Option<std::time::Instant> = None;
     {
         let mut k = known.lock().unwrap();
         k.data = Some(Arc::clone(&data));
@@ -263,6 +278,29 @@ fn follow(
             Ok(changes) => !changes.is_empty(),
             Err(_) => false,
         };
+        if let Some(contact) = &contact
+            && (listed.is_none() || (tracker.logged_in && tracker.entered))
+            && listed.is_none_or(|t| t.elapsed() >= crate::campaign::ASK_EVERY)
+            && crate::pob_import::signed_in(cache_dir)
+        {
+            listed = Some(std::time::Instant::now());
+            match crate::pob_import::fetch_characters(contact, cache_dir) {
+                Ok(list) => {
+                    crate::campaign::apply_account(&mut tracker, &list);
+                    if let Some(last) = list.iter().find(|c| c.current)
+                        && !tracker.account_playing(&data, &last.name).is_empty()
+                    {
+                        changed = true;
+                        // What that character has done: asked at once.
+                        asks.want();
+                    }
+                }
+                Err(e) => tracing::info!(
+                    error = format!("{e:#}"),
+                    "asking GGG for the account's characters"
+                ),
+            }
+        }
         // Not while a login hasn't said who is playing.
         if let (Some(contact), Some(name), false) =
             (&contact, tracker.current.clone(), tracker.logged_in)
@@ -429,7 +467,9 @@ pub fn contents(ui: &mut Ui, c: &mut Campaign, height: f32) {
         {
             c.tab = Tab::Items;
         }
-        ui.checkbox(&mut c.hide_done, "Hide done");
+        if ui.checkbox(&mut c.hide_done, "Hide done").changed() {
+            c.keep_hide_done = true;
+        }
     });
     super::look::separator(ui);
     // The player's own area, shown only for the character playing.

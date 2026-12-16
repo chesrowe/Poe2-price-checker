@@ -1,5 +1,5 @@
 {
-  "about": "The campaign tracker: the game's log (a scratch Client.txt) ticks a bonus, a choice (the Clan Relics, by its own line; a shared line keeps it) and a Book of Specialisation (by the area the points came in) for the character who got them; a party member's level-up told before they ever join is not the player's; the area the player is in is marked (the Bone Pits, named in the Clan Relics hint); acts before the character's start closed, so they are opened before a click; a reward unticked by hand stays unticked and ticking it again hands it back to the log; the Quest items tab ticks the book's item; Hide done hides what is had.",
+  "about": "The campaign tracker: the game's log (a scratch Client.txt) ticks a bonus, a choice (the Clan Relics, by its own line; a shared line keeps it) and a Book of Specialisation (by the area the points came in) for the character who got them; a party member's level-up told before they ever join is not the player's; the area the player is in is marked (the Bone Pits, named in the Clan Relics hint); acts before the character's start closed, so they are opened before a click; a reward unticked by hand stays unticked and ticking it again hands it back to the log; the Quest items tab ticks the book's item; Hide done hides what is had, and the config keeps it.",
   "needs": ["game"],
   "steps": [
     "campaign",
@@ -49,8 +49,12 @@
     {"expect_text": "Una's Lute"},
     {"expect_state": {"path": "/campaign/items_done", "contains": "CrowbellSkillBook"}},
     {"shot": "campaign-items.png"},
+    {"expect_state": {"path": "/campaign/hide_done", "equals": false}},
     {"click": "Hide done"},
     {"wait_ms": 500},
+    {"expect_state": {"path": "/campaign/hide_done", "equals": true}},
+    {"expect_state": {"path": "/config/campaign_hide_done", "equals": true}},
+    {"expect_state": {"path": "/config_file/campaign_hide_done", "equals": true}},
     {"expect_no_text": "Head of the Winter Wolf"},
     {"click": "Rewards"},
     {"wait_ms": 500},

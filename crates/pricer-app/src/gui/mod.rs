@@ -438,7 +438,7 @@ impl App {
             market: market::Market::new(),
             craft: craft::Craft::new(),
             craft_iconed: false,
-            campaign: campaign::Campaign::new(),
+            campaign: campaign::Campaign::new(config.campaign_hide_done),
             campaign_iconed: false,
             trader: trader::Trader::new(),
             trader_iconed: false,
@@ -2170,6 +2170,11 @@ impl App {
 
     /// The campaign tracker's window, while open.
     fn show_campaign(&mut self, ctx: &egui::Context) {
+        if let Some(hide) = self.campaign.take_hide_done() {
+            self.change_config("the Campaign window's Hide done", |c| {
+                c.campaign_hide_done = hide;
+            });
+        }
         // A preview or harness run shows the tracker in the panel.
         if self.preview.is_some() || self.harness.is_some() {
             return;
