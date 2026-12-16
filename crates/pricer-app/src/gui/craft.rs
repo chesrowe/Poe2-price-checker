@@ -222,7 +222,9 @@ impl CraftPob {
     /// until the new one comes.
     fn ask(&mut self, id: u64, text: String) {
         self.asked = Some((id, text));
-        self.answer = Some(PobCalc::Asking);
+        if let Some(got @ PobCalc::Got(_)) = self.answer.replace(PobCalc::Asking) {
+            self.before = Some(got);
+        }
     }
 
     /// The answer to job `id`, kept if it's the newest asked.
