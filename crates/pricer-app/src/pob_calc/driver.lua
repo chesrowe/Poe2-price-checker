@@ -838,6 +838,20 @@ function ops.passives(req)
 	local calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
 	local minion = is_minion(b)
 	local base_stat = headline(calcBase, minion)
+	-- PoB's power stats (Poison DPS, Bleed DPS, Armour...), each read as
+	-- PoB's tree heat map reads it (higher is better), to rank by any.
+	local power = {}
+	local base_stats = {}
+	for _, entry in ipairs(data.powerStatList) do
+		if entry.stat and not entry.ignoreForNodes and not entry.combinedOffDef then
+			local ok, v = pcall(data.powerStatList.GetFromOutput, calcBase, entry)
+			if ok and type(v) == "number" and v == v then
+				power[#power + 1] = entry
+				base_stats[entry.stat] = v
+			end
+		end
+	end
+	local changed = {}
 	local nodes = setmetatable({}, { __jsontype = "array" })
 	local considered = 0
 	for id, node in pairs(spec.nodes) do
@@ -865,7 +879,19 @@ function ops.passives(req)
 				for _, line in ipairs(node.sd or {}) do
 					stats[#stats + 1] = StripEscapes(tostring(line))
 				end
+				-- Only the stats it changes.
+				local stats_after = {}
+				for _, entry in ipairs(power) do
+					local got, v = pcall(data.powerStatList.GetFromOutput, output, entry)
+					local was = base_stats[entry.stat]
+					if got and type(v) == "number" and v == v and v ~= math.huge
+						and math.abs(v - was) > 1e-9 * math.max(1, math.abs(was)) then
+						stats_after[entry.stat] = v
+						changed[entry.stat] = true
+					end
+				end
 				nodes[#nodes + 1] = {
+					stats_after = stats_after,
 					id = tonumber(id) or id,
 					name = node.dn,
 					kind = node.type,
@@ -882,8 +908,19 @@ function ops.passives(req)
 		end
 	end
 	local used = spec.CountAllocNodes and spec:CountAllocNodes() or nil
+	-- The stats some passive changes, in PoB's order, and their values now.
+	local stat_list = setmetatable({}, { __jsontype = "array" })
+	local stat_base = {}
+	for _, entry in ipairs(power) do
+		if changed[entry.stat] then
+			stat_list[#stat_list + 1] = { stat = entry.stat, label = entry.label }
+			stat_base[entry.stat] = base_stats[entry.stat]
+		end
+	end
 	return build_facts(b, {
 		ok = true,
+		stat_list = stat_list,
+		stat_base = stat_base,
 		nodes = nodes,
 		depth = depth,
 		considered = considered,

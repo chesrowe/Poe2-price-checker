@@ -1879,6 +1879,12 @@ impl App {
     /// run): asked again when the build is saved.
     fn show_passives(&mut self, ctx: &egui::Context) {
         let config = self.config();
+        self.passives.configure(&config);
+        if let Some(rank) = self.passives.take_keep() {
+            self.change_config("what Next passives ranks by", |c| {
+                c.passives_rank = rank.clone();
+            });
+        }
         let tree = self.shared.tree_open.load(Ordering::Relaxed);
         if tree != self.tree_was_open {
             self.tree_was_open = tree;

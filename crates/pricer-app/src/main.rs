@@ -286,9 +286,11 @@ enum Command {
         #[arg(long, default_value_t = pricer_core::passives::DEFAULT_DEPTH,
               value_parser = clap::value_parser!(u32).range(1..=pricer_core::passives::MAX_DEPTH as i64))]
         depth: u32,
-        /// What to rank by, per point spent.
-        #[arg(long, default_value = "both", value_parser = ["both", "damage", "defence"])]
-        by: String,
+        /// What to rank by, per point spent: both, damage, defence, or one
+        /// of Path of Building's stats (PoisonDPS, BleedDPS, Armour...);
+        /// default: the config's passives_rank.
+        #[arg(long)]
+        by: Option<String>,
         /// List small passives too.
         #[arg(long)]
         small: bool,
@@ -582,11 +584,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             json,
         }) => {
             let config = load_config(&config_path)?.config;
-            let by = match by.as_str() {
-                "damage" => pricer_core::passives::RankBy::Damage,
-                "defence" => pricer_core::passives::RankBy::Defence,
-                _ => pricer_core::passives::RankBy::Both,
-            };
+            let by = pricer_core::passives::RankBy::parse(
+                by.as_deref().unwrap_or(&config.passives_rank),
+            );
             passives::run(passives::Request {
                 config,
                 cache_dir: paths.cache_dir.clone(),

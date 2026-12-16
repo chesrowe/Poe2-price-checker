@@ -35,7 +35,7 @@ pub fn run(req: Request) -> Result<()> {
         info.nodes.len(),
         started.elapsed().as_secs_f64()
     );
-    let list = ranked(&info, req.by, req.small);
+    let list = ranked(&info, &req.by, req.small);
     if req.json {
         let top: Vec<_> = list.iter().take(req.top).collect();
         println!("{}", serde_json::to_string_pretty(&top)?);
@@ -43,13 +43,23 @@ pub fn run(req: Request) -> Result<()> {
     }
     println!("build: {}", path.display());
     if let Some(skill) = info.build.main_name() {
-        println!(
-            "for {skill}, by {} per point",
-            req.by.label().to_lowercase()
+        let by = match &req.by {
+            RankBy::Stat(stat) => info.stat_label(stat).to_owned(),
+            other => other.label().to_lowercase(),
+        };
+        println!("for {skill}, by {by} per point");
+    }
+    if let RankBy::Stat(stat) = &req.by
+        && !info.stat_list.iter().any(|s| &s.stat == stat)
+    {
+        let known: Vec<&str> = info.stat_list.iter().map(|s| s.stat.as_str()).collect();
+        anyhow::bail!(
+            "no passive within reach changes {stat}; stats that some do: {}",
+            known.join(", ")
         );
     }
     for n in list.iter().take(req.top) {
-        let changes: Vec<String> = n.changes(&info.build).into_iter().map(|c| c.0).collect();
+        let changes: Vec<String> = info.changes(n, &req.by).into_iter().map(|c| c.0).collect();
         println!(
             "  {:<32} {:<10} {:<28} {}",
             n.name,

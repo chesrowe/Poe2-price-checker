@@ -564,7 +564,9 @@ passives (PoB)" (or "Next passives" in Market at a glance) opens a window
 listing the passives your Path of Building build's tree can reach within a
 few points (5 by default), ranked by what Path of Building's own
 calculation says each adds per point spent, counting the passives on the
-way: damage and effective hit pool together, damage only or defence only.
+way: damage and effective hit pool together, damage only, defence only,
+or any stat PoB counts that a passive changes (Poison DPS, Bleed DPS,
+Armour...; kept in `passives_rank`).
 Each row shows the DPS, EHP, life and energy shield change; hover it for
 the passive's lines, the passives on the way and PoB's full comparison.
 Small passives are left out unless ticked. It reads the PoB build only,
@@ -865,6 +867,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_character` | `""` | The character to import; empty = the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the Next passives window too (a letter, a digit or F1 to F24); empty = off |
+| `passives_rank` | `""` | What Next passives ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |

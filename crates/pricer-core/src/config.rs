@@ -102,6 +102,9 @@ pub struct Config {
     /// The game's passive tree key: pressed while the game is in front, it
     /// opens and closes the Next passives window too; empty = it doesn't.
     pub passive_tree_key: String,
+    /// What Next passives ranks by: `both`, `damage`, `defence` or one of
+    /// Path of Building's stats (`PoisonDPS`); picked in its window.
+    pub passives_rank: String,
     /// What the Trader's searches and scores are told by: PoB's power
     /// stats and their weights, `FullDPS:1, TotalEHP:0.5`.
     pub trader_weights: String,
@@ -162,6 +165,7 @@ impl Default for Config {
             pob_character: String::new(),
             pob_skill: String::new(),
             passive_tree_key: crate::passives::DEFAULT_TREE_KEY.into(),
+            passives_rank: String::new(),
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
             trader_required: String::new(),
@@ -290,6 +294,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "passive_tree_key",
         "the game's tree key: opens Next passives with it; empty = off",
+    ),
+    (
+        "passives_rank",
+        "what Next passives ranks by (pick it there); empty = both",
     ),
     (
         "trader_weights",
@@ -621,6 +629,7 @@ mod tests {
             pob_character: "Poison Shadow".into(),
             pob_skill: "Fragmentation Rounds".into(),
             passive_tree_key: "F7".into(),
+            passives_rank: "PoisonDPS".into(),
             trader_weights: "Life:1".into(),
             trader_listings: 40,
             trader_required: r#"[{"id":"pseudo.pseudo_total_dexterity","text":"+# total to Dexterity","min":10.0}]"#.into(),

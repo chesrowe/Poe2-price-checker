@@ -39,6 +39,11 @@ pub struct Passives {
     pub by: RankBy,
     /// Small passives listed too.
     pub small: bool,
+    /// The config's choice taken in, once.
+    configured: bool,
+    /// A new choice of what to rank by, for the app to keep
+    /// (`passives_rank`).
+    keep: Option<String>,
     next: u64,
     asks: Vec<(u64, TraderAsk)>,
     /// Why the build can't be used (no PoB build...), from the app.
@@ -54,10 +59,24 @@ impl Passives {
             depth: passives::DEFAULT_DEPTH,
             by: RankBy::Both,
             small: false,
+            configured: false,
+            keep: None,
             next: 0,
             asks: Vec::new(),
             problem: None,
         }
+    }
+
+    /// The config's choice of what to rank by, the first time.
+    pub fn configure(&mut self, config: &pricer_core::Config) {
+        if !std::mem::replace(&mut self.configured, true) {
+            self.by = RankBy::parse(&config.passives_rank);
+        }
+    }
+
+    /// What to rank by, when it was changed: for the config.
+    pub fn take_keep(&mut self) -> Option<String> {
+        self.keep.take()
     }
 
     /// PoB is asked again (the window was opened, the build changed, or
@@ -123,13 +142,13 @@ impl Passives {
             "open": self.open,
             "asking": self.asking.is_some(),
             "depth": self.depth,
-            "by": self.by.label(),
+            "by": self.by.word(),
             "small": self.small,
             "problem": self.problem,
         });
         match &self.info {
             Some(Ok(info)) => {
-                let list: Vec<Value> = ranked(info, self.by, self.small)
+                let list: Vec<Value> = ranked(info, &self.by, self.small)
                     .iter()
                     .take(SHOWN)
                     .map(|n| {
@@ -137,11 +156,12 @@ impl Passives {
                             "name": n.name,
                             "kind": n.kind,
                             "points": n.points,
-                            "rank": n.rank(&info.build, self.by),
-                            "changes": n.changes(&info.build).into_iter().map(|c| c.0).collect::<Vec<_>>(),
+                            "rank": info.rank(n, &self.by),
+                            "changes": info.changes(n, &self.by).into_iter().map(|c| c.0).collect::<Vec<_>>(),
                         })
                     })
                     .collect();
+                v["stats"] = json!(info.stat_list.iter().map(|s| &s.stat).collect::<Vec<_>>());
                 v["skill"] = json!(info.build.main_name());
                 v["considered"] = json!(info.nodes.len());
                 v["listed"] = json!(list);
@@ -218,13 +238,34 @@ pub fn contents(ui: &mut Ui, p: &mut Passives, height: f32) {
     let mut ask_again = false;
     ui.horizontal_wrapped(|ui| {
         ui.label("Rank by");
+        let before = p.by.clone();
+        let shown = match &p.by {
+            RankBy::Stat(stat) => info.stat_label(stat).to_owned(),
+            other => other.label().to_owned(),
+        };
         egui::ComboBox::from_id_salt("passives-rank")
-            .selected_text(p.by.label())
+            .selected_text(shown)
+            .height(400.0)
             .show_ui(ui, |ui| {
-                for by in RankBy::ALL {
-                    ui.selectable_value(&mut p.by, by, by.label());
+                for by in RankBy::MAIN {
+                    let label = by.label().to_owned();
+                    ui.selectable_value(&mut p.by, by, label);
                 }
-            });
+                ui.separator();
+                // PoB's own stats: Poison DPS, Bleed DPS, Armour...
+                for s in &info.stat_list {
+                    ui.selectable_value(&mut p.by, RankBy::Stat(s.stat.clone()), &s.label);
+                }
+            })
+            .response
+            .on_hover_text(
+                "Damage and defence: your skill's DPS and your effective hit pool. \
+                 Below the line, any stat Path of Building counts that some passive \
+                 changes, such as Poison DPS or Bleed DPS.",
+            );
+        if p.by != before {
+            p.keep = Some(p.by.word().to_owned());
+        }
         ui.label("within");
         let before = p.depth;
         egui::ComboBox::from_id_salt("passives-depth")
@@ -256,10 +297,14 @@ pub fn contents(ui: &mut Ui, p: &mut Passives, height: f32) {
         );
     }
     super::look::separator(ui);
-    let list = ranked(info, p.by, p.small);
+    let list = ranked(info, &p.by, p.small);
+    let what = match &p.by {
+        RankBy::Stat(stat) => info.stat_label(stat).to_owned(),
+        _ => format!("{skill}'s numbers"),
+    };
     if list.is_empty() {
         ui.label(format!(
-            "No passive within {} points changes {skill}'s numbers{}.",
+            "No passive within {} points changes {what}{}.",
             info.depth.unwrap_or(p.depth),
             if p.small {
                 ""
@@ -282,7 +327,7 @@ pub fn contents(ui: &mut Ui, p: &mut Passives, height: f32) {
                     ui.label(RichText::new(format!("{}.", i + 1)).color(MUTED));
                     ui.label(RichText::new(&n.name).color(colour).strong());
                     ui.label(RichText::new(n.cost_text()).color(MUTED));
-                    for (text, good) in n.changes(&info.build) {
+                    for (text, good) in info.changes(n, &p.by) {
                         ui.label(RichText::new(text).color(if good { RISING } else { BAD }));
                     }
                 });

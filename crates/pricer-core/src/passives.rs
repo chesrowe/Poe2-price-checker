@@ -7,6 +7,8 @@
 //! This module holds the pure parts: the helper's answer, each passive's
 //! changes, and the orders the list can be sorted in.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::pob::{CalcBuild, CalcLine, dps_number, thousands};
@@ -31,8 +33,78 @@ pub struct PassivesInfo {
     /// The character's level in the build.
     #[serde(default)]
     pub level: Option<u32>,
+    /// PoB's power stats some passive changes (Poison DPS, Armour...), in
+    /// PoB's order: what the list can also be ranked by.
+    #[serde(default)]
+    pub stat_list: Vec<crate::trader::StatChoice>,
+    /// Those stats' values now, higher better (PoB's heat map's reading).
+    #[serde(default)]
+    pub stat_base: BTreeMap<String, f64>,
     #[serde(flatten)]
     pub build: CalcBuild,
+}
+
+impl PassivesInfo {
+    /// A stat's label (`Poison DPS`), or its id when PoB gave none.
+    pub fn stat_label<'a>(&'a self, stat: &'a str) -> &'a str {
+        self.stat_list
+            .iter()
+            .find(|s| s.stat == stat)
+            .map_or(stat, |s| s.label.as_str())
+    }
+
+    /// A passive's change in a stat: in percent of its value now, or the
+    /// value itself when it is 0 now (a build with no poison yet).
+    pub fn stat_change(&self, node: &NextPassive, stat: &str) -> f64 {
+        let Some(after) = node.stats_after.get(stat) else {
+            return 0.0;
+        };
+        let before = self.stat_base.get(stat).copied().unwrap_or(0.0);
+        if before.abs() > 1e-9 {
+            (after / before - 1.0) * 100.0 * before.signum()
+        } else {
+            *after
+        }
+    }
+
+    /// `+3.2% Poison DPS`, or `+12 Poison DPS` from nothing.
+    pub fn stat_change_text(&self, node: &NextPassive, stat: &str) -> Option<(String, bool)> {
+        let after = node.stats_after.get(stat)?;
+        let before = self.stat_base.get(stat).copied().unwrap_or(0.0);
+        let label = self.stat_label(stat);
+        let change = self.stat_change(node, stat);
+        if change.abs() < 0.05 {
+            return None;
+        }
+        let sign = if change >= 0.0 { "+" } else { "-" };
+        let text = if before.abs() > 1e-9 {
+            format!("{sign}{:.1}% {label}", change.abs())
+        } else {
+            format!("{sign}{} {label}", dps_number(after.abs()))
+        };
+        Some((text, change > 0.0))
+    }
+
+    /// The passive's score by `by`, per point spent.
+    pub fn rank(&self, node: &NextPassive, by: &RankBy) -> f64 {
+        match by {
+            RankBy::Stat(stat) => self.stat_change(node, stat) / node.points.max(1) as f64,
+            other => node.rank(&self.build, other),
+        }
+    }
+
+    /// The changes a row shows: the stat ranked by first, when it's one
+    /// of PoB's others, then DPS, EHP, life and ES.
+    pub fn changes(&self, node: &NextPassive, by: &RankBy) -> Vec<(String, bool)> {
+        let mut out = Vec::new();
+        if let RankBy::Stat(stat) = by
+            && let Some(c) = self.stat_change_text(node, stat)
+        {
+            out.push(c);
+        }
+        out.extend(node.changes(&self.build));
+        out
+    }
 }
 
 /// A passive within reach, and what taking it (and the passives on the
@@ -66,6 +138,10 @@ pub struct NextPassive {
     /// gives them for the passive and the path to it.
     #[serde(default)]
     pub lines: Vec<CalcLine>,
+    /// PoB's power stats it changes, and their values after (higher
+    /// better); a stat not here doesn't change.
+    #[serde(default)]
+    pub stats_after: BTreeMap<String, f64>,
 }
 
 fn one() -> u32 {
@@ -80,23 +156,49 @@ pub struct OnTheWay {
 }
 
 /// What the list is sorted by: each a gain per point spent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum RankBy {
     /// Damage and effective hit pool, as much of each.
     #[default]
     Both,
+    /// The build's damage stat (Full DPS, or what PoB tells it by).
     Damage,
     Defence,
+    /// One of PoB's power stats, by its id: `PoisonDPS`, `BleedDPS`,
+    /// `Armour`... (`PassivesInfo::stat_list`).
+    Stat(String),
 }
 
 impl RankBy {
-    pub const ALL: [RankBy; 3] = [RankBy::Both, RankBy::Damage, RankBy::Defence];
+    pub const MAIN: [RankBy; 3] = [RankBy::Both, RankBy::Damage, RankBy::Defence];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &str {
         match self {
             RankBy::Both => "Damage and defence",
             RankBy::Damage => "Damage",
             RankBy::Defence => "Defence",
+            RankBy::Stat(stat) => stat,
+        }
+    }
+
+    /// From a word (`both`, `damage`, `defence`) or a PoB stat id, as the
+    /// config and the command line give it; empty: `Both`.
+    pub fn parse(s: &str) -> RankBy {
+        match s.trim() {
+            "" | "both" => RankBy::Both,
+            "damage" => RankBy::Damage,
+            "defence" | "defense" => RankBy::Defence,
+            stat => RankBy::Stat(stat.to_owned()),
+        }
+    }
+
+    /// The word `parse` reads back.
+    pub fn word(&self) -> &str {
+        match self {
+            RankBy::Both => "both",
+            RankBy::Damage => "damage",
+            RankBy::Defence => "defence",
+            RankBy::Stat(stat) => stat,
         }
     }
 }
@@ -135,14 +237,16 @@ impl NextPassive {
         Some(self.energy_shield_after? - build.energy_shield?)
     }
 
-    /// What the list is sorted by: the gain per point spent.
-    pub fn rank(&self, build: &CalcBuild, by: RankBy) -> f64 {
+    /// What the list is sorted by: the gain per point spent (a PoB stat's
+    /// needs the [`PassivesInfo`]: `PassivesInfo::rank`).
+    pub fn rank(&self, build: &CalcBuild, by: &RankBy) -> f64 {
         let dps = self.dps_pct(build).unwrap_or(0.0);
         let ehp = self.ehp_pct(build).unwrap_or(0.0);
         let gain = match by {
             RankBy::Both => dps + ehp,
             RankBy::Damage => dps,
             RankBy::Defence => ehp,
+            RankBy::Stat(_) => 0.0,
         };
         gain / self.points.max(1) as f64
     }
@@ -216,17 +320,21 @@ impl NextPassive {
 /// The passives worth listing (those that change something, and small
 /// passives only when `small`), best first by `by`; ties by fewer points,
 /// then by name.
-pub fn ranked(info: &PassivesInfo, by: RankBy, small: bool) -> Vec<&NextPassive> {
+pub fn ranked<'a>(info: &'a PassivesInfo, by: &RankBy, small: bool) -> Vec<&'a NextPassive> {
     let build = &info.build;
     let mut list: Vec<&NextPassive> = info
         .nodes
         .iter()
         .filter(|n| small || n.kind != "Normal")
-        .filter(|n| n.does_something(build))
+        .filter(|n| match by {
+            // Ranked by one stat: only passives that move it.
+            RankBy::Stat(stat) => n.stats_after.contains_key(stat),
+            _ => n.does_something(build),
+        })
         .collect();
     list.sort_by(|a, b| {
-        b.rank(build, by)
-            .total_cmp(&a.rank(build, by))
+        info.rank(b, by)
+            .total_cmp(&info.rank(a, by))
             .then(a.points.cmp(&b.points))
             .then(a.name.cmp(&b.name))
     });
@@ -389,7 +497,7 @@ mod tests {
             node("Tough", "Notable", 1, 100_000.0, 10_500.0),
         ]);
         let names = |by| -> Vec<&str> {
-            ranked(&i, by, true)
+            ranked(&i, &by, true)
                 .iter()
                 .map(|n| n.name.as_str())
                 .collect()
@@ -408,12 +516,12 @@ mod tests {
             node("Small", "Normal", 1, 101_000.0, 10_000.0),
             node("Key", "Keystone", 2, 120_000.0, 9_000.0),
         ]);
-        let names: Vec<&str> = ranked(&i, RankBy::Damage, false)
+        let names: Vec<&str> = ranked(&i, &RankBy::Damage, false)
             .iter()
             .map(|n| n.name.as_str())
             .collect();
         assert_eq!(names, ["Key"]);
-        let names: Vec<&str> = ranked(&i, RankBy::Damage, true)
+        let names: Vec<&str> = ranked(&i, &RankBy::Damage, true)
             .iter()
             .map(|n| n.name.as_str())
             .collect();
@@ -516,5 +624,40 @@ mod tests {
         w.step(game(false, false, true));
         w.step(game(false, false, false));
         assert!(w.step(game(true, false, false)));
+    }
+
+    #[test]
+    fn any_of_pob_s_stats_can_rank_them() {
+        let mut i = info(vec![
+            node("Venom", "Notable", 2, 101_000.0, 10_000.0),
+            node("Toxins", "Notable", 1, 101_000.0, 10_000.0),
+            node("Blood", "Notable", 1, 110_000.0, 10_000.0),
+        ]);
+        i.stat_list = vec![crate::trader::StatChoice {
+            stat: "PoisonDPS".into(),
+            label: "Poison DPS".into(),
+        }];
+        i.stat_base.insert("PoisonDPS".into(), 1_000.0);
+        // 30% for 2 points beats 10% for 1; Blood leaves poison alone.
+        i.nodes[0].stats_after.insert("PoisonDPS".into(), 1_300.0);
+        i.nodes[1].stats_after.insert("PoisonDPS".into(), 1_100.0);
+        let by = RankBy::parse("PoisonDPS");
+        let names: Vec<&str> = ranked(&i, &by, false)
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect();
+        assert_eq!(names, ["Venom", "Toxins"]);
+        assert_eq!(
+            i.changes(&i.nodes[0], &by)[0],
+            ("+30.0% Poison DPS".to_owned(), true)
+        );
+        // From none at all: the value itself.
+        i.stat_base.insert("PoisonDPS".into(), 0.0);
+        assert_eq!(
+            i.stat_change_text(&i.nodes[1], "PoisonDPS"),
+            Some(("+1,100 Poison DPS".to_owned(), true))
+        );
+        assert_eq!(RankBy::parse("defence"), RankBy::Defence);
+        assert_eq!(RankBy::parse(""), RankBy::Both);
     }
 }
