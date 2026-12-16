@@ -908,7 +908,10 @@ fn required(ui: &mut Ui, t: &mut Trader) {
                         .hint_text("Search mods (\"dex\", \"pseudo life\")")
                         .desired_width(f32::INFINITY),
                 );
-                if ui.memory(|m| m.focused().is_none()) {
+                // Enter in the box takes the first match. Read now: once the
+                // box is focused again below, `lost_focus` says no.
+                let enter = search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if !enter && ui.memory(|m| m.focused().is_none()) {
                     search.request_focus();
                 }
                 if t.mod_search.trim().is_empty() {
@@ -932,9 +935,7 @@ fn required(ui: &mut Ui, t: &mut Trader) {
                         false,
                         format!("{}  {}", text, trader::stat_kind(id).to_lowercase()),
                     );
-                    let entered = shown == 1
-                        && search.lost_focus()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let entered = shown == 1 && enter;
                     if pick.clicked() || entered {
                         added = Some((id.clone(), text.clone()));
                     }
@@ -1014,7 +1015,10 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
                         .desired_width(f32::INFINITY),
                 );
                 // Typing goes straight into it when the list opens.
-                if ui.memory(|m| m.focused().is_none()) {
+                // Enter in the box takes the first match. Read now: once the
+                // box is focused again below, `lost_focus` says no.
+                let enter = search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if !enter && ui.memory(|m| m.focused().is_none()) {
                     search.request_focus();
                 }
                 let mut shown = 0;
@@ -1024,10 +1028,7 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
                     }
                     shown += 1;
                     let pick = ui.selectable_label(false, &s.label);
-                    // Enter in the box takes the first match.
-                    let entered = shown == 1
-                        && search.lost_focus()
-                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let entered = shown == 1 && enter;
                     if pick.clicked() || entered {
                         added = Some(s.stat.clone());
                     }
