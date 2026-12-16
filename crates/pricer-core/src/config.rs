@@ -19,6 +19,9 @@ pub struct Config {
     pub window_title: String,
     /// Put back what was on the clipboard after a capture.
     pub restore_clipboard: bool,
+    /// Price item text the game puts on the clipboard by itself while it's
+    /// in front: the trade market's copy button, or Ctrl+C over an item.
+    pub price_copied_items: bool,
     /// How far below a rolled value a stat filter's minimum goes, in percent.
     pub stat_range_pct: u32,
     /// Which listings a trade search asks for.
@@ -95,6 +98,7 @@ impl Default for Config {
             hotkey: "Ctrl+D".into(),
             window_title: "Path of Exile 2".into(),
             restore_clipboard: true,
+            price_copied_items: true,
             stat_range_pct: 10,
             listing_status: ListingStatus::Securable,
             match_base_type: false,
@@ -160,6 +164,10 @@ const KEYS: &[(&str, &str)] = &[
     ("hotkey", ""),
     ("window_title", ""),
     ("restore_clipboard", ""),
+    (
+        "price_copied_items",
+        "price items copied in the game (the market's copy button, Ctrl+C)",
+    ),
     ("stat_range_pct", ""),
     ("listing_status", "securable | available | online | any"),
     ("match_base_type", ""),
@@ -498,6 +506,7 @@ mod tests {
             hotkey: "Ctrl+Shift+D".into(),
             window_title: "Path of Exile 2 (test)".into(),
             restore_clipboard: false,
+            price_copied_items: false,
             stat_range_pct: 25,
             listing_status: ListingStatus::Online,
             match_base_type: true,

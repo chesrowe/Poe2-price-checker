@@ -131,6 +131,12 @@ struct Shared {
     /// The game (or one of our windows) is the foreground window: the
     /// Market button shows only then.
     game_in_front: AtomicBool,
+    /// A hotkey copy is under way: the clipboard changes it makes (the
+    /// game's copy, then what was there put back) aren't the game's own.
+    capturing: AtomicBool,
+    /// The clipboard's sequence number last looked at by the clipboard
+    /// thread (or left by a hotkey copy).
+    clip_seen: AtomicU32,
 }
 
 /// The item's picture, as far as the worker got.
@@ -319,6 +325,8 @@ impl App {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
             game_in_front: AtomicBool::new(false),
+            capturing: AtomicBool::new(false),
+            clip_seen: AtomicU32::new(capture::clipboard_sequence()),
         });
 
         // A preview has no tray and no hotkey (the overlay may be running).
@@ -478,6 +486,7 @@ impl App {
             app.updated(&config.contact_email, from, pricer_net::VERSION);
         }
         spawn_front_thread(Arc::clone(&shared), ctx.clone());
+        spawn_clipboard_thread(Arc::clone(&shared), Arc::clone(&worker));
         spawn_hotkey_thread(shared, worker);
         if config.contact().is_none() {
             app.settings = Some(settings::Settings::new(&config, app.session.is_some()));
@@ -2260,6 +2269,77 @@ fn spawn_front_thread(shared: Arc<Shared>, ctx: egui::Context) {
     }
 }
 
+const CLIPBOARD_EVERY: Duration = Duration::from_millis(150);
+
+/// Prices item text the game puts on the clipboard by itself (the trade
+/// market's copy button, or Ctrl+C over an item) while it's the foreground
+/// window. Nothing is sent to the game: the clipboard is only read, when
+/// its sequence number moves, and never written.
+fn spawn_clipboard_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
+    let spawned = std::thread::Builder::new()
+        .name("clipboard".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(CLIPBOARD_EVERY);
+                let now = capture::clipboard_sequence();
+                if shared.capturing.load(Ordering::SeqCst) {
+                    continue;
+                }
+                if shared.clip_seen.swap(now, Ordering::SeqCst) == now {
+                    continue;
+                }
+                let (enabled, title) = {
+                    let config = shared.config.lock().unwrap();
+                    (config.price_copied_items, config.window_title.clone())
+                };
+                if !enabled {
+                    continue;
+                }
+                let Some((game, front)) = win::foreground() else {
+                    continue;
+                };
+                if front != title {
+                    continue;
+                }
+                // The game may still hold the clipboard open: a few tries.
+                let mut text = None;
+                for _ in 0..5 {
+                    text = clipboard_text();
+                    if text.is_some() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let Some(text) = text else { continue };
+                let anchor = Anchor {
+                    area: win::work_area_of(game),
+                };
+                match copied_item(&text) {
+                    None => {}
+                    Some(Ok(item)) => {
+                        tracing::info!(name = %item.name, "copied in the game");
+                        worker.check(item, anchor);
+                    }
+                    Some(Err(e)) => {
+                        worker.fail(anchor, format!("Couldn't read the copied text: {e}"))
+                    }
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::error!(error = %e, "could not watch the clipboard; items copied in the game aren't priced");
+    }
+}
+
+/// The item in text the game copied: `None` when it isn't an item's text
+/// at all (a chat line, a name), which is left alone.
+fn copied_item(text: &str) -> Option<Result<ParsedItem, pricer_core::ParseError>> {
+    match pricer_core::parse(text) {
+        Err(pricer_core::ParseError::NotAnItem) => None,
+        other => Some(other),
+    }
+}
+
 /// The hotkey thread: copy the item, then hand it to the worker.
 fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
     std::thread::Builder::new()
@@ -2271,7 +2351,13 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
                 }
                 let config = shared.config.lock().unwrap().clone();
                 let started = Instant::now();
-                match capture::capture(&config.window_title, capture::main_key_vk(&config.hotkey), config.restore_clipboard) {
+                shared.capturing.store(true, Ordering::SeqCst);
+                let result = capture::capture(&config.window_title, capture::main_key_vk(&config.hotkey), config.restore_clipboard);
+                // What the copy did to the clipboard is seen, before the
+                // clipboard thread may look again.
+                shared.clip_seen.store(capture::clipboard_sequence(), Ordering::SeqCst);
+                shared.capturing.store(false, Ordering::SeqCst);
+                match result {
                     Ok(captured) => {
                         let anchor = Anchor { area: win::work_area_of(captured.game) };
                         match pricer_core::parse(&captured.text) {
@@ -2375,6 +2461,22 @@ mod tests {
     fn item(name: &str) -> ParsedItem {
         let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));
         pricer_core::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn only_an_items_text_copied_in_the_game_is_priced() {
+        assert!(copied_item("hello from chat").is_none());
+        assert!(copied_item("").is_none());
+        let rare = std::fs::read_to_string(format!(
+            "{}/../../fixtures/items/ee2_rare_item.txt",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        assert!(matches!(copied_item(&rare), Some(Ok(_))));
+        assert!(
+            matches!(copied_item("Item Class: Bows\n"), Some(Err(_))),
+            "an item's text that can't be read says so"
+        );
     }
 
     #[test]

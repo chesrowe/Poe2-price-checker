@@ -321,6 +321,16 @@ pub(super) fn contents(
             ui.end_row();
             ui.label("");
             ui.checkbox(
+                &mut c.price_copied_items,
+                "Price items copied in the game (the market's copy button, Ctrl+C)",
+            )
+            .on_hover_text(
+                "When the game puts an item's text on the clipboard by itself, \
+                 the panel prices it: no hotkey needed",
+            );
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(
                 &mut c.collapse_listings,
                 "One listing a seller (off: show repeats)",
             );
