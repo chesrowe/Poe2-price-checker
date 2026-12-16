@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::alerts::{Baselines, Move};
-use pricer_core::history::{History, ago};
+use pricer_core::history::{Entry, History, ago};
 use pricer_core::market::{self, KeyRates, Row, TABS, Tab};
 use pricer_core::price::{Money, age_text};
 use pricer_net::pricer::MarketQuote;
@@ -276,7 +276,20 @@ impl Market {
         }
     }
 
-    /// The worker's answer for a tab.
+    /// Text in the search box: every tab's rows are searched, not the
+    /// shown tab's alone.
+    pub fn searching(&self) -> bool {
+        !self.filter.trim().is_empty()
+    }
+
+    /// Shows tab `tab` (an index into [`TABS`], [`RECENT`], [`FAVOURITES`]
+    /// or [`LIVE`]), leaving a search: the tab is what's shown, not the
+    /// search's results.
+    pub fn show_tab(&mut self, tab: usize) {
+        self.tab = tab;
+        self.filter.clear();
+    }
+
     /// Boards for these settings from now on: another league or display
     /// currency drops the boards loaded (they are asked for again), so the
     /// tabs never show the old league's prices and the price-move alerts
@@ -443,6 +456,12 @@ impl Market {
         // not.
         let shown = if !self.open {
             None
+        } else if self.searching() {
+            // A search covers every tab: the shown one first, then the rest
+            // in order, one at a time.
+            TABS.get(self.tab)
+                .filter(|t| due(t))
+                .or_else(|| TABS.iter().find(|t| due(t)))
         } else if self.tab == FAVOURITES {
             favourite_due()
         } else {
@@ -664,7 +683,12 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
     // Dressed as currency, in the game's look: its header bar names the tab.
     super::look::set_dress(ui.ctx(), None);
     if super::look::current(ui.ctx()).is_some() {
-        super::look::heading(ui, tab_name(m.tab));
+        let name = if m.searching() {
+            "Search, every tab"
+        } else {
+            tab_name(m.tab)
+        };
+        super::look::heading(ui, name);
     }
     if !m.moves.is_empty() {
         used = moves(ui, &m.moves, m.alert_pct);
@@ -674,24 +698,28 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
         converter(ui, m, &k, icons);
         ui.add_space(4.0);
     }
+    // While searching, no tab is picked: the results are every tab's.
+    let searching = m.searching();
+    let shown = m.tab;
+    let picked = move |tab: usize| !searching && shown == tab;
     ui.horizontal_wrapped(|ui| {
         if ui
-            .selectable_label(m.tab == FAVOURITES, "Favourites")
+            .selectable_label(picked(FAVOURITES), "Favourites")
             .on_hover_text("The rows you starred, from every tab")
             .clicked()
         {
-            m.tab = FAVOURITES;
+            m.show_tab(FAVOURITES);
         }
         for (i, tab) in TABS.iter().enumerate() {
-            if ui.selectable_label(m.tab == i, tab.label).clicked() {
-                m.tab = i;
+            if ui.selectable_label(picked(i), tab.label).clicked() {
+                m.show_tab(i);
             }
         }
         if ui
-            .selectable_label(m.tab == RECENT, "Recent checks")
+            .selectable_label(picked(RECENT), "Recent checks")
             .clicked()
         {
-            m.tab = RECENT;
+            m.show_tab(RECENT);
         }
         if super::live_shown() {
             let unseen: usize = m.live.iter().map(|a| a.unseen).sum();
@@ -700,8 +728,8 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             } else {
                 "Live".to_owned()
             };
-            if ui.selectable_label(m.tab == LIVE, label).clicked() {
-                m.tab = LIVE;
+            if ui.selectable_label(picked(LIVE), label).clicked() {
+                m.show_tab(LIVE);
             }
         }
         if ui
@@ -714,11 +742,14 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
     });
     ui.add(
         egui::TextEdit::singleline(&mut m.filter)
-            .hint_text("Filter by name")
+            .hint_text("Search every tab by name")
             .desired_width(f32::INFINITY),
     );
     super::look::separator(ui);
-    let filter = m.filter.to_lowercase();
+    let filter = m.filter.trim().to_lowercase();
+    if m.searching() {
+        return search(ui, m, &filter, icons, height).or(used);
+    }
     if m.tab == LIVE {
         for a in &mut m.live {
             a.unseen = 0;
@@ -770,8 +801,13 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
                     retry = ui.small_button("Try again").clicked();
                 });
             }
-            let rows: Vec<(&'static Tab, &Row)> =
-                quote.board.rows.iter().map(|r| (tab, r)).collect();
+            // Some tabs come in sections (the uncut gems: spirit, skill,
+            // support), each under its heading.
+            let rows: Vec<(Option<&str>, &'static Tab, &Row)> =
+                market::sectioned(tab, &quote.board.rows)
+                    .into_iter()
+                    .map(|(head, r)| (head, tab, r))
+                    .collect();
             used = board(ui, &rows, &filter, &m.favourites, icons, height).or(used);
         }
     }
@@ -922,13 +958,13 @@ fn favourites(
         ui.label(RichText::new("Nothing starred yet: click a row's star on any tab.").color(MUTED));
         return None;
     }
-    let mut rows: Vec<(&'static Tab, &Row)> = Vec::new();
+    let mut rows: Vec<(Option<&str>, &'static Tab, &Row)> = Vec::new();
     let mut waiting = false;
     for (tab, id) in m.favourites.iter().filter_map(|k| market::favourite(k)) {
         match m.boards.get(tab.kind) {
             Some(Loaded::Got { quote, .. }) => {
                 if let Some(r) = quote.board.rows.iter().find(|r| r.id == id) {
-                    rows.push((tab, r));
+                    rows.push((None, tab, r));
                 }
             }
             None | Some(Loaded::Asking) => waiting = true,
@@ -1067,38 +1103,7 @@ fn recent(ui: &mut Ui, history: &History, filter: &str, height: f32) -> Option<M
         .max_height(height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            egui::Grid::new("recent")
-                .num_columns(4)
-                .min_col_width(0.0)
-                .spacing([10.0, 6.0])
-                .striped(true)
-                .show(ui, |ui| {
-                    for e in &history.entries {
-                        if !filter.is_empty() && !e.title.to_lowercase().contains(filter) {
-                            continue;
-                        }
-                        ui.label(
-                            RichText::new(ago(now.saturating_sub(e.at)))
-                                .color(MUTED)
-                                .small(),
-                        );
-                        // A fixed width: a long name is cut short (whole on hover).
-                        ui.scope(|ui| {
-                            ui.set_width(TITLE_WIDTH);
-                            ui.add(egui::Label::new(&e.title).truncate())
-                                .on_hover_text(&e.title);
-                        });
-                        ui.label(RichText::new(e.found.text()).color(PRICE));
-                        if ui
-                            .small_button("Check again")
-                            .on_hover_text("Price it again now")
-                            .clicked()
-                        {
-                            used = Some(MarketUse::CheckAgain(e.text.clone()));
-                        }
-                        ui.end_row();
-                    }
-                });
+            used = recent_grid(ui, &matching_checks(history, filter), now);
         });
     ui.add_space(4.0);
     if ui
@@ -1108,6 +1113,125 @@ fn recent(ui: &mut Ui, history: &History, filter: &str, height: f32) -> Option<M
     {
         used = Some(MarketUse::Clear);
     }
+    used
+}
+
+/// The recent checks whose title holds `filter` (lower case; empty: all).
+fn matching_checks<'a>(history: &'a History, filter: &str) -> Vec<&'a Entry> {
+    history
+        .entries
+        .iter()
+        .filter(|e| filter.is_empty() || e.title.to_lowercase().contains(filter))
+        .collect()
+}
+
+/// The recent checks' rows: when, what, the price found, and "Check again"
+/// (`now` in seconds since 1970).
+fn recent_grid(ui: &mut Ui, entries: &[&Entry], now: u64) -> Option<MarketUse> {
+    let mut used = None;
+    egui::Grid::new("recent")
+        .num_columns(4)
+        .min_col_width(0.0)
+        .spacing([10.0, 6.0])
+        .striped(true)
+        .show(ui, |ui| {
+            for e in entries {
+                ui.label(
+                    RichText::new(ago(now.saturating_sub(e.at)))
+                        .color(MUTED)
+                        .small(),
+                );
+                // A fixed width: a long name is cut short (whole on hover).
+                ui.scope(|ui| {
+                    ui.set_width(TITLE_WIDTH);
+                    ui.add(egui::Label::new(&e.title).truncate())
+                        .on_hover_text(&e.title);
+                });
+                ui.label(RichText::new(e.found.text()).color(PRICE));
+                if ui
+                    .small_button("Check again")
+                    .on_hover_text("Price it again now")
+                    .clicked()
+                {
+                    used = Some(MarketUse::CheckAgain(e.text.clone()));
+                }
+                ui.end_row();
+            }
+        });
+    used
+}
+
+/// The rows of every tab whose name holds `filter` (lower case), in the
+/// tabs' order: what a search finds on the boards loaded.
+fn search_rows<'a>(m: &'a Market, filter: &str) -> Vec<(Option<&'a str>, &'static Tab, &'a Row)> {
+    let mut rows = Vec::new();
+    for tab in TABS {
+        if let Some(Loaded::Got { quote, .. }) = m.boards.get(tab.kind) {
+            // Under the tab's section headings (the uncut gems' kinds).
+            rows.extend(
+                market::sectioned(tab, &quote.board.rows)
+                    .into_iter()
+                    .filter(|(_, r)| r.name.to_lowercase().contains(filter))
+                    .map(|(head, r)| (head, tab, r)),
+            );
+        }
+    }
+    rows
+}
+
+/// A search: the matching rows of every tab (each named), then the
+/// matching recent checks. Tabs not loaded yet are asked for, one at a
+/// time (see [`Market::wanted`]).
+fn search(
+    ui: &mut Ui,
+    m: &Market,
+    filter: &str,
+    icons: &mut Icons,
+    height: f32,
+) -> Option<MarketUse> {
+    let mut used = None;
+    let waiting = TABS
+        .iter()
+        .filter(|t| matches!(m.boards.get(t.kind), None | Some(Loaded::Asking)))
+        .count();
+    if waiting > 0 {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            let tabs = if waiting == 1 { "tab" } else { "tabs" };
+            ui.label(
+                RichText::new(format!("Asking poe.ninja for {waiting} more {tabs}..."))
+                    .small()
+                    .color(MUTED),
+            );
+        });
+    }
+    let rows = search_rows(m, filter);
+    let checks = matching_checks(&m.history, filter);
+    if rows.is_empty() && checks.is_empty() {
+        if waiting == 0 {
+            ui.label(RichText::new("Nothing on any tab holds that.").color(MUTED));
+        }
+        return None;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .auto_shrink([false, height.is_finite()])
+        .show(ui, |ui| {
+            if !rows.is_empty() {
+                let refs: Vec<_> = rows.iter().collect();
+                used = board_grid(ui, &refs, true, &m.favourites, icons);
+            }
+            if !checks.is_empty() {
+                ui.add_space(6.0);
+                ui.label(RichText::new("Recent checks").strong());
+                if let Some(u) = recent_grid(ui, &checks, now) {
+                    used = Some(u);
+                }
+            }
+        });
     used
 }
 
@@ -1164,10 +1288,11 @@ fn header(ui: &mut Ui, quote: &MarketQuote, age: Duration) {
     );
 }
 
-/// Rows of a board (or the favourites), each with a star to toggle.
+/// Rows of a board (or the favourites), each with a star to toggle, and a
+/// heading above each row whose section differs from the one before.
 fn board(
     ui: &mut Ui,
-    rows: &[(&'static Tab, &Row)],
+    rows: &[(Option<&str>, &'static Tab, &Row)],
     filter: &str,
     favourites: &[String],
     icons: &mut Icons,
@@ -1176,7 +1301,7 @@ fn board(
     let mut used = None;
     let rows: Vec<_> = rows
         .iter()
-        .filter(|(_, r)| filter.is_empty() || r.name.to_lowercase().contains(filter))
+        .filter(|(_, _, r)| filter.is_empty() || r.name.to_lowercase().contains(filter))
         .collect();
     if rows.is_empty() {
         ui.label(RichText::new("Nothing here.").color(MUTED));
@@ -1186,72 +1311,90 @@ fn board(
         .max_height(height)
         .auto_shrink([false, height.is_finite()])
         .show(ui, |ui| {
-            egui::Grid::new("market")
-                .min_col_width(0.0)
-                .num_columns(6)
-                .spacing([8.0, 4.0])
-                .striped(true)
-                .show(ui, |ui| {
-                    for (tab, r) in rows {
-                        let key = market::favourite_key(tab, &r.id);
-                        let starred = favourites.contains(&key);
-                        let hint = if starred {
-                            "Unstar"
-                        } else {
-                            "Star: add to Favourites"
-                        };
-                        let star = star(ui, starred);
-                        let label = if starred { "Unstar" } else { "Star" };
-                        star.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, true, label)
-                        });
-                        if star.on_hover_text(hint).clicked() {
-                            used = Some(MarketUse::ToggleFavourite(key));
-                        }
-                        match icons.get(ui.ctx(), &r.id) {
-                            Some(icon) => {
-                                ui.add(
-                                    egui::Image::new(&icon)
-                                        .fit_to_exact_size(egui::vec2(ICON, ICON)),
-                                );
-                            }
-                            None => {
-                                ui.allocate_exact_size(
-                                    egui::vec2(ICON, ICON),
-                                    egui::Sense::hover(),
-                                );
-                            }
-                        }
-                        ui.label(&r.name);
-                        if r.thin {
-                            money(ui, icons, &r.price, MUTED, None).on_hover_text(
-                                "Rarely traded lately on poe.ninja: the price may be off",
-                            );
-                        } else {
-                            money(ui, icons, &r.price, PRICE, None);
-                        }
-                        // Whole percents: under half a percent is no change.
-                        let change = r.change.map(f64::round);
-                        let color = match change {
-                            Some(c) if c > 0.0 => RISING,
-                            Some(c) if c < 0.0 => BAD,
-                            _ => MUTED,
-                        };
-                        let text = match change {
-                            None => String::new(),
-                            Some(0.0) => "0%".to_owned(),
-                            Some(c) => format!("{c:+}%"),
-                        };
-                        ui.label(RichText::new(text).small().color(color));
-                        match &r.sparkline {
-                            Some(trend) => chart(ui, trend, egui::vec2(48.0, 14.0), color),
-                            None => {
-                                ui.label("");
-                            }
-                        }
-                        ui.end_row();
+            used = board_grid(ui, &rows, false, favourites, icons);
+        });
+    used
+}
+
+/// The rows' grid: star, icon, name, price, change, chart (and, with
+/// `named`, the tab each is on), with a heading above each row whose
+/// section differs from the one before.
+fn board_grid(
+    ui: &mut Ui,
+    rows: &[&(Option<&str>, &'static Tab, &Row)],
+    named: bool,
+    favourites: &[String],
+    icons: &mut Icons,
+) -> Option<MarketUse> {
+    let mut used = None;
+    egui::Grid::new("market")
+        .min_col_width(0.0)
+        .num_columns(if named { 7 } else { 6 })
+        .spacing([8.0, 4.0])
+        .striped(true)
+        .show(ui, |ui| {
+            let mut section = None;
+            for (head, tab, r) in rows {
+                if head.is_some() && *head != section {
+                    section = *head;
+                    // In the name column, so the columns keep their widths.
+                    ui.label("");
+                    ui.label("");
+                    ui.label(RichText::new(head.unwrap_or_default()).strong());
+                    ui.end_row();
+                }
+                let key = market::favourite_key(tab, &r.id);
+                let starred = favourites.contains(&key);
+                let hint = if starred {
+                    "Unstar"
+                } else {
+                    "Star: add to Favourites"
+                };
+                let star = star(ui, starred);
+                let label = if starred { "Unstar" } else { "Star" };
+                star.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+                if star.on_hover_text(hint).clicked() {
+                    used = Some(MarketUse::ToggleFavourite(key));
+                }
+                match icons.get(ui.ctx(), &r.id) {
+                    Some(icon) => {
+                        ui.add(egui::Image::new(&icon).fit_to_exact_size(egui::vec2(ICON, ICON)));
                     }
-                });
+                    None => {
+                        ui.allocate_exact_size(egui::vec2(ICON, ICON), egui::Sense::hover());
+                    }
+                }
+                ui.label(&r.name);
+                if named {
+                    ui.label(RichText::new(tab.label).small().color(MUTED));
+                }
+                if r.thin {
+                    money(ui, icons, &r.price, MUTED, None)
+                        .on_hover_text("Rarely traded lately on poe.ninja: the price may be off");
+                } else {
+                    money(ui, icons, &r.price, PRICE, None);
+                }
+                // Whole percents: under half a percent is no change.
+                let change = r.change.map(f64::round);
+                let color = match change {
+                    Some(c) if c > 0.0 => RISING,
+                    Some(c) if c < 0.0 => BAD,
+                    _ => MUTED,
+                };
+                let text = match change {
+                    None => String::new(),
+                    Some(0.0) => "0%".to_owned(),
+                    Some(c) => format!("{c:+}%"),
+                };
+                ui.label(RichText::new(text).small().color(color));
+                match &r.sparkline {
+                    Some(trend) => chart(ui, trend, egui::vec2(48.0, 14.0), color),
+                    None => {
+                        ui.label("");
+                    }
+                }
+                ui.end_row();
+            }
         });
     used
 }
@@ -1401,6 +1544,51 @@ mod tests {
         assert!(m.wanted().is_none());
         m.alert_pct = 15;
         assert_eq!(m.wanted().map(|t| t.kind), Some("Ritual"));
+    }
+
+    #[test]
+    fn a_search_asks_for_every_tab_one_at_a_time_the_shown_one_first() {
+        let mut m = Market::new();
+        m.open = true;
+        m.tab = 2;
+        m.filter = "  ".to_owned();
+        assert!(!m.searching(), "blanks are no search");
+        assert_eq!(m.wanted().map(|t| t.kind), Some(TABS[2].kind));
+        m.filter = "omen".to_owned();
+        assert!(m.searching());
+        let mut asked = vec![TABS[2].kind];
+        while let Some(tab) = m.wanted() {
+            asked.push(tab.kind);
+        }
+        let mut every: Vec<_> = TABS.iter().map(|t| t.kind).collect();
+        assert_eq!(asked[0], TABS[2].kind);
+        asked.sort_unstable();
+        every.sort_unstable();
+        assert_eq!(asked, every, "each tab once");
+        // From Recent checks too: the search is the same wherever it starts.
+        let mut m = Market::new();
+        m.open = true;
+        m.show_tab(RECENT);
+        m.filter = "omen".to_owned();
+        assert_eq!(m.wanted().map(|t| t.kind), Some(TABS[0].kind));
+    }
+
+    #[test]
+    fn a_search_finds_rows_on_any_tab_and_picking_a_tab_ends_it() {
+        let mut m = Market::new();
+        m.open = true;
+        m.tab = 0;
+        m.answered(market::tab("Ritual").unwrap(), Ok(omen_board(2.0)));
+        m.filter = "Omen".to_owned();
+        let found: Vec<_> = search_rows(&m, &m.filter.trim().to_lowercase())
+            .iter()
+            .map(|(_, t, r)| (t.kind, r.name.clone()))
+            .collect();
+        assert_eq!(found, vec![("Ritual", "Omen of Light".to_owned())]);
+        assert!(search_rows(&m, "rune").is_empty());
+        m.show_tab(1);
+        assert_eq!(m.tab, 1);
+        assert!(!m.searching(), "a tab picked shows the tab");
     }
 
     #[test]

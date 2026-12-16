@@ -1,0 +1,17 @@
+{
+  "about": "The Uncut Gems tab is split into spirit, skill and support gems, each under its heading; the filter hides a section with nothing left in it.",
+  "steps": [
+    {"market": "Uncut Gems"},
+    {"wait": "ready"},
+    {"wait_for": "Spirit gems"},
+    {"expect": "Skill gems"},
+    {"expect": "Support gems"},
+    {"expect": "Uncut Spirit Gem (Level 20)"},
+    {"click": {"role": "TextInput", "nth": 0}},
+    {"type": "support"},
+    {"expect_gone": "Spirit gems"},
+    {"expect_gone": "Skill gems"},
+    {"expect": "Support gems"},
+    {"expect": "Uncut Support Gem (Level 5)"}
+  ]
+}

@@ -1183,7 +1183,7 @@ impl Harness {
             Step::Market(tab) => match market_tab(&tab) {
                 Some(index) => {
                     app.market.open = true;
-                    app.market.tab = index;
+                    app.market.show_tab(index);
                     app.open = Some(Open::new(0, None, Content::Market, self.anchor()));
                     self.stale = AFTER_INPUT_FRAMES;
                     self.next("");
