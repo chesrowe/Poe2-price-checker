@@ -2278,7 +2278,7 @@ impl App {
                 }
                 _ => {
                     self.craft.pob.no_build = true;
-                    self.craft.pob.answer = None;
+                    self.craft.pob.forget_answer();
                 }
             }
         }

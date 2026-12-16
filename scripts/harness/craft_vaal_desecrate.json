@@ -1,5 +1,5 @@
 {
-  "about": "The crafting simulator's Abyss and corruption: the stand-in's Genesis Tree mod is never offered; a Gnawed bone refuses an item over level 64; a Preserved Collarbone adds an Unrevealed modifier (its side picked), revealed at the Well of Souls from three rolled options as a desecrated mod; a Vaal Orb lists its outcomes with their chances, and a corruption enchantment picked corrupts the item with one of the ring's enchantments; Undo takes it back.",
+  "about": "The crafting simulator's Abyss and corruption: the stand-in's Genesis Tree mod is never offered; a Gnawed bone refuses an item over level 64; a Preserved Collarbone adds an Unrevealed modifier (its side picked), revealed at the Well of Souls from up to three rolled options (Abyss mods or the ring's own, by chance; the stand-in's pool is small, and mods of a kind the ring has are left out, so two at times) as a desecrated mod; a Vaal Orb lists its outcomes with their chances, and a corruption enchantment picked corrupts the item with one of the ring's enchantments; Undo takes it back.",
   "needs": ["game"],
   "steps": [
     {"price": "../../fixtures/items/craft_magic_iron_ring.txt"},
@@ -28,7 +28,8 @@
     {"expect_state": {"path": "/craft/session/reveal_rolled", "equals": false}},
     {"click": "Roll the options"},
     {"expect_state": {"path": "/craft/session/reveal_rolled", "equals": true}},
-    {"expect_state": {"path": "/craft/session/reveal_offers/0", "contains": "Abyss"}},
+    {"expect_state": {"path": "/craft/session/reveal_offers/0", "exists": true}},
+    {"expect_state": {"path": "/craft/session/reveal_offers/3", "exists": false}},
     {"shot": "craft-reveal.png"},
     {"click": {"label": "Pick", "exact": true, "nth": 0}},
     {"expect_state": {"path": "/craft/session/ask", "equals": "Orb"}},
