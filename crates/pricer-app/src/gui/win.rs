@@ -352,6 +352,17 @@ pub struct Grab {
     /// The cursor and the window's corner when the drag began.
     cursor: (i32, i32),
     origin: (i32, i32),
+    /// Resizing by these edges (with the size it began at and the least
+    /// it may be), rather than moving.
+    resize: Option<Resize>,
+}
+
+/// A resize under way: the edges dragged, the size it began at, and the
+/// least it may be.
+struct Resize {
+    edges: crate::screen::Edges,
+    size: (i32, i32),
+    min: (i32, i32),
 }
 
 /// Where a grabbed window is after a [`Grab::follow`].
@@ -371,16 +382,52 @@ impl Grab {
             window,
             cursor: cursor(),
             origin: window_at(window)?,
+            resize: None,
         };
         tracing::info!(what, at = ?grab.origin, "dragging");
+        Some(grab)
+    }
+
+    /// Starts resizing `window` by `edges` with the cursor, never under
+    /// `min` (pixels).
+    pub fn start_resize(
+        window: Window,
+        edges: crate::screen::Edges,
+        min: (i32, i32),
+        what: &str,
+    ) -> Option<Self> {
+        let grab = Self {
+            window,
+            cursor: cursor(),
+            origin: window_at(window)?,
+            resize: Some(Resize {
+                edges,
+                size: window_size(window)?,
+                min,
+            }),
+        };
+        tracing::info!(what, ?edges, "resizing");
         Some(grab)
     }
 
     /// Moves the window by as much as the cursor has moved since the start,
     /// and says whether the button is still held.
     pub fn follow(&self) -> Grabbed {
-        let at = dragged_to(self.origin, self.cursor, cursor());
-        move_to(self.window, at);
+        let now = cursor();
+        let at = match &self.resize {
+            None => {
+                let at = dragged_to(self.origin, self.cursor, now);
+                move_to(self.window, at);
+                at
+            }
+            Some(r) => {
+                let delta = (now.0 - self.cursor.0, now.1 - self.cursor.1);
+                let (at, (w, h)) =
+                    crate::screen::resized(self.origin, r.size, r.edges, delta, r.min);
+                place(self.window, at.0, at.1, w, h);
+                at
+            }
+        };
         if primary_button_down() {
             Grabbed::Moving(at)
         } else {

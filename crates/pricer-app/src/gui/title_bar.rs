@@ -19,6 +19,77 @@ const FILL: Color32 = Color32::from_rgb(16, 16, 20);
 const TEXT: Color32 = Color32::from_rgb(200, 180, 130);
 const LINE: Color32 = Color32::from_rgb(120, 96, 50);
 
+/// Set (for the frame being drawn) on a window the app moves and resizes
+/// itself ([`app_moved`]): one that never takes the keyboard, which
+/// Windows' own move and resize never start for.
+const APP_MOVES: &str = "title bar: the app moves it";
+/// The drag the bar or an edge began, for the app to follow ([`app_moved`]).
+const HELD: &str = "title bar: held";
+
+/// What the bar or an edge was grabbed for, in a window the app moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    Move,
+    Resize(crate::screen::Edges),
+}
+
+/// Draws a window (`draw`) as one the app moves and resizes itself: a
+/// drag on its bar or an edge is handed back instead of to Windows.
+pub fn app_moved<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> (R, Option<Hold>) {
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::unique(APP_MOVES), true);
+        d.remove_temp::<Option<Hold>>(egui::Id::unique(HELD));
+    });
+    let drawn = draw();
+    let hold = ctx.data_mut(|d| {
+        d.remove_temp::<bool>(egui::Id::unique(APP_MOVES));
+        d.remove_temp::<Option<Hold>>(egui::Id::unique(HELD))
+            .flatten()
+    });
+    (drawn, hold)
+}
+
+/// Starts a move or resize: the app's own for a window marked with
+/// [`app_moved`], else Windows'.
+fn begin(ctx: &egui::Context, hold: Hold) {
+    if ctx.data(|d| {
+        d.get_temp::<bool>(egui::Id::unique(APP_MOVES))
+            .unwrap_or(false)
+    }) {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(HELD), Some(hold)));
+        return;
+    }
+    ctx.send_viewport_cmd(match hold {
+        Hold::Move => egui::ViewportCommand::StartDrag,
+        Hold::Resize(edges) => egui::ViewportCommand::BeginResize(direction(edges)),
+    });
+}
+
+/// The resize direction of `edges`.
+fn direction(e: crate::screen::Edges) -> ResizeDirection {
+    match (e.left, e.right, e.top, e.bottom) {
+        (true, _, true, _) => ResizeDirection::NorthWest,
+        (_, true, true, _) => ResizeDirection::NorthEast,
+        (true, _, _, true) => ResizeDirection::SouthWest,
+        (_, true, _, true) => ResizeDirection::SouthEast,
+        (true, ..) => ResizeDirection::West,
+        (_, true, ..) => ResizeDirection::East,
+        (_, _, true, _) => ResizeDirection::North,
+        _ => ResizeDirection::South,
+    }
+}
+
+/// The edges a resize direction drags.
+fn edges(d: ResizeDirection) -> crate::screen::Edges {
+    use ResizeDirection as R;
+    crate::screen::Edges {
+        left: matches!(d, R::West | R::NorthWest | R::SouthWest),
+        right: matches!(d, R::East | R::NorthEast | R::SouthEast),
+        top: matches!(d, R::North | R::NorthWest | R::NorthEast),
+        bottom: matches!(d, R::South | R::SouthWest | R::SouthEast),
+    }
+}
+
 /// The window's builder without Windows' frame (our bar replaces it).
 pub fn undecorated(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
     builder.with_decorations(false)
@@ -80,7 +151,7 @@ pub fn show_with(ui: &mut Ui, title: &str, settings: bool) -> BarUse {
                     TEXT,
                 );
                 if handle.drag_started() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    begin(ui.ctx(), Hold::Move);
                 }
                 if handle.double_clicked() {
                     let maximized = ui.ctx().input(|i| i.viewport().maximized).unwrap_or(false);
@@ -124,7 +195,7 @@ pub fn resize_edges(ui: &mut Ui) {
         let id = egui::Id::unique("resize").with(format!("{direction:?}"));
         let response = ui.interact(rect, id, Sense::drag()).on_hover_cursor(cursor);
         if response.drag_started() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+            begin(&ctx, Hold::Resize(edges(direction)));
         }
     }
 }

@@ -68,6 +68,17 @@ pub struct Config {
     /// changes it.
     pub market_window_width: i32,
     pub market_window_height: i32,
+    /// Where the Support gems and Next passives windows open, and their
+    /// sizes (pixels; a size of 0 = their own); moving or resizing a
+    /// window changes them.
+    pub gems_window_x: i32,
+    pub gems_window_y: i32,
+    pub gems_window_width: i32,
+    pub gems_window_height: i32,
+    pub passives_window_x: i32,
+    pub passives_window_y: i32,
+    pub passives_window_width: i32,
+    pub passives_window_height: i32,
     /// Market at a glance's favourites: `Category:id` (`Ritual:omen-of-light`).
     pub market_favourites: Vec<String>,
     /// Flag a favourite whose price moved this many percent since last
@@ -151,6 +162,14 @@ impl Default for Config {
             market_window_y: 120,
             market_window_width: 0,
             market_window_height: 0,
+            gems_window_x: 460,
+            gems_window_y: 140,
+            gems_window_width: 0,
+            gems_window_height: 0,
+            passives_window_x: 520,
+            passives_window_y: 160,
+            passives_window_width: 0,
+            passives_window_height: 0,
             good_base_min: 10,
             market_favourites: Vec::new(),
             alert_move_pct: 15,
@@ -262,6 +281,26 @@ const KEYS: &[(&str, &str)] = &[
         "its size (pixels; 0 = its own); resize it to change",
     ),
     ("market_window_height", ""),
+    (
+        "gems_window_x",
+        "where Support gems opens (pixels); move it to change",
+    ),
+    ("gems_window_y", ""),
+    (
+        "gems_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("gems_window_height", ""),
+    (
+        "passives_window_x",
+        "where Next passives opens (pixels); move it to change",
+    ),
+    ("passives_window_y", ""),
+    (
+        "passives_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("passives_window_height", ""),
     (
         "market_favourites",
         "starred in Market at a glance (click a star there)",
@@ -639,6 +678,14 @@ mod tests {
             market_window_y: 300,
             market_window_width: 700,
             market_window_height: 900,
+            gems_window_x: -1100,
+            gems_window_y: 320,
+            gems_window_width: 640,
+            gems_window_height: 760,
+            passives_window_x: 30,
+            passives_window_y: 40,
+            passives_window_width: 600,
+            passives_window_height: 700,
             good_base_min: 25,
             market_favourites: vec!["Ritual:omen-of-light".into()],
             alert_move_pct: 0,
