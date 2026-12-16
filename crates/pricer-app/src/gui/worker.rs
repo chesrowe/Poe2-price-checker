@@ -91,6 +91,11 @@ pub enum ToUi {
     Update(Result<Option<pricer_core::update::Release>, String>),
     /// The trade site's stats (id, text), for the Trader's required mods.
     TraderStats(Result<Vec<(String, String)>, String>),
+    /// The page for a listing the Trader found, for the slot `slot`.
+    TraderListingPage {
+        slot: String,
+        result: Result<String, String>,
+    },
     /// What the Trader's search for a slot found.
     TraderFound {
         id: u64,
@@ -536,6 +541,24 @@ impl Worker {
     }
 
     /// The trade site's stat list for the Trader (from disk when kept).
+    /// The trade site's page for one listing the Trader found (one
+    /// anonymous search: [`pricer_net::pricer::Pricer::listing_page`]).
+    pub fn trader_listing_page(
+        self: &Arc<Self>,
+        slot: String,
+        listing: Box<pricer_core::trade::FetchResult>,
+    ) {
+        let pricer = self.pricer();
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = match pricer {
+                Ok(p) => p.listing_page(&listing).await.map_err(|e| e.to_string()),
+                Err(message) => Err(message),
+            };
+            worker.send(ToUi::TraderListingPage { slot, result });
+        });
+    }
+
     pub fn trader_stats(self: &Arc<Self>) {
         let pricer = self.pricer();
         let worker = Arc::clone(self);

@@ -124,6 +124,9 @@ pub struct Config {
     pub passives_hotkey: String,
     pub gems_hotkey: String,
     pub settings_hotkey: String,
+    /// The Campaign window shows only what's still to get (its "Hide done"
+    /// box, ticked there).
+    pub campaign_hide_done: bool,
     /// What the Trader's searches and scores are told by: PoB's power
     /// stats and their weights, `FullDPS:1, TotalEHP:0.5`.
     pub trader_weights: String,
@@ -198,6 +201,7 @@ impl Default for Config {
             settings_hotkey: String::new(),
             passives_rank: String::new(),
             gems_rank: String::new(),
+            campaign_hide_done: false,
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
             trader_required: String::new(),
@@ -371,6 +375,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "gems_rank",
         "what Support gems ranks by (pick it there); empty = damage",
+    ),
+    (
+        "campaign_hide_done",
+        "the Campaign window's Hide done box (tick it there)",
     ),
     (
         "trader_weights",
@@ -788,6 +796,7 @@ mod tests {
             settings_hotkey: "Ctrl+Shift+S".into(),
             passives_rank: "PoisonDPS".into(),
             gems_rank: "BleedDPS".into(),
+            campaign_hide_done: true,
             trader_weights: "Life:1".into(),
             trader_listings: 40,
             trader_required: r#"[{"id":"pseudo.pseudo_total_dexterity","text":"+# total to Dexterity","min":10.0}]"#.into(),

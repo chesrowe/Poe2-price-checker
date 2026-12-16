@@ -1,5 +1,5 @@
 {
-  "about": "The Trader (PoB's \"Trade for these items\") on the fixture build: its slots listed; Find best on Ring 1 sends PoB's weighted search (sorted on its weights, no empty groups), the stand-in's rings come back scored by PoB, best first, picked, and added up. \"Highest level\" starts at the character's level; Clear all empties every slot.",
+  "about": "The Trader (PoB's \"Trade for these items\") on the fixture build: its slots listed; Find best on Ring 1 sends PoB's weighted search (sorted on its weights, no empty groups), the stand-in's rings come back scored by PoB, best first, picked, and added up. \"Open\" by the picked listing searches for that listing alone (by its seller) and opens its page. \"Highest level\" starts at the character's level; Clear all empties every slot.",
   "needs": [
     "pob"
   ],
@@ -103,6 +103,29 @@
     },
     {
       "shot": "trader-hover.png"
+    },
+    {
+      "click": {
+        "label": "Open",
+        "exact": true
+      }
+    },
+    {
+      "expect_opened": "/trade2/search/poe2/"
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "\"account\"",
+        "count": 1
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/trader/rows/7/opening",
+        "equals": false
+      }
     },
     {
       "expect_state": {

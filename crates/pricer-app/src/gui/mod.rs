@@ -455,7 +455,7 @@ impl App {
             market: market::Market::new(),
             craft: craft::Craft::new(),
             craft_iconed: false,
-            campaign: campaign::Campaign::new(),
+            campaign: campaign::Campaign::new(config.campaign_hide_done),
             campaign_iconed: false,
             trader: trader::Trader::new(),
             trader_iconed: false,
@@ -820,6 +820,11 @@ impl App {
             } => self.market.answered_for(tab, made_for, result),
             ToUi::TraderFound { id, result } => self.trader.found(id, result.map(|f| *f)),
             ToUi::TraderStats(result) => self.trader.stats_answered(result),
+            ToUi::TraderListingPage { slot, result } => {
+                if let Some(url) = self.trader.listing_page(&slot, result) {
+                    self.market_use(market::MarketUse::Open(url));
+                }
+            }
             ToUi::Update(result) => {
                 let current = pricer_net::VERSION;
                 let mut offer = None;
@@ -2031,6 +2036,9 @@ impl App {
                     });
                 }
                 trader::TraderUse::Stats => self.worker.trader_stats(),
+                trader::TraderUse::OpenListing { slot, listing } => {
+                    self.worker.trader_listing_page(slot, listing);
+                }
             }
         }
         // A preview or harness run shows the Trader in the panel.
@@ -2295,6 +2303,11 @@ impl App {
 
     /// The campaign tracker's window, while open.
     fn show_campaign(&mut self, ctx: &egui::Context) {
+        if let Some(hide) = self.campaign.take_hide_done() {
+            self.change_config("the Campaign window's Hide done", |c| {
+                c.campaign_hide_done = hide;
+            });
+        }
         // A preview or harness run shows the tracker in the panel.
         if self.preview.is_some() || self.harness.is_some() {
             return;
@@ -2347,7 +2360,7 @@ impl App {
                 }
                 _ => {
                     self.craft.pob.no_build = true;
-                    self.craft.pob.answer = None;
+                    self.craft.pob.forget_answer();
                 }
             }
         }

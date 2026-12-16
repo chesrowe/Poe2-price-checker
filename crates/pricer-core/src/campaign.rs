@@ -310,6 +310,10 @@ pub struct Tracker {
     /// playing: it goes to the one named next (before another login).
     #[serde(default, skip_serializing_if = "Waiting::is_empty")]
     pub waiting: Waiting,
+    /// An area entered since that login: a character is in the game, and
+    /// the account's last played (GGG's list) is that one.
+    #[serde(default)]
+    pub entered: bool,
     /// How the log was read ([`Tracker::READING`]): an older reading is
     /// done again from the log's start.
     #[serde(default)]
@@ -451,6 +455,33 @@ impl Tracker {
         }
         self.current = Some(name.to_owned());
         self.logged_in = false;
+        self.entered = false;
+    }
+
+    /// GGG's sign-in says `name` is the account's last played, its list
+    /// asked just now (not one kept from before): the character playing,
+    /// once a login has been followed by an area (before, it is the one
+    /// played before the login), or when none is known. What waited since
+    /// the login is theirs.
+    pub fn account_playing(&mut self, data: &CampaignData, name: &str) -> Vec<Change> {
+        if !self.is_mine(name) {
+            return Vec::new();
+        }
+        if self.logged_in {
+            if !self.entered {
+                return Vec::new();
+            }
+            let mut got = self.named(data, name);
+            if got.is_empty() {
+                got.push(Change::Moved);
+            }
+            return got;
+        }
+        if self.current.is_none() {
+            self.playing(name);
+            return vec![Change::Moved];
+        }
+        Vec::new()
     }
 
     fn area_act(&self, data: &CampaignData) -> Option<u32> {
@@ -490,6 +521,7 @@ impl Tracker {
                 let act = data.act_of(id);
                 if self.logged_in {
                     // Not known whose yet.
+                    self.entered = true;
                     let w = &mut self.waiting;
                     w.act = w.act.max(act.unwrap_or(0));
                 } else if let (Some(act), Some(name)) = (act, self.current.clone()) {
@@ -514,6 +546,7 @@ impl Tracker {
                 // What waited for a character never named is nobody's
                 // for sure: left to tick by hand.
                 self.logged_in = true;
+                self.entered = false;
                 self.waiting = Waiting::default();
                 None
             }
@@ -952,6 +985,49 @@ mod tests {
         // More than there are books: nothing to give them to.
         let log = lines(&[": You have received 2 Weapon Set Passive Skill Points."]);
         assert!(run(&mut t, &data, &log).is_empty());
+    }
+
+    #[test]
+    fn the_accounts_last_played_names_the_player_once_in_an_area() {
+        let data = data();
+        let mut t = Tracker::default();
+        run(&mut t, &data, &lines(&[": Hero (Witch) is now level 10"]));
+        t.set_mine(vec!["Hero".into(), "Alt".into()], Some("Hero"));
+        // A login, and the list asked before a character is chosen: it
+        // still says the one played before.
+        run(
+            &mut t,
+            &data,
+            &lines(&["Connected to dal.login.pathofexile2.com in 47ms."]),
+        );
+        assert!(t.account_playing(&data, "Hero").is_empty());
+        assert!(t.logged_in);
+        // In an area (no level-up yet): the list now names who it is, and
+        // the book read meanwhile is theirs.
+        run(
+            &mut t,
+            &data,
+            &lines(&[
+                "Generating level 10 area \"G1_11\" with seed 1",
+                ": You have received 2 Weapon Set Passive Skill Points.",
+            ]),
+        );
+        assert!(t.account_playing(&data, "Stranger").is_empty());
+        let got = t.account_playing(&data, "Alt");
+        assert!(matches!(&got[..], [Change::Got { reward, .. }] if reward == "crowbell"));
+        assert_eq!(t.current.as_deref(), Some("Alt"));
+        assert!(!t.logged_in && !t.entered);
+        assert_eq!(t.character("Alt").unwrap().act, 1);
+        // Told again with nothing new: nothing changes.
+        assert!(t.account_playing(&data, "Alt").is_empty());
+        // Known from the log: the list doesn't overrule it.
+        assert!(t.account_playing(&data, "Hero").is_empty());
+        assert_eq!(t.current.as_deref(), Some("Alt"));
+        // Nobody known yet: the list's is the one.
+        let mut fresh = Tracker::default();
+        fresh.set_mine(vec!["Hero".into()], None);
+        assert!(!fresh.account_playing(&data, "Hero").is_empty());
+        assert_eq!(fresh.current.as_deref(), Some("Hero"));
     }
 
     #[test]

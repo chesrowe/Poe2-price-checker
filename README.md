@@ -564,10 +564,13 @@ Books of Specialisation with their weapon set passive points, each with
 where to find it, read from the game's own files. They tick themselves:
 the books when the game's log says you got the points, and the bonuses
 (choices too, showing which one you took) from your character on GGG's
-site, asked after each change of zone (at most every 90 seconds), every
-5 minutes in the same zone, and when you open the window, when
-you've signed in for the Path of Building import; the game's log no
-longer says when you receive one. "(you are here)" marks the ones in the
+site, asked when the app starts, after each change of zone (at most
+every 90 seconds), every 5 minutes in the same zone, and when you open
+the window, when you've signed in for the Path of Building import; the
+game's log no longer says when you receive one. The log doesn't name
+your character when you log in either (only at its next level-up), so
+GGG's list of your characters says which one you're playing: asked at
+start and once you're in a zone after logging in. "(you are here)" marks the ones in the
 zone you're in. `poe2-pricer campaign --ask` asks GGG once from the
 command line.
 "Quest items" lists each act's quest items: where to find them, what to
@@ -577,7 +580,7 @@ own record comes back if you change your mind). It shows only the
 character you're playing: party members never count (the log tells
 their level-ups too), and once you've signed in for the Path of Building
 import, only your account's characters can be the one playing. Each of
-your characters keeps its own ticks. "Hide done" leaves only what's left. Kept in `campaign.json` in the cache.
+your characters keeps its own ticks. "Hide done" leaves only what's left, and stays ticked next time. Kept in `campaign.json` in the cache.
 
 **Trade for items (Path of Building's Trader):** "Trade for items (PoB)"
 in the menu button's list or the tray's menu opens a window
@@ -599,8 +602,11 @@ level" starts at your character's level in the build (change it, or
 empty it for any). "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
-every slot's results. "Open" shows the
-search on the trade site; "Put in build" does PoB's Import Item: the
+every slot's results. "Open" by the picked listing shows that listing
+on the trade site (the site has no page for one listing, so the app
+sends one search, anonymously, for that seller's item of that base, item
+level and price, and opens its page); "Open search" shows the whole
+search; "Put in build" does PoB's Import Item: the
 picked listing is added to your build, worn in that slot, and the build
 saved (the old file is kept in the cache's `pob-calc/backups`). The
 picked listings' prices add up at the bottom. Each "Find best" sends at
@@ -960,6 +966,7 @@ key (`alert_move_pct: invalid type …`).
 | `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the Next passives window too (a letter, a digit or F1 to F24; picked in its window); empty = off |
 | `passives_rank` | `""` | What Next passives ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `gems_rank` | `""` | What Support gems ranks by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
+| `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |

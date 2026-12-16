@@ -2052,6 +2052,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "waystone_avoid": c.waystone_avoid,
             "waystone_want": c.waystone_want,
             "ui_scale_pct": c.ui_scale_pct,
+            "campaign_hide_done": c.campaign_hide_done,
             "pob_skill": c.pob_skill,
         });
         for (key, value) in c.window_hotkeys() {

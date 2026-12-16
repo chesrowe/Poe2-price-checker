@@ -924,7 +924,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       book's points), the zone shows "(you are here)", a second player's
       level-ups (one told before they join) don't change the character, a tick by hand and its undo
       work, the Quest items tab ticks the Crowbell's book, and Hide done
-      hides what's done. Needs the game's files.
+      hides what's done and is kept in the config. Needs the game's files.
 - [x] (2026-12-15, ignored test `the_installed_tables_read`,
       POE2_PRICER_TABLES) The 1.0 tables give 19 bonuses (the reward
       choices among them) and 13 books worth 25 weapon set points.
@@ -950,6 +950,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Signed in: after using a bonus without leaving the zone (the Clan
       Relics' stone), it ticks within 5 minutes, or on opening the
       Campaign window (at least 90 seconds after the last ask).
+- [ ] Signed in: start the overlay after playing with it closed (a
+      bonus used meanwhile): the bonus ticks within seconds of the start.
+- [ ] Signed in: log in to the game with another character and enter a
+      zone without levelling: within about 90 seconds the Campaign window
+      shows that character (GGG's list says it was played last).
+- [ ] Hide done stays ticked after the overlay restarts.
 - [ ] Each act's quest items and where to find them read right to a
       player who knows the campaign. Needs a person.
 
@@ -988,6 +994,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "Find best" on a ring slot gets PoB's weighted search (sent with
       `"type":"weight"` and sorted on it), the stand-in's rings come back
       scored by PoB, best first, and the total adds them up. Needs PoB.
+- [ ] (Harness, `trader`) "Open" by the picked listing sends one search
+      for that listing alone (with its seller) and opens its page.
+- [ ] On the live site: "Open" by a picked listing opens a trade page
+      showing that very listing (seller, price and mods match).
 - [ ] `poe2-pricer trader --slot Helmet` on your own build: PoB weighs
       the slot's mods (the count and time printed) and prints its search.
 - [ ] A sign-in from before the Trader: Settings > Path of Building
