@@ -23,6 +23,9 @@
 --   {"op":"trade_score","slot":"Helmet","items":["<PoB item text>",...],"weights":[...]}
 --                                       -> {"ok":true,"scores":[{weight,score,details,lines}|{error}]}
 --   {"op":"trade_equip","slot":"Helmet","item":"<PoB item text>"} -> {"ok":true,"xml":"<the build>"}
+--   {"op":"passives","depth":5} -> {"ok":true,"nodes":[{id,name,kind,stats,points,via,dps_after,...}],...}
+--     (each passive within `depth` points, and what it and the passives on
+--     the way give; nothing is allocated)
 -- Anything PoB prints goes to standard error. Files may be written and
 -- removed only under POE2_PRICER_CALC_DIR (PoB's settings live there, not
 -- in the user's own PoB folder); nothing is spawned, and the network
@@ -426,6 +429,21 @@ local function recorder()
 	return t
 end
 
+-- PoB's comparison lines between two outputs, as its tooltips show them.
+local function compare_lines(b, base, output)
+	local tip = recorder()
+	b:AddStatComparesToTooltip(tip, base, output, "")
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, line in ipairs(tip.lines) do
+		local good = line:sub(1, #colorCodes.POSITIVE) == colorCodes.POSITIVE
+		local text = StripEscapes(line):gsub("^%s+", "")
+		if text ~= "" and text ~= "Player:" and text ~= "Minion:" then
+			lines[#lines + 1] = { text = text, good = good }
+		end
+	end
+	return lines
+end
+
 -- An item from its text. PoB 0.25 builds objects as new("Item"):Item(raw)
 -- and refuses the older new("Item", raw), which earlier versions need.
 local function new_item(raw)
@@ -802,6 +820,76 @@ function ops.trade_equip(req)
 	local xml = b:SaveDB("trade")
 	if not xml then error("Path of Building couldn't write the build", 0) end
 	return build_facts(b, { ok = true, xml = xml, item = item.name })
+end
+
+-- The next passive points: each passive the tree can reach within a few
+-- points, with what allocating it and the passives on the way gives, by
+-- PoB's own calculation (its tree's "Allocating this node and all nodes
+-- leading to it will give you"). Nothing is allocated: the build in
+-- memory stays as it was. Ascendancy passives, attribute passives (the
+-- game asks which attribute) and jewel sockets are left out.
+local PASSIVE_KINDS = { Normal = true, Notable = true, Keystone = true }
+function ops.passives(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local spec = b.spec
+	local depth = math.max(1, math.min(tonumber(req.depth) or 5, 10))
+	local granted = (b.calcsTab.mainEnv and b.calcsTab.mainEnv.grantedPassives) or {}
+	local calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
+	local minion = is_minion(b)
+	local base_stat = headline(calcBase, minion)
+	local nodes = setmetatable({}, { __jsontype = "array" })
+	local considered = 0
+	for id, node in pairs(spec.nodes) do
+		local path = node.path
+		if not node.alloc and not granted[id] and PASSIVE_KINDS[node.type] and not node.ascendancyName
+			and not node.isAttribute and node.modKey and node.modKey ~= "" and type(path) == "table"
+			and #path > 0 and #path <= depth then
+			considered = considered + 1
+			local set, via = {}, setmetatable({}, { __jsontype = "array" })
+			local points = 0
+			for i, p in ipairs(path) do
+				if not p.alloc then
+					set[p] = true
+					points = points + 1
+					if i > 1 then
+						via[#via + 1] = { name = p.dn, kind = p.type }
+					end
+				end
+			end
+			local ok, output = pcall(calcFunc, { addNodes = set })
+			if ok and output then
+				local after = output
+				if minion then after = output.Minion end
+				local stats = setmetatable({}, { __jsontype = "array" })
+				for _, line in ipairs(node.sd or {}) do
+					stats[#stats + 1] = StripEscapes(tostring(line))
+				end
+				nodes[#nodes + 1] = {
+					id = tonumber(id) or id,
+					name = node.dn,
+					kind = node.type,
+					stats = stats,
+					points = points,
+					via = via,
+					dps_after = base_stat and after and after[base_stat] or nil,
+					life_after = output.Life,
+					energy_shield_after = output.EnergyShield,
+					ehp_after = output.TotalEHP,
+					lines = compare_lines(b, calcBase, output),
+				}
+			end
+		end
+	end
+	local used = spec.CountAllocNodes and spec:CountAllocNodes() or nil
+	return build_facts(b, {
+		ok = true,
+		nodes = nodes,
+		depth = depth,
+		considered = considered,
+		used = used,
+		level = b.characterLevel,
+	})
 end
 
 reply({ ok = true, ready = true })

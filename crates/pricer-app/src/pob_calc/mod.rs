@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
+use pricer_core::passives::PassivesInfo;
 use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, SkillAt};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
 use serde_json::{Value, json};
@@ -217,6 +218,8 @@ const COMPARE_TIMEOUT: Duration = Duration::from_secs(30);
 /// takes a while. Scoring a hundred listings is a calculation each too.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(240);
 const SCORE_TIMEOUT: Duration = Duration::from_secs(180);
+/// A calculation for each passive within reach (a few hundred).
+const PASSIVES_TIMEOUT: Duration = Duration::from_secs(240);
 /// PoB's answer to an import.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Imported {
@@ -499,6 +502,18 @@ impl Calc {
         Ok(scores)
     }
 
+    /// The passives within `depth` points of the build's tree, and what
+    /// each (with the passives on the way) gives, by PoB's calculation for
+    /// the skill `main`. Nothing is allocated.
+    pub fn passives(&mut self, depth: u32, main: Option<SkillAt>) -> Result<PassivesInfo> {
+        let mut request = json!({ "op": "passives", "depth": depth });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, PASSIVES_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's passives answer")
+    }
+
     /// PoB's "Import Item": the build at `path` with `item` (PoB's text)
     /// added and worn in `slot`. The build's new text, for the caller to
     /// save; the build loaded is then PoB's in-memory copy.
@@ -704,6 +719,7 @@ fn run_trader(
         } => c
             .trade_score(slot, items, options, main)
             .map(TraderAnswer::Scores),
+        TraderAsk::Passives { depth } => c.passives(*depth, main).map(TraderAnswer::Passives),
         TraderAsk::Equip { slot, item } => equip(c, &job.build, &job.calc_dir, slot, item)
             .map(|backup| TraderAnswer::Equipped { backup }),
     };
@@ -746,6 +762,9 @@ pub enum TraderAsk {
     },
     /// A listing put in the build, and the build saved.
     Equip { slot: String, item: String },
+    /// The passives within this many points, and what each gives (the
+    /// Next passives window's).
+    Passives { depth: u32 },
 }
 
 #[derive(Debug, Clone)]
@@ -753,6 +772,7 @@ pub enum TraderAnswer {
     Info(TraderInfo),
     Query(Value),
     Scores(Vec<Score>),
+    Passives(PassivesInfo),
     /// Saved; the build's old text kept here.
     Equipped {
         backup: PathBuf,
