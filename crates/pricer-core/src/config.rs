@@ -59,6 +59,10 @@ pub struct Config {
     /// its title row to change it.
     pub panel_x: i32,
     pub panel_y: i32,
+    /// Where the Market at a glance window opens (its top left, in screen
+    /// pixels); moving the window changes it.
+    pub market_window_x: i32,
+    pub market_window_y: i32,
     /// Market at a glance's favourites: `Category:id` (`Ritual:omen-of-light`).
     pub market_favourites: Vec<String>,
     /// Flag a favourite whose price moved this many percent since last
@@ -126,6 +130,8 @@ impl Default for Config {
             market_y: 240,
             panel_x: 1300,
             panel_y: 120,
+            market_window_x: 400,
+            market_window_y: 120,
             good_base_min: 10,
             market_favourites: Vec::new(),
             alert_move_pct: 15,
@@ -207,6 +213,11 @@ const KEYS: &[(&str, &str)] = &[
         "where the price panel opens (pixels); drag its title to move it",
     ),
     ("panel_y", ""),
+    (
+        "market_window_x",
+        "where Market at a glance opens (pixels); move it to change",
+    ),
+    ("market_window_y", ""),
     (
         "market_favourites",
         "starred in Market at a glance (click a star there)",
@@ -541,6 +552,8 @@ mod tests {
             market_y: -30,
             panel_x: -1500,
             panel_y: 40,
+            market_window_x: -1200,
+            market_window_y: 300,
             good_base_min: 25,
             market_favourites: vec!["Ritual:omen-of-light".into()],
             alert_move_pct: 0,

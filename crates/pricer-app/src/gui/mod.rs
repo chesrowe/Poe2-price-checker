@@ -209,6 +209,9 @@ struct App {
     look: Option<Arc<look::Art>>,
     /// The Market's window has the exe's icon (it is set once it opens).
     market_iconed: bool,
+    /// The Market's own window while it is open (found by its title), once
+    /// put at its saved place.
+    market_window: Option<Window>,
     /// The game's fonts and art were extracted: load them again.
     look_stale: bool,
     /// The UI scale in place (egui's zoom factor), from `ui_scale_pct`.
@@ -413,6 +416,7 @@ impl App {
             zoom: 1.0,
             look_frames: None,
             market_iconed: false,
+            market_window: None,
             pob: crate::pob::Watched::default(),
             exe: None,
             restart_pending: false,
@@ -1931,11 +1935,13 @@ impl App {
             self.market_button = None;
             self.market.grab = None;
         }
+        let saved = (config.market_window_x, config.market_window_y);
         if self.market.open
-            && let Some(used) = market::window(ctx, &mut self.market, &mut self.icons)
+            && let Some(used) = market::window(ctx, saved, &mut self.market, &mut self.icons)
         {
             self.market_use(used);
         }
+        self.keep_market_place(saved);
         // The Market's window (on the taskbar) gets the exe's icon at the
         // taskbar's size, once each time it is opened.
         if !self.market.open {
@@ -1946,6 +1952,38 @@ impl App {
             self.market_iconed = win::use_exe_icon(window);
         }
         self.save_baselines();
+    }
+
+    /// Opens the Market's window where it was last left (kept on the
+    /// screen nearest it), and saves where it is moved to: once the mouse
+    /// button is let go, so a drag is saved once (and not while it is
+    /// minimized or maximized).
+    fn keep_market_place(&mut self, saved: (i32, i32)) {
+        if !self.market.open {
+            self.market_window = None;
+            return;
+        }
+        let Some(window) = self.market_window else {
+            let Some(window) = win::find(market::WINDOW_TITLE) else {
+                return;
+            };
+            self.market_window = Some(window);
+            let area = win::work_area_at(saved.0, saved.1).or_else(|| win::work_area_of(window));
+            let size = win::size_of(window).unwrap_or((540, 620));
+            let at = area.map_or(saved, |area| win::keep_inside(saved, size, area));
+            win::move_to(window, at);
+            if at != saved {
+                self.save_market_window_position(at);
+            }
+            return;
+        };
+        if let Some(at) = win::window_at(window)
+            && at != saved
+            && win::is_restored(window)
+            && !win::primary_button_down()
+        {
+            self.save_market_window_position(at);
+        }
     }
 
     /// Does what a click in the Market asked for.
@@ -2131,6 +2169,13 @@ impl App {
         self.change_config("the panel's place", |c| {
             c.panel_x = x;
             c.panel_y = y;
+        });
+    }
+
+    fn save_market_window_position(&mut self, (x, y): (i32, i32)) {
+        self.change_config("the Market window's place", |c| {
+            c.market_window_x = x;
+            c.market_window_y = y;
         });
     }
 
