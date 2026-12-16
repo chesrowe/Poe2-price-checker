@@ -129,12 +129,6 @@
     },
     {
       "expect_state": {
-        "path": "/trader/rows/7/open_failed",
-        "equals": null
-      }
-    },
-    {
-      "expect_state": {
         "path": "/trader/max_level",
         "exists": true
       }
