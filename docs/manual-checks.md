@@ -848,6 +848,26 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game: a unique that only drops from a boss isn't listed as
       chanceable (the list is every unique on the base; the game's files
       don't say which are boss-only). Not automated.
+- [ ] (Harness, `craft_vaal_desecrate`) Abyss and corruption: a Gnawed
+      bone refuses a level 80 ring; a Preserved Collarbone adds an
+      Unrevealed modifier (side picked); the Well of Souls rolls three
+      options, the one picked is marked Desecrated; a Vaal Orb lists its
+      outcomes (the enchantment at 25%), and an enchantment rolled
+      corrupts the ring; Undo takes it back. The stand-in's Genesis Tree
+      mod is never offered. Needs the game's files.
+- [x] (2026-12-16, real 1.0 files and Craft of Exile's 1.0.0.1 data)
+      Pools hold only the base's own affixes (a Gold Ring's had 95 mods of
+      other mechanics before, a Stellar Amulet's 147); all 15 corrupting
+      and desecrating currencies and all 26 omens are named in the game's
+      files; 107 enchantment upgrades read.
+- [ ] In game: a Vaal Orb's four outcomes look even, and an Omen of
+      Corruption never gives "no change". Not automated: needs a person.
+- [ ] In game: a revealed desecrated mod is one of the three the Well of
+      Souls offered, and an Ancient bone offers only level 40 or more
+      (Craft of Exile's reading). Not automated.
+- [ ] By hand, with PoB installed: an Orb of Chance's unique shows its
+      modifiers (PoB's lines, rolled) and a Vaal Orb's "values" outcome
+      changes them.
 - [ ] Real 1.0 endgame rares (weapons above all) open with every mod
       matched: needs copies from the game.
 - [ ] Judgement: do the chances look like Craft of Exile's own simulator

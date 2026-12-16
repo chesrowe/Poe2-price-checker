@@ -14,7 +14,7 @@ const DATA: &str = r#"coedata={"items":{"entries":[
     {"id":1,"key":"Metadata/Items/Rings/FourRing1","class":33},
     {"id":2,"key":"Metadata/Items/Currency/CurrencyEssenceAttribute"}]},
     "mods":{"entries":[{"id":0,"key":"Strength1","group":1}]},
-    "modgroups":{"entries":[{"id":1,"tags":[7]}]},
+    "modgroups":{"entries":[{"id":1,"tags":[7],"type":2,"influence":6}]},
     "tags":{"entries":[{"id":7,"key":"attribute","label":1}]},
     "classes":{"entries":[{"id":33,"class":5}]},
     "essences":{"entries":[{"id":0,"item":2,"type":1}],"byessences":{"0":{"5":[0]}}},

@@ -51,6 +51,19 @@ pub fn from_parsed<'a>(
         .find(|b| !coe.mods_of(&b.id).is_empty())
         .ok_or_else(|| format!("Craft of Exile has no mod pool for {name}"))?;
     let (mut pool, _) = pool::pool_for(data, coe, base);
+    // Desecrated mods too (only a reveal gives them), so one revealed is
+    // matched.
+    for (id, _) in coe.mods_of(&base.id) {
+        if matches!(coe.kind_of(id), super::coe::ModKind::Desecrated { .. })
+            && let Some(m) = data.mod_by_id(id)
+        {
+            pool.push(Entry {
+                m,
+                weight: 0,
+                tags: &[],
+            });
+        }
+    }
     // Essence mods too (Perfect essences' are of their own), so a mod an
     // essence added is matched.
     for e in &coe.essences {
@@ -72,8 +85,25 @@ pub fn from_parsed<'a>(
         item::Rarity::Magic => Rarity::Magic,
         _ => Rarity::Rare,
     };
+    // The corruption enchantments the base can have, to match the copy's.
+    let enchant_pool: Vec<Entry> = coe
+        .mods_of(&base.id)
+        .iter()
+        .filter(|(id, _)| coe.kind_of(id) == super::coe::ModKind::Corruption)
+        .filter_map(|(id, _)| data.mod_by_id(id))
+        .map(|m| Entry {
+            m,
+            weight: 0,
+            tags: &[],
+        })
+        .collect();
+    let mut enchants = Vec::new();
     let mut mods = Vec::new();
     for m in &item.mods {
+        if m.kind == ModKind::Enchant {
+            enchants.push(match_enchant(m, &enchant_pool, descriptions));
+            continue;
+        }
         let Some(affix) = m.affix else { continue };
         if matches!(m.kind, ModKind::Implicit | ModKind::Rune | ModKind::Enchant) {
             continue;
@@ -94,9 +124,36 @@ pub fn from_parsed<'a>(
             corrupted: item.flags.corrupted,
             unique: None,
             destroyed: false,
+            enchants,
+            added_sockets: 0,
+            unique_lines: Vec::new(),
         },
         base,
     ))
+}
+
+/// The base's corruption enchantment that shows the copy's enchant lines
+/// (kept as they are when none does).
+fn match_enchant(m: &ParsedMod, pool: &[Entry], d: &Descriptions) -> ItemMod {
+    let lines: Vec<String> = m.lines.iter().map(|l| l.text.clone()).collect();
+    let found = pool
+        .iter()
+        .find_map(|e| rolls_of(e.m, &lines, d).map(|v| (e.m, v)));
+    ItemMod {
+        id: found.as_ref().map(|(c, _)| c.id.clone()),
+        affix: Affix::Prefix,
+        name: String::new(),
+        families: found
+            .as_ref()
+            .map(|(c, _)| c.families.clone())
+            .unwrap_or_default(),
+        lines,
+        values: found.map(|(_, v)| v).unwrap_or_default(),
+        fractured: false,
+        crafted: false,
+        desecrated: false,
+        veil: None,
+    }
 }
 
 /// The game's mod for one of the item's: the pool's mods of that name and
@@ -115,6 +172,8 @@ fn match_mod(m: &ParsedMod, affix: Affix, pool: &[Entry], d: &Descriptions) -> I
         values: Vec::new(),
         fractured,
         crafted: m.kind == ModKind::Crafted,
+        desecrated: m.kind == ModKind::Desecrated,
+        veil: None,
     };
     // Same name and affix; the tier the copy shows first. Only a mod that
     // shows exactly the item's lines counts: a name alone could be an
@@ -226,32 +285,47 @@ pub fn copy_text(copied: &str, item: &CraftItem) -> String {
         })
     };
     let fractured_flag = |s: &[&str]| s.len() == 1 && s[0].trim() == "Fractured Item";
+    let corrupted_flag = |s: &[&str]| s.len() == 1 && s[0].trim() == "Corrupted";
+    let enchant = |s: &[&str]| {
+        s.iter().any(|l| {
+            l.ends_with("(enchant)")
+                || l.starts_with("{ Corruption Enhancement")
+                || l.starts_with("{ Enhancement")
+        })
+    };
     let before_mods = |s: &[&str]| {
         s.iter().any(|l| {
             l.ends_with("(implicit)")
                 || l.starts_with("{ Implicit Modifier")
                 || l.ends_with("(rune)")
-                || l.ends_with("(enchant)")
                 || l.starts_with("Item Level:")
                 || l.starts_with("Grants Skill:")
         })
     };
     // Where the mods go: the copy's first mod section, else after the
-    // last section that comes before mods in a copy.
+    // last section that comes before mods in a copy. The enchantments go
+    // where the copy's were, else after the item level.
     let mut at = None;
     let mut after = None;
+    let mut enchants_at = None;
+    let mut level_at = None;
     let mut kept: Vec<Vec<&str>> = Vec::new();
     for s in sections.into_iter().filter(|s| !s.is_empty()) {
-        if explicit(&s) {
+        if explicit(&s) || s.iter().any(|l| l.starts_with("{ Unique Modifier")) {
             at.get_or_insert(kept.len());
-        } else if !fractured_flag(&s) {
+        } else if enchant(&s) {
+            enchants_at.get_or_insert(kept.len());
+            after = Some(kept.len());
+        } else if !fractured_flag(&s) && !corrupted_flag(&s) {
+            if s.iter().any(|l| l.starts_with("Item Level:")) {
+                level_at = Some(kept.len() + 1);
+            }
             if before_mods(&s) {
                 after = Some(kept.len() + 1);
             }
             kept.push(s);
         }
     }
-    let at = at.or(after).unwrap_or(kept.len());
 
     let mut head: Vec<String> = header
         .iter()
@@ -290,13 +364,68 @@ pub fn copy_text(copied: &str, item: &CraftItem) -> String {
     }
     head.push(item.base.clone());
 
+    // Sockets a Vaal Orb added.
+    let sockets: Vec<String> = (0..item.added_sockets).map(|_| "S".to_owned()).collect();
+    let mut kept: Vec<Vec<String>> = kept
+        .into_iter()
+        .map(|s| s.into_iter().map(str::to_owned).collect())
+        .collect();
+    if !sockets.is_empty() {
+        match kept
+            .iter_mut()
+            .flatten()
+            .find(|l| l.starts_with("Sockets:"))
+        {
+            Some(line) => {
+                line.push(' ');
+                line.push_str(&sockets.join(" "));
+            }
+            None => {
+                let place = level_at.map_or(0, |l| l - 1);
+                kept.insert(place, vec![format!("Sockets: {}", sockets.join(" "))]);
+                at = at.map(|a| a + usize::from(a >= place));
+                after = after.map(|a| a + usize::from(a >= place));
+                enchants_at = enchants_at.map(|a| a + usize::from(a >= place));
+                level_at = level_at.map(|a| a + 1);
+            }
+        }
+    }
+    let at = at.or(after).unwrap_or(kept.len());
+    // The enchantments, as the copy shows them.
+    if !item.enchants.is_empty() {
+        let mut lines = vec!["{ Corruption Enhancement }".to_owned()];
+        for e in &item.enchants {
+            lines.extend(e.lines.iter().map(|l| format!("{l} (enchant)")));
+        }
+        let place = enchants_at.or(level_at).unwrap_or(0).min(kept.len());
+        kept.insert(place, lines);
+        let at = if at >= place { at + 1 } else { at };
+        return finish(head, kept, at, item);
+    }
+    finish(head, kept, at, item)
+}
+
+/// The copy's text from its parts: the header, the kept sections with the
+/// mods at `at`, and the flags at the end.
+fn finish(head: Vec<String>, kept: Vec<Vec<String>>, at: usize, item: &CraftItem) -> String {
+    const RULE: &str = "--------";
     let mut mods = Vec::new();
-    for m in &item.mods {
+    if item.rarity == Rarity::Unique && !item.unique_lines.is_empty() {
+        mods.push("{ Unique Modifier }".to_owned());
+        mods.extend(item.unique_lines.iter().map(super::uniques::Rolled::text));
+    }
+    for m in item.mods.iter().filter(|m| m.veil.is_none()) {
         let side = match m.affix {
             Affix::Prefix => "Prefix",
             Affix::Suffix => "Suffix",
         };
-        let fractured = if m.fractured { "Fractured " } else { "" };
+        let fractured = if m.fractured {
+            "Fractured "
+        } else if m.desecrated {
+            "Desecrated "
+        } else {
+            ""
+        };
         mods.push(if m.name.is_empty() {
             format!("{{ {fractured}{side} Modifier }}")
         } else {
@@ -314,6 +443,9 @@ pub fn copy_text(copied: &str, item: &CraftItem) -> String {
     }
     if at >= kept.len() && !mods.is_empty() {
         out.push(mods.join("\n"));
+    }
+    if item.corrupted {
+        out.push("Corrupted".to_owned());
     }
     if item.mods.iter().any(|m| m.fractured) {
         out.push("Fractured Item".to_owned());
@@ -338,6 +470,8 @@ mod tests {
             values: Vec::new(),
             fractured: false,
             crafted: false,
+            desecrated: false,
+            veil: None,
         }
     }
 
@@ -352,6 +486,9 @@ mod tests {
             corrupted: false,
             unique: Some("Blackheart".into()),
             destroyed: false,
+            enchants: Vec::new(),
+            added_sockets: 0,
+            unique_lines: Vec::new(),
         };
         let text = copy_text(copied, &item);
         assert!(
@@ -379,6 +516,9 @@ mod tests {
             corrupted: false,
             unique: None,
             destroyed: false,
+            enchants: Vec::new(),
+            added_sockets: 0,
+            unique_lines: Vec::new(),
         };
         let text = copy_text(copied, &item);
         assert_eq!(
@@ -432,11 +572,24 @@ mod tests {
             corrupted: true,
             unique: None,
             destroyed: false,
+            // The copy's enchantment, as opening it reads it.
+            enchants: vec![item_mod(
+                Affix::Prefix,
+                "",
+                &["45% increased Elemental Damage with Attacks"],
+            )],
+            added_sockets: 0,
+            unique_lines: Vec::new(),
         };
         let text = copy_text(copied, &item);
         assert!(
             text.starts_with("Item Class: Crossbows\nRarity: Rare\nStorm Core\nGemini Crossbow\n")
         );
+        assert!(text.contains(
+            "Item Level: 80\n--------\n{ Corruption Enhancement }\n\
+             45% increased Elemental Damage with Attacks (enchant)\n--------\n\
+             18% increased Physical Damage (rune)"
+        ));
         for kept in [
             "Quality: +20% (augmented)",
             "Requires: Level 78, 89 Str, 89 Dex",
@@ -462,6 +615,36 @@ mod tests {
         let mut plain = item.clone();
         plain.mods[0].fractured = false;
         assert!(!copy_text(copied, &plain).contains("Fractured Item"));
+
+        // A Vaal Orb's socket and second enchantment; a desecrated mod, and
+        // an Unrevealed one (not shown).
+        let mut vaal = item.clone();
+        vaal.added_sockets = 1;
+        vaal.enchants.push(item_mod(
+            Affix::Prefix,
+            "",
+            &["+1% to Maximum Fire Resistance"],
+        ));
+        vaal.mods[1].desecrated = true;
+        vaal.mods.push(ItemMod {
+            veil: Some(crate::craft::abyss::Veil::default()),
+            ..item_mod(Affix::Suffix, "", &["Unrevealed suffix modifier"])
+        });
+        let text = copy_text(copied, &vaal);
+        assert!(text.contains("Sockets: S S S\n"));
+        assert!(text.contains("(enchant)\n+1% to Maximum Fire Resistance (enchant)\n"));
+        assert!(text.contains("{ Desecrated Suffix Modifier \"of Acclaim\" }"));
+        assert!(!text.contains("Unrevealed"));
+        let parsed = parse(&text).expect("parses");
+        assert_eq!(
+            parsed
+                .mods
+                .iter()
+                .filter(|m| m.kind == ModKind::Enchant)
+                .count(),
+            1,
+            "one enchantment section, two lines"
+        );
     }
 
     #[test]
@@ -475,6 +658,9 @@ mod tests {
             corrupted: false,
             unique: None,
             destroyed: false,
+            enchants: Vec::new(),
+            added_sockets: 0,
+            unique_lines: Vec::new(),
         };
         let text = copy_text(copied, &normal);
         assert!(text.starts_with("Item Class: Rings\nRarity: Normal\nIron Ring\n"));

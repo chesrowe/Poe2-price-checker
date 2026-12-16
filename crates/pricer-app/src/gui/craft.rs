@@ -13,12 +13,14 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::ParsedItem;
 use pricer_core::craft::CurrencyDef;
+use pricer_core::craft::abyss::Bone;
 use pricer_core::craft::coe::CoeEssence;
 use pricer_core::craft::kit::{Kit, Pool};
-use pricer_core::craft::omens::OmenKind;
+use pricer_core::craft::omens::{OmenKind, Target};
 use pricer_core::craft::orbs::{self, Orb, OrbKind, Tier};
 use pricer_core::craft::pool;
 use pricer_core::craft::session::{self, Ask, Dice, Session};
+use pricer_core::craft::vaal::{Corrupting, Outcome};
 use pricer_core::craft::{Affix, ModDef};
 use pricer_core::estimate::Confidence;
 use pricer_core::item;
@@ -38,6 +40,9 @@ const CRAFTED: Color32 = Color32::from_rgb(184, 218, 242);
 const TOOLTIP_GROUND: Color32 = Color32::from_rgb(10, 8, 7);
 const MAGIC: Color32 = Color32::from_rgb(136, 136, 255);
 const UNIQUE: Color32 = Color32::from_rgb(175, 96, 37);
+/// The game's colour for enchantments and desecrated mods' marks.
+const ENCHANTED: Color32 = Color32::from_rgb(184, 218, 242);
+const DESECRATED: Color32 = Color32::from_rgb(170, 60, 60);
 
 /// What was loaded for the simulator.
 pub struct Loaded {
@@ -238,8 +243,9 @@ impl Craft {
         if !self.open || o.session.ask() != Ask::Orb {
             return None;
         }
-        // A unique's mods aren't simulated, so PoB would see none.
-        if o.session.item.destroyed || o.session.item.unique.is_some() {
+        // A unique's mods are known only from PoB's list: without them PoB
+        // would see none.
+        if o.session.item.destroyed || unknown_unique(&o.session) {
             return None;
         }
         let text = item_copy(o);
@@ -462,8 +468,54 @@ impl Craft {
                     .collect(),
                 _ => serde_json::Map::new(),
             };
+            // The bones and Orbs of Sacrifice for the base, each with why the
+            // item refuses it (null: it can be used now).
+            let corrupting: serde_json::Map<String, serde_json::Value> = match &self.load {
+                Load::Ready(l) => l
+                    .kit
+                    .data
+                    .currencies
+                    .iter()
+                    .filter_map(|d| {
+                        let why = if let Some(bone) = Bone::from_id(&d.id) {
+                            (l.kit.coe.bone_slot(&s.base.id) == Some(bone.slot))
+                                .then(|| s.bone_refuses(bone, &l.kit.coe))?
+                        } else if let Some(Corrupting::Sacrifice(slot)) = Corrupting::from_id(&d.id)
+                        {
+                            (l.kit.coe.bone_slot(&s.base.id) == Some(slot))
+                                .then(|| s.sacrifice_refuses(slot, &l.kit.coe))?
+                        } else {
+                            return None;
+                        };
+                        Some((d.name.clone(), serde_json::json!(why)))
+                    })
+                    .collect(),
+                _ => serde_json::Map::new(),
+            };
+            let (outcomes, offers) = match &self.load {
+                Load::Ready(l) => (
+                    s.outcomes()
+                        .iter()
+                        .map(|(o, c)| serde_json::json!({ "outcome": o.label(), "chance": c }))
+                        .collect::<Vec<_>>(),
+                    s.reveal_offers(&l.kit.data)
+                        .iter()
+                        .map(|o| o.m.id.clone())
+                        .collect::<Vec<_>>(),
+                ),
+                _ => (Vec::new(), Vec::new()),
+            };
             serde_json::json!({
                 "essences": essences,
+                "bones_and_sacrifices": corrupting,
+                "outcomes": outcomes,
+                "reveal_offers": offers,
+                "reveal_rolled": s.reveal_rolled(),
+                "can_reveal": s.can_reveal(),
+                "corrupted": s.item.corrupted,
+                "enchants": s.item.enchants.iter().map(|e| &e.lines).collect::<Vec<_>>(),
+                "added_sockets": s.item.added_sockets,
+                "unique_lines": s.item.unique_lines.iter().map(|l| l.text()).collect::<Vec<_>>(),
                 "base": s.base.name,
                 "item_level": s.item.item_level,
                 "rarity": session::rarity_name(s.item.rarity),
@@ -480,6 +532,8 @@ impl Craft {
                     "values": m.values,
                     "fractured": m.fractured,
                     "crafted": m.crafted,
+                    "desecrated": m.desecrated,
+                    "unrevealed": m.veil.is_some(),
                 })).collect::<Vec<_>>(),
                 "slots": slots_json(s),
                 "log": s.log,
@@ -786,7 +840,15 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
         Ask::Orb => {
             // Only an orb or essence used changes the item: a frame without
             // a click must not (the item is priced once it rests).
-            match orb_buttons(ui, &mut o.session, &mut c.tiers, kit, &entries, icons) {
+            match orb_buttons(
+                ui,
+                &mut o.session,
+                &mut c.tiers,
+                kit,
+                &entries,
+                icons,
+                &mut c.dice,
+            ) {
                 Some(Ok(())) => changed = true,
                 Some(Err(why)) => c.problem = Some(why),
                 None => {}
@@ -823,7 +885,19 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
             }
         }
         Ask::Chance => {
-            changed |= chance_list(ui, o, kit, &entries, icons);
+            changed |= chance_list(ui, o, kit, &entries, icons, &mut c.dice);
+        }
+        Ask::Outcome => {
+            changed |= outcome_list(ui, o, kit, &entries, &mut c.dice);
+        }
+        Ask::Enchant => {
+            changed |= enchant_list(ui, o, kit, &entries, &mut c.dice);
+        }
+        Ask::Side => {
+            changed |= side_buttons(ui, o, kit, &entries, &mut c.dice);
+        }
+        Ask::Reveal => {
+            changed |= reveal_list(ui, o, kit, &entries, &mut c.dice, list_height);
         }
         Ask::Reroll => {
             ui.label("Divine Orb: set each value above, or roll them all.");
@@ -898,8 +972,23 @@ fn item_box(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> 
                     if s.item.corrupted {
                         facts.push_str(", Corrupted");
                     }
+                    if s.item.added_sockets > 0 {
+                        facts.push_str(&format!(
+                            ", +{} socket past its limit",
+                            s.item.added_sockets
+                        ));
+                    }
                     ui.label(RichText::new(facts).color(MUTED));
                     look::separator(ui);
+                    if !s.item.enchants.is_empty() {
+                        for e in &s.item.enchants {
+                            for line in &e.lines {
+                                ui.label(RichText::new(line).color(ENCHANTED))
+                                    .on_hover_text("A corruption enchantment");
+                            }
+                        }
+                        look::separator(ui);
+                    }
                     if s.item.destroyed {
                         ui.label(
                             RichText::new("Destroyed by the Orb of Chance (Undo takes it back)")
@@ -908,13 +997,25 @@ fn item_box(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> 
                         return false;
                     }
                     if s.item.unique.is_some() {
-                        ui.label(
-                            RichText::new(
-                                "Its modifiers aren't simulated: it is priced by its name",
-                            )
-                            .small()
-                            .color(MUTED),
-                        );
+                        if s.item.unique_lines.is_empty() {
+                            ui.label(
+                                RichText::new(
+                                    "Its modifiers aren't known (Path of Building's list of uniques wasn't found): it is priced by its name",
+                                )
+                                .small()
+                                .color(MUTED),
+                            );
+                        } else {
+                            for line in &s.item.unique_lines {
+                                ui.label(RichText::new(line.text()).color(MAGIC))
+                                    .on_hover_text(line.def.range_text());
+                            }
+                            ui.label(
+                                RichText::new("Rolled from Path of Building's list; priced by its name")
+                                    .small()
+                                    .color(MUTED),
+                            );
+                        }
                         return false;
                     }
                     item_mods(ui, o, kit, entries)
@@ -933,9 +1034,9 @@ fn item_copy(o: &Opened) -> String {
 /// What Path of Building says the item as crafted does to the build, in
 /// each slot it could go in, against what's worn there.
 fn pob_line(ui: &mut Ui, o: &Opened, pob: &CraftPob) -> Option<String> {
-    // A unique's mods aren't simulated, and a destroyed item is gone:
-    // PoB isn't asked about either.
-    if !o.slotted || o.session.item.destroyed || o.session.item.unique.is_some() {
+    // A unique whose mods aren't known, and a destroyed item: PoB isn't
+    // asked about either.
+    if !o.slotted || o.session.item.destroyed || unknown_unique(&o.session) {
         return None;
     }
     ui.add_space(4.0);
@@ -1028,28 +1129,43 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
         if m.fractured {
             kind.push_str("Fractured ");
         }
+        if m.desecrated {
+            kind.push_str("Desecrated ");
+        }
         if m.crafted {
             kind.push_str("Crafted ");
         }
         let tier = def.map(|d| {
             if entries.iter().any(|e| e.m.id == d.id) {
                 format!(" (Tier: {})", orbs::tier(d, entries))
+            } else if m.desecrated {
+                " (desecration's own)".to_owned()
             } else {
                 " (an essence's)".to_owned()
             }
         });
-        let title = format!(
-            "{{ {kind}{} Modifier \"{}\"{} }}",
-            m.affix.label(),
-            m.name,
-            tier.unwrap_or_default()
+        let title = if m.veil.is_some() {
+            format!("{{ Unrevealed Desecrated {} Modifier }}", m.affix.label())
+        } else {
+            format!(
+                "{{ {kind}{} Modifier \"{}\"{} }}",
+                m.affix.label(),
+                m.name,
+                tier.unwrap_or_default()
+            )
+        };
+        ui.label(
+            RichText::new(title)
+                .small()
+                .color(if m.desecrated { DESECRATED } else { MUTED }),
         );
-        ui.label(RichText::new(title).small().color(MUTED));
-        if def.is_none() {
+        if def.is_none() && m.veil.is_none() {
             ui.label(RichText::new("not in the base's pool").small().color(BAD))
                 .on_hover_text("Not one of the base's prefixes or suffixes (an essence or desecrated modifier, or one from an older patch): it takes a slot and can be removed, but can't be rolled again");
         }
-        let colour = if m.fractured {
+        let colour = if m.veil.is_some() {
+            MUTED
+        } else if m.fractured {
             FRACTURED
         } else if m.crafted {
             CRAFTED
@@ -1132,6 +1248,12 @@ fn orb_does(kind: OrbKind) -> &'static str {
         OrbKind::Divine => "Rolls the modifiers' values again",
         OrbKind::Fracturing => "Fractures a modifier of a Rare item with at least four",
         OrbKind::Chance => "Makes a Normal item one of the uniques of its base, or destroys it",
+        OrbKind::Vaal => {
+            "Corrupts the item: no change, modifiers replaced, a corruption enchantment, or past its limits (a quarter each)"
+        }
+        OrbKind::Architect => {
+            "On a corrupted item: a second corruption enchantment, or destroyed (half each)"
+        }
     }
 }
 
@@ -1347,6 +1469,7 @@ fn orb_buttons(
     kit: &Kit,
     entries: &[pool::Entry],
     icons: &mut Icons,
+    dice: &mut Dice,
 ) -> Option<Result<(), String>> {
     ui.label(RichText::new("Use an orb").strong());
     let mut used = None;
@@ -1376,11 +1499,9 @@ fn orb_buttons(
     });
     omen_buttons(ui, s, kit, icons);
     let essence = essence_buttons(ui, s, kit, icons);
-    ui.label(
-        RichText::new("Not simulated yet: desecration and Vaal Orbs.")
-            .small()
-            .color(MUTED),
-    );
+    if let Some(done) = abyss_buttons(ui, s, kit, entries, icons, dice) {
+        return Some(done);
+    }
     if let Some(def) = essence
         && let Some(e) = kit.coe.essence(&def.id)
     {
@@ -1453,7 +1574,7 @@ fn orb_button(
     let with: Vec<&str> = s
         .omens
         .iter()
-        .filter(|o| o.orb() == Some(orb.kind))
+        .filter(|o| o.target() == Target::Orb(orb.kind))
         .filter_map(|o| kit.data.omens.iter().find(|d| d.id == o.id()))
         .map(|d| d.name.as_str())
         .collect();
@@ -1560,6 +1681,7 @@ fn chance_list(
     kit: &Kit,
     entries: &[pool::Entry],
     icons: &mut Icons,
+    dice: &mut Dice,
 ) -> bool {
     let uniques = o.session.chance_uniques();
     ui.label(if uniques.is_empty() {
@@ -1587,7 +1709,10 @@ fn chance_list(
         picked = Some(None);
     }
     match picked {
-        Some(outcome) => o.session.chance(outcome, &kit.data, entries).is_ok(),
+        Some(outcome) => o
+            .session
+            .chance(outcome, &kit.uniques, &kit.data, entries, dice)
+            .is_ok(),
         None => false,
     }
 }
@@ -1775,4 +1900,305 @@ fn credits(ui: &mut Ui, l: &Loaded, missing: Option<usize>) {
         RichText::new("Craft of Exile").small(),
         pricer_core::craft::coe::SITE,
     );
+}
+
+/// A unique whose mods aren't known (Path of Building's list wasn't
+/// found, or doesn't have it): priced by its name, not asked of PoB.
+fn unknown_unique(s: &Session) -> bool {
+    s.item.unique.is_some() && s.item.unique_lines.is_empty()
+}
+
+/// A Vaal Orb's or Architect's Orb's outcome: each with its chance, picked
+/// or rolled.
+fn outcome_list(
+    ui: &mut Ui,
+    o: &mut Opened,
+    kit: &Kit,
+    entries: &[pool::Entry],
+    dice: &mut Dice,
+) -> bool {
+    let using = o.session.using().unwrap_or_default();
+    ui.label(format!(
+        "{using}: pick what it did, or roll (each outcome's chance is Craft of Exile's)."
+    ));
+    let mut picked = None;
+    for (outcome, chance) in o.session.outcomes() {
+        ui.horizontal(|ui| {
+            let colour = if outcome == Outcome::Destroyed {
+                BAD
+            } else {
+                Color32::from_gray(220)
+            };
+            if ui
+                .button(RichText::new(outcome.label()).color(colour))
+                .clicked()
+            {
+                picked = Some(outcome);
+            }
+            ui.label(RichText::new(format!("{chance:.1}%")).color(MUTED));
+        });
+    }
+    let rolled = ui
+        .button("Roll")
+        .on_hover_text("Picks an outcome by its chance")
+        .clicked();
+    if let Some(outcome) = picked {
+        return o
+            .session
+            .pick_outcome(outcome, &kit.data, &kit.coe, entries, dice)
+            .is_ok();
+    }
+    rolled
+        && o.session
+            .roll_outcome(&kit.data, &kit.coe, entries, dice)
+            .is_some()
+}
+
+/// The corruption enchantments the item can get, with Craft of Exile's
+/// chance of each; one is picked or rolled.
+fn enchant_list(
+    ui: &mut Ui,
+    o: &mut Opened,
+    kit: &Kit,
+    entries: &[pool::Entry],
+    dice: &mut Dice,
+) -> bool {
+    let using = o.session.using().unwrap_or_default();
+    let enchants = o.session.enchants(&kit.data, &kit.coe);
+    let chances = pool::chances(&enchants);
+    ui.label(format!(
+        "{using}: pick the corruption enchantment it added, or roll for one."
+    ));
+    let mut picked: Option<&ModDef> = None;
+    let rolled = ui
+        .button("Roll")
+        .on_hover_text("Picks by Craft of Exile's estimated weights")
+        .clicked();
+    for (e, chance) in enchants.iter().zip(chances) {
+        ui.horizontal(|ui| {
+            if ui.button("Add").clicked() {
+                picked = Some(e.m);
+            }
+            ui.label(RichText::new(format!("{chance:.1}%")).color(MUTED));
+            ui.label(
+                RichText::new(orbs::range_lines(e.m, &kit.descriptions).join(", "))
+                    .color(ENCHANTED),
+            );
+        });
+    }
+    if let Some(m) = picked {
+        return o
+            .session
+            .add_enchant(m, &kit.data, &kit.coe, entries, &kit.descriptions, dice)
+            .is_ok();
+    }
+    rolled
+        && o.session
+            .roll_enchant(&kit.data, &kit.coe, entries, &kit.descriptions, dice)
+            .is_some()
+}
+
+/// Which side a desecration's Unrevealed modifier went on, when both
+/// were free.
+fn side_buttons(
+    ui: &mut Ui,
+    o: &mut Opened,
+    kit: &Kit,
+    entries: &[pool::Entry],
+    dice: &mut Dice,
+) -> bool {
+    let using = o.session.using().unwrap_or_default();
+    ui.label(format!(
+        "{using}: pick the side its Unrevealed modifier went on, or roll (each is as likely)."
+    ));
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        for (word, side) in [("Prefix", Affix::Prefix), ("Suffix", Affix::Suffix)] {
+            if ui.button(word).clicked() {
+                changed |= o.session.pick_side(side, &kit.data, entries).is_ok();
+            }
+        }
+        if ui.button("Roll").clicked() {
+            changed |= o.session.roll_side(&kit.data, entries, dice).is_some();
+        }
+    });
+    changed
+}
+
+/// Revealing at the Well of Souls: the options rolled (three of the mods
+/// that could be offered), then one picked. Before they're rolled, every
+/// mod that could be offered is listed, to pick from directly.
+fn reveal_list(
+    ui: &mut Ui,
+    o: &mut Opened,
+    kit: &Kit,
+    entries: &[pool::Entry],
+    dice: &mut Dice,
+    height: f32,
+) -> bool {
+    let rolled = o.session.reveal_rolled();
+    let left = o.session.reveal_rolls_left();
+    ui.label(if rolled {
+        "Well of Souls: pick the option you take (the game shows three)."
+    } else {
+        "Well of Souls: roll the three options the game shows, or pick any modifier that could be offered."
+    });
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let roll_label = if rolled { "Roll the options again" } else { "Roll the options" };
+        if left > 0
+            && ui
+                .button(roll_label)
+                .on_hover_text("A desecrated modifier first, by its weight (more with an Omen of Abyssal Echoes), then the base's own, by theirs")
+                .clicked()
+        {
+            changed |= o.session.roll_reveal(&kit.data, dice).is_ok();
+        }
+        if ui
+            .button("Roll a pick")
+            .on_hover_text("Rolls the options if they weren't, then takes one of them, each as likely")
+            .clicked()
+        {
+            changed |= o
+                .session
+                .roll_reveal_pick(&kit.data, entries, &kit.descriptions, dice)
+                .is_some();
+        }
+    });
+    if changed {
+        return true;
+    }
+    let offers = o.session.reveal_offers(&kit.data);
+    let mut picked: Option<&ModDef> = None;
+    egui::ScrollArea::vertical()
+        .id_salt("reveal")
+        .max_height(height)
+        .show(ui, |ui| {
+            for offer in &offers {
+                ui.horizontal(|ui| {
+                    if ui.button("Pick").clicked() {
+                        picked = Some(offer.m);
+                    }
+                    let mut tag = String::new();
+                    if offer.desecrated {
+                        tag.push_str("Desecrated");
+                        if let Some(lich) = offer.lich {
+                            tag.push_str(&format!(" ({})", lich.name()));
+                        }
+                    }
+                    if !tag.is_empty() {
+                        ui.label(RichText::new(tag).color(DESECRATED));
+                    }
+                    ui.label(
+                        RichText::new(orbs::range_lines(offer.m, &kit.descriptions).join(", "))
+                            .color(MAGIC),
+                    )
+                    .on_hover_text(format!("\"{}\", level {}", offer.m.name, offer.m.level));
+                });
+            }
+        });
+    match picked {
+        Some(m) => o
+            .session
+            .reveal(m, &kit.data, entries, &kit.descriptions, dice)
+            .is_ok(),
+        None => false,
+    }
+}
+
+/// The Abyss's currency for the base's slot (its bones, and its Orb of
+/// Sacrifice), and the Well of Souls when a modifier is Unrevealed. Like
+/// [`orb_buttons`], says whether one was used, and why when refused.
+fn abyss_buttons(
+    ui: &mut Ui,
+    s: &mut Session,
+    kit: &Kit,
+    entries: &[pool::Entry],
+    icons: &mut Icons,
+    dice: &mut Dice,
+) -> Option<Result<(), String>> {
+    let slot = kit.coe.bone_slot(&s.base.id)?;
+    let mut bones: Vec<(&CurrencyDef, Bone)> = Vec::new();
+    let mut sacrifice: Option<&CurrencyDef> = None;
+    for def in &kit.data.currencies {
+        if let Some(bone) = Bone::from_id(&def.id) {
+            if bone.slot == slot {
+                bones.push((def, bone));
+            }
+        } else if Corrupting::from_id(&def.id) == Some(Corrupting::Sacrifice(slot)) {
+            sacrifice = Some(def);
+        }
+    }
+    if bones.is_empty() && sacrifice.is_none() && !s.can_reveal() {
+        return None;
+    }
+    ui.add_space(4.0);
+    ui.label(RichText::new("Abyss and corruption").strong()).on_hover_text(
+        "Bones desecrate (add an Unrevealed modifier, revealed at the Well of Souls); an Orb of Sacrifice upgrades a corruption enchantment and removes a modifier",
+    );
+    let mut used = None;
+    ui.horizontal_wrapped(|ui| {
+        for (def, bone) in &bones {
+            let refused = s.bone_refuses(*bone, &kit.coe);
+            if currency_button(ui, def, refused.as_deref(), icons) {
+                used = Some(s.use_bone(def, *bone, &kit.data, &kit.coe, entries));
+            }
+        }
+        if let Some(def) = sacrifice {
+            let refused = s.sacrifice_refuses(slot, &kit.coe);
+            if currency_button(ui, def, refused.as_deref(), icons) {
+                used = Some(s.use_sacrifice(
+                    def,
+                    slot,
+                    &kit.data,
+                    &kit.coe,
+                    entries,
+                    &kit.descriptions,
+                    dice,
+                ));
+            }
+        }
+    });
+    if s.can_reveal()
+        && ui
+            .button("Reveal at the Well of Souls")
+            .on_hover_text(
+                "Reveals the first Unrevealed modifier: the game offers three to pick from",
+            )
+            .clicked()
+    {
+        used = Some(s.start_reveal(&kit.data, &kit.coe));
+    }
+    used
+}
+
+/// A currency's button (its picture, or its name), greyed out with the
+/// reason when refused; the name and the game's text on hover. Whether it
+/// was clicked.
+fn currency_button(
+    ui: &mut Ui,
+    def: &CurrencyDef,
+    refused: Option<&str>,
+    icons: &mut Icons,
+) -> bool {
+    let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
+    let enabled = refused.is_none();
+    let response = match &texture {
+        Some(t) => look::slot_button(ui, t, OMEN_ICON, enabled, false),
+        None => ui.add_enabled(enabled, egui::Button::new(def.name.as_str()).small()),
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &def.name));
+    let tooltip = |ui: &mut Ui| {
+        ui.label(RichText::new(&def.name).strong());
+        ui.label(&def.text);
+        if let Some(why) = refused {
+            ui.colored_label(BAD, why);
+        }
+    };
+    let response = if enabled {
+        response.on_hover_ui(tooltip)
+    } else {
+        response.on_disabled_hover_ui(tooltip)
+    };
+    response.clicked()
 }

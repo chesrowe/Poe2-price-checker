@@ -85,13 +85,33 @@ COE_RING_MODS = {
 
 # Each stand-in mod's shown tags (by its id's start), for the Homogenising
 # omens.
-COE_TAGS = ["attribute", "life", "mana", "elemental", "cold", "fire", "resistance"]
+COE_TAGS = ["attribute", "life", "mana", "elemental", "cold", "fire", "resistance",
+            "ulaman_mod", "kurgal_mod"]
 COE_MOD_TAGS = {
     "Strength": ["attribute"], "Dexterity": ["attribute"],
     "IncreasedLife": ["life"], "IncreasedMana": ["mana"],
     "ColdResist": ["elemental", "cold", "resistance"],
     "FireResist": ["elemental", "fire", "resistance"],
 }
+# Each group's side, as the site gives it (1 prefix, 2 suffix); all of
+# them the base's own (influence 6).
+COE_MOD_TYPES = {"Strength": 2, "Dexterity": 2, "IncreasedLife": 1, "IncreasedMana": 1,
+                 "ColdResist": 2, "FireResist": 2}
+
+# Mods of other kinds a ring can have, by the game's ids: corruption
+# enchantments (type 5) and what an Orb of Sacrifice upgrades them to
+# (type 1000), desecrated mods (influence 1000, a lich's tag), and a
+# Genesis Tree mod (influence 1009) that no orb may add.
+COE_CORRUPTION = {
+    "CorruptionStrength1": "CorruptionUpgradeStrength1",
+    "CorruptionDexterity1": "CorruptionUpgradeDexterity1",
+}
+COE_DESECRATED = {
+    "AbyssModArmourJewelleryUlamanSuffixStrengthAndDexterity": (2, "ulaman_mod"),
+    "AbyssModArmourJewelleryKurgalSuffixDexterityAndIntelligence": (2, "kurgal_mod"),
+    "AbyssModRingAmuletUlamanPrefixAttackDamageWhileLowLife": (1, "ulaman_mod"),
+}
+COE_GENESIS = ["GenesisTreeRingStrength"]
 
 
 # A few essences and what each adds to rings (item class 5), by the game's
@@ -108,8 +128,33 @@ def coe_data():
         return next(i for i, kind in enumerate(COE_MOD_TAGS) if key.startswith(kind))
     mods = [{"id": i, "key": key, "group": group(key)} for i, key in enumerate(COE_RING_MODS)]
     weights = {str(i): w for i, w in enumerate(COE_RING_MODS.values())}
-    # The essences' own mods follow the ring's, with no group (no tags).
+    groups = [
+        {"id": i, "type": COE_MOD_TYPES[kind], "influence": 6,
+         "tags": [COE_TAGS.index(t) for t in tags]}
+        for i, (kind, tags) in enumerate(COE_MOD_TAGS.items())]
     keys = list(COE_RING_MODS)
+
+    def more(key, group_id, weight=None):
+        keys.append(key)
+        mods.append({"id": len(keys) - 1, "key": key, "group": group_id})
+        if weight is not None:
+            weights[str(len(keys) - 1)] = weight
+        return len(keys) - 1
+
+    groups.append({"id": 50, "type": 5, "influence": 6, "tags": []})
+    groups.append({"id": 51, "type": 1000, "influence": 6, "tags": []})
+    upgrades = {}
+    for enchant, upgrade in COE_CORRUPTION.items():
+        from_id = more(enchant, 50, 1)
+        upgrades[str(from_id)] = more(upgrade, 51)
+    for n, (key, (side, lich)) in enumerate(COE_DESECRATED.items()):
+        groups.append({"id": 60 + n, "type": side, "influence": 1000,
+                       "tags": [COE_TAGS.index(lich)]})
+        more(key, 60 + n, 1)
+    groups.append({"id": 70, "type": 2, "influence": 1009, "tags": []})
+    for key in COE_GENESIS:
+        more(key, 70, 500)
+    # The essences' own mods follow, with no group (no tags).
     for _, ess_mods in COE_ESSENCES.values():
         for key in ess_mods:
             if key not in keys:
@@ -124,12 +169,10 @@ def coe_data():
         by_essence[str(n)] = {"5": [keys.index(k) for k in ess_mods]}
     return "coedata=" + json.dumps({
         "items": {"entries": items},
-        "classes": {"entries": [{"id": 33, "class": 5}]},
+        "classes": {"entries": [{"id": 33, "class": 5, "group": 5}]},
         "essences": {"entries": essences, "byessences": by_essence},
-        "mods": {"entries": mods},
-        "modgroups": {"entries": [
-            {"id": i, "tags": [COE_TAGS.index(t) for t in tags]}
-            for i, tags in enumerate(COE_MOD_TAGS.values())]},
+        "mods": {"entries": mods, "corruption_upgrades": upgrades},
+        "modgroups": {"entries": groups},
         "tags": {"entries": [{"id": i, "key": t, "label": i + 1} for i, t in enumerate(COE_TAGS)]},
         "classmods": {"33": weights},
     }) + ";"

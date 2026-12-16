@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use super::coe::CoeData;
+use super::coe::{CoeData, ModKind};
 use super::{Affix, BaseDef, CraftData, ModDef};
 
 /// A mod a base can roll, and Craft of Exile's weight for it.
@@ -32,6 +32,11 @@ pub fn pool_for<'a>(
     let mut missing = 0;
     let mut out = Vec::new();
     for (id, weight) in coe.mods_of(&base.id) {
+        // Mods other mechanics add (desecration, Breach, corruption) are
+        // in Craft of Exile's list for the base too; no orb rolls them.
+        if coe.kind_of(id) != ModKind::Affix {
+            continue;
+        }
         match data.mod_by_id(id) {
             Some(m) => out.push(Entry {
                 m,
@@ -70,6 +75,10 @@ pub struct ItemMod {
     pub fractured: bool,
     /// Crafted (an essence's): an item holds one at most.
     pub crafted: bool,
+    /// Desecrated: revealed at the Well of Souls (or Unrevealed yet).
+    pub desecrated: bool,
+    /// Unrevealed: what its reveal draws from (`id` is `None` then).
+    pub veil: Option<super::abyss::Veil>,
 }
 
 /// Affix slots: magic items have one of each, rare items three (the
@@ -157,6 +166,7 @@ mod tests {
                 min: 1,
                 max: 2,
             }],
+            enchant: false,
         }
     }
 
@@ -209,6 +219,30 @@ mod tests {
         assert!(pool_for(&data, &coe, &unknown).0.is_empty());
     }
 
+    /// Craft of Exile's class lists hold mods only other mechanics add
+    /// (Breach's otherworldly ones, desecrated ones): an orb never rolls them.
+    #[test]
+    fn only_the_bases_own_affixes_are_in_the_pool() {
+        let (mut data, _) = data();
+        data.mods
+            .push(m("GenesisTreeRingSpellDamage", Affix::Prefix, 1, "Genesis"));
+        let coe = crate::craft::coe::parse(
+            r#"coedata={"items":{"entries":[
+                {"id":1,"key":"Metadata/Items/Rings/FourRing1","class":33}]},
+            "mods":{"entries":[
+                {"id":1,"key":"Life1","group":1},
+                {"id":2,"key":"GenesisTreeRingSpellDamage","group":2}]},
+            "modgroups":{"entries":[
+                {"id":1,"type":1,"influence":6,"tags":[]},
+                {"id":2,"type":1,"influence":1010,"tags":[]}]},
+            "classmods":{"33":{"1":1000,"2":1000}}};"#,
+            "1.0.0.1",
+        )
+        .unwrap();
+        let (pool, _) = pool_for(&data, &coe, &data.bases[0]);
+        assert_eq!(ids(&pool), ["Life1"]);
+    }
+
     #[test]
     fn addable_respects_levels_slots_and_families() {
         let (data, coe) = data();
@@ -227,6 +261,8 @@ mod tests {
             values: Vec::new(),
             fractured: false,
             crafted: false,
+            desecrated: false,
+            veil: None,
         };
         // Magic: the one prefix slot is taken.
         assert_eq!(

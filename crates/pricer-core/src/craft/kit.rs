@@ -15,6 +15,8 @@ pub struct Kit {
     pub data: CraftData,
     pub descriptions: Descriptions,
     pub coe: CoeData,
+    /// Uniques' mods (Path of Building's list; empty without it).
+    pub uniques: Vec<super::uniques::UniqueDef>,
     index: HashMap<String, usize>,
 }
 
@@ -49,6 +51,7 @@ impl Kit {
             descriptions: Descriptions::new(data.descriptions.clone()),
             data,
             coe,
+            uniques: Vec::new(),
             index,
         }
     }
@@ -109,6 +112,7 @@ mod tests {
                 min,
                 max,
             }],
+            enchant: false,
         };
         let data = CraftData {
             mods: vec![
@@ -128,6 +132,7 @@ mod tests {
             orb_levels: vec![],
             omens: vec![],
             essences: vec![],
+            currencies: vec![],
         };
         let mut coe = CoeData::default();
         coe.base_class

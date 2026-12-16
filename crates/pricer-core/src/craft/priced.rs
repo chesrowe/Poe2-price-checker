@@ -47,10 +47,12 @@ pub fn as_checked(
         out.name = crafted.base.clone();
     }
     out.base_type = Some(crafted.base.clone());
-    // The mods the simulator doesn't hold (implicits, runes, enchants)
-    // stay, in their places; the rest are the simulator's.
+    // The mods the simulator doesn't hold (implicits, runes) stay, in
+    // their places; the rest (prefixes, suffixes, enchantments) are the
+    // simulator's.
     let simulated = |m: &ParsedMod| {
-        m.affix.is_some() && !matches!(m.kind, ModKind::Implicit | ModKind::Rune | ModKind::Enchant)
+        m.kind == ModKind::Enchant
+            || (m.affix.is_some() && !matches!(m.kind, ModKind::Implicit | ModKind::Rune))
     };
     let mut mods: Vec<ParsedMod> = found
         .mods
@@ -59,7 +61,22 @@ pub fn as_checked(
         .cloned()
         .collect();
     let mut unused: Vec<&ParsedMod> = found.mods.iter().filter(|m| simulated(m)).collect();
-    for m in &crafted.mods {
+    for e in &crafted.enchants {
+        let same = unused
+            .iter()
+            .position(|p| p.kind == ModKind::Enchant && same_lines(p, e));
+        mods.push(match same {
+            Some(at) => unused.remove(at).clone(),
+            None => ParsedMod {
+                kind: ModKind::Enchant,
+                affix: None,
+                from_corruption: true,
+                ..new_mod(e, &tier)
+            },
+        });
+    }
+    // An Unrevealed mod shows nothing to price.
+    for m in crafted.mods.iter().filter(|m| m.veil.is_none()) {
         let same = unused.iter().position(|p| is_same(p, m));
         mods.push(match same {
             Some(at) => unused.remove(at).clone(),
@@ -68,6 +85,7 @@ pub fn as_checked(
     }
     out.mods = mods;
     out.flags.fractured = out.mods.iter().any(|m| m.kind == ModKind::Fractured);
+    out.flags.corrupted = crafted.corrupted;
     restate_properties(&mut out, found);
     out
 }
@@ -81,13 +99,18 @@ fn is_same(p: &ParsedMod, m: &ItemMod) -> bool {
     p.affix == Some(affix)
         && p.name.as_deref().unwrap_or("") == m.name
         && (p.kind == ModKind::Fractured) == m.fractured
-        && p.lines.len() == m.lines.len()
-        && p.lines.iter().zip(&m.lines).all(|(l, t)| l.text == *t)
+        && same_lines(p, m)
+}
+
+fn same_lines(p: &ParsedMod, m: &ItemMod) -> bool {
+    p.lines.len() == m.lines.len() && p.lines.iter().zip(&m.lines).all(|(l, t)| l.text == *t)
 }
 
 fn new_mod(m: &ItemMod, tier: &impl Fn(&str) -> Option<u32>) -> ParsedMod {
     let kind = if m.fractured {
         ModKind::Fractured
+    } else if m.desecrated {
+        ModKind::Desecrated
     } else if m.crafted {
         ModKind::Crafted
     } else {
@@ -301,6 +324,8 @@ mod tests {
                 values: Vec::new(),
                 fractured: m.kind == ModKind::Fractured,
                 crafted: m.kind == ModKind::Crafted,
+                desecrated: false,
+                veil: None,
             })
             .collect();
         CraftItem {
@@ -315,6 +340,9 @@ mod tests {
             corrupted: false,
             unique: None,
             destroyed: false,
+            enchants: Vec::new(),
+            added_sockets: 0,
+            unique_lines: Vec::new(),
         }
     }
 
@@ -328,6 +356,8 @@ mod tests {
             values: Vec::new(),
             fractured: false,
             crafted: false,
+            desecrated: false,
+            veil: None,
         }
     }
 

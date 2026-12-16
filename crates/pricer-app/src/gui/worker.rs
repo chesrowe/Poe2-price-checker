@@ -255,9 +255,10 @@ impl Worker {
     pub fn craft_data(self: &Arc<Self>, config: &Config) {
         let worker = Arc::clone(self);
         let (game_dir, email) = (config.game_dir.clone(), config.contact_email.clone());
+        let pob_dir = crate::pob_calc::find(&config.pob_dir).ok();
         self.runtime.spawn(async move {
             let cache_dir = worker.cache_dir.clone();
-            let result = load_craft(game_dir, email, cache_dir).await;
+            let result = load_craft(game_dir, email, cache_dir, pob_dir).await;
             if let Err(e) = &result {
                 tracing::warn!(error = %e, "no crafting simulator data");
             }
@@ -792,6 +793,7 @@ async fn load_craft(
     game_dir: String,
     email: String,
     cache_dir: PathBuf,
+    pob_dir: Option<PathBuf>,
 ) -> Result<Arc<super::craft::Loaded>, String> {
     let game = {
         let cache_dir = cache_dir.clone();
@@ -816,10 +818,15 @@ async fn load_craft(
         .data()
         .await
         .map_err(|e| format!("Craft of Exile's data couldn't be fetched: {e}"))?;
-    let kit =
-        tokio::task::spawn_blocking(move || pricer_core::craft::kit::Kit::new(data, fetched.data))
-            .await
-            .map_err(|e| e.to_string())?;
+    let kit = tokio::task::spawn_blocking(move || {
+        let mut kit = pricer_core::craft::kit::Kit::new(data, fetched.data);
+        if let Some(dir) = pob_dir {
+            kit.uniques = crate::craft_data::pob_uniques(&dir);
+        }
+        kit
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(Arc::new(super::craft::Loaded {
         kit,
         checked: fetched.checked_at,

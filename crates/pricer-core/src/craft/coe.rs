@@ -33,7 +33,69 @@ pub struct CoeData {
     /// The essences (and alloys): each one's mods by class.
     #[serde(default)]
     pub essences: Vec<CoeEssence>,
+    /// Each mod's kind, by the game's mod id: what adds it ([`ModKind`]).
+    #[serde(default)]
+    pub mod_kinds: HashMap<String, ModKind>,
+    /// The group of each class (`5`: amulets, rings and belts), which
+    /// says which bone desecrates it.
+    #[serde(default)]
+    pub class_group: HashMap<u32, u32>,
+    /// What an Orb of Sacrifice makes of each corruption enchantment it
+    /// can upgrade, by the game's mod ids.
+    #[serde(default)]
+    pub corruption_upgrades: HashMap<String, String>,
 }
+
+/// Where a mod comes from, as Craft of Exile groups it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModKind {
+    /// A prefix or suffix the base rolls: what orbs add.
+    Affix,
+    /// A prefix or suffix only a Desecration reveals (Craft of Exile's
+    /// "Desecrated" influence); `lich` names the Abyssal lord of
+    /// Ulaman's, Amanamu's and Kurgal's own.
+    Desecrated { lich: Option<Lich> },
+    /// A corruption enchantment (a Vaal Orb's).
+    Corruption,
+    /// A Breach "otherworldly" mod (an Altered Collarbone may offer one).
+    Otherworldly,
+    /// Anything else (Breach's otherworldly mods, other mechanics').
+    Other,
+}
+
+/// The three Abyssal lords whose mods only desecration gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Lich {
+    Ulaman,
+    Amanamu,
+    Kurgal,
+}
+
+impl Lich {
+    pub fn name(self) -> &'static str {
+        match self {
+            Lich::Ulaman => "Ulaman",
+            Lich::Amanamu => "Amanamu",
+            Lich::Kurgal => "Kurgal",
+        }
+    }
+}
+
+/// Which bone desecrates an item (by its class's group, as Craft of
+/// Exile's simulator decides it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BoneSlot {
+    /// Weapons and quivers.
+    Jawbone,
+    /// Armour: body armours, helmets, gloves, boots, shields and foci.
+    Rib,
+    /// Amulets, rings and belts.
+    Collarbone,
+}
+
+/// The class Craft of Exile has for quivers (its group is armour's, but a
+/// jawbone desecrates them).
+const QUIVER_CLASS: u32 = 36;
 
 /// An essence as Craft of Exile has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +130,28 @@ impl CoeData {
         self.essences.iter().find(|e| e.item == item)
     }
 
+    /// The mod's kind (an orb's affix when Craft of Exile doesn't say).
+    pub fn kind_of(&self, mod_id: &str) -> ModKind {
+        self.mod_kinds
+            .get(mod_id)
+            .copied()
+            .unwrap_or(ModKind::Affix)
+    }
+
+    /// Which bone desecrates `base` (none: it can't be desecrated).
+    pub fn bone_slot(&self, base_id: &str) -> Option<BoneSlot> {
+        let class = *self.base_class.get(base_id)?;
+        if class == QUIVER_CLASS {
+            return Some(BoneSlot::Jawbone);
+        }
+        match self.class_group.get(&class)? {
+            1..=4 | 6 => Some(BoneSlot::Rib),
+            5 => Some(BoneSlot::Collarbone),
+            7 | 8 => Some(BoneSlot::Jawbone),
+            _ => None,
+        }
+    }
+
     /// The mods `essence` adds to `base` (none: it can't be used on it).
     pub fn essence_mods<'a>(&self, essence: &'a CoeEssence, base: &str) -> &'a [String] {
         self.base_class
@@ -93,7 +177,7 @@ pub fn data_path(page: &str) -> Option<(String, String)> {
 #[derive(Deserialize)]
 struct Raw {
     items: Entries<RawItem>,
-    mods: Entries<RawMod>,
+    mods: RawMods,
     #[serde(default)]
     modgroups: Option<Entries<RawGroup>>,
     #[serde(default)]
@@ -109,6 +193,14 @@ struct Raw {
 #[derive(Deserialize)]
 struct Entries<T> {
     entries: Vec<T>,
+}
+
+#[derive(Deserialize)]
+struct RawMods {
+    entries: Vec<RawMod>,
+    /// A corruption enchantment's id → its upgrade's (Craft of Exile's ids).
+    #[serde(default)]
+    corruption_upgrades: HashMap<String, u32>,
 }
 
 #[derive(Deserialize)]
@@ -134,6 +226,8 @@ struct RawClass {
     id: u32,
     #[serde(default)]
     class: Option<u32>,
+    #[serde(default)]
+    group: Option<u32>,
 }
 
 /// The essences: each one's item and type, and (by essence, then class)
@@ -160,6 +254,12 @@ struct RawGroup {
     id: u32,
     #[serde(default)]
     tags: Vec<u32>,
+    /// 1 prefix, 2 suffix, 5 corruption enchantment...
+    #[serde(default, rename = "type")]
+    kind: Option<u32>,
+    /// 6 the base's own; 1000 desecrated; others other mechanics'.
+    #[serde(default)]
+    influence: Option<u32>,
 }
 
 /// A tag; only those with a label are shown in game (the advanced copy's
@@ -214,6 +314,55 @@ pub fn parse(text: &str, patch: &str) -> Result<CoeData, String> {
     if class_mods.is_empty() {
         return Err("Craft of Exile's data has no mods for any class".into());
     }
+    let tag_keys: HashMap<u32, &str> = raw
+        .tags
+        .iter()
+        .flat_map(|t| &t.entries)
+        .map(|t| (t.id, t.key.as_str()))
+        .collect();
+    let group_kinds: HashMap<u32, ModKind> = raw
+        .modgroups
+        .iter()
+        .flat_map(|g| &g.entries)
+        .filter_map(|g| {
+            let kind = match (g.kind?, g.influence?) {
+                (1 | 2, 6) => ModKind::Affix,
+                (1 | 2, 1000) => ModKind::Desecrated {
+                    lich: g.tags.iter().find_map(|t| match *tag_keys.get(t)? {
+                        "ulaman_mod" => Some(Lich::Ulaman),
+                        "amanamu_mod" => Some(Lich::Amanamu),
+                        "kurgal_mod" => Some(Lich::Kurgal),
+                        _ => None,
+                    }),
+                },
+                (1 | 2, 1010) => ModKind::Otherworldly,
+                (5, _) => ModKind::Corruption,
+                _ => ModKind::Other,
+            };
+            Some((g.id, kind))
+        })
+        .collect();
+    let mod_kinds = raw
+        .mods
+        .entries
+        .iter()
+        .filter_map(|m| Some((m.key.clone(), *group_kinds.get(&m.group?)?)))
+        .collect();
+    let corruption_upgrades = raw
+        .mods
+        .corruption_upgrades
+        .iter()
+        .filter_map(|(from, to)| {
+            let from = keys.get(&from.parse::<u32>().ok()?)?;
+            Some(((*from).to_owned(), (*keys.get(to)?).to_owned()))
+        })
+        .collect();
+    let class_group = raw
+        .classes
+        .iter()
+        .flat_map(|c| &c.entries)
+        .filter_map(|c| Some((c.id, c.group?)))
+        .collect();
     let shown: HashMap<u32, &str> = raw
         .tags
         .iter()
@@ -290,6 +439,9 @@ pub fn parse(text: &str, patch: &str) -> Result<CoeData, String> {
         class_mods,
         mod_tags,
         essences,
+        mod_kinds,
+        class_group,
+        corruption_upgrades,
     })
 }
 

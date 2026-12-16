@@ -78,11 +78,13 @@ impl CoeClient {
         })
     }
 
-    /// The kept copy, unless it is from before mod tags or essences were
-    /// kept (then the data is fetched again).
+    /// The kept copy, unless it is from before mod tags, essences or mod
+    /// kinds were kept (then the data is fetched again).
     fn kept(&self) -> Option<Kept> {
         let kept: Kept = serde_json::from_str(&self.disk.read_file(FILE)?).ok()?;
-        (!kept.data.mod_tags.is_empty() && !kept.data.essences.is_empty()).then_some(kept)
+        let d = &kept.data;
+        (!d.mod_tags.is_empty() && !d.essences.is_empty() && !d.mod_kinds.is_empty())
+            .then_some(kept)
     }
 
     fn keep(&self, kept: &Kept) {
