@@ -144,7 +144,7 @@ const STATUSES: [(ListingStatus, &str); 4] = [
 pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status: &str) -> Outcome {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title("poe2-pricer settings")
-        .with_inner_size([560.0, 640.0])
+        .with_inner_size([560.0, 680.0])
         .with_min_inner_size([420.0, 360.0]);
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of("settings"),
@@ -317,6 +317,16 @@ pub(super) fn contents(
             ui.checkbox(
                 &mut c.restore_clipboard,
                 "Put back what was on the clipboard",
+            );
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(
+                &mut c.price_copied_items,
+                "Price items copied in the game (the market's copy button, Ctrl+C)",
+            )
+            .on_hover_text(
+                "When the game puts an item's text on the clipboard by itself, \
+                 the panel prices it: no hotkey needed",
             );
             ui.end_row();
             ui.label("");

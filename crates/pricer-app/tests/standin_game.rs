@@ -24,6 +24,9 @@
 //! - a switch to another window right after the press sends it nothing;
 //! - with nothing under the cursor the clipboard isn't written at all
 //!   (finding 19);
+//! - an item the game copies by itself (the market's copy button) is
+//!   priced, with no keys sent; chat text, or an item copied while another
+//!   program is in front, isn't;
 //! - the Market button shows over the game and hides within a moment once
 //!   another program is in front;
 //! - the panel and the Settings window draw (not a blank window);
@@ -700,7 +703,33 @@ fn the_overlay_against_a_stand_in_game() {
         format!("nothing copied: the clipboard wasn't written ({sequence} -> {after})"),
     );
 
-    // 8. The Market button: over the game, gone behind another program (egui
+    // 8. The game copies an item by itself (the trade market's copy button):
+    //    priced with no hotkey. The hotkey's own copies above weren't.
+    check(
+        !log(d).contains("copied in the game"),
+        "the hotkey's copies weren't priced a second time".into(),
+    );
+    let copies = COPIES[0].load(Ordering::SeqCst);
+    check(bring(game), "the game in front again".into());
+    set_clipboard(Some(game), RARE, None);
+    check(
+        wait_log(d, "copied in the game", 1, Duration::from_secs(3)),
+        "an item the game copied by itself was priced".into(),
+    );
+    check(
+        COPIES[0].load(Ordering::SeqCst) == copies,
+        "no keys sent for it".into(),
+    );
+    set_clipboard(Some(game), "a line from the chat", None);
+    check(bring(other), "the other window in front".into());
+    set_clipboard(Some(other), UNIQUE, None);
+    std::thread::sleep(Duration::from_millis(800));
+    check(
+        log(d).matches("copied in the game").count() == 1,
+        "chat text, and an item copied in another program, weren't priced".into(),
+    );
+
+    // 9. The Market button: over the game, gone behind another program (egui
     // closes its window, so "hidden" is no visible button window).
     let button = |visible: bool| {
         windows_of(pid)
@@ -728,7 +757,7 @@ fn the_overlay_against_a_stand_in_game() {
     );
     drop(app);
 
-    // 9. A first start: no config, so the Settings open (and draw).
+    // 10. A first start: no config, so the Settings open (and draw).
     let fresh = tempfile::tempdir().unwrap();
     let first = overlay(fresh.path(), None);
     let settings = wait_for(Duration::from_secs(20), || {
