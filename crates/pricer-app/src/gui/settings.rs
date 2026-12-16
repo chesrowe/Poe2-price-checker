@@ -359,6 +359,12 @@ pub(super) fn contents(
             );
             ui.end_row();
             ui.label("");
+            ui.checkbox(
+                &mut c.campaign_button,
+                "Show the Campaign button (drag it to move it)",
+            );
+            ui.end_row();
+            ui.label("");
             ui.checkbox(&mut c.game_look, "Use the game's fonts and tooltip frames")
                 .on_hover_text("Read from the game's files, like the icons. Off: the plain look.");
             ui.end_row();

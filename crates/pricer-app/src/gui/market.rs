@@ -168,16 +168,42 @@ pub enum MarketUse {
     RemoveLive(u64),
     /// Open this in the browser.
     Open(String),
-    /// Open or close the campaign tracker.
-    Campaign,
     /// Open or close the Trader (PoB's "Trade for these items").
     Trader,
     /// Open the Settings (the gear in the Market window's title bar).
     Settings,
 }
 
-/// The button window's title, to find it (its style is set by hand).
-pub const BUTTON_TITLE: &str = "poe2-pricer market button";
+/// A floating button over the game: its own small always-on-top window.
+pub struct Floating {
+    /// The window's title, to find it (its style is set by hand).
+    pub title: &'static str,
+    /// egui's name for its window.
+    pub id: &'static str,
+    pub label: &'static str,
+    pub tip: &'static str,
+    /// The tip while it shows a count (favourites moved).
+    pub tip_news: &'static str,
+}
+
+/// The "Market" button, for Market at a glance.
+pub const MARKET_BUTTON: Floating = Floating {
+    title: "poe2-pricer market button",
+    id: "market-button",
+    label: "Market",
+    tip: "Market at a glance (drag to move)",
+    tip_news: "Market at a glance: favourites moved (drag to move)",
+};
+
+/// The "Campaign" button, for the campaign tracker.
+pub const CAMPAIGN_BUTTON: Floating = Floating {
+    title: "poe2-pricer campaign button",
+    id: "campaign-button",
+    label: "Campaign",
+    tip: "The campaign's rewards you can miss, and its quest items (drag to move)",
+    tip_news: "The campaign's rewards you can miss, and its quest items (drag to move)",
+};
+
 const BUTTON_SIZE: [f32; 2] = [92.0, 30.0];
 /// A tab's answer is asked for again once this old.
 const STALE: Duration = Duration::from_secs(3600);
@@ -237,8 +263,6 @@ pub struct Market {
     /// The settings `boards` were asked with: another league or display
     /// currency drops them (see [`Market::use_settings`]).
     pub boards_for: BoardsFor,
-    /// The button, while it is being dragged.
-    pub grab: Option<super::win::Grab>,
 }
 
 /// The settings a board depends on: the league it is of, and the currency
@@ -276,7 +300,6 @@ impl Market {
             history: History::default(),
             filter: String::new(),
             boards: HashMap::new(),
-            grab: None,
         }
     }
 
@@ -547,12 +570,19 @@ pub struct ButtonUse {
     pub ppp: f32,
 }
 
-/// The "Market" button: its own small always-on-top window at `at`. A click
-/// opens or closes the market; a drag moves it.
-pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) -> ButtonUse {
+/// A floating button (`which`): its own small always-on-top window at
+/// `at`. A click opens or closes its window; a drag moves it. `alerts` is a
+/// count shown on it (0: none).
+pub fn button(
+    ctx: &egui::Context,
+    which: &Floating,
+    at: (i32, i32),
+    open: bool,
+    alerts: usize,
+) -> ButtonUse {
     let zoom = ctx.zoom_factor();
     let builder = egui::ViewportBuilder::default()
-        .with_title(BUTTON_TITLE)
+        .with_title(which.title)
         .with_decorations(false)
         .with_transparent(true)
         .with_always_on_top()
@@ -563,10 +593,10 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) ->
         // Its place is kept in unscaled points, so the UI scale doesn't
         // move it.
         .with_position([at.0 as f32 / zoom, at.1 as f32 / zoom]);
-    let id = egui::ViewportId::from_hash_of("market-button");
+    let id = egui::ViewportId::from_hash_of(which.id);
     // egui sizes a window from its builder only when that changes: a new
     // UI scale resizes it here.
-    let scaled_at = egui::Id::unique("market-button-zoom");
+    let scaled_at = egui::Id::unique((which.id, "zoom"));
     if ctx.data(|d| d.get_temp::<f32>(scaled_at)) != Some(zoom) {
         ctx.send_viewport_cmd_to(id, egui::ViewportCommand::InnerSize(BUTTON_SIZE.into()));
         ctx.data_mut(|d| d.insert_temp(scaled_at, zoom));
@@ -581,13 +611,13 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) ->
                 let response = ui
                     .interact(
                         rect,
-                        ui.scope_id().with("market"),
+                        ui.scope_id().with(which.id),
                         egui::Sense::click_and_drag(),
                     )
                     .on_hover_text(if alerts > 0 {
-                        "Market at a glance: favourites moved (drag to move)"
+                        which.tip_news
                     } else {
-                        "Market at a glance (drag to move)"
+                        which.tip
                     });
                 // The game's HUD button when its art is there, else a
                 // plain gold-edged one.
@@ -616,7 +646,7 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) ->
                 ui.painter().text(
                     rect.center() - egui::vec2(0.0, lift),
                     egui::Align2::CENTER_CENTER,
-                    "Market",
+                    which.label,
                     font,
                     PRICE,
                 );
@@ -751,13 +781,6 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             if ui.selectable_label(picked(LIVE), label).clicked() {
                 m.show_tab(LIVE);
             }
-        }
-        if ui
-            .button("Campaign")
-            .on_hover_text("The campaign's rewards you can miss, and its quest items")
-            .clicked()
-        {
-            used = Some(MarketUse::Campaign);
         }
         if ui
             .button("Trade for items")

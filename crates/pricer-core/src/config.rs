@@ -41,6 +41,8 @@ pub struct Config {
     pub wait_for_search: bool,
     /// Show the "Market" button, which opens "Market at a glance".
     pub market_button: bool,
+    /// Show the "Campaign" button, which opens the campaign tracker.
+    pub campaign_button: bool,
     /// Draw the panel with the game's own fonts and tooltip frames (read
     /// from its files, like the icons); off, or without them, egui's own.
     pub game_look: bool,
@@ -55,6 +57,10 @@ pub struct Config {
     /// the button to change it.
     pub market_x: i32,
     pub market_y: i32,
+    /// Where the Campaign button sits (its top left, in points); drag it
+    /// to change it.
+    pub campaign_x: i32,
+    pub campaign_y: i32,
     /// Where the price panel opens (its top left, in screen pixels); drag
     /// its title row to change it.
     pub panel_x: i32,
@@ -123,6 +129,7 @@ impl Default for Config {
             collapse_listings: true,
             wait_for_search: true,
             market_button: true,
+            campaign_button: true,
             game_look: true,
             ui_scale_pct: 100,
             waystone_avoid: crate::waystone::AVOID
@@ -135,6 +142,8 @@ impl Default for Config {
                 .collect(),
             market_x: 16,
             market_y: 240,
+            campaign_x: 16,
+            campaign_y: 276,
             panel_x: 1300,
             panel_y: 120,
             market_window_x: 400,
@@ -209,6 +218,10 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("market_button", "the Market button, for Market at a glance"),
     (
+        "campaign_button",
+        "the Campaign button, for the campaign tracker",
+    ),
+    (
         "game_look",
         "the game's fonts and tooltip frames (from its files)",
     ),
@@ -218,6 +231,11 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("market_x", "where the Market button is; drag it to move it"),
     ("market_y", ""),
+    (
+        "campaign_x",
+        "where the Campaign button is; drag it to move it",
+    ),
+    ("campaign_y", ""),
     (
         "panel_x",
         "where the price panel opens (pixels); drag its title to move it",
@@ -563,12 +581,15 @@ mod tests {
             collapse_listings: false,
             wait_for_search: false,
             market_button: false,
+            campaign_button: false,
             game_look: false,
             ui_scale_pct: 150,
             waystone_avoid: vec!["Monsters are Armoured".into()],
             waystone_want: Vec::new(),
             market_x: 900,
             market_y: -30,
+            campaign_x: 40,
+            campaign_y: 700,
             panel_x: -1500,
             panel_y: 40,
             market_window_x: -1200,
