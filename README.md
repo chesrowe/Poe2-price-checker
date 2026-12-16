@@ -814,6 +814,7 @@ key (`alert_move_pct: invalid type …`).
 | `ui_scale_pct` | `100` | How big the panel, the Settings, the Market (and its button) and the crafting window are drawn, 50 to 300 percent; "UI scale" in Settings |
 | `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
+| `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
 | `panel_x`, `panel_y` | `1300`, `120` | Where the price panel opens (its top left, in pixels; kept on the nearest screen); dragging its title sets them. (`overlay_timeout_secs`, from before the panel closed only by its x, is read and dropped.) |
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |

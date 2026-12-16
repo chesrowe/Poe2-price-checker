@@ -1944,9 +1944,15 @@ impl App {
             self.market_button = None;
             self.market.grab = None;
         }
-        let saved = (config.market_window_x, config.market_window_y);
+        let saved = [
+            config.market_window_x,
+            config.market_window_y,
+            config.market_window_width,
+            config.market_window_height,
+        ];
         if self.market.open
-            && let Some(used) = market::window(ctx, saved, &mut self.market, &mut self.icons)
+            && let Some(used) =
+                market::window(ctx, (saved[0], saved[1]), &mut self.market, &mut self.icons)
         {
             self.market_use(used);
         }
@@ -1963,11 +1969,13 @@ impl App {
         self.save_baselines();
     }
 
-    /// Opens the Market's window where it was last left (kept on the
-    /// screen nearest it), and saves where it is moved to: once the mouse
-    /// button is let go, so a drag is saved once (and not while it is
-    /// minimized or maximized).
-    fn keep_market_place(&mut self, saved: (i32, i32)) {
+    /// Opens the Market's window where it was last left, at the size it
+    /// was last given (kept on the screen nearest it), and saves where it
+    /// is moved to and how big it is made: once the mouse button is let
+    /// go, so a drag is saved once (and not while it is minimized or
+    /// maximized). `saved` is x, y, width, height in pixels; a width or
+    /// height of 0 keeps the window's own size.
+    fn keep_market_place(&mut self, saved: [i32; 4]) {
         if !self.market.open {
             self.market_window = None;
             return;
@@ -1977,21 +1985,30 @@ impl App {
                 return;
             };
             self.market_window = Some(window);
-            let area = win::work_area_at(saved.0, saved.1).or_else(|| win::work_area_of(window));
-            let size = win::window_size(window).unwrap_or((540, 620));
-            let at = area.map_or(saved, |area| win::keep_inside(saved, size, area));
-            win::move_to(window, at);
-            if at != saved {
-                self.save_market_window_position(at);
-            }
+            let [x, y, w, h] = saved;
+            let mut size = if w > 0 && h > 0 {
+                (w, h)
+            } else {
+                win::window_size(window).unwrap_or((540, 620))
+            };
+            let area = win::work_area_at(x, y).or_else(|| win::work_area_of(window));
+            let at = match area {
+                Some(area) => {
+                    size.0 = size.0.min(area.right - area.left);
+                    size.1 = size.1.min(area.bottom - area.top);
+                    win::keep_inside((x, y), size, area)
+                }
+                None => (x, y),
+            };
+            win::place(window, at.0, at.1, size.0, size.1);
             return;
         };
-        if let Some(at) = win::window_at(window)
-            && at != saved
+        if let (Some((x, y)), Some((w, h))) = (win::window_at(window), win::window_size(window))
+            && [x, y, w, h] != saved
             && win::is_restored(window)
             && !win::primary_button_down()
         {
-            self.save_market_window_position(at);
+            self.save_market_window_place([x, y, w, h]);
         }
     }
 
@@ -2181,10 +2198,12 @@ impl App {
         });
     }
 
-    fn save_market_window_position(&mut self, (x, y): (i32, i32)) {
+    fn save_market_window_place(&mut self, [x, y, w, h]: [i32; 4]) {
         self.change_config("the Market window's place", |c| {
             c.market_window_x = x;
             c.market_window_y = y;
+            c.market_window_width = w;
+            c.market_window_height = h;
         });
     }
 
