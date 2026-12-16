@@ -17,6 +17,7 @@ mod craft;
 mod harness;
 mod look;
 mod market;
+mod menu;
 mod panel;
 mod passives;
 mod preview;
@@ -131,7 +132,7 @@ struct Shared {
     config: Mutex<Config>,
     hotkey_id: AtomicU32,
     /// The game (or one of our windows) is the foreground window: the
-    /// Market button shows only then.
+    /// menu button shows only then.
     game_in_front: AtomicBool,
     /// The game's passive tree is open, as its key tells
     /// (`passive_tree_key`): the Next passives window follows it.
@@ -264,10 +265,16 @@ struct App {
     /// The saved POESESSID, for live alerts (`session::load`).
     session: Option<pricer_net::live::Session>,
     next_alert: u64,
-    /// The Market button's window and drag.
-    market_button: Floating,
-    /// The Campaign button's.
-    campaign_button: Floating,
+    /// The menu button's window and drag.
+    menu_button: Floating,
+    /// The menu's list is open.
+    menu_open: bool,
+    /// A row of the list drawn in the panel (a harness run), done after
+    /// drawing.
+    menu_clicked: Option<menu::Entry>,
+    /// The mouse button was down last look (a new press outside the
+    /// button and the list closes the list).
+    menu_pressed: bool,
     /// A click in the Market drawn in the panel, done after drawing.
     market_clicked: Option<market::MarketUse>,
     /// The panel, while its title is being dragged.
@@ -434,8 +441,10 @@ impl App {
             checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
-            market_button: Floating::default(),
-            campaign_button: Floating::default(),
+            menu_button: Floating::default(),
+            menu_open: false,
+            menu_clicked: None,
+            menu_pressed: false,
             market_clicked: None,
             panel_grab: None,
             settings_clicked: None,
@@ -977,6 +986,11 @@ impl App {
             .map(str::to_owned);
         let import_signed_in = self.importer.account.is_some();
         let import_busy = self.importer.busy();
+        let menu_rows = self
+            .open
+            .as_ref()
+            .is_some_and(|o| matches!(o.content, Content::Menu))
+            .then(|| self.menu_rows());
         let Some(open) = self.open.as_mut() else {
             return;
         };
@@ -1078,6 +1092,20 @@ impl App {
                             if gear {
                                 self.market_clicked = Some(market::MarketUse::Settings);
                             }
+                            return None;
+                        }
+                        if let Some(rows) = &menu_rows {
+                            panel::drag_title(ui, egui::RichText::new("Menu").strong().size(15.0));
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            // The button as it shows over the game (twice
+                            // its size), to look at in a harness picture.
+                            let size = egui::Vec2::from(menu::BUTTON_SIZE) * 2.0;
+                            let (rect, response) =
+                                ui.allocate_exact_size(size, egui::Sense::hover());
+                            menu::paint_button(ui, rect, &response, false);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            self.menu_clicked = menu::contents(ui, rows);
                             return None;
                         }
                         if matches!(open.content, Content::Trader) {
@@ -1698,6 +1726,9 @@ impl eframe::App for App {
         if let Some(used) = self.market_clicked.take() {
             self.market_use(used);
         }
+        if let Some(entry) = self.menu_clicked.take() {
+            self.menu_pick(entry);
+        }
         // `preview --live` (a stand-in site only) presses "Live alert" with a
         // made-up session once the trade search is in, then shows the Live tab.
         if self.preview.as_ref().is_some_and(|p| p.job().live)
@@ -1754,6 +1785,7 @@ impl eframe::App for App {
                     Content::Craft => self.craft.settled(),
                     Content::Campaign => self.campaign.settled(),
                     Content::Trader => self.trader.settled(),
+                    Content::Menu => true,
                     Content::Passives => self.passives.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
@@ -1775,6 +1807,7 @@ impl eframe::App for App {
             harness.frame(self, &ctx);
             self.harness = Some(harness);
         }
+        self.show_menu(&ctx);
         self.show_market(&ctx);
         self.show_craft(&ctx);
         self.show_campaign(&ctx);
@@ -1984,32 +2017,11 @@ impl App {
         }
     }
 
-    /// The Campaign button (unless turned off, and only while the game or
-    /// one of our windows is in front) and the campaign tracker's window,
-    /// while open.
+    /// The campaign tracker's window, while open.
     fn show_campaign(&mut self, ctx: &egui::Context) {
         // A preview or harness run shows the tracker in the panel.
         if self.preview.is_some() || self.harness.is_some() {
             return;
-        }
-        let config = self.config();
-        let shown = config.campaign_button && self.shared.game_in_front.load(Ordering::Relaxed);
-        let used = self.campaign_button.show(
-            ctx,
-            shown,
-            &market::CAMPAIGN_BUTTON,
-            (config.campaign_x, config.campaign_y),
-            self.campaign.open,
-            0,
-        );
-        if used.clicked {
-            self.campaign.open = !self.campaign.open;
-        }
-        if let Some((x, y)) = used.dropped {
-            self.change_config("the Campaign button's place", |c| {
-                c.campaign_x = x;
-                c.campaign_y = y;
-            });
         }
         self.campaign.notice_open();
         if !self.campaign.open {
@@ -2079,9 +2091,8 @@ impl App {
         }
     }
 
-    /// The Market button (unless turned off, and only while the game or one
-    /// of our windows is in front) and, when open, the market window; asks
-    /// for the tab shown when it has no answer yet.
+    /// The market window, when open; asks for the tab shown when it has no
+    /// answer yet.
     fn show_market(&mut self, ctx: &egui::Context) {
         let config = self.config();
         if self.market.favourites != config.market_favourites
@@ -2106,23 +2117,6 @@ impl App {
         // now and then to see whether one is due.
         if config.alert_move_pct > 0 && !config.market_favourites.is_empty() {
             ctx.request_repaint_after(ALERT_WAKE);
-        }
-        let shown = config.market_button && self.shared.game_in_front.load(Ordering::Relaxed);
-        let news =
-            self.market.moves.len() + self.market.live.iter().map(|a| a.unseen).sum::<usize>();
-        let used = self.market_button.show(
-            ctx,
-            shown,
-            &market::MARKET_BUTTON,
-            (config.market_x, config.market_y),
-            self.market.open,
-            news,
-        );
-        if used.clicked {
-            self.market.open = !self.market.open;
-        }
-        if let Some((x, y)) = used.dropped {
-            self.save_market_position(x, y);
         }
         let saved = [
             config.market_window_x,
@@ -2371,7 +2365,7 @@ impl App {
         }
     }
 
-    /// Keeps where the Market button was dragged to, in the config file.
+    /// Keeps where the panel was dragged to, in the config file.
     fn save_panel_position(&mut self, (x, y): (i32, i32)) {
         self.change_config("the panel's place", |c| {
             c.panel_x = x;
@@ -2388,11 +2382,146 @@ impl App {
         });
     }
 
-    fn save_market_position(&mut self, x: i32, y: i32) {
-        self.change_config("the Market button's place", |c| {
-            c.market_x = x;
-            c.market_y = y;
+    fn save_menu_position(&mut self, x: i32, y: i32) {
+        self.change_config("the menu button's place", |c| {
+            c.menu_x = x;
+            c.menu_y = y;
         });
+    }
+
+    /// The favourites moved and live listings not yet seen: the count on
+    /// the menu button and its Market row.
+    fn market_news(&self) -> usize {
+        self.market.moves.len() + self.market.live.iter().map(|a| a.unseen).sum::<usize>()
+    }
+
+    /// The menu's rows, as the windows are now.
+    fn menu_rows(&self) -> Vec<menu::Row> {
+        menu::Entry::ALL
+            .into_iter()
+            .map(|entry| {
+                let (open, enabled, news) = match entry {
+                    menu::Entry::Market => (self.market.open, true, self.market_news()),
+                    menu::Entry::Campaign => (self.campaign.open, true, 0),
+                    menu::Entry::Trader => (self.trader.open, true, 0),
+                    menu::Entry::Craft => (self.craft.open, self.craft.has_item(), 0),
+                    menu::Entry::Passives => (self.passives.open, true, 0),
+                    menu::Entry::Settings => (self.settings.is_some(), true, 0),
+                };
+                menu::Row {
+                    entry,
+                    open,
+                    enabled,
+                    news,
+                }
+            })
+            .collect()
+    }
+
+    /// Opens the window a menu row names, or closes it when open (the
+    /// Settings come to the front instead). A harness run draws the window
+    /// in the panel, opened.
+    fn menu_pick(&mut self, entry: menu::Entry) {
+        self.menu_open = false;
+        if self.harness.is_some() {
+            let content = match entry {
+                menu::Entry::Market => {
+                    self.market.open = true;
+                    Content::Market
+                }
+                menu::Entry::Campaign => {
+                    self.campaign.open = true;
+                    Content::Campaign
+                }
+                menu::Entry::Trader => {
+                    self.trader.open = true;
+                    Content::Trader
+                }
+                menu::Entry::Craft => {
+                    self.craft.open = true;
+                    Content::Craft
+                }
+                menu::Entry::Passives => {
+                    self.passives.open = true;
+                    Content::Passives
+                }
+                menu::Entry::Settings => {
+                    self.open_settings();
+                    Content::Settings
+                }
+            };
+            if let Some(open) = self.open.as_mut() {
+                open.content = content;
+            }
+            return;
+        }
+        match entry {
+            menu::Entry::Market => self.market.open = !self.market.open,
+            menu::Entry::Campaign => self.campaign.open = !self.campaign.open,
+            menu::Entry::Trader => self.trader.open = !self.trader.open,
+            menu::Entry::Craft => self.craft.open = !self.craft.open,
+            menu::Entry::Passives => self.passives.open = !self.passives.open,
+            menu::Entry::Settings => self.open_settings(),
+        }
+    }
+
+    /// The menu button (unless turned off, and only while the game or one
+    /// of our windows is in front) and, while open, its list of windows.
+    fn show_menu(&mut self, ctx: &egui::Context) {
+        // A preview or harness run draws the list in the panel.
+        if self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let config = self.config();
+        let shown = config.menu_button && self.shared.game_in_front.load(Ordering::Relaxed);
+        let at = (config.menu_x, config.menu_y);
+        let news = self.market_news();
+        let used = self
+            .menu_button
+            .show(ctx, shown, &menu::MENU_BUTTON, at, self.menu_open, news);
+        if used.clicked {
+            self.menu_open = !self.menu_open;
+        }
+        if let Some((x, y)) = used.dropped {
+            self.menu_open = false;
+            self.save_menu_position(x, y);
+        }
+        if !shown || self.menu_button.grab.is_some() {
+            self.menu_open = false;
+        }
+        if !self.menu_open {
+            self.menu_pressed = false;
+            return;
+        }
+        let rows = self.menu_rows();
+        if let Some(entry) = menu::list(ctx, at, &rows) {
+            self.menu_pick(entry);
+            return;
+        }
+        // A press anywhere else (the game, another window) closes it: the
+        // list never has the keyboard, so egui can't tell it lost focus.
+        let pressed = win::primary_button_down();
+        if pressed && !self.menu_pressed {
+            let rects: Vec<_> = [self.menu_button.window, win::find(menu::LIST_TITLE)]
+                .into_iter()
+                .flatten()
+                .filter_map(|w| {
+                    let (x, y) = win::window_at(w)?;
+                    let (width, height) = win::window_size(w)?;
+                    Some((x, y, width, height))
+                })
+                .collect();
+            if menu::outside(win::cursor(), &rects) {
+                self.menu_open = false;
+            }
+        }
+        self.menu_pressed = pressed;
+        if self.menu_open {
+            if let Some(list) = win::find(menu::LIST_TITLE) {
+                win::set_styles(list, true);
+            }
+            ctx.request_repaint_after(MENU_LOOK_EVERY);
+        }
     }
 
     /// Changes the config (`what` names it, for the log) and saves it; an
@@ -2647,8 +2776,10 @@ const SETTINGS_HEIGHT: f32 = 680.0;
 /// one is 2048 points tall).
 const CRAFT_PANEL_HEIGHT: f32 = 1500.0;
 
-/// A floating button over the game (the Market's, the Campaign's): its
-/// window, once found (to keep it from taking the keyboard from the game),
+/// How often an open menu looks for a press outside it.
+const MENU_LOOK_EVERY: Duration = Duration::from_millis(80);
+
+/// A floating button over the game (the menu's): its window, once found (to keep it from taking the keyboard from the game),
 /// and its drag.
 #[derive(Default)]
 struct Floating {
@@ -2671,7 +2802,7 @@ impl Floating {
         &mut self,
         ctx: &egui::Context,
         shown: bool,
-        which: &market::Floating,
+        which: &menu::Floating,
         at: (i32, i32),
         open: bool,
         alerts: usize,
@@ -2684,7 +2815,7 @@ impl Floating {
             self.grab = None;
             return out;
         }
-        let used = market::button(ctx, which, at, open, alerts);
+        let used = menu::button(ctx, which, at, open, alerts);
         out.clicked = used.clicked;
         if self.window.is_none() {
             self.window = win::find(which.title);
@@ -2714,7 +2845,7 @@ impl Floating {
 const FRONT_EVERY: Duration = Duration::from_millis(250);
 
 /// Watches which window is in front and wakes the UI when the game (or one
-/// of ours) comes to the front or leaves it, so the Market button follows.
+/// of ours) comes to the front or leaves it, so the menu button follows.
 /// Frames are drawn only on a change, not each look.
 fn spawn_front_thread(shared: Arc<Shared>, ctx: egui::Context) {
     let spawned = std::thread::Builder::new()
@@ -2730,7 +2861,7 @@ fn spawn_front_thread(shared: Arc<Shared>, ctx: egui::Context) {
             }
         });
     if let Err(e) = spawned {
-        tracing::error!(error = %e, "could not watch the foreground window; the Market button stays hidden");
+        tracing::error!(error = %e, "could not watch the foreground window; the menu button stays hidden");
     }
 }
 

@@ -104,7 +104,7 @@ pub fn use_exe_icon(window: Window) -> bool {
     set
 }
 
-/// The top-level window with this exact title (one of ours: the Market button).
+/// The top-level window with this exact title (one of ours: the menu button).
 pub fn find(title: &str) -> Option<Window> {
     let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
     // SAFETY: a valid, nul-terminated title.

@@ -27,7 +27,7 @@
 //! - an item the game copies by itself (the market's copy button) is
 //!   priced, with no keys sent; chat text, or an item copied while another
 //!   program is in front, isn't;
-//! - the Market button shows over the game and hides within a moment once
+//! - the menu button shows over the game and hides within a moment once
 //!   another program is in front;
 //! - the panel and the Settings window draw (not a blank window);
 //! - a first start with no config opens the Settings.
@@ -511,8 +511,8 @@ fn the_overlay_against_a_stand_in_game() {
         d.join("config.toml"),
         format!(
             "contact_email = \"tester@example.com\"\nleague = \"Standard\"\nhotkey = \"{HOTKEY}\"\n\
-             window_title = \"{GAME_TITLE}\"\nrestore_clipboard = true\nmarket_button = true\n\
-             game_look = false\ngame_dir = {:?}\npanel_x = {}\npanel_y = {}\nmarket_x = {}\nmarket_y = {}\n",
+             window_title = \"{GAME_TITLE}\"\nrestore_clipboard = true\nmenu_button = true\n\
+             game_look = false\ngame_dir = {:?}\npanel_x = {}\npanel_y = {}\nmenu_x = {}\nmenu_y = {}\n",
             d.join("no-game").display().to_string(),
             area.left + 700,
             area.top + 40,
@@ -729,23 +729,23 @@ fn the_overlay_against_a_stand_in_game() {
         "chat text, and an item copied in another program, weren't priced".into(),
     );
 
-    // 9. The Market button: over the game, gone behind another program (egui
+    // 9. The menu button: over the game, gone behind another program (egui
     // closes its window, so "hidden" is no visible button window).
     let button = |visible: bool| {
         windows_of(pid)
             .iter()
-            .any(|(_, t, v)| t == "poe2-pricer market button" && *v)
+            .any(|(_, t, v)| t == "poe2-pricer menu button" && *v)
             == visible
     };
     check(bring(game), "the game in front again".into());
     check(
         wait_for(Duration::from_secs(3), || button(true)),
-        "the Market button shows over the game".into(),
+        "the menu button shows over the game".into(),
     );
     check(bring(other), "the other window in front".into());
     let hid = Instant::now();
     let gone = wait_for(Duration::from_secs(2), || button(false));
-    check(gone, format!("the Market button hid ({:?})", hid.elapsed()));
+    check(gone, format!("the menu button hid ({:?})", hid.elapsed()));
     check(
         hid.elapsed() < Duration::from_millis(600),
         format!("within a moment: {:?}", hid.elapsed()),
@@ -753,7 +753,7 @@ fn the_overlay_against_a_stand_in_game() {
     check(bring(game), "the game in front again".into());
     check(
         wait_for(Duration::from_secs(2), || button(true)),
-        "the Market button back over the game".into(),
+        "the menu button back over the game".into(),
     );
     drop(app);
 

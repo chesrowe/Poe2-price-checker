@@ -39,10 +39,9 @@ pub struct Config {
     /// Rare, magic and normal items and gems wait for Search instead of
     /// being searched at once (EE2's "smart initial search").
     pub wait_for_search: bool,
-    /// Show the "Market" button, which opens "Market at a glance".
-    pub market_button: bool,
-    /// Show the "Campaign" button, which opens the campaign tracker.
-    pub campaign_button: bool,
+    /// Show the floating menu button, which opens the app's windows
+    /// (Market at a glance, the campaign tracker, the Trader...).
+    pub menu_button: bool,
     /// Draw the panel with the game's own fonts and tooltip frames (read
     /// from its files, like the icons); off, or without them, egui's own.
     pub game_look: bool,
@@ -53,14 +52,10 @@ pub struct Config {
     /// for the waystone check; clicking a mod's mark in the panel moves it.
     pub waystone_avoid: Vec<String>,
     pub waystone_want: Vec<String>,
-    /// Where the button sits on the screen (its top left, in points); drag
-    /// the button to change it.
-    pub market_x: i32,
-    pub market_y: i32,
-    /// Where the Campaign button sits (its top left, in points); drag it
-    /// to change it.
-    pub campaign_x: i32,
-    pub campaign_y: i32,
+    /// Where the menu button sits on the screen (its top left, in
+    /// points); drag the button to change it.
+    pub menu_x: i32,
+    pub menu_y: i32,
     /// Where the price panel opens (its top left, in screen pixels); drag
     /// its title row to change it.
     pub panel_x: i32,
@@ -134,8 +129,7 @@ impl Default for Config {
             game_dir: String::new(),
             collapse_listings: true,
             wait_for_search: true,
-            market_button: true,
-            campaign_button: true,
+            menu_button: true,
             game_look: true,
             ui_scale_pct: 100,
             waystone_avoid: crate::waystone::AVOID
@@ -146,10 +140,8 @@ impl Default for Config {
                 .iter()
                 .map(|s| (*s).to_owned())
                 .collect(),
-            market_x: 16,
-            market_y: 240,
-            campaign_x: 16,
-            campaign_y: 276,
+            menu_x: 16,
+            menu_y: 240,
             panel_x: 1300,
             panel_y: 120,
             market_window_x: 400,
@@ -193,8 +185,21 @@ pub const UI_SCALE_PCT: std::ops::RangeInclusive<u32> = 50..=300;
 const ALIGN_UP_TO: usize = 40;
 
 /// Keys an older version wrote, read without a word and dropped on the next
-/// save: `overlay_timeout_secs` (the panel now closes only by its x).
-const RETIRED: &[&str] = &["overlay_timeout_secs"];
+/// save: `overlay_timeout_secs` (the panel now closes only by its x); the
+/// Market and Campaign buttons' (one menu button since: see [`MOVED`]).
+const RETIRED: &[&str] = &[
+    "overlay_timeout_secs",
+    "market_button",
+    "campaign_button",
+    "market_x",
+    "market_y",
+    "campaign_x",
+    "campaign_y",
+];
+
+/// Retired keys whose value a new key takes when the file has no value of
+/// its own for it: the menu button sits where the Market button was.
+const MOVED: &[(&str, &str)] = &[("market_x", "menu_x"), ("market_y", "menu_y")];
 
 /// The comment written beside each key in the config file, in file order.
 /// Every serialized key has exactly one row (a test holds them together).
@@ -224,10 +229,9 @@ const KEYS: &[(&str, &str)] = &[
         "wait_for_search",
         "rare/magic/normal items and gems wait for Search",
     ),
-    ("market_button", "the Market button, for Market at a glance"),
     (
-        "campaign_button",
-        "the Campaign button, for the campaign tracker",
+        "menu_button",
+        "the menu button: Market, Campaign, Trader, Settings...",
     ),
     (
         "game_look",
@@ -237,13 +241,8 @@ const KEYS: &[(&str, &str)] = &[
         "ui_scale_pct",
         "how big the app is drawn, 50 to 300 percent",
     ),
-    ("market_x", "where the Market button is; drag it to move it"),
-    ("market_y", ""),
-    (
-        "campaign_x",
-        "where the Campaign button is; drag it to move it",
-    ),
-    ("campaign_y", ""),
+    ("menu_x", "where the menu button is; drag it to move it"),
+    ("menu_y", ""),
     (
         "panel_x",
         "where the price panel opens (pixels); drag its title to move it",
@@ -339,8 +338,23 @@ pub struct Parsed {
 impl Config {
     /// Reads a config from TOML text. Missing keys take their defaults.
     pub fn from_toml(text: &str) -> Result<Parsed, ConfigError> {
-        let table: toml::Table =
+        let mut table: toml::Table =
             toml::from_str(text).map_err(|e| ConfigError::Syntax(e.message().to_owned()))?;
+        for (old, new) in MOVED {
+            if !table.contains_key(*new)
+                && let Some(value) = table.get(*old).cloned()
+            {
+                table.insert((*new).to_owned(), value);
+            }
+        }
+        // Both buttons hidden: the menu button that replaced them too.
+        if !table.contains_key("menu_button")
+            && ["market_button", "campaign_button"]
+                .iter()
+                .all(|k| table.get(*k).and_then(toml::Value::as_bool) == Some(false))
+        {
+            table.insert("menu_button".to_owned(), toml::Value::Boolean(false));
+        }
         let unknown_keys = table
             .keys()
             .filter(|k| !KEYS.iter().any(|(key, _)| key == k) && !RETIRED.contains(&k.as_str()))
@@ -604,16 +618,13 @@ mod tests {
             game_dir: "D:/Games/Path of Exile 2".into(),
             collapse_listings: false,
             wait_for_search: false,
-            market_button: false,
-            campaign_button: false,
+            menu_button: false,
             game_look: false,
             ui_scale_pct: 150,
             waystone_avoid: vec!["Monsters are Armoured".into()],
             waystone_want: Vec::new(),
-            market_x: 900,
-            market_y: -30,
-            campaign_x: 40,
-            campaign_y: 700,
+            menu_x: 900,
+            menu_y: -30,
             panel_x: -1500,
             panel_y: 40,
             market_window_x: -1200,
@@ -664,6 +675,27 @@ overlay_timeout_secs = 8
     }
 
     #[test]
+    fn the_menu_button_takes_the_market_button_s_place() {
+        let old = "market_button = true\ncampaign_button = false\nmarket_x = -900\nmarket_y = 300\ncampaign_x = 5\ncampaign_y = 6\n";
+        let parsed = Config::from_toml(old).unwrap();
+        assert!(parsed.unknown_keys.is_empty(), "{:?}", parsed.unknown_keys);
+        let c = &parsed.config;
+        assert_eq!((c.menu_x, c.menu_y, c.menu_button), (-900, 300, true));
+        let saved = c.to_toml();
+        for gone in ["market_button", "campaign_x", "market_x"] {
+            assert!(!saved.contains(gone), "{gone} in\n{saved}");
+        }
+        // The new keys win once there.
+        let both = Config::from_toml("market_x = 1\nmenu_x = 2\n").unwrap();
+        assert_eq!(both.config.menu_x, 2);
+        // Both old buttons hidden: so is the menu button; one hidden isn't.
+        let hidden = "market_button = false\ncampaign_button = false\n";
+        assert!(!Config::from_toml(hidden).unwrap().config.menu_button);
+        let one = "market_button = false\n";
+        assert!(Config::from_toml(one).unwrap().config.menu_button);
+    }
+
+    #[test]
     fn missing_keys_take_defaults_and_unknown_keys_are_reported() {
         let parsed = Config::from_toml("league = \"Standard\"\nhotkye = \"Ctrl+F\"\n").unwrap();
         assert_eq!(
@@ -696,9 +728,9 @@ overlay_timeout_secs = 8
     #[test]
     fn a_save_keeps_keys_edited_by_hand_meanwhile() {
         let before = Config::default();
-        // The app moved the Market button...
+        // The app moved the menu button...
         let after = Config {
-            market_x: 300,
+            menu_x: 300,
             ..before.clone()
         };
         // ...while the file got a league by hand.
@@ -707,7 +739,7 @@ overlay_timeout_secs = 8
             ..before.clone()
         };
         let saved = Config::merged(&before, &after, &on_disk);
-        assert_eq!(saved.market_x, 300, "the app's change");
+        assert_eq!(saved.menu_x, 300, "the app's change");
         assert_eq!(saved.league, "Standard", "the hand edit");
         // A key both changed: the app's value.
         let both = Config {
