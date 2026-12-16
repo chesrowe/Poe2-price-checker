@@ -130,6 +130,12 @@ pub fn capture(
     Ok(Captured { text, game })
 }
 
+/// The clipboard's sequence number: it moves each time anything is put on it.
+pub fn clipboard_sequence() -> u32 {
+    // SAFETY: a plain query.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
 fn key_down(vk: VIRTUAL_KEY) -> bool {
     // SAFETY: a plain query.
     (unsafe { GetAsyncKeyState(i32::from(vk.0)) }) < 0

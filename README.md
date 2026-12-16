@@ -119,7 +119,12 @@ exclusive fullscreen), hover an item and press the hotkey. The panel opens at
 its place (drag its title row, the item's picture or name, to move it; the
 place is kept) without taking the keyboard from the game. It stays until
 you press its x: pressing the hotkey over another item prices that one in
-the same panel. Clicking it (a tick, a
+the same panel. In the game's own trade market, the copy button under a
+listing's picture prices that item too, with no hotkey: whenever the game
+puts an item's text on the clipboard by itself while it's in front (that
+button, or Ctrl+C over an item), the panel prices it
+(`price_copied_items`, "Price items copied in the game" in Settings; the
+clipboard is only read). Clicking it (a tick, a
 button, a tab) keeps it open when the pointer leaves, and still leaves the
 game the keyboard; only typing in a box (a min or max) takes it, and it goes
 back to the game as soon as you click anything that isn't a box. As in EE2 ("smart initial search"), a rare or magic item or a gem
@@ -777,6 +782,7 @@ key (`alert_move_pct: invalid type …`).
 | `hotkey` | `"Ctrl+D"` | The price-check hotkey (not Ctrl+Alt+C: the app sends those keys to copy) |
 | `window_title` | `"Path of Exile 2"` | The copy shortcut is sent only to this window |
 | `restore_clipboard` | `true` | Put back what was on the clipboard (only when the copy changed it) |
+| `price_copied_items` | `true` | Price an item's text the game copies by itself while it's in front (the trade market's copy button, Ctrl+C over an item); nothing is sent to the game |
 | `stat_range_pct` | `10` | How far below each rolled value a stat filter starts |
 | `listing_status` | `"securable"` | `securable` (instant buyout), `available` (instant buyout and in person), `online` or `any`. A `securable` search finding fewer than 5 is searched again as `available` (if that search is refused, what the first found is kept, with a note) |
 | `match_base_type` | `false` | Add the base type to rare searches |

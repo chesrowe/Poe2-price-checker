@@ -117,6 +117,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Automated: the Alt-Tab race (stand-in game test, not yet run);
       `Ctrl+Alt+C` refused as the hotkey (`settings_hotkey_refusals` script,
       2026-12-15).
+- [ ] In the game's trade market, the copy button under a listing's picture
+      prices that item in the panel, with no hotkey (since 2026-12-16).
+      Ctrl+C over an item in your inventory does too; text copied from the
+      chat doesn't. With "Price items copied in the game" off in Settings,
+      neither is priced. Automated: the stand-in game test copies an item
+      from the game window by itself.
 - [x] Gloves or a helmet with accuracy or attack speed find listings (they
       searched the weapons-only `(Local)` stat until 2026-12-14).
       (automated: live test
