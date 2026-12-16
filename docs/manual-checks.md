@@ -981,6 +981,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "Find best" on a ring slot gets PoB's weighted search (sent with
       `"type":"weight"` and sorted on it), the stand-in's rings come back
       scored by PoB, best first, and the total adds them up. Needs PoB.
+- [ ] (Harness, `trader`) "Open" by the picked listing sends one search
+      for that listing alone (with its seller) and opens its page.
+- [ ] On the live site: "Open" by a picked listing opens a trade page
+      showing that very listing (seller, price and mods match).
 - [ ] `poe2-pricer trader --slot Helmet` on your own build: PoB weighs
       the slot's mods (the count and time printed) and prints its search.
 - [ ] A sign-in from before the Trader: Settings > Path of Building

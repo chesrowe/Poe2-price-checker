@@ -682,6 +682,18 @@ impl Pricer {
         })
     }
 
+    /// The trade site's page for one listing the Trader found: a search for
+    /// just that listing ([`trader::listing_search`]), sent anonymously
+    /// (it has no weights), and its page. One search per click.
+    pub async fn listing_page(&self, result: &FetchResult) -> Result<String, NetError> {
+        let league = self.league().await?;
+        let found = self
+            .trade
+            .search_value(&league, &trader::listing_search(result), None)
+            .await?;
+        Ok(trade::search_page_url(&league, &found.id))
+    }
+
     /// The Trader's "Find best" for one slot: PoB's weighted search (`query`,
     /// as the `pob-calc` helper made it) sent to the trade site, its least
     /// weight moved as PoB moves it when too few or too many match (at most
@@ -984,5 +996,62 @@ mod tests {
             .mount(&trade)
             .await;
         assert_eq!(pricer.league().await.unwrap(), "New League");
+    }
+
+    /// The Trader's "Open" for a listing searches for that listing alone,
+    /// anonymously, and opens that search's page (the site has no page
+    /// for one listing).
+    #[tokio::test]
+    async fn a_listing_s_page_is_a_search_for_it_alone() {
+        use wiremock::matchers::{body_partial_json, header_exists};
+        let trade = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/trade2/data/leagues"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"result":[{"id":"Standard","text":"Standard"}]}"#,
+                "application/json",
+            ))
+            .mount(&trade)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/trade2/search/poe2/Standard"))
+            .and(body_partial_json(serde_json::json!({"query": {
+                "type": "Prismatic Ring",
+                "filters": {"trade_filters": {"filters": {"account": {"input": "Seller#1"}}}}
+            }})))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"id":"One1","total":1,"result":["abc"]}"#,
+                "application/json",
+            ))
+            .expect(1)
+            .mount(&trade)
+            .await;
+        // Never signed in.
+        Mock::given(header_exists("authorization"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&trade)
+            .await;
+        let cache = tempfile::tempdir().unwrap();
+        let config = Config {
+            contact_email: "tester@example.com".into(),
+            ..Config::default()
+        };
+        let endpoints = Endpoints {
+            trade: trade.uri(),
+            ninja: trade.uri(),
+        };
+        let pricer = Pricer::new(&config, cache.path(), &endpoints).unwrap();
+        let result: FetchResult = serde_json::from_str(
+            r#"{"id":"abc","listing":{"account":{"name":"Seller#1"},
+                "price":{"amount":3,"currency":"exalted","type":"~price"}},
+                "item":{"rarity":"Rare","name":"Sol Knot","typeLine":"Prismatic Ring",
+                "baseType":"Prismatic Ring","ilvl":79}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            pricer.listing_page(&result).await.unwrap(),
+            "https://www.pathofexile.com/trade2/search/poe2/Standard/One1"
+        );
     }
 }

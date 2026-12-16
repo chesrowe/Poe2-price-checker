@@ -599,8 +599,11 @@ level" starts at your character's level in the build (change it, or
 empty it for any). "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
-every slot's results. "Open" shows the
-search on the trade site; "Put in build" does PoB's Import Item: the
+every slot's results. "Open" by the picked listing shows that listing
+on the trade site (the site has no page for one listing, so the app
+sends one search, anonymously, for that seller's item of that base, item
+level and price, and opens its page); "Open search" shows the whole
+search; "Put in build" does PoB's Import Item: the
 picked listing is added to your build, worn in that slot, and the build
 saved (the old file is kept in the cache's `pob-calc/backups`). The
 picked listings' prices add up at the bottom. Each "Find best" sends at
