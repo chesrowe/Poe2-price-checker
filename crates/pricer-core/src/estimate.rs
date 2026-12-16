@@ -15,12 +15,15 @@ const FAST: f64 = 0.25;
 /// dearer listings say little about what sells.
 const COMPARED: usize = 10;
 /// Listings this many times cheaper than the next one up are left out, as
-/// mistakes or bait...
+/// mistakes or bait, if listed under [`FRESH`] ago...
 const GAP: f64 = 3.0;
 /// ...if they are among this many of the cheapest...
 const GAP_MOST: usize = 3;
 /// ...and at least this many listings are left above the gap.
 const GAP_AFTER: usize = 3;
+/// A cheap listing up at least this long isn't a mistake or bait: buyers
+/// have had time to take it, so its price is what the market asks.
+const FRESH: u64 = 3_600;
 /// Confidence is high from this many counted sellers, low under the second.
 const SELLERS_HIGH: usize = 6;
 const SELLERS_LOW: usize = 3;
@@ -42,7 +45,8 @@ pub enum LeftOut {
     /// A token amount of a lesser currency, among listings that look
     /// price-fixed.
     TokenPrice,
-    /// Far below the next listings: a mistake or bait.
+    /// Far below the next listings and listed only just now: a mistake or
+    /// bait.
     FarBelow,
     /// In a currency poe.ninja has no rate for, so it can't be compared.
     NoRate,
@@ -52,7 +56,7 @@ impl LeftOut {
     pub fn text(self) -> &'static str {
         match self {
             Self::TokenPrice => "a token price in a lesser currency",
-            Self::FarBelow => "far below the next listings",
+            Self::FarBelow => "far below the next listings, and only just listed",
             Self::NoRate => "no rate for its currency",
         }
     }
@@ -212,13 +216,13 @@ pub fn estimate(
 
     // An item at least as good as this one that anyone can buy right now
     // is no bait: its price is the most this one is worth.
-    let ceiling = counted
-        .iter()
-        .position(|&i| !facts.relaxed && at_least_as_good_now(&listings[i]));
+    let ceiling = counted.iter().position(|&i| {
+        !facts.relaxed && at_least_as_good_now(&listings[i]) && settled(&listings[i])
+    });
     let cap = ceiling.map(|p| all[counted[p]]);
 
-    // The last big gap among the cheapest few, under any such item:
-    // everything under it goes.
+    // The last big gap among the cheapest few, under any such item: what's
+    // under it goes, unless it has stayed up long enough to be a real price.
     let most = GAP_MOST
         .min(counted.len().saturating_sub(GAP_AFTER))
         .min(ceiling.unwrap_or(usize::MAX));
@@ -226,9 +230,15 @@ pub fn estimate(
         .rfind(|&k| all[counted[k + 1]] >= GAP * all[counted[k]])
         .filter(|_| !worthless);
     if let Some(k) = gap {
-        for i in counted.drain(..=k) {
+        let mut under = 0;
+        counted.retain(|&i| {
+            under += 1;
+            if under > k + 1 || settled(&listings[i]) {
+                return true;
+            }
             listings[i].left_out = Some(LeftOut::FarBelow);
-        }
+            false
+        });
     }
     counted.truncate(COMPARED);
     if counted.is_empty() {
@@ -313,6 +323,11 @@ fn at_least_as_good_now(l: &Listing) -> bool {
             .is_some_and(|v| matches!(v.verdict, Some(Verdict::Better | Verdict::Same)))
 }
 
+/// Whether a listing has been up at least [`FRESH`] (an unknown age hasn't).
+fn settled(l: &Listing) -> bool {
+    l.age.is_some_and(|a| a.as_secs() >= FRESH)
+}
+
 /// The first of sorted `values` at which the weights reach `q` of their sum.
 fn weighted_quantile(values: &[f64], weights: &[f64], q: f64) -> f64 {
     let enough = weights.iter().sum::<f64>() * q;
@@ -382,6 +397,19 @@ mod tests {
         sum_up(&l, facts)
     }
 
+    /// Instant-buyout listings at these prices, one a seller, listed ten
+    /// minutes ago: too fresh to be sure the cheap ones are real.
+    fn fresh_summary(prices: &[(f64, &str)], facts: SearchFacts) -> Summary {
+        let l: Vec<String> = prices
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| offer(&format!("s{i}"), p, JUST_NOW, true, ONLINE))
+            .collect();
+        sum_up(&l, facts)
+    }
+
+    const JUST_NOW: &str = "2026-12-10T20:50:00Z";
+
     fn ex(amounts: &[f64]) -> Vec<(f64, &'static str)> {
         amounts.iter().map(|&a| (a, "exalted")).collect()
     }
@@ -436,14 +464,14 @@ mod tests {
 
     #[test]
     fn bait_far_below_the_rest_is_left_out() {
-        let s = summary(&ex(&[1.0, 10.0, 40.0, 45.0, 50.0]), SearchFacts::default());
+        let s = fresh_summary(&ex(&[1.0, 10.0, 40.0, 45.0, 50.0]), SearchFacts::default());
         assert_eq!(
             s.listings.iter().filter(|l| l.left_out.is_some()).count(),
             2,
             "both gaps go, up to the last"
         );
 
-        let s = summary(
+        let s = fresh_summary(
             &ex(&[1.0, 2.0, 60.0, 62.0, 65.0, 70.0, 75.0, 80.0]),
             SearchFacts::default(),
         );
@@ -461,6 +489,46 @@ mod tests {
             "1 ex",
             "the lowest is still shown as listed"
         );
+    }
+
+    #[test]
+    fn cheap_listings_that_stayed_up_count_fresh_ones_may_be_bait() {
+        // Cheap listings far below the rest, from sellers who are there but
+        // not on instant buyout, with no rolls compared.
+        let cheap = [5.0, 11.8, 59.1];
+        let rest = [400.0, 400.0, 400.0, 800.0, 800.0];
+        let listings = |indexed: &str| -> Vec<String> {
+            let mut l: Vec<String> = cheap
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| offer(&format!("c{i}"), (p, "exalted"), indexed, false, ONLINE))
+                .collect();
+            l.extend(rest.iter().enumerate().map(|(i, &p)| {
+                offer(
+                    &format!("r{i}"),
+                    (p, "exalted"),
+                    "2026-12-10T18:00:00Z",
+                    true,
+                    ONLINE,
+                )
+            }));
+            l
+        };
+
+        // Up for 17 hours and still not bought: that's what the market asks.
+        let s = sum_up(&listings("2026-12-10T04:00:00Z"), SearchFacts::default());
+        assert!(
+            s.listings.iter().all(|l| l.left_out.is_none()),
+            "listings up for hours are real prices"
+        );
+        assert_eq!(s.estimate.unwrap().sellers, 8);
+
+        // Listed ten minutes ago: maybe a mistake nobody has bought yet.
+        let s = sum_up(&listings(JUST_NOW), SearchFacts::default());
+        let left: Vec<Option<LeftOut>> = s.listings.iter().map(|l| l.left_out).collect();
+        let far = Some(LeftOut::FarBelow);
+        assert_eq!(left[..4], [far, far, far, None]);
+        assert_eq!(s.estimate.unwrap().sellers, 5);
     }
 
     #[test]
@@ -601,12 +669,12 @@ mod tests {
     #[test]
     fn a_cheap_better_item_caps_only_what_a_buyer_can_take() {
         let prices = [5.0, 11.8, 59.1, 400.0, 400.0, 400.0, 800.0, 800.0];
-        // Not on instant buyout: the seller may never answer, so it's bait.
-        let at = "2026-12-10T18:00:00Z";
+        // Just listed, not on instant buyout: the seller may never answer,
+        // so it may be bait.
         let l: Vec<String> = prices
             .iter()
             .enumerate()
-            .map(|(i, &p)| offer(&format!("s{i}"), (p, "exalted"), at, i >= 3, ONLINE))
+            .map(|(i, &p)| offer(&format!("s{i}"), (p, "exalted"), JUST_NOW, i >= 3, ONLINE))
             .collect();
         let mut s = sum_up(&l, SearchFacts::default());
         for l in &mut s.listings {
@@ -616,8 +684,18 @@ mod tests {
         assert_eq!(e.fair.to_string(), "1 div");
         assert!(!e.capped);
 
+        // Just listed on instant buyout: maybe a mistake nobody has
+        // bought yet.
+        let mut s = fresh_summary(&ex(&prices), SearchFacts::default());
+        for l in &mut s.listings {
+            l.versus = Some(better());
+        }
+        let e = estimate_all(&mut s, SearchFacts::default());
+        assert_eq!(e.fair.to_string(), "1 div");
+        assert!(!e.capped);
+
         // Not better: a worse item is cheap for a reason.
-        let mut s = summary(&ex(&prices), SearchFacts::default());
+        let mut s = fresh_summary(&ex(&prices), SearchFacts::default());
         let e = estimate_all(&mut s, SearchFacts::default());
         assert_eq!(e.fair.to_string(), "1 div");
         assert!(!e.capped);
@@ -631,7 +709,7 @@ mod tests {
             relaxed: true,
             ..SearchFacts::default()
         };
-        let mut s = summary(&ex(&prices), relaxed);
+        let mut s = fresh_summary(&ex(&prices), relaxed);
         for l in &mut s.listings {
             l.versus = Some(better());
         }
