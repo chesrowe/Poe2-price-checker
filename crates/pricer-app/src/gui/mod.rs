@@ -1883,6 +1883,7 @@ impl App {
                 c.campaign_y = y;
             });
         }
+        self.campaign.notice_open();
         if !self.campaign.open {
             self.campaign_iconed = false;
             return;
