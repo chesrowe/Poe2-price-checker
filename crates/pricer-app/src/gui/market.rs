@@ -1,6 +1,6 @@
-//! "Market at a glance": a small "Market" button that stays on screen (drag
-//! it anywhere), and the window it opens: the rates between divine, exalted
-//! and chaos, and a tab for each poe.ninja exchange category, dearest first.
+//! "Market at a glance", opened from the menu button (`menu.rs`): the
+//! rates between divine, exalted and chaos, and a tab for each poe.ninja
+//! exchange category, dearest first.
 //!
 //! The last tab, "Recent checks", lists what was priced lately (kept in
 //! `history.json`), each with a button to check it again.
@@ -174,37 +174,6 @@ pub enum MarketUse {
     Settings,
 }
 
-/// A floating button over the game: its own small always-on-top window.
-pub struct Floating {
-    /// The window's title, to find it (its style is set by hand).
-    pub title: &'static str,
-    /// egui's name for its window.
-    pub id: &'static str,
-    pub label: &'static str,
-    pub tip: &'static str,
-    /// The tip while it shows a count (favourites moved).
-    pub tip_news: &'static str,
-}
-
-/// The "Market" button, for Market at a glance.
-pub const MARKET_BUTTON: Floating = Floating {
-    title: "poe2-pricer market button",
-    id: "market-button",
-    label: "Market",
-    tip: "Market at a glance (drag to move)",
-    tip_news: "Market at a glance: favourites moved (drag to move)",
-};
-
-/// The "Campaign" button, for the campaign tracker.
-pub const CAMPAIGN_BUTTON: Floating = Floating {
-    title: "poe2-pricer campaign button",
-    id: "campaign-button",
-    label: "Campaign",
-    tip: "The campaign's rewards you can miss, and its quest items (drag to move)",
-    tip_news: "The campaign's rewards you can miss, and its quest items (drag to move)",
-};
-
-const BUTTON_SIZE: [f32; 2] = [92.0, 30.0];
 /// A tab's answer is asked for again once this old.
 const STALE: Duration = Duration::from_secs(3600);
 /// A tab that couldn't be fetched is asked for again after this: soon
@@ -557,118 +526,6 @@ impl Market {
         }
         TABS.get(self.tab).is_none_or(done)
     }
-}
-
-/// What the button was used for this frame.
-#[derive(Default)]
-pub struct ButtonUse {
-    pub clicked: bool,
-    /// A drag began: the app moves the window from here (`win::Grab`).
-    pub drag_started: bool,
-    /// The button window's pixels per point without the UI scale (the
-    /// monitor's), to save where it is dropped in unscaled points.
-    pub ppp: f32,
-}
-
-/// A floating button (`which`): its own small always-on-top window at
-/// `at`. A click opens or closes its window; a drag moves it. `alerts` is a
-/// count shown on it (0: none).
-pub fn button(
-    ctx: &egui::Context,
-    which: &Floating,
-    at: (i32, i32),
-    open: bool,
-    alerts: usize,
-) -> ButtonUse {
-    let zoom = ctx.zoom_factor();
-    let builder = egui::ViewportBuilder::default()
-        .with_title(which.title)
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_always_on_top()
-        .with_taskbar(false)
-        .with_active(false)
-        .with_resizable(false)
-        .with_inner_size(BUTTON_SIZE)
-        // Its place is kept in unscaled points, so the UI scale doesn't
-        // move it.
-        .with_position([at.0 as f32 / zoom, at.1 as f32 / zoom]);
-    let id = egui::ViewportId::from_hash_of(which.id);
-    // egui sizes a window from its builder only when that changes: a new
-    // UI scale resizes it here.
-    let scaled_at = egui::Id::unique((which.id, "zoom"));
-    if ctx.data(|d| d.get_temp::<f32>(scaled_at)) != Some(zoom) {
-        ctx.send_viewport_cmd_to(id, egui::ViewportCommand::InnerSize(BUTTON_SIZE.into()));
-        ctx.data_mut(|d| d.insert_temp(scaled_at, zoom));
-    }
-    ctx.show_viewport_immediate(id, builder, |ui, _class| {
-        let mut used = ButtonUse::default();
-        let ctx = ui.ctx().clone();
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new())
-            .show(ui, |ui| {
-                let rect = ui.max_rect().shrink(1.0);
-                let response = ui
-                    .interact(
-                        rect,
-                        ui.scope_id().with(which.id),
-                        egui::Sense::click_and_drag(),
-                    )
-                    .on_hover_text(if alerts > 0 {
-                        which.tip_news
-                    } else {
-                        which.tip
-                    });
-                // The game's HUD button when its art is there, else a
-                // plain gold-edged one.
-                let game = super::look::paint_hud_button(ui, rect, &response, open);
-                if !game {
-                    let fill = if open || response.hovered() {
-                        Color32::from_rgb(44, 38, 26)
-                    } else {
-                        Color32::from_rgb(22, 22, 27)
-                    };
-                    ui.painter().rect(
-                        rect,
-                        6.0,
-                        fill,
-                        egui::Stroke::new(1.0, Color32::from_rgb(120, 96, 50)),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                let font = if game {
-                    egui::FontId::new(15.0, super::look::small_caps())
-                } else {
-                    egui::FontId::proportional(14.0)
-                };
-                // Lifted a little over the frame's glow along the bottom.
-                let lift = if game { 1.5 } else { 0.0 };
-                ui.painter().text(
-                    rect.center() - egui::vec2(0.0, lift),
-                    egui::Align2::CENTER_CENTER,
-                    which.label,
-                    font,
-                    PRICE,
-                );
-                // How many favourites moved: a dot with the count.
-                if alerts > 0 {
-                    let at = egui::pos2(rect.right() - 9.0, rect.top() + 9.0);
-                    ui.painter()
-                        .circle_filled(at, 7.0, Color32::from_rgb(196, 64, 48));
-                    ui.painter().text(
-                        at,
-                        egui::Align2::CENTER_CENTER,
-                        alerts.min(9).to_string(),
-                        egui::FontId::proportional(10.0),
-                        Color32::WHITE,
-                    );
-                }
-                used.drag_started = response.drag_started();
-                used.clicked = response.clicked();
-            });
-        used.ppp = ctx.pixels_per_point() / ctx.zoom_factor();
-        used
-    })
 }
 
 /// The Market window's title (found by it, to give it the exe's icon).

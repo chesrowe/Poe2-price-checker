@@ -234,10 +234,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       that is gone opens on the nearest one. It also opens at the size it
       was last resized to (`market_window_width`/`_height`). Minimizing or
       maximizing it doesn't change where it opens or its size.
-- [ ] The Market button is drawn in the game's HUD button frame (its
-      Portal button's, `ingame/hud/4k/portal*`, the spiral painted out with
-      no seam), brighter hovered or while the Market is open, darker
-      pressed; plain with `game_look = false`.
+- [ ] The menu button is the game's HUD menu button
+      (`ingame/hud/4k/menu*`) inside its ornate gold surround (cut from
+      `pbrtextures/hud/kbm/hud_l_front_albedo` at 822, 221, 122x68, the
+      button at 10, 4 in it), as in the game's HUD: brighter hovered or
+      while its list is open, darker pressed; three gold bars in a plain
+      frame with `game_look = false`.
 - [ ] Market at a glance's title bar has the game's options gear
       (`ingame/4k/hudoptionspanel*`) left of the close button: brighter
       hovered, grey pressed (a plain gear with `game_look = false`). A
@@ -884,13 +886,24 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Judgement: do the chances look like Craft of Exile's own simulator
       for the same item?
 
-### The campaign tracker
+### The menu button
 
-- [ ] In game: the "Campaign" button shows over the game below the Market
-      button, a click opens and closes the tracker, dragging moves it (and
-      it comes back there after a restart: `campaign_x`, `campaign_y`), and
-      unticking "Show the Campaign button" in Settings hides it. The
-      Market window no longer has a Campaign button.
+- [ ] In game: one menu button shows over the game (no Market or
+      Campaign buttons any more), where the old Market button was (an
+      older config's `market_x`, `market_y` become `menu_x`, `menu_y`). A
+      click opens the list below it without taking the keyboard from the
+      game; each row opens its window and closes the list; a row whose
+      window is open is lit and closes it; a click on the game (or
+      anywhere else) closes the list; dragging the button moves it (and
+      closes the list), and it comes back there after a restart.
+      "Crafting simulator" is greyed until an item was opened in it.
+      Unticking "Show the menu button" in Settings hides it. The red dot
+      (favourites moved) shows on the button and on the Market row.
+      Partly automated: the list's rows and what they open
+      (`scripts/harness/menu_button.json`, in the panel); the button over
+      the game (stand-in game test).
+
+### The campaign tracker
 
 - [ ] (Harness, `campaign_tracker`) Lines added to the game's log tick
       the rewards (Crone's cold resistance, the Hyena choice, the Crowbell

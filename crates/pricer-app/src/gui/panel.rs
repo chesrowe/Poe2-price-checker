@@ -68,6 +68,8 @@ pub enum Content {
     Campaign,
     /// The Trader (PoB's "Trade for these items"), for a harness run.
     Trader,
+    /// The menu button's list in the panel (only the harness does this).
+    Menu,
     /// The Settings in the panel (only the harness does this).
     Settings,
     /// A word from the app (it was updated), with a link; closes by itself
@@ -358,7 +360,8 @@ pub fn draw(
         | Content::Settings
         | Content::Craft
         | Content::Campaign
-        | Content::Trader => None,
+        | Content::Trader
+        | Content::Menu => None,
         Content::Notice {
             text, url, notes, ..
         } => {

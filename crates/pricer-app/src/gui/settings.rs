@@ -354,14 +354,14 @@ pub(super) fn contents(
             ui.end_row();
             ui.label("");
             ui.checkbox(
-                &mut c.market_button,
-                "Show the Market button (drag it to move it)",
-            );
-            ui.end_row();
-            ui.label("");
-            ui.checkbox(
-                &mut c.campaign_button,
-                "Show the Campaign button (drag it to move it)",
+                &mut c.menu_button,
+                "Show the menu button (drag it to move it)",
+            )
+            .on_hover_text(
+                "One button over the game that opens Market at a glance, the campaign \
+                 tracker, the Trader, the crafting simulator and these Settings. Off: \
+                 the tray icon's menu opens the Market, the tracker, the Trader and the \
+                 Settings.",
             );
             ui.end_row();
             ui.label("");
