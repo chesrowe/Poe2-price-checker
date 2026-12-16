@@ -17,6 +17,12 @@
 --     (the build loaded, with the character GGG's API gave imported by
 --     PoB's own import code, as its Import tab's buttons do; the build's
 --     new text is answered, for the app to save)
+--   {"op":"trader"} -> {"ok":true,"slots":[{slot,item,...}],"stats":[{stat,label}],...}
+--   {"op":"trade_query","slot":"Helmet","weights":[{stat,weight}],...} -> {"ok":true,"query":{...}}
+--     (PoB's Trader's "Find best": its weighted search for the slot)
+--   {"op":"trade_score","slot":"Helmet","items":["<PoB item text>",...],"weights":[...]}
+--                                       -> {"ok":true,"scores":[{weight,score,details,lines}|{error}]}
+--   {"op":"trade_equip","slot":"Helmet","item":"<PoB item text>"} -> {"ok":true,"xml":"<the build>"}
 -- Anything PoB prints goes to standard error. Files may be written and
 -- removed only under POE2_PRICER_CALC_DIR (PoB's settings live there, not
 -- in the user's own PoB folder); nothing is spawned, and the network
@@ -544,6 +550,258 @@ function ops.import(req)
 		status = StripEscapes(type(tab.charImportStatus) == "string" and tab.charImportStatus or ""),
 		messages = messages,
 	})
+end
+
+-- The Trader: PoB's own "Trade for these items" screen, without its
+-- window. PoB's TradeQueryGenerator makes each slot's weighted search (its
+-- weights from PoB's calculations, one mod at a time); the app sends it to
+-- the trade site and asks back how each listing would change the build.
+
+-- The slots PoB's Trader lists, in its order.
+local TRADER_SLOTS = { "Weapon 1", "Weapon 2", "Weapon 1 Swap", "Weapon 2 Swap", "Weapon 1 Set 3", "Weapon 2 Set 3",
+	"Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Ring 3", "Belt",
+	"Charm 1", "Charm 2", "Charm 3", "Flask 1", "Flask 2" }
+-- The trade site's listing statuses, as the generator numbers them.
+local TRADE_TYPES = { "securable", "available", "onlineleague", "online", "any" }
+
+-- An object of a PoB class, as new_item makes an item (0.25's
+-- new("X"):X(...), or the older new("X", ...)).
+local function new_object(class, ...)
+	local ok, obj = pcall(new, class, ...)
+	if ok then return obj end
+	if tostring(obj):find("Extra argument passed to new", 1, true) then
+		local made = new(class)
+		return made[class](made, ...)
+	end
+	error(obj, 0)
+end
+
+local generator = nil
+local function trade_generator(b)
+	if not generator then
+		generator = new_object("TradeQueryGenerator", { itemsTab = b.itemsTab })
+	end
+	-- A build loaded since has its own items tab.
+	generator.queryTab = { itemsTab = b.itemsTab }
+	generator.itemsTab = b.itemsTab
+	return generator
+end
+
+-- The stats a search is told by: PoB's power stats, each with the weight
+-- asked ({stat, weight}); PoB's default (Full DPS 1, EHP 0.5) without.
+local function stat_weights(asked)
+	local list = {}
+	for _, want in ipairs(type(asked) == "table" and asked or {}) do
+		local weight = tonumber(want.weight) or 0
+		for _, entry in ipairs(data.powerStatList) do
+			if entry.stat and entry.stat == want.stat and not entry.ignoreForItems then
+				if weight > 0 then
+					local s = copyTable(entry, true)
+					s.weightMult = weight
+					list[#list + 1] = s
+				end
+				break
+			end
+		end
+	end
+	if #list == 0 then
+		list = { { label = "Full DPS", stat = "FullDPS", weightMult = 1.0 }, { label = "Effective Hit Pool", stat = "TotalEHP", weightMult = 0.5 } }
+	end
+	return list
+end
+
+local function main_asked(req)
+	return type(req.main) == "table" and req.main or own_main
+end
+
+local function slot_named(b, name)
+	local slot = b.itemsTab.slots[tostring(name)]
+	if not slot then error("the build has no slot " .. tostring(name), 0) end
+	return slot
+end
+
+-- The slots and what is worn in each, and the stats a search can be told by.
+function ops.trader(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local itemsTab = b.itemsTab
+	local slots = setmetatable({}, { __jsontype = "array" })
+	for _, name in ipairs(TRADER_SLOTS) do
+		local slot = itemsTab.slots[name]
+		if slot and (not slot.shown or slot.shown()) then
+			local worn = itemsTab.items[slot.selItemId]
+			slots[#slots + 1] = {
+				slot = name,
+				item = worn and worn.name or nil,
+				rarity = worn and worn.rarity or nil,
+				corrupted = worn and worn.corrupted and true or false,
+				text = worn and worn.raw or nil,
+			}
+		end
+	end
+	local stats = setmetatable({}, { __jsontype = "array" })
+	for _, entry in ipairs(data.powerStatList) do
+		if entry.stat and not entry.ignoreForItems then
+			stats[#stats + 1] = { stat = entry.stat, label = entry.label }
+		end
+	end
+	return build_facts(b, { ok = true, slots = slots, stats = stats })
+end
+
+-- PoB's weighted search for a slot, as its "Find best" makes it.
+function ops.trade_query(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local slot = slot_named(b, req.slot)
+	local gen = trade_generator(b)
+	local worn = b.itemsTab.items[slot.selItemId]
+	local made
+	gen.requesterCallback = function(_, query, err) made = { query = query, err = err } end
+	gen.requesterContext = {}
+	gen.calcContext = {}
+	gen.lastMaxPrice, gen.lastMaxPriceTypeIndex, gen.lastMaxLevel = nil, nil, nil
+	gen.tradeTypeIndex = 1
+	for i, t in ipairs(TRADE_TYPES) do
+		if t == req.status then gen.tradeTypeIndex = i end
+	end
+	gen.lastAugmentBehaviour = req.augments
+	local options = {
+		includeCorrupted = req.corrupted ~= false and not (worn and worn.corrupted),
+		includeMirrored = req.mirrored == true,
+		includeRunes = req.augments == "Keep",
+		maxPrice = tonumber(req.max_price),
+		maxPriceType = req.max_price_type,
+		maxLevel = tonumber(req.max_level),
+		sockets = tonumber(req.sockets),
+		statWeights = stat_weights(req.weights),
+	}
+	gen:StartQuery(slot, options)
+	if not gen.calcContext.co then
+		error("Path of Building can't make a weighted search for " .. tostring(req.slot), 0)
+	end
+	while gen.calcContext.co do
+		gen:OnFrame()
+	end
+	if __mainObject__.main.ClosePopup then pcall(__mainObject__.main.ClosePopup, __mainObject__.main) end
+	if not made then error("Path of Building made no search", 0) end
+	if made.err then error(made.err, 0) end
+	local weights = made.query.stats and made.query.stats[1] and made.query.stats[1].filters or {}
+	return { ok = true, query = made.query, mods = #weights }
+end
+
+-- How each stat the search is told by changes, as PoB's Trader's
+-- tooltip says it.
+local function trade_stat_value(output, statTable, fullDpsFallback)
+	local get = data.powerStatList.GetFromOutput
+	if fullDpsFallback then
+		return get(output, { stat = "TotalDPS" }, true) + get(output, { stat = "TotalDotDPS" }, true)
+			+ get(output, { stat = "CombinedDPS" }, true)
+	end
+	return get(output, statTable, true)
+end
+local function trade_stat_ratio(base, new, statTable)
+	local fallback = statTable.stat == "FullDPS" and not (base.FullDPS and new.FullDPS)
+	local before = trade_stat_value(base, statTable, fallback)
+	local after = trade_stat_value(new, statTable, fallback)
+	local most = data.misc.maxStatIncrease
+	if before == math.huge then
+		return after == math.huge and 1 or 0
+	elseif after == math.huge then
+		return most
+	elseif before == 0 then
+		if after == 0 then return 1 end
+		return after > 0 and most or 0
+	end
+	return math.min(after / before, most)
+end
+
+-- How each listing (PoB's item text) would change the build in the slot:
+-- PoB's weighted score, each weighted stat's change, and its tooltip lines.
+function ops.trade_score(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local itemsTab = b.itemsTab
+	local slot = slot_named(b, req.slot)
+	local weights = stat_weights(req.weights)
+	local gen = trade_generator(b)
+	local calcFunc, baseOutput = b.calcsTab:GetMiscCalculator()
+	local out = setmetatable({}, { __jsontype = "array" })
+	for i, raw in ipairs(type(req.items) == "table" and req.items or {}) do
+		local entry = {}
+		local ok, err = pcall(function()
+			local item = new_item(raw)
+			if not item.base then
+				entry.error = "Path of Building couldn't read it"
+				return
+			end
+			if not itemsTab:IsItemValidForSlot(item, slot.slotName) then
+				entry.error = "doesn't go in " .. slot.slotName
+				return
+			end
+			-- "Copy Current": the worn item's anoint and augments, as the
+			-- Trader puts them on each result.
+			if req.augments == "Copy Current" and itemsTab.CopyAnointsAndAugments then
+				itemsTab:CopyAnointsAndAugments(item, true, true, slot.slotName)
+				item = new_item(item:BuildRaw())
+			end
+			entry.text = item.raw or item:BuildRaw()
+			local output = calcFunc({ repSlotName = slot.slotName, repItem = item })
+			entry.weight = gen.WeightedRatioOutputs(baseOutput, output, weights)
+			local details = setmetatable({}, { __jsontype = "array" })
+			local total, score = 0, 0
+			for _, statTable in ipairs(weights) do
+				local ratio = trade_stat_ratio(baseOutput, output, statTable)
+				local change = (ratio - 1) * 100
+				if statTable.transform then
+					change = (statTable.transform(ratio) - statTable.transform(1)) * 100
+				end
+				details[#details + 1] = { label = statTable.label, stat = statTable.stat, change = change, weight = statTable.weightMult }
+				total = total + statTable.weightMult
+				score = score + change * statTable.weightMult
+			end
+			entry.details = details
+			entry.score = total > 0 and score / total or nil
+			local tip = recorder()
+			b:AddStatComparesToTooltip(tip, baseOutput, output, "")
+			local lines = setmetatable({}, { __jsontype = "array" })
+			for _, line in ipairs(tip.lines) do
+				local good = line:sub(1, #colorCodes.POSITIVE) == colorCodes.POSITIVE
+				local text = StripEscapes(line):gsub("^%s+", "")
+				if text ~= "" and text ~= "Player:" and text ~= "Minion:" then
+					lines[#lines + 1] = { text = text, good = good }
+				end
+			end
+			entry.lines = lines
+		end)
+		if not ok then entry.error = tostring(err) end
+		out[i] = entry
+	end
+	return { ok = true, scores = out }
+end
+
+-- PoB's Trader's "Import Item": the listing added to the build's items
+-- and worn in the slot. The build's new text is answered, for the app to
+-- save (as an import's is).
+function ops.trade_equip(req)
+	local b = build()
+	pick_main(b, own_main)
+	local itemsTab = b.itemsTab
+	local slot = slot_named(b, req.slot)
+	itemsTab:CreateDisplayItemFromRaw(tostring(req.item))
+	local item = itemsTab.displayItem
+	if not item or not item.base then error("Path of Building couldn't read the item", 0) end
+	if not itemsTab:IsItemValidForSlot(item, slot.slotName) then
+		error("it doesn't go in " .. slot.slotName, 0)
+	end
+	itemsTab:AddDisplayItem(true)
+	slot:SetSelItemId(item.id)
+	itemsTab:PopulateSlots()
+	itemsTab:AddUndoState()
+	b.buildFlag = true
+	runCallback("OnFrame")
+	local xml = b:SaveDB("trade")
+	if not xml then error("Path of Building couldn't write the build", 0) end
+	return build_facts(b, { ok = true, xml = xml, item = item.name })
 end
 
 reply({ ok = true, ready = true })

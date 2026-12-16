@@ -23,6 +23,7 @@ pub(crate) mod session;
 mod settings;
 mod textures;
 mod title_bar;
+mod trader;
 mod win;
 mod worker;
 
@@ -179,6 +180,7 @@ struct MenuIds {
     price_clipboard: MenuId,
     market: MenuId,
     campaign: MenuId,
+    trader: MenuId,
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
@@ -228,6 +230,11 @@ struct App {
     /// The campaign tracker: its window's state, and the log followed.
     campaign: campaign::Campaign,
     campaign_iconed: bool,
+    /// The Trader: PoB's "Trade for these items".
+    trader: trader::Trader,
+    trader_iconed: bool,
+    /// The build the Trader's rows are of: its file and when it was saved.
+    trader_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     /// The latest checks' items by check id, newest last: an answer is
     /// recorded in Recent checks even when its panel has closed.
     checked_items: CheckedItems,
@@ -336,6 +343,7 @@ impl App {
                 price_clipboard: none(),
                 market: none(),
                 campaign: none(),
+                trader: none(),
                 settings: none(),
                 reload: none(),
                 logs: none(),
@@ -390,6 +398,9 @@ impl App {
             craft_iconed: false,
             campaign: campaign::Campaign::new(),
             campaign_iconed: false,
+            trader: trader::Trader::new(),
+            trader_iconed: false,
+            trader_build: None,
             checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
@@ -466,6 +477,7 @@ impl App {
                 build: path.to_owned(),
                 item: None,
                 skill: String::new(),
+                trader: None,
             });
         }
         app.exe = std::env::current_exe()
@@ -664,6 +676,7 @@ impl App {
                 made_for,
                 result,
             } => self.market.answered_for(tab, made_for, result),
+            ToUi::TraderFound { id, result } => self.trader.found(id, result.map(|f| *f)),
             ToUi::Update(result) => {
                 let current = pricer_net::VERSION;
                 let mut offer = None;
@@ -807,6 +820,8 @@ impl App {
             self.market.open = !self.market.open;
         } else if *id == self.menu.campaign {
             self.campaign.open = !self.campaign.open;
+        } else if *id == self.menu.trader {
+            self.trader.open = !self.trader.open;
         }
     }
 
@@ -954,6 +969,7 @@ impl App {
                     build: path.to_owned(),
                     item: Some(item.copied.clone()),
                     skill: config.pob_skill.clone(),
+                    trader: None,
                 });
             }
         }
@@ -986,6 +1002,18 @@ impl App {
                         look::separator(ui);
                         self.market_clicked =
                             market::contents(ui, &mut self.market, &mut self.icons, 560.0);
+                        return None;
+                    }
+                    if matches!(open.content, Content::Trader) {
+                        panel::drag_title(
+                            ui,
+                            egui::RichText::new(trader::WINDOW_TITLE)
+                                .strong()
+                                .size(15.0),
+                        );
+                        look::set_dress(ui.ctx(), None);
+                        look::separator(ui);
+                        trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
                         return None;
                     }
                     if matches!(open.content, Content::Campaign) {
@@ -1517,6 +1545,7 @@ impl eframe::App for App {
         }
         if let Some(s) = self.settings.as_mut() {
             s.pob_account.clone_from(&self.importer.account);
+            s.pob_can_trade = self.importer.can_trade;
             s.pob_import_status.clone_from(&self.importer.status);
             s.pob_import_busy = self.importer.busy();
         }
@@ -1549,6 +1578,9 @@ impl eframe::App for App {
         }
         if self.preview.as_ref().is_some_and(|p| p.job().hover_filler) {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique(panel::FORCE_FILLER_TOOLTIP), true));
+        }
+        while let Ok((id, answer)) = self.calc.trader_answers.try_recv() {
+            self.trader.answered(id, answer);
         }
         while let Ok((id, answer)) = self.calc.answers.try_recv() {
             if id & crate::pob_calc::CRAFT != 0 {
@@ -1627,6 +1659,7 @@ impl eframe::App for App {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),
                     Content::Campaign => self.campaign.settled(),
+                    Content::Trader => self.trader.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -1650,6 +1683,7 @@ impl eframe::App for App {
         self.show_market(&ctx);
         self.show_craft(&ctx);
         self.show_campaign(&ctx);
+        self.show_trader(&ctx);
 
         self.show_settings(&ctx);
     }
@@ -1672,6 +1706,94 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// The Trader's window, while open (in the panel for a harness run):
+    /// its build kept up to date, and what it asks done.
+    fn show_trader(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        self.trader.configure(&config);
+        if !self.trader.open {
+            self.trader_iconed = false;
+        } else {
+            let build = self.pob.current(&config.pob_build);
+            match (build, self.pob.path().map(std::path::Path::to_owned)) {
+                (Some(_), Some(path)) => {
+                    self.trader.problem = None;
+                    let now = Some((path, self.pob.saved()));
+                    if self.trader_build != now {
+                        let first = self.trader_build.is_none();
+                        self.trader_build = now;
+                        if !first {
+                            self.trader.build_changed();
+                        }
+                    }
+                    if self.trader.wants_info() {
+                        self.trader.refresh();
+                    }
+                }
+                _ => {
+                    self.trader.problem = Some(format!(
+                        "{}: save a build in Path of Building, or name one in Settings (pob_build).",
+                        self.pob
+                            .problem
+                            .clone()
+                            .unwrap_or_else(|| "No Path of Building build".into())
+                    ));
+                }
+            }
+        }
+        let asks = self.trader.take_asks();
+        if !asks.is_empty() {
+            match self.trader_build.clone() {
+                Some((build, _)) => {
+                    for (id, ask) in asks {
+                        self.calc.ask(crate::pob_calc::Job {
+                            id,
+                            pob_dir: config.pob_dir.clone(),
+                            calc_dir: self.paths.cache_dir.join("pob-calc"),
+                            build: build.clone(),
+                            item: None,
+                            skill: config.pob_skill.clone(),
+                            trader: Some(ask),
+                        });
+                    }
+                }
+                None => {
+                    for (id, _) in asks {
+                        self.trader
+                            .answered(id, Err("no Path of Building build".into()));
+                    }
+                }
+            }
+        }
+        for (id, query, want) in self.trader.take_searches() {
+            self.worker
+                .trader_search(id, query, want, config.contact_email.clone());
+        }
+        for used in self.trader.take_uses() {
+            match used {
+                trader::TraderUse::Open(url) => {
+                    self.market_use(market::MarketUse::Open(url));
+                }
+                trader::TraderUse::Keep { weights, listings } => {
+                    self.change_config("the Trader's weights", |c| {
+                        c.trader_weights = weights.clone();
+                        c.trader_listings = listings;
+                    });
+                }
+            }
+        }
+        // A preview or harness run shows the Trader in the panel.
+        if !self.trader.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        trader::window(ctx, &mut self.trader);
+        if !self.trader_iconed
+            && let Some(window) = win::find(trader::WINDOW_TITLE)
+        {
+            self.trader_iconed = win::use_exe_icon(window);
+        }
+    }
+
     /// The campaign tracker's window, while open.
     fn show_campaign(&mut self, ctx: &egui::Context) {
         // A preview or harness run shows the tracker in the panel.
@@ -1720,6 +1842,7 @@ impl App {
                         build: path.to_owned(),
                         item: Some(item),
                         skill: config.pob_skill.clone(),
+                        trader: None,
                     });
                 }
                 _ => {
@@ -1835,6 +1958,7 @@ impl App {
             }
             market::MarketUse::Seen => self.market.seen(),
             market::MarketUse::Campaign => self.campaign.open = !self.campaign.open,
+            market::MarketUse::Trader => self.trader.open = !self.trader.open,
             market::MarketUse::StopLive(id) => {
                 self.worker.stop_live(id);
                 if let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) {
@@ -2386,6 +2510,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let price_clipboard = MenuItem::new("Price the clipboard", true, None);
     let market = MenuItem::new("Market at a glance", true, None);
     let campaign = MenuItem::new("Campaign tracker", true, None);
+    let trader = MenuItem::new("Trade for items (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
@@ -2397,6 +2522,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &price_clipboard,
         &market,
         &campaign,
+        &trader,
         &settings,
         &reload,
         &logs,
@@ -2410,6 +2536,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         price_clipboard: price_clipboard.id().clone(),
         market: market.id().clone(),
         campaign: campaign.id().clone(),
+        trader: trader.id().clone(),
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),

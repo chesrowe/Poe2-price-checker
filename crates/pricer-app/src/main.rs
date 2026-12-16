@@ -21,6 +21,7 @@ mod pob_calc;
 mod pob_import;
 mod screen;
 mod self_update;
+mod trader;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -245,6 +246,31 @@ enum Command {
         /// Forget the sign-in, and import nothing.
         #[arg(long, conflicts_with_all = ["sign_in", "file", "character"])]
         sign_out: bool,
+    },
+    /// Path of Building's "Trade for these items", as the Trader window
+    /// does it (Windows): the build's slots; with --slot, PoB's weighted
+    /// search for that slot; with --search, the listings it finds, scored
+    /// by PoB against the build.
+    Trader {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The slot: `Helmet`, `Ring 1`, `Weapon 1`...
+        #[arg(long)]
+        slot: Option<String>,
+        /// Send the search to the trade site and score what it finds.
+        #[arg(long, requires = "slot")]
+        search: bool,
+        /// Listings to fetch (default: the config's trader_listings).
+        #[arg(long, requires = "search")]
+        listings: Option<usize>,
+        /// The trade site's listing status (default: the config's).
+        #[arg(long, value_parser = ["securable", "available", "online", "any"])]
+        status: Option<String>,
+        /// Print it as JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// Path of Building's calculations, for the overlay and `pob --dps`:
     /// runs the installed PoB without its window, answering on standard
@@ -498,6 +524,27 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 let _ = (config, file, character, items_only, sign_in, sign_out);
                 anyhow::bail!("pob-import needs Windows (Path of Building runs there)")
             }
+        }
+        Some(Command::Trader {
+            file,
+            slot,
+            search,
+            listings,
+            status,
+            json,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            trader::run(trader::Request {
+                config,
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                slot,
+                search,
+                listings,
+                status,
+                json,
+            })?;
+            Ok(ExitCode::SUCCESS)
         }
         Some(Command::PobCalc { pob_dir }) => {
             #[cfg(windows)]

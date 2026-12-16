@@ -23,6 +23,7 @@ use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
 use pricer_core::route::{Route, route};
 use pricer_core::trade::FetchResult;
+use pricer_core::trader;
 use pricer_core::{Config, ListingStatus};
 use serde::Serialize;
 
@@ -143,6 +144,30 @@ pub struct MarketQuote {
     pub age: Duration,
 }
 
+/// What the Trader's search found for a slot.
+#[derive(Debug, Clone)]
+pub struct TraderFound {
+    pub league: String,
+    pub search_id: String,
+    /// The trade site's page for the (last) search.
+    pub url: String,
+    pub total: u64,
+    pub searches: usize,
+    /// Best first, as the site sorted them.
+    pub results: Vec<FetchResult>,
+    /// Why there may be fewer than asked for.
+    pub note: Option<String>,
+    pub rates: Option<Rates>,
+}
+
+/// Why the Trader can't search the real site: the sign-in it needs.
+pub const TRADER_SIGN_IN: &str = "the trade site only takes these searches signed in: sign in again under Settings > Path of Building import to give the Trader trade access";
+
+/// Whether `base` is the real trade site.
+fn is_real(base: &str) -> bool {
+    base.trim_end_matches('/') == trade::BASE_URL.trim_end_matches('/')
+}
+
 pub struct Pricer {
     config: Config,
     league_override: Option<String>,
@@ -160,6 +185,13 @@ pub struct Pricer {
     /// (the user's session goes nowhere else, rule 7), whatever stand-in
     /// `endpoints` names, unless `with_live_base` says otherwise.
     live_base: String,
+    /// How many weighted mods the Trader's searches may hold, once the site
+    /// has found one too complex (until then: all of PoB's when signed in,
+    /// [`trader::START_MODS`] when not).
+    trader_mods: Mutex<Option<usize>>,
+    /// The Trader's GGG sign-in goes to a stand-in too: only for tests
+    /// ([`Self::with_sign_in_anywhere`]).
+    sign_in_anywhere: bool,
 }
 
 impl Pricer {
@@ -183,7 +215,21 @@ impl Pricer {
             league: Mutex::new(None),
             ninja_league: Mutex::new(None),
             live_base: trade::BASE_URL.to_owned(),
+            trader_mods: Mutex::new(None),
+            sign_in_anywhere: false,
         })
+    }
+
+    /// Sends the Trader's sign-in to whatever trade site `endpoints` named:
+    /// only for tests against a stand-in, never the overlay (rule 7).
+    pub fn with_sign_in_anywhere(mut self) -> Self {
+        self.sign_in_anywhere = true;
+        self
+    }
+
+    /// Whether searches go to the real trade site (not a stand-in).
+    pub fn trades_on_the_real_site(&self) -> bool {
+        is_real(self.trade.base())
     }
 
     /// Opens live searches' sockets at `base`: a stand-in, for tests and
@@ -207,8 +253,7 @@ impl Pricer {
         // client: with the socket at the real site but searches at a
         // stand-in, it would go to the stand-in (rule 7). Tests and `preview`
         // name both.
-        let real = |u: &str| u.trim_end_matches('/') == trade::BASE_URL.trim_end_matches('/');
-        if real(&self.live_base) && !real(self.trade.base()) {
+        if is_real(&self.live_base) && !is_real(self.trade.base()) {
             return report(crate::live::Event::Ended(Some(
                 "live alerts need the real trade site, not a stand-in".into(),
             )));
@@ -582,6 +627,157 @@ impl Pricer {
             age: overview.age(),
             league: ninja_league,
             tab,
+        })
+    }
+
+    /// The Trader's "Find best" for one slot: PoB's weighted search (`query`,
+    /// as the `pob-calc` helper made it) sent to the trade site, its least
+    /// weight moved as PoB moves it when too few or too many match (at most
+    /// [`trader::MAX_SEARCHES`] searches), then up to `want` listings
+    /// fetched, ten at a time, best first. A fetch that fails after the
+    /// first ends the fetching, keeping what was found.
+    ///
+    /// `bearer` is the user's GGG sign-in (with `account:trade`): the real
+    /// site refuses a weighted search from anyone else, so there it is
+    /// needed, and sent with these searches and fetches only. A stand-in
+    /// never gets it (unless [`Self::with_sign_in_anywhere`]).
+    pub async fn trader_search(
+        &self,
+        query: &serde_json::Value,
+        want: usize,
+        bearer: Option<&trade::Bearer>,
+    ) -> Result<TraderFound, NetError> {
+        if trader::search_body(query).is_none() {
+            return Err(NetError::Unexpected {
+                service: "Path of Building",
+                message: "its search has no weighted mods".into(),
+            });
+        }
+        let real = self.trades_on_the_real_site();
+        if real && bearer.is_none() {
+            return Err(NetError::NotReady(TRADER_SIGN_IN.into()));
+        }
+        let bearer = bearer.filter(|_| real || self.sign_in_anywhere);
+        let league = self.league().await?;
+        let want = want.clamp(1, trader::MAX_LISTINGS);
+        let sent_before = self.trade.requests_sent();
+        // As many of PoB's mods as the site takes: fewer after it said too
+        // complex (and remembered for the next).
+        let start = if bearer.is_some() {
+            usize::MAX
+        } else {
+            trader::START_MODS
+        };
+        let told = *self.trader_mods.lock().unwrap();
+        let mut keep = told.unwrap_or(start).min(trader::mod_count(query));
+        let mut query = trader::trimmed(query, keep);
+        let full = query.clone();
+        let mut done = 0;
+        let mut note = None;
+        // A capped search's best ten, kept to fill a later search's few.
+        let mut earlier: Vec<FetchResult> = Vec::new();
+        let mut last: Option<pricer_core::trade::SearchResult> = None;
+        let found = loop {
+            let body = trader::search_body(&query).ok_or_else(|| NetError::Unexpected {
+                service: "Path of Building",
+                message: "its search has no weighted mods".into(),
+            })?;
+            let found = match self.trade.search_value(&league, &body, bearer).await {
+                Ok(found) => found,
+                Err(NetError::Api { message, .. })
+                    if message.contains("too complex") && done + 1 < trader::MAX_SEARCHES =>
+                {
+                    done += 1;
+                    let Some(fewer) = trader::fewer_mods(keep) else {
+                        return Err(NetError::Unexpected {
+                            service: "the trade site",
+                            message: format!(
+                                "it found the search too complex even with {keep} mods"
+                            ),
+                        });
+                    };
+                    tracing::info!(
+                        from = keep,
+                        to = fewer,
+                        "the weighted search was too complex"
+                    );
+                    keep = fewer;
+                    *self.trader_mods.lock().unwrap() = Some(fewer);
+                    let min = trader::min_weight(&query);
+                    query = trader::with_min_weight(&trader::trimmed(&full, keep), min);
+                    continue;
+                }
+                // An earlier search's answer is still worth fetching.
+                Err(e) if last.is_some() => {
+                    tracing::warn!(error = %e, "a weight-moved search failed; using the one before");
+                    note = Some(format!("not searched again: {e}"));
+                    break last.take().expect("checked");
+                }
+                Err(e) => return Err(e),
+            };
+            done += 1;
+            let min = trader::min_weight(&query);
+            match trader::after_search(found.total, want, min, done) {
+                trader::Next::Fetch => break found,
+                trader::Next::Lower(min) => {
+                    query = trader::with_min_weight(&query, min);
+                    last = Some(found);
+                }
+                trader::Next::Raise => {
+                    let first = &found.result[..found.result.len().min(FETCH_BATCH)];
+                    let best = self.trade.fetch_signed_in(&found.id, first, bearer).await?;
+                    let top = best
+                        .iter()
+                        .filter_map(|r| trader::listed_weight(&r.item))
+                        .fold(f64::NAN, f64::max);
+                    if top.is_nan() {
+                        break found;
+                    }
+                    earlier = best;
+                    query = trader::with_min_weight(&query, trader::raised_min(min, top));
+                    last = Some(found);
+                }
+            }
+        };
+        let ids = &found.result[..found.result.len().min(want)];
+        let mut results: Vec<FetchResult> = Vec::new();
+        for (i, batch) in ids.chunks(FETCH_BATCH).enumerate() {
+            match self.trade.fetch_signed_in(&found.id, batch, bearer).await {
+                Ok(more) => results.extend(more),
+                Err(e) if i == 0 && earlier.is_empty() => return Err(e),
+                Err(e) => {
+                    tracing::warn!(error = %e, "a later fetch failed; showing what was found");
+                    note.get_or_insert_with(|| format!("not all fetched: {e}"));
+                    break;
+                }
+            }
+        }
+        // Too few in the last search: the capped one's best fill in.
+        for r in earlier {
+            if results.len() >= want {
+                break;
+            }
+            if !results.iter().any(|f| f.id == r.id) {
+                results.push(r);
+            }
+        }
+        tracing::info!(
+            requests = self.trade.requests_sent() - sent_before,
+            searches = done,
+            listings = results.len(),
+            total = found.total,
+            "trader search"
+        );
+        let rates = self.rates(&league).await;
+        Ok(TraderFound {
+            url: trade::search_page_url(&league, &found.id),
+            league,
+            search_id: found.id,
+            total: found.total,
+            searches: done,
+            results,
+            note,
+            rates,
         })
     }
 

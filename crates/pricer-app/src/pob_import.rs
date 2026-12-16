@@ -19,6 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use pricer_core::account::{self, Token};
 use pricer_net::account::{AccountClient, SignIn, character_hash};
+use pricer_net::trade::Bearer;
 
 use crate::pob;
 use crate::pob_calc::{Calc, find};
@@ -160,7 +161,7 @@ fn answer(mut stream: TcpStream, state: &str) -> Option<Result<String, account::
     }
     let result = account::read_redirect(&line, state);
     let text = match &result {
-        Ok(_) => "Signed in. poe2-pricer can now import your character into Path of Building; you can close this tab.".to_owned(),
+        Ok(_) => "Signed in. poe2-pricer can now import your character into Path of Building and search the trade site for the Trader; you can close this tab.".to_owned(),
         Err(e) => format!("The sign-in didn't work: {e}"),
     };
     let body = format!(
@@ -208,6 +209,20 @@ pub fn fetch_character(
         let token = token(&client, &file).await?;
         anyhow::Ok(client.character(&token, name).await?)
     })
+}
+
+/// The sign-in for the Trader's searches on the real trade site: the
+/// saved one (renewed when it has ended), only if GGG granted it trade.
+/// Sent with the Trader's searches and fetches and nowhere else (rule 7).
+pub async fn trade_bearer(contact_email: &str, cache_dir: &Path) -> Result<Bearer> {
+    let client = client(contact_email)?;
+    let token = token(&client, &token_file(cache_dir)).await.context(
+        "the trade site only takes the Trader's searches signed in, and there is no sign-in",
+    )?;
+    if !token.can_trade() {
+        bail!("{}", pricer_net::pricer::TRADER_SIGN_IN);
+    }
+    Ok(Bearer::new(&token.access_token))
 }
 
 /// Whether a sign-in is kept.
@@ -321,7 +336,7 @@ pub fn import(req: &Request) -> Result<Outcome> {
 }
 
 /// Keeps the build's old text, the newest [`BACKUPS`] only.
-fn keep_backup(dir: &Path, build: &Path, text: &str) -> Result<PathBuf> {
+pub(crate) fn keep_backup(dir: &Path, build: &Path, text: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let stem = build
         .file_stem()
@@ -346,7 +361,7 @@ fn keep_backup(dir: &Path, build: &Path, text: &str) -> Result<PathBuf> {
 
 /// Writes `text` to `path` whole or not at all: a file beside it, then
 /// renamed over it.
-fn write_replacing(path: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_replacing(path: &Path, text: &str) -> Result<()> {
     let dir = path.parent().context("no folder")?;
     let tmp = dir.join(format!(
         ".{}.poe2-pricer.tmp",
@@ -415,6 +430,9 @@ pub struct Importer {
     last_import: Option<Instant>,
     /// The sign-in's account, when signed in (`Some("")`: name unknown).
     pub account: Option<String>,
+    /// The sign-in may search the trade site (the Trader); a sign-in kept
+    /// from before the app asked for trade may not.
+    pub can_trade: bool,
     /// What happened last, for the Settings.
     pub status: String,
 }
@@ -422,13 +440,14 @@ pub struct Importer {
 impl Importer {
     /// Signed in when the cache's sign-in opens (none given: signed out).
     pub fn new(cache_dir: Option<&Path>) -> Importer {
-        let account = cache_dir
-            .and_then(|d| load_token(&token_file(d)))
-            .map(|t| t.account.unwrap_or_default());
+        let token = cache_dir.and_then(|d| load_token(&token_file(d)));
+        let can_trade = token.as_ref().is_some_and(Token::can_trade);
+        let account = token.map(|t| t.account.unwrap_or_default());
         Importer {
             running: None,
             last_import: None,
             account,
+            can_trade,
             status: String::new(),
         }
     }
@@ -534,6 +553,8 @@ impl Importer {
                         .unwrap_or_default()
                 );
                 self.account = Some(account.unwrap_or_default());
+                // A new sign-in asks for trade too.
+                self.can_trade = true;
                 false
             }
             Err(Err(e)) => {

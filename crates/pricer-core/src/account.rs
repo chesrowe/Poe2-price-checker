@@ -12,9 +12,14 @@ use serde::{Deserialize, Serialize};
 
 /// Path of Building's public OAuth client.
 pub const CLIENT_ID: &str = "pob";
-/// What the sign-in asks for: the account's name and its characters (PoB
-/// asks for its leagues and trade too; the import needs neither).
-pub const SCOPES: &str = "account:profile account:characters";
+/// What the sign-in asks for: the account's name and its characters (the
+/// import), and trade: the Trader's weighted searches, which the trade site
+/// refuses to anyone not signed in, go with the sign-in as PoB's own
+/// Trader's do (the user chose this on 2026-12-16). PoB asks for its
+/// leagues too; nothing here needs them.
+pub const SCOPES: &str = "account:profile account:characters account:trade";
+/// The scope the Trader's searches need.
+pub const TRADE_SCOPE: &str = "account:trade";
 /// The redirect ports registered for PoB's client
 /// (`http://localhost:<port>`), tried in order.
 pub const REDIRECT_PORTS: [u16; 3] = [49082, 49083, 49084];
@@ -172,9 +177,21 @@ pub struct Token {
     /// The account's name, when GGG says it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    /// What GGG granted (`account:profile account:trade`...); none on a
+    /// sign-in kept from before the app asked for trade.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 impl Token {
+    /// Whether the sign-in may search the trade site (a sign-in from
+    /// before the app asked for trade may not: sign in again).
+    pub fn can_trade(&self) -> bool {
+        self.scope
+            .as_deref()
+            .is_some_and(|s| s.split_whitespace().any(|x| x == TRADE_SCOPE))
+    }
+
     /// Whether the access token can still be used (a minute to spare).
     pub fn fresh(&self, now_unix: u64) -> bool {
         now_unix + 60 < self.expires_at
@@ -190,6 +207,8 @@ struct TokenAnswer {
     expires_in: Option<u64>,
     #[serde(default)]
     username: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
 }
 
 /// The token endpoint's answer, at `now_unix`. A refresh that sends no new
@@ -209,6 +228,7 @@ pub fn read_token(
         refresh_token: a.refresh_token.or_else(|| old_refresh.map(str::to_owned)),
         expires_at: now_unix + a.expires_in.unwrap_or(3600),
         account: a.username,
+        scope: a.scope,
     })
 }
 
@@ -305,7 +325,7 @@ mod tests {
         assert_eq!(
             url,
             "https://www.pathofexile.com/oauth/authorize?client_id=pob&response_type=code\
-             &scope=account%3Aprofile%20account%3Acharacters&state=st4te\
+             &scope=account%3Aprofile%20account%3Acharacters%20account%3Atrade&state=st4te\
              &redirect_uri=http%3A%2F%2Flocalhost%3A49083&code_challenge=chal-lenge_\
              &code_challenge_method=S256"
         );
@@ -317,7 +337,7 @@ mod tests {
             code_form("a/b", "v", 49082),
             "client_id=pob&grant_type=authorization_code&code=a%2Fb\
              &redirect_uri=http%3A%2F%2Flocalhost%3A49082\
-             &scope=account%3Aprofile%20account%3Acharacters&code_verifier=v"
+             &scope=account%3Aprofile%20account%3Acharacters%20account%3Atrade&code_verifier=v"
         );
         assert_eq!(
             refresh_form("r+1"),
@@ -373,6 +393,14 @@ mod tests {
         assert_eq!(t.account.as_deref(), Some("ches#1"));
         assert!(t.fresh(36000));
         assert!(!t.fresh(36941));
+        assert!(!t.can_trade());
+        let traded = read_token(
+            r#"{"access_token":"at","scope":"account:profile account:characters account:trade"}"#,
+            0,
+            None,
+        )
+        .unwrap();
+        assert!(traded.can_trade());
         assert!(read_token(r#"{"access_token":""}"#, 0, None).is_err());
         assert!(read_token("<html>", 0, None).is_err());
     }

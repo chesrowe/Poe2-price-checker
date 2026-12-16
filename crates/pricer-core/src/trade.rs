@@ -726,6 +726,24 @@ pub struct FetchedItem {
     pub ilvl: Option<u32>,
     #[serde(default)]
     pub corrupted: bool,
+    /// `Rare`, `Magic`, `Unique`, `Normal`.
+    #[serde(default)]
+    pub rarity: Option<String>,
+    #[serde(default)]
+    pub mirrored: bool,
+    #[serde(default)]
+    pub sanctified: bool,
+    #[serde(default)]
+    pub double_corrupted: bool,
+    /// The item's sockets, one entry each (what's in them isn't read).
+    #[serde(default)]
+    pub sockets: Vec<serde_json::Value>,
+    /// `Level`, `Str`... with their values, as properties are given.
+    #[serde(default)]
+    pub requirements: Vec<Property>,
+    /// The pseudo lines a search adds: a weighted search's `Sum: 41.2`.
+    #[serde(default)]
+    pub pseudo_mods: Vec<ModText>,
     #[serde(default)]
     pub properties: Vec<Property>,
     #[serde(default)]

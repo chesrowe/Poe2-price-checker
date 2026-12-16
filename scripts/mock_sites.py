@@ -219,6 +219,18 @@ def listing(i, now, scenario, priced_in=None):
     return out
 
 
+# The Trader's made-up listings, by the category searched: base, and a word
+# for the name.
+WEIGHTED_BASES = {
+    "accessory.ring": ("Ruby Ring", "Loop"),
+    "accessory.amulet": ("Amber Amulet", "Charm"),
+    "accessory.belt": ("Rawhide Belt", "Cord"),
+    "armour.helmet": ("Leather Hood", "Visor"),
+    "armour.chest": ("Leather Vest", "Coat"),
+    "armour.gloves": ("Suede Bracers", "Grip"),
+    "armour.boots": ("Leather Shoes", "Tread"),
+}
+
 # Listings from this one on carry EXTRA_MOD as well.
 DEARER_FROM = 9
 EXTRA_MOD = "14% increased Cast Speed"
@@ -298,6 +310,8 @@ class Mock:
         self.lock = threading.Lock()
         # The last search's currency filter (`trade_filters.price.option`).
         self.priced_in = None
+        # The Trader's last weighted search's category (`armour.helmet`).
+        self.weighted = None
         # The item text being priced: listings copy its mods (see the docstring).
         self.like = None
         # One of its mods only the dearer listings have (see `like_item`).
@@ -385,6 +399,24 @@ class Mock:
                 with self.log.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(entry) + "\n")
 
+    def weighted_item(self, i):
+        """A made-up listing for the Trader's weighted search (ids `W<i>`):
+        an item of the searched category, its mods growing with `i` the
+        other way round to its weighted sum, so PoB's order differs."""
+        category = self.weighted or "accessory.ring"
+        base, kind = WEIGHTED_BASES.get(category, WEIGHTED_BASES["accessory.ring"])
+        life = 40 + 7 * (i % 9)
+        res = 12 + 3 * (i % 7)
+        mods = [f"+{life} to maximum Life", f"+{res}% to Fire Resistance"]
+        if i % 3 == 0:
+            mods.append(f"+{8 + i % 5} to Strength")
+        return {
+            "rarity": "Rare", "name": f"Mock {kind} {i}", "typeLine": base, "baseType": base,
+            "ilvl": 80, "identified": True, "frameType": 2,
+            "explicitMods": mods,
+            "pseudoMods": [f"Sum: {200 - 3 * i}"],
+        }
+
     def fetch(self, ids):
         recorded = json.loads((ROOT / "trade" / "fetch_recorded.json").read_bytes())
         if self.scenario == "recorded":
@@ -393,6 +425,10 @@ class Mock:
         items = [r["item"] for r in recorded["result"]]
         out = []
         for id_ in ids:
+            if id_.startswith("W"):
+                i = int(id_[1:])
+                out.append({"id": id_, "listing": listing(i, now, self.scenario), "item": self.weighted_item(i)})
+                continue
             i = int(id_.lstrip("L"))
             item = copy.deepcopy(items[i % len(items)])
             if self.like:
@@ -592,6 +628,18 @@ class Mock:
                 except (ValueError, KeyError, AttributeError):
                     mock.priced_in = None
                 found = mock.found()
+                try:
+                    query = json.loads(body)["query"]
+                    weighted = query["stats"][0].get("type") == "weight"
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                    weighted = False
+                if weighted:
+                    # The Trader's search: items of the category asked for.
+                    category = (query.get("filters", {}).get("type_filters", {})
+                                .get("filters", {}).get("category", {}).get("option"))
+                    mock.weighted = category
+                    ids = [f"W{i}" for i in range(found)]
+                    return self.send({"id": "mockw", "result": ids, "total": found})
                 ids = [f"L{i}" for i in range(found)]
                 if collapse:
                     # One listing a seller: the varied list's repeats go.

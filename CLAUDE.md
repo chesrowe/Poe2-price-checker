@@ -44,8 +44,12 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    (`pob`): GGG registers no new clients, and the user chose this on
    2026-12-15 knowing GGG's rules don't allow it. Its token is kept with
    DPAPI in `account.dat`, never in the config, a log, a test or a fixture,
-   and is sent only to GGG's token endpoint and character API. Everything
-   else (searches, fetches) stays anonymous.
+   and is sent only to GGG's token endpoint and character API, and (with
+   the `account:trade` scope) with the Trader's searches and fetches on the
+   real trade site: the site refuses a weighted search to anyone not signed
+   in, and the user chose on 2026-12-16 that these go signed in, as PoB's
+   own Trader's do. Never to a stand-in. Everything else (price checks'
+   searches and fetches, the exchange) stays anonymous.
 8. **Per price check:** at most three searches (the first; again as
    `available` if instant buyout finds fewer than 5; again without the
    lowest-tier mod if nothing matches). Then fetches of 10, in order, until
@@ -95,6 +99,8 @@ crates/
     campaign.rs                        the campaign's missable rewards and quest items; Tracker
     game_data.rs                       what's read from the game's tables (areas, exchange)
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
+    trader.rs                          PoB's "Trade for these items": listings as PoB text,
+                                       the weighted search's least weight, sort orders
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
     config.rs                          Config, its TOML, validation
     craft/                             the crafting simulator: the game's mods and
@@ -136,10 +142,13 @@ crates/
     pob_import.rs (Windows)            the character into the PoB build: GGG sign-in (as PoB),
                                        PoB's own import code in the helper; `pob-import`
     pob_calc/ (Windows)                PoB's own DPS numbers: `pob-calc` helper on PoB's
-                                       lua51.dll, driver.lua (adapted from PoB, MIT), Service
+                                       lua51.dll, driver.lua (adapted from PoB, MIT), Service;
+                                       the Trader's ops (PoB's TradeQueryGenerator)
+    trader.rs                          `trader`: the Trader from the command line
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
-                                       the Market button and window; craft.rs:
+                                       the Market button and window; trader.rs:
+                                       the Trader's window; craft.rs:
                                        the crafting simulator's window; campaign.rs:
                                        the Campaign window; look.rs:
                                        the game's look (game_look); clip.rs:

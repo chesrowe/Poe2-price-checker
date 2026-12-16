@@ -85,6 +85,11 @@ pub struct Config {
     /// The skill Path of Building's numbers are for (picked on the price
     /// panel); empty = the build's own main skill.
     pub pob_skill: String,
+    /// What the Trader's searches and scores are told by: PoB's power
+    /// stats and their weights, `FullDPS:1, TotalEHP:0.5`.
+    pub trader_weights: String,
+    /// The listings the Trader fetches for a slot (1 to 100).
+    pub trader_listings: u32,
     /// Install newer releases from GitHub by itself: looked for at start
     /// and every 30 minutes, and the app restarts into one when idle.
     pub auto_update: bool,
@@ -129,6 +134,8 @@ impl Default for Config {
             pob_import_minutes: 15,
             pob_character: String::new(),
             pob_skill: String::new(),
+            trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
+            trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
             auto_update: true,
         }
     }
@@ -231,6 +238,14 @@ const KEYS: &[(&str, &str)] = &[
     (
         "pob_skill",
         "skill PoB's DPS is for (pick it on the panel); empty = the build's",
+    ),
+    (
+        "trader_weights",
+        "what the Trader's searches weigh (PoB's stats, 0 to 1)",
+    ),
+    (
+        "trader_listings",
+        "listings the Trader fetches for a slot (1-100)",
     ),
     ("auto_update", "install new releases from GitHub by itself"),
     (
@@ -402,6 +417,9 @@ impl Config {
         if self.stat_range_pct > 100 {
             return invalid("stat_range_pct", "must be between 0 and 100");
         }
+        if !(1..=crate::trader::MAX_LISTINGS as u32).contains(&self.trader_listings) {
+            return invalid("trader_listings", "must be between 1 and 100");
+        }
         if !UI_SCALE_PCT.contains(&self.ui_scale_pct) {
             return invalid("ui_scale_pct", "must be between 50 and 300");
         }
@@ -531,6 +549,8 @@ mod tests {
             pob_import_minutes: 0,
             pob_character: "Poison Shadow".into(),
             pob_skill: "Fragmentation Rounds".into(),
+            trader_weights: "Life:1".into(),
+            trader_listings: 40,
             auto_update: false,
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);

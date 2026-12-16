@@ -25,6 +25,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
 use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, SkillAt};
+use pricer_core::trader::{Score, SearchOptions, TraderInfo};
 use serde_json::{Value, json};
 
 /// The driver run with PoB's LuaJIT.
@@ -212,6 +213,10 @@ impl WideNul for std::ffi::OsStr {
 const START_TIMEOUT: Duration = Duration::from_secs(90);
 const LOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const COMPARE_TIMEOUT: Duration = Duration::from_secs(30);
+/// PoB weighs every mod a slot can roll, a calculation each: a big build
+/// takes a while. Scoring a hundred listings is a calculation each too.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(240);
+const SCORE_TIMEOUT: Duration = Duration::from_secs(180);
 /// PoB's answer to an import.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Imported {
@@ -442,6 +447,75 @@ impl Calc {
         Ok(imported)
     }
 
+    /// The Trader's facts: the build's slots and what each wears, and the
+    /// stats a search can be told by, for the skill `main`.
+    pub fn trader(&mut self, main: Option<SkillAt>) -> Result<TraderInfo> {
+        let mut request = json!({ "op": "trader" });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's Trader answer")
+    }
+
+    /// PoB's weighted search for `slot` ("Find best"): each mod the slot can
+    /// roll weighted by what PoB says it adds, one at a time.
+    pub fn trade_query(
+        &mut self,
+        slot: &str,
+        options: &SearchOptions,
+        main: Option<SkillAt>,
+    ) -> Result<Value> {
+        let mut request = options.query_request(slot);
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, QUERY_TIMEOUT)?;
+        let query = v.get("query").cloned().context("PoB made no search")?;
+        Ok(query)
+    }
+
+    /// PoB's score for each listing (its item text) in `slot`, in order.
+    pub fn trade_score(
+        &mut self,
+        slot: &str,
+        items: &[String],
+        options: &SearchOptions,
+        main: Option<SkillAt>,
+    ) -> Result<Vec<Score>> {
+        let mut request = json!({
+            "op": "trade_score",
+            "slot": slot,
+            "items": items,
+            "weights": options.weights,
+            "augments": options.augments.pob_name(),
+        });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, SCORE_TIMEOUT)?;
+        let scores: Vec<Score> =
+            serde_json::from_value(v["scores"].clone()).context("PoB's scores")?;
+        Ok(scores)
+    }
+
+    /// PoB's "Import Item": the build at `path` with `item` (PoB's text)
+    /// added and worn in `slot`. The build's new text, for the caller to
+    /// save; the build loaded is then PoB's in-memory copy.
+    pub fn trade_equip(&mut self, path: &Path, slot: &str, item: &str) -> Result<String> {
+        self.load(path)?;
+        self.loaded = None;
+        let v = self.ask(
+            json!({ "op": "trade_equip", "slot": slot, "item": item }),
+            LOAD_TIMEOUT,
+        )?;
+        self.build = serde_json::from_value(v.clone()).ok();
+        v["xml"]
+            .as_str()
+            .map(str::to_owned)
+            .context("PoB wrote no build")
+    }
+
     /// Whether the helper still runs and can be used.
     pub fn alive(&mut self) -> bool {
         !self.stopped && matches!(self.child.try_wait(), Ok(None))
@@ -463,6 +537,9 @@ impl Drop for Calc {
 /// The bit set in the id of a job the crafting simulator asks: its jobs
 /// and the panel's don't replace each other.
 pub const CRAFT: u64 = 1 << 63;
+/// The bit set in the id of a Trader's job: each is kept (one a slot, or
+/// a step of one), none replaces another.
+pub const TRADER: u64 = 1 << 62;
 
 /// One thing for the helper to do: load the build, and answer for the item
 /// (none: only get PoB started and the build loaded, ahead of a check).
@@ -477,6 +554,8 @@ pub struct Job {
     /// The skill PoB's numbers are for, by name (`pob_skill`); empty, or
     /// one the build doesn't have: the build's own main skill.
     pub skill: String,
+    /// A Trader's job instead of an item's (its id has [`TRADER`] set).
+    pub trader: Option<TraderAsk>,
 }
 
 /// A failed start is tried again only after this long (or for another
@@ -489,6 +568,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(120);
 pub struct Service {
     jobs: std::sync::mpsc::Sender<Job>,
     pub answers: Receiver<(u64, Result<CalcAnswer, String>)>,
+    /// The Trader's answers, by its job's id.
+    pub trader_answers: Receiver<(u64, Result<TraderAnswer, String>)>,
 }
 
 impl Service {
@@ -496,6 +577,7 @@ impl Service {
     pub fn new(wake: impl Fn() + Send + 'static) -> Service {
         let (jobs, rx) = channel::<Job>();
         let (tx, answers) = channel();
+        let (trader_tx, trader_answers) = channel();
         std::thread::Builder::new()
             .name("pob-calc".into())
             .spawn(move || {
@@ -505,6 +587,20 @@ impl Service {
                     let mut waiting = vec![first];
                     waiting.extend(rx.try_iter());
                     for job in newest_of_each(waiting) {
+                        let start = |job: &Job| {
+                            find(&job.pob_dir).and_then(|dir| Calc::start(&dir, &job.calc_dir))
+                        };
+                        if let Some(ask) = &job.trader {
+                            let result = run_trader(&mut calc, &mut memo, &job, ask, &start);
+                            if let Err(e) = &result {
+                                tracing::warn!(error = %e, "Path of Building's Trader");
+                            }
+                            if trader_tx.send((job.id, result)).is_err() {
+                                return;
+                            }
+                            wake();
+                            continue;
+                        }
                         let result = run(&mut calc, &mut memo, &job, &|job: &Job| {
                             find(&job.pob_dir).and_then(|dir| Calc::start(&dir, &job.calc_dir))
                         });
@@ -521,7 +617,11 @@ impl Service {
                 }
             })
             .expect("starting the pob-calc thread");
-        Service { jobs, answers }
+        Service {
+            jobs,
+            answers,
+            trader_answers,
+        }
     }
 
     pub fn ask(&self, job: Job) {
@@ -534,7 +634,9 @@ impl Service {
 fn newest_of_each(jobs: Vec<Job>) -> Vec<Job> {
     let mut kept: Vec<Job> = Vec::new();
     for job in jobs {
-        kept.retain(|k| k.id & CRAFT != job.id & CRAFT);
+        if job.id & TRADER == 0 {
+            kept.retain(|k| k.id & TRADER != 0 || k.id & CRAFT != job.id & CRAFT);
+        }
         kept.push(job);
     }
     kept
@@ -558,6 +660,112 @@ fn run(
     job: &Job,
     start: &dyn Fn(&Job) -> Result<Calc>,
 ) -> Result<CalcAnswer, String> {
+    let build = prepare(calc, memo, job, start)?;
+    let Some(c) = calc.as_mut() else {
+        return Err("no helper".to_owned());
+    };
+    let answer = match &job.item {
+        Some(item) => c
+            .compare(item, build.skill_named(&job.skill))
+            .map(|(slots, build)| CalcAnswer { build, slots }),
+        None => Ok(CalcAnswer {
+            build,
+            slots: Vec::new(),
+        }),
+    };
+    if answer.is_err() && !c.alive() {
+        *calc = None;
+    }
+    answer.map_err(|e| format!("{e:#}"))
+}
+
+/// Does a Trader job, as [`run`] does a panel's.
+fn run_trader(
+    calc: &mut Option<Calc>,
+    memo: &mut Memo,
+    job: &Job,
+    ask: &TraderAsk,
+    start: &dyn Fn(&Job) -> Result<Calc>,
+) -> Result<TraderAnswer, String> {
+    let build = prepare(calc, memo, job, start)?;
+    let Some(c) = calc.as_mut() else {
+        return Err("no helper".to_owned());
+    };
+    let main = build.skill_named(&job.skill);
+    let answer = match ask {
+        TraderAsk::Info => c.trader(main).map(TraderAnswer::Info),
+        TraderAsk::Query { slot, options } => {
+            c.trade_query(slot, options, main).map(TraderAnswer::Query)
+        }
+        TraderAsk::Score {
+            slot,
+            items,
+            options,
+        } => c
+            .trade_score(slot, items, options, main)
+            .map(TraderAnswer::Scores),
+        TraderAsk::Equip { slot, item } => equip(c, &job.build, &job.calc_dir, slot, item)
+            .map(|backup| TraderAnswer::Equipped { backup }),
+    };
+    if answer.is_err() && !c.alive() {
+        *calc = None;
+    }
+    answer.map_err(|e| format!("{e:#}"))
+}
+
+/// PoB's "Import Item", saved: the build file replaced whole, its old text
+/// kept in the cache. Refused when PoB saved the file meanwhile.
+fn equip(c: &mut Calc, build: &Path, calc_dir: &Path, slot: &str, item: &str) -> Result<PathBuf> {
+    let before =
+        std::fs::read_to_string(build).with_context(|| format!("reading {}", build.display()))?;
+    let modified = std::fs::metadata(build).and_then(|m| m.modified()).ok();
+    let xml = c.trade_equip(build, slot, item)?;
+    if std::fs::metadata(build).and_then(|m| m.modified()).ok() != modified {
+        bail!("{} was saved meanwhile; try again", build.display());
+    }
+    let backup = crate::pob_import::keep_backup(&calc_dir.join("backups"), build, &before)?;
+    crate::pob_import::write_replacing(build, &xml)?;
+    Ok(backup)
+}
+
+/// What the Trader asks the helper.
+#[derive(Debug, Clone)]
+pub enum TraderAsk {
+    /// The build's slots and the stats a search can weigh.
+    Info,
+    /// PoB's weighted search for a slot.
+    Query {
+        slot: String,
+        options: SearchOptions,
+    },
+    /// PoB's scores for listings in a slot.
+    Score {
+        slot: String,
+        items: Vec<String>,
+        options: SearchOptions,
+    },
+    /// A listing put in the build, and the build saved.
+    Equip { slot: String, item: String },
+}
+
+#[derive(Debug, Clone)]
+pub enum TraderAnswer {
+    Info(TraderInfo),
+    Query(Value),
+    Scores(Vec<Score>),
+    /// Saved; the build's old text kept here.
+    Equipped {
+        backup: PathBuf,
+    },
+}
+
+/// Starts the helper if needed and loads the job's build: its facts.
+fn prepare(
+    calc: &mut Option<Calc>,
+    memo: &mut Memo,
+    job: &Job,
+    start: &dyn Fn(&Job) -> Result<Calc>,
+) -> Result<CalcBuild, String> {
     let modified = std::fs::metadata(&job.build)
         .and_then(|m| m.modified())
         .ok();
@@ -614,19 +822,7 @@ fn run(
             return Err(e);
         }
     };
-    let answer = match &job.item {
-        Some(item) => c
-            .compare(item, build.skill_named(&job.skill))
-            .map(|(slots, build)| CalcAnswer { build, slots }),
-        None => Ok(CalcAnswer {
-            build,
-            slots: Vec::new(),
-        }),
-    };
-    if answer.is_err() && !c.alive() {
-        *calc = None;
-    }
-    answer.map_err(|e| format!("{e:#}"))
+    Ok(build)
 }
 
 /// Puts the helper in a job that ends with this program: the job's handle
@@ -731,6 +927,7 @@ mod tests {
             calc_dir: PathBuf::new(),
             build: PathBuf::new(),
             item: Some(String::new()),
+            trader: None,
             skill: String::new(),
         };
         let kept = newest_of_each(vec![job(1), job(CRAFT | 1), job(2), job(CRAFT | 2)]);
@@ -739,6 +936,10 @@ mod tests {
         let kept = newest_of_each(vec![job(CRAFT | 3), job(4)]);
         let ids: Vec<u64> = kept.iter().map(|j| j.id).collect();
         assert_eq!(ids, [CRAFT | 3, 4]);
+        // The Trader's are all kept: each is a slot's, or a step of one.
+        let kept = newest_of_each(vec![job(TRADER | 1), job(5), job(TRADER | 2), job(6)]);
+        let ids: Vec<u64> = kept.iter().map(|j| j.id).collect();
+        assert_eq!(ids, [TRADER | 1, TRADER | 2, 6]);
     }
 
     #[test]
@@ -788,6 +989,7 @@ mod tests {
             calc_dir: dir.join("calc"),
             build: dir.join("b.xml"),
             item: item.then(|| "Rarity: Rare".to_owned()),
+            trader: None,
             skill: String::new(),
         }
     }

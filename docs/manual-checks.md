@@ -853,6 +853,24 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Each act's quest items and where to find them read right to a
       player who knows the campaign. Needs a person.
 
+### The Trader (Path of Building's "Trade for these items")
+
+- [ ] (Harness, `trader`) The Trader lists the fixture build's slots;
+      "Find best" on a ring slot gets PoB's weighted search (sent with
+      `"type":"weight"` and sorted on it), the stand-in's rings come back
+      scored by PoB, best first, and the total adds them up. Needs PoB.
+- [ ] `poe2-pricer trader --slot Helmet` on your own build: PoB weighs
+      the slot's mods (the count and time printed) and prints its search.
+- [ ] A sign-in from before the Trader: Settings > Path of Building
+      import says it can't search the trade site; after signing out and
+      in again (GGG's page asks for trade too) the note is gone.
+- [ ] `poe2-pricer trader --slot Helmet --search`, signed in: the live
+      trade site takes the weighted search (every mod PoB weighs), and the listings' scores read like PoB's
+      own Trader's for the same build and weights.
+- [ ] In the window: "Put in build" on a listing saves the build with it
+      worn (PoB shows it there after opening the build again), and the
+      old file is in the cache's `pob-calc/backups`.
+
 ## M7: release (to come)
 
 - [x] The release `.exe` runs on a PC without Rust installed.
