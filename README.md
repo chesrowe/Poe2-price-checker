@@ -470,6 +470,18 @@ Sacrifice for the item's slot upgrades one of its enchantments (at
 random) and removes a modifier (picked or rolled). Corruption enchantments
 show above the modifiers in the game's enchant colour.
 
+**Sockets.** The item opens with the rune sockets it was checked with and
+the runes, soul cores and idols worked out from its rune lines (as the
+price panel's Sockets section names them). An Artificer's Orb adds a rune
+socket, up to two on two-handed weapons and body armour and one on other
+weapons and armour (none on jewellery); a Vaal Orb's goes past that. Under
+the orbs, a drop-down per socket puts a socketable that does something in
+the item into it, over what's there (the game destroys it); a corrupted
+item still takes them. Their lines show under the item's facts, the same
+stat from several summed, and the crafted item's copy, price and Path of
+Building numbers use them. The socket limits and EE2's socketable values
+aren't checked against the game's files yet.
+
 **Desecration.** The bones for the item's slot (Jawbones for weapons and
 quivers, Ribs for armour, Collarbones for jewellery; Gnawed, Preserved,
 Ancient, and the Altered Collarbone) add an Unrevealed modifier to a Rare

@@ -4,7 +4,7 @@
 
 use super::coe::CoeData;
 use super::desc::{Descriptions, Value};
-use super::orbs::{CraftItem, Rarity};
+use super::orbs::{CraftItem, Rarity, Sockets};
 use super::pool::{self, Entry, ItemMod};
 use super::{Affix, BaseDef, CraftData, ModDef};
 use crate::item::{self, ModKind, ParsedItem, ParsedMod};
@@ -126,10 +126,37 @@ pub fn from_parsed<'a>(
             destroyed: false,
             enchants,
             added_sockets: 0,
+            sockets: sockets_of(item),
             unique_lines: Vec::new(),
         },
         base,
     ))
+}
+
+/// The copy's rune sockets and what's in them, as worked out from its
+/// rune lines (`socketables::identify`); lines no known socketable adds
+/// are kept as they are. The class's limit and category are the
+/// session's to set.
+pub(crate) fn sockets_of(item: &ParsedItem) -> Sockets {
+    let Some(found) = crate::socketables::identify(item) else {
+        return Sockets {
+            known: true,
+            ..Sockets::default()
+        };
+    };
+    let filled: Vec<Option<String>> = found
+        .filled
+        .iter()
+        .flat_map(|(name, n)| std::iter::repeat_n(Some(name.clone()), *n as usize))
+        .collect();
+    Sockets {
+        known: true,
+        own: found.sockets.max(filled.len() as u32),
+        max: 0,
+        category: crate::socketables::category_of(item),
+        filled,
+        other_lines: found.unexplained,
+    }
 }
 
 /// The base's corruption enchantment that shows the copy's enchant lines
@@ -364,31 +391,94 @@ pub fn copy_text(copied: &str, item: &CraftItem) -> String {
     }
     head.push(item.base.clone());
 
-    // Sockets a Vaal Orb added.
-    let sockets: Vec<String> = (0..item.added_sockets).map(|_| "S".to_owned()).collect();
     let mut kept: Vec<Vec<String>> = kept
         .into_iter()
         .map(|s| s.into_iter().map(str::to_owned).collect())
         .collect();
-    if !sockets.is_empty() {
-        match kept
-            .iter_mut()
-            .flatten()
-            .find(|l| l.starts_with("Sockets:"))
-        {
-            Some(line) => {
-                line.push(' ');
-                line.push_str(&sockets.join(" "));
-            }
-            None => {
-                let place = level_at.map_or(0, |l| l - 1);
-                kept.insert(place, vec![format!("Sockets: {}", sockets.join(" "))]);
-                at = at.map(|a| a + usize::from(a >= place));
-                after = after.map(|a| a + usize::from(a >= place));
-                enchants_at = enchants_at.map(|a| a + usize::from(a >= place));
-                level_at = level_at.map(|a| a + 1);
-            }
+    // A section put in at `place`: the places noted after it move down.
+    fn insert(
+        kept: &mut Vec<Vec<String>>,
+        place: usize,
+        lines: Vec<String>,
+        marks: [&mut Option<usize>; 4],
+    ) {
+        kept.insert(place, lines);
+        for m in marks {
+            *m = m.map(|a| a + usize::from(a >= place));
         }
+    }
+    // Its sockets: its own, and a Vaal Orb's.
+    let copied = kept
+        .iter()
+        .flatten()
+        .find_map(|l| l.strip_prefix("Sockets:"))
+        .map_or(0, |s| s.split_whitespace().filter(|t| *t == "S").count());
+    let count = if item.sockets.known {
+        item.socket_count() as usize
+    } else {
+        copied + item.added_sockets as usize
+    };
+    let sockets = format!("Sockets: {}", vec!["S"; count].join(" "));
+    match kept
+        .iter_mut()
+        .flatten()
+        .find(|l| l.starts_with("Sockets:"))
+    {
+        Some(line) if count > 0 => *line = sockets,
+        Some(_) => {}
+        None if count > 0 => {
+            let place = level_at.map_or(0, |l| l - 1);
+            insert(
+                &mut kept,
+                place,
+                vec![sockets],
+                [&mut at, &mut after, &mut enchants_at, &mut level_at],
+            );
+        }
+        None => {}
+    }
+    // What its socketables add, where the copy had its rune lines (else
+    // after the item level); emptied when nothing is socketed.
+    let runes: Vec<String> = if item.sockets.known {
+        item.rune_lines()
+            .into_iter()
+            .map(|l| format!("{l} (rune)"))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // In the copy's order where it had the same stat.
+    let shape = |l: &str| -> String {
+        l.chars()
+            .filter(|c| !c.is_ascii_digit() && !matches!(c, '.' | '+' | '-'))
+            .collect()
+    };
+    let mut runes = runes;
+    match kept
+        .iter()
+        .position(|s| s.iter().any(|l| l.ends_with("(rune)")))
+    {
+        Some(r) if item.sockets.known => {
+            let order: Vec<String> = kept[r].iter().map(|l| shape(l)).collect();
+            runes.sort_by_key(|l| {
+                order
+                    .iter()
+                    .position(|o| *o == shape(l))
+                    .unwrap_or(usize::MAX)
+            });
+            kept[r] = runes;
+        }
+        Some(_) => {}
+        None if !runes.is_empty() => {
+            let place = level_at.unwrap_or(kept.len()).min(kept.len());
+            insert(
+                &mut kept,
+                place,
+                runes,
+                [&mut at, &mut after, &mut enchants_at, &mut level_at],
+            );
+        }
+        None => {}
     }
     let at = at.or(after).unwrap_or(kept.len());
     // The enchantments, as the copy shows them.
@@ -439,7 +529,10 @@ fn finish(head: Vec<String>, kept: Vec<Vec<String>>, at: usize, item: &CraftItem
         if i == at && !mods.is_empty() {
             out.push(mods.join("\n"));
         }
-        out.push(s.join("\n"));
+        // A section emptied (rune lines, nothing socketed now) goes.
+        if !s.is_empty() {
+            out.push(s.join("\n"));
+        }
     }
     if at >= kept.len() && !mods.is_empty() {
         out.push(mods.join("\n"));
@@ -488,6 +581,7 @@ mod tests {
             destroyed: false,
             enchants: Vec::new(),
             added_sockets: 0,
+            sockets: Default::default(),
             unique_lines: Vec::new(),
         };
         let text = copy_text(copied, &item);
@@ -518,6 +612,7 @@ mod tests {
             destroyed: false,
             enchants: Vec::new(),
             added_sockets: 0,
+            sockets: Default::default(),
             unique_lines: Vec::new(),
         };
         let text = copy_text(copied, &item);
@@ -553,6 +648,91 @@ mod tests {
     }
 
     #[test]
+    fn sockets_and_rune_lines_are_written_from_what_is_socketed() {
+        let copied = include_str!("../../../../fixtures/items/ee2_bow_three_augments.txt");
+        let parsed = parse(copied).unwrap();
+        let mut item = CraftItem {
+            base: "Obliterator Bow".into(),
+            item_level: 80,
+            rarity: Rarity::Rare,
+            mods: Vec::new(),
+            corrupted: true,
+            unique: None,
+            destroyed: false,
+            enchants: Vec::new(),
+            added_sockets: 0,
+            sockets: sockets_of(&parsed),
+            unique_lines: Vec::new(),
+        };
+        assert_eq!(item.socket_count(), 3);
+        let same = copy_text(copied, &item);
+        assert!(
+            same.contains(
+                "Sockets: S S S\n--------\nItem Level: 80\n--------\n\
+                 38% increased Physical Damage (rune)\n"
+            ),
+            "{same}"
+        );
+        assert!(same.contains("Bow Attacks fire an additional Arrow (rune)"));
+        // A Perfect Iron Rune over the Greater: 40%, one line.
+        let greater = (0..3)
+            .find(|&i| item.in_socket(i) == Some("Greater Iron Rune"))
+            .unwrap();
+        item.socket(greater, "Perfect Iron Rune");
+        item.added_sockets = 1;
+        let text = copy_text(copied, &item);
+        assert!(text.contains("Sockets: S S S S\n"), "{text}");
+        assert!(
+            text.contains("40% increased Physical Damage (rune)"),
+            "{text}"
+        );
+        assert!(!text.contains("38% increased"));
+        // Nothing socketed: the rune section goes, the sockets stay.
+        item.sockets.filled.clear();
+        let bare = copy_text(copied, &item);
+        assert!(!bare.contains("(rune)"), "{bare}");
+        assert!(
+            bare.contains("Item Level: 80\n--------\n{ Implicit Modifier }"),
+            "{bare}"
+        );
+        let checked = parse(&bare).unwrap();
+        assert_eq!(checked.properties.rune_sockets, Some(4));
+    }
+
+    #[test]
+    fn a_socket_added_to_an_item_without_any_gets_a_line_and_its_rune() {
+        let copied = include_str!("../../../../fixtures/items/rare_ruby_ring.txt");
+        let parsed = parse(copied).unwrap();
+        let mut item = CraftItem {
+            base: parsed.base_type.clone().unwrap(),
+            item_level: 80,
+            rarity: Rarity::Rare,
+            mods: Vec::new(),
+            corrupted: false,
+            unique: None,
+            destroyed: false,
+            enchants: Vec::new(),
+            added_sockets: 0,
+            sockets: sockets_of(&parsed),
+            unique_lines: Vec::new(),
+        };
+        // As if it were a helmet: one socket, a Soul Core of Tacati.
+        item.sockets.own = 1;
+        item.sockets.category = Some("Helmet".into());
+        item.socket(0, "Soul Core of Tacati");
+        let text = copy_text(copied, &item);
+        let back = parse(&text).unwrap();
+        assert_eq!(back.properties.rune_sockets, Some(1), "{text}");
+        let runes: Vec<&str> = back
+            .mods
+            .iter()
+            .filter(|m| m.kind == ModKind::Rune)
+            .flat_map(|m| m.lines.iter().map(|l| l.text.as_str()))
+            .collect();
+        assert_eq!(runes, ["+13% to Chaos Resistance"], "{text}");
+    }
+
+    #[test]
     fn a_rare_keeps_its_name_runes_and_flags_and_moves_the_fractured_mark() {
         let copied = include_str!("../../../../fixtures/items/ee2_item_all_the_modifier_types.txt");
         let mut fractured = item_mod(
@@ -579,6 +759,7 @@ mod tests {
                 &["45% increased Elemental Damage with Attacks"],
             )],
             added_sockets: 0,
+            sockets: Default::default(),
             unique_lines: Vec::new(),
         };
         let text = copy_text(copied, &item);
@@ -660,6 +841,7 @@ mod tests {
             destroyed: false,
             enchants: Vec::new(),
             added_sockets: 0,
+            sockets: Default::default(),
             unique_lines: Vec::new(),
         };
         let text = copy_text(copied, &normal);

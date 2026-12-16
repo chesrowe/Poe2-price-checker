@@ -159,7 +159,12 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(item: CraftItem, base: BaseDef) -> Session {
+    pub fn new(mut item: CraftItem, base: BaseDef) -> Session {
+        // What its class holds and takes, from its base.
+        item.sockets.max = crate::socketables::max_sockets(&base.class);
+        if let Some(c) = crate::items::index().category_of_base(&base.name) {
+            item.sockets.category = Some(c.to_owned());
+        }
         Session {
             start: item.clone(),
             item,
@@ -192,7 +197,9 @@ impl Session {
             Some(Step::Side) => Ask::Side,
             Some(Step::Reveal) => Ask::Reveal,
             // Done as soon as they come up (`advance`).
-            Some(Step::Become(_) | Step::Clear | Step::Veil | Step::Corrupt) => Ask::Orb,
+            Some(Step::Become(_) | Step::Clear | Step::Veil | Step::Corrupt | Step::Socket) => {
+                Ask::Orb
+            }
         }
     }
 
@@ -528,6 +535,11 @@ impl Session {
                 Some(Step::Corrupt) => {
                     self.item.corrupted = true;
                     self.steps.remove(0);
+                }
+                Some(Step::Socket) => {
+                    self.item.sockets.own += 1;
+                    self.steps.remove(0);
+                    self.note("a rune socket added");
                 }
                 Some(_) => return,
                 None => {
@@ -1455,6 +1467,26 @@ impl Session {
         Some(m.id.clone())
     }
 
+    /// Puts the socketable `name` into socket `i` (over what's there,
+    /// which the game destroys), unless the item refuses it (why, then).
+    /// Undo takes it back.
+    pub fn socket(&mut self, i: usize, name: &str, data: &CraftData) -> Result<(), String> {
+        if !self.steps.is_empty() {
+            return Err("Finish the orb in use first".into());
+        }
+        if let Some(why) = self.item.socket_refuses(i, name) {
+            return Err(why);
+        }
+        self.keep_for_undo();
+        let was = self.item.socket(i, name);
+        self.spend(name.to_owned(), &[], data);
+        self.note(&match was {
+            Some(old) if old != name => format!("into socket {}, destroying {old}", i + 1),
+            _ => format!("into socket {}", i + 1),
+        });
+        Ok(())
+    }
+
     /// Back to the item as it came (no omen active).
     pub fn reset(&mut self) {
         *self = Session::new(self.start.clone(), self.base.clone());
@@ -1634,10 +1666,94 @@ mod tests {
                 destroyed: false,
                 enchants: Vec::new(),
                 added_sockets: 0,
+                sockets: Default::default(),
                 unique_lines: Vec::new(),
             },
             data.bases[0].clone(),
         )
+    }
+
+    /// A session on a normal Rider Bow (two sockets at most), from the
+    /// ring setup's data.
+    fn bow(data: &CraftData) -> Session {
+        let mut s = session(data);
+        s.item.base = "Rider Bow".into();
+        Session::new(
+            s.item,
+            BaseDef {
+                id: "Metadata/Items/Weapons/TwoHandWeapons/Bows/Bow5".into(),
+                name: "Rider Bow".into(),
+                class: "Bows".into(),
+                drop_level: 1,
+            },
+        )
+    }
+
+    #[test]
+    fn artificers_orbs_add_sockets_up_to_the_class_s_limit() {
+        let (data, coe, _) = setup();
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let artificer = Orb::new(OrbKind::Artificer, Tier::Normal);
+        let ring = session(&data);
+        assert_eq!(
+            ring.item.refuses(artificer, &data).as_deref(),
+            Some("This item can't have rune sockets")
+        );
+        let mut s = bow(&data);
+        assert_eq!(s.item.sockets.max, 2);
+        s.use_orb(artificer, &data, &pool).unwrap();
+        s.use_orb(artificer, &data, &pool).unwrap();
+        assert_eq!((s.item.socket_count(), s.ask()), (2, Ask::Orb));
+        assert_eq!(
+            s.log.last().unwrap(),
+            "Artificer's Orb: a rune socket added"
+        );
+        assert_eq!(
+            s.use_orb(artificer, &data, &pool).unwrap_err(),
+            "The item has all the sockets it can hold (2)"
+        );
+        // A Vaal Orb's socket goes past it, and Artificer's still stop.
+        s.item.added_sockets = 1;
+        assert_eq!(s.item.socket_count(), 3);
+        assert!(s.item.refuses(artificer, &data).is_some());
+        s.item.corrupted = true;
+        assert_eq!(
+            s.item.refuses(artificer, &data).as_deref(),
+            Some("The item is corrupted")
+        );
+    }
+
+    #[test]
+    fn a_socketable_goes_into_a_socket_over_what_was_there_and_undo_takes_it_back() {
+        let (data, coe, _) = setup();
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = bow(&data);
+        assert_eq!(
+            s.socket(0, "Greater Iron Rune", &data).unwrap_err(),
+            "The item has no such socket"
+        );
+        s.use_orb(Orb::new(OrbKind::Artificer, Tier::Normal), &data, &pool)
+            .unwrap();
+        assert_eq!(
+            s.socket(0, "Bear Idol", &data).unwrap_err(),
+            "Bear Idol does nothing in this item"
+        );
+        s.socket(0, "Iron Rune", &data).unwrap();
+        s.socket(0, "Greater Iron Rune", &data).unwrap();
+        assert_eq!(s.item.in_socket(0), Some("Greater Iron Rune"));
+        assert_eq!(
+            s.log.last().unwrap(),
+            "Greater Iron Rune: into socket 1, destroying Iron Rune"
+        );
+        assert_eq!(s.item.rune_lines(), ["18% increased Physical Damage"]);
+        assert!(s.used.contains(&("Greater Iron Rune".to_owned(), 1)));
+        // Corrupted, it still takes one in the socket it has.
+        s.item.corrupted = true;
+        s.socket(0, "Perfect Iron Rune", &data).unwrap();
+        assert!(s.undo());
+        assert_eq!(s.item.in_socket(0), Some("Greater Iron Rune"));
+        assert!(s.undo());
+        assert_eq!(s.item.in_socket(0), Some("Iron Rune"));
     }
 
     #[test]
@@ -1851,7 +1967,7 @@ mod tests {
         assert!((10..=19).contains(&s.item.mods[0].values[0]));
         s.done(&data, &pool);
         assert_eq!(s.ask(), Ask::Orb);
-        assert_eq!(orbs().len(), 22);
+        assert_eq!(orbs().len(), 23);
     }
 
     /// The setup with every omen named, the elemental resistances and life
@@ -1894,6 +2010,7 @@ mod tests {
             destroyed: false,
             enchants: Vec::new(),
             added_sockets: 0,
+            sockets: Default::default(),
             unique_lines: Vec::new(),
         };
         for id in ids {

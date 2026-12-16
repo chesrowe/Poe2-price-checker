@@ -25,6 +25,7 @@ use pricer_core::craft::{Affix, ModDef};
 use pricer_core::estimate::Confidence;
 use pricer_core::item;
 use pricer_core::price::Money;
+use pricer_core::socketables;
 use pricer_net::pricer::{Check, NinjaQuote, TradeQuote};
 
 use super::look;
@@ -167,6 +168,8 @@ pub struct Craft {
     dice: Dice,
     /// Shows only the Add list's mods holding this.
     filter: String,
+    /// The socket whose list of socketables is open.
+    socket_picker: SocketPicker,
     /// The tier picked for each orb that has Greater and Perfect versions
     /// (Normal when not here): one button per orb uses the picked one.
     tiers: HashMap<OrbKind, Tier>,
@@ -214,6 +217,7 @@ impl Craft {
             problem: None,
             dice: Dice::new(seed),
             filter: String::new(),
+            socket_picker: SocketPicker::default(),
             tiers: HashMap::new(),
             art_asked: false,
             omen_art_asked: false,
@@ -515,6 +519,16 @@ impl Craft {
                 "corrupted": s.item.corrupted,
                 "enchants": s.item.enchants.iter().map(|e| &e.lines).collect::<Vec<_>>(),
                 "added_sockets": s.item.added_sockets,
+                "sockets": {
+                    "count": s.item.socket_count(),
+                    "own": s.item.sockets.own,
+                    "max": s.item.sockets.max,
+                    "category": s.item.sockets.category,
+                    "filled": (0..s.item.socket_count() as usize)
+                        .map(|i| s.item.in_socket(i))
+                        .collect::<Vec<_>>(),
+                    "rune_lines": s.item.rune_lines(),
+                },
                 "unique_lines": s.item.unique_lines.iter().map(|l| l.text()).collect::<Vec<_>>(),
                 "base": s.base.name,
                 "item_level": s.item.item_level,
@@ -853,6 +867,11 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
                 Some(Err(why)) => c.problem = Some(why),
                 None => {}
             }
+            match socket_pickers(ui, &mut o.session, kit, &mut c.socket_picker) {
+                Some(Ok(())) => changed = true,
+                Some(Err(why)) => c.problem = Some(why),
+                None => {}
+            }
         }
         Ask::Add | Ask::Choose => {
             changed |= add_list(
@@ -980,6 +999,32 @@ fn item_box(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> 
                     }
                     ui.label(RichText::new(facts).color(MUTED));
                     look::separator(ui);
+                    let count = s.item.socket_count() as usize;
+                    if count > 0 {
+                        let filled = (0..count).filter(|&i| s.item.in_socket(i).is_some()).count();
+                        let sockets = match count {
+                            1 => "1 socket".to_owned(),
+                            n => format!("{n} sockets"),
+                        };
+                        ui.label(
+                            RichText::new(format!("{sockets}, {filled} filled"))
+                                .small()
+                                .color(MUTED),
+                        )
+                        .on_hover_text(
+                            (0..count)
+                                .map(|i| {
+                                    format!("{}: {}", i + 1, s.item.in_socket(i).unwrap_or("empty"))
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        );
+                        for line in s.item.rune_lines() {
+                            ui.label(RichText::new(line).color(ENCHANTED))
+                                .on_hover_text("From a socketed rune, soul core or idol");
+                        }
+                        look::separator(ui);
+                    }
                     if !s.item.enchants.is_empty() {
                         for e in &s.item.enchants {
                             for line in &e.lines {
@@ -1254,6 +1299,115 @@ fn orb_does(kind: OrbKind) -> &'static str {
         OrbKind::Architect => {
             "On a corrupted item: a second corruption enchantment, or destroyed (half each)"
         }
+        OrbKind::Artificer => {
+            "Adds a rune socket, up to two on two-handed weapons and body armour, one on other weapons and armour"
+        }
+    }
+}
+
+/// A button per socket ("Socket 1: Greater Iron Rune"); the one pressed
+/// opens a list, with a Find box, of the runes, soul cores, idols and
+/// abyssal eyes that do something in the item, each one's effect on hover.
+/// The one picked goes into that socket, over what's there (the game
+/// destroys it). `Some` when one was picked: done, or why it was refused.
+fn socket_pickers(
+    ui: &mut Ui,
+    s: &mut Session,
+    kit: &Kit,
+    picker: &mut SocketPicker,
+) -> Option<Result<(), String>> {
+    let count = s.item.socket_count() as usize;
+    let category = s.item.sockets.category.clone()?;
+    if count == 0 || s.item.destroyed {
+        return None;
+    }
+    if picker.open.is_some_and(|i| i >= count) {
+        picker.open = None;
+    }
+    ui.add_space(4.0);
+    ui.label(RichText::new("Socket a rune, soul core or idol").strong())
+        .on_hover_text(
+            "Over what's in the socket: the game destroys it. A corrupted item still takes them.",
+        );
+    ui.horizontal_wrapped(|ui| {
+        for i in 0..count {
+            let now = s.item.in_socket(i).unwrap_or("empty");
+            let open = picker.open == Some(i);
+            if ui
+                .selectable_label(open, format!("Socket {}: {now}", i + 1))
+                .clicked()
+            {
+                picker.open = if open { None } else { Some(i) };
+                picker.find.clear();
+                picker.focus = picker.open.is_some();
+            }
+        }
+    });
+    let i = picker.open?;
+    let mut fits = socketables::for_category(&category);
+    fits.sort_by_key(|f| (kind_order(f.kind), f.name.as_str()));
+    let wanted = picker.find.to_lowercase();
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.label("Find:");
+        let find = ui.add(egui::TextEdit::singleline(&mut picker.find).desired_width(160.0));
+        if std::mem::take(&mut picker.focus) {
+            find.request_focus();
+        }
+    });
+    super::look::inner_scroll(
+        ui,
+        egui::ScrollArea::vertical()
+            .id_salt(("craft socket list", i))
+            .max_height(220.0),
+        |ui| {
+            for f in fits
+                .iter()
+                .filter(|f| wanted.is_empty() || f.name.to_lowercase().contains(&wanted))
+            {
+                let effects: Vec<String> = f
+                    .effects_in(&category)
+                    .map(|e| {
+                        if e.bonded {
+                            format!("Bonded: {}", e.text())
+                        } else {
+                            e.text()
+                        }
+                    })
+                    .collect();
+                if ui
+                    .selectable_label(s.item.in_socket(i) == Some(f.name.as_str()), &f.name)
+                    .on_hover_text(format!("{} ({})", effects.join("\n"), f.kind.label()))
+                    .clicked()
+                {
+                    picked = Some(f.name.clone());
+                }
+            }
+        },
+    );
+    let name = picked?;
+    picker.open = None;
+    picker.find.clear();
+    Some(s.socket(i, &name, &kit.data))
+}
+
+/// Which socket's list is open, and its Find box.
+#[derive(Default)]
+struct SocketPicker {
+    open: Option<usize>,
+    find: String,
+    /// The Find box takes the keyboard on the next frame (just opened).
+    focus: bool,
+}
+
+/// Runes first, then soul cores, idols and abyssal eyes.
+fn kind_order(k: socketables::Kind) -> u8 {
+    match k {
+        socketables::Kind::Rune => 0,
+        socketables::Kind::SoulCore => 1,
+        socketables::Kind::Idol => 2,
+        socketables::Kind::AbyssalEye => 3,
+        socketables::Kind::Other => 4,
     }
 }
 

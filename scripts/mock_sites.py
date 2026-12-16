@@ -160,7 +160,12 @@ def coe_data():
             if key not in keys:
                 keys.append(key)
                 mods.append({"id": len(keys) - 1, "key": key})
-    items = [{"id": 1, "key": "Metadata/Items/Rings/FourRing1", "class": 33}]
+    # The Iron Ring, and (with the ring's pool, enough for the sockets'
+    # script) a Divine Crown and a Silk Robe.
+    items = [{"id": 1, "key": "Metadata/Items/Rings/FourRing1", "class": 33},
+             {"id": 2, "key": "Metadata/Items/Armours/Helmets/FourHelmetStrInt5Endgame",
+              "class": 33},
+             {"id": 3, "key": "Metadata/Items/Armours/BodyArmours/FourBodyInt5", "class": 33}]
     essences = []
     by_essence = {}
     for n, (item, (kind, ess_mods)) in enumerate(COE_ESSENCES.items()):
