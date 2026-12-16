@@ -111,5 +111,15 @@ Implicits: 1
 			<Slot itemPbURL="" name="Ring 1" itemId="30"/>
 		</ItemSet>
 	</Items>
+	<Skills activeSkillSet="1">
+		<SkillSet id="1">
+			<Skill enabled="true" includeInFullDPS="false" set1="true" set2="true" set3="true" mainActiveSkill="1" mainActiveSkillCalcs="1">
+				<Gem nameSpec="Fragmentation Rounds" skillId="FragmentationRoundsAmmoPlayer" gemId="Metadata/Items/Gem/SkillGemFragmentationRounds" variantId="FragmentationRounds" level="20" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="false" count="1"/>
+			</Skill>
+			<Skill enabled="true" includeInFullDPS="false" set1="true" set2="true" set3="true" mainActiveSkill="1" mainActiveSkillCalcs="1">
+				<Gem nameSpec="High Velocity Rounds" skillId="HighVelocityRoundsAmmoPlayer" gemId="Metadata/Items/Gem/SkillGemHighVelocityRounds" variantId="HighVelocityRounds" level="20" quality="0" enabled="true" enableGlobal1="true" enableGlobal2="false" count="1"/>
+			</Skill>
+		</SkillSet>
+	</Skills>
 	<Notes>Hand-written for poe2-pricer's tests; the names are made up.</Notes>
 </PathOfBuilding2>

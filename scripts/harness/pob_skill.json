@@ -1,0 +1,95 @@
+{
+  "about": "The skill PoB's numbers are for, picked in the panel's dropdown (fixtures/pob/build.xml has two): the lines name it, it's kept (pob_skill) for the next check, and 'the build's main skill' goes back to the build's own.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    {
+      "price": "../../fixtures/items/rare_ruby_ring.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/pob/build/main/group",
+        "equals": 1
+      }
+    },
+    {
+      "expect_text": "PoB, Ring 1, for Fragmentation Rounds"
+    },
+    {
+      "tree": "skill-tree.txt"
+    },
+    {
+      "click": {
+        "role": "ComboBox",
+        "label": "Fragmentation Rounds"
+      }
+    },
+    {
+      "shot": "skill-open.png"
+    },
+    {
+      "click": {
+        "label": "High Velocity Rounds",
+        "exact": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/config/pob_skill",
+        "equals": "High Velocity Rounds"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/pob/build/main/group",
+        "equals": 2
+      }
+    },
+    {
+      "expect_text": "PoB, Ring 1, for High Velocity Rounds"
+    },
+    {
+      "price": "../../fixtures/items/rare_ruby_ring.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/pob/build/main/group",
+        "equals": 2
+      }
+    },
+    {
+      "click": {
+        "role": "ComboBox",
+        "label": "High Velocity Rounds"
+      }
+    },
+    {
+      "click": {
+        "label": "the build's main skill",
+        "exact": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/config/pob_skill",
+        "equals": ""
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/panel/pob/build/main/group",
+        "equals": 1
+      }
+    },
+    {
+      "expect_text": "PoB, Ring 1, for Fragmentation Rounds"
+    }
+  ]
+}

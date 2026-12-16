@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
-use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot};
+use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, SkillAt};
 use serde_json::{Value, json};
 
 /// The driver run with PoB's LuaJIT.
@@ -405,13 +405,23 @@ impl Calc {
     }
 
     /// What equipping the item (the game's copy text) gives in each slot it
-    /// can go in, by PoB's calculation.
-    pub fn compare(&mut self, item_text: &str) -> Result<Vec<CalcSlot>> {
-        let v = self.ask(
-            json!({ "op": "compare", "item": item_text }),
-            COMPARE_TIMEOUT,
-        )?;
-        serde_json::from_value(v["slots"].clone()).context("PoB's item answer")
+    /// can go in, by PoB's calculation, for the skill `main` (one of the
+    /// loaded build's skills; `None`: the build's own main skill), and the
+    /// build's facts for that skill. The skill is picked only in PoB's copy
+    /// of the build in memory, never saved.
+    pub fn compare(
+        &mut self,
+        item_text: &str,
+        main: Option<SkillAt>,
+    ) -> Result<(Vec<CalcSlot>, CalcBuild)> {
+        let mut request = json!({ "op": "compare", "item": item_text });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        let slots = serde_json::from_value(v["slots"].clone()).context("PoB's item answer")?;
+        let build: CalcBuild = serde_json::from_value(v).context("PoB's item answer")?;
+        Ok((slots, build))
     }
 
     /// The build at `path` with `character` (GGG's API's) imported by
@@ -464,6 +474,9 @@ pub struct Job {
     pub calc_dir: PathBuf,
     pub build: PathBuf,
     pub item: Option<String>,
+    /// The skill PoB's numbers are for, by name (`pob_skill`); empty, or
+    /// one the build doesn't have: the build's own main skill.
+    pub skill: String,
 }
 
 /// A failed start is tried again only after this long (or for another
@@ -601,16 +614,19 @@ fn run(
             return Err(e);
         }
     };
-    let slots = match &job.item {
-        Some(item) => c.compare(item),
-        None => Ok(Vec::new()),
+    let answer = match &job.item {
+        Some(item) => c
+            .compare(item, build.skill_named(&job.skill))
+            .map(|(slots, build)| CalcAnswer { build, slots }),
+        None => Ok(CalcAnswer {
+            build,
+            slots: Vec::new(),
+        }),
     };
-    if slots.is_err() && !c.alive() {
+    if answer.is_err() && !c.alive() {
         *calc = None;
     }
-    slots
-        .map(|slots| CalcAnswer { build, slots })
-        .map_err(|e| format!("{e:#}"))
+    answer.map_err(|e| format!("{e:#}"))
 }
 
 /// Puts the helper in a job that ends with this program: the job's handle
@@ -715,6 +731,7 @@ mod tests {
             calc_dir: PathBuf::new(),
             build: PathBuf::new(),
             item: Some(String::new()),
+            skill: String::new(),
         };
         let kept = newest_of_each(vec![job(1), job(CRAFT | 1), job(2), job(CRAFT | 2)]);
         let ids: Vec<u64> = kept.iter().map(|j| j.id).collect();
@@ -771,6 +788,7 @@ mod tests {
             calc_dir: dir.join("calc"),
             build: dir.join("b.xml"),
             item: item.then(|| "Rarity: Rare".to_owned()),
+            skill: String::new(),
         }
     }
 
@@ -970,9 +988,19 @@ mod tests {
         assert_eq!(from_odd, b, "the same build either way");
         println!("{b:?}");
         let ring = "Item Class: Rings\nRarity: Rare\nTest Coil\nRuby Ring\n--------\nItem Level: 80\n--------\n+25% to Fire Resistance (implicit)\n--------\n+80 to maximum Life\n+30% to Cold Resistance\n";
-        let slots = calc.compare(ring).unwrap();
+        let (slots, _) = calc.compare(ring, None).unwrap();
         println!("{slots:#?}");
         assert!(!slots.is_empty());
+        // Another of the build's skills picked, then the build's own back.
+        if let Some(other) = b.skills.iter().find(|s| Some(s.at) != b.main) {
+            let (_, picked) = calc.compare(ring, Some(other.at)).unwrap();
+            println!("for {}: {picked:?}", other.name);
+            assert_eq!(picked.main, Some(other.at));
+            assert_eq!(picked.main_name(), Some(other.name.as_str()));
+            let (_, back) = calc.compare(ring, None).unwrap();
+            assert_eq!(back.main, b.main);
+            assert_eq!(back.dps, b.dps);
+        }
     }
 
     /// PoB's own import code, with the installed PoB: run by hand like

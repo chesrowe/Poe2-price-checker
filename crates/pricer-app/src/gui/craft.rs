@@ -188,6 +188,8 @@ pub struct CraftPob {
     pub asked: Option<(u64, String)>,
     count: u64,
     pub answer: Option<PobCalc>,
+    /// A skill picked in the dropdown, for the app to keep (`pob_skill`).
+    pub picked_skill: Option<String>,
 }
 
 impl Craft {
@@ -733,7 +735,11 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
 
     let mut changed = false;
     changed |= item_box(ui, o, kit, &entries);
-    pob_line(ui, o, &c.pob);
+    if let Some(skill) = pob_line(ui, o, &c.pob) {
+        // Asked again, for that skill.
+        c.pob.picked_skill = Some(skill);
+        c.pob.asked = None;
+    }
     ui.add_space(4.0);
     price_box(ui, icons, found_price.as_ref(), &now);
     ui.add_space(6.0);
@@ -867,9 +873,9 @@ fn item_copy(o: &Opened) -> String {
 
 /// What Path of Building says the item as crafted does to the build, in
 /// each slot it could go in, against what's worn there.
-fn pob_line(ui: &mut Ui, o: &Opened, pob: &CraftPob) {
+fn pob_line(ui: &mut Ui, o: &Opened, pob: &CraftPob) -> Option<String> {
     if !o.slotted {
-        return;
+        return None;
     }
     ui.add_space(4.0);
     if pob.no_build {
@@ -880,11 +886,11 @@ fn pob_line(ui: &mut Ui, o: &Opened, pob: &CraftPob) {
             .small()
             .color(MUTED),
         );
-        return;
+        return None;
     }
-    if let Some(answer) = &pob.answer {
-        super::panel::pob_says(ui, answer);
-    }
+    pob.answer
+        .as_ref()
+        .and_then(|answer| super::panel::pob_says(ui, answer))
 }
 
 /// The name the game gives the item: a magic one's mods' names around its

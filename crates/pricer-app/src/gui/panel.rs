@@ -171,6 +171,9 @@ pub enum Action {
     /// Import the character into the PoB build now (signed in), or open
     /// the Settings to sign in.
     ImportPob,
+    /// Tell PoB's numbers by this skill of the build (empty: the build's
+    /// own main skill), kept in the config.
+    PobSkill(String),
     Close,
 }
 
@@ -288,8 +291,10 @@ pub fn draw(
                 );
             }
         }
-        if let Some(pob) = pob {
-            pob_says(ui, pob);
+        if let Some(pob) = pob
+            && let Some(skill) = pob_says(ui, pob)
+        {
+            action = action.take().or(Some(Action::PobSkill(skill)));
         }
         super::look::separator(ui);
     }
@@ -1838,8 +1843,12 @@ fn versus_worn(ui: &mut Ui, y: &Yours) {
 /// "PoB, Ring 1: -6.8% DPS (253,606 -> 236,280) · +23 Total Life": Path of
 /// Building's own calculation for each slot the item could go in; the
 /// line's tooltip has all PoB's changes, as its item tooltip lists them.
-pub(super) fn pob_says(ui: &mut Ui, pob: &PobCalc) {
+/// With more than one skill in the build, a dropdown picks the skill the
+/// numbers are for: the name picked comes back (empty: the build's own
+/// main skill).
+pub(super) fn pob_says(ui: &mut Ui, pob: &PobCalc) -> Option<String> {
     let small = |t: &str| RichText::new(t).small();
+    let mut picked = None;
     match pob {
         PobCalc::Asking => {
             ui.horizontal(|ui| {
@@ -1853,6 +1862,7 @@ pub(super) fn pob_says(ui: &mut Ui, pob: &PobCalc) {
                 .on_hover_text(e);
         }
         PobCalc::Got(answer) => {
+            picked = skill_picker(ui, answer);
             if answer.slots.is_empty() {
                 ui.label(small("Path of Building: no slot of your build takes it").color(MUTED));
             }
@@ -1861,6 +1871,58 @@ pub(super) fn pob_says(ui: &mut Ui, pob: &PobCalc) {
             }
         }
     }
+    picked
+}
+
+/// The text the build's own main skill has in the skill dropdown.
+pub const BUILDS_OWN_SKILL: &str = "the build's main skill";
+
+/// "DPS for [skill v]": which of the build's skills PoB's numbers are
+/// for. The name picked, when one is (empty: the build's own).
+fn skill_picker(ui: &mut Ui, answer: &CalcAnswer) -> Option<String> {
+    let build = &answer.build;
+    if build.skills.len() < 2 {
+        return None;
+    }
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(RichText::new("PoB's numbers for").small().color(MUTED));
+        let current = build.main_name().unwrap_or(BUILDS_OWN_SKILL);
+        egui::ComboBox::from_id_salt("pob skill")
+            .selected_text(RichText::new(current).small())
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(false, RichText::new(BUILDS_OWN_SKILL).small())
+                    .on_hover_text("The main skill the build has picked in Path of Building")
+                    .clicked()
+                {
+                    picked = Some(String::new());
+                }
+                let mut seen: Vec<&str> = Vec::new();
+                for skill in &build.skills {
+                    // Two groups with one skill: listed once (the first is used).
+                    if seen.contains(&skill.name.as_str()) {
+                        continue;
+                    }
+                    seen.push(&skill.name);
+                    let on = build.main == Some(skill.at);
+                    if ui
+                        .selectable_label(on, RichText::new(&skill.name).small())
+                        .clicked()
+                        && !on
+                    {
+                        picked = Some(skill.name.clone());
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "The skill Path of Building works your DPS out for. Kept for later \
+                 checks (pob_skill); the build file isn't changed.",
+            );
+    });
+    picked
 }
 
 fn pob_slot(ui: &mut Ui, answer: &CalcAnswer, s: &CalcSlot) {

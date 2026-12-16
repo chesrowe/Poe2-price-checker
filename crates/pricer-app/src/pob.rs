@@ -232,6 +232,9 @@ pub struct CalcPlace {
     pub pob_dir: String,
     /// Where PoB keeps its settings for us.
     pub calc_dir: PathBuf,
+    /// The skill to be told by (empty: the build's own main skill).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub skill: String,
 }
 
 /// `poe2-pricer pob`: the build's character and gear, and with an item,
@@ -305,9 +308,13 @@ pub fn run(
         }
     }
     if let Some((b, slots)) = pob_says {
-        let skill = b.skill.as_deref().unwrap_or("the main skill");
+        let skill = b.main_name().unwrap_or("the main skill");
         let whose = if b.minion { " (its minion)" } else { "" };
         println!("\nPath of Building, for {skill}{whose}:");
+        if b.skills.len() > 1 {
+            let names: Vec<&str> = b.skills.iter().map(|s| s.name.as_str()).collect();
+            println!("  (the build's skills, for --skill: {})", names.join(", "));
+        }
         if slots.is_empty() {
             println!("  no slot takes it");
         }
@@ -337,8 +344,11 @@ fn ask_pob(
 ) -> Result<(pob::CalcBuild, Vec<pob::CalcSlot>)> {
     let dir = crate::pob_calc::find(&place.pob_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
-    let b = calc.load(build)?.clone();
-    let slots = calc.compare(item_text)?;
+    let main = calc.load(build)?.skill_named(&place.skill);
+    if main.is_none() && !place.skill.trim().is_empty() {
+        tracing::warn!(skill = %place.skill, "the build has no such skill: its main skill is used");
+    }
+    let (slots, b) = calc.compare(item_text, main)?;
     Ok((b, slots))
 }
 

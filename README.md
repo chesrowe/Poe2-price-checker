@@ -653,9 +653,13 @@ go in: "PoB, Ring 1, for Lightning Arrow: -6.8% DPS (253,606 -> 236,280) ·
 +23 Total Life (+1.2%)", for the main skill your build has selected (Full
 DPS when the build uses it; for a skill PoB gives no DPS, such as Viper
 Strike, its Combined Total Damage, poison included: "+33.8% damage"),
-named on the line. "DPS unchanged" for a
+named on the line. When the build has more than one skill, a dropdown
+above the lines ("PoB's numbers for [skill]") picks the skill the numbers
+are for; the choice is kept for later checks (`pob_skill`), and "the
+build's main skill" goes back to the one picked in PoB. Your build file
+isn't changed. "DPS unchanged" for a
 weapon usually means that skill's damage doesn't come from the weapon
-(Thorns, say): pick your attack as the main skill in PoB and save. Hover the line for every change PoB lists, as its item
+(Thorns, say): pick your attack in the dropdown. Hover the line for every change PoB lists, as its item
 tooltip does. The app runs your installed PoB without its window, in a
 helper process (`poe2-pricer pob-calc`, started when the overlay starts),
 with PoB's own Lua runtime: nothing of PoB is shipped, and when PoB updates
@@ -665,7 +669,8 @@ settings, which hold its sign-in, are never read), and lets PoB write files
 only there. The first answer takes a few seconds while PoB starts; later
 ones a fraction of a second. If PoB isn't installed, or a PoB update
 changes what the app uses, the panel says so and the rest works as before.
-`poe2-pricer pob --item item.txt --dps` prints the same in the terminal.
+`poe2-pricer pob --item item.txt --dps` prints the same in the terminal
+(`--skill "<name>"` for another of the build's skills).
 
 **Market at a glance:** while the game is in front (or one of the overlay's
 own windows is), the overlay shows a small "Market" button, on top of the
@@ -750,6 +755,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_dir` | `""` | Path of Building's install folder, for its DPS numbers; empty = `%APPDATA%\Path of Building Community (PoE2)` |
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one the build was imported from, else the last one played |
+| `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `pob_build` | `""` | The Path of Building build to compare gear with: a build file, or a folder (its newest build with gear); empty = the newest in PoB's folder |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 
