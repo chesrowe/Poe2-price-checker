@@ -495,12 +495,18 @@ impl Trader {
                     .iter()
                     .map(|&i| {
                         let f = &r.found[i];
-                        json!({
+                        let mut v = json!({
                             "title": f.title(),
                             "price": f.result.listing.price,
-                            "score": f.score.as_ref().and_then(|s| s.score),
-                            "error": f.score.as_ref().and_then(|s| s.error.clone()),
-                        })
+                        });
+                        // Only what there is: a check `exists: false` holds.
+                        if let Some(score) = f.score.as_ref().and_then(|s| s.score) {
+                            v["score"] = json!(score);
+                        }
+                        if let Some(e) = f.score.as_ref().and_then(|s| s.error.clone()) {
+                            v["error"] = json!(e);
+                        }
+                        v
                     })
                     .collect();
                 json!({
