@@ -929,12 +929,12 @@ fn estimate(ui: &mut Ui, icons: &mut Icons, e: &Estimate) {
     confidence(ui, e);
 }
 
-/// The headline of a worthless item: "worth Worthless" in place of a price
+/// The headline of a worthless item: "worth Trash" in place of a price
 /// (the line below the listings says why), and how sure that is.
 fn worthless(ui: &mut Ui, e: Option<&Estimate>) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("worth").color(MUTED));
-        ui.label(RichText::new("Worthless").size(BIG).strong().color(UNSURE))
+        ui.label(RichText::new("Trash").size(BIG).strong().color(UNSURE))
             .on_hover_text("It won't sell for anything worth the trouble: vendor it");
     });
     if let Some(e) = e {
@@ -1191,7 +1191,7 @@ fn trade(
     } else if let Some(e) = &s.estimate {
         estimate(ui, icons, e);
     }
-    // The headline is the estimate, or "Worthless", when there is one.
+    // The headline is the estimate, or "Trash", when there is one.
     let headline = s.estimate.is_some() || s.worthless;
     ui.horizontal_wrapped(|ui| {
         match &s.lowest {

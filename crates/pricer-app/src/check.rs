@@ -298,7 +298,7 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
         if s.worthless {
             let _ = writeln!(
                 out,
-                "  worth: Worthless ({} confidence{why}; {})",
+                "  worth: Trash ({} confidence{why}; {})",
                 e.confidence.text(),
                 e.basis()
             );
@@ -326,7 +326,7 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
     );
     if s.worthless {
         if s.estimate.is_none() {
-            let _ = writeln!(out, "  worth: Worthless");
+            let _ = writeln!(out, "  worth: Trash");
         }
         let text = pricer_core::price::worthless_text(s.worthless_why, Some(&q.plan));
         let _ = writeln!(out, "  {text}");
