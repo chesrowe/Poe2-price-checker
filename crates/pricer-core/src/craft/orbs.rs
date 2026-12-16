@@ -45,6 +45,7 @@ pub enum OrbKind {
     Chance,
     Vaal,
     Architect,
+    Artificer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,7 +62,7 @@ pub struct Orb {
 }
 
 impl OrbKind {
-    pub const ALL: [OrbKind; 12] = [
+    pub const ALL: [OrbKind; 13] = [
         OrbKind::Transmutation,
         OrbKind::Augmentation,
         OrbKind::Regal,
@@ -74,6 +75,7 @@ impl OrbKind {
         OrbKind::Chance,
         OrbKind::Vaal,
         OrbKind::Architect,
+        OrbKind::Artificer,
     ];
 
     /// Whether the game has Greater and Perfect versions.
@@ -109,6 +111,7 @@ impl Orb {
             OrbKind::Chance => "Orb of Chance",
             OrbKind::Vaal => "Vaal Orb",
             OrbKind::Architect => "Architect's Orb",
+            OrbKind::Artificer => "Artificer's Orb",
         };
         match self.tier {
             Tier::Normal => base.to_owned(),
@@ -151,6 +154,7 @@ impl Orb {
             OrbKind::Fracturing => vec![Step::Fracture],
             OrbKind::Chance => vec![Step::Chance],
             OrbKind::Vaal | OrbKind::Architect => vec![Step::Outcome],
+            OrbKind::Artificer => vec![Step::Socket],
         }
     }
 }
@@ -188,6 +192,8 @@ pub enum Step {
     Corrupt,
     /// A reveal at the Well of Souls: one of the options picked.
     Reveal,
+    /// Adds a rune socket (no pick).
+    Socket,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,12 +221,83 @@ pub struct CraftItem {
     pub enchants: Vec<ItemMod>,
     /// Sockets a Vaal Orb added past the item's limit.
     pub added_sockets: u32,
+    /// Its own rune sockets and what's in every socket.
+    pub sockets: Sockets,
     /// The unique's own mods, as rolled (empty when Path of Building's
     /// list didn't have it).
     pub unique_lines: Vec<super::uniques::Rolled>,
 }
 
+/// An item's rune sockets and what's in them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sockets {
+    /// Read from a copy (or set): the copy's own `Sockets:` and rune lines
+    /// are written from these. Left `false`, they stay as the copy had them
+    /// (a Vaal Orb's sockets added).
+    pub known: bool,
+    /// Its own sockets (as copied, or added by Artificer's Orbs); a Vaal
+    /// Orb's are [`CraftItem::added_sockets`].
+    pub own: u32,
+    /// The most its class holds: Artificer's Orbs stop there.
+    pub max: u32,
+    /// Its base's category in the socketables' list (`Bow`): what fits.
+    pub category: Option<String>,
+    /// What's in each socket, in order (`None`: empty). Shorter than the
+    /// sockets when the last ones are empty.
+    pub filled: Vec<Option<String>>,
+    /// Rune lines the copy had that no known socketable adds: kept as
+    /// they were.
+    pub other_lines: Vec<String>,
+}
+
 impl CraftItem {
+    /// Every socket it has, its own and a Vaal Orb's.
+    pub fn socket_count(&self) -> u32 {
+        self.sockets.own + self.added_sockets
+    }
+
+    /// What's in socket `i` (`None`: empty, or no such socket).
+    pub fn in_socket(&self, i: usize) -> Option<&str> {
+        self.sockets.filled.get(i).and_then(|s| s.as_deref())
+    }
+
+    /// The rune lines its socketables add, as the copy shows them (without
+    /// ` (rune)`), then the copy's own ones no known socketable adds.
+    pub fn rune_lines(&self) -> Vec<String> {
+        let names = self.sockets.filled.iter().flatten().map(String::as_str);
+        let mut out = match &self.sockets.category {
+            Some(c) => crate::socketables::lines(names, c),
+            None => Vec::new(),
+        };
+        out.extend(self.sockets.other_lines.iter().cloned());
+        out
+    }
+
+    /// Why `name` can't go into socket `i`, or `None`. A corrupted item
+    /// still takes socketables in the sockets it has.
+    pub fn socket_refuses(&self, i: usize, name: &str) -> Option<String> {
+        if self.destroyed {
+            return Some("The item was destroyed".into());
+        }
+        if i >= self.socket_count() as usize {
+            return Some("The item has no such socket".into());
+        }
+        let Some(s) = crate::socketables::find(name) else {
+            return Some(format!("{name} isn't a socketable"));
+        };
+        let fits = self.sockets.category.as_deref().is_some_and(|c| s.fits(c));
+        (!fits).then(|| format!("{name} does nothing in this item"))
+    }
+
+    /// Puts `name` into socket `i`; what was there is gone (the game
+    /// destroys it). Returns it.
+    pub fn socket(&mut self, i: usize, name: &str) -> Option<String> {
+        if self.sockets.filled.len() <= i {
+            self.sockets.filled.resize(i + 1, None);
+        }
+        self.sockets.filled[i].replace(name.to_owned())
+    }
+
     /// Why `orb` can't be used on the item now, or `None`.
     pub fn refuses(&self, orb: Orb, data: &CraftData) -> Option<String> {
         if self.destroyed {
@@ -277,6 +354,13 @@ impl CraftItem {
             }),
             OrbKind::Chance => need(&[Rarity::Normal], "a Normal"),
             OrbKind::Vaal | OrbKind::Architect => None,
+            OrbKind::Artificer => match self.sockets.max {
+                0 => Some("This item can't have rune sockets".into()),
+                max if self.sockets.own >= max => {
+                    Some(format!("The item has all the sockets it can hold ({max})"))
+                }
+                _ => None,
+            },
         }
     }
 
@@ -478,6 +562,7 @@ mod tests {
             destroyed: false,
             enchants: Vec::new(),
             added_sockets: 0,
+            sockets: Default::default(),
             unique_lines: Vec::new(),
         }
     }

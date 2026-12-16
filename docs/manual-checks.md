@@ -793,6 +793,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "no socketable adds this". Needs a person (or copies of real items).
 
 ### The crafting simulator
+- [ ] (Harness, `craft_sockets`) Artificer's Orb adds a socket up to the
+      class's limit; a socketable picked for a socket adds its line, one
+      over it replaces it; Undo takes it back.
+- [ ] In game: the socket limits per class (2 on two-handers and body
+      armour, 1 on other weapons and armour) on 1.0 items.
 
 - [x] (Harness, `craft_magic_ring`, 2026-12-15, with the whole suite: 51
       of 51) Craft on a priced magic ring opens the
