@@ -481,7 +481,7 @@ mod tests {
         assert!(w.step(game(true, false, false)));
         assert!(w.step(game(false, false, false)));
         assert!(!w.step(game(true, false, false)));
-        assert!(w.step(game(false, false, false)) == false);
+        assert!(!w.step(game(false, false, false)));
         // Pressed in another program: nothing.
         let elsewhere = Keys {
             key: true,
