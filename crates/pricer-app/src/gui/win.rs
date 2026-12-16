@@ -296,7 +296,7 @@ pub fn is_restored(window: Window) -> bool {
 }
 
 /// A window's width and height.
-pub fn size_of(window: Window) -> Option<(i32, i32)> {
+pub fn window_size(window: Window) -> Option<(i32, i32)> {
     let mut r = RECT::default();
     // SAFETY: a valid out-pointer.
     unsafe { GetWindowRect(window.hwnd(), &mut r) }.ok()?;

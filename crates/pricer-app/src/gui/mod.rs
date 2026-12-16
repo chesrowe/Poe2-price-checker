@@ -1969,7 +1969,7 @@ impl App {
             };
             self.market_window = Some(window);
             let area = win::work_area_at(saved.0, saved.1).or_else(|| win::work_area_of(window));
-            let size = win::size_of(window).unwrap_or((540, 620));
+            let size = win::window_size(window).unwrap_or((540, 620));
             let at = area.map_or(saved, |area| win::keep_inside(saved, size, area));
             win::move_to(window, at);
             if at != saved {
