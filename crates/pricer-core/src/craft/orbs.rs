@@ -16,6 +16,9 @@
 //! - Divine: rolls the values of the modifiers again.
 //! - Fracturing: fractures a modifier of a Rare item with at least 4
 //!   modifiers, none fractured.
+//! - Chance: a Normal item becomes one of the uniques made on its base, or
+//!   is destroyed. Which, and how likely each is, the game keeps on its
+//!   servers: the person picks.
 //!
 //! Greater and Perfect orbs add only modifiers of at least their level
 //! (the game's `orb_levels`). Fractured modifiers can't be removed or
@@ -36,6 +39,7 @@ pub enum OrbKind {
     Annulment,
     Divine,
     Fracturing,
+    Chance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -52,7 +56,7 @@ pub struct Orb {
 }
 
 impl OrbKind {
-    pub const ALL: [OrbKind; 9] = [
+    pub const ALL: [OrbKind; 10] = [
         OrbKind::Transmutation,
         OrbKind::Augmentation,
         OrbKind::Regal,
@@ -62,6 +66,7 @@ impl OrbKind {
         OrbKind::Annulment,
         OrbKind::Divine,
         OrbKind::Fracturing,
+        OrbKind::Chance,
     ];
 
     /// Whether the game has Greater and Perfect versions.
@@ -94,6 +99,7 @@ impl Orb {
             OrbKind::Annulment => "Orb of Annulment",
             OrbKind::Divine => "Divine Orb",
             OrbKind::Fracturing => "Fracturing Orb",
+            OrbKind::Chance => "Orb of Chance",
         };
         match self.tier {
             Tier::Normal => base.to_owned(),
@@ -134,6 +140,7 @@ impl Orb {
             OrbKind::Annulment => vec![Step::Remove],
             OrbKind::Divine => vec![Step::Reroll],
             OrbKind::Fracturing => vec![Step::Fracture],
+            OrbKind::Chance => vec![Step::Chance],
         }
     }
 }
@@ -155,6 +162,9 @@ pub enum Step {
     /// Picks which of an essence's modifiers it adds (before it removes
     /// one, as that depends on it).
     Choose,
+    /// An Orb of Chance's outcome: the person picks one of the base's
+    /// uniques, or the item destroyed.
+    Chance,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +172,8 @@ pub enum Rarity {
     Normal,
     Magic,
     Rare,
+    /// Made by an Orb of Chance: its name in [`CraftItem::unique`].
+    Unique,
 }
 
 /// The item in the simulator.
@@ -172,11 +184,18 @@ pub struct CraftItem {
     pub rarity: Rarity,
     pub mods: Vec<ItemMod>,
     pub corrupted: bool,
+    /// The unique an Orb of Chance made it (its mods aren't simulated).
+    pub unique: Option<String>,
+    /// An Orb of Chance destroyed it: nothing more can be used on it.
+    pub destroyed: bool,
 }
 
 impl CraftItem {
     /// Why `orb` can't be used on the item now, or `None`.
     pub fn refuses(&self, orb: Orb, data: &CraftData) -> Option<String> {
+        if self.destroyed {
+            return Some("The item was destroyed".into());
+        }
         if self.corrupted {
             return Some("The item is corrupted".into());
         }
@@ -223,6 +242,7 @@ impl CraftItem {
                     None
                 }
             }),
+            OrbKind::Chance => need(&[Rarity::Normal], "a Normal"),
         }
     }
 
@@ -410,6 +430,8 @@ mod tests {
             rarity,
             mods: Vec::new(),
             corrupted: false,
+            unique: None,
+            destroyed: false,
         }
     }
 

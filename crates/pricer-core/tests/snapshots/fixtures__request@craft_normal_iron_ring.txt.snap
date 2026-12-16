@@ -1,0 +1,44 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: request
+input_file: fixtures/items/craft_normal_iron_ring.txt
+---
+{
+  "query": {
+    "status": {
+      "option": "securable"
+    },
+    "type": "Iron Ring",
+    "stats": [
+      {
+        "type": "and",
+        "filters": []
+      }
+    ],
+    "filters": {
+      "type_filters": {
+        "filters": {
+          "rarity": {
+            "option": "nonunique"
+          },
+          "category": {
+            "option": "accessory.ring"
+          },
+          "ilvl": {
+            "min": 80
+          }
+        }
+      },
+      "misc_filters": {
+        "filters": {
+          "corrupted": {
+            "option": "false"
+          }
+        }
+      }
+    }
+  },
+  "sort": {
+    "price": "asc"
+  }
+}

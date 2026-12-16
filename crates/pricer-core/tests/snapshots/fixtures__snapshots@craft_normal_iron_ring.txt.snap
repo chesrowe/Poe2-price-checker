@@ -1,0 +1,48 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/craft_normal_iron_ring.txt
+---
+{
+  "class": "Rings",
+  "rarity": "Normal",
+  "name": "Iron Ring",
+  "base_type": "Iron Ring",
+  "item_level": 80,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {},
+  "requirements": {
+    "level": 8
+  },
+  "mods": [
+    {
+      "kind": "implicit",
+      "tags": [
+        "Attack",
+        "Physical"
+      ],
+      "lines": [
+        {
+          "text": "Adds 1 to 4 Physical Damage to Attacks",
+          "rolls": [
+            {
+              "value": 1.0
+            },
+            {
+              "value": 4.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

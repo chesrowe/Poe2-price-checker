@@ -32,8 +32,16 @@ pub fn as_checked(
         Rarity::Normal => item::Rarity::Normal,
         Rarity::Magic => item::Rarity::Magic,
         Rarity::Rare => item::Rarity::Rare,
+        Rarity::Unique => item::Rarity::Unique,
     };
-    if out.rarity != found.rarity {
+    if let Some(name) = crafted
+        .unique
+        .as_ref()
+        .filter(|_| crafted.rarity == Rarity::Unique)
+    {
+        // An Orb of Chance's unique: priced by its name.
+        out.name = name.clone();
+    } else if out.rarity != found.rarity {
         // A magic item's name wraps its base in affixes; a rare's is made
         // up. Neither is searched for: the base is.
         out.name = crafted.base.clone();
@@ -305,6 +313,8 @@ mod tests {
             },
             mods,
             corrupted: false,
+            unique: None,
+            destroyed: false,
         }
     }
 
@@ -417,6 +427,25 @@ mod tests {
         let out = as_checked(&found, &c, |_| None);
         assert_eq!(out.rarity, item::Rarity::Rare);
         assert_eq!(Some(out.name.as_str()), out.base_type.as_deref());
+    }
+
+    #[test]
+    fn an_orb_of_chance_unique_is_priced_by_its_name() {
+        let found = fixture("rare_ruby_ring.txt");
+        let mut c = held(&found);
+        c.rarity = Rarity::Unique;
+        c.unique = Some("Blistering Bond".into());
+        c.mods.clear();
+        let out = as_checked(&found, &c, |_| None);
+        assert_eq!(out.rarity, item::Rarity::Unique);
+        assert_eq!(out.name, "Blistering Bond");
+        assert_eq!(out.base_type.as_deref(), Some("Ruby Ring"));
+        // Only the implicit is left (a unique's own mods aren't simulated).
+        assert!(out.mods.iter().all(|m| m.kind == ModKind::Implicit));
+        assert!(matches!(
+            crate::route::route(&out),
+            crate::route::Route::Unique { .. }
+        ));
     }
 
     #[test]

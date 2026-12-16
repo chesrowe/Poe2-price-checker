@@ -1,0 +1,30 @@
+{
+  "about": "The crafting simulator's Orb of Chance: on a Normal Iron Ring it asks what it made, listing the ring's uniques and Destroyed; a unique picked makes the item that unique (logged); Undo takes it back; Destroyed leaves an item nothing can be used on, worth nothing.",
+  "needs": ["game"],
+  "steps": [
+    {"price": "../../fixtures/items/craft_normal_iron_ring.txt"},
+    {"wait": "ready"},
+    {"click": "Craft"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/craft/session/rarity", "equals": "Normal"}},
+    {"expect_state": {"path": "/craft/session/chance_uniques/0", "equals": "Blackheart"}},
+    {"click": {"label": "Orb of Chance", "exact": true}},
+    {"expect_state": {"path": "/craft/session/ask", "equals": "Chance"}},
+    {"wait_ms": 1000},
+    {"shot": "craft-chance-list.png"},
+    {"click": {"label": "Icefang Orbit", "exact": true}},
+    {"expect_state": {"path": "/craft/session/rarity", "equals": "Unique"}},
+    {"expect_state": {"path": "/craft/session/unique", "equals": "Icefang Orbit"}},
+    {"expect_state": {"path": "/craft/session/log/0", "equals": "Orb of Chance: became Icefang Orbit"}},
+    {"expect_text": "Icefang Orbit"},
+    {"shot": "craft-chance-unique.png"},
+    {"click": "Undo"},
+    {"expect_state": {"path": "/craft/session/rarity", "equals": "Normal"}},
+    {"click": {"label": "Orb of Chance", "exact": true}},
+    {"click": {"label": "Destroyed", "exact": true}},
+    {"expect_state": {"path": "/craft/session/destroyed", "equals": true}},
+    {"expect_state": {"path": "/craft/price/now", "equals": "destroyed"}},
+    {"expect_text": "nothing: the item was destroyed"},
+    {"shot": "craft-chance-destroyed.png"}
+  ]
+}

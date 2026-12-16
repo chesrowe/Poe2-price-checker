@@ -59,6 +59,9 @@ pub enum Ask {
     Reroll,
     /// Pick which of the essence's mods it adds, or roll for it.
     Choose,
+    /// Pick what an Orb of Chance made: one of [`Session::chance_uniques`],
+    /// or the item destroyed.
+    Chance,
 }
 
 /// An essence in use.
@@ -132,6 +135,7 @@ impl Session {
             Some(Step::Fracture) => Ask::Fracture,
             Some(Step::Reroll) => Ask::Reroll,
             Some(Step::Choose) => Ask::Choose,
+            Some(Step::Chance) => Ask::Chance,
             // Done as soon as they come up (`advance`).
             Some(Step::Become(_) | Step::Clear) => Ask::Orb,
         }
@@ -225,6 +229,9 @@ impl Session {
         coe: &CoeData,
         data: &CraftData,
     ) -> Result<Vec<String>, String> {
+        if self.item.destroyed {
+            return Err("The item was destroyed".into());
+        }
         if self.item.corrupted {
             return Err("The item is corrupted".into());
         }
@@ -666,6 +673,43 @@ impl Session {
         }
     }
 
+    /// The uniques an Orb of Chance can make of the item: those made on its
+    /// base (the trade site's list, by way of EE2's).
+    pub fn chance_uniques(&self) -> Vec<&'static str> {
+        crate::items::index().uniques_on(&self.base.name)
+    }
+
+    /// Ends an Orb of Chance: the item becomes `unique` (one of
+    /// [`Session::chance_uniques`]), or is destroyed (`None`).
+    pub fn chance(
+        &mut self,
+        unique: Option<&str>,
+        data: &CraftData,
+        pool: &[Entry],
+    ) -> Result<(), String> {
+        if self.ask() != Ask::Chance {
+            return Err("No Orb of Chance is in use".into());
+        }
+        match unique {
+            Some(name) => {
+                if !self.chance_uniques().contains(&name) {
+                    return Err(format!("{name} isn't made on {}", self.base.name));
+                }
+                self.item.rarity = Rarity::Unique;
+                self.item.unique = Some(name.to_owned());
+                self.item.mods.clear();
+                self.note(&format!("became {name}"));
+            }
+            None => {
+                self.item.destroyed = true;
+                self.note("destroyed the item");
+            }
+        }
+        self.steps.remove(0);
+        self.advance(data, pool);
+        Ok(())
+    }
+
     /// Takes back the last orb (or the one in use).
     pub fn undo(&mut self) -> bool {
         let Some(before) = self.undo.pop() else {
@@ -742,6 +786,7 @@ pub fn rarity_name(rarity: Rarity) -> &'static str {
         Rarity::Normal => "Normal",
         Rarity::Magic => "Magic",
         Rarity::Rare => "Rare",
+        Rarity::Unique => "Unique",
     }
 }
 
@@ -815,9 +860,75 @@ mod tests {
                 rarity: Rarity::Normal,
                 mods: Vec::new(),
                 corrupted: false,
+                unique: None,
+                destroyed: false,
             },
             data.bases[0].clone(),
         )
+    }
+
+    #[test]
+    fn an_orb_of_chance_makes_a_unique_of_the_base_or_destroys_the_item() {
+        let (data, coe, _) = setup();
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let chance = Orb::new(OrbKind::Chance, Tier::Normal);
+        let mut s = session(&data);
+        assert_eq!(
+            s.chance_uniques(),
+            ["Blackheart", "Icefang Orbit", "Prized Pain", "Venopuncture"]
+        );
+        // Nothing to pick before the orb is used.
+        assert!(s.chance(Some("Blackheart"), &data, &pool).is_err());
+        s.use_orb(chance, &data, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Chance);
+        // Another base's unique isn't an outcome.
+        assert!(s.chance(Some("Headhunter"), &data, &pool).is_err());
+        s.chance(Some("Blackheart"), &data, &pool).unwrap();
+        assert_eq!(s.ask(), Ask::Orb, "the orb is done");
+        assert_eq!(
+            (s.item.rarity, s.item.unique.as_deref()),
+            (Rarity::Unique, Some("Blackheart"))
+        );
+        assert_eq!(s.log, ["Orb of Chance: became Blackheart"]);
+        // A unique takes no more orbs here.
+        for kind in [OrbKind::Chance, OrbKind::Transmutation, OrbKind::Exalted] {
+            assert!(
+                s.use_orb(Orb::new(kind, Tier::Normal), &data, &pool)
+                    .is_err()
+            );
+        }
+        // Undone, then destroyed: nothing can be used on it, Undo brings it back.
+        assert!(s.undo());
+        assert_eq!(
+            (s.item.rarity, s.item.unique.as_deref()),
+            (Rarity::Normal, None)
+        );
+        s.use_orb(chance, &data, &pool).unwrap();
+        s.chance(None, &data, &pool).unwrap();
+        assert!(s.item.destroyed);
+        assert_eq!(s.log, ["Orb of Chance: destroyed the item"]);
+        assert_eq!(
+            s.use_orb(Orb::new(OrbKind::Alchemy, Tier::Normal), &data, &pool)
+                .unwrap_err(),
+            "The item was destroyed"
+        );
+        assert!(s.undo());
+        assert!(!s.item.destroyed);
+        // Only a Normal item takes it.
+        s.use_orb(Orb::new(OrbKind::Transmutation, Tier::Normal), &data, &pool)
+            .unwrap();
+        s.add(
+            data.mod_by_id("Str1").unwrap(),
+            &data,
+            &pool,
+            &Descriptions::new(Vec::new()),
+            &mut Dice::new(1),
+        )
+        .unwrap();
+        assert_eq!(
+            s.use_orb(chance, &data, &pool).unwrap_err(),
+            "Needs a Normal item"
+        );
     }
 
     #[test]
@@ -953,7 +1064,7 @@ mod tests {
         assert!((10..=19).contains(&s.item.mods[0].values[0]));
         s.done(&data, &pool);
         assert_eq!(s.ask(), Ask::Orb);
-        assert_eq!(orbs().len(), 19);
+        assert_eq!(orbs().len(), 20);
     }
 
     /// The setup with every omen named, the elemental resistances and life
@@ -992,6 +1103,8 @@ mod tests {
             rarity: Rarity::Rare,
             mods: Vec::new(),
             corrupted: false,
+            unique: None,
+            destroyed: false,
         };
         for id in ids {
             let m = data.mod_by_id(id).unwrap().clone();

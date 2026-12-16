@@ -3,6 +3,7 @@ source: crates/pricer-core/tests/fixtures.rs
 expression: "routes.join(\"\\n\")"
 ---
 craft_magic_iron_ring.txt: Trade
+craft_normal_iron_ring.txt: Trade
 currency_exalted_stack.txt: Exchange { name: "Exalted Orb", types: ["Currency"] }
 ee2_armour_high_value_rare_item.txt: Trade
 ee2_bow_three_augments.txt: Trade
