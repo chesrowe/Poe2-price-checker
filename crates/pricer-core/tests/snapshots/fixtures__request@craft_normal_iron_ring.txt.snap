@@ -1,5 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
+assertion_line: 212
 expression: request
 input_file: fixtures/items/craft_normal_iron_ring.txt
 ---
@@ -19,7 +20,7 @@ input_file: fixtures/items/craft_normal_iron_ring.txt
       "type_filters": {
         "filters": {
           "rarity": {
-            "option": "nonunique"
+            "option": "normal"
           },
           "category": {
             "option": "accessory.ring"
