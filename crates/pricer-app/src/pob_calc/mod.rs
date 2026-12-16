@@ -1225,6 +1225,49 @@ mod tests {
         }
     }
 
+    /// The item a price check sends PoB is taken at its own quality: an
+    /// item copied in game that's already worn compares as no change
+    /// (PoB's own paste raised a weapon with no Unique ID to 20%, so a
+    /// worn 0% dagger read as an upgrade over itself). Run by hand like
+    /// the test above.
+    #[test]
+    #[ignore]
+    fn the_installed_pob_takes_an_item_at_its_own_quality() {
+        let pob = find("").unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        // The fixture's crossbow at 0% quality, with fixed rolls.
+        // (A Windows checkout may have turned the lines to CRLF.)
+        let fixture = include_str!("../../../../fixtures/pob/build.xml").replace("\r\n", "\n");
+        let ranged = "{tags:physical_damage,damage,physical,attack}{enchant}{range:1}(15-25)% increased Physical Damage";
+        let rolled = "Adds (20-30) to (40-60) Physical Damage";
+        let quality = "Quality: 20\n";
+        let range = "\t\t\t<ModRange range=\"1\" id=\"1\"/>\n";
+        for part in [ranged, rolled, quality, range] {
+            assert!(fixture.contains(part), "{part}");
+        }
+        let built = fixture
+            .replace(ranged, "{enchant}25% increased Physical Damage")
+            .replace(rolled, "Adds 25 to 50 Physical Damage")
+            .replace(quality, "Quality: 0\n")
+            .replace(range, "");
+        let build = cache.path().join("build.xml");
+        std::fs::write(&build, built).unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("calc")).unwrap();
+        calc.load(&build).unwrap();
+        // The same crossbow as text with no quality line, as the game
+        // copies a 0% item (and no Unique ID).
+        let worn = "Rarity: RARE\nStorm Core\nElegant Crossbow\nItem Level: 81\nSockets: S S\nRune: Greater Iron Rune\nRune: Greater Iron Rune\nLevelReq: 78\nImplicits: 3\n{enchant}{rune}36% increased Physical Damage\n{enchant}25% increased Physical Damage\n21% chance to Pierce an Enemy\n160% increased Physical Damage\nAdds 25 to 50 Physical Damage\n+6 to Level of all Attack Skills\n";
+        let (slots, _) = calc.compare(worn, None).unwrap();
+        println!("{slots:#?}");
+        let weapon = slots.iter().find(|s| s.slot == "Weapon 1").unwrap();
+        let (before, after) = (weapon.dps_before.unwrap(), weapon.dps_after.unwrap());
+        assert!(before > 0.0, "{weapon:?}");
+        assert!(
+            (after - before).abs() < before * 1e-6,
+            "the worn crossbow is no change: {before} -> {after}"
+        );
+    }
+
     /// PoB's own import code, with the installed PoB: run by hand like
     /// the test above. The hand-written character's ring replaces the
     /// fixture build's rings, and the build names the character.
