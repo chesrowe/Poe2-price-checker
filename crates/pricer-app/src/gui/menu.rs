@@ -1,6 +1,7 @@
 //! The floating menu button over the game (drag it anywhere), and the list
 //! it opens: one row for each of the app's windows (Market at a glance, the
-//! campaign tracker, the Trader, the crafting simulator, the Settings). A
+//! campaign tracker, the Trader, the crafting simulator, Next passives, the
+//! Settings). A
 //! row opens its window, or closes it when open (it is lit then).
 //!
 //! The button and the list are small always-on-top windows of their own
@@ -47,16 +48,18 @@ pub enum Entry {
     Campaign,
     Trader,
     Craft,
+    Passives,
     Settings,
 }
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 5] = [
+    pub const ALL: [Entry; 6] = [
         Entry::Market,
         Entry::Campaign,
         Entry::Trader,
         Entry::Craft,
+        Entry::Passives,
         Entry::Settings,
     ];
 
@@ -66,6 +69,7 @@ impl Entry {
             Entry::Campaign => "Campaign tracker",
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
+            Entry::Passives => "Next passives",
             Entry::Settings => "Settings",
         }
     }
@@ -76,6 +80,10 @@ impl Entry {
             Entry::Campaign => "The campaign's rewards you can miss, and its quest items",
             Entry::Trader => "Path of Building's \"Trade for these items\": upgrades for each slot",
             Entry::Craft => "The crafting simulator, on the item last opened in it",
+            Entry::Passives => {
+                "Where to spend passive points, by Path of Building's numbers \
+                 (it also opens with the game's passive tree)"
+            }
             Entry::Settings => "The app's settings",
         }
     }

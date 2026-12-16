@@ -94,6 +94,12 @@ pub struct Config {
     /// The skill Path of Building's numbers are for (picked on the price
     /// panel); empty = the build's own main skill.
     pub pob_skill: String,
+    /// The game's passive tree key: pressed while the game is in front, it
+    /// opens and closes the Next passives window too; empty = it doesn't.
+    pub passive_tree_key: String,
+    /// What Next passives ranks by: `both`, `damage`, `defence` or one of
+    /// Path of Building's stats (`PoisonDPS`); picked in its window.
+    pub passives_rank: String,
     /// What the Trader's searches and scores are told by: PoB's power
     /// stats and their weights, `FullDPS:1, TotalEHP:0.5`.
     pub trader_weights: String,
@@ -150,6 +156,8 @@ impl Default for Config {
             pob_import_minutes: 15,
             pob_character: String::new(),
             pob_skill: String::new(),
+            passive_tree_key: crate::passives::DEFAULT_TREE_KEY.into(),
+            passives_rank: String::new(),
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
             trader_required: String::new(),
@@ -281,6 +289,14 @@ const KEYS: &[(&str, &str)] = &[
     (
         "pob_skill",
         "skill PoB's DPS is for (pick it on the panel); empty = the build's",
+    ),
+    (
+        "passive_tree_key",
+        "the game's tree key: opens Next passives with it; empty = off",
+    ),
+    (
+        "passives_rank",
+        "what Next passives ranks by (pick it there); empty = both",
     ),
     (
         "trader_weights",
@@ -485,6 +501,14 @@ impl Config {
         if !UI_SCALE_PCT.contains(&self.ui_scale_pct) {
             return invalid("ui_scale_pct", "must be between 50 and 300");
         }
+        if !self.passive_tree_key.trim().is_empty()
+            && crate::passives::key_code(&self.passive_tree_key).is_none()
+        {
+            return invalid(
+                "passive_tree_key",
+                "must be one key: a letter, a digit or F1 to F24 (empty: off)",
+            );
+        }
         if self.display_currency.trim().is_empty() {
             return invalid("display_currency", "must not be empty");
         }
@@ -615,6 +639,8 @@ mod tests {
             pob_import_minutes: 0,
             pob_character: "Poison Shadow".into(),
             pob_skill: "Fragmentation Rounds".into(),
+            passive_tree_key: "F7".into(),
+            passives_rank: "PoisonDPS".into(),
             trader_weights: "Life:1".into(),
             trader_listings: 40,
             trader_required: r#"[{"id":"pseudo.pseudo_total_dexterity","text":"+# total to Dexterity","min":10.0}]"#.into(),

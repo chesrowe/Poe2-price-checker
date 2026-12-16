@@ -104,7 +104,7 @@ pub fn use_exe_icon(window: Window) -> bool {
     set
 }
 
-/// The top-level window with this exact title (one of ours: the Market button).
+/// The top-level window with this exact title (one of ours: the menu button).
 pub fn find(title: &str) -> Option<Window> {
     let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
     // SAFETY: a valid, nul-terminated title.
@@ -320,6 +320,17 @@ pub fn move_to(window: Window, (x, y): (i32, i32)) {
 }
 
 /// Whether the primary mouse button (the left, unless swapped) is down.
+/// Esc's and Enter's virtual-key codes.
+pub const VK_ESC: u16 = 0x1B;
+pub const VK_ENTER: u16 = 0x0D;
+
+/// Whether a key is held down now: only looked at, never taken from the
+/// program in front.
+pub fn key_down(vk: u16) -> bool {
+    // SAFETY: a plain Win32 query.
+    unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
+}
+
 pub fn primary_button_down() -> bool {
     // SAFETY: plain Win32 queries.
     unsafe {

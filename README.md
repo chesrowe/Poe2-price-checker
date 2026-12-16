@@ -470,6 +470,18 @@ Sacrifice for the item's slot upgrades one of its enchantments (at
 random) and removes a modifier (picked or rolled). Corruption enchantments
 show above the modifiers in the game's enchant colour.
 
+**Sockets.** The item opens with the rune sockets it was checked with and
+the runes, soul cores and idols worked out from its rune lines (as the
+price panel's Sockets section names them). An Artificer's Orb adds a rune
+socket, up to two on two-handed weapons and body armour and one on other
+weapons and armour (none on jewellery); a Vaal Orb's goes past that. Under
+the orbs, a drop-down per socket puts a socketable that does something in
+the item into it, over what's there (the game destroys it); a corrupted
+item still takes them. Their lines show under the item's facts, the same
+stat from several summed, and the crafted item's copy, price and Path of
+Building numbers use them. The socket limits and EE2's socketable values
+aren't checked against the game's files yet.
+
 **Desecration.** The bones for the item's slot (Jawbones for weapons and
 quivers, Ribs for armour, Collarbones for jewellery; Gnawed, Preserved,
 Ancient, and the Altered Collarbone) add an Unrevealed modifier to a Rare
@@ -603,6 +615,29 @@ the Trader came can't trade: sign out and in again once. Needs Path of
 Building installed, a saved build and that sign-in. `poe2-pricer trader` does the same from the command line
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
 it finds, scored).
+
+**Next passives (where to put your passive points):** "Next passives" in
+the menu button's list, the tray's "Next passives (PoB)" (or "Next
+passives" in Market at a glance) opens a window
+listing the passives your Path of Building build's tree can reach within a
+few points (5 by default), ranked by what Path of Building's own
+calculation says each adds per point spent, counting the passives on the
+way: damage and effective hit pool together, damage only, defence only,
+or any stat PoB counts that a passive changes (Poison DPS, Bleed DPS,
+Armour...; kept in `passives_rank`).
+Each row shows the DPS, EHP, life and energy shield change; hover it for
+the passive's lines, the passives on the way and PoB's full comparison.
+Small passives are left out unless ticked. It reads the PoB build only,
+never the game: keep the build in step with "Import from game". With
+the tree key set (`P`, the game's own key, by default; "Opens with the
+tree" in the window, or `passive_tree_key`), pressing it
+while the game is in front opens and closes the window with the tree; Esc
+or leaving the game closes it, and typing in the chat box doesn't count.
+The key is only watched, never taken from the game, and a tree closed by
+its X button is missed until the next press. The window never takes the
+keyboard from the game. `poe2-pricer passives` lists the same from the
+command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
+Building installed and a saved build.
 
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on
@@ -806,8 +841,8 @@ game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
 windows: Market at a glance, Campaign tracker, Trade for items (PoB),
-Crafting simulator (once an item was opened in it from a price check) and
-Settings. A row opens its window, or closes it when it is open (the row is
+Crafting simulator (once an item was opened in it from a price check), Next
+passives and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it; the tray's menu opens the
 same windows except the simulator.
@@ -896,6 +931,8 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
+| `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the Next passives window too (a letter, a digit or F1 to F24; picked in its window); empty = off |
+| `passives_rank` | `""` | What Next passives ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |

@@ -70,6 +70,8 @@ pub enum Content {
     Trader,
     /// The menu button's list in the panel (only the harness does this).
     Menu,
+    /// The Next passives window, for a harness run.
+    Passives,
     /// The Settings in the panel (only the harness does this).
     Settings,
     /// A word from the app (it was updated), with a link; closes by itself
@@ -361,7 +363,8 @@ pub fn draw(
         | Content::Craft
         | Content::Campaign
         | Content::Trader
-        | Content::Menu => None,
+        | Content::Menu
+        | Content::Passives => None,
         Content::Notice {
             text, url, notes, ..
         } => {

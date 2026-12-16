@@ -83,11 +83,75 @@ pub fn as_checked(
             None => new_mod(m, &tier),
         });
     }
+    socketed(&mut mods, &mut out, crafted);
     out.mods = mods;
     out.flags.fractured = out.mods.iter().any(|m| m.kind == ModKind::Fractured);
     out.flags.corrupted = crafted.corrupted;
     restate_properties(&mut out, found);
     out
+}
+
+/// The rune lines and sockets the simulator's socketables make: the
+/// copy's own lines kept when they say the same (in any order).
+fn socketed(mods: &mut Vec<ParsedMod>, out: &mut ParsedItem, crafted: &CraftItem) {
+    if !crafted.sockets.known {
+        // A Vaal Orb's socket on the copy's.
+        if crafted.added_sockets > 0 {
+            let count = out.properties.rune_sockets.unwrap_or(0) + crafted.added_sockets;
+            out.properties.rune_sockets = Some(count);
+            out.properties.sockets = Some(vec!["S"; count as usize].join(" "));
+        }
+        return;
+    }
+    let count = crafted.socket_count();
+    out.properties.rune_sockets = (count > 0).then_some(count);
+    out.properties.sockets = (count > 0).then(|| vec!["S"; count as usize].join(" "));
+    let mut wanted = crafted.rune_lines();
+    let mut had: Vec<String> = mods
+        .iter()
+        .filter(|m| m.kind == ModKind::Rune)
+        .flat_map(|m| m.lines.iter().map(|l| l.text.clone()))
+        .collect();
+    wanted.sort();
+    had.sort();
+    if wanted == had {
+        return;
+    }
+    // In the copy's place for them: before the item's other mods.
+    let at = mods
+        .iter()
+        .position(|m| m.kind == ModKind::Rune)
+        .unwrap_or(0);
+    mods.retain(|m| m.kind != ModKind::Rune);
+    let lines = crafted.rune_lines();
+    if lines.is_empty() {
+        return;
+    }
+    mods.insert(
+        at.min(mods.len()),
+        ParsedMod {
+            kind: ModKind::Rune,
+            affix: None,
+            name: None,
+            tier: None,
+            rank: None,
+            tags: Vec::new(),
+            unique: false,
+            from_corruption: false,
+            lines: lines
+                .iter()
+                .map(|l| {
+                    let (text, rolls) = numbers::take_rolls(l);
+                    ModLine {
+                        text,
+                        rolls,
+                        unscalable: false,
+                        augmented: false,
+                    }
+                })
+                .collect(),
+        },
+    );
 }
 
 /// The copy's mod is the simulator's, unchanged: same affix, name, lines.
@@ -342,6 +406,7 @@ mod tests {
             destroyed: false,
             enchants: Vec::new(),
             added_sockets: 0,
+            sockets: super::super::item::sockets_of(found),
             unique_lines: Vec::new(),
         }
     }
@@ -447,6 +512,37 @@ mod tests {
         assert_eq!(p.attacks_per_second, Some(1.66));
         // The fractured mod went, so the item isn't fractured now.
         assert!(!out.flags.fractured);
+    }
+
+    #[test]
+    fn a_rune_swapped_changes_its_line_and_the_damage() {
+        // Two Greater Iron Runes (36%): a Perfect one over one is 38%.
+        let found = fixture("ee2_high_damage_rare_item.txt");
+        let mut c = held(&found);
+        assert_eq!(c.socket_count(), 2);
+        c.socket(0, "Perfect Iron Rune");
+        let out = as_checked(&found, &c, |_| None);
+        let runes: Vec<&str> = out
+            .mods
+            .iter()
+            .filter(|m| m.kind == ModKind::Rune)
+            .flat_map(|m| m.lines.iter().map(|l| l.text.as_str()))
+            .collect();
+        assert_eq!(runes, ["38% increased Physical Damage"]);
+        let (was, now) = (
+            found.properties.physical_damage.unwrap(),
+            out.properties.physical_damage.unwrap(),
+        );
+        assert!(now.max > was.max, "{was:?} -> {now:?}");
+        // Another socket, empty: counted.
+        c.added_sockets = 1;
+        let out = as_checked(&found, &c, |_| None);
+        assert_eq!(out.properties.rune_sockets, Some(3));
+        // Nothing socketed: no rune lines, and less damage.
+        c.sockets.filled.clear();
+        let bare = as_checked(&found, &c, |_| None);
+        assert!(bare.mods.iter().all(|m| m.kind != ModKind::Rune));
+        assert!(bare.properties.physical_damage.unwrap().max < was.max);
     }
 
     #[test]

@@ -187,6 +187,94 @@ pub fn category_of(item: &ParsedItem) -> Option<String> {
     items::index().category_of_base(base).map(str::to_owned)
 }
 
+/// The most rune sockets an item of this class (the game's name: `Bows`,
+/// `Body Armours`) holds without a Vaal Orb: two on two-handed weapons and
+/// body armour, one on other weapons and armour, none on jewellery and the
+/// rest.
+pub fn max_sockets(class: &str) -> u32 {
+    const TWO: &[&str] = &[
+        "Body Armours",
+        "Bows",
+        "Crossbows",
+        "Staves",
+        "Quarterstaves",
+        "Warstaves",
+        "Two Hand Swords",
+        "Two Hand Axes",
+        "Two Hand Maces",
+        "Talismans",
+    ];
+    const ONE: &[&str] = &[
+        "Helmets",
+        "Gloves",
+        "Boots",
+        "Shields",
+        "Bucklers",
+        "Foci",
+        "Wands",
+        "Sceptres",
+        "Claws",
+        "Daggers",
+        "Flails",
+        "Spears",
+        "One Hand Swords",
+        "One Hand Axes",
+        "One Hand Maces",
+    ];
+    if TWO.contains(&class) {
+        2
+    } else if ONE.contains(&class) {
+        1
+    } else {
+        0
+    }
+}
+
+/// The lines socketables named add to an item of `category`, as the
+/// game's copy shows them (without ` (rune)`): each stat once, the same
+/// stat from several summed. "Bonded" effects are left out (they need a
+/// match beside them).
+pub fn lines<'a>(names: impl IntoIterator<Item = &'a str>, category: &str) -> Vec<String> {
+    let mut summed: Vec<(String, Vec<f64>)> = Vec::new();
+    for s in names.into_iter().filter_map(find) {
+        for e in s.effects_in(category).filter(|e| !e.bonded) {
+            match summed.iter_mut().find(|(t, _)| *t == e.template) {
+                Some((_, values)) => {
+                    for (v, add) in values.iter_mut().zip(&e.values) {
+                        *v += add;
+                    }
+                }
+                None => summed.push((e.template.clone(), e.values.clone())),
+            }
+        }
+    }
+    summed
+        .into_iter()
+        .map(|(template, values)| {
+            // A wording of its own for this value ("an additional Arrow").
+            if let [v] = values.as_slice()
+                && let Some(worded) = crate::stats::index()
+                    .lookup(&template)
+                    .flat_map(|(stat, _)| &stat.matchers)
+                    .find(|m| m.value == Some(*v) && !m.negate)
+            {
+                return worded.string.clone();
+            }
+            let to = template.starts_with("#% to ") || template.starts_with("# to ");
+            let effect = Effect {
+                categories: Vec::new(),
+                template,
+                values,
+                trade_id: None,
+                bonded: false,
+            };
+            let text = effect.text();
+            // "+13% to Chaos Resistance", as the game writes a "to" stat.
+            if to { format!("+{text}") } else { text }
+        })
+        .collect()
+}
+
 /// What sits in an item's sockets, as worked out from its `(rune)` lines.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Socketed {
@@ -501,6 +589,31 @@ mod tests {
         let s = identify(&fixture("rare_es_chest_low_quality.txt")).unwrap();
         assert_eq!((s.count(), s.empty), (0, 2));
         assert_eq!(s.unexplained, ["18% increased Energy Shield"]);
+    }
+
+    #[test]
+    fn lines_sum_the_same_stat_and_mark_to_stats() {
+        assert_eq!(
+            lines(["Greater Iron Rune", "Perfect Iron Rune"], "Bow"),
+            ["38% increased Physical Damage"]
+        );
+        assert_eq!(
+            lines(["Soul Core of Tacati"], "Helmet"),
+            ["+13% to Chaos Resistance"]
+        );
+        assert!(lines(["Greater Iron Rune"], "Ring").is_empty());
+        assert_eq!(
+            lines(["Countess Seske's Rune of Archery"], "Bow"),
+            ["Bow Attacks fire an additional Arrow"]
+        );
+    }
+
+    #[test]
+    fn two_handers_and_body_armour_hold_two() {
+        assert_eq!(max_sockets("Body Armours"), 2);
+        assert_eq!(max_sockets("Bows"), 2);
+        assert_eq!(max_sockets("Helmets"), 1);
+        assert_eq!(max_sockets("Rings"), 0);
     }
 
     #[test]

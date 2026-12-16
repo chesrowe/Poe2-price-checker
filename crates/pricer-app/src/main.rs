@@ -13,6 +13,7 @@ mod gui;
 mod icons;
 mod log_capture;
 mod logging;
+mod passives;
 mod paths;
 mod pob;
 #[cfg(windows)]
@@ -268,6 +269,34 @@ enum Command {
         /// The trade site's listing status (default: the config's).
         #[arg(long, value_parser = ["securable", "available", "online", "any"])]
         status: Option<String>,
+        /// Print it as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The next passive points (Windows): each passive the PoB build's
+    /// tree reaches within a few points, with what Path of Building says
+    /// it and the passives on the way give, best per point first. Only the
+    /// PoB build is read; nothing is allocated.
+    Passives {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// How many points away to look.
+        #[arg(long, default_value_t = pricer_core::passives::DEFAULT_DEPTH,
+              value_parser = clap::value_parser!(u32).range(1..=pricer_core::passives::MAX_DEPTH as i64))]
+        depth: u32,
+        /// What to rank by, per point spent: both, damage, defence, or one
+        /// of Path of Building's stats (PoisonDPS, BleedDPS, Armour...);
+        /// default: the config's passives_rank.
+        #[arg(long)]
+        by: Option<String>,
+        /// List small passives too.
+        #[arg(long)]
+        small: bool,
+        /// How many to list.
+        #[arg(long, default_value_t = 25)]
+        top: usize,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -542,6 +571,30 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 search,
                 listings,
                 status,
+                json,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Passives {
+            file,
+            depth,
+            by,
+            small,
+            top,
+            json,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            let by = pricer_core::passives::RankBy::parse(
+                by.as_deref().unwrap_or(&config.passives_rank),
+            );
+            passives::run(passives::Request {
+                config,
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                depth,
+                by,
+                small,
+                top,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)
