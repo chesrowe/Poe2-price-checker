@@ -660,7 +660,9 @@ pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<
                 return None;
             }
             let used = egui::CentralPanel::default()
-                .show(ui, |ui| contents(ui, m, icons, f32::INFINITY))
+                .show(ui, |ui| {
+                    super::look::across(ui, |ui| contents(ui, m, icons, f32::INFINITY))
+                })
                 .inner;
             super::title_bar::resize_edges(ui);
             used

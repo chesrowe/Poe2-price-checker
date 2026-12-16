@@ -1,0 +1,16 @@
+{
+  "about": "At a UI scale too wide for the screen, the panel is no wider than the screen and scrolls across: the title's links at the right are reached by scrolling.",
+  "steps": [
+    {"config": {"ui_scale_pct": 300}},
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/ui_scale", "equals": 3.0}},
+    {"state": "scale-300.json"},
+    {"shot": "scale-300-left.png"},
+    {"move_to": [40, 120]},
+    {"scroll": [-3000, 0]},
+    {"shot": "scale-300-right.png"},
+    {"click": "wiki"},
+    {"expect_opened": "wiki"}
+  ]
+}

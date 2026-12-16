@@ -712,7 +712,8 @@ pub fn window(ctx: &egui::Context, c: &mut Craft, icons: &mut Icons) {
                 return;
             }
             egui::CentralPanel::default().show(ui, |ui| {
-                egui::ScrollArea::vertical()
+                // Both ways: at a high UI scale, rows can be wider than the window.
+                egui::ScrollArea::both()
                     .auto_shrink([false, false])
                     .show(ui, |ui| contents(ui, c, icons, 420.0));
             });

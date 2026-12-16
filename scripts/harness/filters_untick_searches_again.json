@@ -27,6 +27,7 @@
         "forget": true
       }
     },
+    {"click": "Search filters"},
     {
       "click": "Adds 9 to 13 Cold Damage"
     },

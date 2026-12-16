@@ -327,7 +327,9 @@ pub fn window(ctx: &egui::Context, c: &mut Campaign) {
                 c.open = false;
                 return;
             }
-            egui::CentralPanel::default().show(ui, |ui| contents(ui, c, f32::INFINITY));
+            egui::CentralPanel::default().show(ui, |ui| {
+                super::look::across(ui, |ui| contents(ui, c, f32::INFINITY))
+            });
             super::title_bar::resize_edges(ui);
         },
     );

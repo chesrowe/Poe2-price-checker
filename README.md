@@ -128,7 +128,7 @@ clipboard is only read). Clicking it (a tick, a
 button, a tab) keeps it open when the pointer leaves, and still leaves the
 game the keyboard; only typing in a box (a min or max) takes it, and it goes
 back to the game as soon as you click anything that isn't a box. As in EE2 ("smart initial search"), a rare or magic item or a gem
-isn't searched straight away: the panel shows its filters and a Search
+isn't searched straight away: the panel shows its Search filters and a Search
 button, so a glance at one costs no trade requests. Uniques, unidentified
 items, charms and normal bases are searched at once, and poe.ninja's prices (currency,
 stackables, most uniques) show at once as before. `wait_for_search = false`
@@ -180,7 +180,9 @@ price in some lesser currency, one worth less than a divine (price fixing),
 a red line says so, with a
 button that searches exalted and divine prices only.
 
-Above the stats, the panel has the item's own filters: its base (off: the
+The filters sit in a "Search filters" section, closed for each item checked
+(open it to change them; it stays open while you search that item again).
+Above the stats, the section has the item's own filters: its base (off: the
 whole item class), item level, quality, rune sockets, gem level and
 corruption, each with a checkbox and a minimum. Below them are the listing
 status (instant buyout, instant or in person, seller online, any), how
@@ -389,7 +391,9 @@ draws the panel, the Settings, Market at a glance and its button, and the
 crafting simulator bigger or smaller, text, buttons and pictures alike, on
 top of Windows' own display scaling. It applies when you press Save. The
 Market button stays where you put it; a window already open keeps its size
-until you resize it.
+until you resize it. What is wider than its window then scrolls across (a
+scroll bar along the bottom, or Shift and the wheel), and the panel is never
+wider than the screen it is on.
 
 **Waystone check:** a waystone's panel starts with its mods, marked "avoid"
 (red) or "want" (green) from two lists in the config, and a summary ("2

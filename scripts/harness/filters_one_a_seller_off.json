@@ -12,6 +12,7 @@
         "forget": true
       }
     },
+    {"click": "Search filters"},
     {
       "click": "one a seller"
     },

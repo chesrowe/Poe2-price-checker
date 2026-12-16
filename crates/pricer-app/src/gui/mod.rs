@@ -983,115 +983,8 @@ impl App {
         // Laid out with room to spare below, not in the window's height: the
         // window is sized to the panel, so a panel limited by the window (the
         // listings' scroll area shrinks to fit) would never grow.
-        let room = egui::Rect::from_min_size(
-            ui.max_rect().min + egui::vec2(0.0, open.pad),
-            egui::vec2(ui.max_rect().width(), PANEL_ROOM),
-        );
-        let shown = ui
-            .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
-                frame.show(ui, |ui| {
-                    ui.set_width(panel::WIDTH);
-                    if matches!(open.content, Content::Market) {
-                        panel::drag_title(
-                            ui,
-                            egui::RichText::new("Market at a glance")
-                                .strong()
-                                .size(15.0),
-                        );
-                        look::set_dress(ui.ctx(), None);
-                        look::separator(ui);
-                        self.market_clicked =
-                            market::contents(ui, &mut self.market, &mut self.icons, 560.0);
-                        return None;
-                    }
-                    if matches!(open.content, Content::Trader) {
-                        panel::drag_title(
-                            ui,
-                            egui::RichText::new(trader::WINDOW_TITLE)
-                                .strong()
-                                .size(15.0),
-                        );
-                        look::set_dress(ui.ctx(), None);
-                        look::separator(ui);
-                        trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
-                        return None;
-                    }
-                    if matches!(open.content, Content::Campaign) {
-                        panel::drag_title(
-                            ui,
-                            egui::RichText::new(campaign::WINDOW_TITLE)
-                                .strong()
-                                .size(15.0),
-                        );
-                        look::set_dress(ui.ctx(), None);
-                        look::separator(ui);
-                        campaign::contents(ui, &mut self.campaign, CRAFT_PANEL_HEIGHT);
-                        return None;
-                    }
-                    if matches!(open.content, Content::Craft) {
-                        panel::drag_title(
-                            ui,
-                            egui::RichText::new(craft::WINDOW_TITLE).strong().size(15.0),
-                        );
-                        look::set_dress(ui.ctx(), None);
-                        look::separator(ui);
-                        egui::ScrollArea::vertical()
-                            .id_salt("craft in panel")
-                            .max_height(CRAFT_PANEL_HEIGHT)
-                            .show(ui, |ui| {
-                                craft::contents(ui, &mut self.craft, &mut self.icons, 320.0)
-                            });
-                        return None;
-                    }
-                    if matches!(open.content, Content::Settings) {
-                        if let Some(s) = self.settings.as_mut() {
-                            egui::ScrollArea::vertical()
-                                .max_height(SETTINGS_HEIGHT)
-                                .show(ui, |ui| {
-                                    self.settings_clicked = Some(settings::contents(
-                                        ui,
-                                        s,
-                                        &self.paths,
-                                        &self.hotkey_status,
-                                    ));
-                                });
-                        }
-                        return None;
-                    }
-                    let art = match &open.art {
-                        Art::Shown(art) => Some(art.as_str()),
-                        Art::Waiting | Art::None => None,
-                    };
-                    look::set_dress(ui.ctx(), open.item.as_ref());
-                    panel::draw(
-                        ui,
-                        open.item.as_ref(),
-                        art,
-                        &mut open.content,
-                        &mut self.icons,
-                        force_tooltip,
-                        panel::Beside {
-                            waystone: waystone.as_ref(),
-                            yours: open.yours.as_deref().unwrap_or_default(),
-                            pob_saved: open.pob_saved.as_deref(),
-                            pob: open.pob.as_ref(),
-                            import: panel::PobImport {
-                                signed_in: import_signed_in,
-                                busy: import_busy,
-                                failed: import_failed.clone(),
-                            },
-                        },
-                    )
-                })
-            })
-            .inner;
-        let action = shown.inner;
-
-        // Size the window to the panel, at its saved place.
+        // The screen it is on, by its saved place.
         let ppp = ctx.pixels_per_point();
-        let panel_rect = shown.response.rect;
-        let px = |points: f32| (points * ppp).ceil() as i32;
-        let panel_size = (px(panel_rect.width()), px(panel_rect.height()));
         let saved = (config.panel_x, config.panel_y);
         let area = win::work_area_at(saved.0, saved.1)
             .or(open.anchor.area)
@@ -1101,6 +994,119 @@ impl App {
                 right: 1920,
                 bottom: 1080,
             });
+        // At most as wide as that screen: a panel wider (a high UI scale)
+        // scrolls across (a scroll bar below it, or shift and the wheel).
+        let screen_width = (area.right - area.left).max(1) as f32 / ppp;
+        let room = egui::Rect::from_min_size(
+            ui.max_rect().min + egui::vec2(0.0, open.pad),
+            egui::vec2(screen_width, PANEL_ROOM),
+        );
+        let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+            egui::ScrollArea::horizontal()
+                .id_salt("panel across")
+                .show(ui, |ui| {
+                    frame.show(ui, |ui| {
+                        ui.set_width(panel::WIDTH);
+                        if matches!(open.content, Content::Market) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new("Market at a glance")
+                                    .strong()
+                                    .size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            self.market_clicked =
+                                market::contents(ui, &mut self.market, &mut self.icons, 560.0);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Trader) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(trader::WINDOW_TITLE)
+                                    .strong()
+                                    .size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Campaign) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(campaign::WINDOW_TITLE)
+                                    .strong()
+                                    .size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            campaign::contents(ui, &mut self.campaign, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Craft) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(craft::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            egui::ScrollArea::vertical()
+                                .id_salt("craft in panel")
+                                .max_height(CRAFT_PANEL_HEIGHT)
+                                .show(ui, |ui| {
+                                    craft::contents(ui, &mut self.craft, &mut self.icons, 320.0)
+                                });
+                            return None;
+                        }
+                        if matches!(open.content, Content::Settings) {
+                            if let Some(s) = self.settings.as_mut() {
+                                egui::ScrollArea::vertical()
+                                    .max_height(SETTINGS_HEIGHT)
+                                    .show(ui, |ui| {
+                                        self.settings_clicked = Some(settings::contents(
+                                            ui,
+                                            s,
+                                            &self.paths,
+                                            &self.hotkey_status,
+                                        ));
+                                    });
+                            }
+                            return None;
+                        }
+                        let art = match &open.art {
+                            Art::Shown(art) => Some(art.as_str()),
+                            Art::Waiting | Art::None => None,
+                        };
+                        look::set_dress(ui.ctx(), open.item.as_ref());
+                        panel::draw(
+                            ui,
+                            open.item.as_ref(),
+                            art,
+                            &mut open.content,
+                            &mut self.icons,
+                            force_tooltip,
+                            panel::Beside {
+                                waystone: waystone.as_ref(),
+                                yours: open.yours.as_deref().unwrap_or_default(),
+                                pob_saved: open.pob_saved.as_deref(),
+                                pob: open.pob.as_ref(),
+                                import: panel::PobImport {
+                                    signed_in: import_signed_in,
+                                    busy: import_busy,
+                                    failed: import_failed.clone(),
+                                },
+                            },
+                        )
+                    })
+                })
+        });
+        let action = shown.inner.inner.inner;
+
+        // Size the window to the panel (its scroll bar too), at its saved place.
+        let panel_rect = shown.response.rect;
+        let px = |points: f32| (points * ppp).ceil() as i32;
+        let panel_size = (px(panel_rect.width()), px(panel_rect.height()));
         // Placed by the panel alone, so a tooltip never moves it (out from
         // under the pointer, which would close the tooltip and move it back);
         // kept on the screen nearest its saved place.

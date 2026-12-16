@@ -268,6 +268,16 @@ pub fn inner_scroll<R>(ui: &mut Ui, area: egui::ScrollArea, add: impl FnOnce(&mu
     out.inner.inner
 }
 
+/// A window's contents, scrolled across when wider than it (a high UI
+/// scale): its lists scroll up and down themselves, in the window's height.
+pub fn across<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::ScrollArea::horizontal()
+        .id_salt("across")
+        .auto_shrink([false, false])
+        .show(ui, add)
+        .inner
+}
+
 /// A line between sections: the game's, in the dress's colours, or egui's.
 pub fn separator(ui: &mut Ui) {
     let Some(f) = frame(ui.ctx()) else {
