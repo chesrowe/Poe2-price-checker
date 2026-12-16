@@ -57,7 +57,8 @@ pub struct QueryPlan {
     /// overlay toggles `base_type` between this and nothing (the category).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_base: Option<String>,
-    /// `nonunique` or `unique`.
+    /// `nonunique`, `unique`, or `normal` (an identified normal item: only
+    /// other normal ones are its price, not magic or rare ones on its base).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rarity: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -405,7 +406,10 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         plan.quality = quality.map(|q| MinFilter::new(q, q >= 16));
         plan.corrupted = corrupted;
     } else if gear && category.is_some() {
-        plan.rarity = Some("nonunique");
+        // A normal item is priced against normal ones: a magic or rare item
+        // on its base has mods it lacks. (An unidentified one may be any.)
+        let normal = item.rarity == Rarity::Normal && !item.flags.unidentified;
+        plan.rarity = Some(if normal { "normal" } else { "nonunique" });
         plan.corrupted = corrupted;
         // Without mods to go on, the base is what's being priced.
         let no_mods = item.rarity == Rarity::Normal || item.flags.unidentified;
@@ -1214,6 +1218,29 @@ mod tests {
             p.stats
         );
         assert!(crate::base::is_base_search(&p));
+        assert_eq!(p.rarity, Some("normal"), "only normal listings");
+    }
+
+    /// A white item is priced against white listings only: a magic or rare
+    /// one on its base has mods it lacks, and asks more for them.
+    #[test]
+    fn a_normal_item_searches_only_normal_listings() {
+        let belt = "Item Class: Belts\nRarity: Normal\nHeavy Belt\n--------\nItem Level: 82\n--------\n\
+                    { Implicit Modifier }\n+30(20-30) to Strength (implicit)";
+        let p = plan(belt);
+        assert_eq!(p.rarity, Some("normal"));
+        let json = serde_json::to_value(p.to_request()).unwrap();
+        assert_eq!(
+            json.pointer("/query/filters/type_filters/filters/rarity/option"),
+            Some(&serde_json::json!("normal")),
+            "{json:#}"
+        );
+        // A magic or rare item keeps looking at every non-unique.
+        let magic = belt.replace(
+            "Rarity: Normal\nHeavy Belt",
+            "Rarity: Magic\nHeavy Belt of the Bear",
+        );
+        assert_eq!(plan(&magic).rarity, Some("nonunique"));
     }
 
     /// An item with no mods of its own (normal, or unidentified) is

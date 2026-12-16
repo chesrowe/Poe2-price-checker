@@ -62,7 +62,7 @@ pub fn as_base(plan: &mut QueryPlan) -> bool {
 /// Whether `plan` is a base search: a named base of gear, by item level,
 /// with no mod or property filter on.
 pub fn is_base_search(plan: &QueryPlan) -> bool {
-    plan.rarity == Some("nonunique")
+    matches!(plan.rarity, Some("nonunique" | "normal"))
         && plan.base_type.is_some()
         && plan.item_level.is_some_and(|l| l.enabled)
         && mods_off(plan)

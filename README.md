@@ -550,7 +550,8 @@ usual search, which now looks for unidentified ones: what it sells for as
 it is. `check` prints them as `could be:` lines.
 
 **Good bases:** a normal item is priced at once as a base: its base type at
-your item level or more, with no mods. The panel says "Good base: worth
+your item level or more, with no mods, among normal listings only (a magic
+or rare one on that base asks more for its mods). The panel says "Good base: worth
 about 39 ex to crafters" (green) when that is `good_base_min` exalted or
 more, "Ordinary base (about 3 ex): fine to vendor" when less, and "Nobody
 lists this base at this item level" when no one does. A magic item gets a
