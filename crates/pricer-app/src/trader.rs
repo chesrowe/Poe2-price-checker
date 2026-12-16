@@ -49,7 +49,7 @@ pub struct Request {
 }
 
 /// The build file: `--file`, else the one the panel uses.
-fn build_path(config: &Config, file: Option<&Path>) -> Result<PathBuf> {
+pub(crate) fn build_path(config: &Config, file: Option<&Path>) -> Result<PathBuf> {
     if let Some(f) = file {
         return Ok(f.to_owned());
     }

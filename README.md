@@ -617,6 +617,28 @@ Building installed, a saved build and that sign-in. `poe2-pricer trader` does th
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
 it finds, scored).
 
+**Next passives (where to put your passive points):** the tray's "Next
+passives (PoB)" (or "Next passives" in Market at a glance) opens a window
+listing the passives your Path of Building build's tree can reach within a
+few points (5 by default), ranked by what Path of Building's own
+calculation says each adds per point spent, counting the passives on the
+way: damage and effective hit pool together, damage only, defence only,
+or any stat PoB counts that a passive changes (Poison DPS, Bleed DPS,
+Armour...; kept in `passives_rank`).
+Each row shows the DPS, EHP, life and energy shield change; hover it for
+the passive's lines, the passives on the way and PoB's full comparison.
+Small passives are left out unless ticked. It reads the PoB build only,
+never the game: keep the build in step with "Import from game". With
+the tree key set (`P`, the game's own key, by default; "Opens with the
+tree" in the window, or `passive_tree_key`), pressing it
+while the game is in front opens and closes the window with the tree; Esc
+or leaving the game closes it, and typing in the chat box doesn't count.
+The key is only watched, never taken from the game, and a tree closed by
+its X button is missed until the next press. The window never takes the
+keyboard from the game. `poe2-pricer passives` lists the same from the
+command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
+Building installed and a saved build.
+
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on
 poe.ninja: the price may be off"), or a stackable traded less than half a
@@ -903,6 +925,8 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
+| `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the Next passives window too (a letter, a digit or F1 to F24; picked in its window); empty = off |
+| `passives_rank` | `""` | What Next passives ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
