@@ -227,6 +227,12 @@ impl Pricer {
         self
     }
 
+    /// The trade site's stat list (kept on disk a day): the mods the
+    /// Trader's searches can require.
+    pub async fn trade_stats(&self) -> Result<pricer_core::trade::TradeStatList, NetError> {
+        self.trade.stat_list().await
+    }
+
     /// Whether searches go to the real trade site (not a stand-in).
     pub fn trades_on_the_real_site(&self) -> bool {
         is_real(self.trade.base())

@@ -681,6 +681,7 @@ impl App {
                 result,
             } => self.market.answered_for(tab, made_for, result),
             ToUi::TraderFound { id, result } => self.trader.found(id, result.map(|f| *f)),
+            ToUi::TraderStats(result) => self.trader.stats_answered(result),
             ToUi::Update(result) => {
                 let current = pricer_net::VERSION;
                 let mut offer = None;
@@ -1787,12 +1788,18 @@ impl App {
                 trader::TraderUse::Open(url) => {
                     self.market_use(market::MarketUse::Open(url));
                 }
-                trader::TraderUse::Keep { weights, listings } => {
+                trader::TraderUse::Keep {
+                    weights,
+                    listings,
+                    required,
+                } => {
                     self.change_config("the Trader's weights", |c| {
                         c.trader_weights = weights.clone();
                         c.trader_listings = listings;
+                        c.trader_required = required.clone();
                     });
                 }
+                trader::TraderUse::Stats => self.worker.trader_stats(),
             }
         }
         // A preview or harness run shows the Trader in the panel.

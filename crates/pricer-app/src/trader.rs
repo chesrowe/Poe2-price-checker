@@ -100,6 +100,8 @@ pub fn run(req: Request) -> Result<()> {
     let query = calc
         .trade_query(&slot, &options, main)
         .context("Path of Building's search")?;
+    // The mods every search must have (`trader_required`).
+    let query = trader::with_required(&query, &trader::parse_required(&req.config.trader_required));
     eprintln!(
         "PoB weighed {} mods for {slot} in {:.1}s (least sum {})",
         query["stats"][0]["filters"]

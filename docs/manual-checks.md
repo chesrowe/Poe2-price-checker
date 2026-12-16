@@ -890,6 +890,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] `poe2-pricer trader --slot Helmet --search`, signed in: the live
       trade site takes the weighted search (every mod PoB weighs), and the listings' scores read like PoB's
       own Trader's for the same build and weights.
+- [ ] (Harness, `trader_stat_search`, `trader_required`) "Add a stat"
+      and "Add a mod" take typing at once and list only what matches;
+      Enter adds the first; a required mod goes with the next search.
+- [ ] "Highest level" shows your character's level from the build, and
+      stays at a level you typed when the build changes.
 - [ ] In the window: "Put in build" on a listing saves the build with it
       worn (PoB shows it there after opening the build again), and the
       old file is in the cache's `pob-calc/backups`.

@@ -645,7 +645,7 @@ function ops.trader(req)
 			stats[#stats + 1] = { stat = entry.stat, label = entry.label }
 		end
 	end
-	return build_facts(b, { ok = true, slots = slots, stats = stats })
+	return build_facts(b, { ok = true, slots = slots, stats = stats, level = b.characterLevel })
 end
 
 -- PoB's weighted search for a slot, as its "Find best" makes it.

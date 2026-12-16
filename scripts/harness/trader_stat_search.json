@@ -1,0 +1,20 @@
+{
+  "about": "The Trader's \"Add a stat\" has a search box: it takes the typing as the list opens, the list keeps only the stats that match, and Enter adds the first.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "trader",
+    {"wait": "ready"},
+    {"click": "Search weights..."},
+    {"click": "Add a stat"},
+    {"type": "life"},
+    {"expect_state": {"path": "/trader/stat_search", "equals": "life"}},
+    {"tree": "trader-stat-search.txt"},
+    {"shot": "trader-stat-search.png"},
+    {"expect_no_text": "Energy Shield"},
+    {"key": "Enter"},
+    {"expect_state": {"path": "/trader/weights", "contains": "Life:0.5"}},
+    {"expect_state": {"path": "/trader/stat_search", "equals": ""}}
+  ]
+}

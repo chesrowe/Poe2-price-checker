@@ -98,6 +98,9 @@ pub struct Config {
     pub trader_weights: String,
     /// The listings the Trader fetches for a slot (1 to 100).
     pub trader_listings: u32,
+    /// Mods every Trader search must have, with their least values: a
+    /// JSON list of `{"id", "text", "min"}` (the trade site's stat ids).
+    pub trader_required: String,
     /// Install newer releases from GitHub by itself: looked for at start
     /// and every 30 minutes, and the app restarts into one when idle.
     pub auto_update: bool,
@@ -148,6 +151,7 @@ impl Default for Config {
             pob_skill: String::new(),
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
             trader_listings: crate::trader::DEFAULT_LISTINGS as u32,
+            trader_required: String::new(),
             auto_update: true,
         }
     }
@@ -268,6 +272,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "trader_listings",
         "listings the Trader fetches for a slot (1-100)",
+    ),
+    (
+        "trader_required",
+        "mods every Trader search must have (set in its window)",
     ),
     ("auto_update", "install new releases from GitHub by itself"),
     (
@@ -577,6 +585,7 @@ mod tests {
             pob_skill: "Fragmentation Rounds".into(),
             trader_weights: "Life:1".into(),
             trader_listings: 40,
+            trader_required: r#"[{"id":"pseudo.pseudo_total_dexterity","text":"+# total to Dexterity","min":10.0}]"#.into(),
             auto_update: false,
         };
         assert_eq!(Config::from_toml(&config.to_toml()).unwrap().config, config);

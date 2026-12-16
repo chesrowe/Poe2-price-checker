@@ -1,27 +1,129 @@
 {
-  "about": "The Trader (PoB's \"Trade for these items\") on the fixture build: its slots listed; Find best on Ring 1 sends PoB's weighted search (sorted on its weights, no empty groups), the stand-in's rings come back scored by PoB, best first, picked, and added up.",
+  "about": "The Trader (PoB's \"Trade for these items\") on the fixture build: its slots listed; Find best on Ring 1 sends PoB's weighted search (sorted on its weights, no empty groups), the stand-in's rings come back scored by PoB, best first, picked, and added up. \"Highest level\" starts at the character's level; Clear all empties every slot.",
   "needs": [
     "pob"
   ],
   "steps": [
     "trader",
-    {"wait": "ready"},
-    {"expect_state": {"path": "/trader/info/stats", "exists": true}},
-    {"expect_state": {"path": "/trader/rows/7/slot", "equals": "Ring 1"}},
-    {"expect_state": {"path": "/trader/rows/7/step", "equals": "idle"}},
-    {"click": {"label": "Find best", "nth": 7}},
-    {"wait": "ready"},
-    {"expect_state": {"path": "/trader/rows/7/step", "equals": "done"}},
-    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"type\":\"weight\"", "count": 1}},
-    {"expect_requests": {"method": "POST", "path": "/search", "contains": "statgroup.0", "count": 1}},
-    {"expect_requests": {"method": "POST", "path": "/search", "contains": "\"type\":\"and\"", "count": 0}},
-    {"expect_state": {"path": "/trader/rows/7/found/0/score", "exists": true}},
-    {"expect_state": {"path": "/trader/rows/7/found/0/error", "exists": false}},
-    {"expect_state": {"path": "/trader/rows/7/picked", "exists": true}},
-    {"expect_state": {"path": "/trader/total", "exists": true}},
-    {"expect_text": "Total price:"},
-    {"shot": "trader-found.png"},
-    {"hover": {"role": "ComboBox", "nth": 2}},
-    {"shot": "trader-hover.png"}
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/trader/info/stats",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/trader/rows/7/slot",
+        "equals": "Ring 1"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/trader/rows/7/step",
+        "equals": "idle"
+      }
+    },
+    {
+      "click": {
+        "label": "Find best",
+        "nth": 7
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/trader/rows/7/step",
+        "equals": "done"
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "\"type\":\"weight\"",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "statgroup.0",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "\"type\":\"and\"",
+        "count": 0
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/trader/rows/7/found/0/score",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/trader/rows/7/found/0/error",
+        "exists": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/trader/rows/7/picked",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/trader/total",
+        "exists": true
+      }
+    },
+    {
+      "expect_text": "Total price:"
+    },
+    {
+      "shot": "trader-found.png"
+    },
+    {
+      "hover": {
+        "role": "ComboBox",
+        "nth": 2
+      }
+    },
+    {
+      "shot": "trader-hover.png"
+    },
+    {
+      "expect_state": {
+        "path": "/trader/max_level",
+        "exists": true
+      }
+    },
+    {
+      "click": "Clear all"
+    },
+    {
+      "expect_state": {
+        "path": "/trader/rows/7/step",
+        "equals": "idle"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/trader/rows/7/found/0",
+        "exists": false
+      }
+    }
   ]
 }

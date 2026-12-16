@@ -36,6 +36,10 @@ pub struct TraderInfo {
     pub slots: Vec<TraderSlot>,
     #[serde(default)]
     pub stats: Vec<StatChoice>,
+    /// The character's level in the build (the Trader's "Highest level"
+    /// starts at it).
+    #[serde(default)]
+    pub level: Option<u32>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -58,6 +62,19 @@ pub struct TraderSlot {
 pub struct StatChoice {
     pub stat: String,
     pub label: String,
+}
+
+impl StatChoice {
+    /// Whether the stat's name (or PoB's id for it) holds every word of
+    /// `search`, in any case: the "Add a stat" search box.
+    pub fn matches(&self, search: &str) -> bool {
+        let label = self.label.to_lowercase();
+        let stat = self.stat.to_lowercase();
+        search
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .all(|w| label.contains(&w) || stat.contains(&w))
+    }
 }
 
 /// A stat and how much it counts in a search and in the scores.
@@ -238,6 +255,83 @@ pub fn search_body(query: &Value) -> Option<Value> {
         return None;
     }
     Some(json!({ "query": query, "sort": { "statgroup.0": "desc" } }))
+}
+
+/// A mod every Trader search must have (the trade site's stat id and
+/// text), with at least `min` when given: "at least 10 Dexterity".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Required {
+    pub id: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+}
+
+impl Required {
+    /// The kind of mod, from its id's prefix (`pseudo.` -> "Pseudo").
+    pub fn kind(&self) -> String {
+        stat_kind(&self.id)
+    }
+}
+
+/// The required mods kept in the config (`trader_required`); none when
+/// the text doesn't read.
+pub fn parse_required(text: &str) -> Vec<Required> {
+    let list: Vec<Required> = serde_json::from_str(text).unwrap_or_default();
+    list.into_iter()
+        .filter(|r| !r.id.is_empty() && r.min.is_none_or(f64::is_finite))
+        .collect()
+}
+
+/// [`parse_required`]'s text for a list (empty for none).
+pub fn required_text(required: &[Required]) -> String {
+    if required.is_empty() {
+        return String::new();
+    }
+    serde_json::to_string(required).unwrap_or_default()
+}
+
+/// The kind of mod a trade stat id is (`explicit.stat_1` -> "Explicit").
+pub fn stat_kind(id: &str) -> String {
+    let prefix = id.split_once('.').map_or(id, |(p, _)| p);
+    let mut chars = prefix.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// Whether a trade stat (its id and text) holds every word of `search`,
+/// in any case (the kind counts too: "pseudo dex").
+pub fn stat_matches(id: &str, text: &str, search: &str) -> bool {
+    let text = text.to_lowercase();
+    let kind = stat_kind(id).to_lowercase();
+    search
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .all(|w| text.contains(&w) || kind.contains(&w))
+}
+
+/// PoB's query with the mods every search must have: a group the
+/// listings must all match (`and`), each at least its `min`.
+pub fn with_required(query: &Value, required: &[Required]) -> Value {
+    let mut q = query.clone();
+    if required.is_empty() {
+        return q;
+    }
+    let filters: Vec<Value> = required
+        .iter()
+        .map(|r| match r.min {
+            Some(min) => json!({ "id": r.id, "value": { "min": min } }),
+            None => json!({ "id": r.id }),
+        })
+        .collect();
+    let group = json!({ "type": "and", "filters": filters });
+    match q.get_mut("stats").and_then(Value::as_array_mut) {
+        Some(stats) => stats.push(group),
+        None => q["stats"] = json!([group]),
+    }
+    q
 }
 
 /// The weighted mods an anonymous search starts with: the site refuses a
@@ -587,6 +681,71 @@ pub fn score_text(score: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn required_mods_go_in_a_group_every_listing_must_match() {
+        let query = json!({"stats": [
+            {"type": "weight", "value": {"min": 30}, "filters": [{"id": "explicit.stat_1", "value": {"weight": 1}}]},
+            {"type": "and", "filters": []}
+        ]});
+        let required = vec![
+            super::Required {
+                id: "pseudo.pseudo_total_dexterity".into(),
+                text: "+# total to Dexterity".into(),
+                min: Some(10.0),
+            },
+            super::Required {
+                id: "explicit.stat_2".into(),
+                text: "# to Spirit".into(),
+                min: None,
+            },
+        ];
+        let q = super::with_required(&query, &required);
+        assert_eq!(
+            q["stats"][2],
+            json!({"type": "and", "filters": [
+                {"id": "pseudo.pseudo_total_dexterity", "value": {"min": 10.0}},
+                {"id": "explicit.stat_2"}
+            ]})
+        );
+        // Trimming the weights keeps it; the weight group stays first.
+        let t = super::trimmed(&q, 1);
+        assert_eq!(t["stats"].as_array().unwrap().len(), 2);
+        assert_eq!(t["stats"][0]["type"], "weight");
+        assert_eq!(t["stats"][1]["filters"][0]["value"]["min"], 10.0);
+        assert!(super::search_body(&t).is_some());
+        assert_eq!(super::with_required(&query, &[]), query);
+        assert_eq!(
+            super::parse_required(&super::required_text(&required)),
+            required
+        );
+        assert!(super::parse_required("").is_empty());
+        assert!(super::parse_required("not json").is_empty());
+        assert_eq!(required[0].kind(), "Pseudo");
+        assert!(super::stat_matches(
+            "pseudo.x",
+            "+# total to Dexterity",
+            "pseudo dex"
+        ));
+        assert!(!super::stat_matches(
+            "explicit.x",
+            "+# to Dexterity",
+            "pseudo dex"
+        ));
+    }
+
+    #[test]
+    fn a_stat_matches_every_word_searched_in_its_name_or_id() {
+        let s = super::StatChoice {
+            stat: "TotalEHP".into(),
+            label: "Effective Hit Pool".into(),
+        };
+        assert!(s.matches(""));
+        assert!(s.matches("hit"));
+        assert!(s.matches("POOL effective"));
+        assert!(s.matches("ehp"));
+        assert!(!s.matches("hit dps"));
+    }
+
     use super::*;
     use crate::trade::{Listing, Price};
 
