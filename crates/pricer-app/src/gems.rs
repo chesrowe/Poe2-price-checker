@@ -26,7 +26,16 @@ pub fn run(req: Request) -> Result<()> {
     let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
     let dir = crate::pob_calc::find(&req.config.pob_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
-    let main = calc.load(&path)?.skill_named(&req.config.pob_skill);
+    let build = calc.load(&path)?.clone();
+    let main = build.skill_named(&req.config.pob_skill);
+    if !req.config.pob_skill.is_empty() && main.is_none() {
+        let names: Vec<&str> = build.skills.iter().map(|s| s.name.as_str()).collect();
+        anyhow::bail!(
+            "the build has no skill {:?}; it has: {}",
+            req.config.pob_skill,
+            names.join(", ")
+        );
+    }
     let started = std::time::Instant::now();
     let info = calc.gems(main)?;
     let tries: usize = info.candidates.iter().map(|c| c.tries.len()).sum();

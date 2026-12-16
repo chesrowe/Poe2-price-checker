@@ -316,6 +316,10 @@ enum Command {
         /// config's gems_rank.
         #[arg(long)]
         by: Option<String>,
+        /// The skill to plan for, by name (default: the config's
+        /// pob_skill, else the build's main skill).
+        #[arg(long)]
+        skill: Option<String>,
         /// List every gem: above the character's level, used by other
         /// skills, and losses too.
         #[arg(long)]
@@ -627,12 +631,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Some(Command::Gems {
             file,
+            skill,
             by,
             all,
             top,
             json,
         }) => {
-            let config = load_config(&config_path)?.config;
+            let mut config = load_config(&config_path)?.config;
+            if let Some(skill) = skill {
+                config.pob_skill = skill;
+            }
             let word = by.unwrap_or_else(|| config.gems_rank.clone());
             let by = if word.trim().is_empty() {
                 pricer_core::passives::RankBy::Damage
