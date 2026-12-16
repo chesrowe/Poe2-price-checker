@@ -330,12 +330,14 @@ local function is_minion(b)
 end
 
 -- The skills the build can be told by, as PoB's sidebar lists them: each
--- socket group's active skills, by group and place in it.
+-- enabled socket group's active skills, by group and place in it.
 local function skill_list(b)
 	local list = setmetatable({}, { __jsontype = "array" })
 	local calcs = b.calcsTab.calcs
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
-		for a, active in ipairs(group.displaySkillList or {}) do
+		-- A group turned off in PoB isn't one the character uses.
+		local skills = group.enabled ~= false and group.displaySkillList or {}
+		for a, active in ipairs(skills) do
 			local ok, name = pcall(calcs.getActiveSkillDisplayName, active)
 			if not ok or type(name) ~= "string" then
 				ok, name = pcall(function() return active.activeEffect.grantedEffect.name end)

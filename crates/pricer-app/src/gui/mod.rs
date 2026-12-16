@@ -1631,6 +1631,8 @@ fn searched(content: &mut Content, result: Result<Box<TradeQuote>, NetError>) {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // The PoB build in use is the character playing's, when there is one.
+        self.pob.playing = self.campaign.playing();
         if self.window.is_none()
             && let Ok(handle) = frame.window_handle()
             && let RawWindowHandle::Win32(h) = handle.as_raw()
@@ -1934,6 +1936,9 @@ impl App {
     fn show_passives(&mut self, ctx: &egui::Context) {
         let config = self.config();
         self.passives.configure(&config);
+        if let Some(skill) = self.passives.picked_skill.take() {
+            self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+        }
         if let Some(key) = self.passives.take_keep_key() {
             self.change_config("the passive tree key", |c| {
                 c.passive_tree_key = key.clone();
@@ -1954,8 +1959,30 @@ impl App {
         } else {
             let build = self.pob.current(&config.pob_build);
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(_), Some(path)) => {
+                (Some(b), Some(path)) => {
                     self.passives.problem = None;
+                    let name = path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let playing = self.pob.playing.clone().filter(|n| !n.is_empty());
+                    let theirs = playing.as_deref().is_some_and(|n| {
+                        b.character_hash.as_deref().is_some_and(|h| {
+                            h.eq_ignore_ascii_case(&pricer_net::account::character_hash(n))
+                        })
+                    });
+                    self.passives.whose = Some(match (&playing, theirs) {
+                        (Some(n), true) => format!("{n}'s build \"{name}\""),
+                        _ => format!("the build \"{name}\""),
+                    });
+                    self.passives.mismatch = match (&playing, theirs) {
+                        (Some(n), false) => Some(format!(
+                            "You're playing {n}, but no Path of Building build was imported \
+                             from {n}: these numbers are for \"{name}\". Import {n} into a \
+                             build (Settings > Path of Building import) to see theirs."
+                        )),
+                        _ => None,
+                    };
                     let now = Some((path, self.pob.saved()));
                     if self.passives_build != now {
                         let first = self.passives_build.is_none();
