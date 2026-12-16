@@ -516,8 +516,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] "Check for updates" in the tray: with a newer release it offers the
       release page; on the newest it says so.
       Partly automated: the newest release is read (live test
-      `the_newest_release_is_read`, 2026-12-15). The tray menu's click needs
-      a person.
+      `the_newest_release_is_read`, 2026-12-15); the Settings' own "Check
+      for updates" button against the stand-in GitHub
+      (`scripts/harness/settings_check_updates.json`). The tray menu's
+      click needs a person.
 - [x] **Automatic updates** (once two releases carry the bare exe): run
       the older release's exe from a writable folder outside any `target`
       folder, with a contact email set. Within a minute (no panel or

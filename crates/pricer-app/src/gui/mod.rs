@@ -2886,6 +2886,12 @@ impl App {
                 };
                 self.settings = Some(settings);
             }
+            settings::Outcome::CheckForUpdates => {
+                settings.update_offer = None;
+                settings.update_note = Some(("Checking for updates...".to_owned(), None));
+                self.worker.check_update(self.config().contact_email);
+                self.settings = Some(settings);
+            }
             settings::Outcome::UpdateNow(release) => {
                 if let Some(exe) = &self.exe {
                     settings.update_note =

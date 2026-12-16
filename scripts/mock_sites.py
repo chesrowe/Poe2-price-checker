@@ -594,6 +594,9 @@ class Mock:
                     return
                 if p.startswith("/poe2/api/economy/"):
                     return self.ninja(p)
+                if p.endswith("/repos/chesrowe/Poe2-price-checker/releases/latest"):
+                    latest = json.loads((ROOT / "github" / "releases.json").read_bytes())[0]
+                    return self.send(json.dumps(latest).encode(), trade=False)
                 if p.endswith("/repos/chesrowe/Poe2-price-checker/releases"):
                     return self.send((ROOT / "github" / "releases.json").read_bytes(),
                                      trade=False)
