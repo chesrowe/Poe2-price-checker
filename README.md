@@ -943,6 +943,8 @@ key (`alert_move_pct: invalid type …`).
 | `menu_x`, `menu_y` | `16`, `240` | Where the menu button is, in points; dragging it sets them (an older config's `market_x`, `market_y` are taken) |
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
+| `gems_window_x`, `gems_window_y`, `gems_window_width`, `gems_window_height` | `460`, `140`, `0`, `0` | Where the Support gems window opens and its size (pixels; a size of 0: its own); moving or resizing it sets them |
+| `passives_window_x`, `passives_window_y`, `passives_window_width`, `passives_window_height` | `520`, `160`, `0`, `0` | The same for Next passives |
 | `panel_x`, `panel_y` | `1300`, `120` | Where the price panel opens (its top left, in pixels; kept on the nearest screen); dragging its title sets them. (`overlay_timeout_secs`, from before the panel closed only by its x, is read and dropped.) |
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |

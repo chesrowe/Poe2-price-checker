@@ -961,6 +961,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Support gems (the skill gem planner)
 
+- [ ] In game: the Support gems and Next passives windows move by their
+      title bar and resize by their edges and corners, while the game
+      keeps the keyboard; each opens again where it was left, at that size,
+      after closing it and after a restart.
 - [ ] (Harness, `gems`) The window lists support gems for the fixture
       build's main skill, every one tried once Losses too is ticked.
       Needs PoB.

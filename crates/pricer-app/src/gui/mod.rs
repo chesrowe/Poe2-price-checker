@@ -226,7 +226,7 @@ struct App {
     market_iconed: bool,
     /// The Market's own window while it is open (found by its title), once
     /// put at its saved place.
-    market_window: Option<Window>,
+    market_window: Placed,
     /// The game's fonts and art were extracted: load them again.
     look_stale: bool,
     /// The UI scale in place (egui's zoom factor), from `ui_scale_pct`.
@@ -264,6 +264,8 @@ struct App {
     gems_iconed: bool,
     /// The build its list is of: its file and when it was saved.
     gems_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    gems_window: Placed,
+    passives_window: Placed,
     /// The tree's state last followed: the window opens and closes only
     /// when it changes, so it can still be opened and closed by hand.
     tree_was_open: bool,
@@ -449,6 +451,8 @@ impl App {
             gems: gems::Gems::new(),
             gems_iconed: false,
             gems_build: None,
+            gems_window: Placed::default(),
+            passives_window: Placed::default(),
             tree_was_open: false,
             checked_items: CheckedItems::default(),
             session,
@@ -466,7 +470,7 @@ impl App {
             zoom: 1.0,
             look_frames: None,
             market_iconed: false,
-            market_window: None,
+            market_window: Placed::default(),
             pob: crate::pob::Watched::default(),
             exe: None,
             restart_pending: false,
@@ -2065,8 +2069,28 @@ impl App {
         if !self.gems.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        gems::window(ctx, &mut self.gems);
+        let hold = gems::window(ctx, &mut self.gems);
+        let saved = [
+            config.gems_window_x,
+            config.gems_window_y,
+            config.gems_window_width,
+            config.gems_window_height,
+        ];
+        let min = points_to_pixels(ctx, gems::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.gems_window
+                .keep(self.gems.open, gems::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where Support gems is", |c| {
+                (c.gems_window_x, c.gems_window_y) = (x, y);
+                (c.gems_window_width, c.gems_window_height) = (w, h);
+            });
+        }
+        if self.gems_window.grabbed() {
+            ctx.request_repaint();
+        }
         if let Some(window) = win::find(gems::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard.
             win::set_styles(window, true);
             if !self.gems_iconed {
                 self.gems_iconed = win::use_exe_icon(window);
@@ -2158,7 +2182,26 @@ impl App {
         if !self.passives.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        passives::window(ctx, &mut self.passives);
+        let hold = passives::window(ctx, &mut self.passives);
+        let saved = [
+            config.passives_window_x,
+            config.passives_window_y,
+            config.passives_window_width,
+            config.passives_window_height,
+        ];
+        let min = points_to_pixels(ctx, passives::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.passives_window
+                .keep(self.passives.open, passives::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where Next passives is", |c| {
+                (c.passives_window_x, c.passives_window_y) = (x, y);
+                (c.passives_window_width, c.passives_window_height) = (w, h);
+            });
+        }
+        if self.passives_window.grabbed() {
+            ctx.request_repaint();
+        }
         if let Some(window) = win::find(passives::WINDOW_TITLE) {
             // A click in it leaves the game in front, with the keyboard.
             win::set_styles(window, true);
@@ -2294,46 +2337,14 @@ impl App {
         self.save_baselines();
     }
 
-    /// Opens the Market's window where it was last left, at the size it
-    /// was last given (kept on the screen nearest it), and saves where it
-    /// is moved to and how big it is made: once the mouse button is let
-    /// go, so a drag is saved once (and not while it is minimized or
-    /// maximized). `saved` is x, y, width, height in pixels; a width or
-    /// height of 0 keeps the window's own size.
+    /// Opens the Market's window where it was last left and saves where
+    /// it is moved to and how big it is made ([`Placed::keep`]).
     fn keep_market_place(&mut self, saved: [i32; 4]) {
-        if !self.market.open {
-            self.market_window = None;
-            return;
-        }
-        let Some(window) = self.market_window else {
-            let Some(window) = win::find(market::WINDOW_TITLE) else {
-                return;
-            };
-            self.market_window = Some(window);
-            let [x, y, w, h] = saved;
-            let mut size = if w > 0 && h > 0 {
-                (w, h)
-            } else {
-                win::window_size(window).unwrap_or((540, 620))
-            };
-            let area = win::work_area_at(x, y).or_else(|| win::work_area_of(window));
-            let at = match area {
-                Some(area) => {
-                    size.0 = size.0.min(area.right - area.left);
-                    size.1 = size.1.min(area.bottom - area.top);
-                    win::keep_inside((x, y), size, area)
-                }
-                None => (x, y),
-            };
-            win::place(window, at.0, at.1, size.0, size.1);
-            return;
-        };
-        if let (Some((x, y)), Some((w, h))) = (win::window_at(window), win::window_size(window))
-            && [x, y, w, h] != saved
-            && win::is_restored(window)
-            && !win::primary_button_down()
+        if let Some(place) =
+            self.market_window
+                .keep(self.market.open, market::WINDOW_TITLE, saved, None, (0, 0))
         {
-            self.save_market_window_place([x, y, w, h]);
+            self.save_market_window_place(place);
         }
     }
 
@@ -3512,5 +3523,90 @@ mod tests {
         let mut content = Content::Pricing;
         searched(&mut content, Err(NetError::NoContact));
         assert!(matches!(content, Content::Error(_)));
+    }
+}
+
+/// Points (`[w, h]`) as whole pixels at the UI's scale.
+fn points_to_pixels(ctx: &egui::Context, [w, h]: [f32; 2]) -> (i32, i32) {
+    let ppp = ctx.pixels_per_point();
+    ((w * ppp).round() as i32, (h * ppp).round() as i32)
+}
+
+/// A window of its own that opens where it was last left, at the size it
+/// was last given, and (for one the app moves itself, which never takes
+/// the keyboard) follows a drag on its bar or edges.
+#[derive(Default)]
+struct Placed {
+    window: Option<Window>,
+    grab: Option<win::Grab>,
+}
+
+impl Placed {
+    /// Each frame, after the window is drawn: placed where it was left
+    /// (kept on the screen nearest it) when it is first found, a drag the
+    /// bar or an edge began (`hold`) followed, and where it is and how big,
+    /// to save, once the mouse button is let go (so a drag is saved once,
+    /// and not while it is minimized or maximized). `saved` is x, y,
+    /// width, height in pixels; a width or height of 0 keeps the window's
+    /// own size. `min` is the least size a resize leaves, in pixels.
+    fn keep(
+        &mut self,
+        open: bool,
+        title: &str,
+        saved: [i32; 4],
+        hold: Option<title_bar::Hold>,
+        min: (i32, i32),
+    ) -> Option<[i32; 4]> {
+        if !open {
+            self.window = None;
+            self.grab = None;
+            return None;
+        }
+        let Some(window) = self.window else {
+            let window = win::find(title)?;
+            self.window = Some(window);
+            let [x, y, w, h] = saved;
+            let mut size = if w > 0 && h > 0 {
+                (w, h)
+            } else {
+                win::window_size(window).unwrap_or((540, 620))
+            };
+            let area = win::work_area_at(x, y).or_else(|| win::work_area_of(window));
+            let at = match area {
+                Some(area) => {
+                    size.0 = size.0.min(area.right - area.left);
+                    size.1 = size.1.min(area.bottom - area.top);
+                    win::keep_inside((x, y), size, area)
+                }
+                None => (x, y),
+            };
+            win::place(window, at.0, at.1, size.0, size.1);
+            return None;
+        };
+        match hold {
+            Some(title_bar::Hold::Move) => self.grab = win::Grab::start(window, title),
+            Some(title_bar::Hold::Resize(edges)) => {
+                self.grab = win::Grab::start_resize(window, edges, min, title);
+            }
+            None => {}
+        }
+        if let Some(grab) = &self.grab
+            && let win::Grabbed::Dropped(_) = grab.follow()
+        {
+            self.grab = None;
+        }
+        if let (Some((x, y)), Some((w, h))) = (win::window_at(window), win::window_size(window))
+            && [x, y, w, h] != saved
+            && win::is_restored(window)
+            && !win::primary_button_down()
+        {
+            return Some([x, y, w, h]);
+        }
+        None
+    }
+
+    /// A drag is being followed: the app should draw again soon.
+    fn grabbed(&self) -> bool {
+        self.grab.is_some()
     }
 }

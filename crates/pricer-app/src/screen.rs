@@ -50,6 +50,41 @@ pub fn offset(screen: Screen, main: Rect, others: &[Rect], desktop: Rect) -> (i3
     }
 }
 
+/// Which edges of a window a drag resizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Edges {
+    pub left: bool,
+    pub right: bool,
+    pub top: bool,
+    pub bottom: bool,
+}
+
+/// A window at `at`, `size` big, resized by dragging `edges` by `delta`
+/// (pixels): its new place and size, never under `min`. A dragged left or
+/// top edge moves the corner; the opposite edge stays put.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn resized(
+    at: (i32, i32),
+    size: (i32, i32),
+    edges: Edges,
+    delta: (i32, i32),
+    min: (i32, i32),
+) -> ((i32, i32), (i32, i32)) {
+    let axis = |start: i32, len: i32, low: bool, high: bool, d: i32, min: i32| {
+        if low {
+            let len2 = (len - d).max(min);
+            (start + len - len2, len2)
+        } else if high {
+            (start, (len + d).max(min))
+        } else {
+            (start, len)
+        }
+    };
+    let (x, w) = axis(at.0, size.0, edges.left, edges.right, delta.0, min.0);
+    let (y, h) = axis(at.1, size.1, edges.top, edges.bottom, delta.1, min.1);
+    ((x, y), (w, h))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,5 +141,33 @@ mod tests {
         let desktop = rect(-1920, -300, 5120, 1440);
         let (dx, _) = offset(Screen::Off, MAIN, &[rect(2560, 0, 5120, 1440)], desktop);
         assert!(MAIN.left + dx > desktop.right);
+    }
+
+    #[test]
+    fn a_resize_moves_only_the_dragged_edges() {
+        let e = |left, right, top, bottom| Edges {
+            left,
+            right,
+            top,
+            bottom,
+        };
+        let at = (100, 200);
+        let size = (600, 400);
+        let min = (300, 200);
+        // Bottom-right corner: the size grows, the corner stays.
+        assert_eq!(
+            resized(at, size, e(false, true, false, true), (50, -30), min),
+            ((100, 200), (650, 370))
+        );
+        // Left edge dragged right: narrower, the right edge stays at 700.
+        assert_eq!(
+            resized(at, size, e(true, false, false, false), (100, 0), min),
+            ((200, 200), (500, 400))
+        );
+        // Never under the least size, the far edge still fixed.
+        assert_eq!(
+            resized(at, size, e(true, false, true, false), (500, 500), min),
+            ((400, 400), (300, 200))
+        );
     }
 }
