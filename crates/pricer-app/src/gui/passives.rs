@@ -44,6 +44,10 @@ pub struct Passives {
     /// A new choice of what to rank by, for the app to keep
     /// (`passives_rank`).
     keep: Option<String>,
+    /// The game's passive tree key, as configured (`passive_tree_key`).
+    pub tree_key: String,
+    /// A new tree key picked in the window, for the app to keep.
+    keep_key: Option<String>,
     next: u64,
     asks: Vec<(u64, TraderAsk)>,
     /// Why the build can't be used (no PoB build...), from the app.
@@ -61,6 +65,8 @@ impl Passives {
             small: false,
             configured: false,
             keep: None,
+            tree_key: String::new(),
+            keep_key: None,
             next: 0,
             asks: Vec::new(),
             problem: None,
@@ -69,6 +75,7 @@ impl Passives {
 
     /// The config's choice of what to rank by, the first time.
     pub fn configure(&mut self, config: &pricer_core::Config) {
+        self.tree_key = config.passive_tree_key.trim().to_uppercase();
         if !std::mem::replace(&mut self.configured, true) {
             self.by = RankBy::parse(&config.passives_rank);
         }
@@ -77,6 +84,11 @@ impl Passives {
     /// What to rank by, when it was changed: for the config.
     pub fn take_keep(&mut self) -> Option<String> {
         self.keep.take()
+    }
+
+    /// The tree key, when it was changed in the window: for the config.
+    pub fn take_keep_key(&mut self) -> Option<String> {
+        self.keep_key.take()
     }
 
     /// PoB is asked again (the window was opened, the build changed, or
@@ -144,6 +156,7 @@ impl Passives {
             "depth": self.depth,
             "by": self.by.word(),
             "small": self.small,
+            "tree_key": self.tree_key,
             "problem": self.problem,
         });
         match &self.info {
@@ -279,6 +292,38 @@ pub fn contents(ui: &mut Ui, p: &mut Passives, height: f32) {
             ask_again = true;
         }
         ui.checkbox(&mut p.small, "Small passives");
+        // Picked from a list: the window never takes the keyboard.
+        let key_now = p.tree_key.clone();
+        let mut key = key_now.clone();
+        egui::ComboBox::from_id_salt("passives-tree-key")
+            .selected_text(if key.is_empty() {
+                "Opens with the tree: off".to_owned()
+            } else {
+                format!("Opens with the tree ({key})")
+            })
+            .height(300.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut key, String::new(), "Off");
+                let keys = ('A'..='Z')
+                    .map(String::from)
+                    .chain(('0'..='9').map(String::from))
+                    .chain((1..=12).map(|n| format!("F{n}")));
+                for k in keys {
+                    let label = k.clone();
+                    ui.selectable_value(&mut key, k, label);
+                }
+            })
+            .response
+            .on_hover_text(
+                "The game's passive tree key (P): pressing it in game opens and closes \
+                 this window with the tree; Esc or leaving the game closes it. The key is \
+                 only watched, never taken from the game. A tree closed by its X button \
+                 is missed until the next press.",
+            );
+        if key != key_now {
+            p.tree_key = key.clone();
+            p.keep_key = Some(key);
+        }
         if working {
             ui.spinner();
         } else if ui

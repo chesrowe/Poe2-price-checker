@@ -1880,6 +1880,11 @@ impl App {
     fn show_passives(&mut self, ctx: &egui::Context) {
         let config = self.config();
         self.passives.configure(&config);
+        if let Some(key) = self.passives.take_keep_key() {
+            self.change_config("the passive tree key", |c| {
+                c.passive_tree_key = key.clone();
+            });
+        }
         if let Some(rank) = self.passives.take_keep() {
             self.change_config("what Next passives ranks by", |c| {
                 c.passives_rank = rank.clone();

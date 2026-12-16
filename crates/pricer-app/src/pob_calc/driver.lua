@@ -880,7 +880,7 @@ function ops.passives(req)
 					stats[#stats + 1] = StripEscapes(tostring(line))
 				end
 				-- Only the stats it changes.
-				local stats_after = {}
+				local stats_after = setmetatable({}, { __jsontype = "object" })
 				for _, entry in ipairs(power) do
 					local got, v = pcall(data.powerStatList.GetFromOutput, output, entry)
 					local was = base_stats[entry.stat]
@@ -910,7 +910,7 @@ function ops.passives(req)
 	local used = spec.CountAllocNodes and spec:CountAllocNodes() or nil
 	-- The stats some passive changes, in PoB's order, and their values now.
 	local stat_list = setmetatable({}, { __jsontype = "array" })
-	local stat_base = {}
+	local stat_base = setmetatable({}, { __jsontype = "object" })
 	for _, entry in ipairs(power) do
 		if changed[entry.stat] then
 			stat_list[#stat_list + 1] = { stat = entry.stat, label = entry.label }

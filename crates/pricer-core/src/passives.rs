@@ -38,7 +38,7 @@ pub struct PassivesInfo {
     #[serde(default)]
     pub stat_list: Vec<crate::trader::StatChoice>,
     /// Those stats' values now, higher better (PoB's heat map's reading).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "map_or_empty_list")]
     pub stat_base: BTreeMap<String, f64>,
     #[serde(flatten)]
     pub build: CalcBuild,
@@ -140,8 +140,27 @@ pub struct NextPassive {
     pub lines: Vec<CalcLine>,
     /// PoB's power stats it changes, and their values after (higher
     /// better); a stat not here doesn't change.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "map_or_empty_list")]
     pub stats_after: BTreeMap<String, f64>,
+}
+
+/// A map, or `[]`: PoB's JSON writer can't tell an empty Lua table that
+/// was meant as a map from a list.
+fn map_or_empty_list<'de, D>(d: D) -> Result<BTreeMap<String, f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum MapOrList {
+        Map(BTreeMap<String, f64>),
+        List(Vec<serde_json::Value>),
+    }
+    match MapOrList::deserialize(d)? {
+        MapOrList::Map(m) => Ok(m),
+        MapOrList::List(l) if l.is_empty() => Ok(BTreeMap::new()),
+        MapOrList::List(_) => Err(serde::de::Error::custom("expected a map of stats")),
+    }
 }
 
 fn one() -> u32 {
@@ -504,6 +523,20 @@ mod tests {
         assert!((n.dps_pct(&info.build).unwrap() - 10.0).abs() < 1e-9);
         assert_eq!(n.cost_text(), "3 points, via Spell Damage");
         assert_eq!(n.changes(&info.build), [("+10.0% DPS".to_owned(), true)]);
+    }
+
+    #[test]
+    fn an_empty_stat_map_may_come_as_a_list() {
+        // PoB's JSON writer writes an empty Lua table as [].
+        let v = serde_json::json!({
+            "stat_base": [],
+            "nodes": [{"name": "Blur", "stats_after": []}]
+        });
+        let info: PassivesInfo = serde_json::from_value(v).unwrap();
+        assert!(info.stat_base.is_empty());
+        assert!(info.nodes[0].stats_after.is_empty());
+        let v = serde_json::json!({"nodes": [{"name": "Blur", "stats_after": [1.0]}]});
+        assert!(serde_json::from_value::<PassivesInfo>(v).is_err());
     }
 
     #[test]
