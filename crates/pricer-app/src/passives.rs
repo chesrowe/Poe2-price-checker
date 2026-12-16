@@ -53,8 +53,16 @@ pub fn run(req: Request) -> Result<()> {
         && !info.stat_list.iter().any(|s| &s.stat == stat)
     {
         let known: Vec<&str> = info.stat_list.iter().map(|s| s.stat.as_str()).collect();
+        let why = if pricer_core::passives::AILMENT_STATS
+            .iter()
+            .any(|(id, _)| id == stat)
+        {
+            " (Path of Building works out none for this skill: usually no chance to inflict it yet)"
+        } else {
+            ""
+        };
         anyhow::bail!(
-            "no passive within reach changes {stat}; stats that some do: {}",
+            "no passive within reach changes {stat}{why}; stats that some do: {}",
             known.join(", ")
         );
     }

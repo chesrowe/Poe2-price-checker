@@ -336,6 +336,9 @@ pub fn contents(ui: &mut Ui, p: &mut Passives, height: f32) {
             ask_again = true;
         }
     });
+    if let Some(note) = info.missing_ailments_note() {
+        ui.label(RichText::new(note).color(MUTED).small());
+    }
     if let (Some(used), Some(level)) = (info.used, info.level) {
         ui.label(
             RichText::new(format!("{used} passive points spent; level {level}.")).color(MUTED),

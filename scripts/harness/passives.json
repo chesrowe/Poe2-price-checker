@@ -22,6 +22,12 @@
     },
     {
       "expect_state": {
+        "path": "/passives/listed",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
         "path": "/passives/considered",
         "exists": true
       }

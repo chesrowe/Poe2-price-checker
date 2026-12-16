@@ -44,7 +44,34 @@ pub struct PassivesInfo {
     pub build: CalcBuild,
 }
 
+/// The damage over time stats a build may be told by, and their names.
+pub const AILMENT_STATS: [(&str, &str); 3] = [
+    ("PoisonDPS", "Poison DPS"),
+    ("BleedDPS", "Bleed DPS"),
+    ("IgniteDPS", "Ignite DPS"),
+];
+
 impl PassivesInfo {
+    /// Why poison, bleed or ignite DPS isn't offered to rank by: no
+    /// passive in reach changes it, which mostly means PoB works out none
+    /// for the skill (no chance to inflict it yet). `None` when all are.
+    pub fn missing_ailments_note(&self) -> Option<String> {
+        let missing: Vec<&str> = AILMENT_STATS
+            .iter()
+            .filter(|(id, _)| !self.stat_list.iter().any(|s| s.stat == *id))
+            .map(|(_, label)| *label)
+            .collect();
+        if missing.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "No passive within reach changes {}: Path of Building works out none for \
+             this skill, usually because the build has no chance to inflict it yet \
+             (check PoB's Calcs tab).",
+            join_or(&missing)
+        ))
+    }
+
     /// A stat's label (`Poison DPS`), or its id when PoB gave none.
     pub fn stat_label<'a>(&'a self, stat: &'a str) -> &'a str {
         self.stat_list
@@ -160,6 +187,15 @@ where
         MapOrList::Map(m) => Ok(m),
         MapOrList::List(l) if l.is_empty() => Ok(BTreeMap::new()),
         MapOrList::List(_) => Err(serde::de::Error::custom("expected a map of stats")),
+    }
+}
+
+/// `a`, `a or b`, `a, b or c`.
+fn join_or(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
     }
 }
 
@@ -727,6 +763,8 @@ mod tests {
             Some(("+1,100 Poison DPS".to_owned(), true))
         );
         assert_eq!(RankBy::parse("defence"), RankBy::Defence);
+        let note = i.missing_ailments_note().unwrap();
+        assert!(note.starts_with("No passive within reach changes Bleed DPS or Ignite DPS:"));
         assert_eq!(RankBy::parse(""), RankBy::Both);
     }
 }
