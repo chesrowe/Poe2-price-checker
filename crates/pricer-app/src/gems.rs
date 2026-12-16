@@ -48,6 +48,7 @@ pub fn run(req: Request) -> Result<()> {
         Filter {
             above_level: true,
             used_elsewhere: true,
+            retired: true,
             losses: true,
         }
     } else {

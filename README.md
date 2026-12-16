@@ -655,9 +655,11 @@ best" or pick a support to replace (or a new socket). A gem of the same
 family as one of yours (Brutality I and II) is only tried in its place.
 Rank by damage (the default), damage and EHP, defence, or any stat PoB
 counts that some gem changes (Poison DPS, Bleed DPS...; kept in
-`gems_rank`). Gems above your level, gems another of your skills has (a
-support gem goes in one skill only) and gems that only lose are hidden
-unless ticked. Hover a row for its tags, where else it was tried, and
+`gems_rank`). Gems above your level, Lineage supports another of your
+skills has (a Lineage support goes in one skill only; other supports can
+be in several), retired gems no longer obtainable in 1.0 (Bleed I to IV,
+Poison I to III...; Path of Building still knows them) and gems that only
+lose are hidden unless ticked. Hover a row for its tags, where else it was tried, and
 PoB's full comparison. The skill is the one picked on the price panel (or
 the build's main skill); nothing in the build is changed.
 `poe2-pricer gems` lists the same from the command line (`--by PoisonDPS`,

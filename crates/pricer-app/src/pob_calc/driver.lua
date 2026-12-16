@@ -1035,17 +1035,18 @@ function ops.gems(req)
 			supports[#supports + 1] = entry
 		end
 	end
-	-- Families the build's other groups use: a support gem goes in one
-	-- skill only.
+	-- Lineage supports the build's other groups have: in 1.0 a Lineage
+	-- support goes in one skill only (other supports can be in several).
 	local elsewhere = {}
 	for g, other in ipairs(b.skillsTab.socketGroupList or {}) do
 		if g ~= at.group and other.enabled ~= false then
 			local name = other.displayLabel or other.label
 			for _, gem in ipairs(other.gemList or {}) do
 				local gd = gem.gemData
-				if gem.enabled and gd and gd.grantedEffect and gd.grantedEffect.support then
+				if gem.enabled and gd and gd.grantedEffect and gd.grantedEffect.support
+					and gd.grantedEffect.isLineage then
 					local first = other.gemList[1] and other.gemList[1].gemData
-					elsewhere[family(gd)] = (first and first.name) or name or ("group " .. g)
+					elsewhere[gd.name] = (first and first.name) or name or ("group " .. g)
 				end
 			end
 		end
@@ -1101,7 +1102,10 @@ function ops.gems(req)
 					tags = gemData.tagString,
 					lineage = ge.isLineage and true or false,
 					level_required = needs,
-					used_by = elsewhere[family(gemData)],
+					used_by = ge.isLineage and elsewhere[gemData.name] or nil,
+					-- Tier 0 and not Lineage: retired in 1.0 (Bleed, Poison
+					-- I to III...), no longer engraved from Uncut Support Gems.
+					retired = (tonumber(gemData.Tier) == 0 and not ge.isLineage) and true or false,
 					description = ge.description,
 					tries = tries,
 				}
