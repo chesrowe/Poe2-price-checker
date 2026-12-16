@@ -332,6 +332,18 @@ impl TradeStatList {
         self.text_by_id.len()
     }
 
+    /// Every stat (id, text), by text, then id: what can be searched for.
+    pub fn entries(&self) -> Vec<(String, String)> {
+        let mut all: Vec<(String, String)> = self
+            .text_by_id
+            .iter()
+            .filter(|(_, text)| !text.is_empty())
+            .map(|(id, text)| (id.clone(), text.clone()))
+            .collect();
+        all.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        all
+    }
+
     pub fn is_empty(&self) -> bool {
         self.text_by_id.is_empty()
     }

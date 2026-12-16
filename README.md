@@ -534,9 +534,14 @@ Pool, PoB's default weights). Hover a listing for the change in each
 stat, PoB's own comparison lines and the item. "Sort by" orders them by
 most gain, gain for the price, cheapest, or the search's own weight;
 "Search weights..." changes what counts (any of PoB's stats, 0 to 1,
-kept as `trader_weights`), whether your item's runes and anoint are put
-on each listing before it's scored (PoB's default), corruption mods,
-mirrored items, the most to pay and the highest level. "Open" shows the
+kept as `trader_weights`; "Add a stat" has a search box), whether your
+item's runes and anoint are put on each listing before it's scored (PoB's
+default), corruption mods, mirrored items and the most to pay. "Highest
+level" starts at your character's level in the build (change it, or
+empty it for any). "Must have..." adds mods every search must have, each
+with a least value if you like ("at least 10 Dexterity"): search the
+trade site's mods by name, kept as `trader_required`. "Clear all" empties
+every slot's results. "Open" shows the
 search on the trade site; "Put in build" does PoB's Import Item: the
 picked listing is added to your build, worn in that slot, and the build
 saved (the old file is kept in the cache's `pob-calc/backups`). The
@@ -825,6 +830,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
+| `trader_required` | `""` | Mods every Trader search must have, with least values (set with "Must have..." in its window) |
 | `pob_build` | `""` | The Path of Building build to compare gear with: a build file, or a folder (its newest build with gear); empty = the newest in PoB's folder |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 

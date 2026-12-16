@@ -15,7 +15,8 @@ use std::collections::HashMap;
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::price::{Money, Rates};
 use pricer_core::trader::{
-    self, Augments, Found, Score, SearchOptions, SortBy, StatWeight, TraderInfo, score_text, sorted,
+    self, Augments, Found, Required, Score, SearchOptions, SortBy, StatWeight, TraderInfo,
+    score_text, sorted,
 };
 use pricer_net::pricer::TraderFound;
 use serde_json::{Value, json};
@@ -48,9 +49,19 @@ const PRICE_TYPES: [(&str, &str); 3] = [
 pub enum TraderUse {
     /// Open the trade site's page.
     Open(String),
-    /// Keep the weights (`trader_weights`) and listings (`trader_listings`).
-    Keep { weights: String, listings: u32 },
+    /// Keep the weights (`trader_weights`), listings (`trader_listings`)
+    /// and required mods (`trader_required`).
+    Keep {
+        weights: String,
+        listings: u32,
+        required: String,
+    },
+    /// The trade site's stat list is wanted (for "Must have...").
+    Stats,
 }
+
+/// The most mods "Add a mod" lists at once (the site has thousands).
+const MOD_MATCHES: usize = 60;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Step {
@@ -123,10 +134,22 @@ pub struct Trader {
     max_price: String,
     max_price_type: usize,
     max_level: String,
+    /// The character's level when "Highest level" was last set to it.
+    synced_level: Option<String>,
     pub sort: SortBy,
     pub weights: Vec<StatWeight>,
     pub listings: u32,
     show_options: bool,
+    /// What "Add a stat"'s search box holds.
+    stat_search: String,
+    /// Mods every search must have ("Must have...").
+    pub required: Vec<Required>,
+    show_required: bool,
+    /// What "Add a mod"'s search box holds.
+    mod_search: String,
+    /// The trade site's stats (id, text), once asked for; why not.
+    stats_list: Option<Result<Vec<(String, String)>, String>>,
+    asking_stats: bool,
     /// The display currency, for the total.
     display: String,
     configured: bool,
@@ -153,10 +176,17 @@ impl Trader {
             max_price: String::new(),
             max_price_type: 0,
             max_level: String::new(),
+            synced_level: None,
             sort: SortBy::StatValue,
             weights: trader::default_weights(),
             listings: trader::DEFAULT_LISTINGS as u32,
             show_options: false,
+            stat_search: String::new(),
+            required: Vec::new(),
+            show_required: false,
+            mod_search: String::new(),
+            stats_list: None,
+            asking_stats: false,
             display: "exalted".into(),
             configured: false,
             next: 0,
@@ -180,6 +210,41 @@ impl Trader {
         }
         self.weights = trader::parse_weights(&config.trader_weights);
         self.listings = config.trader_listings;
+        self.required = trader::parse_required(&config.trader_required);
+    }
+
+    /// The trade site's stat list came (or didn't).
+    pub fn stats_answered(&mut self, result: Result<Vec<(String, String)>, String>) {
+        self.asking_stats = false;
+        self.stats_list = Some(result);
+    }
+
+    /// Asks for the trade site's stat list, once (again after a failure,
+    /// when asked).
+    fn want_stats(&mut self) {
+        if self.stats_list.is_none() && !self.asking_stats {
+            self.asking_stats = true;
+            self.uses.push(TraderUse::Stats);
+        }
+    }
+
+    /// "Clear all": every slot's results gone (a slot still being worked
+    /// out is left to finish).
+    pub fn clear_all(&mut self) {
+        for row in &mut self.rows {
+            if matches!(row.step, Step::Idle | Step::Done | Step::Failed(_)) {
+                let worn = row.worn.take();
+                *row = Row::new(row.slot.clone(), worn);
+            }
+        }
+    }
+
+    fn keep(&mut self) {
+        self.uses.push(TraderUse::Keep {
+            weights: trader::weights_text(&self.weights),
+            listings: self.listings,
+            required: trader::required_text(&self.required),
+        });
     }
 
     fn id(&mut self, pending: Pending) -> u64 {
@@ -222,6 +287,7 @@ impl Trader {
         self.pending.is_empty()
             && self.asks.is_empty()
             && self.searches.is_empty()
+            && !self.asking_stats
             && !(self.open && self.info.is_none() && self.problem.is_none())
     }
 
@@ -342,6 +408,8 @@ impl Trader {
                 let want = self.listings as usize;
                 match answer {
                     Ok(TraderAnswer::Query(query)) => {
+                        // The mods every search must have go with PoB's.
+                        let query = trader::with_required(&query, &self.required);
                         let id = self.id(Pending::Search(slot.clone()));
                         self.searches.push((id, query, want));
                         if let Some(row) = self.row(&slot) {
@@ -442,6 +510,16 @@ impl Trader {
             rows.push(row);
         }
         self.rows = rows;
+        // "Highest level" follows the character's level, unless changed
+        // by hand (then it stays).
+        if let Some(level) = info.level.filter(|l| *l > 0) {
+            let unchanged = self.max_level.trim().is_empty()
+                || self.synced_level.as_deref() == Some(self.max_level.trim());
+            if unchanged {
+                self.max_level = level.to_string();
+                self.synced_level = Some(self.max_level.clone());
+            }
+        }
         self.info = Some(Ok(info));
     }
 
@@ -543,6 +621,19 @@ impl Trader {
             "problem": self.problem,
             "rows": rows,
             "weights": trader::weights_text(&self.weights),
+            "stat_search": self.stat_search,
+            "max_level": self.max_level,
+            "required": self.required.iter().map(|r| json!({
+                "id": r.id,
+                "text": r.text,
+                "min": r.min,
+            })).collect::<Vec<_>>(),
+            "mod_search": self.mod_search,
+            "stats_list": match &self.stats_list {
+                None => json!(null),
+                Some(Ok(l)) => json!(l.len()),
+                Some(Err(e)) => json!({ "error": e }),
+            },
             "status": self.status,
             "sort": self.sort.label(),
             "total": self.total().0.map(|m| m.to_string()),
@@ -638,7 +729,18 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
     }
     super::look::separator(ui);
     let (total, priced, picked) = t.total();
+    let mut clear_all = false;
     ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                t.rows.iter().any(|r| r.step != Step::Idle),
+                egui::Button::new("Clear all"),
+            )
+            .on_hover_text("Clear every slot's results")
+            .clicked()
+        {
+            clear_all = true;
+        }
         ui.label("Total price:");
         match total {
             Some(m) => {
@@ -655,6 +757,9 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
             }
         }
     });
+    if clear_all {
+        t.clear_all();
+    }
 }
 
 enum RowClick {
@@ -697,19 +802,164 @@ fn options(ui: &mut Ui, t: &mut Trader) {
                 .range(10..=100)
                 .speed(1),
         );
+        ui.label("Highest level");
+        ui.add(
+            egui::TextEdit::singleline(&mut t.max_level)
+                .hint_text("any")
+                .desired_width(30.0),
+        )
+        .on_hover_text(
+            "The highest level an item may need: your character's level in the build, \
+             unless you change it (empty: any)",
+        );
         ui.toggle_value(&mut t.show_options, "Search weights...");
+        let label = match t.required.len() {
+            0 => "Must have...".to_owned(),
+            n => format!("Must have ({n})..."),
+        };
+        ui.toggle_value(&mut t.show_required, label)
+            .on_hover_text("Mods every search must have, like at least 10 Dexterity");
     });
     if t.show_options {
         egui::Frame::group(ui.style()).show(ui, |ui| weights(ui, t));
+    }
+    let required_before = t.required.clone();
+    if t.show_required {
+        t.want_stats();
+        egui::Frame::group(ui.style()).show(ui, |ui| required(ui, t));
     }
     let changed_weights = before.0 != t.weights;
     if changed_weights || before.1 != t.augments {
         t.rescore();
     }
-    if changed_weights || before.2 != t.listings {
-        t.uses.push(TraderUse::Keep {
-            weights: trader::weights_text(&t.weights),
-            listings: t.listings,
+    if changed_weights || before.2 != t.listings || required_before != t.required {
+        t.keep();
+    }
+}
+
+/// "Must have...": mods every search must have, each with its least value.
+fn required(ui: &mut Ui, t: &mut Trader) {
+    ui.label(
+        RichText::new(
+            "Every \"Find best\" only finds items with all of these, on top of PoB's weights. \
+             Leave the least value empty for any.",
+        )
+        .color(MUTED),
+    );
+    let mut remove = None;
+    egui::Grid::new("trader-required")
+        .num_columns(4)
+        .show(ui, |ui| {
+            for (i, r) in t.required.iter_mut().enumerate() {
+                ui.label(RichText::new(r.kind()).color(MUTED));
+                ui.label(&r.text);
+                let mut text = r.min.map(|m| m.to_string()).unwrap_or_default();
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut text)
+                        .hint_text("at least")
+                        .desired_width(60.0),
+                );
+                if edit.changed() {
+                    let text = text.trim();
+                    if text.is_empty() {
+                        r.min = None;
+                    } else if let Ok(v) = text.parse::<f64>()
+                        && v.is_finite()
+                    {
+                        r.min = Some(v);
+                    }
+                }
+                if t_remove_button(ui) {
+                    remove = Some(i);
+                }
+                ui.end_row();
+            }
+        });
+    if let Some(i) = remove {
+        t.required.remove(i);
+    }
+    let list = match &t.stats_list {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Getting the trade site's mods...");
+            });
+            return;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("No list of mods: {e}"));
+            if ui.button("Try again").clicked() {
+                t.stats_list = None;
+            }
+            return;
+        }
+        Some(Ok(list)) => list,
+    };
+    let mut added: Option<(String, String)> = None;
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("trader-add-mod")
+            .selected_text("Add a mod")
+            .height(360.0)
+            .width(420.0)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show_ui(ui, |ui| {
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut t.mod_search)
+                        .hint_text("Search mods (\"dex\", \"pseudo life\")")
+                        .desired_width(f32::INFINITY),
+                );
+                if ui.memory(|m| m.focused().is_none()) {
+                    search.request_focus();
+                }
+                if t.mod_search.trim().is_empty() {
+                    ui.label(RichText::new("Type to find a mod").color(MUTED));
+                    return;
+                }
+                let mut shown = 0;
+                let mut more = 0;
+                for (id, text) in list {
+                    if t.required.iter().any(|r| &r.id == id)
+                        || !trader::stat_matches(id, text, &t.mod_search)
+                    {
+                        continue;
+                    }
+                    if shown == MOD_MATCHES {
+                        more += 1;
+                        continue;
+                    }
+                    shown += 1;
+                    let pick = ui.selectable_label(
+                        false,
+                        format!("{}  {}", text, trader::stat_kind(id).to_lowercase()),
+                    );
+                    let entered = shown == 1
+                        && search.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if pick.clicked() || entered {
+                        added = Some((id.clone(), text.clone()));
+                    }
+                }
+                if shown == 0 {
+                    ui.label(RichText::new("No mod matches").color(MUTED));
+                } else if more > 0 {
+                    ui.label(
+                        RichText::new(format!("{more} more: add a word to narrow it")).color(MUTED),
+                    );
+                }
+                if added.is_some() {
+                    ui.close();
+                }
+            });
+        if !t.required.is_empty() && ui.button("Clear").clicked() {
+            t.required.clear();
+        }
+    });
+    if let Some((id, text)) = added {
+        t.mod_search.clear();
+        t.required.push(Required {
+            id,
+            text,
+            min: None,
         });
     }
 }
@@ -754,16 +1004,43 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
         let mut added: Option<String> = None;
         egui::ComboBox::from_id_salt("trader-add-stat")
             .selected_text("Add a stat")
+            .height(320.0)
+            // A click in the search box mustn't close it.
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
+                let search = ui.add(
+                    egui::TextEdit::singleline(&mut t.stat_search)
+                        .hint_text("Search stats")
+                        .desired_width(f32::INFINITY),
+                );
+                // Typing goes straight into it when the list opens.
+                if ui.memory(|m| m.focused().is_none()) {
+                    search.request_focus();
+                }
+                let mut shown = 0;
                 for s in &stats {
-                    if !t.weights.iter().any(|w| w.stat == s.stat)
-                        && ui.selectable_label(false, &s.label).clicked()
-                    {
+                    if t.weights.iter().any(|w| w.stat == s.stat) || !s.matches(&t.stat_search) {
+                        continue;
+                    }
+                    shown += 1;
+                    let pick = ui.selectable_label(false, &s.label);
+                    // Enter in the box takes the first match.
+                    let entered = shown == 1
+                        && search.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if pick.clicked() || entered {
                         added = Some(s.stat.clone());
                     }
                 }
+                if shown == 0 {
+                    ui.label(RichText::new("No stat matches").color(MUTED));
+                }
+                if added.is_some() {
+                    ui.close();
+                }
             });
         if let Some(stat) = added {
+            t.stat_search.clear();
             t.weights.push(StatWeight { stat, weight: 0.5 });
         }
         if ui.button("PoB's default").clicked() {
@@ -800,8 +1077,6 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
                     ui.selectable_value(&mut t.max_price_type, i, *label);
                 }
             });
-        ui.label("Highest level");
-        ui.add(egui::TextEdit::singleline(&mut t.max_level).desired_width(36.0));
     });
 }
 
@@ -1059,7 +1334,8 @@ mod tests {
         TraderAnswer::Info(
             serde_json::from_value(json!({
                 "slots": slots.iter().map(|s| json!({"slot": s, "item": "Old"})).collect::<Vec<_>>(),
-                "stats": [{"stat": "FullDPS", "label": "Full DPS"}]
+                "stats": [{"stat": "FullDPS", "label": "Full DPS"}],
+                "level": 23
             }))
             .unwrap(),
         )
@@ -1076,6 +1352,68 @@ mod tests {
             note: None,
             rates: None,
         }
+    }
+
+    #[test]
+    fn the_highest_level_follows_the_character_unless_changed_by_hand() {
+        let mut t = Trader::new();
+        let with_level = |level: u32| {
+            let TraderAnswer::Info(mut i) = info(&["Helmet"]) else {
+                unreachable!()
+            };
+            i.level = Some(level);
+            i
+        };
+        t.use_info(with_level(23));
+        assert_eq!(t.max_level, "23");
+        assert_eq!(t.options().max_level, Some(23));
+        t.use_info(with_level(24));
+        assert_eq!(t.max_level, "24");
+        t.max_level = "40".into();
+        t.use_info(with_level(25));
+        assert_eq!(t.max_level, "40");
+        t.max_level.clear();
+        t.use_info(with_level(26));
+        assert_eq!(t.max_level, "26");
+    }
+
+    #[test]
+    fn the_required_mods_go_with_the_search_and_clear_all_empties_every_done_slot() {
+        let mut t = Trader::new();
+        t.open = true;
+        t.refresh();
+        let [(info_id, TraderAsk::Info)] = t.take_asks()[..] else {
+            panic!("the build's facts first");
+        };
+        t.answered(info_id, Ok(info(&["Helmet", "Ring 1"])));
+        t.required = vec![Required {
+            id: "pseudo.pseudo_total_dexterity".into(),
+            text: "+# total to Dexterity".into(),
+            min: Some(10.0),
+        }];
+        for slot in ["Helmet", "Ring 1"] {
+            t.find_best(slot);
+            let asks = t.take_asks();
+            let (qid, TraderAsk::Query { .. }) = &asks[0] else {
+                panic!("PoB's search");
+            };
+            let weighted = json!({"stats": [{"type": "weight", "filters": [{"id": "x"}]}]});
+            t.answered(*qid, Ok(TraderAnswer::Query(weighted)));
+        }
+        let searches = t.take_searches();
+        assert_eq!(
+            searches[0].1["stats"][1],
+            json!({"type": "and", "filters": [
+                {"id": "pseudo.pseudo_total_dexterity", "value": {"min": 10.0}}
+            ]})
+        );
+        // The Helmet's failed; the ring's is still out.
+        t.found(searches[0].0, Err("too complex".into()));
+        assert!(matches!(t.rows[0].step, Step::Failed(_)));
+        t.clear_all();
+        assert_eq!(t.rows[0].step, Step::Idle);
+        assert_eq!(t.rows[0].worn.as_deref(), Some("Old"));
+        assert_eq!(t.rows[1].step, Step::Searching);
     }
 
     #[test]

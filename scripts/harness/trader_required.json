@@ -1,0 +1,85 @@
+{
+  "about": "The Trader's \"Must have...\": the trade site's mods are searched by name, one is added, and the next Find best sends it in a group every listing must match, beside PoB's weights.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "trader",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Must have..."
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/trader/stats_list/error",
+        "exists": false
+      }
+    },
+    {
+      "click": "Add a mod"
+    },
+    {
+      "type": "dexterity"
+    },
+    {
+      "tree": "trader-required.txt"
+    },
+    {
+      "shot": "trader-required.png"
+    },
+    {
+      "key": "Enter"
+    },
+    {
+      "expect_state": {
+        "path": "/trader/required/0/text",
+        "contains": "dexterity"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/trader/mod_search",
+        "equals": ""
+      }
+    },
+    {
+      "expect_text": "Must have (1)..."
+    },
+    {
+      "click": {
+        "label": "Find best",
+        "nth": 7
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/trader/rows/7/step",
+        "equals": "done"
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "\"type\":\"and\"",
+        "count": 1
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "POST",
+        "path": "/search",
+        "contains": "\"type\":\"weight\"",
+        "count": 1
+      }
+    }
+  ]
+}

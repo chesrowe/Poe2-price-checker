@@ -83,6 +83,8 @@ pub enum ToUi {
     },
     /// The update check's answer: the newest release, if one can be seen.
     Update(Result<Option<pricer_core::update::Release>, String>),
+    /// The trade site's stats (id, text), for the Trader's required mods.
+    TraderStats(Result<Vec<(String, String)>, String>),
     /// What the Trader's search for a slot found.
     TraderFound {
         id: u64,
@@ -507,6 +509,23 @@ impl Worker {
                 Err(message) => Err(message),
             };
             worker.send(ToUi::TraderFound { id, result });
+        });
+    }
+
+    /// The trade site's stat list for the Trader (from disk when kept).
+    pub fn trader_stats(self: &Arc<Self>) {
+        let pricer = self.pricer();
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = match pricer {
+                Ok(p) => p
+                    .trade_stats()
+                    .await
+                    .map(|l| l.entries())
+                    .map_err(|e| e.to_string()),
+                Err(message) => Err(message),
+            };
+            worker.send(ToUi::TraderStats(result));
         });
     }
 
