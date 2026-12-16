@@ -707,6 +707,35 @@ impl HttpTradeClient {
     }
 }
 
+impl HttpTradeClient {
+    /// A search with a request already made: PoB's weighted search for the
+    /// Trader (its JSON as PoB built it).
+    pub async fn search_value(
+        &self,
+        league: &str,
+        request: &serde_json::Value,
+    ) -> Result<SearchResult, NetError> {
+        self.search_body(league, request.to_string()).await
+    }
+
+    async fn search_body(&self, league: &str, body: String) -> Result<SearchResult, NetError> {
+        let key = format!("{league}\n{body}");
+        if let Some(hit) = self.searches.lock().unwrap().get(&key) {
+            return Ok(hit);
+        }
+        let result: SearchResult = self
+            .send(
+                Policy::Search,
+                Method::POST,
+                self.url(SEARCH_PATH, &[league]),
+                Some(body),
+            )
+            .await?;
+        self.searches.lock().unwrap().insert(key, result.clone());
+        Ok(result)
+    }
+}
+
 impl TradeClient for HttpTradeClient {
     async fn leagues(&self) -> Result<Vec<League>, NetError> {
         let body = self.data("leagues", LEAGUES_PATH, LEAGUES_MAX_AGE).await?;
@@ -731,22 +760,8 @@ impl TradeClient for HttpTradeClient {
             service: SERVICE,
             message: e.to_string(),
         })?;
-        let key = format!("{league}\n{body}");
-        if let Some(hit) = self.searches.lock().unwrap().get(&key) {
-            return Ok(hit);
-        }
-        let result: SearchResult = self
-            .send(
-                Policy::Search,
-                Method::POST,
-                self.url(SEARCH_PATH, &[league]),
-                Some(body),
-            )
-            .await?;
-        self.searches.lock().unwrap().insert(key, result.clone());
-        Ok(result)
+        self.search_body(league, body).await
     }
-
     async fn fetch(&self, search_id: &str, ids: &[String]) -> Result<Vec<FetchResult>, NetError> {
         let ids = &ids[..ids.len().min(FETCH_BATCH)];
         if ids.is_empty() {

@@ -1,0 +1,177 @@
+//! `poe2-pricer trader`: Path of Building's Trader from the command line,
+//! as the Trader window does it: the build's slots, PoB's weighted search
+//! for one, and with `--search` the listings found, scored by PoB.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use pricer_core::Config;
+use pricer_core::trader::{self, Augments, SearchOptions};
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// The Trader's options from the config (and `--status`).
+pub fn options(config: &Config, status: Option<&str>) -> SearchOptions {
+    SearchOptions {
+        status: status
+            .map(str::to_owned)
+            .unwrap_or_else(|| status_of(config.listing_status).to_owned()),
+        weights: trader::parse_weights(&config.trader_weights),
+        corrupted: true,
+        mirrored: false,
+        augments: Augments::CopyCurrent,
+        max_price: None,
+        max_price_type: None,
+        max_level: None,
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+/// The trade site's name for a listing status.
+pub fn status_of(status: pricer_core::ListingStatus) -> &'static str {
+    use pricer_core::ListingStatus as S;
+    match status {
+        S::Securable => "securable",
+        S::Available => "available",
+        S::Online => "online",
+        S::Any => "any",
+    }
+}
+
+pub struct Request {
+    pub config: Config,
+    pub cache_dir: PathBuf,
+    pub file: Option<PathBuf>,
+    pub slot: Option<String>,
+    pub search: bool,
+    pub listings: Option<usize>,
+    pub status: Option<String>,
+    pub json: bool,
+}
+
+/// The build file: `--file`, else the one the panel uses.
+fn build_path(config: &Config, file: Option<&Path>) -> Result<PathBuf> {
+    if let Some(f) = file {
+        return Ok(f.to_owned());
+    }
+    let mut watched = crate::pob::Watched::default();
+    watched.current(&config.pob_build);
+    match watched.path() {
+        Some(p) => Ok(p.to_owned()),
+        None => anyhow::bail!(
+            "{}: save a build in PoB, or set pob_build (or --file)",
+            watched.problem.unwrap_or_default()
+        ),
+    }
+}
+
+#[cfg(windows)]
+pub fn run(req: Request) -> Result<()> {
+    use anyhow::Context;
+    use pricer_core::trader::{Found, score_text, sorted};
+    use pricer_net::pricer::Pricer;
+
+    let path = build_path(&req.config, req.file.as_deref())?;
+    let dir = crate::pob_calc::find(&req.config.pob_dir)?;
+    let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
+    let main = calc.load(&path)?.skill_named(&req.config.pob_skill);
+    let info = calc.trader(main)?;
+    let Some(slot) = req.slot else {
+        if req.json {
+            println!("{}", serde_json::to_string_pretty(&info)?);
+            return Ok(());
+        }
+        println!("build: {}", path.display());
+        if let Some(skill) = info.build.main_name() {
+            println!("for {skill}");
+        }
+        for s in &info.slots {
+            println!(
+                "  {:<14} {}",
+                s.slot,
+                s.item.as_deref().unwrap_or("(empty)")
+            );
+        }
+        let stats: Vec<&str> = info.stats.iter().map(|s| s.stat.as_str()).collect();
+        println!("\nstats to weigh (trader_weights): {}", stats.join(", "));
+        return Ok(());
+    };
+    let options = options(&req.config, req.status.as_deref());
+    let started = std::time::Instant::now();
+    let query = calc
+        .trade_query(&slot, &options, main)
+        .context("Path of Building's search")?;
+    eprintln!(
+        "PoB weighed {} mods for {slot} in {:.1}s (least sum {})",
+        query["stats"][0]["filters"]
+            .as_array()
+            .map_or(0, |f| f.len()),
+        started.elapsed().as_secs_f64(),
+        trader::min_weight(&query)
+    );
+    if !req.search {
+        println!("{}", serde_json::to_string_pretty(&query)?);
+        return Ok(());
+    }
+    let pricer = Pricer::new(&req.config, &req.cache_dir, &crate::check::endpoints())
+        .context("can't search the trade site")?;
+    let want = req.listings.unwrap_or(req.config.trader_listings as usize);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let found = runtime.block_on(pricer.trader_search(&query, want))?;
+    let mut list: Vec<Found> = found.results.into_iter().map(Found::new).collect();
+    let texts: Vec<String> = list.iter().map(|f| f.text.clone()).collect();
+    let scores = calc.trade_score(&slot, &texts, &options, main)?;
+    for (f, s) in list.iter_mut().zip(scores) {
+        f.scored(s);
+    }
+    let order = sorted(&list, trader::SortBy::StatValue, found.rates.as_ref());
+    if req.json {
+        let ordered: Vec<&Found> = order.iter().map(|&i| &list[i]).collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "url": found.url, "total": found.total, "searches": found.searches,
+                "note": found.note, "listings": ordered,
+            }))?
+        );
+        return Ok(());
+    }
+    println!(
+        "{} found ({} searches): {}",
+        found.total, found.searches, found.url
+    );
+    if let Some(note) = &found.note {
+        println!("({note})");
+    }
+    for i in order {
+        let f = &list[i];
+        let price = f
+            .result
+            .listing
+            .price
+            .as_ref()
+            .map(|p| format!("{} {}", p.amount, p.currency))
+            .unwrap_or_else(|| "no price".into());
+        let score = match &f.score {
+            Some(s) if s.error.is_some() => s.error.clone().unwrap_or_default(),
+            Some(s) => s.score.map(score_text).unwrap_or_default(),
+            None => String::new(),
+        };
+        println!("  {:>8}  {:<36} {price}", score, f.title());
+    }
+    let sent = pricer.requests_sent();
+    eprintln!("({sent} requests sent)");
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn run(req: Request) -> Result<()> {
+    let path = build_path(&req.config, req.file.as_deref())?;
+    let _ = (req.slot, req.search, req.listings, req.status, req.json);
+    anyhow::bail!(
+        "the Trader needs Path of Building's calculations, which need Windows (build {}, cache {})",
+        path.display(),
+        req.cache_dir.display()
+    )
+}

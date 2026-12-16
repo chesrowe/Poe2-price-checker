@@ -890,3 +890,155 @@ async fn a_league_poe_ninja_lists_later_is_seen() {
     let second = pricer.market(tab).await;
     assert_eq!(second.map(|q| q.league).ok().as_deref(), Some("Brand New"));
 }
+
+/// PoB's weighted search for a slot, least weight 30.
+fn weighted_query() -> serde_json::Value {
+    serde_json::json!({
+        "status": {"option": "securable"},
+        "stats": [
+            {"type": "weight", "value": {"min": 30}, "filters": [
+                {"id": "explicit.stat_3299347043", "value": {"weight": 1.5}}
+            ]},
+            {"type": "and", "filters": []},
+            {"type": "not", "filters": []}
+        ],
+        "filters": {"type_filters": {"filters": {"category": {"option": "armour.helmet"}}}}
+    })
+}
+
+fn ids(prefix: &str, n: usize) -> Vec<String> {
+    (1..=n).map(|i| format!("{prefix}{i}")).collect()
+}
+
+fn search_answer(id: &str, ids: &[String], total: u64) -> String {
+    serde_json::json!({ "id": id, "result": ids, "total": total }).to_string()
+}
+
+/// A fetch answer for `ids`, each with a weighted sum.
+fn weighted_fetch(ids: &[String], top: f64) -> String {
+    let result: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            serde_json::json!({
+                "id": id,
+                "listing": {"account": {"name": format!("S{i}#1")}, "price": {"type": "~price", "amount": 1, "currency": "divine"}},
+                "item": {"rarity": "Rare", "name": "Doom Visor", "typeLine": "Hunter Hood",
+                         "explicitMods": ["+80 to maximum Life"],
+                         "pseudoMods": [format!("Sum: {}", top - i as f64)]}
+            })
+        })
+        .collect();
+    serde_json::json!({ "result": result }).to_string()
+}
+
+#[tokio::test]
+async fn the_trader_halves_the_least_weight_when_too_few_match() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    // Weighted, sorted on its weight group, least weight 30: 3 found.
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(r#""statgroup.0":"desc""#))
+        .and(body_string_contains(r#""value":{"min":30}"#))
+        .respond_with(json(search_answer("q1", &ids("a", 3), 3)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    // Again at 15: 25 found.
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(r#""value":{"min":15.0"#))
+        .respond_with(json(search_answer("q2", &ids("b", 25), 25)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let want = ids("b", 20);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/trade2/fetch/{}", want[..10].join(","))))
+        .respond_with(json(weighted_fetch(&want[..10], 60.0)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/trade2/fetch/{}", want[10..].join(","))))
+        .respond_with(json(weighted_fetch(&want[10..], 50.0)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let found = sites
+        .pricer()
+        .with_league("Standard")
+        .trader_search(&weighted_query(), 20)
+        .await
+        .unwrap();
+    assert_eq!(found.searches, 2);
+    assert_eq!(found.search_id, "q2");
+    assert_eq!(found.results.len(), 20);
+    assert!(found.url.ends_with("/Standard/q2"));
+    assert!(found.note.is_none());
+    // The rates came too, to sort by price.
+    assert!(found.rates.is_some());
+}
+
+#[tokio::test]
+async fn the_trader_raises_the_least_weight_of_a_capped_search_and_fills_from_it() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(r#""value":{"min":30}"#))
+        .respond_with(json(search_answer("q1", &ids("a", 100), 10_000)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    // The best of the first ten weighs 90: halfway from 30 is 60.
+    let first = ids("a", 10);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/trade2/fetch/{}", first.join(","))))
+        .respond_with(json(weighted_fetch(&first, 90.0)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    // At 60: too few, but no third search is needed to fill them in.
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(r#""value":{"min":60.0"#))
+        .respond_with(json(search_answer("q2", &ids("b", 4), 4)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(r#""value":{"min":30.0"#))
+        .respond_with(json(search_answer("q3", &ids("b", 4), 4)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let four = ids("b", 4);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/trade2/fetch/{}", four.join(","))))
+        .respond_with(json(weighted_fetch(&four, 95.0)))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let found = sites
+        .pricer()
+        .with_league("Standard")
+        .trader_search(&weighted_query(), 10)
+        .await
+        .unwrap();
+    // Three searches at most: capped, raised (too few), lowered again.
+    assert_eq!(found.searches, 3);
+    assert_eq!(found.results.len(), 10);
+    assert_eq!(found.results[0].id, "b1");
+    assert_eq!(found.results[4].id, "a1");
+}
+
+#[tokio::test]
+async fn the_trader_refuses_a_search_without_weights() {
+    let sites = Sites::new().await;
+    let query = serde_json::json!({"stats": [{"type": "and", "filters": []}]});
+    let e = sites.pricer().trader_search(&query, 20).await.unwrap_err();
+    assert!(e.to_string().contains("no weighted mods"), "{e}");
+}

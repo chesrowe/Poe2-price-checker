@@ -23,6 +23,7 @@ use pricer_core::price::{self, Money, NinjaPrice, Rates, Summary};
 use pricer_core::query::{self, QueryOptions, QueryPlan};
 use pricer_core::route::{Route, route};
 use pricer_core::trade::FetchResult;
+use pricer_core::trader;
 use pricer_core::{Config, ListingStatus};
 use serde::Serialize;
 
@@ -141,6 +142,22 @@ pub struct MarketQuote {
     /// How old poe.ninja's answer is.
     #[serde(skip)]
     pub age: Duration,
+}
+
+/// What the Trader's search found for a slot.
+#[derive(Debug, Clone)]
+pub struct TraderFound {
+    pub league: String,
+    pub search_id: String,
+    /// The trade site's page for the (last) search.
+    pub url: String,
+    pub total: u64,
+    pub searches: usize,
+    /// Best first, as the site sorted them.
+    pub results: Vec<FetchResult>,
+    /// Why there may be fewer than asked for.
+    pub note: Option<String>,
+    pub rates: Option<Rates>,
 }
 
 pub struct Pricer {
@@ -582,6 +599,113 @@ impl Pricer {
             age: overview.age(),
             league: ninja_league,
             tab,
+        })
+    }
+
+    /// The Trader's "Find best" for one slot: PoB's weighted search (`query`,
+    /// as the `pob-calc` helper made it) sent to the trade site, its least
+    /// weight moved as PoB moves it when too few or too many match (at most
+    /// [`trader::MAX_SEARCHES`] searches), then up to `want` listings
+    /// fetched, ten at a time, best first. A fetch that fails after the
+    /// first ends the fetching, keeping what was found.
+    pub async fn trader_search(
+        &self,
+        query: &serde_json::Value,
+        want: usize,
+    ) -> Result<TraderFound, NetError> {
+        if trader::search_body(query).is_none() {
+            return Err(NetError::Unexpected {
+                service: "Path of Building",
+                message: "its search has no weighted mods".into(),
+            });
+        }
+        let league = self.league().await?;
+        let want = want.clamp(1, trader::MAX_LISTINGS);
+        let sent_before = self.trade.requests_sent();
+        let mut query = query.clone();
+        let mut done = 0;
+        let mut note = None;
+        // A capped search's best ten, kept to fill a later search's few.
+        let mut earlier: Vec<FetchResult> = Vec::new();
+        let mut last: Option<pricer_core::trade::SearchResult> = None;
+        let found = loop {
+            let body = trader::search_body(&query).ok_or_else(|| NetError::Unexpected {
+                service: "Path of Building",
+                message: "its search has no weighted mods".into(),
+            })?;
+            let found = match self.trade.search_value(&league, &body).await {
+                Ok(found) => found,
+                // An earlier search's answer is still worth fetching.
+                Err(e) if last.is_some() => {
+                    tracing::warn!(error = %e, "a weight-moved search failed; using the one before");
+                    note = Some(format!("not searched again: {e}"));
+                    break last.take().expect("checked");
+                }
+                Err(e) => return Err(e),
+            };
+            done += 1;
+            let min = trader::min_weight(&query);
+            match trader::after_search(found.total, want, min, done) {
+                trader::Next::Fetch => break found,
+                trader::Next::Lower(min) => {
+                    query = trader::with_min_weight(&query, min);
+                    last = Some(found);
+                }
+                trader::Next::Raise => {
+                    let first = &found.result[..found.result.len().min(FETCH_BATCH)];
+                    let best = self.trade.fetch(&found.id, first).await?;
+                    let top = best
+                        .iter()
+                        .filter_map(|r| trader::listed_weight(&r.item))
+                        .fold(f64::NAN, f64::max);
+                    if top.is_nan() {
+                        break found;
+                    }
+                    earlier = best;
+                    query = trader::with_min_weight(&query, trader::raised_min(min, top));
+                    last = Some(found);
+                }
+            }
+        };
+        let ids = &found.result[..found.result.len().min(want)];
+        let mut results: Vec<FetchResult> = Vec::new();
+        for (i, batch) in ids.chunks(FETCH_BATCH).enumerate() {
+            match self.trade.fetch(&found.id, batch).await {
+                Ok(more) => results.extend(more),
+                Err(e) if i == 0 && earlier.is_empty() => return Err(e),
+                Err(e) => {
+                    tracing::warn!(error = %e, "a later fetch failed; showing what was found");
+                    note.get_or_insert_with(|| format!("not all fetched: {e}"));
+                    break;
+                }
+            }
+        }
+        // Too few in the last search: the capped one's best fill in.
+        for r in earlier {
+            if results.len() >= want {
+                break;
+            }
+            if !results.iter().any(|f| f.id == r.id) {
+                results.push(r);
+            }
+        }
+        tracing::info!(
+            requests = self.trade.requests_sent() - sent_before,
+            searches = done,
+            listings = results.len(),
+            total = found.total,
+            "trader search"
+        );
+        let rates = self.rates(&league).await;
+        Ok(TraderFound {
+            url: trade::search_page_url(&league, &found.id),
+            league,
+            search_id: found.id,
+            total: found.total,
+            searches: done,
+            results,
+            note,
+            rates,
         })
     }
 

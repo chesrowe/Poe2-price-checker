@@ -458,6 +458,7 @@ impl App {
                 build: path.to_owned(),
                 item: None,
                 skill: String::new(),
+                trader: None,
             });
         }
         app.exe = std::env::current_exe()
@@ -945,6 +946,7 @@ impl App {
                     build: path.to_owned(),
                     item: Some(item.copied.clone()),
                     skill: config.pob_skill.clone(),
+                    trader: None,
                 });
             }
         }
@@ -1711,6 +1713,7 @@ impl App {
                         build: path.to_owned(),
                         item: Some(item),
                         skill: config.pob_skill.clone(),
+                        trader: None,
                     });
                 }
                 _ => {

@@ -321,7 +321,7 @@ pub fn import(req: &Request) -> Result<Outcome> {
 }
 
 /// Keeps the build's old text, the newest [`BACKUPS`] only.
-fn keep_backup(dir: &Path, build: &Path, text: &str) -> Result<PathBuf> {
+pub(crate) fn keep_backup(dir: &Path, build: &Path, text: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let stem = build
         .file_stem()
@@ -346,7 +346,7 @@ fn keep_backup(dir: &Path, build: &Path, text: &str) -> Result<PathBuf> {
 
 /// Writes `text` to `path` whole or not at all: a file beside it, then
 /// renamed over it.
-fn write_replacing(path: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_replacing(path: &Path, text: &str) -> Result<()> {
     let dir = path.parent().context("no folder")?;
     let tmp = dir.join(format!(
         ".{}.poe2-pricer.tmp",

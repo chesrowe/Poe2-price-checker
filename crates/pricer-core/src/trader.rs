@@ -1,0 +1,688 @@
+//! The Trader: Path of Building's "Trade for these items" screen, in the
+//! app. For each gear slot of the PoB build, PoB's own TradeQueryGenerator
+//! (run in the `pob-calc` helper) makes a weighted search: every mod the
+//! slot can roll, weighted by how much PoB says it adds to the build. The
+//! app sends it to the trade site, and PoB scores each listing found
+//! against the build.
+//!
+//! This module holds the pure parts: the helper's answers, a listing as
+//! PoB's item text, how the search's least weight is moved when too few or
+//! too many items match (PoB's `SearchWithQueryWeightAdjusted`, held to
+//! [`MAX_SEARCHES`]), and the sort orders of PoB's "Sort By".
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::pob::{CalcBuild, CalcLine};
+use crate::price::Rates;
+use crate::trade::{FetchResult, FetchedItem, ModText, plain_text};
+
+/// Searches one "Find best" may send: the first, and up to two with the
+/// least weight moved (PoB allows five; the price check's limit is three).
+pub const MAX_SEARCHES: usize = 3;
+/// The listings fetched for a slot by default (PoB's two pages of ten),
+/// and the most (EE2's ceiling, as the price check's).
+pub const DEFAULT_LISTINGS: usize = 20;
+pub const MAX_LISTINGS: usize = 100;
+/// The trade site stops counting matches here: a search this big only saw
+/// part of what matches, so its least weight is raised (PoB's rule).
+pub const SEARCH_CAP: u64 = 10_000;
+
+/// The helper's answer to `trader`: the build's slots and the stats a
+/// search can be told by.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TraderInfo {
+    #[serde(default)]
+    pub slots: Vec<TraderSlot>,
+    #[serde(default)]
+    pub stats: Vec<StatChoice>,
+    #[serde(flatten)]
+    pub build: CalcBuild,
+}
+
+/// A slot of the build and what it wears.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TraderSlot {
+    pub slot: String,
+    /// The worn item's name, as PoB names it.
+    #[serde(default)]
+    pub item: Option<String>,
+    #[serde(default)]
+    pub rarity: Option<String>,
+    #[serde(default)]
+    pub corrupted: bool,
+}
+
+/// One of PoB's power stats (`FullDPS`, "Full DPS").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatChoice {
+    pub stat: String,
+    pub label: String,
+}
+
+/// A stat and how much it counts in a search and in the scores.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatWeight {
+    pub stat: String,
+    pub weight: f64,
+}
+
+/// PoB's default: Full DPS 1, Effective Hit Pool 0.5.
+pub fn default_weights() -> Vec<StatWeight> {
+    vec![
+        StatWeight {
+            stat: "FullDPS".into(),
+            weight: 1.0,
+        },
+        StatWeight {
+            stat: "TotalEHP".into(),
+            weight: 0.5,
+        },
+    ]
+}
+
+/// The weights as the config keeps them: `FullDPS:1, TotalEHP:0.5`. Bad
+/// or zero entries are left out; none left: PoB's default.
+pub fn parse_weights(text: &str) -> Vec<StatWeight> {
+    let list: Vec<StatWeight> = text
+        .split(',')
+        .filter_map(|part| {
+            let (stat, weight) = part.split_once(':')?;
+            let stat = stat.trim();
+            let weight: f64 = weight.trim().parse().ok()?;
+            let ok = !stat.is_empty()
+                && stat.chars().all(|c| c.is_ascii_alphanumeric())
+                && weight.is_finite()
+                && weight > 0.0;
+            ok.then(|| StatWeight {
+                stat: stat.to_owned(),
+                weight: weight.min(1.0),
+            })
+        })
+        .collect();
+    if list.is_empty() {
+        default_weights()
+    } else {
+        list
+    }
+}
+
+/// [`parse_weights`]' text for a list.
+pub fn weights_text(weights: &[StatWeight]) -> String {
+    weights
+        .iter()
+        .filter(|w| w.weight > 0.0)
+        .map(|w| format!("{}:{}", w.stat, (w.weight * 100.0).round() / 100.0))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What to do with augments (runes) and anoints on the listings, as PoB's
+/// "Rune Behaviour": put the worn item's on them (the default), keep the
+/// listing's (and count runes in the search's weights), or take them off.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Augments {
+    #[default]
+    #[serde(rename = "Copy Current")]
+    CopyCurrent,
+    Keep,
+    Remove,
+}
+
+impl Augments {
+    pub const ALL: [Augments; 3] = [Augments::CopyCurrent, Augments::Keep, Augments::Remove];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Augments::CopyCurrent => "Copy yours",
+            Augments::Keep => "Keep theirs",
+            Augments::Remove => "Remove",
+        }
+    }
+
+    /// PoB's name, as the helper takes it.
+    pub fn pob_name(self) -> &'static str {
+        match self {
+            Augments::CopyCurrent => "Copy Current",
+            Augments::Keep => "Keep",
+            Augments::Remove => "Remove",
+        }
+    }
+}
+
+/// What a "Find best" asks PoB for, beside the slot.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SearchOptions {
+    /// The trade site's status: `securable` (instant buyout), `available`...
+    pub status: String,
+    pub weights: Vec<StatWeight>,
+    /// Corruption implicits counted in the weights.
+    pub corrupted: bool,
+    pub mirrored: bool,
+    pub augments: Augments,
+    /// The most to pay, in `max_price_type` (none: the site's "exalted
+    /// equivalent").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_price: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_price_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_level: Option<u32>,
+}
+
+impl SearchOptions {
+    /// The helper's request for the slot's search.
+    pub fn query_request(&self, slot: &str) -> Value {
+        let mut v = json!({
+            "op": "trade_query",
+            "slot": slot,
+            "status": self.status,
+            "weights": self.weights,
+            "corrupted": self.corrupted,
+            "mirrored": self.mirrored,
+            "augments": self.augments.pob_name(),
+        });
+        if let Some(p) = self.max_price {
+            v["max_price"] = json!(p);
+            v["max_price_type"] = json!(self.max_price_type);
+        }
+        if let Some(l) = self.max_level {
+            v["max_level"] = json!(l);
+        }
+        v
+    }
+}
+
+/// PoB's score for one listing in a slot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Score {
+    /// PoB's weighted sum of the stats' ratios (what "Stat Value" sorts by).
+    #[serde(default)]
+    pub weight: Option<f64>,
+    /// The weighted change in percent (`+68.5%` in PoB's list).
+    #[serde(default)]
+    pub score: Option<f64>,
+    #[serde(default)]
+    pub details: Vec<ScoreDetail>,
+    /// PoB's tooltip lines for it (`+5.1% Total DPS`...).
+    #[serde(default)]
+    pub lines: Vec<CalcLine>,
+    /// PoB's text for it as scored (your augments on it, when copied).
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Why PoB couldn't score it (it doesn't go in the slot...).
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScoreDetail {
+    pub label: String,
+    #[serde(default)]
+    pub stat: String,
+    /// In percent.
+    pub change: f64,
+    #[serde(default)]
+    pub weight: f64,
+}
+
+/// The trade site's request for PoB's query: its weight group sorted on,
+/// heaviest first. `None` when it isn't the weighted search PoB makes.
+pub fn search_body(query: &Value) -> Option<Value> {
+    let stats = query.get("stats")?.as_array()?;
+    let first = stats.first()?;
+    if first.get("type")?.as_str()? != "weight" {
+        return None;
+    }
+    if first.get("filters")?.as_array()?.is_empty() {
+        return None;
+    }
+    Some(json!({ "query": query, "sort": { "statgroup.0": "desc" } }))
+}
+
+/// The weight group's least sum.
+pub fn min_weight(query: &Value) -> f64 {
+    query["stats"][0]["value"]["min"].as_f64().unwrap_or(0.0)
+}
+
+/// The query with the weight group's least sum set.
+pub fn with_min_weight(query: &Value, min: f64) -> Value {
+    let mut q = query.clone();
+    if let Some(group) = q
+        .get_mut("stats")
+        .and_then(|s| s.get_mut(0))
+        .and_then(Value::as_object_mut)
+    {
+        group.insert("value".into(), json!({ "min": round_weight(min) }));
+    }
+    q
+}
+
+fn round_weight(w: f64) -> f64 {
+    (w * 100.0).round() / 100.0
+}
+
+/// What to do after a search found `total`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Next {
+    /// Fetch what it found.
+    Fetch,
+    /// Too few: search again with this least weight (half).
+    Lower(f64),
+    /// Too many for the site to have looked at them all: fetch the first
+    /// ten, and search again with the least weight raised halfway to the
+    /// best of them.
+    Raise,
+}
+
+/// PoB's rule for a weighted search's answer, with `done` searches sent.
+pub fn after_search(total: u64, want: usize, min: f64, done: usize) -> Next {
+    if done >= MAX_SEARCHES {
+        return Next::Fetch;
+    }
+    if total < want as u64 {
+        if min > 0.01 {
+            return Next::Lower(min / 2.0);
+        }
+        return Next::Fetch;
+    }
+    if total >= SEARCH_CAP {
+        return Next::Raise;
+    }
+    Next::Fetch
+}
+
+/// The least weight after a capped search whose best listing weighs `top`.
+pub fn raised_min(min: f64, top: f64) -> f64 {
+    (top + min) / 2.0
+}
+
+/// A listing's weighted sum, as the site gives it (`Sum: 41.2`).
+pub fn listed_weight(item: &FetchedItem) -> Option<f64> {
+    item.pseudo_mods.iter().find_map(|m| {
+        plain_text(m.text())
+            .trim()
+            .strip_prefix("Sum:")
+            .and_then(|v| v.trim().parse().ok())
+    })
+}
+
+/// A listing as Path of Building's item text (what PoB's Trader builds from
+/// the fetch answer, `TradeQueryRequests:FetchResultBlock`).
+pub fn pob_text(item: &FetchedItem) -> String {
+    let mut lines = Vec::new();
+    let rarity = item
+        .rarity
+        .as_deref()
+        .map(str::to_uppercase)
+        .unwrap_or_else(|| "RARE".into());
+    lines.push(format!("Rarity: {rarity}"));
+    if !item.name.is_empty() {
+        lines.push(plain_text(&item.name));
+    }
+    lines.push(plain_text(&item.type_line));
+    let property = |want: &str| {
+        item.properties
+            .iter()
+            .find(|p| plain_text(&p.name) == want)
+            .and_then(|p| p.values.first())
+            .map(|(v, _)| v.clone())
+    };
+    if let Some(v) = property("Charm Slots") {
+        lines.push(format!("Charm Slots: {v}"));
+    }
+    if let Some(v) = property("Spirit") {
+        lines.push(format!("Spirit: {v}"));
+    }
+    if let Some(v) = property("Armour") {
+        lines.push(format!("Armour: {v}"));
+    }
+    if let Some(v) = property("Evasion Rating") {
+        lines.push(format!("Evasion: {v}"));
+    }
+    if let Some(v) = property("Energy Shield") {
+        lines.push(format!("Energy Shield: {v}"));
+    }
+    if let Some(ilvl) = item.ilvl {
+        lines.push(format!("Item Level: {ilvl}"));
+    }
+    if let Some(q) = property("Quality") {
+        lines.push(format!(
+            "Quality: {}",
+            q.trim_start_matches('+').trim_end_matches('%')
+        ));
+    }
+    if !item.sockets.is_empty() {
+        lines.push(format!(
+            "Sockets: {}",
+            vec!["S"; item.sockets.len()].join(" ")
+        ));
+    }
+    if let Some(level) = item
+        .requirements
+        .iter()
+        .find(|r| plain_text(&r.name) == "Level")
+        .and_then(|r| r.values.first())
+    {
+        lines.push(format!("LevelReq: {}", level.0));
+    }
+    if let Some(v) = property("Radius") {
+        lines.push(format!("Radius: {v}"));
+    }
+    if let Some(v) = property("Limited to") {
+        lines.push(format!("Limited to: {v}"));
+    }
+    let line = |m: &ModText| plain_text(m.text());
+    lines.push(format!(
+        "Implicits: {}",
+        item.enchant_mods.len() + item.rune_mods.len() + item.implicit_mods.len()
+    ));
+    for m in &item.enchant_mods {
+        lines.push(format!("{{enchant}}{}", line(m)));
+    }
+    for m in &item.rune_mods {
+        lines.push(format!("{{enchant}}{{rune}}{}", line(m)));
+    }
+    for m in &item.implicit_mods {
+        lines.push(line(m));
+    }
+    for m in &item.fractured_mods {
+        lines.push(format!("{{fractured}}{}", line(m)));
+    }
+    for m in &item.explicit_mods {
+        lines.push(line(m));
+    }
+    for m in &item.desecrated_mods {
+        lines.push(format!("{{desecrated}}{}", line(m)));
+    }
+    for m in &item.crafted_mods {
+        lines.push(format!("{{crafted}}{}", line(m)));
+    }
+    if item.mirrored {
+        lines.push("Mirrored".into());
+    }
+    if item.double_corrupted {
+        lines.push("Twice Corrupted".into());
+    } else if item.corrupted {
+        lines.push("Corrupted".into());
+    }
+    if item.sanctified {
+        lines.push("Sanctified".into());
+    }
+    // A mod line may span lines (`\n` in a hybrid's text): each its own.
+    lines.join("\n")
+}
+
+/// PoB's "Sort By".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SortBy {
+    /// The most the build gains first.
+    #[default]
+    StatValue,
+    /// Gain less a little for price: PoB's `weight - 0.1 * log10(price)`.
+    ValuePerPrice,
+    /// The cheapest first.
+    Price,
+    /// As the site sent them (its weighted sum, heaviest first).
+    Weight,
+}
+
+impl SortBy {
+    pub const ALL: [SortBy; 4] = [
+        SortBy::StatValue,
+        SortBy::ValuePerPrice,
+        SortBy::Price,
+        SortBy::Weight,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SortBy::StatValue => "Most gain",
+            SortBy::ValuePerPrice => "Gain for the price",
+            SortBy::Price => "Cheapest",
+            SortBy::Weight => "Search weight",
+        }
+    }
+}
+
+/// One listing found for a slot, with PoB's score once it has one.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Found {
+    pub result: FetchResult,
+    /// PoB's text for it, as scored (with your augments, when copied).
+    pub text: String,
+    pub score: Option<Score>,
+}
+
+impl Found {
+    pub fn new(result: FetchResult) -> Found {
+        let text = pob_text(&result.item);
+        Found {
+            result,
+            text,
+            score: None,
+        }
+    }
+
+    /// PoB's score, its text as scored taking the place of the listing's.
+    pub fn scored(&mut self, score: Score) {
+        if let Some(text) = score.text.as_ref().filter(|t| !t.trim().is_empty()) {
+            self.text = text.clone();
+        }
+        self.score = Some(score);
+    }
+
+    /// `Sol Knot, Prismatic Ring`, or the base alone.
+    pub fn title(&self) -> String {
+        let item = &self.result.item;
+        let (name, base) = (plain_text(&item.name), plain_text(&item.type_line));
+        if name.is_empty() {
+            base
+        } else {
+            format!("{name}, {base}")
+        }
+    }
+
+    /// The price in the rates' primary currency.
+    pub fn value(&self, rates: Option<&Rates>) -> Option<f64> {
+        let price = self.result.listing.price.as_ref()?;
+        rates?.to_primary(price.amount, &price.currency)
+    }
+
+    /// PoB's weighted sum: none for one it couldn't score.
+    pub fn weight(&self) -> Option<f64> {
+        self.score
+            .as_ref()
+            .filter(|s| s.error.is_none())
+            .and_then(|s| s.weight)
+    }
+}
+
+/// The order to show `found` in: indexes into it. Listings PoB couldn't
+/// score go last; without rates, the price sorts fall back to gain.
+pub fn sorted(found: &[Found], by: SortBy, rates: Option<&Rates>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..found.len()).collect();
+    let by = match by {
+        SortBy::ValuePerPrice | SortBy::Price if found.iter().any(|f| f.value(rates).is_none()) => {
+            SortBy::StatValue
+        }
+        other => other,
+    };
+    let key = |i: usize| -> Option<f64> {
+        let f = &found[i];
+        match by {
+            SortBy::StatValue => f.weight(),
+            SortBy::ValuePerPrice => {
+                let w = f.weight()?;
+                let v = f.value(rates)?.max(1e-6);
+                Some(w - 0.1 * v.log10())
+            }
+            // Lower first: negated.
+            SortBy::Price => f.value(rates).map(|v| -v),
+            SortBy::Weight => Some(-(i as f64)),
+        }
+    };
+    order.sort_by(|&a, &b| {
+        let (ka, kb) = (key(a), key(b));
+        match (ka, kb) {
+            (Some(x), Some(y)) => y.total_cmp(&x),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.cmp(&b),
+        }
+    });
+    order
+}
+
+/// `+68.5%`: PoB's score for a listing.
+pub fn score_text(score: f64) -> String {
+    if score.abs() < 0.05 {
+        return "+0.0%".into();
+    }
+    format!("{score:+.1}%")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trade::{Listing, Price};
+
+    fn item(json: &str) -> FetchedItem {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_listing_becomes_pobs_item_text() {
+        let it = item(
+            r#"{
+            "rarity": "Rare", "name": "Sol Knot", "typeLine": "Prismatic Ring",
+            "baseType": "Prismatic Ring", "ilvl": 79,
+            "properties": [{"name": "[Quality]", "values": [["+20%", 1]], "displayMode": 0}],
+            "requirements": [{"name": "Level", "values": [["56", 0]], "displayMode": 0}],
+            "implicitMods": ["+9% to all [ElementalDamage|Elemental] [Resistances]"],
+            "explicitMods": ["+101 to maximum Life", {"description": "+35% to [Fire] Resistance", "mods": []}],
+            "runeMods": ["10% increased Armour"],
+            "corrupted": true,
+            "pseudoMods": ["Sum: 41.25"]
+        }"#,
+        );
+        insta::assert_snapshot!(pob_text(&it), @r"
+        Rarity: RARE
+        Sol Knot
+        Prismatic Ring
+        Item Level: 79
+        Quality: 20
+        LevelReq: 56
+        Implicits: 2
+        {enchant}{rune}10% increased Armour
+        +9% to all Elemental Resistances
+        +101 to maximum Life
+        +35% to Fire Resistance
+        Corrupted
+        ");
+        assert_eq!(listed_weight(&it), Some(41.25));
+    }
+
+    #[test]
+    fn a_magic_listing_has_no_name_line_and_keeps_its_defences() {
+        let it = item(
+            r#"{
+            "rarity": "Magic", "name": "", "typeLine": "Sturdy Rope Belt of the Bear",
+            "properties": [
+                {"name": "[Armour]", "values": [["120", 1]], "displayMode": 0},
+                {"name": "Charm Slots", "values": [["2", 0]], "displayMode": 0}
+            ],
+            "sockets": [{"group": 0}, {"group": 1}],
+            "mirrored": true
+        }"#,
+        );
+        let text = pob_text(&it);
+        assert!(text.starts_with("Rarity: MAGIC\nSturdy Rope Belt of the Bear\n"));
+        assert!(text.contains("Charm Slots: 2\nArmour: 120\n"));
+        assert!(text.contains("Sockets: S S\n"));
+        assert!(text.ends_with("Implicits: 0\nMirrored"));
+    }
+
+    #[test]
+    fn weights_round_trip_and_fall_back_to_pobs_default() {
+        let w = parse_weights("FullDPS:1, TotalEHP:0.5, Life:0.25");
+        assert_eq!(w.len(), 3);
+        assert_eq!(weights_text(&w), "FullDPS:1, TotalEHP:0.5, Life:0.25");
+        assert_eq!(parse_weights(""), default_weights());
+        assert_eq!(
+            parse_weights("Life:0, x y:1, :3, Mana:abc"),
+            default_weights()
+        );
+        // A weight over 1 is held to PoB's slider's most.
+        assert_eq!(parse_weights("Life:7")[0].weight, 1.0);
+    }
+
+    #[test]
+    fn the_weighted_search_moves_its_least_weight_as_pob_does() {
+        // Enough, under the cap: fetch.
+        assert_eq!(after_search(500, 20, 30.0, 1), Next::Fetch);
+        // Too few: half the least weight.
+        assert_eq!(after_search(3, 20, 30.0, 1), Next::Lower(15.0));
+        assert_eq!(after_search(0, 20, 30.0, 2), Next::Lower(15.0));
+        // Nothing to lower: fetch what there is.
+        assert_eq!(after_search(3, 20, 0.0, 1), Next::Fetch);
+        // Capped: raise.
+        assert_eq!(after_search(10_000, 20, 30.0, 1), Next::Raise);
+        assert_eq!(raised_min(30.0, 90.0), 60.0);
+        // Never more than three searches.
+        assert_eq!(after_search(0, 20, 30.0, MAX_SEARCHES), Next::Fetch);
+        assert_eq!(after_search(10_000, 20, 30.0, MAX_SEARCHES), Next::Fetch);
+    }
+
+    #[test]
+    fn only_a_weighted_query_is_sent_and_its_minimum_can_move() {
+        let q = json!({
+            "status": {"option": "securable"},
+            "stats": [
+                {"type": "weight", "value": {"min": 40.5}, "filters": [{"id": "explicit.stat_1", "value": {"weight": 2.5}}]},
+                {"type": "and", "filters": []}
+            ],
+            "filters": {}
+        });
+        let body = search_body(&q).unwrap();
+        assert_eq!(body["sort"]["statgroup.0"], "desc");
+        assert_eq!(min_weight(&q), 40.5);
+        assert_eq!(min_weight(&with_min_weight(&q, 20.254)), 20.25);
+        assert!(search_body(&json!({"stats": [{"type": "and", "filters": []}]})).is_none());
+        assert!(search_body(&json!({"stats": [{"type": "weight", "filters": []}]})).is_none());
+    }
+
+    fn found(amount: f64, currency: &str, weight: Option<f64>) -> Found {
+        let mut result = FetchResult {
+            id: format!("{amount}{currency}"),
+            listing: Listing::default(),
+            item: FetchedItem::default(),
+        };
+        result.listing.price = Some(Price {
+            amount,
+            currency: currency.into(),
+            kind: None,
+        });
+        Found {
+            result,
+            text: String::new(),
+            score: Some(Score {
+                weight,
+                ..Score::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn listings_sort_by_gain_and_unscored_ones_go_last() {
+        let list = vec![
+            found(1.0, "divine", Some(1.10)),
+            found(1.0, "divine", None),
+            found(1.0, "divine", Some(1.40)),
+        ];
+        assert_eq!(sorted(&list, SortBy::StatValue, None), vec![2, 0, 1]);
+        assert_eq!(sorted(&list, SortBy::Weight, None), vec![0, 1, 2]);
+        // No rates: the price sorts fall back to gain.
+        assert_eq!(sorted(&list, SortBy::Price, None), vec![2, 0, 1]);
+    }
+}
