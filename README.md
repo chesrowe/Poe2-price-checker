@@ -400,8 +400,8 @@ round close button (brighter under the pointer, darker when pressed), and
 so do the Settings, Market at a glance and the crafting simulator, which
 have the app's own title bar instead of Windows' frame: drag it to move
 the window, double-click it to maximize, drag an edge or corner to resize.
-The Market button is drawn in the frame of the game's HUD buttons, and the
-crafting simulator's orbs, omens and essences sit in the game's square
+The menu button is the game's own HUD menu button (three bars in its
+ornate gold frame), and the crafting simulator's orbs, omens and essences sit in the game's square
 gold-cornered slots. Market at a glance and the Settings are
 dressed as currency: the Market's header bar names the open tab, the
 Settings' bars name its sections. The font and the 4K tooltip art are extracted into the cache's `ui` folder when the
@@ -410,10 +410,10 @@ overlay starts (about a second, once a patch) and never shipped. Untick
 plain look; without an install the panel looks plain anyway.
 
 **UI scale:** "UI scale" in Settings (`ui_scale_pct`, 50 to 300 percent)
-draws the panel, the Settings, Market at a glance and its button, and the
+draws the panel, the Settings, Market at a glance, the menu button, and the
 crafting simulator bigger or smaller, text, buttons and pictures alike, on
 top of Windows' own display scaling. It applies when you press Save. The
-Market button stays where you put it; a window already open keeps its size
+menu button stays where you put it; a window already open keeps its size
 until you resize it. What is wider than its window then scrolls across (a
 scroll bar along the bottom, or Shift and the wheel), and the panel is never
 wider than the screen it is on.
@@ -556,9 +556,8 @@ using orbs for a couple of seconds (never halfway through an orb), and
 each state of it only once: Undo, or rolling the same thing again, shows
 the price it had without asking the trade site again.
 
-**Campaign tracker:** the "Campaign" button (over the game, below the
-Market button; drag it to move it, or hide it in Settings) or the tray's
-"Campaign tracker" opens a window for the campaign. "Rewards" lists, act
+**Campaign tracker:** "Campaign tracker" in the menu button's list, or in
+the tray's menu, opens a window for the campaign. "Rewards" lists, act
 by act, every permanent bonus the campaign gives that you could walk past
 (spirit, resistances, life, charm slots, the reward choices) and the
 Books of Specialisation with their weapon set passive points, each with
@@ -617,8 +616,9 @@ Building installed, a saved build and that sign-in. `poe2-pricer trader` does th
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
 it finds, scored).
 
-**Next passives (where to put your passive points):** the tray's "Next
-passives (PoB)" (or "Next passives" in Market at a glance) opens a window
+**Next passives (where to put your passive points):** "Next passives" in
+the menu button's list, the tray's "Next passives (PoB)" (or "Next
+passives" in Market at a glance) opens a window
 listing the passives your Path of Building build's tree can reach within a
 few points (5 by default), ranked by what Path of Building's own
 calculation says each adds per point spent, counting the passives on the
@@ -639,7 +639,8 @@ keyboard from the game. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
 Building installed and a saved build.
 
-**Support gems (the skill gem planner):** the tray's "Support gems (PoB)"
+**Support gems (the skill gem planner):** "Support gems" in the menu
+button's list, the tray's "Support gems (PoB)"
 (or "Support gems" in Market at a glance) opens a window showing how each
 support gem would change your skill, by Path of Building's own
 calculation on your PoB build. It lists your skill's supports with what
@@ -729,7 +730,7 @@ what follows is how they work then.
 
 **Live search alerts:** after a trade search, "Live alert" in the panel
 watches it for new listings, which appear in Market at a glance's "Live"
-tab (newest first: price, item, seller; the Market button's dot counts
+tab (newest first: price, item, seller; the menu button's dot counts
 them). The trade site only does this for a logged-in account, so it needs
 your **POESESSID** (the session cookie of pathofexile.com, from your
 browser): paste it in Settings' "Live search alerts", whose "How to get
@@ -770,8 +771,8 @@ looks at your favourites' tabs again every hour (one poe.ninja request a
 tab an hour, the same answers the window uses). A favourite that moved
 `alert_move_pct` percent or more either way (default 15; 0 turns alerts
 and the hourly look off) is listed at the top of Market at a glance,
-"Price moves since you last looked", and the Market button shows how many
-in a red dot. "Seen" clears them: today's prices become the new mark. A
+"Price moves since you last looked", and the menu button (and its Market
+row) shows how many in a red dot. "Seen" clears them: today's prices become the new mark. A
 newly starred row starts from its price then. Prices are measured in your
 display currency, so the divine's own moves don't flag every favourite, and
 a new league starts every mark again (so does the first run of this
@@ -854,19 +855,27 @@ changes what the app uses, the panel says so and the rest works as before.
 `poe2-pricer pob --item item.txt --dps` prints the same in the terminal
 (`--skill "<name>"` for another of the build's skills).
 
-**Market at a glance:** while the game is in front (or one of the overlay's
-own windows is), the overlay shows a small "Market" button, on top of the
-game; it hides when you switch to another program. Drag it anywhere (where it
-is left is saved in the config). It doesn't take the keyboard from the game. A click (or the tray's
-"Market at a glance") opens a window with the rates between divine, exalted
+**The menu button:** while the game is in front (or one of the overlay's
+own windows is), the overlay shows one small button on top of the game, the
+game's own menu button (three bars); it hides when you switch to another
+program. Drag it anywhere (where it is left is saved in the config). It
+doesn't take the keyboard from the game. A click opens a list of the app's
+windows: Market at a glance, Campaign tracker, Trade for items (PoB),
+Crafting simulator (once an item was opened in it from a price check), Next
+passives and Settings. A row opens its window, or closes it when it is open (the row is
+lit then); a click anywhere else closes the list. Untick "Show the menu
+button" in Settings (`menu_button`) to hide it; the tray's menu opens the
+same windows except the simulator.
+
+**Market at a glance:** "Market at a glance" in the menu button's list (or
+the tray's) opens a window with the rates between divine, exalted
 and chaos, and a tab for each poe.ninja exchange category: Currency, Omens,
 Soul Cores, Runes, Essences, Abyss, Forgemarks (Forgemarks & Bloodmarks),
 Breach, Delirium, Expedition, Fragments, Idols, Uncut Gems and Verisium. Each lists what one of an item is worth,
 dearest first, with its icon, its change over the week and a small chart of
 it, and a box filters by name. A tab asks poe.ninja once when first shown and
 again when its answer is an hour old (answers are kept on disk, as for
-prices). `market_button = false` hides the button; the tray item still opens
-the window. The gear in the window's title bar (the game's own options icon)
+prices). The tray's "Market at a glance" opens it too. The gear in the window's title bar (the game's own options icon)
 opens the Settings, so they are a click away without leaving the game.
 
 **The game's log:** `poe2-pricer log` reads the game's own log,
@@ -909,7 +918,7 @@ written with the defaults on first run. Set `contact_email` before using trade
 searches: it goes in every request's User-Agent, and the app sends no trade
 request without it. Cache and logs live under `%LOCALAPPDATA%\poe2-pricer\`.
 You can edit the file while the overlay runs: when the overlay saves (the
-Settings, or a dragged Market button) it changes only the keys it changed,
+Settings, or a dragged menu button) it changes only the keys it changed,
 over the file as it is then. A value of the wrong kind is reported with its
 key (`alert_move_pct: invalid type …`).
 
@@ -928,12 +937,10 @@ key (`alert_move_pct: invalid type …`).
 | `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |
 | `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |
 | `wait_for_search` | `true` | Rare and magic items and gems wait for Search (EE2's smart initial search) |
-| `market_button` | `true` | Show the "Market" button (Market at a glance) |
-| `campaign_button` | `true` | Show the "Campaign" button (the campaign tracker) |
+| `menu_button` | `true` | Show the menu button, which opens the app's windows |
 | `game_look` | `true` | Draw the panel with the game's fonts and tooltip frames (read from its files) |
 | `ui_scale_pct` | `100` | How big the panel, the Settings, the Market (and its button) and the crafting window are drawn, 50 to 300 percent; "UI scale" in Settings |
-| `market_x`, `market_y` | `16`, `240` | Where the Market button is, in points; dragging it sets them |
-| `campaign_x`, `campaign_y` | `16`, `276` | Where the Campaign button is, in points; dragging it sets them |
+| `menu_x`, `menu_y` | `16`, `240` | Where the menu button is, in points; dragging it sets them (an older config's `market_x`, `market_y` are taken) |
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
 | `panel_x`, `panel_y` | `1300`, `120` | Where the price panel opens (its top left, in pixels; kept on the nearest screen); dragging its title sets them. (`overlay_timeout_secs`, from before the panel closed only by its x, is read and dropped.) |

@@ -148,7 +148,8 @@ crates/
     trader.rs                          `trader`: the Trader from the command line
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
-                                       the Market button and window; trader.rs:
+                                       the Market window; menu.rs: the floating
+                                       menu button and its list of windows; trader.rs:
                                        the Trader's window; craft.rs:
                                        the crafting simulator's window; campaign.rs:
                                        the Campaign window; look.rs:

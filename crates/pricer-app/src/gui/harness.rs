@@ -25,6 +25,8 @@
 //!   {"market": "Omens"},              // Market at a glance at a tab (or Recent, Favourites, Live)
 //!   "campaign",                       // the Campaign window, drawn in the panel
 //!   "trader",                         // the Trader (PoB's "Trade for these items"), in the panel
+//!   "menu",                           // the menu button's list, in the panel (a row
+//!                                     // clicked draws its window there)
 //!   "passives",                       // the Next passives window, in the panel
 //!   "gems",                           // the Support gems window, in the panel
 //!   {"client_log": ["Hero (Ranger) is now level 2"]},
@@ -204,6 +206,9 @@ pub enum Step {
     Campaign,
     /// The Trader, drawn in the panel.
     Trader,
+    /// The menu button's list, drawn in the panel: a row clicked there
+    /// draws its window in the panel.
+    Menu,
     /// The Next passives window, drawn in the panel.
     Passives,
     /// The Support gems window, drawn in the panel.
@@ -1211,6 +1216,11 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Menu => {
+                app.open = Some(Open::new(0, None, Content::Menu, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::Passives => {
                 app.passives.open = true;
                 app.open = Some(Open::new(0, None, Content::Passives, self.anchor()));
@@ -1919,6 +1929,7 @@ fn ready(app: &App) -> bool {
         Content::Craft => app.craft.settled(),
         Content::Campaign => app.campaign.settled(),
         Content::Trader => app.trader.settled(),
+        Content::Menu => true,
         Content::Passives => app.passives.settled(),
         Content::Gems => app.gems.settled(),
         Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
@@ -1986,6 +1997,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Craft => json!({ "kind": "craft" }),
             Content::Campaign => json!({ "kind": "campaign" }),
             Content::Trader => json!({ "kind": "trader" }),
+            Content::Menu => json!({ "kind": "menu" }),
             Content::Passives => json!({ "kind": "passives" }),
             Content::Gems => json!({ "kind": "gems" }),
             Content::Settings => json!({ "kind": "settings" }),
@@ -2086,6 +2098,13 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "craft": app.craft.state(),
         "campaign": app.campaign.state(),
         "trader": app.trader.state(),
+        // The menu button's rows: each window, open or not.
+        "menu": app.menu_rows().iter().map(|r| json!({
+            "label": r.entry.label(),
+            "open": r.open,
+            "enabled": r.enabled,
+            "news": r.news,
+        })).collect::<Vec<_>>(),
         "passives": app.passives.state(),
         "gems": app.gems.state(),
         // Whether the game's tooltip art is drawn (game_look, extracted).

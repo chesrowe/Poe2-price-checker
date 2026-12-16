@@ -139,11 +139,11 @@ mod tests {
         fs::write(&path, text).unwrap();
         // The app saves a change of its own.
         let changed = Config {
-            market_y: 120,
+            menu_y: 120,
             ..running.clone()
         };
         let saved = save_merged(&path, &running, &changed).unwrap();
-        assert_eq!((saved.league.as_str(), saved.market_y), ("Standard", 120));
+        assert_eq!((saved.league.as_str(), saved.menu_y), ("Standard", 120));
         assert_eq!(load_or_create(&path).unwrap().config, saved);
         // A broken file: written from the app's config.
         fs::write(&path, "league = [").unwrap();

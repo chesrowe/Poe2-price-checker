@@ -7,8 +7,9 @@
 //! - `ui/separator-<kind>.png`: the line between a tooltip's sections.
 //! - `ui/close-<normal|hover|down>.png`: the round button that closes the
 //!   game's windows, in each of its states.
-//! - `ui/hudbutton-<normal|hover|down>.png`: the frame of the game's HUD
-//!   buttons (its Portal button's, with the spiral painted out).
+//! - `ui/menu-<normal|hover|down>.png`: the game's HUD menu button (three
+//!   bars), for the app's own menu button, and `ui/menu-surround.png`: the
+//!   ornate gold frame the HUD draws around it (cut from its front layer).
 //! - `ui/options-<normal|hover|down>.png`: the gear of the game's HUD that
 //!   opens its options, in each of its states (the Market's gear for the
 //!   Settings).
@@ -28,7 +29,7 @@ use crate::icons::{install, stamp, write_atomically};
 const DIR: &str = "ui";
 const STAMP: &str = "source.txt";
 /// Bumped when what is extracted changes, so it is extracted again.
-const VERSION: &str = "options";
+const VERSION: &str = "menu";
 const FONTS_IN_GAME: &str = "art/2dart/fonts/";
 const ART_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/4k/";
 const HUD_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/hud/4k/";
@@ -78,21 +79,33 @@ pub fn close_file(cache_dir: &Path, state: &str) -> PathBuf {
     dir(cache_dir).join(format!("close-{state}.png"))
 }
 
-/// The HUD button's states (as the close button's), and the game's file
-/// for each: the Portal button, the plainest of the HUD's.
-pub const HUD_BUTTON_STATES: [(&str, &str); 3] = [
-    ("normal", "portal"),
-    ("hover", "portalhover"),
-    ("down", "portalpressed"),
+/// The menu button's states (as the close button's), and the game's file
+/// for each: the HUD's menu button.
+pub const MENU_STATES: [(&str, &str); 3] = [
+    ("normal", "menu"),
+    ("hover", "menuhover"),
+    ("down", "menupressed"),
 ];
-/// The columns the Portal button's spiral takes (after trimming, the
-/// same in every state): measured on the 1.0 art, 99x58 once trimmed. The
-/// frame alone is on either side.
-pub const SPIRAL: std::ops::Range<usize> = 24..76;
 
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn hud_button_file(cache_dir: &Path, state: &str) -> PathBuf {
-    dir(cache_dir).join(format!("hudbutton-{state}.png"))
+pub fn menu_file(cache_dir: &Path, state: &str) -> PathBuf {
+    dir(cache_dir).join(format!("menu-{state}.png"))
+}
+
+/// The HUD's left front layer: the frame drawn over its buttons (1280x456
+/// in 1.0, over the HUD's 948x338 points, per `hud.ui`).
+const HUD_LEFT_FRONT: &str = "art/2dart/pbrtextures/hud/kbm/hud_l_front_albedo.dds";
+/// Where the menu button's surround is in that layer: x, y, width, height
+/// (the button sits in it at [`MENU_IN_SURROUND`]). The button is at
+/// (616, 167) of the HUD in `hud.ui`, 832, 225 in the layer's pixels.
+pub const MENU_SURROUND: [usize; 4] = [822, 221, 122, 68];
+/// Where the menu button (trimmed: 99x58) sits in the surround.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const MENU_IN_SURROUND: [f32; 2] = [10.0, 4.0];
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn menu_surround_file(cache_dir: &Path) -> PathBuf {
+    dir(cache_dir).join("menu-surround.png")
 }
 
 /// The options gear's states (as the close button's), the game's
@@ -139,10 +152,10 @@ fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
             close_file(cache_dir, state),
         )
     });
-    let hud = HUD_BUTTON_STATES.iter().map(|(state, file)| {
+    let menu = MENU_STATES.iter().map(|(state, file)| {
         (
             format!("{HUD_IN_GAME}{file}.dds"),
-            hud_button_file(cache_dir, state),
+            menu_file(cache_dir, state),
         )
     });
     let options = OPTIONS_STATES.iter().map(|state| {
@@ -155,12 +168,12 @@ fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
         .chain(headers)
         .chain(separators)
         .chain(close)
-        .chain(hud)
+        .chain(menu)
         .chain(options)
-        .chain(std::iter::once((
-            SLOT_IN_GAME.to_owned(),
-            slot_file(cache_dir),
-        )))
+        .chain([
+            (SLOT_IN_GAME.to_owned(), slot_file(cache_dir)),
+            (HUD_LEFT_FRONT.to_owned(), menu_surround_file(cache_dir)),
+        ])
         .collect()
 }
 
@@ -207,11 +220,11 @@ pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
     let mut failed = Vec::new();
     for (path, file) in &wanted {
         let bytes = files.read(path).and_then(|bytes| {
-            if path.contains(OPTIONS_FILE) {
+            if path == HUD_LEFT_FRONT {
+                dds::to_png(&crop(&dds::decode(&bytes)?, MENU_SURROUND)?)
+            } else if path.contains(OPTIONS_FILE) {
                 // Untrimmed: each state the same size, the gear in place.
                 dds::to_png(&dds::decode(&bytes)?)
-            } else if path.starts_with(HUD_IN_GAME) {
-                dds::to_png(&frame_only(&trim(&dds::decode(&bytes)?), SPIRAL))
             } else if path.ends_with(".dds") {
                 dds::to_png(&trim(&dds::decode(&bytes)?))
             } else {
@@ -240,6 +253,29 @@ pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
     })
 }
 
+/// The part of `image` at x, y, width, height; an error when it isn't all
+/// inside (art the game changed).
+fn crop(
+    image: &dds::Image,
+    [x, y, w, h]: [usize; 4],
+) -> std::result::Result<dds::Image, pricer_bundle::Error> {
+    let (iw, ih) = (image.width as usize, image.height as usize);
+    if w == 0 || h == 0 || x + w > iw || y + h > ih {
+        return Err(pricer_bundle::Error::Image(format!(
+            "{w}x{h} at ({x}, {y}) isn't inside the {iw}x{ih} picture"
+        )));
+    }
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for row in y..y + h {
+        rgba.extend_from_slice(&image.rgba[(row * iw + x) * 4..(row * iw + x + w) * 4]);
+    }
+    Ok(dds::Image {
+        width: w as u32,
+        height: h as u32,
+        rgba,
+    })
+}
+
 /// The image without the fully transparent rows and columns at its edges.
 /// The game pads its pictures to whole compression blocks (a header bar's
 /// middle, 79 pixels wide, is stored 88 wide); stretched, the padding
@@ -263,27 +299,6 @@ fn trim(image: &dds::Image) -> dds::Image {
         height: (y1 - y0 + 1) as u32,
         rgba,
     }
-}
-
-/// The image with columns `icon` painted out: each row there takes the
-/// colour of the column just left of them, so the frame's own shading (a
-/// dark top, a lighter middle, the glow along the bottom) runs across.
-/// Unchanged if `icon` doesn't fit inside the image with a column to its
-/// left (art the game changed).
-fn frame_only(image: &dds::Image, icon: std::ops::Range<usize>) -> dds::Image {
-    let w = image.width as usize;
-    if icon.start == 0 || icon.end > w || icon.is_empty() {
-        return image.clone();
-    }
-    let mut out = image.clone();
-    for row in out.rgba.chunks_exact_mut(w * 4) {
-        let from = (icon.start - 1) * 4;
-        let pixel: [u8; 4] = row[from..from + 4].try_into().expect("4 bytes");
-        for x in icon.clone() {
-            row[x * 4..x * 4 + 4].copy_from_slice(&pixel);
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -314,28 +329,28 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_is_painted_out_with_the_frame_beside_it() {
-        // 4x2: rows of a, b, c, d and e, f, g, h; the icon is columns 1..3.
-        let px = |v: u8| [v, v, v, 255];
-        let rgba: Vec<u8> = [1, 2, 3, 4, 5, 6, 7, 8].into_iter().flat_map(px).collect();
+    fn a_crop_takes_its_part_and_refuses_one_outside() {
+        // 3x2: pixels 0..6.
+        let rgba: Vec<u8> = (0..6u8).flat_map(|v| [v, v, v, 255]).collect();
         let image = dds::Image {
-            width: 4,
+            width: 3,
             height: 2,
             rgba,
         };
-        let out = frame_only(&image, 1..3);
-        let expected: Vec<u8> = [1, 1, 1, 4, 5, 5, 5, 8].into_iter().flat_map(px).collect();
-        assert_eq!(out.rgba, expected);
-        // Art that changed (the icon's columns don't fit): left alone.
-        assert_eq!(frame_only(&image, 2..9), image);
-        assert_eq!(frame_only(&image, 0..2), image);
+        let out = crop(&image, [1, 0, 2, 2]).unwrap();
+        assert_eq!((out.width, out.height), (2, 2));
+        let values: Vec<u8> = out.rgba.chunks(4).map(|p| p[0]).collect();
+        assert_eq!(values, [1, 2, 4, 5]);
+        assert!(crop(&image, [2, 0, 2, 1]).is_err());
+        assert!(crop(&image, [0, 1, 1, 2]).is_err());
+        assert!(crop(&image, [0, 0, 0, 1]).is_err());
     }
 
     #[test]
     fn every_piece_has_its_own_file_in_the_ui_folder() {
         let cache = Path::new("cache");
         let wanted = wanted(cache);
-        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3 + 3 + 3 + 1);
+        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3 + 3 + 3 + 2);
         assert!(wanted.iter().all(|(_, f)| f.parent() == Some(&*dir(cache))));
         let mut files: Vec<_> = wanted.iter().map(|(_, f)| f).collect();
         files.dedup();
@@ -351,6 +366,14 @@ mod tests {
         assert!(wanted.contains(&(
             "art/textures/interface/2d/2dart/uiimages/ingame/4k/hudoptionspanelnormal.dds".into(),
             cache.join("ui").join("options-normal.png"),
+        )));
+        assert!(wanted.contains(&(
+            "art/textures/interface/2d/2dart/uiimages/ingame/hud/4k/menupressed.dds".into(),
+            cache.join("ui").join("menu-down.png"),
+        )));
+        assert!(wanted.contains(&(
+            HUD_LEFT_FRONT.into(),
+            cache.join("ui").join("menu-surround.png"),
         )));
         assert!(wanted.contains(&(
             "art/2dart/fonts/fontin-smallcaps.ttf".into(),

@@ -1,0 +1,29 @@
+{
+  "about": "The menu button's list opens each of the app's windows: Market at a glance (lit once open), the Settings; the crafting simulator can't be opened until an item was opened in it.",
+  "steps": [
+    "menu",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "menu"}},
+    {"expect_state": {"path": "/menu/0/label", "equals": "Market at a glance"}},
+    {"expect_state": {"path": "/menu/0/open", "equals": false}},
+    {"expect_state": {"path": "/menu/3/label", "equals": "Crafting simulator"}},
+    {"expect_state": {"path": "/menu/3/enabled", "equals": false}},
+    {"expect": "Campaign tracker"},
+    {"expect": "Trade for items (PoB)"},
+    {"shot": "menu.png"},
+    {"click": {"label": "Market at a glance", "role": "Button"}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "market"}},
+    {"expect_state": {"path": "/market/open", "equals": true}},
+    "menu",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/menu/0/open", "equals": true}},
+    {"expect_state": {"path": "/menu/4/label", "equals": "Next passives"}},
+    {"expect_state": {"path": "/menu/5/label", "equals": "Support gems"}},
+    {"click": {"label": "Settings", "role": "Button"}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/settings_open", "equals": true}},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "settings"}},
+    {"expect_text": "Show the menu button"}
+  ]
+}

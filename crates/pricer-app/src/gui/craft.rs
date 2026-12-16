@@ -269,6 +269,12 @@ impl Craft {
         }
     }
 
+    /// Whether an item was opened in it (from a price check), so the menu
+    /// can open it again.
+    pub fn has_item(&self) -> bool {
+        self.opened.is_some() || self.waiting.is_some()
+    }
+
     /// Opens the window on `item` (once the data is in), with the price
     /// the panel found for it, if any.
     pub fn open_item(&mut self, item: ParsedItem, price: Option<Price>) {
