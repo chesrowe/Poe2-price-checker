@@ -360,10 +360,8 @@ pub(super) fn contents(
                 "Show the menu button (drag it to move it)",
             )
             .on_hover_text(
-                "One button over the game that opens Market at a glance, the campaign \
-                 tracker, the Trader, the crafting simulator and these Settings. Off: \
-                 the tray icon's menu opens the Market, the tracker, the Trader and the \
-                 Settings.",
+                "One button over the game that opens each of the app's windows. Off: \
+                 the tray icon's menu (and the window hotkeys below) still open them.",
             );
             ui.end_row();
             ui.label("");
@@ -387,6 +385,7 @@ pub(super) fn contents(
             });
             ui.end_row();
         });
+    window_hotkeys(ui, c);
     ui.horizontal(|ui| {
         if ui.button("Save").clicked() {
             match c.validate() {
@@ -610,6 +609,44 @@ fn session_guide(ui: &mut egui::Ui, session_saved: bool, outcome: &mut Outcome) 
                 .weak(),
             );
         });
+}
+
+/// The windows' hotkeys: one box each (empty: none), saved with the rest.
+fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
+    ui.collapsing("Window hotkeys", |ui| {
+        ui.label(
+            RichText::new(
+                "Open and close each window while the game is in front, e.g. Ctrl+M or F7. \
+                 They are taken only while the game (or one of the app's windows) is in \
+                 front. Empty: none.",
+            )
+            .small(),
+        );
+        egui::Grid::new("window hotkeys")
+            .num_columns(2)
+            .show(ui, |ui| {
+                let boxes: [(&str, &mut String); 7] = [
+                    ("Market at a glance", &mut c.market_hotkey),
+                    ("Campaign tracker", &mut c.campaign_hotkey),
+                    ("Trade for items (PoB)", &mut c.trader_hotkey),
+                    ("Crafting simulator", &mut c.craft_hotkey),
+                    ("Next passives", &mut c.passives_hotkey),
+                    ("Support gems", &mut c.gems_hotkey),
+                    ("Settings", &mut c.settings_hotkey),
+                ];
+                for (name, keys) in boxes {
+                    ui.label(name);
+                    ui.add(egui::TextEdit::singleline(keys).desired_width(140.0));
+                    ui.end_row();
+                }
+            });
+        ui.label(
+            RichText::new(
+                "Next passives also follows the game's passive tree key, set in its window.",
+            )
+            .small(),
+        );
+    });
 }
 
 #[cfg(test)]

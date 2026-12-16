@@ -909,6 +909,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Partly automated: the list's rows and what they open
       (`scripts/harness/menu_button.json`, in the panel); the button over
       the game (stand-in game test).
+- [ ] Window hotkeys (Settings, "Window hotkeys"): with one set for the
+      Market, pressing it in game opens and closes Market at a glance (the
+      Settings' own key brings them to the front); the same keys typed in
+      another program (the game not in front) reach that program. A key
+      another program holds shows "could not be registered" under Save.
+      Partly automated: refusing the price hotkey's keys, saving, and the
+      key on its menu row (`scripts/harness/window_hotkeys.json`).
 
 ### The campaign tracker
 

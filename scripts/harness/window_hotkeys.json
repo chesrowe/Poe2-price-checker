@@ -1,0 +1,24 @@
+{
+  "about": "A window's hotkey is set in Settings' Window hotkeys: one that is the price hotkey's is refused and not saved; another is saved and shows on its row in the menu button's list.",
+  "steps": [
+    {"config": {"market_hotkey": "Ctrl+Shift+F7"}},
+    "settings",
+    {"wait": "ready"},
+    {"click": "Window hotkeys"},
+    {"wait_for": "Ctrl+Shift+F7"},
+    {"click": {"label": "Ctrl+Shift+F7", "role": "TextInput"}},
+    {"key": "ctrl+a"},
+    {"type": "Ctrl+D"},
+    {"click": "Save"},
+    {"expect_state": {"path": "/settings/status", "contains": "hotkey's"}},
+    {"expect_state": {"path": "/config/market_hotkey", "equals": "Ctrl+Shift+F7"}},
+    {"click": {"label": "Ctrl+D", "role": "TextInput", "nth": 1}},
+    {"key": "ctrl+a"},
+    {"type": "Ctrl+Shift+F6"},
+    {"click": "Save"},
+    {"expect_state": {"path": "/config/market_hotkey", "equals": "Ctrl+Shift+F6"}},
+    "menu",
+    {"wait": "ready"},
+    {"expect_text": "Ctrl+Shift+F6"}
+  ]
+}

@@ -144,6 +144,10 @@ struct Shared {
     /// The clipboard's sequence number last looked at by the clipboard
     /// thread (or left by a hotkey copy).
     clip_seen: AtomicU32,
+    /// The windows' hotkeys in place: each one's id and its window.
+    window_keys: Mutex<Vec<(u32, menu::Entry)>>,
+    /// Windows whose hotkey was pressed, for the UI to open or close.
+    window_pressed: Mutex<Vec<menu::Entry>>,
 }
 
 /// The item's picture, as far as the worker got.
@@ -211,6 +215,12 @@ struct App {
     hotkeys: Option<GlobalHotKeyManager>,
     hotkey: Option<HotKey>,
     hotkey_status: String,
+    /// The windows' hotkeys registered, and the config values they are for
+    /// (None: none registered, as while the game isn't in front).
+    window_hotkeys: Vec<HotKey>,
+    window_hotkeys_for: Option<Vec<String>>,
+    /// Why a window's hotkey couldn't be put in place (empty: all were).
+    window_hotkey_status: String,
     window: Option<Window>,
     open: Option<Open>,
     /// The game, to give the keyboard back to after the panel took it.
@@ -376,6 +386,8 @@ impl App {
             tree_open: AtomicBool::new(false),
             capturing: AtomicBool::new(false),
             clip_seen: AtomicU32::new(capture::clipboard_sequence()),
+            window_keys: Mutex::new(Vec::new()),
+            window_pressed: Mutex::new(Vec::new()),
         });
 
         // A preview has no tray and no hotkey (the overlay may be running).
@@ -429,6 +441,9 @@ impl App {
             },
             hotkey: None,
             hotkey_status: String::new(),
+            window_hotkeys: Vec::new(),
+            window_hotkeys_for: None,
+            window_hotkey_status: String::new(),
             window: None,
             open: None,
             game: None,
@@ -558,7 +573,7 @@ impl App {
         spawn_front_thread(Arc::clone(&shared), ctx.clone());
         spawn_tree_thread(Arc::clone(&shared), ctx.clone());
         spawn_clipboard_thread(Arc::clone(&shared), Arc::clone(&worker));
-        spawn_hotkey_thread(shared, worker);
+        spawn_hotkey_thread(shared, worker, ctx.clone());
         if config.contact().is_none() {
             app.settings = Some(settings::Settings::new(&config, app.session.is_some()));
         }
@@ -621,6 +636,74 @@ impl App {
 
     fn config(&self) -> Config {
         self.shared.config.lock().unwrap().clone()
+    }
+
+    /// Keeps the windows' hotkeys registered while the game (or one of our
+    /// windows) is in front, and only then, so they never take keys from
+    /// another program; opens or closes the windows whose hotkey was
+    /// pressed.
+    fn keep_window_hotkeys(&mut self) {
+        let Some(manager) = &self.hotkeys else {
+            return;
+        };
+        let config = self.config();
+        let in_front = self.shared.game_in_front.load(Ordering::Relaxed);
+        let wanted: Option<Vec<String>> = in_front.then(|| {
+            config
+                .window_hotkeys()
+                .iter()
+                .map(|(_, keys)| keys.trim().to_owned())
+                .collect()
+        });
+        if wanted != self.window_hotkeys_for {
+            for old in self.window_hotkeys.drain(..) {
+                let _ = manager.unregister(old);
+            }
+            let mut ids = Vec::new();
+            let mut problems = Vec::new();
+            for (entry, keys) in menu::Entry::ALL.into_iter().zip(wanted.iter().flatten()) {
+                if keys.is_empty() {
+                    continue;
+                }
+                // The price hotkey is the price hotkey (Settings refuse it).
+                let hotkey = match keys.parse::<HotKey>() {
+                    Ok(h) if self.hotkey.is_some_and(|p| p.id() == h.id()) => {
+                        problems.push(format!("{keys} is the price hotkey"));
+                        continue;
+                    }
+                    Ok(h) => h,
+                    Err(e) => {
+                        problems.push(format!("{keys} is not understood: {e}"));
+                        continue;
+                    }
+                };
+                match manager.register(hotkey) {
+                    Ok(()) => {
+                        ids.push((hotkey.id(), entry));
+                        self.window_hotkeys.push(hotkey);
+                    }
+                    Err(e) => problems.push(format!(
+                        "{keys} ({}) could not be registered: {e}",
+                        entry.label()
+                    )),
+                }
+            }
+            if wanted.is_some() {
+                self.window_hotkey_status = problems.join("; ");
+                if !problems.is_empty() {
+                    tracing::warn!(problems = %self.window_hotkey_status, "window hotkeys");
+                }
+            }
+            *self.shared.window_keys.lock().unwrap() = ids;
+            self.window_hotkeys_for = wanted;
+        }
+        let pressed = std::mem::take(&mut *self.shared.window_pressed.lock().unwrap());
+        for entry in pressed {
+            if entry != menu::Entry::Craft || self.craft.has_item() {
+                tracing::debug!(window = entry.label(), "window hotkey");
+                self.menu_pick(entry);
+            }
+        }
     }
 
     /// Uses this config from now on, in memory (a harness `config` step).
@@ -1188,16 +1271,14 @@ impl App {
                             return None;
                         }
                         if matches!(open.content, Content::Settings) {
+                            let status =
+                                hotkeys_status(&self.hotkey_status, &self.window_hotkey_status);
                             if let Some(s) = self.settings.as_mut() {
                                 egui::ScrollArea::vertical()
                                     .max_height(SETTINGS_HEIGHT)
                                     .show(ui, |ui| {
-                                        self.settings_clicked = Some(settings::contents(
-                                            ui,
-                                            s,
-                                            &self.paths,
-                                            &self.hotkey_status,
-                                        ));
+                                        self.settings_clicked =
+                                            Some(settings::contents(ui, s, &self.paths, &status));
                                     });
                             }
                             return None;
@@ -1659,6 +1740,7 @@ fn searched(content: &mut Content, result: Result<Box<TradeQuote>, NetError>) {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.keep_window_hotkeys();
         // The PoB build in use is the character playing's, when there is one.
         self.pob.playing = self.campaign.playing();
         if self.window.is_none()
@@ -2357,9 +2439,6 @@ impl App {
                 self.save_history();
             }
             market::MarketUse::Seen => self.market.seen(),
-            market::MarketUse::Trader => self.trader.open = !self.trader.open,
-            market::MarketUse::Passives => self.passives.open = !self.passives.open,
-            market::MarketUse::Gems => self.gems.open = !self.gems.open,
             market::MarketUse::Settings => self.open_settings(),
             market::MarketUse::StopLive(id) => {
                 self.worker.stop_live(id);
@@ -2560,9 +2639,11 @@ impl App {
 
     /// The menu's rows, as the windows are now.
     fn menu_rows(&self) -> Vec<menu::Row> {
+        let config = self.config();
         menu::Entry::ALL
             .into_iter()
-            .map(|entry| {
+            .zip(config.window_hotkeys())
+            .map(|(entry, (_, keys))| {
                 let (open, enabled, news) = match entry {
                     menu::Entry::Market => (self.market.open, true, self.market_news()),
                     menu::Entry::Campaign => (self.campaign.open, true, 0),
@@ -2577,6 +2658,7 @@ impl App {
                     open,
                     enabled,
                     news,
+                    keys: keys.trim().to_owned(),
                 }
             })
             .collect()
@@ -2757,7 +2839,12 @@ impl App {
                 .take()
                 .unwrap_or(settings::Outcome::Open)
         } else {
-            settings::show(ctx, &mut settings, &self.paths, &self.hotkey_status)
+            settings::show(
+                ctx,
+                &mut settings,
+                &self.paths,
+                &hotkeys_status(&self.hotkey_status, &self.window_hotkey_status),
+            )
         };
         match outcome {
             // A `"live"` harness run (a stand-in on this machine) keeps a
@@ -2950,6 +3037,15 @@ const SETTINGS_HEIGHT: f32 = 680.0;
 /// history without scrolling, on any monitor the harness uses (the side
 /// one is 2048 points tall).
 const CRAFT_PANEL_HEIGHT: f32 = 1500.0;
+
+/// The price hotkey's status, and the window hotkeys' problems if any.
+fn hotkeys_status(price: &str, windows: &str) -> String {
+    if windows.is_empty() {
+        price.to_owned()
+    } else {
+        format!("{price}\nWindow hotkeys: {windows}")
+    }
+}
 
 /// How often an open menu looks for a press outside it.
 const MENU_LOOK_EVERY: Duration = Duration::from_millis(80);
@@ -3160,11 +3256,26 @@ fn copied_item(text: &str) -> Option<Result<ParsedItem, pricer_core::ParseError>
 }
 
 /// The hotkey thread: copy the item, then hand it to the worker.
-fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
+fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>, ctx: egui::Context) {
     std::thread::Builder::new()
         .name("hotkey".into())
         .spawn(move || {
             for event in GlobalHotKeyEvent::receiver().iter() {
+                // A window's hotkey: the UI opens or closes it.
+                let window = shared
+                    .window_keys
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(id, _)| *id == event.id())
+                    .map(|(_, entry)| *entry);
+                if let Some(entry) = window {
+                    if event.state() == HotKeyState::Pressed {
+                        shared.window_pressed.lock().unwrap().push(entry);
+                        ctx.request_repaint();
+                    }
+                    continue;
+                }
                 if event.id() != shared.hotkey_id.load(Ordering::Relaxed) || event.state() != HotKeyState::Pressed {
                     continue;
                 }

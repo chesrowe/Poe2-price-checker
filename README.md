@@ -579,8 +579,8 @@ their level-ups too), and once you've signed in for the Path of Building
 import, only your account's characters can be the one playing. Each of
 your characters keeps its own ticks. "Hide done" leaves only what's left. Kept in `campaign.json` in the cache.
 
-**Trade for items (Path of Building's Trader):** the tray's "Trade for
-items (PoB)" (or "Trade for items" in Market at a glance) opens a window
+**Trade for items (Path of Building's Trader):** "Trade for items (PoB)"
+in the menu button's list or the tray's menu opens a window
 like Path of Building's "Trade for these items": a row for each gear slot
 of your PoB build, with what you wear there. "Find best" has Path of
 Building weigh every mod the slot can roll by what it adds to your build
@@ -617,8 +617,7 @@ Building installed, a saved build and that sign-in. `poe2-pricer trader` does th
 it finds, scored).
 
 **Next passives (where to put your passive points):** "Next passives" in
-the menu button's list, the tray's "Next passives (PoB)" (or "Next
-passives" in Market at a glance) opens a window
+the menu button's list, or the tray's "Next passives (PoB)", opens a window
 listing the passives your Path of Building build's tree can reach within a
 few points (5 by default), ranked by what Path of Building's own
 calculation says each adds per point spent, counting the passives on the
@@ -640,8 +639,7 @@ command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
 Building installed and a saved build.
 
 **Support gems (the skill gem planner):** "Support gems" in the menu
-button's list, the tray's "Support gems (PoB)"
-(or "Support gems" in Market at a glance) opens a window showing how each
+button's list, or the tray's "Support gems (PoB)", opens a window showing how each
 support gem would change your skill, by Path of Building's own
 calculation on your PoB build. It lists your skill's supports with what
 each adds now (the least one marked: the first to swap out), then every
@@ -862,9 +860,14 @@ program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
 windows: Market at a glance, Campaign tracker, Trade for items (PoB),
 Crafting simulator (once an item was opened in it from a price check), Next
-passives and Settings. A row opens its window, or closes it when it is open (the row is
+passives, Support gems and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
-button" in Settings (`menu_button`) to hide it; the tray's menu opens the
+button" in Settings (`menu_button`) to hide it. Each window can also have
+its own hotkey (Settings, "Window hotkeys", e.g. Ctrl+M for the Market):
+it opens and closes that window, and shows on its row. The app takes these
+keys only while the game or one of its windows is in front, so they don't
+reach the game then but work as usual in other programs; one that is the
+price hotkey's or another window's is refused. The tray's menu opens the
 same windows except the simulator.
 
 **Market at a glance:** "Market at a glance" in the menu button's list (or
@@ -953,6 +956,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
+| `market_hotkey`, `campaign_hotkey`, `trader_hotkey`, `craft_hotkey`, `passives_hotkey`, `gems_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the Next passives window too (a letter, a digit or F1 to F24; picked in its window); empty = off |
 | `passives_rank` | `""` | What Next passives ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `gems_rank` | `""` | What Support gems ranks by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
