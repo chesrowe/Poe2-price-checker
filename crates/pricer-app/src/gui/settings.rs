@@ -52,6 +52,8 @@ pub enum Outcome {
     ForgetSession,
     /// Open this page (a release).
     OpenUrl(String),
+    /// Ask GitHub now whether a newer release is out.
+    CheckForUpdates,
     /// Install this release and restart into it.
     UpdateNow(Box<pricer_core::update::Release>),
     /// Sign in to GGG (as Path of Building does), for the import.
@@ -369,11 +371,20 @@ pub(super) fn contents(
                 .on_hover_text("Read from the game's files, like the icons. Off: the plain look.");
             ui.end_row();
             ui.label("");
-            ui.checkbox(&mut c.auto_update, "Install updates by themselves")
-                .on_hover_text(
-                    "Looks for a new release on GitHub at start and every 30 minutes, \
-                     installs it, and restarts into it once no panel or window is open.",
-                );
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut c.auto_update, "Install updates by themselves")
+                    .on_hover_text(
+                        "Looks for a new release on GitHub at start and every 30 minutes, \
+                         installs it, and restarts into it once no panel or window is open.",
+                    );
+                if ui
+                    .button("Check for updates")
+                    .on_hover_text("Asks GitHub now whether a newer version is out.")
+                    .clicked()
+                {
+                    outcome = Outcome::CheckForUpdates;
+                }
+            });
             ui.end_row();
         });
     ui.horizontal(|ui| {

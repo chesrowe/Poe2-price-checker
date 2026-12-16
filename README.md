@@ -43,8 +43,8 @@ changed" bullets of every release since the version you had, newest first
 (one request to GitHub; without a contact email it shows only a "What's
 new" link). It stays up for 90 seconds once the notes are in, and as long
 as the pointer is on it; its x closes it, and "Release notes on GitHub"
-opens the full notes. The tray icon's "Check for
-updates" asks at once, and Settings then offers "Update now". Turn the
+opens the full notes. "Check for updates", in Settings or the tray
+icon's menu, asks at once, and Settings then offers "Update now". Turn the
 automatic updates off with "Install updates by themselves" in Settings
 (`auto_update = false`). A build run from a Cargo `target` folder is never
 replaced: git and cargo update those. The folder holding the exe must be

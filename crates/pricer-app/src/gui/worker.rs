@@ -624,7 +624,8 @@ impl Worker {
     pub fn check_update(self: &Arc<Self>, contact_email: String) {
         let worker = Arc::clone(self);
         self.runtime.spawn(async move {
-            let result = pricer_net::update::latest(&contact_email, pricer_net::update::API_URL)
+            let url = crate::self_update::github_url();
+            let result = pricer_net::update::latest(&contact_email, &url)
                 .await
                 .map_err(|e| e.to_string());
             worker.send(ToUi::Update(result));
