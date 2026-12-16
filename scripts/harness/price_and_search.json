@@ -19,6 +19,7 @@
     {
       "expect_text": "Not searched yet"
     },
+    {"click": "Search filters"},
     {
       "click": "+57 to Accuracy Rating"
     },

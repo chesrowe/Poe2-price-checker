@@ -1,0 +1,16 @@
+{
+  "about": "At 300% the panel still works and scrolling across reaches the title's links. Only a real check where the panel's saved place is on a screen narrower than the panel (about 1450 px at 300%); on a wide screen it fits and nothing scrolls (see docs/manual-checks.md).",
+  "steps": [
+    {"config": {"ui_scale_pct": 300}},
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/ui_scale", "equals": 3.0}},
+    {"state": "scale-300.json"},
+    {"shot": "scale-300-left.png"},
+    {"move_to": [40, 120]},
+    {"scroll": [-3000, 0]},
+    {"shot": "scale-300-right.png"},
+    {"click": "wiki"},
+    {"expect_opened": "wiki"}
+  ]
+}

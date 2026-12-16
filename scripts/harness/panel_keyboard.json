@@ -3,6 +3,7 @@
   "steps": [
     {"price": "../../fixtures/items/ee2_rare_item.txt"},
     {"wait": "ready"},
+    {"click": "Search filters"},
     {"click": "one a seller"},
     {"expect_state": {"path": "/panel/focused", "equals": true}},
     {"expect_state": {"path": "/panel/keyboard", "equals": false}},

@@ -247,6 +247,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       and can still be dragged (and its place is kept at another scale).
       Ctrl+ and Ctrl- no longer zoom. Partly automated:
       `scripts/harness/settings_ui_scale.json`.
+- [ ] UI scale at 250-300% on a 1920-wide (or narrower) screen: the panel
+      is no wider than the screen and scrolls across (bar along the bottom,
+      Shift and the wheel); the Settings, Market, Trader, Campaign and
+      crafting windows, made narrower than their rows, scroll across too.
+      Partly automated: `scripts/harness/ui_scale_scrolls_across.json`.
+- [ ] A rare's panel opens with "Search filters" closed; opened, it stays
+      open through Search, and the next item opens with it closed
+      (automated: `filters_closed_at_first` script).
 - [ ] In game, the game's look on your screen's scaling: the header bar's
       ends meet its middle without a seam, and a long name shrinks to fit.
       Not automated: a visual check on your screen.

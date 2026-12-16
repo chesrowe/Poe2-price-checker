@@ -300,6 +300,9 @@ pub fn draw(
         }
         super::look::separator(ui);
     }
+    // One per item: each item checked starts with its filters closed, and
+    // they stay as left while that item is searched again.
+    let filters_id = egui::IdSalt::new(("search filters", item.map(|i| i.copied.as_str())));
     let inner = match content {
         Content::Pricing => {
             ui.horizontal(|ui| {
@@ -353,7 +356,15 @@ pub fn draw(
             failed,
         } => {
             let magic = item.is_some_and(|i| i.rarity == Rarity::Magic);
-            planned(ui, plan, *searching, failed.as_ref(), icons, magic)
+            planned(
+                ui,
+                plan,
+                *searching,
+                failed.as_ref(),
+                icons,
+                magic,
+                filters_id,
+            )
         }
         Content::Trade {
             quote,
@@ -367,6 +378,7 @@ pub fn draw(
                 failed: failed.as_ref(),
                 force_tooltip,
                 magic,
+                filters_id,
             };
             trade(ui, quote, plan, shown, icons)
         }
@@ -1019,22 +1031,19 @@ fn planned(
     failed: Option<&Failure>,
     icons: &mut Icons,
     magic: bool,
+    filters_id: egui::IdSalt,
 ) -> Option<Action> {
     let mut action = None;
-    ui.label(RichText::new("Not searched yet: check the filters, then Search.").color(MUTED))
-        .on_hover_text(
-            "Rare, magic and normal items and gems wait for Search, so a look at one costs no \
+    ui.label(
+        RichText::new("Not searched yet: check the Search filters, then Search.").color(MUTED),
+    )
+    .on_hover_text(
+        "Rare, magic and normal items and gems wait for Search, so a look at one costs no \
          trade requests (wait_for_search in Settings)",
-        );
+    );
     failure(ui, failed);
     ui.add_space(4.0);
-    item_filters(ui, plan);
-    egui::ScrollArea::vertical()
-        .id_salt("stats")
-        .max_height(220.0)
-        .show(ui, |ui| {
-            stats(ui, plan, icons);
-        });
+    search_filters(ui, plan, icons, filters_id);
     ui.horizontal(|ui| {
         if ui
             .add_enabled(
@@ -1163,6 +1172,8 @@ struct Shown<'a> {
     failed: Option<&'a Failure>,
     force_tooltip: Option<usize>,
     magic: bool,
+    /// The search filters' section (see `search_filters`).
+    filters_id: egui::IdSalt,
 }
 
 fn trade(
@@ -1177,6 +1188,7 @@ fn trade(
         failed,
         force_tooltip,
         magic,
+        filters_id,
     } = shown;
     let mut action = None;
     let s = &quote.summary;
@@ -1275,13 +1287,7 @@ fn trade(
 
     ui.add_space(4.0);
     failure(ui, failed);
-    item_filters(ui, plan);
-    egui::ScrollArea::vertical()
-        .id_salt("stats")
-        .max_height(220.0)
-        .show(ui, |ui| {
-            stats(ui, plan, icons);
-        });
+    search_filters(ui, plan, icons, filters_id);
     ui.horizontal(|ui| {
         if ui
             .add_enabled(!searching, egui::Button::new("Search"))
@@ -1586,6 +1592,23 @@ fn note_tooltip(ctx: &egui::Context, row: egui::Rect) {
 /// forgets it, so the next frame starts afresh.
 pub fn take_tooltip_bottom(ctx: &egui::Context) -> Option<f32> {
     ctx.data_mut(|d| d.remove_temp::<f32>(egui::Id::unique(TOOLTIP_BOTTOM)))
+}
+
+/// The search's filters (the item's, the listings' and the mods'), in a
+/// section closed at first: most checks are read without them.
+fn search_filters(ui: &mut Ui, plan: &mut QueryPlan, icons: &mut Icons, id: egui::IdSalt) {
+    egui::CollapsingHeader::new("Search filters")
+        .id_salt(id)
+        .default_open(false)
+        .show(ui, |ui| {
+            item_filters(ui, plan);
+            egui::ScrollArea::vertical()
+                .id_salt("stats")
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    stats(ui, plan, icons);
+                });
+        });
 }
 
 /// The item's own filters (its base, item level, quality, sockets,

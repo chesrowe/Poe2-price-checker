@@ -3,6 +3,7 @@
   "steps": [
     {"price": "../../fixtures/items/ee2_rare_item.txt"},
     {"wait": "ready"},
+    {"click": "Search filters"},
     {"click": "one a seller"},
     {"mock": {"forget": true, "results": 40, "faults": [{"on": "/fetch/", "status": 500, "after": 1}]}},
     {"click": "Search"},

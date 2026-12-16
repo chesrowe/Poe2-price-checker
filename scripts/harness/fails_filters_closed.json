@@ -1,0 +1,9 @@
+{
+  "about": "A filter inside the closed Search filters can't be clicked until the section is opened.",
+  "fails": {"step": 2, "with": "no widget"},
+  "steps": [
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"click": "one a seller"}
+  ]
+}

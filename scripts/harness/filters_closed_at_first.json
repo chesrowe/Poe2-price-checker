@@ -1,0 +1,18 @@
+{
+  "about": "The search filters start closed for each item checked; opened, they stay open while that item is searched again, and the next item's start closed.",
+  "steps": [
+    {"price": "../../fixtures/items/ee2_rare_item.txt"},
+    {"wait": "ready"},
+    {"expect": "Search filters"},
+    {"expect_gone": "one a seller"},
+    {"click": "Search filters"},
+    {"expect": "one a seller"},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect": "one a seller"},
+    {"price": "../../fixtures/items/rare_cultist_gauntlets.txt"},
+    {"wait": "ready"},
+    {"expect": "Search filters"},
+    {"expect_gone": "one a seller"}
+  ]
+}

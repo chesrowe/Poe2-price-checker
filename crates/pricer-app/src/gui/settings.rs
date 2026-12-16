@@ -160,7 +160,8 @@ pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status:
                 return Outcome::Closed;
             }
             egui::CentralPanel::default().show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                // Both ways: at a high UI scale, rows can be wider than the window.
+                egui::ScrollArea::both().show(ui, |ui| {
                     outcome = contents(ui, s, paths, hotkey_status);
                 });
             });
