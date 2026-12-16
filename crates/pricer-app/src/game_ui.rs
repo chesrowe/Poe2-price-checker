@@ -9,6 +9,9 @@
 //!   game's windows, in each of its states.
 //! - `ui/hudbutton-<normal|hover|down>.png`: the frame of the game's HUD
 //!   buttons (its Portal button's, with the spiral painted out).
+//! - `ui/options-<normal|hover|down>.png`: the gear of the game's HUD that
+//!   opens its options, in each of its states (the Market's gear for the
+//!   Settings).
 //! - `ui/slot.png`: a square slot with gold corners (the cosmetics list's),
 //!   that the crafting simulator's orbs, omens and essences sit in.
 //!
@@ -25,7 +28,7 @@ use crate::icons::{install, stamp, write_atomically};
 const DIR: &str = "ui";
 const STAMP: &str = "source.txt";
 /// Bumped when what is extracted changes, so it is extracted again.
-const VERSION: &str = "slot";
+const VERSION: &str = "options";
 const FONTS_IN_GAME: &str = "art/2dart/fonts/";
 const ART_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/4k/";
 const HUD_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/hud/4k/";
@@ -92,6 +95,16 @@ pub fn hud_button_file(cache_dir: &Path, state: &str) -> PathBuf {
     dir(cache_dir).join(format!("hudbutton-{state}.png"))
 }
 
+/// The options gear's states (as the close button's), the game's
+/// `hudoptionspanel<state>.dds`.
+pub const OPTIONS_STATES: [&str; 3] = ["normal", "hover", "down"];
+const OPTIONS_FILE: &str = "hudoptionspanel";
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn options_file(cache_dir: &Path, state: &str) -> PathBuf {
+    dir(cache_dir).join(format!("options-{state}.png"))
+}
+
 /// The square slot: the cosmetics list's filled slot.
 const SLOT_IN_GAME: &str =
     "art/textures/interface/2d/2dart/uiimages/ingame/cosmetics/4k/listslotfilled.dds";
@@ -132,11 +145,18 @@ fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
             hud_button_file(cache_dir, state),
         )
     });
+    let options = OPTIONS_STATES.iter().map(|state| {
+        (
+            format!("{ART_IN_GAME}{OPTIONS_FILE}{state}.dds"),
+            options_file(cache_dir, state),
+        )
+    });
     fonts
         .chain(headers)
         .chain(separators)
         .chain(close)
         .chain(hud)
+        .chain(options)
         .chain(std::iter::once((
             SLOT_IN_GAME.to_owned(),
             slot_file(cache_dir),
@@ -187,7 +207,10 @@ pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
     let mut failed = Vec::new();
     for (path, file) in &wanted {
         let bytes = files.read(path).and_then(|bytes| {
-            if path.starts_with(HUD_IN_GAME) {
+            if path.contains(OPTIONS_FILE) {
+                // Untrimmed: each state the same size, the gear in place.
+                dds::to_png(&dds::decode(&bytes)?)
+            } else if path.starts_with(HUD_IN_GAME) {
                 dds::to_png(&frame_only(&trim(&dds::decode(&bytes)?), SPIRAL))
             } else if path.ends_with(".dds") {
                 dds::to_png(&trim(&dds::decode(&bytes)?))
@@ -312,7 +335,7 @@ mod tests {
     fn every_piece_has_its_own_file_in_the_ui_folder() {
         let cache = Path::new("cache");
         let wanted = wanted(cache);
-        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3 + 3 + 1);
+        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3 + 3 + 3 + 1);
         assert!(wanted.iter().all(|(_, f)| f.parent() == Some(&*dir(cache))));
         let mut files: Vec<_> = wanted.iter().map(|(_, f)| f).collect();
         files.dedup();
@@ -324,6 +347,10 @@ mod tests {
         assert!(wanted.contains(&(
             "art/textures/interface/2d/2dart/uiimages/common/4k/buttonclosehover.dds".into(),
             cache.join("ui").join("close-hover.png"),
+        )));
+        assert!(wanted.contains(&(
+            "art/textures/interface/2d/2dart/uiimages/ingame/4k/hudoptionspanelnormal.dds".into(),
+            cache.join("ui").join("options-normal.png"),
         )));
         assert!(wanted.contains(&(
             "art/2dart/fonts/fontin-smallcaps.ttf".into(),

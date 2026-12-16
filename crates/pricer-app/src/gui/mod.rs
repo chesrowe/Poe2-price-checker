@@ -204,6 +204,9 @@ struct App {
     /// The game, to give the keyboard back to after the panel took it.
     game: Option<Window>,
     settings: Option<settings::Settings>,
+    /// The Settings, open already, were asked for again: brought to the
+    /// front on the next frame.
+    settings_to_front: bool,
     icons: textures::Icons,
     /// The game's tooltip art, when `game_look` is on and it is extracted.
     look: Option<Arc<look::Art>>,
@@ -411,6 +414,7 @@ impl App {
             market_clicked: None,
             panel_grab: None,
             settings_clicked: None,
+            settings_to_front: false,
             look: None,
             look_stale: false,
             zoom: 1.0,
@@ -801,10 +805,7 @@ impl App {
         if *id == self.menu.quit {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if *id == self.menu.settings {
-            if self.settings.is_none() {
-                let config = self.config();
-                self.settings = Some(settings::Settings::new(&config, self.session.is_some()));
-            }
+            self.open_settings();
         } else if *id == self.menu.reload {
             self.worker.forget_trade_lists();
             self.worker.reload(&self.config());
@@ -1015,16 +1016,29 @@ impl App {
                     frame.show(ui, |ui| {
                         ui.set_width(panel::WIDTH);
                         if matches!(open.content, Content::Market) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new("Market at a glance")
-                                    .strong()
-                                    .size(15.0),
-                            );
+                            // The title, and the gear the window's bar has.
+                            let gear = ui
+                                .horizontal(|ui| {
+                                    panel::drag_title(
+                                        ui,
+                                        egui::RichText::new("Market at a glance")
+                                            .strong()
+                                            .size(15.0),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| title_bar::settings_gear(ui).clicked(),
+                                    )
+                                    .inner
+                                })
+                                .inner;
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             self.market_clicked =
                                 market::contents(ui, &mut self.market, &mut self.icons, 560.0);
+                            if gear {
+                                self.market_clicked = Some(market::MarketUse::Settings);
+                            }
                             return None;
                         }
                         if matches!(open.content, Content::Trader) {
@@ -2023,6 +2037,7 @@ impl App {
             market::MarketUse::Seen => self.market.seen(),
             market::MarketUse::Campaign => self.campaign.open = !self.campaign.open,
             market::MarketUse::Trader => self.trader.open = !self.trader.open,
+            market::MarketUse::Settings => self.open_settings(),
             market::MarketUse::StopLive(id) => {
                 self.worker.stop_live(id);
                 if let Some(a) = self.market.live.iter_mut().find(|a| a.id == id) {
@@ -2244,10 +2259,34 @@ impl App {
         tracing::debug!(on, fonts, art = self.look.is_some(), "game look");
     }
 
+    /// Opens the Settings (from the tray, or the Market's gear), or brings
+    /// them to the front when they are open already (behind the game).
+    fn open_settings(&mut self) {
+        if self.settings.is_none() {
+            let config = self.config();
+            self.settings = Some(settings::Settings::new(&config, self.session.is_some()));
+        } else {
+            self.settings_to_front = true;
+        }
+        // A harness run draws the Settings in the panel.
+        if self.harness.is_some()
+            && let Some(open) = self.open.as_mut()
+        {
+            open.content = Content::Settings;
+        }
+    }
+
     fn show_settings(&mut self, ctx: &egui::Context) {
         let Some(mut settings) = self.settings.take() else {
+            self.settings_to_front = false;
             return;
         };
+        if std::mem::take(&mut self.settings_to_front) && self.harness.is_none() {
+            ctx.send_viewport_cmd_to(
+                egui::ViewportId::from_hash_of(settings::VIEWPORT),
+                egui::ViewportCommand::Focus,
+            );
+        }
         // A harness run draws the Settings in the panel.
         let outcome = if self.harness.is_some() {
             self.settings_clicked

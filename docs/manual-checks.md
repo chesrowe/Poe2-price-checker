@@ -238,6 +238,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Portal button's, `ingame/hud/4k/portal*`, the spiral painted out with
       no seam), brighter hovered or while the Market is open, darker
       pressed; plain with `game_look = false`.
+- [ ] Market at a glance's title bar has the game's options gear
+      (`ingame/4k/hudoptionspanel*`) left of the close button: brighter
+      hovered, grey pressed (a plain gear with `game_look = false`). A
+      click opens the Settings in front of the game; with them open
+      already (behind the game), it brings them to the front.
 - [ ] The crafting simulator's orbs, omens and essences sit in the game's
       square slot (`ingame/cosmetics/4k/listslotfilled`): brighter hovered,
       dimmed when refused (their tooltip still shows), an active omen

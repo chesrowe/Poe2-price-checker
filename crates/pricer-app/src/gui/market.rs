@@ -172,6 +172,8 @@ pub enum MarketUse {
     Campaign,
     /// Open or close the Trader (PoB's "Trade for these items").
     Trader,
+    /// Open the Settings (the gear in the Market window's title bar).
+    Settings,
 }
 
 /// The button window's title, to find it (its style is set by hand).
@@ -664,9 +666,8 @@ pub fn window(
         egui::ViewportId::from_hash_of("market"),
         builder,
         |ui, _class| {
-            if super::title_bar::show(ui, WINDOW_TITLE)
-                || ui.ctx().input(|i| i.viewport().close_requested())
-            {
+            let bar = super::title_bar::show_with(ui, WINDOW_TITLE, true);
+            if bar.closed || ui.ctx().input(|i| i.viewport().close_requested()) {
                 m.open = false;
                 return None;
             }
@@ -676,6 +677,10 @@ pub fn window(
                 })
                 .inner;
             super::title_bar::resize_edges(ui);
+            // The gear: the Settings, without leaving the game.
+            if bar.settings {
+                return Some(MarketUse::Settings);
+            }
             used
         },
     )

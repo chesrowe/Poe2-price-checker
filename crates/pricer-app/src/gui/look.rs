@@ -82,6 +82,8 @@ pub struct Art {
     /// The HUD buttons' frame, in the close button's states (None: the
     /// Market button keeps its plain look).
     hud_button: Option<Close>,
+    /// The game's options gear (None: the Market's gear is a plain one).
+    options: Option<Close>,
     /// The square slot the crafting simulator's pictures sit in.
     slot: Option<egui::TextureHandle>,
 }
@@ -135,12 +137,20 @@ pub fn load(ctx: &egui::Context, cache_dir: &Path, on: bool) -> Option<Arc<Art>>
         )
     });
     let hud_button = states(normal, hover, down);
+    let [normal, hover, down] = game_ui::OPTIONS_STATES.map(|state| {
+        texture(
+            format!("options-{state}"),
+            game_ui::options_file(cache_dir, state),
+        )
+    });
+    let options = states(normal, hover, down);
     let slot = texture("slot".to_owned(), game_ui::slot_file(cache_dir));
     Some(Arc::new(Art {
         bars,
         separators,
         close,
         hud_button,
+        options,
         slot,
     }))
 }
@@ -361,9 +371,21 @@ pub fn paint_bar(ui: &Ui, kind: &str, rect: Rect) -> Option<Rect> {
 /// harness (and screen readers) as a button named "x", as the plain one.
 pub fn close_button(ui: &mut Ui, side: f32) -> Option<egui::Response> {
     let f = frame(ui.ctx())?;
-    let close = f.art.close.as_ref()?;
+    state_button(ui, f.art.close.as_ref()?, side, "x")
+}
+
+/// The game's options gear, `side` points across, when its art is there,
+/// in its states as [`close_button`]'s. Read as a button named "\u{2699}",
+/// as the plain one.
+pub fn options_button(ui: &mut Ui, side: f32) -> Option<egui::Response> {
+    let f = frame(ui.ctx())?;
+    state_button(ui, f.art.options.as_ref()?, side, "\u{2699}")
+}
+
+/// A square button drawn with `close`'s picture for its state.
+fn state_button(ui: &mut Ui, close: &Close, side: f32, name: &str) -> Option<egui::Response> {
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "x"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let texture = if response.is_pointer_button_down_on() {
         &close.down
     } else if response.hovered() {

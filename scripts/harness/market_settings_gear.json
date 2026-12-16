@@ -1,0 +1,14 @@
+{
+  "about": "The Market's gear (the game's options icon) opens the Settings, so they are reached without leaving the game.",
+  "steps": [
+    {"market": "Omens"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/settings_open", "equals": false}},
+    {"click": "⚙"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/settings_open", "equals": true}},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "settings"}},
+    {"expect_text": "Try an item"},
+    {"shot": "market-gear-settings.png"}
+  ]
+}

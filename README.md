@@ -748,7 +748,8 @@ dearest first, with its icon, its change over the week and a small chart of
 it, and a box filters by name. A tab asks poe.ninja once when first shown and
 again when its answer is an hour old (answers are kept on disk, as for
 prices). `market_button = false` hides the button; the tray item still opens
-the window.
+the window. The gear in the window's title bar (the game's own options icon)
+opens the Settings, so they are a click away without leaving the game.
 
 **The game's log:** `poe2-pricer log` reads the game's own log,
 `logs/Client.txt` in the install (the configured `game_dir`'s, else the most
