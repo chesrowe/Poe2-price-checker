@@ -1,0 +1,24 @@
+{
+  "about": "The Settings' Check for updates button asks GitHub once for the newest release and says what it found at the top of the Settings.",
+  "steps": [
+    "settings",
+    {"wait": "ready"},
+    {"move_to": [200, 300]},
+    {"scroll": [0, -800]},
+    {"click": "Check for updates"},
+    {"wait_for": "You have the newest version"},
+    {
+      "expect_state": {
+        "path": "/settings/update_note",
+        "contains": "You have the newest version"
+      }
+    },
+    {
+      "expect_requests": {
+        "method": "GET",
+        "path": "/releases/latest",
+        "count": 1
+      }
+    }
+  ]
+}

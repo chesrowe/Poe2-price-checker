@@ -2110,6 +2110,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "settings": app.settings.as_ref().map(|s| json!({
             "status": s.status,
             "session_status": s.session_status,
+            // What "Check for updates" (or an update) last said.
+            "update_note": s.update_note.as_ref().map(|(note, _)| note),
             // The game folder field's grey hint (not in the widget tree).
             "game_found": super::settings::game_found(),
         })),
