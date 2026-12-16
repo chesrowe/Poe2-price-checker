@@ -244,7 +244,10 @@ fn follow(
             Ok(changes) => !changes.is_empty(),
             Err(_) => false,
         };
-        if let (Some(contact), Some(name)) = (&contact, tracker.current.clone()) {
+        // Not while a login hasn't said who is playing.
+        if let (Some(contact), Some(name), false) =
+            (&contact, tracker.current.clone(), tracker.logged_in)
+        {
             let due = asked
                 .as_ref()
                 .is_none_or(|(when, area)| *area != tracker.area && when.elapsed() >= ASK_EVERY);

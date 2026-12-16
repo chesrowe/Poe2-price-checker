@@ -20,7 +20,7 @@ use crate::icons;
 const FILE: &str = "campaign.json";
 
 /// Bumped when the way a table is read changes.
-const LAYOUT: &str = "2";
+const LAYOUT: &str = "3";
 
 /// Points the tracker at another log than the game's (a harness run's).
 pub const LOG_VAR: &str = "POE2_PRICER_CLIENT_LOG";
@@ -195,8 +195,15 @@ pub fn catch_up(tracker: &mut Tracker, data: &CampaignData, log: &Path) -> Resul
         std::fs::File::open(log).with_context(|| format!("can't read {}", log.display()))?;
     let len = file.metadata()?.len();
     let name = log.display().to_string();
+    // Read the old way: again. A tracker that has read nothing yet (a
+    // fresh one, perhaps told the account's characters) needs no reread,
+    // which would forget the character the account says was played last.
     if tracker.reading != Tracker::READING {
-        *tracker = tracker.read_again();
+        if tracker.log.is_some() {
+            *tracker = tracker.read_again();
+        } else {
+            tracker.reading = Tracker::READING;
+        }
     }
     if tracker.log.as_deref() != Some(name.as_str()) || len < tracker.log_pos {
         tracker.log = Some(name);
@@ -386,6 +393,31 @@ mod tests {
             ],
             ..CampaignData::default()
         }
+    }
+
+    #[test]
+    fn the_accounts_last_played_stands_until_the_log_names_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("Client.txt");
+        // A new log (the game reinstalled, or the old one deleted): no
+        // character named yet.
+        std::fs::write(
+            &log,
+            "2026/12/14 10:00:01 1 a [DEBUG Client 1] Generating level 10 area \"G1_11\" with seed 1\r\n",
+        )
+        .unwrap();
+        let list = |name: &str| CharacterSummary {
+            name: name.into(),
+            class: String::new(),
+            league: None,
+            level: 0,
+            current: name == "Hero",
+        };
+        let mut t = Tracker::default();
+        apply_account(&mut t, &[list("Alt"), list("Hero")]);
+        catch_up(&mut t, &data(), &log).unwrap();
+        assert_eq!(t.current.as_deref(), Some("Hero"));
+        assert_eq!(t.mine, ["Alt", "Hero"]);
     }
 
     #[test]
