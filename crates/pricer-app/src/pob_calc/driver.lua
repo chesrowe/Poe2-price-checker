@@ -26,6 +26,10 @@
 --   {"op":"passives","depth":5} -> {"ok":true,"nodes":[{id,name,kind,stats,points,via,dps_after,...}],...}
 --     (each passive within `depth` points, and what it and the passives on
 --     the way give; nothing is allocated)
+--   {"op":"gems"} -> {"ok":true,"supports":[{index,name,without}],"candidates":[{name,tries:[{target,...}]}],...}
+--     (the main skill's supports, what each adds now, and each support
+--     gem that can support it, tried in each support's place and in a
+--     new socket; the build stays as it was)
 -- Anything PoB prints goes to standard error. Files may be written and
 -- removed only under POE2_PRICER_CALC_DIR (PoB's settings live there, not
 -- in the user's own PoB folder); nothing is spawned, and the network
@@ -926,6 +930,194 @@ function ops.passives(req)
 		considered = considered,
 		used = used,
 		level = b.characterLevel,
+	})
+end
+
+-- What a calculation's output changes against the base: the headline
+-- damage, life, ES, EHP, the power stats that moved, and PoB's lines.
+local function outcome(b, calcBase, output, base_stat, minion, power, base_stats, changed)
+	local after = output
+	if minion then after = output.Minion end
+	local stats_after = setmetatable({}, { __jsontype = "object" })
+	for _, entry in ipairs(power) do
+		local got, v = pcall(data.powerStatList.GetFromOutput, output, entry)
+		local was = base_stats[entry.stat]
+		if got and type(v) == "number" and v == v and v ~= math.huge
+			and math.abs(v - was) > 1e-9 * math.max(1, math.abs(was)) then
+			stats_after[entry.stat] = v
+			changed[entry.stat] = true
+		end
+	end
+	return {
+		dps_after = base_stat and after and after[base_stat] or nil,
+		life_after = output.Life,
+		energy_shield_after = output.EnergyShield,
+		ehp_after = output.TotalEHP,
+		stats_after = stats_after,
+		lines = compare_lines(b, calcBase, output),
+	}
+end
+
+-- The skill gem planner: the main skill's socket group, what each of its
+-- supports adds (the build worked out with it turned off), and each
+-- support gem that can support the skill, tried in each support's place
+-- and in a socket of its own, as PoB's gem list tries a gem for its DPS
+-- sort. Nothing is kept: each gem is put back as it was.
+function ops.gems(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local at = main_of(b)
+	local group = (b.skillsTab.socketGroupList or {})[at.group]
+	if not group then error("the build has no main skill", 0) end
+	local actives = group.displaySkillList or {}
+	if not actives[1] then error("the main skill's group has no active skill", 0) end
+	if group.noSupports then error("the main skill takes no support gems", 0) end
+	local gemList = group.gemList
+	local calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
+	local minion = is_minion(b)
+	local base_stat = headline(calcBase, minion)
+	local power, base_stats = {}, {}
+	for _, entry in ipairs(data.powerStatList) do
+		if entry.stat and not entry.combinedOffDef then
+			local ok, v = pcall(data.powerStatList.GetFromOutput, calcBase, entry)
+			if ok and type(v) == "number" and v == v then
+				power[#power + 1] = entry
+				base_stats[entry.stat] = v
+			end
+		end
+	end
+	local changed = {}
+	local function calc()
+		local displayGemList = group.displayGemList
+		local ok, output = pcall(calcFunc, nil, base_stat == "FullDPS")
+		group.displayGemList = displayGemList
+		if ok and type(output) == "table" then return output end
+		return nil
+	end
+	local function family(gemData)
+		return gemData.gemFamily or gemData.name
+	end
+	local function level_of(gemData)
+		local ok, level = pcall(b.skillsTab.ProcessGemLevel, b.skillsTab, gemData)
+		if ok and tonumber(level) then return level end
+		return gemData.naturalMaxLevel or 1
+	end
+	local function needs_level(gemData, level)
+		local levels = gemData.grantedEffect and gemData.grantedEffect.levels or {}
+		local l = levels[level] or levels[1]
+		return l and l.levelRequirement or nil
+	end
+	-- The group's supports now, and what each adds.
+	local supports = setmetatable({}, { __jsontype = "array" })
+	local in_group = {}
+	for i, gem in ipairs(gemList) do
+		local gd = gem.gemData
+		if gd and gd.grantedEffect and gd.grantedEffect.support then
+			in_group[family(gd)] = i
+			local entry = { index = i, name = gd.name, enabled = gem.enabled and true or false,
+				lineage = gd.grantedEffect.isLineage and true or false, tags = gd.tagString }
+			if gem.enabled then
+				gem.enabled = false
+				local output = calc()
+				gem.enabled = true
+				if output then
+					entry.without = outcome(b, calcBase, output, base_stat, minion, power, base_stats, changed)
+				end
+			end
+			supports[#supports + 1] = entry
+		end
+	end
+	-- Families the build's other groups use: a support gem goes in one
+	-- skill only.
+	local elsewhere = {}
+	for g, other in ipairs(b.skillsTab.socketGroupList or {}) do
+		if g ~= at.group and other.enabled ~= false then
+			local name = other.displayLabel or other.label
+			for _, gem in ipairs(other.gemList or {}) do
+				local gd = gem.gemData
+				if gem.enabled and gd and gd.grantedEffect and gd.grantedEffect.support then
+					local first = other.gemList[1] and other.gemList[1].gemData
+					elsewhere[family(gd)] = (first and first.name) or name or ("group " .. g)
+				end
+			end
+		end
+	end
+	-- Where a gem is tried: each enabled support's place, and a new socket.
+	local targets = {}
+	for _, s in ipairs(supports) do
+		if s.enabled then targets[#targets + 1] = s.index end
+	end
+	local new_socket = #gemList + 1
+	targets[#targets + 1] = new_socket
+	local character = tonumber(b.characterLevel) or 100
+	local candidates = setmetatable({}, { __jsontype = "array" })
+	local tried = 0
+	for _, gemData in pairs((b.data or data).gems) do
+		local ge = gemData.grantedEffect
+		if ge and ge.support and not ge.fromItem and not ge.fromTree and not ge.legacy
+			and not ge.hidden then
+			local supports_it = false
+			for _, active in ipairs(actives) do
+				local ok, yes = pcall(calcLib.canGrantedEffectSupportActiveSkill, ge, active)
+				if ok and yes then supports_it = true break end
+			end
+			local own = in_group[family(gemData)]
+			-- A gem already there is what the supports list shows.
+			if supports_it and not (own and gemList[own].gemData == gemData) then
+				local level = level_of(gemData)
+				local tries = setmetatable({}, { __jsontype = "array" })
+				-- A gem of a family the group has can only take its place.
+				local where = own and { own } or targets
+				for _, t in ipairs(where) do
+					local old = gemList[t]
+					gemList[t] = {
+						level = level, quality = 0, count = 1, enabled = true,
+						enableGlobal1 = true, enableGlobal2 = true,
+						gemId = gemData.id, nameSpec = gemData.name,
+						skillId = gemData.grantedEffectId, gemData = gemData,
+					}
+					local output = calc()
+					gemList[t] = old
+					tried = tried + 1
+					if output then
+						local o = outcome(b, calcBase, output, base_stat, minion, power, base_stats, changed)
+						o.target = t
+						tries[#tries + 1] = o
+					end
+				end
+				local needs = needs_level(gemData, level)
+				candidates[#candidates + 1] = {
+					name = gemData.name,
+					family = gemData.gemFamily,
+					tier = gemData.Tier,
+					tags = gemData.tagString,
+					lineage = ge.isLineage and true or false,
+					level_required = needs,
+					used_by = elsewhere[family(gemData)],
+					description = ge.description,
+					tries = tries,
+				}
+			end
+		end
+	end
+	local stat_list = setmetatable({}, { __jsontype = "array" })
+	local stat_base = setmetatable({}, { __jsontype = "object" })
+	for _, entry in ipairs(power) do
+		if changed[entry.stat] then
+			stat_list[#stat_list + 1] = { stat = entry.stat, label = entry.label }
+			stat_base[entry.stat] = base_stats[entry.stat]
+		end
+	end
+	return build_facts(b, {
+		ok = true,
+		group = at.group,
+		new_socket = new_socket,
+		supports = supports,
+		candidates = candidates,
+		tried = tried,
+		stat_list = stat_list,
+		stat_base = stat_base,
+		level = character,
 	})
 end
 

@@ -1,0 +1,479 @@
+//! The Support gems window, the skill gem planner: how each support gem
+//! would change the main skill's numbers. Path of Building (in the
+//! `pob-calc` helper) tries every support gem that can support the skill
+//! in each support's place and in a socket of its own, and works out what
+//! each support there now adds (`pricer_core::gems`). It reads the PoB
+//! build only, and changes nothing in it.
+//!
+//! The window asks; the app does: [`Gems::take_asks`] are the helper's
+//! jobs, and their answers come back through [`Gems::answered`].
+
+use eframe::egui::{self, Color32, RichText, Ui};
+use pricer_core::gems::{self, Filter, GemsInfo, Place};
+use pricer_core::passives::RankBy;
+use serde_json::{Value, json};
+
+use super::panel::{BAD, MUTED, RISING};
+use crate::pob_calc::{TraderAnswer, TraderAsk};
+
+pub const WINDOW_TITLE: &str = "Support gems";
+
+/// The bit set in the id of this window's helper jobs (with
+/// [`crate::pob_calc::TRADER`], so none replaces another's).
+pub const GEMS: u64 = 1 << 60;
+
+/// A lineage support's name.
+const LINEAGE: Color32 = Color32::from_rgb(200, 120, 60);
+
+/// The most gems listed.
+const SHOWN: usize = 60;
+
+pub struct Gems {
+    pub open: bool,
+    /// PoB's answer; why not, if it couldn't.
+    info: Option<Result<GemsInfo, String>>,
+    /// The job being worked out.
+    asking: Option<u64>,
+    pub by: RankBy,
+    /// Where the listed gems go.
+    pub place: Place,
+    pub filter: Filter,
+    /// The config's choice taken in, once.
+    configured: bool,
+    /// A new choice of what to rank by, for the app to keep (`gems_rank`).
+    keep: Option<String>,
+    next: u64,
+    asks: Vec<(u64, TraderAsk)>,
+    /// Why the build can't be used (no PoB build...), from the app.
+    pub problem: Option<String>,
+}
+
+impl Gems {
+    pub fn new() -> Gems {
+        Gems {
+            open: false,
+            info: None,
+            asking: None,
+            by: RankBy::Damage,
+            place: Place::Best,
+            filter: Filter::default(),
+            configured: false,
+            keep: None,
+            next: 0,
+            asks: Vec::new(),
+            problem: None,
+        }
+    }
+
+    /// The config's choice of what to rank by, the first time.
+    pub fn configure(&mut self, config: &pricer_core::Config) {
+        if !std::mem::replace(&mut self.configured, true) {
+            self.by = rank_from(&config.gems_rank);
+        }
+    }
+
+    /// What to rank by, when it was changed: for the config.
+    pub fn take_keep(&mut self) -> Option<String> {
+        self.keep.take()
+    }
+
+    /// PoB is asked again: once at a time.
+    pub fn refresh(&mut self) {
+        if self.asking.is_some() {
+            return;
+        }
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | GEMS | self.next;
+        self.asking = Some(id);
+        self.asks.push((id, TraderAsk::Gems));
+    }
+
+    /// Whether PoB's answer is wanted and not yet asked for.
+    pub fn wants_info(&self) -> bool {
+        self.info.is_none() && self.asking.is_none() && self.problem.is_none()
+    }
+
+    pub fn build_changed(&mut self) {
+        self.info = None;
+        // The supports' places are the old build's.
+        self.place = Place::Best;
+        if self.open {
+            self.refresh();
+        }
+    }
+
+    pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
+        std::mem::take(&mut self.asks)
+    }
+
+    /// PoB answered (or didn't).
+    pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if self.asking != Some(id) {
+            return;
+        }
+        self.asking = None;
+        self.info = Some(match answer {
+            Ok(TraderAnswer::Gems(info)) => Ok(info),
+            Ok(other) => Err(format!("unexpected answer {other:?}")),
+            Err(e) => Err(e),
+        });
+        // A place that's no longer there.
+        if let (Some(Ok(info)), Place::Replacing(i)) = (&self.info, self.place)
+            && info.support_at(i).is_none()
+        {
+            self.place = Place::Best;
+        }
+    }
+
+    /// Whether nothing is being worked out (a harness's "ready").
+    pub fn settled(&self) -> bool {
+        self.asking.is_none()
+            && self.asks.is_empty()
+            && !(self.open && self.info.is_none() && self.problem.is_none())
+    }
+
+    /// The window's state, for the harness: the gems as listed.
+    pub fn state(&self) -> Value {
+        let place = match self.place {
+            Place::Best => json!("best"),
+            Place::NewSocket => json!("new"),
+            Place::Replacing(i) => json!(i),
+        };
+        let mut v = json!({
+            "open": self.open,
+            "asking": self.asking.is_some(),
+            "by": self.by.word(),
+            "place": place,
+            "above_level": self.filter.above_level,
+            "used_elsewhere": self.filter.used_elsewhere,
+            "losses": self.filter.losses,
+            "problem": self.problem,
+        });
+        match &self.info {
+            Some(Ok(info)) => {
+                let list: Vec<Value> = gems::ranked(info, &self.by, self.place, self.filter)
+                    .iter()
+                    .take(SHOWN)
+                    .map(|(c, t)| {
+                        json!({
+                            "name": c.name,
+                            "target": t.target,
+                            "gain": info.gain(&t.outcome, &self.by),
+                            "changes": info.changes(&t.outcome, &self.by)
+                                .into_iter().map(|c| c.0).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect();
+                let supports: Vec<Value> = info
+                    .supports
+                    .iter()
+                    .map(|s| {
+                        json!({
+                            "name": s.name,
+                            "index": s.index,
+                            "enabled": s.enabled,
+                            "worth": info.worth(s, &self.by),
+                        })
+                    })
+                    .collect();
+                v["skill"] = json!(info.build.main_name());
+                v["stats"] = json!(info.stat_list.iter().map(|s| &s.stat).collect::<Vec<_>>());
+                v["supports"] = json!(supports);
+                v["considered"] = json!(info.candidates.len());
+                v["listed"] = json!(list);
+            }
+            Some(Err(e)) => v["error"] = json!(e),
+            None => {}
+        }
+        v
+    }
+}
+
+/// What to rank by, from the config: damage when empty.
+fn rank_from(word: &str) -> RankBy {
+    if word.trim().is_empty() {
+        RankBy::Damage
+    } else {
+        RankBy::parse(word)
+    }
+}
+
+pub fn window(ctx: &egui::Context, g: &mut Gems) {
+    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
+        .with_title(WINDOW_TITLE)
+        .with_always_on_top()
+        .with_inner_size([620.0, 720.0])
+        .with_min_inner_size([420.0, 300.0]);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("gems"),
+        builder,
+        |ui, _class| {
+            if super::title_bar::show(ui, WINDOW_TITLE)
+                || ui.ctx().input(|i| i.viewport().close_requested())
+            {
+                g.open = false;
+                return;
+            }
+            egui::CentralPanel::default().show(ui, |ui| {
+                super::look::across(ui, |ui| contents(ui, g, f32::INFINITY))
+            });
+            super::title_bar::resize_edges(ui);
+        },
+    );
+}
+
+fn signed_pct(v: f64) -> String {
+    format!("{}{:.1}%", if v >= 0.0 { "+" } else { "-" }, v.abs())
+}
+
+/// The window's contents: in its window, or in the panel for a harness
+/// run. The list is at most `height` tall.
+pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32) {
+    if let Some(problem) = &g.problem {
+        ui.colored_label(BAD, problem);
+        return;
+    }
+    let working = g.asking.is_some();
+    let info = match &g.info {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Path of Building is trying each support gem on your skill...");
+            });
+            return;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            if ui.button("Try again").clicked() {
+                g.info = None;
+                g.refresh();
+            }
+            return;
+        }
+        Some(Ok(info)) => info,
+    };
+    let skill = info.build.main_name().unwrap_or("the build's main skill");
+    let whose = if info.build.minion { "'s minion" } else { "" };
+    ui.label(
+        RichText::new(format!(
+            "How each support gem would change {skill}{whose}, by Path of Building's numbers \
+             for your PoB build. The skill is the one picked on the price panel (or the \
+             build's main skill)."
+        ))
+        .color(MUTED),
+    );
+    let mut ask_again = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Rank by");
+        let before = g.by.clone();
+        let shown = match &g.by {
+            RankBy::Stat(stat) => info.stat_label(stat).to_owned(),
+            other => other.label().to_owned(),
+        };
+        egui::ComboBox::from_id_salt("gems-rank")
+            .selected_text(shown)
+            .height(400.0)
+            .show_ui(ui, |ui| {
+                for by in [RankBy::Damage, RankBy::Both, RankBy::Defence] {
+                    let label = by.label().to_owned();
+                    ui.selectable_value(&mut g.by, by, label);
+                }
+                ui.separator();
+                for s in &info.stat_list {
+                    ui.selectable_value(&mut g.by, RankBy::Stat(s.stat.clone()), &s.label);
+                }
+            })
+            .response
+            .on_hover_text(
+                "Damage: your skill's DPS. Below the line, any stat Path of Building counts \
+                 that some support gem changes, such as Poison DPS or Bleed DPS.",
+            );
+        if g.by != before {
+            g.keep = Some(g.by.word().to_owned());
+        }
+        ui.label("put");
+        let place_text = |place: Place| match place {
+            Place::Best => "where each does best".to_owned(),
+            Place::NewSocket => "in a new socket".to_owned(),
+            Place::Replacing(i) => info.place_text(i),
+        };
+        egui::ComboBox::from_id_salt("gems-place")
+            .selected_text(place_text(g.place))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut g.place, Place::Best, place_text(Place::Best));
+                for s in info.supports.iter().filter(|s| s.enabled) {
+                    let p = Place::Replacing(s.index);
+                    ui.selectable_value(&mut g.place, p, place_text(p));
+                }
+                ui.selectable_value(&mut g.place, Place::NewSocket, place_text(Place::NewSocket));
+            })
+            .response
+            .on_hover_text(
+                "Where each gem is tried: in place of one of your supports, or in a socket \
+                 of its own (if your skill gem has one free). A gem of the same family as \
+                 one of your supports (Brutality I and II) only goes in its place.",
+            );
+        if working {
+            ui.spinner();
+        } else if ui
+            .button("Work out again")
+            .on_hover_text(
+                "Ask Path of Building again (it does on its own when the build is saved)",
+            )
+            .clicked()
+        {
+            ask_again = true;
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut g.filter.above_level, "Above your level")
+            .on_hover_text("Gems that need a higher character level than the build's");
+        ui.checkbox(&mut g.filter.used_elsewhere, "Used by other skills")
+            .on_hover_text(
+                "Gems another of your skills has (or one of their family): each support gem \
+             goes in one skill only, so taking it means moving it",
+            );
+        ui.checkbox(&mut g.filter.losses, "Losses too")
+            .on_hover_text("Gems that make it worse are listed too, last");
+    });
+    super::look::separator(ui);
+    // The supports now, and what each adds.
+    let weak = gems::weakest_first(info, &g.by);
+    if !info.supports.is_empty() {
+        ui.label(RichText::new("Your supports, and what each adds now").strong());
+        for s in &info.supports {
+            ui.horizontal_wrapped(|ui| {
+                let colour = if s.lineage {
+                    LINEAGE
+                } else {
+                    ui.visuals().text_color()
+                };
+                ui.label(RichText::new(&s.name).color(colour));
+                if !s.enabled {
+                    ui.label(RichText::new("turned off in PoB").color(MUTED));
+                    return;
+                }
+                match weak.iter().find(|(w, _)| w.index == s.index) {
+                    Some((_, worth)) => {
+                        ui.label(RichText::new(signed_pct(*worth)).color(if *worth >= 0.0 {
+                            RISING
+                        } else {
+                            BAD
+                        }));
+                    }
+                    None => {
+                        ui.label(RichText::new("not worked out").color(MUTED));
+                    }
+                }
+                if weak.len() > 1 && weak.first().is_some_and(|(w, _)| w.index == s.index) {
+                    ui.label(RichText::new("the least").color(MUTED))
+                        .on_hover_text("The first to swap out, by what you rank by");
+                }
+            });
+        }
+        super::look::separator(ui);
+    }
+    let list = gems::ranked(info, &g.by, g.place, g.filter);
+    if list.is_empty() {
+        ui.label(format!(
+            "No support gem {} adds to {skill} by what you rank by{}.",
+            match g.place {
+                Place::Best => "tried".to_owned(),
+                Place::NewSocket => "in a new socket".to_owned(),
+                Place::Replacing(i) => info.place_text(i),
+            },
+            if g.filter.above_level && g.filter.used_elsewhere {
+                ""
+            } else {
+                " (with these filters)"
+            }
+        ));
+    }
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for (i, (c, t)) in list.iter().take(SHOWN).enumerate() {
+                let colour = if c.lineage {
+                    LINEAGE
+                } else {
+                    ui.visuals().text_color()
+                };
+                let row = ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("{}.", i + 1)).color(MUTED));
+                    ui.label(RichText::new(&c.name).color(colour).strong());
+                    if g.place == Place::Best {
+                        ui.label(RichText::new(info.place_text(t.target)).color(MUTED));
+                    }
+                    for (text, good) in info.changes(&t.outcome, &g.by) {
+                        ui.label(RichText::new(text).color(if good { RISING } else { BAD }));
+                    }
+                    if let Some(other) = &c.used_by {
+                        ui.label(RichText::new(format!("on {other}")).small().color(MUTED));
+                    }
+                    if let Some(l) = c.level_required.filter(|l| info.level.is_some_and(|me| *l > me)) {
+                        ui.label(RichText::new(format!("level {l}")).small().color(BAD));
+                    }
+                });
+                row.response.on_hover_ui(|ui| {
+                    ui.label(RichText::new(&c.name).color(colour).strong());
+                    let mut about = Vec::new();
+                    if c.lineage {
+                        about.push("Lineage support".to_owned());
+                    }
+                    if let Some(tags) = c.tags.as_deref().filter(|t| !t.is_empty()) {
+                        about.push(tags.to_owned());
+                    }
+                    if let Some(l) = c.level_required {
+                        about.push(format!("needs level {l}"));
+                    }
+                    if !about.is_empty() {
+                        ui.label(RichText::new(about.join(", ")).color(MUTED));
+                    }
+                    if let Some(d) = c.description.as_deref().filter(|d| !d.is_empty()) {
+                        ui.label(d);
+                    }
+                    if let Some(other) = &c.used_by {
+                        ui.label(
+                            RichText::new(format!(
+                                "{other} has it (or one of its family): a support gem goes in one skill only"
+                            ))
+                            .color(MUTED),
+                        );
+                    }
+                    super::look::separator(ui);
+                    ui.label(RichText::new(info.place_text(t.target)).color(MUTED));
+                    if let Some(text) = info.dps_before_after(&t.outcome) {
+                        ui.label(text);
+                    }
+                    let lines: Vec<_> = gems::useful_lines(&t.outcome).collect();
+                    if !lines.is_empty() {
+                        super::look::separator(ui);
+                        for line in lines {
+                            ui.label(RichText::new(&line.text).color(if line.good {
+                                RISING
+                            } else {
+                                BAD
+                            }));
+                        }
+                    }
+                    if g.place == Place::Best && c.tries.len() > 1 {
+                        super::look::separator(ui);
+                        ui.label(RichText::new("Elsewhere:").color(MUTED));
+                        for other in c.tries.iter().filter(|o| o.target != t.target) {
+                            let change = info
+                                .changes(&other.outcome, &g.by)
+                                .into_iter()
+                                .next()
+                                .map_or_else(|| "no change".to_owned(), |c| c.0);
+                            ui.label(format!("  {}: {change}", info.place_text(other.target)));
+                        }
+                    }
+                });
+            }
+        });
+    // The old list stays until PoB's new answer comes.
+    if ask_again {
+        g.refresh();
+    }
+}

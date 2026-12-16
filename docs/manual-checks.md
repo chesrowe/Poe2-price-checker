@@ -944,6 +944,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       alt-tabbing away closes it; clicking in the window leaves the game
       with the keyboard (P still closes the tree).
 
+### Support gems (the skill gem planner)
+
+- [ ] (Harness, `gems`) The window lists support gems for the fixture
+      build's main skill, every one tried once Losses too is ticked.
+      Needs PoB.
+- [ ] (By hand, `the_installed_pob_plans_support_gems`) PoB says what the
+      fixture skill's Brutality I adds, tries Brutality's family only in
+      its place, and keeps nothing.
+- [ ] `poe2-pricer gems` on your own build: the top gems' DPS changes
+      match PoB's own gem list sorted by DPS (hover a gem in PoB's
+      support slot) for the same skill, and the time printed is bearable.
+
 ### The Trader (Path of Building's "Trade for these items")
 
 - [ ] (Harness, `trader`) The Trader lists the fixture build's slots;

@@ -173,7 +173,7 @@ pub struct NextPassive {
 
 /// A map, or `[]`: PoB's JSON writer can't tell an empty Lua table that
 /// was meant as a map from a list.
-fn map_or_empty_list<'de, D>(d: D) -> Result<BTreeMap<String, f64>, D::Error>
+pub(crate) fn map_or_empty_list<'de, D>(d: D) -> Result<BTreeMap<String, f64>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {

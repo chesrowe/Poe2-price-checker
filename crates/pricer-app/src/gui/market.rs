@@ -172,6 +172,8 @@ pub enum MarketUse {
     Trader,
     /// Open or close the Next passives window.
     Passives,
+    /// Open or close the Support gems window (the skill gem planner).
+    Gems,
     /// Open the Settings (the gear in the Market window's title bar).
     Settings,
 }
@@ -803,6 +805,16 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             .clicked()
         {
             used = Some(MarketUse::Passives);
+        }
+        if ui
+            .button("Support gems")
+            .on_hover_text(
+                "How each support gem would change your skill's DPS, by Path of Building's \
+                 numbers for your PoB build",
+            )
+            .clicked()
+        {
+            used = Some(MarketUse::Gems);
         }
     });
     ui.add(

@@ -17,6 +17,7 @@ pub mod drivers;
 pub mod estimate;
 pub mod filler;
 pub mod game_data;
+pub mod gems;
 pub mod history;
 pub mod item;
 pub mod items;

@@ -14,6 +14,7 @@ mod campaign;
 mod capture;
 mod clip;
 mod craft;
+mod gems;
 mod harness;
 mod look;
 mod market;
@@ -190,6 +191,7 @@ struct MenuIds {
     campaign: MenuId,
     trader: MenuId,
     passives: MenuId,
+    gems: MenuId,
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
@@ -255,6 +257,12 @@ struct App {
     passives_iconed: bool,
     /// The build its list is of: its file and when it was saved.
     passives_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    /// The Support gems window (the skill gem planner): PoB's numbers
+    /// for each support gem on the main skill.
+    gems: gems::Gems,
+    gems_iconed: bool,
+    /// The build its list is of: its file and when it was saved.
+    gems_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     /// The tree's state last followed: the window opens and closes only
     /// when it changes, so it can still be opened and closed by hand.
     tree_was_open: bool,
@@ -370,6 +378,7 @@ impl App {
                 campaign: none(),
                 trader: none(),
                 passives: none(),
+                gems: none(),
                 settings: none(),
                 reload: none(),
                 logs: none(),
@@ -430,6 +439,9 @@ impl App {
             passives: passives::Passives::new(),
             passives_iconed: false,
             passives_build: None,
+            gems: gems::Gems::new(),
+            gems_iconed: false,
+            gems_build: None,
             tree_was_open: false,
             checked_items: CheckedItems::default(),
             session,
@@ -866,6 +878,8 @@ impl App {
             self.trader.open = !self.trader.open;
         } else if *id == self.menu.passives {
             self.passives.open = !self.passives.open;
+        } else if *id == self.menu.gems {
+            self.gems.open = !self.gems.open;
         }
     }
 
@@ -1090,6 +1104,16 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Gems) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(gems::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            gems::contents(ui, &mut self.gems, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Passives) {
@@ -1670,7 +1694,9 @@ impl eframe::App for App {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique(panel::FORCE_FILLER_TOOLTIP), true));
         }
         while let Ok((id, answer)) = self.calc.trader_answers.try_recv() {
-            if id & passives::PASSIVES != 0 {
+            if id & gems::GEMS != 0 {
+                self.gems.answered(id, answer);
+            } else if id & passives::PASSIVES != 0 {
                 self.passives.answered(id, answer);
             } else {
                 self.trader.answered(id, answer);
@@ -1755,6 +1781,7 @@ impl eframe::App for App {
                     Content::Campaign => self.campaign.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Passives => self.passives.settled(),
+                    Content::Gems => self.gems.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -1780,6 +1807,7 @@ impl eframe::App for App {
         self.show_campaign(&ctx);
         self.show_trader(&ctx);
         self.show_passives(&ctx);
+        self.show_gems(&ctx);
 
         self.show_settings(&ctx);
     }
@@ -1893,6 +1921,83 @@ impl App {
             && let Some(window) = win::find(trader::WINDOW_TITLE)
         {
             self.trader_iconed = win::use_exe_icon(window);
+        }
+    }
+
+    /// The Support gems window, while open (in the panel for a harness
+    /// run): asked again when the build is saved.
+    fn show_gems(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        self.gems.configure(&config);
+        if let Some(rank) = self.gems.take_keep() {
+            self.change_config("what Support gems ranks by", |c| {
+                c.gems_rank = rank.clone();
+            });
+        }
+        if !self.gems.open {
+            self.gems_iconed = false;
+        } else {
+            let build = self.pob.current(&config.pob_build);
+            match (build, self.pob.path().map(std::path::Path::to_owned)) {
+                (Some(_), Some(path)) => {
+                    self.gems.problem = None;
+                    let now = Some((path, self.pob.saved()));
+                    if self.gems_build != now {
+                        let first = self.gems_build.is_none();
+                        self.gems_build = now;
+                        if !first {
+                            self.gems.build_changed();
+                        }
+                    }
+                    if self.gems.wants_info() {
+                        self.gems.refresh();
+                    }
+                }
+                _ => {
+                    self.gems.problem = Some(format!(
+                        "{}: save a build in Path of Building, or name one in Settings (pob_build).",
+                        self.pob
+                            .problem
+                            .clone()
+                            .unwrap_or_else(|| "No Path of Building build".into())
+                    ));
+                }
+            }
+        }
+        let asks = self.gems.take_asks();
+        if !asks.is_empty() {
+            match self.gems_build.clone() {
+                Some((build, _)) => {
+                    for (id, ask) in asks {
+                        self.calc.ask(crate::pob_calc::Job {
+                            id,
+                            pob_dir: config.pob_dir.clone(),
+                            calc_dir: self.paths.cache_dir.join("pob-calc"),
+                            build: build.clone(),
+                            item: None,
+                            skill: config.pob_skill.clone(),
+                            trader: Some(ask),
+                        });
+                    }
+                }
+                None => {
+                    for (id, _) in asks {
+                        self.gems
+                            .answered(id, Err("no Path of Building build".into()));
+                    }
+                }
+            }
+        }
+        // A preview or harness run shows it in the panel.
+        if !self.gems.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        gems::window(ctx, &mut self.gems);
+        if let Some(window) = win::find(gems::WINDOW_TITLE) {
+            win::set_styles(window, true);
+            if !self.gems_iconed {
+                self.gems_iconed = win::use_exe_icon(window);
+            }
         }
     }
 
@@ -2203,6 +2308,7 @@ impl App {
             market::MarketUse::Seen => self.market.seen(),
             market::MarketUse::Trader => self.trader.open = !self.trader.open,
             market::MarketUse::Passives => self.passives.open = !self.passives.open,
+            market::MarketUse::Gems => self.gems.open = !self.gems.open,
             market::MarketUse::Settings => self.open_settings(),
             market::MarketUse::StopLive(id) => {
                 self.worker.stop_live(id);
@@ -2901,6 +3007,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let campaign = MenuItem::new("Campaign tracker", true, None);
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
     let passives = MenuItem::new("Next passives (PoB)", true, None);
+    let gems = MenuItem::new("Support gems (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
@@ -2914,6 +3021,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &campaign,
         &trader,
         &passives,
+        &gems,
         &settings,
         &reload,
         &logs,
@@ -2929,6 +3037,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         campaign: campaign.id().clone(),
         trader: trader.id().clone(),
         passives: passives.id().clone(),
+        gems: gems.id().clone(),
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),

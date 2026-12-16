@@ -8,6 +8,7 @@ mod craft_data;
 mod game_data;
 mod game_log;
 mod game_ui;
+mod gems;
 #[cfg(windows)]
 mod gui;
 mod icons;
@@ -294,6 +295,31 @@ enum Command {
         /// List small passives too.
         #[arg(long)]
         small: bool,
+        /// How many to list.
+        #[arg(long, default_value_t = 25)]
+        top: usize,
+        /// Print it as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The skill gem planner (Windows): the main skill's supports and what
+    /// each adds, then each support gem that can support it, by what Path
+    /// of Building says it would change, best first. Only the PoB build is
+    /// read; nothing is changed in it.
+    Gems {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// What to rank by: damage, both, defence, or one of Path of
+        /// Building's stats (PoisonDPS, BleedDPS...); default: the
+        /// config's gems_rank.
+        #[arg(long)]
+        by: Option<String>,
+        /// List every gem: above the character's level, used by other
+        /// skills, and losses too.
+        #[arg(long)]
+        all: bool,
         /// How many to list.
         #[arg(long, default_value_t = 25)]
         top: usize,
@@ -594,6 +620,31 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 depth,
                 by,
                 small,
+                top,
+                json,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Gems {
+            file,
+            by,
+            all,
+            top,
+            json,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            let word = by.unwrap_or_else(|| config.gems_rank.clone());
+            let by = if word.trim().is_empty() {
+                pricer_core::passives::RankBy::Damage
+            } else {
+                pricer_core::passives::RankBy::parse(&word)
+            };
+            gems::run(gems::Request {
+                config,
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                by,
+                all,
                 top,
                 json,
             })?;
