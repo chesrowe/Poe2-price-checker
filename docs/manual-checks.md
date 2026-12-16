@@ -848,7 +848,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game: a unique that only drops from a boss isn't listed as
       chanceable (the list is every unique on the base; the game's files
       don't say which are boss-only). Not automated.
-- [ ] (Harness, `craft_vaal_desecrate`) Abyss and corruption: a Gnawed
+- [x] (Harness, `craft_vaal_desecrate`, 2026-12-16, with the whole suite: 76 of 76) Abyss and corruption: a Gnawed
       bone refuses a level 80 ring; a Preserved Collarbone adds an
       Unrevealed modifier (side picked); the Well of Souls rolls three
       options, the one picked is marked Desecrated; a Vaal Orb lists its
