@@ -422,6 +422,12 @@ and you pick the outcome or press Roll. A removed or fractured modifier is
 picked the same way (Roll takes each as equally likely); a Divine Orb lets
 you set each value. Undo and Start over take steps back.
 
+An Orb of Chance (on a Normal item) lists the uniques made on its base,
+with their pictures, and Destroyed: you pick which happened (the game
+keeps the odds on its servers, so there is no Roll). A unique is shown by
+its name and priced by poe.ninja like any unique; its own modifiers aren't
+simulated. A destroyed item takes nothing more; Undo brings it back.
+
 Omens sit under the orbs, as their pictures with the game's own text on
 hover: click one to make it active (the other side's omen of the same orb
 gives way), and it changes the next orb of its kind, then is used up. All

@@ -815,6 +815,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       mods unmatched: essence and desecrated ones, and values or bases that
       1.0 changed (crossbow attack speed, +7 projectile levels, bow flat
       crit, wand chaos damage). They show as "not in the base's pool".
+- [ ] (Harness, `craft_chance`) Orb of Chance: on a Normal Iron Ring
+      it lists the ring's uniques and Destroyed; a unique picked makes the
+      item that unique (logged, named in the header); Undo takes it back;
+      Destroyed leaves an item nothing can be used on, its price "nothing".
+      Needs the game's files.
+- [ ] In game: a unique that only drops from a boss isn't listed as
+      chanceable (the list is every unique on the base; the game's files
+      don't say which are boss-only). Not automated.
 - [ ] Real 1.0 endgame rares (weapons above all) open with every mod
       matched: needs copies from the game.
 - [ ] Judgement: do the chances look like Craft of Exile's own simulator

@@ -1,0 +1,10 @@
+Item Class: Rings
+Rarity: Normal
+Iron Ring
+--------
+Requires: Level 8
+--------
+Item Level: 80
+--------
+{ Implicit Modifier — Attack, Physical }
+Adds 1 to 4 Physical Damage to Attacks (implicit)

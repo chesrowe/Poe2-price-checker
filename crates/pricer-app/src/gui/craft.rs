@@ -37,6 +37,7 @@ const CRAFTED: Color32 = Color32::from_rgb(184, 218, 242);
 /// The ground of the game's item tooltips.
 const TOOLTIP_GROUND: Color32 = Color32::from_rgb(10, 8, 7);
 const MAGIC: Color32 = Color32::from_rgb(136, 136, 255);
+const UNIQUE: Color32 = Color32::from_rgb(175, 96, 37);
 
 /// What was loaded for the simulator.
 pub struct Loaded {
@@ -168,6 +169,9 @@ pub struct Craft {
     art_asked: bool,
     /// The omens' pictures were (their names come with the data).
     omen_art_asked: bool,
+    /// The base whose uniques' pictures were asked for (an Orb of Chance's
+    /// list shows them).
+    unique_art_base: Option<String>,
     /// Prices of the item as it has been, by the item (the checked item's
     /// JSON): going back to a state shows its price again, unasked.
     prices: HashMap<String, Priced>,
@@ -208,6 +212,7 @@ impl Craft {
             tiers: HashMap::new(),
             art_asked: false,
             omen_art_asked: false,
+            unique_art_base: None,
             prices: HashMap::new(),
             changed_at: Instant::now(),
             next_price: 1,
@@ -231,6 +236,10 @@ impl Craft {
     fn pob_due(&self) -> Option<String> {
         let o = self.opened.as_ref().filter(|o| o.slotted)?;
         if !self.open || o.session.ask() != Ask::Orb {
+            return None;
+        }
+        // A unique's mods aren't simulated, so PoB would see none.
+        if o.session.item.destroyed || o.session.item.unique.is_some() {
             return None;
         }
         let text = item_copy(o);
@@ -300,7 +309,7 @@ impl Craft {
             return None;
         };
         let o = self.opened.as_ref()?;
-        if o.session.ask() != Ask::Orb {
+        if o.session.ask() != Ask::Orb || o.session.item.destroyed {
             return None;
         }
         let entries = l.kit.entries(&o.pool);
@@ -356,6 +365,17 @@ impl Craft {
                     .iter()
                     .chain(&l.kit.data.essences)
                     .filter_map(|o| item_art(&o.name).map(str::to_owned)),
+            );
+        }
+        if let Some(o) = &self.opened
+            && self.unique_art_base.as_deref() != Some(o.session.base.name.as_str())
+        {
+            self.unique_art_base = Some(o.session.base.name.clone());
+            arts.extend(
+                o.session
+                    .chance_uniques()
+                    .into_iter()
+                    .filter_map(|n| item_art(n).map(str::to_owned)),
             );
         }
         (!arts.is_empty()).then_some(arts)
@@ -447,6 +467,9 @@ impl Craft {
                 "base": s.base.name,
                 "item_level": s.item.item_level,
                 "rarity": session::rarity_name(s.item.rarity),
+                "unique": s.item.unique,
+                "destroyed": s.item.destroyed,
+                "chance_uniques": s.chance_uniques(),
                 "ask": format!("{:?}", s.ask()),
                 "orb": s.orb.map(Orb::name),
                 "using": s.using(),
@@ -472,6 +495,7 @@ impl Craft {
             Now::Asking => serde_json::json!("asking"),
             Now::Done(p) => p.json(),
             Now::Failed(e) => serde_json::json!({ "failed": e }),
+            Now::Destroyed => serde_json::json!("destroyed"),
         };
         serde_json::json!({
             "open": self.open,
@@ -522,6 +546,8 @@ enum Now {
     Asking,
     Done(Price),
     Failed(String),
+    /// An Orb of Chance destroyed it.
+    Destroyed,
 }
 
 impl Craft {
@@ -539,6 +565,9 @@ impl Craft {
         let Some(o) = &self.opened else {
             return Now::Midway;
         };
+        if o.session.item.destroyed {
+            return Now::Destroyed;
+        }
         let Some(item) = self.checked() else {
             return Now::Midway;
         };
@@ -639,6 +668,9 @@ fn price_box(ui: &mut Ui, icons: &mut Icons, found: Option<&Result<Price, String
             }
             Now::Failed(e) => {
                 ui.label(RichText::new(e).small().color(BAD));
+            }
+            Now::Destroyed => {
+                ui.label(RichText::new("nothing: the item was destroyed").color(BAD));
             }
         }
     });
@@ -784,6 +816,9 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
                 changed = true;
             }
         }
+        Ask::Chance => {
+            changed |= chance_list(ui, o, kit, &entries, icons);
+        }
         Ask::Reroll => {
             ui.label("Divine Orb: set each value above, or roll them all.");
             ui.horizontal(|ui| {
@@ -837,6 +872,7 @@ fn item_box(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> 
         orbs::Rarity::Normal => item::Rarity::Normal,
         orbs::Rarity::Magic => item::Rarity::Magic,
         orbs::Rarity::Rare => item::Rarity::Rare,
+        orbs::Rarity::Unique => item::Rarity::Unique,
     };
     look::with_dress(ui, &rarity, |ui| {
         egui::Frame::new()
@@ -858,6 +894,23 @@ fn item_box(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> 
                     }
                     ui.label(RichText::new(facts).color(MUTED));
                     look::separator(ui);
+                    if s.item.destroyed {
+                        ui.label(
+                            RichText::new("Destroyed by the Orb of Chance (Undo takes it back)")
+                                .color(BAD),
+                        );
+                        return false;
+                    }
+                    if s.item.unique.is_some() {
+                        ui.label(
+                            RichText::new(
+                                "Its modifiers aren't simulated: it is priced by its name",
+                            )
+                            .small()
+                            .color(MUTED),
+                        );
+                        return false;
+                    }
                     item_mods(ui, o, kit, entries)
                 })
                 .inner
@@ -897,6 +950,9 @@ fn pob_line(ui: &mut Ui, o: &Opened, pob: &CraftPob) -> Option<String> {
 /// base ("Glinting Crone Knife of the Pupil"); a rare one's (made up in
 /// game) isn't known, so its base.
 fn item_name(s: &Session) -> String {
+    if let Some(name) = &s.item.unique {
+        return name.clone();
+    }
     if s.item.rarity != orbs::Rarity::Magic {
         return s.base.name.clone();
     }
@@ -1044,7 +1100,7 @@ fn item_mods(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) ->
 fn slots(s: &Session) -> (usize, usize, usize) {
     let count = |a| s.item.mods.iter().filter(|m| m.affix == a).count();
     let room = match s.item.rarity {
-        orbs::Rarity::Normal => 0,
+        orbs::Rarity::Normal | orbs::Rarity::Unique => 0,
         r => pool::slots(r == orbs::Rarity::Rare),
     };
     (count(Affix::Prefix), count(Affix::Suffix), room)
@@ -1067,6 +1123,7 @@ fn orb_does(kind: OrbKind) -> &'static str {
         OrbKind::Annulment => "Removes a modifier",
         OrbKind::Divine => "Rolls the modifiers' values again",
         OrbKind::Fracturing => "Fractures a modifier of a Rare item with at least four",
+        OrbKind::Chance => "Makes a Normal item one of the uniques of its base, or destroys it",
     }
 }
 
@@ -1486,6 +1543,47 @@ fn tier_marks(
 
 /// The mods the Add step can add, with Craft of Exile's estimated chance
 /// of each; one is picked, or rolled by the weights.
+/// An Orb of Chance's outcome, picked: each unique made on the base (its
+/// picture beside it), or the item destroyed. The game keeps which and how
+/// likely on its servers, so there is no roll.
+fn chance_list(
+    ui: &mut Ui,
+    o: &mut Opened,
+    kit: &Kit,
+    entries: &[pool::Entry],
+    icons: &mut Icons,
+) -> bool {
+    let uniques = o.session.chance_uniques();
+    ui.label(if uniques.is_empty() {
+        "Orb of Chance: no unique is made on this base, so it can only destroy the item."
+            .to_owned()
+    } else {
+"Orb of Chance: pick what it made. The odds aren't known (the game keeps them on its servers), and a unique that only drops from a boss can't be made this way.".to_owned()
+    });
+    let mut picked: Option<Option<&str>> = None;
+    for name in &uniques {
+        ui.horizontal(|ui| {
+            if let Some(t) = item_art(name).and_then(|art| icons.item(ui.ctx(), art)) {
+                ui.add(egui::Image::new(&t).fit_to_exact_size(egui::vec2(24.0, 24.0)));
+            }
+            if ui.button(RichText::new(*name).color(UNIQUE)).clicked() {
+                picked = Some(Some(name));
+            }
+        });
+    }
+    if ui
+        .button(RichText::new("Destroyed").color(BAD))
+        .on_hover_text("The orb failed: the item is gone")
+        .clicked()
+    {
+        picked = Some(None);
+    }
+    match picked {
+        Some(outcome) => o.session.chance(outcome, &kit.data, entries).is_ok(),
+        None => false,
+    }
+}
+
 fn add_list(
     ui: &mut Ui,
     o: &mut Opened,

@@ -92,6 +92,8 @@ pub fn from_parsed<'a>(
             rarity,
             mods,
             corrupted: item.flags.corrupted,
+            unique: None,
+            destroyed: false,
         },
         base,
     ))
@@ -262,8 +264,16 @@ pub fn copy_text(copied: &str, item: &CraftItem) -> String {
             Rarity::Normal => "Normal",
             Rarity::Magic => "Magic",
             Rarity::Rare => "Rare",
+            Rarity::Unique => "Unique",
         }
     ));
+    if let Some(name) = item
+        .unique
+        .as_deref()
+        .filter(|_| item.rarity == Rarity::Unique)
+    {
+        head.push(name.to_owned());
+    }
     if item.rarity == Rarity::Rare {
         // A rare's own name, kept from a rare copy (its last line is the base).
         let was_rare = header.iter().any(|l| l.trim() == "Rarity: Rare");
@@ -332,6 +342,29 @@ mod tests {
     }
 
     #[test]
+    fn a_chanced_unique_is_copied_by_its_name() {
+        let copied = include_str!("../../../../fixtures/items/craft_magic_iron_ring.txt");
+        let item = CraftItem {
+            base: "Iron Ring".into(),
+            item_level: 80,
+            rarity: Rarity::Unique,
+            mods: Vec::new(),
+            corrupted: false,
+            unique: Some("Blackheart".into()),
+            destroyed: false,
+        };
+        let text = copy_text(copied, &item);
+        assert!(
+            text.starts_with("Item Class: Rings\nRarity: Unique\nBlackheart\nIron Ring\n"),
+            "{text}"
+        );
+        let parsed = parse(&text).expect("parses");
+        assert_eq!(parsed.rarity, crate::item::Rarity::Unique);
+        assert_eq!(parsed.name, "Blackheart");
+        assert_eq!(parsed.base_type.as_deref(), Some("Iron Ring"));
+    }
+
+    #[test]
     fn a_magic_ring_made_rare_is_copied_with_its_new_mods() {
         let copied = include_str!("../../../../fixtures/items/craft_magic_iron_ring.txt");
         let item = CraftItem {
@@ -344,6 +377,8 @@ mod tests {
                 item_mod(Affix::Suffix, "of the Seal", &["+30% to Cold Resistance"]),
             ],
             corrupted: false,
+            unique: None,
+            destroyed: false,
         };
         let text = copy_text(copied, &item);
         assert_eq!(
@@ -395,6 +430,8 @@ mod tests {
                 item_mod(Affix::Suffix, "of Acclaim", &["18% increased Attack Speed"]),
             ],
             corrupted: true,
+            unique: None,
+            destroyed: false,
         };
         let text = copy_text(copied, &item);
         assert!(
@@ -436,6 +473,8 @@ mod tests {
             rarity: Rarity::Normal,
             mods: Vec::new(),
             corrupted: false,
+            unique: None,
+            destroyed: false,
         };
         let text = copy_text(copied, &normal);
         assert!(text.starts_with("Item Class: Rings\nRarity: Normal\nIron Ring\n"));
