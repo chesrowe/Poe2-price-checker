@@ -37,6 +37,8 @@ struct Known {
     tracker: Tracker,
     /// A tick by hand to keep.
     dirty: bool,
+    /// The window opened: ask GGG for the character again.
+    ask: bool,
 }
 
 pub struct Campaign {
@@ -45,6 +47,8 @@ pub struct Campaign {
     pub hide_done: bool,
     known: Arc<Mutex<Known>>,
     started: bool,
+    /// Whether the window was open last frame.
+    was_open: bool,
 }
 
 impl Campaign {
@@ -58,6 +62,7 @@ impl Campaign {
                 ..Known::default()
             })),
             started: false,
+            was_open: false,
         }
     }
 
@@ -85,6 +90,15 @@ impl Campaign {
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "the campaign tracker didn't start");
         }
+    }
+
+    /// Called every frame: the window just opened asks GGG for the
+    /// character again, so a bonus just used shows.
+    pub fn notice_open(&mut self) {
+        if self.open && !self.was_open {
+            self.known.lock().unwrap().ask = true;
+        }
+        self.was_open = self.open;
     }
 
     /// Nothing more to wait for: the data and the log are read (or can't be).
@@ -154,9 +168,6 @@ impl Campaign {
     }
 }
 
-/// The least time between two asks of GGG for the character.
-const ASK_EVERY: std::time::Duration = std::time::Duration::from_secs(90);
-
 /// Ticks by hand from the window's copy, for the characters still kept.
 fn share_ticks(from: &Tracker, to: &mut Tracker) {
     for c in &from.characters {
@@ -202,8 +213,9 @@ fn follow(
     let quests_file = crate::campaign::passives_file(cache_dir);
     let mut quests_seen = None;
     // GGG is asked for the character playing as it starts, then after
-    // each change of area, at most every [`ASK_EVERY`].
-    let mut asked: Option<(std::time::Instant, Option<String>)> = None;
+    // each change of area, a while in one, or the window opening
+    // (`campaign::Asks`).
+    let mut asks = crate::campaign::Asks::default();
     {
         let mut k = known.lock().unwrap();
         k.data = Some(Arc::clone(&data));
@@ -248,11 +260,12 @@ fn follow(
         if let (Some(contact), Some(name), false) =
             (&contact, tracker.current.clone(), tracker.logged_in)
         {
-            let due = asked
-                .as_ref()
-                .is_none_or(|(when, area)| *area != tracker.area && when.elapsed() >= ASK_EVERY);
-            if due && crate::pob_import::signed_in(cache_dir) {
-                asked = Some((std::time::Instant::now(), tracker.area.clone()));
+            if std::mem::take(&mut known.lock().unwrap().ask) {
+                asks.want();
+            }
+            if crate::pob_import::signed_in(cache_dir)
+                && asks.due(std::time::Instant::now(), tracker.area.as_deref())
+            {
                 match crate::pob_import::fetch_character(contact, cache_dir, &name) {
                     Ok(character) => {
                         if let Err(e) = crate::campaign::save_passives(cache_dir, &character) {

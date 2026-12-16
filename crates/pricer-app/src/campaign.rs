@@ -7,6 +7,7 @@
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use pricer_bundle::{GameFiles, campaign_tables};
@@ -363,6 +364,48 @@ pub fn run(
     Ok(())
 }
 
+/// When the tracker asks GGG for the character playing (its passives: the
+/// bonuses used, which the game's log no longer tells).
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Default)]
+pub struct Asks {
+    /// The last ask: when, and the area the player was in.
+    last: Option<(Instant, Option<String>)>,
+    /// Asked for (the Campaign window opened): the next ask goes as soon
+    /// as [`ASK_EVERY`] allows.
+    wanted: bool,
+}
+
+/// The least time between two asks.
+pub const ASK_EVERY: Duration = Duration::from_secs(90);
+
+/// How long the player can stay in one area before the tracker asks again.
+pub const ASK_AGAIN: Duration = Duration::from_secs(5 * 60);
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Asks {
+    /// Whether to ask now, the player being in `area`; if so, it counts as
+    /// asked.
+    pub fn due(&mut self, now: Instant, area: Option<&str>) -> bool {
+        // A bonus is used in an area (the Clan Relics' stone), and the log
+        // doesn't say so: a new area asks, and so does staying a while.
+        let due = self.last.as_ref().is_none_or(|(when, was)| {
+            let since = now.saturating_duration_since(*when);
+            since >= ASK_AGAIN || (since >= ASK_EVERY && (self.wanted || was.as_deref() != area))
+        });
+        if due {
+            self.last = Some((now, area.map(str::to_owned)));
+            self.wanted = false;
+        }
+        due
+    }
+
+    /// The window opened: ask again soon, wherever the player is.
+    pub fn want(&mut self) {
+        self.wanted = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -463,5 +506,49 @@ mod tests {
         std::fs::write(&log, "").unwrap();
         assert!(catch_up(&mut again, &data, &log).unwrap().is_empty());
         assert_eq!(again.log_pos, 0);
+    }
+
+    /// Ches put both Clan Relics in on 2026-12-16 and stayed in the area:
+    /// the tracker had asked GGG as they came in, and didn't again until
+    /// they left, so the Clan Relics stayed unticked.
+    #[test]
+    fn a_bonus_used_without_leaving_the_area_is_asked_about() {
+        let start = Instant::now();
+        let mut asks = Asks::default();
+        assert!(asks.due(start, Some("G2_6")), "the first ask");
+        assert!(!asks.due(start + Duration::from_secs(30), Some("G2_6")));
+        assert!(
+            !asks.due(start + Duration::from_secs(60), Some("G2_7")),
+            "not again before {ASK_EVERY:?}"
+        );
+        assert!(
+            asks.due(start + Duration::from_secs(100), Some("G2_7")),
+            "a new area"
+        );
+        let later = start + Duration::from_secs(100);
+        assert!(!asks.due(later + Duration::from_secs(60), Some("G2_7")));
+        assert!(
+            asks.due(later + ASK_AGAIN, Some("G2_7")),
+            "the same area, a while later"
+        );
+    }
+
+    /// Opening the Campaign window asks again (once the least time between
+    /// asks has gone), so what was just used shows.
+    #[test]
+    fn opening_the_window_asks_again() {
+        let start = Instant::now();
+        let mut asks = Asks::default();
+        assert!(asks.due(start, Some("G2_6")));
+        asks.want();
+        assert!(
+            !asks.due(start + Duration::from_secs(10), Some("G2_6")),
+            "not before {ASK_EVERY:?}"
+        );
+        assert!(asks.due(start + ASK_EVERY, Some("G2_6")));
+        assert!(
+            !asks.due(start + ASK_EVERY * 2, Some("G2_6")),
+            "once for each opening"
+        );
     }
 }

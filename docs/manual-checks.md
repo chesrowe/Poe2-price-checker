@@ -920,6 +920,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       character's hashes give the three act 1 bonuses.
 - [ ] Signed in: after using a bonus item and changing zone, the bonus
       ticks within a couple of minutes (`campaign --ask` asks once).
+- [ ] Signed in: after using a bonus without leaving the zone (the Clan
+      Relics' stone), it ticks within 5 minutes, or on opening the
+      Campaign window (at least 90 seconds after the last ask).
 - [ ] Each act's quest items and where to find them read right to a
       player who knows the campaign. Needs a person.
 

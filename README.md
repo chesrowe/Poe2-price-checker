@@ -553,7 +553,8 @@ Books of Specialisation with their weapon set passive points, each with
 where to find it, read from the game's own files. They tick themselves:
 the books when the game's log says you got the points, and the bonuses
 (choices too, showing which one you took) from your character on GGG's
-site, asked after each change of zone (at most every 90 seconds) when
+site, asked after each change of zone (at most every 90 seconds), every
+5 minutes in the same zone, and when you open the window, when
 you've signed in for the Path of Building import; the game's log no
 longer says when you receive one. "(you are here)" marks the ones in the
 zone you're in. `poe2-pricer campaign --ask` asks GGG once from the
