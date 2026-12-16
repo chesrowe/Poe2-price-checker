@@ -1991,6 +1991,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "route": o.item.as_ref().map(|i| format!("{:?}", pricer_core::route::route(i))),
             "content": content,
             "yours": o.yours,
+            "triage": o.triage,
             "pob_saved": o.pob_saved,
             "pob": o.pob.as_ref().map(super::panel::PobCalc::json),
             "window": o.placed,

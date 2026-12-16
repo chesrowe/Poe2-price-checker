@@ -573,6 +573,19 @@ for each, dearest first ("not on poe.ninja" when it has none), above the
 usual search, which now looks for unidentified ones: what it sells for as
 it is. `check` prints them as `could be:` lines.
 
+**First look at rares:** before any trade request, a rare piece of gear
+(weapon, armour, jewellery) gets a verdict from its mod tiers alone: "Worth
+a search" (green) or "Probably trash" (red), and why ("T1 life, T3 fire
+res", "only T2 life is sought after"). It is worth a search with one
+sought-after mod in its top tier, two in their top three, resistances
+adding up to 80% or more (counted as one), +3 skill levels, or boots with
+30% movement speed; boots under 25% movement speed are trash unless three
+other good mods carry them. Sought after: life, energy shield and the
+base's defences, resistances, spirit, movement speed, rarity, skill
+levels, and a weapon's damage, speed and crit (`pricer_core::triage`).
+It needs the advanced copy the hotkey makes (tiers); once searched it
+stays, small, beside the price. `check` prints it as `first look:`.
+
 **Good bases:** a normal item is priced at once as a base: its base type at
 your item level or more, with no mods, among normal listings only (a magic
 or rare one on that base asks more for its mods). The panel says "Good base: worth

@@ -14,6 +14,7 @@ use pricer_core::pob::{CalcAnswer, CalcSlot, Yours};
 use pricer_core::price::{Listing, Money, Seller, age_text, amount_text};
 use pricer_core::query::{Listed, MinFilter, PriceIn, QueryPlan};
 use pricer_core::route::{Route, route};
+use pricer_core::triage::{Call, Triage};
 use pricer_core::versus::{Verdict, Versus};
 use pricer_core::waystone::{Check, Mark};
 use pricer_net::error::NetError;
@@ -232,6 +233,8 @@ impl PobCalc {
 /// PoB's own calculation says.
 #[derive(Default)]
 pub struct Beside<'a> {
+    /// A rare's first look: trash or worth a search, from its mod tiers.
+    pub triage: Option<&'a Triage>,
     pub waystone: Option<&'a Check>,
     pub yours: &'a [Yours],
     /// Which build that gear is from and when PoB saved it.
@@ -250,6 +253,7 @@ pub fn draw(
     beside: Beside<'_>,
 ) -> Option<Action> {
     let Beside {
+        triage,
         waystone,
         yours,
         pob_saved,
@@ -261,6 +265,18 @@ pub fn draw(
         None => plain_title(ui, item, art, icons),
     };
     super::look::separator(ui);
+    if let Some(t) = triage.filter(|_| {
+        matches!(
+            content,
+            Content::Pricing | Content::Planned { .. } | Content::Trade { .. }
+        )
+    }) {
+        // Before the search, the headline; once listings are in, a note
+        // beside the price they set.
+        let priced = matches!(content, Content::Trade { .. });
+        first_look(ui, t, priced);
+        super::look::separator(ui);
+    }
     if let Some(check) = waystone {
         action = action.or(waystone_check(ui, check));
         super::look::separator(ui);
@@ -1114,6 +1130,25 @@ fn could_be(ui: &mut Ui, all: &[pricer_net::pricer::CouldBe], icons: &mut Icons)
             }
         });
     ui.add_space(4.0);
+}
+
+/// A rare's first look, from its mod tiers alone: "Worth a search" or
+/// "Probably trash", and why. Small once the search has priced it.
+fn first_look(ui: &mut Ui, t: &Triage, priced: bool) {
+    let color = match t.call {
+        Call::Search => RISING,
+        Call::Trash => BAD,
+    };
+    ui.horizontal_wrapped(|ui| {
+        let head = RichText::new(t.text()).color(color);
+        let head = if priced { head.small() } else { head.strong() };
+        ui.label(head).on_hover_text(
+            "A first look from the item's mod tiers alone, before any trade request: \
+             one sought-after mod in its top tier, or two in their top three, is \
+             worth a search. The search's listings decide the price.",
+        );
+        ui.add(egui::Label::new(RichText::new(t.why.as_str()).small().color(MUTED)).wrap());
+    });
 }
 
 /// The good-base verdict of a base search.

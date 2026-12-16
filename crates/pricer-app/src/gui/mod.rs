@@ -174,6 +174,8 @@ struct Open {
     pob_saved: Option<String>,
     /// Path of Building's own calculation for the item, once asked.
     pob: Option<panel::PobCalc>,
+    /// A rare's first look (`triage`), worked out when it opens.
+    triage: Option<pricer_core::triage::Triage>,
 }
 
 struct MenuIds {
@@ -1111,6 +1113,7 @@ impl App {
                             &mut self.icons,
                             force_tooltip,
                             panel::Beside {
+                                triage: open.triage.as_ref(),
                                 waystone: waystone.as_ref(),
                                 yours: open.yours.as_deref().unwrap_or_default(),
                                 pob_saved: open.pob_saved.as_deref(),
@@ -1341,6 +1344,7 @@ impl App {
 
 impl Open {
     fn new(id: u64, item: Option<ParsedItem>, content: Content, anchor: Anchor) -> Self {
+        let triage = item.as_ref().and_then(pricer_core::triage::triage);
         Self {
             id,
             art: if item.is_some() {
@@ -1359,6 +1363,7 @@ impl Open {
             yours: None,
             pob_saved: None,
             pob: None,
+            triage,
         }
     }
 }

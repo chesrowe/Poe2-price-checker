@@ -263,6 +263,9 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
     let mut out = String::new();
     let s = &q.summary;
     let _ = writeln!(out, "{}: trade search in {}", title(item), q.league);
+    if let Some(t) = pricer_core::triage::triage(item) {
+        let _ = writeln!(out, "  first look: {} ({})", t.text(), t.why);
+    }
     if let Some(note) = &q.note {
         let _ = writeln!(out, "  note: {note}");
     }

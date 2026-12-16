@@ -88,6 +88,7 @@ crates/
     estimate.rs                        the sell-price estimate and its confidence
     drivers.rs                         mods the dearer listings have
     filler.rs                          mods that rarely add to a price (start off)
+    triage.rs                          a rare's first look: trash or worth a search, by tiers
     history.rs                         recent checks, kept between runs
     market.rs                          Market at a glance: tabs, boards, key rates
     alerts.rs                          price-move alerts on favourites
