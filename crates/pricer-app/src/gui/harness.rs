@@ -1992,6 +1992,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "content": content,
             "yours": o.yours,
             "triage": o.triage,
+            "sockets": o.sockets.as_ref().map(super::panel::Sockets::json),
             "pob_saved": o.pob_saved,
             "pob": o.pob.as_ref().map(super::panel::PobCalc::json),
             "window": o.placed,

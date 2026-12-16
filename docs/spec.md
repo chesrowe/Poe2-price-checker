@@ -195,7 +195,7 @@ Copy `renderer/public/data/en/stats.ndjson` (about 2,500 lines) and `items.ndjso
 
 ### Default rare query
 
-- Include every matched explicit and implicit mod, and fractured, desecrated and rune mods under their own kinds.
+- Include every matched explicit and implicit mod, and fractured, desecrated and rune mods under their own kinds. A rune line that the socketables worked out from the item's rune lines add up to (`socketables::identify`) is listed but off: the same socketables can be bought and socketed into any listing. A rune line no socketable explains stays on.
 - Set `min` to the rolled value minus 10% (`stat_range_pct`, configurable) for `better = 1` stats. For `better = -1`, set `max` to the value plus 10%.
 - Add `type` (base type) only if the user enables "match base" (off by default). Always add the item category.
 - Add `misc_filters.corrupted` matching the item.

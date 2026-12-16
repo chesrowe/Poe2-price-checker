@@ -76,6 +76,12 @@ pub enum ToUi {
         made_for: Option<super::market::BoardsFor>,
         result: Result<Box<MarketQuote>, String>,
     },
+    /// poe.ninja's price of one of each socketable found in the check
+    /// `id`'s item, in `socketables::Socketed::filled`'s order.
+    SocketPrices {
+        id: u64,
+        prices: Vec<Option<pricer_core::price::Money>>,
+    },
     /// The check `id`'s item picture is in the cache (`None`: there is none).
     ItemArt {
         id: u64,
@@ -311,6 +317,11 @@ impl Worker {
             self.item_art(id, art.clone());
         }
         let worker = Arc::clone(self);
+        // The socketables in its sockets, priced once the check's own
+        // answer is out (poe.ninja's overviews, kept an hour).
+        let socketables: Vec<String> = pricer_core::socketables::identify(&item)
+            .map(|s| s.filled.into_iter().map(|(name, _)| name).collect())
+            .unwrap_or_default();
         if pricer.config().wait_for_search && pricer_core::route::waits_for_search(&item) {
             self.spawn(async move {
                 let plan = Box::new(pricer.plan(&item).await);
@@ -318,6 +329,7 @@ impl Worker {
                     worker.send(ToUi::ItemArt { id, art: None });
                 }
                 worker.send(ToUi::Planned { id, plan });
+                worker.socket_prices(&pricer, id, &socketables).await;
             });
             return;
         }
@@ -336,7 +348,17 @@ impl Worker {
                 }
             }
             worker.send(ToUi::Checked { id, result });
+            worker.socket_prices(&pricer, id, &socketables).await;
         });
+    }
+
+    /// Prices the socketables found in the check `id`'s item, if any.
+    async fn socket_prices(&self, pricer: &Pricer, id: u64, names: &[String]) {
+        if names.is_empty() {
+            return;
+        }
+        let prices = pricer.socketable_prices(names).await;
+        self.send(ToUi::SocketPrices { id, prices });
     }
 
     /// Prices the crafting simulator's item, beside the panel's check

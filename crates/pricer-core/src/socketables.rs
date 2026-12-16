@@ -1,0 +1,510 @@
+//! Socketables: runes, soul cores, idols and abyssal eyes (EE2's
+//! `items.ndjson`, each one's `augment` list), what each does in which
+//! item class, and which ones an item's `(rune)` lines come from.
+//!
+//! The item text names no socketable: only the lines they add, marked
+//! `(rune)`, with the same stat from several summed into one line. So the
+//! socketables are worked out from the lines ([`identify`]): the fewest
+//! that add up to them exactly, the same one repeated before a mix.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+
+use crate::data;
+use crate::item::{ModKind, ParsedItem};
+use crate::items;
+use crate::matching;
+
+/// Most socketables an item is searched for (more sockets than this are
+/// left unexplained): a corrupted two-hander or body armour's three, and
+/// one more for safety.
+const MAX_SOCKETS: u32 = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Rune,
+    SoulCore,
+    Idol,
+    AbyssalEye,
+    Other,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Rune => "rune",
+            Kind::SoulCore => "soul core",
+            Kind::Idol => "idol",
+            Kind::AbyssalEye => "abyssal eye",
+            Kind::Other => "socketable",
+        }
+    }
+}
+
+/// What a socketable does in some item classes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Effect {
+    /// EE2's item categories (`Bow`, `Body Armour`, `Wand`...).
+    pub categories: Vec<String>,
+    /// With `#` for each number, e.g. `#% increased Physical Damage`.
+    pub template: String,
+    pub values: Vec<f64>,
+    /// Its trade id (`rune.stat_...`), when the site has one.
+    pub trade_id: Option<String>,
+    /// A "Bonded:" effect: only with a matching socketable beside it (or a
+    /// passive that grants them), so an item may or may not show it.
+    pub bonded: bool,
+}
+
+impl Effect {
+    /// The line it adds, numbers filled in.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        let mut values = self.values.iter();
+        for c in self.template.chars() {
+            match (c, if c == '#' { values.next() } else { None }) {
+                (_, Some(v)) => out.push_str(&number(*v)),
+                (c, None) => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// The value its line shows: the mean of two numbers (`Adds # to #`),
+    /// as `matching` reads it.
+    fn value(&self) -> Option<f64> {
+        (!self.values.is_empty())
+            .then(|| self.values.iter().sum::<f64>() / self.values.len() as f64)
+    }
+
+    pub fn fits(&self, category: &str) -> bool {
+        self.categories.iter().any(|c| c == category)
+    }
+}
+
+/// A number as the game writes it: `18`, `1.5`.
+fn number(v: f64) -> String {
+    if v.fract() == 0.0 {
+        format!("{v:.0}")
+    } else {
+        let s = format!("{v:.2}");
+        s.trim_end_matches('0').to_owned()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Socketable {
+    pub name: String,
+    pub kind: Kind,
+    pub effects: Vec<Effect>,
+}
+
+impl Socketable {
+    /// Its effects in an item of `category` (bonded ones too).
+    pub fn effects_in<'a>(&'a self, category: &'a str) -> impl Iterator<Item = &'a Effect> {
+        self.effects.iter().filter(move |e| e.fits(category))
+    }
+
+    /// Whether it does anything in an item of `category`.
+    pub fn fits(&self, category: &str) -> bool {
+        self.effects_in(category).any(|e| !e.bonded)
+    }
+}
+
+#[derive(Deserialize)]
+struct RawItem {
+    name: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    augment: Option<Vec<RawEffect>>,
+}
+
+#[derive(Deserialize)]
+struct RawEffect {
+    categories: Vec<String>,
+    string: String,
+    #[serde(default)]
+    values: Vec<f64>,
+    #[serde(rename = "tradeId", default)]
+    trade_id: Option<Vec<String>>,
+    #[serde(rename = "socketBound", default)]
+    socket_bound: bool,
+}
+
+/// Every socketable in EE2's list, in its order.
+pub fn all() -> &'static [Socketable] {
+    static ALL: OnceLock<Vec<Socketable>> = OnceLock::new();
+    ALL.get_or_init(|| from_ndjson(data::ITEMS_NDJSON))
+}
+
+fn from_ndjson(ndjson: &str) -> Vec<Socketable> {
+    data::lines(ndjson)
+        .filter_map(|line| serde_json::from_str::<RawItem>(line).ok())
+        .filter_map(|raw| {
+            let effects = raw.augment?;
+            let kind = match raw.tags.first().map(String::as_str) {
+                Some("rune") => Kind::Rune,
+                Some("soul_core") => Kind::SoulCore,
+                Some("idol") => Kind::Idol,
+                Some("abyssal_eye") => Kind::AbyssalEye,
+                _ => Kind::Other,
+            };
+            Some(Socketable {
+                name: raw.name?,
+                kind,
+                effects: effects
+                    .into_iter()
+                    .map(|e| Effect {
+                        categories: e.categories,
+                        template: e.string,
+                        values: e.values,
+                        trade_id: e.trade_id.and_then(|ids| ids.into_iter().next()),
+                        bonded: e.socket_bound,
+                    })
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// The socketable with this name.
+pub fn find(name: &str) -> Option<&'static Socketable> {
+    all().iter().find(|s| s.name == name)
+}
+
+/// The socketables that do something in an item of `category`.
+pub fn for_category(category: &str) -> Vec<&'static Socketable> {
+    all().iter().filter(|s| s.fits(category)).collect()
+}
+
+/// An item's category as the socketables' list names it (EE2's craftable
+/// category of its base: `Bow`, `Body Armour`...).
+pub fn category_of(item: &ParsedItem) -> Option<String> {
+    let base = item.base_type.as_deref()?;
+    items::index().category_of_base(base).map(str::to_owned)
+}
+
+/// What sits in an item's sockets, as worked out from its `(rune)` lines.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Socketed {
+    /// Its rune sockets (`Sockets: S S`).
+    pub sockets: u32,
+    /// The socketables found, by name, with how many of each.
+    pub filled: Vec<(String, u32)>,
+    /// Sockets nothing was found in.
+    pub empty: u32,
+    /// The rune lines the socketables found add up to, as `matching`
+    /// gives their text.
+    pub explained: Vec<String>,
+    /// Rune lines no socketable found explains.
+    pub unexplained: Vec<String>,
+    /// Another set of socketables would fit the lines as well: `filled` is
+    /// a likely guess, not certain.
+    pub ambiguous: bool,
+}
+
+impl Socketed {
+    /// How many socketables were found.
+    pub fn count(&self) -> u32 {
+        self.filled.iter().map(|(_, n)| n).sum()
+    }
+}
+
+/// A rune line of the item: its trade id, value and text.
+struct RuneLine {
+    id: String,
+    value: Option<f64>,
+    text: String,
+}
+
+/// What sits in an item's sockets: `None` for an item with no rune
+/// sockets and no rune lines.
+pub fn identify(item: &ParsedItem) -> Option<Socketed> {
+    let sockets = item.properties.rune_sockets.unwrap_or(0);
+    let matched = matching::match_item(item);
+    let mut lines = Vec::new();
+    // Lines the trade site has no rune stat for: no socketable adds them.
+    let mut unmatched: Vec<String> = Vec::new();
+    for s in matched.stats.iter().filter(|s| s.kind == ModKind::Rune) {
+        match s.trade_ids.iter().find(|i| i.starts_with("rune.")) {
+            Some(id) => lines.push(RuneLine {
+                id: id.clone(),
+                value: s.value.map(f64::abs),
+                text: s.text.clone(),
+            }),
+            None => unmatched.push(s.text.clone()),
+        }
+    }
+    unmatched.extend(
+        matched
+            .unmatched
+            .iter()
+            .filter(|u| u.kind == ModKind::Rune)
+            .map(|u| u.text.clone()),
+    );
+    if sockets == 0 && lines.is_empty() && unmatched.is_empty() {
+        return None;
+    }
+    let category = category_of(item);
+    let limit = if sockets > 0 {
+        sockets
+    } else {
+        lines.len() as u32
+    }
+    .min(MAX_SOCKETS);
+    let best = category
+        .as_deref()
+        .and_then(|c| solve(&lines, c, limit as usize));
+    let (chosen, ambiguous) = best.unwrap_or_default();
+    let mut filled: Vec<(String, u32)> = Vec::new();
+    for s in &chosen {
+        match filled.iter_mut().find(|(n, _)| *n == s.name) {
+            Some((_, n)) => *n += 1,
+            None => filled.push((s.name.clone(), 1)),
+        }
+    }
+    let explained_ids: Vec<&str> = chosen
+        .iter()
+        .flat_map(|s| s.effects_in(category.as_deref().unwrap_or_default()))
+        .filter_map(|e| e.trade_id.as_deref())
+        .collect();
+    let (explained, rest): (Vec<&RuneLine>, Vec<&RuneLine>) = lines
+        .iter()
+        .partition(|l| explained_ids.contains(&l.id.as_str()));
+    let count: u32 = filled.iter().map(|(_, n)| n).sum();
+    Some(Socketed {
+        sockets,
+        empty: sockets.saturating_sub(count),
+        filled,
+        explained: explained.iter().map(|l| l.text.clone()).collect(),
+        unexplained: rest
+            .iter()
+            .map(|l| l.text.clone())
+            .chain(unmatched)
+            .collect(),
+        ambiguous,
+    })
+}
+
+/// The best set of socketables for the lines (most lines explained, then
+/// fewest socketables, then fewest different ones), and whether another
+/// set ties with it.
+fn solve(
+    lines: &[RuneLine],
+    category: &str,
+    limit: usize,
+) -> Option<(Vec<&'static Socketable>, bool)> {
+    let ids: Vec<&str> = lines.iter().map(|l| l.id.as_str()).collect();
+    // A candidate does something here, and every line it must add is there.
+    let candidates: Vec<&'static Socketable> = all()
+        .iter()
+        .filter(|s| {
+            let mut required = s.effects_in(category).filter(|e| !e.bonded).peekable();
+            required.peek().is_some()
+                && required.all(|e| e.trade_id.as_deref().is_some_and(|id| ids.contains(&id)))
+        })
+        .collect();
+    // (score, the pick, whether another pick ties with it)
+    type Best = ((usize, usize, usize), Vec<usize>, bool);
+    let mut best: Option<Best> = None;
+    let mut pick = Vec::new();
+    search(&candidates, 0, limit, &mut pick, &mut |pick| {
+        let Some(explained) = adds_up(pick.iter().map(|&i| candidates[i]), lines, category) else {
+            return;
+        };
+        let mut distinct = pick.to_vec();
+        distinct.dedup();
+        // Higher is better.
+        let score = (
+            explained,
+            usize::MAX - pick.len(),
+            usize::MAX - distinct.len(),
+        );
+        match &mut best {
+            Some((s, _, tie)) if *s == score => *tie = true,
+            Some((s, _, _)) if *s > score => {}
+            _ => best = Some((score, pick.to_vec(), false)),
+        }
+    });
+    best.filter(|(score, _, _)| score.0 > 0)
+        .map(|(_, pick, tie)| (pick.into_iter().map(|i| candidates[i]).collect(), tie))
+}
+
+/// Calls `found` with every multiset of `candidates` (as sorted indexes)
+/// of size 1 to `left`.
+fn search(
+    candidates: &[&Socketable],
+    from: usize,
+    left: usize,
+    pick: &mut Vec<usize>,
+    found: &mut impl FnMut(&[usize]),
+) {
+    if left == 0 {
+        return;
+    }
+    for i in from..candidates.len() {
+        pick.push(i);
+        found(pick);
+        search(candidates, i, left - 1, pick, found);
+        pick.pop();
+    }
+}
+
+/// How many lines a set of socketables explains, if it fits them all: each
+/// line one of them adds shows their sum (bonded effects either all
+/// counted or none), and every line they must add is there.
+fn adds_up<'a>(
+    chosen: impl Iterator<Item = &'a Socketable>,
+    lines: &[RuneLine],
+    category: &str,
+) -> Option<usize> {
+    // Per trade id: the sum without bonded effects, and with them.
+    let mut sums: HashMap<&str, (f64, f64, bool)> = HashMap::new();
+    for s in chosen {
+        for e in s.effects_in(category) {
+            let Some(id) = e.trade_id.as_deref() else {
+                continue;
+            };
+            let entry = sums.entry(id).or_insert((0.0, 0.0, false));
+            let v = e.value().unwrap_or(0.0);
+            if !e.bonded {
+                entry.0 += v;
+                entry.2 = true;
+            }
+            entry.1 += v;
+        }
+    }
+    let mut explained = 0;
+    for (id, (plain, all, required)) in &sums {
+        match lines.iter().find(|l| l.id == *id) {
+            Some(line) => {
+                let fits = |sum: f64| line.value.is_none_or(|v| (v - sum).abs() < 0.51);
+                let any_value = *plain == 0.0 && *all == 0.0;
+                if !(any_value || fits(*plain) || fits(*all)) {
+                    return None;
+                }
+                explained += 1;
+            }
+            None if *required => return None,
+            None => {}
+        }
+    }
+    Some(explained)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> ParsedItem {
+        let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));
+        crate::parse::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn item(text: &str) -> ParsedItem {
+        crate::parse::parse(text).unwrap()
+    }
+
+    #[test]
+    fn the_list_has_every_kind() {
+        let iron = find("Greater Iron Rune").unwrap();
+        assert_eq!(iron.kind, Kind::Rune);
+        assert!(iron.fits("Bow") && iron.fits("Helmet") && !iron.fits("Ring"));
+        assert_eq!(
+            iron.effects_in("Bow").next().unwrap().text(),
+            "18% increased Physical Damage"
+        );
+        assert_eq!(find("Soul Core of Tacati").unwrap().kind, Kind::SoulCore);
+        assert_eq!(find("Bear Idol").unwrap().kind, Kind::Idol);
+        assert_eq!(find("Amanamu's Gaze").unwrap().kind, Kind::AbyssalEye);
+        assert!(for_category("Ring").is_empty());
+        assert!(for_category("Body Armour").len() > 50);
+    }
+
+    #[test]
+    fn two_lines_of_numbers_show_both() {
+        let bear = find("Bear Idol").unwrap();
+        assert_eq!(
+            bear.effects_in("Sceptre").next().unwrap().text(),
+            "Allies in your Presence deal 12 to 18 added Attack Physical Damage"
+        );
+    }
+
+    #[test]
+    fn one_rune_is_named() {
+        let s = identify(&item(
+            "Item Class: Bows\nRarity: Rare\nGale Thirst\nRider Bow\n--------\nSockets: S \n\
+             --------\nItem Level: 80\n--------\n18% increased Physical Damage (rune)\n",
+        ))
+        .unwrap();
+        assert_eq!(s.sockets, 1);
+        assert_eq!(s.filled, [("Greater Iron Rune".to_owned(), 1)]);
+        assert_eq!((s.empty, s.ambiguous), (0, false));
+        assert!(s.unexplained.is_empty());
+        assert_eq!(s.explained, ["18% increased Physical Damage"]);
+    }
+
+    #[test]
+    fn a_summed_line_is_split_into_its_runes() {
+        // 38% = a Perfect (20%) and a Greater (18%) Iron Rune; the arrow
+        // comes from a third socketable.
+        let s = identify(&fixture("ee2_bow_three_augments.txt")).unwrap();
+        assert_eq!(s.sockets, 3);
+        let names: Vec<&str> = s.filled.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(names.contains(&"Perfect Iron Rune"), "{s:?}");
+        assert!(names.contains(&"Greater Iron Rune"), "{s:?}");
+        assert_eq!(s.count(), 3, "{s:?}");
+        assert_eq!(s.empty, 0);
+        assert!(s.unexplained.is_empty(), "{s:?}");
+    }
+
+    #[test]
+    fn the_same_rune_thrice_beats_a_mix() {
+        // 54% from three sockets: 3 Greater Iron Runes, not 20+20+14.
+        let s = identify(&fixture("ee2_armour_high_value_rare_item.txt")).unwrap();
+        assert_eq!(s.filled, [("Greater Iron Rune".to_owned(), 3)], "{s:?}");
+        assert!(!s.ambiguous);
+    }
+
+    #[test]
+    fn empty_sockets_are_counted() {
+        let s = identify(&item(
+            "Item Class: Bows\nRarity: Rare\nGale Thirst\nRider Bow\n--------\nSockets: S S \n\
+             --------\nItem Level: 80\n--------\n18% increased Physical Damage (rune)\n",
+        ))
+        .unwrap();
+        assert_eq!((s.count(), s.empty), (1, 1));
+        let none = identify(&item(
+            "Item Class: Bows\nRarity: Rare\nGale Thirst\nRider Bow\n--------\nSockets: S S \n\
+             --------\nItem Level: 80\n",
+        ))
+        .unwrap();
+        assert_eq!((none.count(), none.empty), (0, 2));
+    }
+
+    #[test]
+    fn a_line_no_socketable_adds_is_unexplained() {
+        let s = identify(&item(
+            "Item Class: Bows\nRarity: Rare\nGale Thirst\nRider Bow\n--------\nSockets: S \n\
+             --------\nItem Level: 80\n--------\n17% increased Physical Damage (rune)\n",
+        ))
+        .unwrap();
+        assert!(s.filled.is_empty());
+        assert_eq!(s.unexplained, ["17% increased Physical Damage"]);
+    }
+
+    #[test]
+    fn a_rune_line_the_site_has_no_rune_stat_for_is_unexplained() {
+        let s = identify(&fixture("rare_es_chest_low_quality.txt")).unwrap();
+        assert_eq!((s.count(), s.empty), (0, 2));
+        assert_eq!(s.unexplained, ["18% increased Energy Shield"]);
+    }
+
+    #[test]
+    fn an_item_without_sockets_has_nothing() {
+        assert!(identify(&fixture("rare_ruby_ring.txt")).is_none());
+    }
+}

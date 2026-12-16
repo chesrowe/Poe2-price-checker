@@ -13,6 +13,7 @@ use crate::filler;
 use crate::item::{Affix, ModKind, ParsedItem, Rarity};
 use crate::matching::{self, MatchedStat, Part};
 use crate::pseudo;
+use crate::socketables;
 use crate::trade::*;
 
 /// What a search is built from besides the item.
@@ -439,6 +440,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         }
         add_totals(&mut plan, &matched.stats, options);
         add_empty_affixes(&mut plan, item, category, options);
+        socketed_off(&mut plan, item);
         if no_mods {
             // A normal or unidentified item is priced as its base: its
             // implicit (and a total made of it), its DPS and its defences
@@ -460,6 +462,23 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         plan.base_type = item.base_type.clone();
     }
     plan
+}
+
+/// A rune line that socketables the item holds add up to starts off: the
+/// same ones can be bought and socketed into any listing (over what's
+/// there), so asking for them only narrows the listings. The panel names
+/// them and their prices apart. A rune line no socketable explains stays on.
+fn socketed_off(plan: &mut QueryPlan, item: &ParsedItem) {
+    let Some(socketed) = socketables::identify(item) else {
+        return;
+    };
+    for s in plan
+        .stats
+        .iter_mut()
+        .filter(|s| s.kind == ModKind::Rune && socketed.explained.contains(&s.text))
+    {
+        s.enabled = false;
+    }
 }
 
 /// One stat on two mods of a kind (a hybrid "Physical Damage and Accuracy"
@@ -623,7 +642,8 @@ fn add_empty_affixes(
 }
 
 /// The mod kinds a rare's default search includes (spec: explicit, implicit,
-/// fractured, desecrated and rune). Crafted and enchant mods are listed but off.
+/// fractured, desecrated and rune). Crafted and enchant mods are listed but
+/// off, and so are rune lines known socketables add (`socketed_off`).
 fn on_by_default(kind: ModKind) -> bool {
     matches!(
         kind,
@@ -1256,6 +1276,25 @@ mod tests {
             let p = plan(text);
             assert!(crate::base::is_base_search(&p), "{text}\n{p:#?}");
         }
+    }
+
+    #[test]
+    fn a_rune_line_socketables_explain_starts_off_and_others_stay_on() {
+        let p = plan(&format!(
+            "{BOW}Sockets: S S \n--------\nItem Level: 80\n--------\n\
+             18% increased Physical Damage (rune)\n17% increased Projectile Speed (rune)\n\
+             --------\n{{ Prefix Modifier \"x\" }}\n+50(40-60) to Accuracy Rating\n"
+        ));
+        let rune = |t: &str| {
+            p.stats
+                .iter()
+                .find(|s| s.kind == ModKind::Rune && s.text.contains(t))
+                .unwrap()
+        };
+        // A Greater Iron Rune: buy one and socket it into any listing.
+        assert!(!rune("Physical Damage").enabled);
+        // No socketable adds 17%: it stays a search term.
+        assert!(rune("Projectile Speed").enabled);
     }
 
     #[test]

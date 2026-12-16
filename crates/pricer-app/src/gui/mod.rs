@@ -176,6 +176,8 @@ struct Open {
     pob: Option<panel::PobCalc>,
     /// A rare's first look (`triage`), worked out when it opens.
     triage: Option<pricer_core::triage::Triage>,
+    /// What sits in its sockets, worked out when it opens; priced later.
+    sockets: Option<panel::Sockets>,
 }
 
 struct MenuIds {
@@ -755,6 +757,16 @@ impl App {
                     a.heard(run, event);
                 }
             }
+            ToUi::SocketPrices { id, prices } => {
+                if let Some(s) = self
+                    .open
+                    .as_mut()
+                    .filter(|o| o.id == id)
+                    .and_then(|o| o.sockets.as_mut())
+                {
+                    s.prices = Some(prices);
+                }
+            }
             ToUi::ItemArt { id, art } => {
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
                     open.art = art.map_or(Art::None, Art::Shown);
@@ -1114,6 +1126,7 @@ impl App {
                             force_tooltip,
                             panel::Beside {
                                 triage: open.triage.as_ref(),
+                                sockets: open.sockets.as_ref(),
                                 waystone: waystone.as_ref(),
                                 yours: open.yours.as_deref().unwrap_or_default(),
                                 pob_saved: open.pob_saved.as_deref(),
@@ -1345,6 +1358,13 @@ impl App {
 impl Open {
     fn new(id: u64, item: Option<ParsedItem>, content: Content, anchor: Anchor) -> Self {
         let triage = item.as_ref().and_then(pricer_core::triage::triage);
+        let sockets = item
+            .as_ref()
+            .and_then(pricer_core::socketables::identify)
+            .map(|found| panel::Sockets {
+                found,
+                prices: None,
+            });
         Self {
             id,
             art: if item.is_some() {
@@ -1364,6 +1384,7 @@ impl Open {
             pob_saved: None,
             pob: None,
             triage,
+            sockets,
         }
     }
 }

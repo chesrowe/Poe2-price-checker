@@ -13,12 +13,6 @@ input_file: fixtures/items/ee2_armour_high_value_rare_item.txt
         "type": "and",
         "filters": [
           {
-            "id": "rune.stat_3523867985",
-            "value": {
-              "min": 49
-            }
-          },
-          {
             "id": "explicit.stat_4080418644",
             "value": {
               "min": 29

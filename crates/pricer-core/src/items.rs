@@ -145,6 +145,18 @@ impl ItemIndex {
         self.find(name).find(|i| i.namespace == Namespace::Item)
     }
 
+    /// A base type's craftable category (`Bow`, `Body Armour`...); a
+    /// Runemastered or Runeforged base has the plain one's.
+    pub fn category_of_base(&self, base: &str) -> Option<&str> {
+        let plain = BASE_PREFIXES
+            .iter()
+            .find_map(|p| base.strip_prefix(p))
+            .unwrap_or(base);
+        self.base(base)
+            .or_else(|| self.base(plain))
+            .and_then(|b| b.category.as_deref())
+    }
+
     /// The picture for an item, from EE2's list: a unique's own, else its
     /// base type's (a Runemastered base uses the plain one).
     pub fn art_for(&self, item: &ParsedItem) -> Option<&str> {

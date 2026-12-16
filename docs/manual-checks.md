@@ -781,6 +781,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       item, the same as `Ctrl+D`.
       Not automated in game: needs a person.
 
+### Sockets
+
+- [ ] (Harness, `sockets_runes`) An item's Sockets section names the runes
+      worked out from its rune lines, prices them from poe.ninja, and their
+      filters start off; an empty socket and a rune line no socketable adds
+      are said so.
+- [ ] In game, on 1.0 items: a few socketed items' runes, soul cores and
+      idols are named right. The effects' values come from EE2's list
+      (fetched 2026-12-15); a value 1.0 changed would leave its line
+      "no socketable adds this". Needs a person (or copies of real items).
+
 ### The crafting simulator
 
 - [x] (Harness, `craft_magic_ring`, 2026-12-15, with the whole suite: 51

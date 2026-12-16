@@ -454,6 +454,52 @@ impl Pricer {
         both.into_iter().map(|(c, _)| c).collect()
     }
 
+    /// poe.ninja's price of one of each socketable named (found in an
+    /// item's sockets), in order: `None` for one it doesn't price, or all
+    /// of them when poe.ninja can't be asked. Each overview is one request
+    /// an hour at most, as for any stackable.
+    pub async fn socketable_prices(&self, names: &[String]) -> Vec<Option<Money>> {
+        let mut out = vec![None; names.len()];
+        let Ok(league) = self.league().await else {
+            return out;
+        };
+        let Some(ninja_league) = self.ninja_league(&league).await.ok().flatten() else {
+            return out;
+        };
+        let rates = self.rates_for(&ninja_league).await;
+        for (name, price) in names.iter().zip(out.iter_mut()) {
+            let Route::Exchange { types, .. } = pricer_core::route::stackable(name) else {
+                continue;
+            };
+            for kind in types {
+                let overview = match self.ninja.exchange(&ninja_league, kind).await {
+                    Ok(o) => o,
+                    Err(e) => {
+                        tracing::warn!(error = %e, kind, "no socketable prices");
+                        continue;
+                    }
+                };
+                if let Some(p) = price::exchange_price(&overview.value, name) {
+                    let primary = &overview.value.core.primary;
+                    *price = rates
+                        .as_ref()
+                        .and_then(|r| {
+                            r.to_primary(p.value, primary)
+                                .and_then(|v| r.show(v, &self.config.display_currency))
+                        })
+                        .or_else(|| {
+                            Some(Money {
+                                amount: p.value,
+                                currency: primary.clone(),
+                            })
+                        });
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     /// The trade search an item would get, every filter as `build` sets it
     /// (for the overlay to change: "Search exact rolls" on a unique).
     pub async fn plan(&self, item: &ParsedItem) -> QueryPlan {

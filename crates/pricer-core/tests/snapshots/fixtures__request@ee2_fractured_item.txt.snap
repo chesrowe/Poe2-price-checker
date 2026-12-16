@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_fractured_item.txt
 ---
@@ -13,12 +12,6 @@ input_file: fixtures/items/ee2_fractured_item.txt
       {
         "type": "and",
         "filters": [
-          {
-            "id": "rune.stat_1509134228",
-            "value": {
-              "min": 33
-            }
-          },
           {
             "id": "fractured.stat_1940865751",
             "value": {

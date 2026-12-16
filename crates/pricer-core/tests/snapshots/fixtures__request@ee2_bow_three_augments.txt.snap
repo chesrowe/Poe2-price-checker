@@ -13,18 +13,6 @@ input_file: fixtures/items/ee2_bow_three_augments.txt
         "type": "and",
         "filters": [
           {
-            "id": "rune.stat_1509134228",
-            "value": {
-              "min": 35
-            }
-          },
-          {
-            "id": "rune.stat_3885405204",
-            "value": {
-              "min": 1
-            }
-          },
-          {
             "id": "explicit.stat_1509134228",
             "value": {
               "min": 136

@@ -1,0 +1,24 @@
+{
+  "about": "An item's sockets: the runes in them are worked out from its rune lines (a 38% Physical Damage line is a Perfect and a Greater Iron Rune), priced from poe.ninja, and their filters start off; an item with an empty socket says so.",
+  "steps": [
+    {"price": "../../fixtures/items/ee2_bow_three_augments.txt"},
+    {"wait": "ready"},
+    {"expect": "3 sockets"},
+    {"expect": "Perfect Iron Rune"},
+    {"expect_state": {"path": "/panel/sockets/found/empty", "equals": 0}},
+    {"expect_state": {"path": "/panel/sockets/prices/0", "exists": true}},
+    {"shot": "sockets_priced.png"},
+    {"hover": "Perfect Iron Rune"},
+    {"expect": "20% increased Physical Damage"},
+    {"expect_requests": {"method": "POST", "path": "/search", "max": 0}},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "rune.stat_1509134228", "max": 0}},
+    {"expect": "3 sockets"},
+    {"price": "../../fixtures/items/rare_es_chest_low_quality.txt"},
+    {"wait": "ready"},
+    {"expect": "2 sockets"},
+    {"expect": "2 empty"},
+    {"expect": "no socketable adds this"}
+  ]
+}

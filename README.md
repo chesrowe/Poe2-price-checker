@@ -180,6 +180,19 @@ price in some lesser currency, one worth less than a divine (price fixing),
 a red line says so, with a
 button that searches exalted and divine prices only.
 
+An item with rune sockets gets a "Sockets" section: how many it has, how
+many are empty, and which runes, soul cores, idols or abyssal eyes sit in
+them, each with poe.ninja's price of one (hover a name for what it does in
+that item). The game's copy names no socketable, only the lines they add
+(with the same stat from several summed into one), so they are worked out
+from those lines: the fewest socketables that add up to them exactly, the
+same one repeated before a mix ("likely" when another set fits as well).
+Those rune lines' filters start off, since the same socketables can be
+bought and socketed into any listing; a rune line no socketable explains is
+said so and stays a search term. `check` prints the same as `sockets:` and
+`socketed:` lines. The list of socketables and their effects is EE2's
+(`data/en/items.ndjson`).
+
 The filters sit in a "Search filters" section, closed for each item checked
 (open it to change them; it stays open while you search that item again).
 Above the stats, the section has the item's own filters: its base (off: the
