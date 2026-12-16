@@ -596,7 +596,7 @@ pub fn button(
     let id = egui::ViewportId::from_hash_of(which.id);
     // egui sizes a window from its builder only when that changes: a new
     // UI scale resizes it here.
-    let scaled_at = egui::Id::new((which.id, "zoom"));
+    let scaled_at = egui::Id::unique((which.id, "zoom"));
     if ctx.data(|d| d.get_temp::<f32>(scaled_at)) != Some(zoom) {
         ctx.send_viewport_cmd_to(id, egui::ViewportCommand::InnerSize(BUTTON_SIZE.into()));
         ctx.data_mut(|d| d.insert_temp(scaled_at, zoom));
