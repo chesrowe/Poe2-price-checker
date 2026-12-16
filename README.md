@@ -294,9 +294,12 @@ trade site shows asking prices, not sales:
   counted", the reason in their tooltip): token prices in a lesser currency
   when most listings look price-fixed; the cheapest few when the next one
   up is at least three times dearer (bait or a mistake), as long as three
-  listings stay above; and a currency poe.ninja has no rate for.
+  listings stay above and they were listed under an hour ago (a cheap
+  listing that has stayed up longer is what the market asks, and counts);
+  and a currency poe.ninja has no rate for.
 - **A better item on sale caps the price:** a listing on instant buyout
-  whose rolls are at least yours on every stat searched is never left out
+  whose rolls are at least yours on every stat searched, up for at least
+  an hour, is never left out
   as bait (anyone can buy it now), and the estimate is never above its
   price: nobody pays more for yours. The line under the price then says
   "a better one on sale for ...".
