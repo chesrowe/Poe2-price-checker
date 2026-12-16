@@ -293,6 +293,11 @@ trade site shows asking prices, not sales:
   when most listings look price-fixed; the cheapest few when the next one
   up is at least three times dearer (bait or a mistake), as long as three
   listings stay above; and a currency poe.ninja has no rate for.
+- **A better item on sale caps the price:** a listing on instant buyout
+  whose rolls are at least yours on every stat searched is never left out
+  as bait (anyone can buy it now), and the estimate is never above its
+  price: nobody pays more for yours. The line under the price then says
+  "a better one on sale for ...".
 - **A worthless item isn't price fixing:** a low-level item (item level
   under 45, not a unique) whose listings mostly ask the least anyone asks
   (2 exalted or less) is called worthless ("Vendor it"), and those cheap

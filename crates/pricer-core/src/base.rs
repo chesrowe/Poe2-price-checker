@@ -144,6 +144,7 @@ mod tests {
                 sellers: 5,
                 one_price: true,
                 at_least: false,
+                capped: false,
             }),
             total,
             inexact: false,
