@@ -480,15 +480,22 @@ Market at a glance) opens a window for the campaign. "Rewards" lists, act
 by act, every permanent bonus the campaign gives that you could walk past
 (spirit, resistances, life, charm slots, the reward choices) and the
 Books of Specialisation with their weapon set passive points, each with
-where to find it, read from the game's own files. They tick themselves as
-the game's log says your character received them (choices show which
-one you took), and "(you are here)" marks the ones in the zone you're in.
+where to find it, read from the game's own files. They tick themselves:
+the books when the game's log says you got the points, and the bonuses
+(choices too, showing which one you took) from your character on GGG's
+site, asked after each change of zone (at most every 90 seconds) when
+you've signed in for the Path of Building import; the game's log no
+longer says when you receive one. "(you are here)" marks the ones in the
+zone you're in. `poe2-pricer campaign --ask` asks GGG once from the
+command line.
 "Quest items" lists each act's quest items: where to find them, what to
 do with them and what they lead to; the log doesn't say when one is
 picked up, so tick those yourself (tick or untick anything: the log's
-own record comes back if you change your mind). Each character is
-followed on its own (picked at the top, the one playing first); "Hide
-done" leaves only what's left. Kept in `campaign.json` in the cache.
+own record comes back if you change your mind). It shows only the
+character you're playing: party members never count (the log tells
+their level-ups too), and once you've signed in for the Path of Building
+import, only your account's characters can be the one playing. Each of
+your characters keeps its own ticks. "Hide done" leaves only what's left. Kept in `campaign.json` in the cache.
 
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on

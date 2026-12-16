@@ -433,6 +433,12 @@ impl App {
             config.game_dir.clone(),
             app.paths.cache_dir.clone(),
             !app.paths.user_data_read_only,
+            // GGG's character answer, for the bonuses: never in a scripted
+            // run, nor on files kept read-only.
+            config
+                .contact()
+                .filter(|_| harness.is_none() && !app.paths.user_data_read_only)
+                .map(str::to_owned),
         );
         if harness.is_some() {
             app.harness = harness;

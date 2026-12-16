@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use pricer_bundle::{GameFiles, campaign_tables};
+use pricer_core::account::CharacterSummary;
 use pricer_core::campaign::{CampaignData, Change, Tracker};
 use pricer_core::client_log::parse_line;
 use serde::{Deserialize, Serialize};
@@ -19,7 +20,7 @@ use crate::icons;
 const FILE: &str = "campaign.json";
 
 /// Bumped when the way a table is read changes.
-const LAYOUT: &str = "1";
+const LAYOUT: &str = "2";
 
 /// Points the tracker at another log than the game's (a harness run's).
 pub const LOG_VAR: &str = "POE2_PRICER_CLIENT_LOG";
@@ -38,6 +39,90 @@ pub fn data_file(cache_dir: &Path) -> PathBuf {
 /// What the log said, kept between runs.
 pub fn state_file(cache_dir: &Path) -> PathBuf {
     cache_dir.join(FILE)
+}
+
+/// The account's characters as GGG's sign-in last listed them (the PoB
+/// import writes it): who the player is, for the tracker.
+pub fn account_file(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("account_characters.json")
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn save_account(cache_dir: &Path, list: &[CharacterSummary]) -> Result<()> {
+    std::fs::create_dir_all(cache_dir)
+        .with_context(|| format!("creating {}", cache_dir.display()))?;
+    icons::write_atomically(&account_file(cache_dir), &serde_json::to_vec_pretty(list)?)
+}
+
+/// The account's characters, when a sign-in has listed them.
+pub fn load_account(cache_dir: &Path) -> Option<Vec<CharacterSummary>> {
+    std::fs::read(account_file(cache_dir))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
+/// Tells the tracker the account's own characters (an empty list tells
+/// nothing).
+pub fn apply_account(tracker: &mut Tracker, list: &[CharacterSummary]) {
+    if list.is_empty() {
+        return;
+    }
+    let last = list.iter().find(|c| c.current).map(|c| c.name.as_str());
+    tracker.set_mine(list.iter().map(|c| c.name.clone()).collect(), last);
+}
+
+/// Each character's passives as GGG's character answer last gave them
+/// (`passives.hashes`; the PoB import and the campaign tracker fetch it):
+/// which bonuses it has used, now that the game's log doesn't say.
+pub fn passives_file(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("account_passives.json")
+}
+
+pub type Passives = std::collections::BTreeMap<String, Vec<u32>>;
+
+pub fn load_passives(cache_dir: &Path) -> Passives {
+    std::fs::read(passives_file(cache_dir))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// The passives in a whole character answer (None: it has none).
+pub fn passives_of(character: &serde_json::Value) -> Option<(String, Vec<u32>)> {
+    let name = character.get("name")?.as_str()?.to_owned();
+    let hashes = character.pointer("/passives/hashes")?.as_array()?;
+    let hashes = hashes
+        .iter()
+        .filter_map(|h| h.as_u64().and_then(|h| u32::try_from(h).ok()))
+        .collect();
+    Some((name, hashes))
+}
+
+/// Keeps one character's passives (from its whole character answer); an
+/// answer without them changes nothing.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn save_passives(cache_dir: &Path, character: &serde_json::Value) -> Result<()> {
+    let Some((name, hashes)) = passives_of(character) else {
+        return Ok(());
+    };
+    let mut all = load_passives(cache_dir);
+    if all.get(&name) == Some(&hashes) {
+        return Ok(());
+    }
+    all.insert(name, hashes);
+    std::fs::create_dir_all(cache_dir)
+        .with_context(|| format!("creating {}", cache_dir.display()))?;
+    icons::write_atomically(&passives_file(cache_dir), &serde_json::to_vec_pretty(&all)?)
+}
+
+/// Gives the tracker every character's passives kept; whether that
+/// changed anything.
+pub fn apply_passives(tracker: &mut Tracker, data: &CampaignData, all: &Passives) -> bool {
+    let mut changed = false;
+    for (name, hashes) in all {
+        changed |= tracker.apply_passives(data, name, hashes);
+    }
+    changed
 }
 
 /// What there is to get in the campaign, for the install `game_dir` names
@@ -110,6 +195,9 @@ pub fn catch_up(tracker: &mut Tracker, data: &CampaignData, log: &Path) -> Resul
         std::fs::File::open(log).with_context(|| format!("can't read {}", log.display()))?;
     let len = file.metadata()?.len();
     let name = log.display().to_string();
+    if tracker.reading != Tracker::READING {
+        *tracker = tracker.read_again();
+    }
     if tracker.log.as_deref() != Some(name.as_str()) || len < tracker.log_pos {
         tracker.log = Some(name);
         tracker.log_pos = 0;
@@ -136,6 +224,22 @@ pub fn catch_up(tracker: &mut Tracker, data: &CampaignData, log: &Path) -> Resul
     Ok(changes)
 }
 
+/// The character the log last saw playing.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn playing(game_dir: &str, cache_dir: &Path, file: Option<&Path>) -> Result<Option<String>> {
+    let data = load_data(game_dir, cache_dir)?;
+    let log = match file {
+        Some(f) => f.to_owned(),
+        None => find_log(game_dir).context("no Path of Exile 2 log found")?,
+    };
+    let mut tracker = Tracker::default();
+    if let Some(list) = load_account(cache_dir) {
+        apply_account(&mut tracker, &list);
+    }
+    catch_up(&mut tracker, &data, &log)?;
+    Ok(tracker.current)
+}
+
 /// `poe2-pricer campaign`: the rewards each character has and hasn't.
 pub fn run(
     game_dir: &str,
@@ -154,7 +258,11 @@ pub fn run(
     // from the saved file.
     let saved = load_state(cache_dir);
     let mut tracker = Tracker::default();
+    if let Some(list) = load_account(cache_dir) {
+        apply_account(&mut tracker, &list);
+    }
     catch_up(&mut tracker, &data, &log)?;
+    apply_passives(&mut tracker, &data, &load_passives(cache_dir));
     for c in &mut tracker.characters {
         if let Some(s) = saved.character(&c.name) {
             c.ticks.clone_from(&s.ticks);

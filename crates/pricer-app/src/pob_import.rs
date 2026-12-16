@@ -195,6 +195,26 @@ async fn token(client: &AccountClient, file: &Path) -> Result<Token> {
     Ok(token)
 }
 
+/// The character's whole answer from GGG (for the campaign tracker's
+/// bonuses), when signed in.
+pub fn fetch_character(
+    contact_email: &str,
+    cache_dir: &Path,
+    name: &str,
+) -> Result<serde_json::Value> {
+    let client = client(contact_email)?;
+    let file = token_file(cache_dir);
+    runtime()?.block_on(async {
+        let token = token(&client, &file).await?;
+        anyhow::Ok(client.character(&token, name).await?)
+    })
+}
+
+/// Whether a sign-in is kept.
+pub fn signed_in(cache_dir: &Path) -> bool {
+    token_file(cache_dir).exists()
+}
+
 /// What an import is asked to do.
 pub struct Request {
     pub contact_email: String,
@@ -257,6 +277,10 @@ pub fn import(req: &Request) -> Result<Outcome> {
     let (summary, character) = runtime()?.block_on(async {
         let token = token(&client, &file).await?;
         let list = client.characters(&token).await?;
+        // Who the player is, for the campaign tracker.
+        if let Err(e) = crate::campaign::save_account(&req.cache_dir, &list) {
+            tracing::warn!(error = format!("{e:#}"), "keeping the account's characters");
+        }
         let chosen = account::choose(
             &list,
             &req.character,
@@ -265,6 +289,10 @@ pub fn import(req: &Request) -> Result<Outcome> {
         )?
         .clone();
         let character = client.character(&token, &chosen.name).await?;
+        // The campaign bonuses it has used, for the campaign tracker.
+        if let Err(e) = crate::campaign::save_passives(&req.cache_dir, &character) {
+            tracing::warn!(error = format!("{e:#}"), "keeping the character's passives");
+        }
         anyhow::Ok((chosen, character))
     })?;
 

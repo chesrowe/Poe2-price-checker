@@ -42,8 +42,6 @@ struct Known {
 pub struct Campaign {
     pub open: bool,
     pub tab: Tab,
-    /// The character shown (None: the one playing).
-    pub picked: Option<String>,
     pub hide_done: bool,
     known: Arc<Mutex<Known>>,
     started: bool,
@@ -54,7 +52,6 @@ impl Campaign {
         Campaign {
             open: false,
             tab: Tab::Rewards,
-            picked: None,
             hide_done: false,
             known: Arc::new(Mutex::new(Known {
                 status: Some("Reading the game's quest rewards...".into()),
@@ -66,9 +63,17 @@ impl Campaign {
 
     /// Starts following the log (once): reads the game's tables and what
     /// was kept, then the log from where it stopped, and every second after.
-    /// `save` is where to keep it (None: a run on the user's own cache that
-    /// must not write it).
-    pub fn start(&mut self, ctx: &egui::Context, game_dir: String, cache_dir: PathBuf, save: bool) {
+    /// `save`: whether to keep it (not on a run on the user's own cache
+    /// that must not write it). `contact`: the app's contact, to ask GGG
+    /// for the character's passives when signed in (None: never).
+    pub fn start(
+        &mut self,
+        ctx: &egui::Context,
+        game_dir: String,
+        cache_dir: PathBuf,
+        save: bool,
+        contact: Option<String>,
+    ) {
         if std::mem::replace(&mut self.started, true) {
             return;
         }
@@ -76,7 +81,7 @@ impl Campaign {
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("campaign".into())
-            .spawn(move || follow(&known, &ctx, &game_dir, &cache_dir, save));
+            .spawn(move || follow(&known, &ctx, &game_dir, &cache_dir, save, contact));
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "the campaign tracker didn't start");
         }
@@ -139,17 +144,25 @@ impl Campaign {
         })
     }
 
+    /// The character playing (the one played last, between sessions).
     fn shown<'a>(&self, tracker: &'a Tracker) -> Option<&'a Character> {
-        self.picked
+        tracker
+            .current
             .as_deref()
             .and_then(|n| tracker.character(n))
-            .or_else(|| {
-                tracker
-                    .current
-                    .as_deref()
-                    .and_then(|n| tracker.character(n))
-            })
             .or_else(|| tracker.characters.first())
+    }
+}
+
+/// The least time between two asks of GGG for the character.
+const ASK_EVERY: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Ticks by hand from the window's copy, for the characters still kept.
+fn share_ticks(from: &Tracker, to: &mut Tracker) {
+    for c in &from.characters {
+        if let Some(t) = to.characters.iter_mut().find(|t| t.name == c.name) {
+            t.ticks.clone_from(&c.ticks);
+        }
     }
 }
 
@@ -160,6 +173,7 @@ fn follow(
     game_dir: &str,
     cache_dir: &std::path::Path,
     save: bool,
+    contact: Option<String>,
 ) {
     let set_status = |text: Option<String>, failed: bool| {
         let mut k = known.lock().unwrap();
@@ -179,6 +193,17 @@ fn follow(
         }
     };
     let mut tracker = crate::campaign::load_state(cache_dir);
+    // The account's characters (GGG's sign-in, by the PoB import): read
+    // again whenever the import lists them anew.
+    let account_file = crate::campaign::account_file(cache_dir);
+    let mut account_seen = None;
+    // The passives used: kept by the PoB import and by the asks below, read
+    // again when the file changes.
+    let quests_file = crate::campaign::passives_file(cache_dir);
+    let mut quests_seen = None;
+    // GGG is asked for the character playing as it starts, then after
+    // each change of area, at most every [`ASK_EVERY`].
+    let mut asked: Option<(std::time::Instant, Option<String>)> = None;
     {
         let mut k = known.lock().unwrap();
         k.data = Some(Arc::clone(&data));
@@ -201,23 +226,60 @@ fn follow(
         // Ticks by hand made meanwhile are in the shared copy.
         {
             let k = known.lock().unwrap();
-            for c in &k.tracker.characters {
-                tracker.character_mut(&c.name).ticks.clone_from(&c.ticks);
+            share_ticks(&k.tracker, &mut tracker);
+        }
+        let modified = std::fs::metadata(&account_file)
+            .and_then(|m| m.modified())
+            .ok();
+        let mut changed = false;
+        if modified.is_some() && modified != account_seen {
+            account_seen = modified;
+            if let Some(list) = crate::campaign::load_account(cache_dir) {
+                crate::campaign::apply_account(&mut tracker, &list);
+                changed = true;
             }
         }
         let result = crate::campaign::catch_up(&mut tracker, &data, &log);
-        let changed = match &result {
+        changed |= match &result {
             Ok(changes) => !changes.is_empty(),
             Err(_) => false,
         };
+        if let (Some(contact), Some(name)) = (&contact, tracker.current.clone()) {
+            let due = asked
+                .as_ref()
+                .is_none_or(|(when, area)| *area != tracker.area && when.elapsed() >= ASK_EVERY);
+            if due && crate::pob_import::signed_in(cache_dir) {
+                asked = Some((std::time::Instant::now(), tracker.area.clone()));
+                match crate::pob_import::fetch_character(contact, cache_dir, &name) {
+                    Ok(character) => {
+                        if let Err(e) = crate::campaign::save_passives(cache_dir, &character) {
+                            tracing::warn!(
+                                error = format!("{e:#}"),
+                                "keeping the character's passives"
+                            );
+                        }
+                    }
+                    Err(e) => tracing::info!(
+                        error = format!("{e:#}"),
+                        "asking GGG for the character's passives"
+                    ),
+                }
+            }
+        }
+        let modified = std::fs::metadata(&quests_file)
+            .and_then(|m| m.modified())
+            .ok();
+        if modified.is_some() && modified != quests_seen {
+            quests_seen = modified;
+            let all = crate::campaign::load_passives(cache_dir);
+            changed |= crate::campaign::apply_passives(&mut tracker, &data, &all);
+        }
         let keep = {
             let mut k = known.lock().unwrap();
             let dirty = std::mem::take(&mut k.dirty);
             if changed || dirty || k.status.is_some() {
                 // A tick by hand since the copy above stays.
-                for c in &k.tracker.characters {
-                    tracker.character_mut(&c.name).ticks.clone_from(&c.ticks);
-                }
+                share_ticks(&k.tracker, &mut tracker);
                 k.tracker = tracker.clone();
                 k.status = None;
                 k.failed = false;
@@ -291,37 +353,14 @@ pub fn contents(ui: &mut Ui, c: &mut Campaign, height: f32) {
         ui.label("The game's log names no character yet: play a little, and the rewards you get are ticked here.");
         return;
     }
-    // Who is shown.
-    let names: Vec<String> = k
-        .tracker
-        .characters
-        .iter()
-        .map(|c| c.name.clone())
-        .collect();
+    // The character playing: no one else's.
     let Some(shown_name) = c.shown(&k.tracker).map(|ch| ch.name.clone()) else {
         return;
     };
     let playing = k.tracker.current.clone();
     let area = k.tracker.area.clone();
     ui.horizontal(|ui| {
-        if names.len() > 1 {
-            egui::ComboBox::from_id_salt("campaign character")
-                .selected_text(shown_name.as_str())
-                .show_ui(ui, |ui| {
-                    for n in &names {
-                        let label = if playing.as_deref() == Some(n) {
-                            format!("{n} (playing)")
-                        } else {
-                            n.clone()
-                        };
-                        if ui.selectable_label(*n == shown_name, label).clicked() {
-                            c.picked = Some(n.clone());
-                        }
-                    }
-                });
-        } else {
-            ui.label(RichText::new(shown_name.as_str()).strong());
-        }
+        ui.label(RichText::new(shown_name.as_str()).strong());
         if let Some(ch) = k.tracker.character(&shown_name) {
             let mut what = Vec::new();
             if ch.level > 0 {

@@ -819,7 +819,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `campaign_tracker`) Lines added to the game's log tick
       the rewards (Crone's cold resistance, the Hyena choice, the Crowbell
       book's points), the zone shows "(you are here)", a second player's
-      level-ups don't change the character, a tick by hand and its undo
+      level-ups (one told before they join) don't change the character, a tick by hand and its undo
       work, the Quest items tab ticks the Crowbell's book, and Hide done
       hides what's done. Needs the game's files.
 - [x] (2026-12-15, ignored test `the_installed_tables_read`,
@@ -828,6 +828,22 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] On a real character: `poe2-pricer campaign` against your own
       Client.txt ticks what that character got. Not automated against
       every character: check it reads right for yours.
+- [x] (2026-12-15, Ches's own log) Party members' level-ups come before
+      they first join the area; the game never logs the player's own
+      character name at login ("Connected to <x>.login..." only). The
+      tracker keeps a name met joining or leaving out, and switches the
+      character playing only after a login.
+- [x] (2026-12-15, Ches's own log) In 1.0 the log no longer writes
+      "<name> has received ..." for campaign bonuses (older leagues did);
+      the books' "You have received N Weapon Set Passive Skill Points"
+      still come.
+- [x] (2026-12-15, Ches's RearFuker) In 1.0 a used bonus is a passive in
+      GGG's character answer (`passives.hashes`, the PassiveSkills row's
+      tree id: Candlemass' Essence 17386); `passives.quest_stats` holds
+      only Broken Boss Faces. The ignored real-table test checks that
+      character's hashes give the three act 1 bonuses.
+- [ ] Signed in: after using a bonus item and changing zone, the bonus
+      ticks within a couple of minutes (`campaign --ask` asks once).
 - [ ] Each act's quest items and where to find them read right to a
       player who knows the campaign. Needs a person.
 
