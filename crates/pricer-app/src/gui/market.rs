@@ -170,6 +170,8 @@ pub enum MarketUse {
     Open(String),
     /// Open or close the campaign tracker.
     Campaign,
+    /// Open or close the Trader (PoB's "Trade for these items").
+    Trader,
 }
 
 /// The button window's title, to find it (its style is set by hand).
@@ -738,6 +740,16 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             .clicked()
         {
             used = Some(MarketUse::Campaign);
+        }
+        if ui
+            .button("Trade for items")
+            .on_hover_text(
+                "Path of Building's \"Trade for these items\": the best upgrade for each \
+                 slot of your PoB build, found on the trade site",
+            )
+            .clicked()
+        {
+            used = Some(MarketUse::Trader);
         }
     });
     ui.add(

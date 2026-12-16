@@ -83,6 +83,11 @@ pub enum ToUi {
     },
     /// The update check's answer: the newest release, if one can be seen.
     Update(Result<Option<pricer_core::update::Release>, String>),
+    /// What the Trader's search for a slot found.
+    TraderFound {
+        id: u64,
+        result: Result<Box<pricer_net::pricer::TraderFound>, String>,
+    },
     /// A newer release was installed over the program; it runs from the
     /// next start. `asked`: the user pressed "Update now".
     Installed {
@@ -463,6 +468,24 @@ impl Worker {
                 made_for,
                 result,
             });
+        });
+    }
+
+    /// The Trader's search for a slot (PoB's weighted query), beside any
+    /// check: a check doesn't stop it, nor it a check.
+    pub fn trader_search(self: &Arc<Self>, id: u64, query: serde_json::Value, want: usize) {
+        let pricer = self.pricer();
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = match pricer {
+                Ok(p) => p
+                    .trader_search(&query, want)
+                    .await
+                    .map(Box::new)
+                    .map_err(|e| e.to_string()),
+                Err(message) => Err(message),
+            };
+            worker.send(ToUi::TraderFound { id, result });
         });
     }
 

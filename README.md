@@ -107,6 +107,7 @@ poe2-pricer campaign                    # the campaign's rewards you can miss, a
 poe2-pricer pob --item item.txt         # your Path of Building gear, and how an item compares
 poe2-pricer pob --item item.txt --dps   # and Path of Building's own DPS numbers for it (Windows)
 poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
+poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
 poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
@@ -497,6 +498,34 @@ their level-ups too), and once you've signed in for the Path of Building
 import, only your account's characters can be the one playing. Each of
 your characters keeps its own ticks. "Hide done" leaves only what's left. Kept in `campaign.json` in the cache.
 
+**Trade for items (Path of Building's Trader):** the tray's "Trade for
+items (PoB)" (or "Trade for items" in Market at a glance) opens a window
+like Path of Building's "Trade for these items": a row for each gear slot
+of your PoB build, with what you wear there. "Find best" has Path of
+Building weigh every mod the slot can roll by what it adds to your build
+(its own code, one calculation a mod), searches the trade site for the
+items whose mods weigh the most, then has PoB score each listing against
+your build: the row's list shows each with its price and its change for
+the build ("+68.5%": the weighted change in Full DPS and Effective Hit
+Pool, PoB's default weights). Hover a listing for the change in each
+stat, PoB's own comparison lines and the item. "Sort by" orders them by
+most gain, gain for the price, cheapest, or the search's own weight;
+"Search weights..." changes what counts (any of PoB's stats, 0 to 1,
+kept as `trader_weights`), whether your item's runes and anoint are put
+on each listing before it's scored (PoB's default), corruption mods,
+mirrored items, the most to pay and the highest level. "Open" shows the
+search on the trade site; "Put in build" does PoB's Import Item: the
+picked listing is added to your build, worn in that slot, and the build
+saved (the old file is kept in the cache's `pob-calc/backups`). The
+picked listings' prices add up at the bottom. Each "Find best" sends at
+most three searches (a second one with a lower least weight when too few
+match, as PoB does, or a higher one when too many) and fetches
+`trader_listings` (20) listings, ten at a time, under the same rate
+limits as a price check. Needs Path of Building installed and a saved
+build. `poe2-pricer trader` does the same from the command line
+(`--slot Helmet` prints PoB's search; `--search` sends it and lists what
+it finds, scored).
+
 **Thin markets:** a poe.ninja price that stands on little trading gets a
 warning under it: a unique with fewer than 5 listings ("Only 4 listings on
 poe.ninja: the price may be off"), or a stackable traded less than half a
@@ -763,6 +792,8 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
+| `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
+| `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |
 | `pob_build` | `""` | The Path of Building build to compare gear with: a build file, or a folder (its newest build with gear); empty = the newest in PoB's folder |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 

@@ -24,6 +24,7 @@
 //!   {"price_text": "Item Class: ..."},
 //!   {"market": "Omens"},              // Market at a glance at a tab (or Recent, Favourites, Live)
 //!   "campaign",                       // the Campaign window, drawn in the panel
+//!   "trader",                         // the Trader (PoB's "Trade for these items"), in the panel
 //!   {"client_log": ["Hero (Ranger) is now level 2"]},
 //!                                     // lines added to the game's log the app follows
 //!                                     // (POE2_PRICER_CLIENT_LOG; undated lines get a date)
@@ -199,6 +200,8 @@ pub enum Step {
     Settings,
     /// The campaign tracker, drawn in the panel.
     Campaign,
+    /// The Trader, drawn in the panel.
+    Trader,
     /// Appends lines to the game's log the campaign tracker follows (the
     /// file `POE2_PRICER_CLIENT_LOG` names, as `harness_mock.py` sets it;
     /// refused without it). A line without a date gets the game's prefix:
@@ -1190,6 +1193,12 @@ impl Harness {
                 }
                 None => self.fail(app, ctx, format!("no market tab {tab:?}")),
             },
+            Step::Trader => {
+                app.trader.open = true;
+                app.open = Some(Open::new(0, None, Content::Trader, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::Campaign => {
                 app.campaign.open = true;
                 app.open = Some(Open::new(0, None, Content::Campaign, self.anchor()));
@@ -1891,6 +1900,7 @@ fn ready(app: &App) -> bool {
         Content::Market => app.market.settled(),
         Content::Craft => app.craft.settled(),
         Content::Campaign => app.campaign.settled(),
+        Content::Trader => app.trader.settled(),
         Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }
@@ -1955,6 +1965,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Market => json!({ "kind": "market" }),
             Content::Craft => json!({ "kind": "craft" }),
             Content::Campaign => json!({ "kind": "campaign" }),
+            Content::Trader => json!({ "kind": "trader" }),
             Content::Settings => json!({ "kind": "settings" }),
             Content::Notice {
                 text, url, notes, ..
@@ -2050,6 +2061,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "panel": panel,
         "craft": app.craft.state(),
         "campaign": app.campaign.state(),
+        "trader": app.trader.state(),
         // Whether the game's tooltip art is drawn (game_look, extracted).
         "game_look": { "art": app.look.is_some() },
         // The UI scale in place (1.0 = 100%).

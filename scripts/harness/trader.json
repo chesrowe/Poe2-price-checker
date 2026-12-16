@@ -1,0 +1,15 @@
+{
+  "about": "The Trader (PoB's \"Trade for these items\") on the fixture build: its slots listed; Find best on Ring 1 sends PoB's weighted search (sorted on its weights), the stand-in's rings come back scored by PoB, best first, picked, and added up.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "trader",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/trader/info/stats", "exists": true}},
+    {"expect_state": {"path": "/trader/rows/0/step", "equals": "idle"}},
+    {"expect_text": "Ring 1"},
+    {"tree": "trader-tree.txt"},
+    {"shot": "trader.png"}
+  ]
+}

@@ -95,6 +95,8 @@ crates/
     campaign.rs                        the campaign's missable rewards and quest items; Tracker
     game_data.rs                       what's read from the game's tables (areas, exchange)
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
+    trader.rs                          PoB's "Trade for these items": listings as PoB text,
+                                       the weighted search's least weight, sort orders
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
     config.rs                          Config, its TOML, validation
     craft/                             the crafting simulator: the game's mods and
@@ -136,10 +138,13 @@ crates/
     pob_import.rs (Windows)            the character into the PoB build: GGG sign-in (as PoB),
                                        PoB's own import code in the helper; `pob-import`
     pob_calc/ (Windows)                PoB's own DPS numbers: `pob-calc` helper on PoB's
-                                       lua51.dll, driver.lua (adapted from PoB, MIT), Service
+                                       lua51.dll, driver.lua (adapted from PoB, MIT), Service;
+                                       the Trader's ops (PoB's TradeQueryGenerator)
+    trader.rs                          `trader`: the Trader from the command line
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
-                                       the Market button and window; craft.rs:
+                                       the Market button and window; trader.rs:
+                                       the Trader's window; craft.rs:
                                        the crafting simulator's window; campaign.rs:
                                        the Campaign window; look.rs:
                                        the game's look (game_look); clip.rs:
