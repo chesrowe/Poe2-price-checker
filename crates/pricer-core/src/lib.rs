@@ -32,6 +32,7 @@ pub mod price;
 pub mod pseudo;
 pub mod query;
 pub mod route;
+pub mod socketables;
 pub mod stats;
 pub mod trade;
 pub mod trader;

@@ -266,7 +266,16 @@ fn exchange_types(item: &ParsedItem) -> Vec<&'static str> {
     {
         return vec!["UncutGems"];
     }
-    with_known(known_types(&item.name), guessed_types(item))
+    with_known(known_types(&item.name), guessed_types(&item.name))
+}
+
+/// Where a stackable named `name` is priced, with no copy of it in hand
+/// (a socketable found in an item's sockets).
+pub fn stackable(name: &str) -> Route {
+    Route::Exchange {
+        name: name.to_owned(),
+        types: with_known(known_types(name), guessed_types(name)),
+    }
 }
 
 /// The exchange's types first, then the guessed ones not among them.
@@ -281,16 +290,14 @@ fn with_known(known: Option<&[&'static str]>, guessed: Vec<&'static str>) -> Vec
 }
 
 /// The types an item's name suggests.
-fn guessed_types(item: &ParsedItem) -> Vec<&'static str> {
+fn guessed_types(name: &str) -> Vec<&'static str> {
     if let Some((_, types)) = BY_NAME
         .iter()
-        .find(|(words, _)| words.iter().any(|w| item.name.contains(w)))
+        .find(|(words, _)| words.iter().any(|w| name.contains(w)))
     {
         return types.to_vec();
     }
-    let category = items::index()
-        .base(&item.name)
-        .and_then(|b| b.category.clone());
+    let category = items::index().base(name).and_then(|b| b.category.clone());
     if category
         .as_deref()
         .is_some_and(|c| FRAGMENT_CATEGORIES.contains(&c))
@@ -328,15 +335,24 @@ mod tests {
     /// and `exchange_runes.json`). Fifth audit, finding 14.
     #[test]
     fn names_go_to_the_overview_that_lists_them() {
-        let guessed = |name: &str| {
-            guessed_types(&item(&format!(
-                "Item Class: Stackable Currency\nRarity: Currency\n{name}\n--------\nStack Size: 1/20\n"
-            )))
-        };
+        let guessed = |name: &str| guessed_types(name);
         assert_eq!(guessed("Simulacrum Splinter")[0], "Delirium");
         assert_eq!(guessed("Breach Splinter")[0], "Breach");
         assert_eq!(guessed("Medved's Saga")[0], "Ritual");
         assert_eq!(guessed("Aldur's Legacy")[0], "Runes");
+    }
+
+    #[test]
+    fn a_socketable_by_name_goes_where_its_copy_would() {
+        for name in ["Greater Iron Rune", "Soul Core of Tacati", "Bear Idol"] {
+            assert_eq!(stackable(name), types_route(name), "{name}");
+        }
+    }
+
+    fn types_route(name: &str) -> Route {
+        route(&item(&format!(
+            "Item Class: Socketable\nRarity: Currency\n{name}\n--------\nStack Size: 1/10\n"
+        )))
     }
 
     #[test]

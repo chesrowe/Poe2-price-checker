@@ -202,6 +202,25 @@ async fn a_rune_is_found_in_the_runes_overview() {
 }
 
 #[tokio::test]
+async fn socketables_found_in_an_item_are_priced_one_overview_request_each() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .and(query_param("type", "Runes"))
+        .respond_with(json(fixture("http/ninja", "exchange_runes.json")))
+        .expect(1)
+        .mount(&sites.ninja)
+        .await;
+    let pricer = sites.pricer().with_league("Early Access");
+    let names = ["Perfect Iron Rune", "Greater Robust Rune", "No Such Rune"].map(String::from);
+    let prices = pricer.socketable_prices(&names).await;
+    assert_eq!(prices.len(), 3);
+    assert!(prices[0].is_some() && prices[1].is_some(), "{prices:?}");
+    assert!(prices[2].is_none());
+}
+
+#[tokio::test]
 async fn a_rare_is_searched_fetched_and_summed_up() {
     let sites = Sites::new().await;
     sites.ninja_with_rates().await;

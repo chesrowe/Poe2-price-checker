@@ -141,6 +141,11 @@ pub fn run(
                 eprintln!("{source}: {e}");
             }
         }
+        if !json && let Some(socketed) = pricer_core::socketables::identify(item) {
+            let names: Vec<String> = socketed.filled.iter().map(|(n, _)| n.clone()).collect();
+            let prices = runtime.block_on(pricer.socketable_prices(&names));
+            print!("{}", describe_socketed(&socketed, &prices));
+        }
         let stackable = matches!(route(item), Route::Exchange { .. });
         if bulk.is_some() && !stackable {
             eprintln!("{source}: not a stackable, so no bulk exchange");
@@ -161,6 +166,30 @@ pub fn run(
         );
     }
     Ok(all_ok)
+}
+
+/// What sits in an item's sockets, with poe.ninja's price of one of each.
+fn describe_socketed(s: &pricer_core::socketables::Socketed, prices: &[Option<Money>]) -> String {
+    let mut out = String::new();
+    let empty = if s.empty > 0 {
+        format!(" ({} empty)", s.empty)
+    } else {
+        String::new()
+    };
+    let _ = writeln!(out, "  sockets: {}{empty}", s.sockets);
+    for ((name, n), price) in s.filled.iter().zip(prices) {
+        let price = price
+            .as_ref()
+            .map_or("not on poe.ninja".to_owned(), |p| format!("{p} each"));
+        let _ = writeln!(out, "  socketed: {n}x {name} ({price})");
+    }
+    if s.ambiguous {
+        let _ = writeln!(out, "  (a likely guess: other socketables add up the same)");
+    }
+    for line in &s.unexplained {
+        let _ = writeln!(out, "  rune line no socketable explains: {line}");
+    }
+    out
 }
 
 fn describe(item: &ParsedItem, check: &Check) -> String {
@@ -470,6 +499,23 @@ pub fn describe_plan(out: &mut String, plan: &QueryPlan) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn socketables_are_listed_with_their_prices() {
+        let item = pricer_core::parse(
+            "Item Class: Bows\nRarity: Rare\nGale Thirst\nRider Bow\n--------\nSockets: S S \n\
+             --------\nItem Level: 80\n--------\n18% increased Physical Damage (rune)\n",
+        )
+        .unwrap();
+        let s = pricer_core::socketables::identify(&item).unwrap();
+        let price = Money {
+            amount: 2.0,
+            currency: "exalted".into(),
+        };
+        let text = describe_socketed(&s, &[Some(price)]);
+        assert!(text.contains("sockets: 2 (1 empty)"), "{text}");
+        assert!(text.contains("socketed: 1x Greater Iron Rune (2"), "{text}");
+    }
 
     #[test]
     fn a_blank_variable_names_no_stand_in() {

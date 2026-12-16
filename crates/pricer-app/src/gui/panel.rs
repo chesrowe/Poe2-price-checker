@@ -228,6 +228,20 @@ impl PobCalc {
     }
 }
 
+/// What sits in the item's sockets (`socketables::identify`), and
+/// poe.ninja's price of one of each once asked.
+pub struct Sockets {
+    pub found: pricer_core::socketables::Socketed,
+    pub prices: Option<Vec<Option<Money>>>,
+}
+
+impl Sockets {
+    /// For the harness's state.
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({ "found": self.found, "prices": self.prices })
+    }
+}
+
 /// What the panel says about the item beside its price: the waystone
 /// check, how it compares with the gear the PoB build wears, and what
 /// PoB's own calculation says.
@@ -235,6 +249,8 @@ impl PobCalc {
 pub struct Beside<'a> {
     /// A rare's first look: trash or worth a search, from its mod tiers.
     pub triage: Option<&'a Triage>,
+    /// What sits in its sockets.
+    pub sockets: Option<&'a Sockets>,
     pub waystone: Option<&'a Check>,
     pub yours: &'a [Yours],
     /// Which build that gear is from and when PoB saved it.
@@ -254,6 +270,7 @@ pub fn draw(
 ) -> Option<Action> {
     let Beside {
         triage,
+        sockets,
         waystone,
         yours,
         pob_saved,
@@ -275,6 +292,15 @@ pub fn draw(
         // beside the price they set.
         let priced = matches!(content, Content::Trade { .. });
         first_look(ui, t, priced);
+        super::look::separator(ui);
+    }
+    if let Some(s) = sockets.filter(|_| {
+        matches!(
+            content,
+            Content::Pricing | Content::Planned { .. } | Content::Trade { .. }
+        )
+    }) {
+        socketed(ui, s, item, icons);
         super::look::separator(ui);
     }
     if let Some(check) = waystone {
@@ -1149,6 +1175,80 @@ fn first_look(ui: &mut Ui, t: &Triage, priced: bool) {
         );
         ui.add(egui::Label::new(RichText::new(t.why.as_str()).small().color(MUTED)).wrap());
     });
+}
+
+/// What sits in the item's sockets, each with poe.ninja's price.
+fn socketed(ui: &mut Ui, s: &Sockets, item: Option<&ParsedItem>, icons: &mut Icons) {
+    let found = &s.found;
+    ui.horizontal_wrapped(|ui| {
+        let head = match found.sockets {
+            1 => "1 socket".to_owned(),
+            n => format!("{n} sockets"),
+        };
+        ui.label(RichText::new(head).strong().color(PRICE))
+            .on_hover_text(
+                "Worked out from the item's rune lines. Their filters start off: the same \
+             socketables can be bought and socketed into any listing (over what's there).",
+            );
+        if found.empty > 0 {
+            ui.label(RichText::new(format!("{} empty", found.empty)).color(RISING))
+                .on_hover_text("A socket with nothing in it: room for a rune, soul core or idol");
+        }
+        if found.ambiguous {
+            ui.label(RichText::new("likely").small().color(MUTED))
+                .on_hover_text(
+                    "Other socketables add up to the same lines: this is the likeliest set",
+                );
+        }
+    });
+    let category = item.and_then(pricer_core::socketables::category_of);
+    egui::Grid::new("socketed")
+        .num_columns(2)
+        .spacing([12.0, 2.0])
+        .show(ui, |ui| {
+            for (i, (name, n)) in found.filled.iter().enumerate() {
+                let label = ui.label(format!("{n}× {name}"));
+                let effects: Vec<String> = pricer_core::socketables::find(name)
+                    .zip(category.as_deref())
+                    .map(|(s, c)| s.effects_in(c).map(effect_text).collect())
+                    .unwrap_or_default();
+                if !effects.is_empty() {
+                    label.on_hover_text(effects.join("\n"));
+                }
+                match s.prices.as_ref().map(|p| p.get(i).cloned().flatten()) {
+                    Some(Some(p)) => {
+                        ui.horizontal(|ui| {
+                            money(ui, icons, &p, PRICE, None);
+                            ui.label(RichText::new("each").small().color(MUTED));
+                        });
+                    }
+                    Some(None) => {
+                        ui.label(RichText::new("not on poe.ninja").small().color(MUTED));
+                    }
+                    None => {
+                        ui.spinner();
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    for line in &found.unexplained {
+        ui.label(
+            RichText::new(format!("{line}: no socketable adds this"))
+                .small()
+                .color(MUTED),
+        )
+        .on_hover_text("Its filter stays a search term");
+    }
+}
+
+/// A socketable's effect as a line, bonded ones marked.
+fn effect_text(e: &pricer_core::socketables::Effect) -> String {
+    if e.bonded {
+        format!("Bonded: {}", e.text())
+    } else {
+        e.text()
+    }
 }
 
 /// The good-base verdict of a base search.

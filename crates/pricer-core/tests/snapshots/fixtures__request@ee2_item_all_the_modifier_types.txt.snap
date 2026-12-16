@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_item_all_the_modifier_types.txt
 ---
@@ -13,18 +12,6 @@ input_file: fixtures/items/ee2_item_all_the_modifier_types.txt
       {
         "type": "and",
         "filters": [
-          {
-            "id": "rune.stat_1509134228",
-            "value": {
-              "min": 17
-            }
-          },
-          {
-            "id": "rune.stat_1368271171",
-            "value": {
-              "min": 27
-            }
-          },
           {
             "id": "implicit.stat_1967051901",
             "value": {
@@ -98,7 +85,7 @@ input_file: fixtures/items/ee2_item_all_the_modifier_types.txt
       "equipment_filters": {
         "filters": {
           "pdps": {
-            "min": 259
+            "min": 219
           }
         }
       },
