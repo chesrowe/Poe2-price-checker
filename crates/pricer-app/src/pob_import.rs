@@ -211,6 +211,24 @@ pub fn fetch_character(
     })
 }
 
+/// The account's characters from GGG (which was played last, for the
+/// campaign tracker), kept for the tracker too, when signed in.
+pub fn fetch_characters(
+    contact_email: &str,
+    cache_dir: &Path,
+) -> Result<Vec<account::CharacterSummary>> {
+    let client = client(contact_email)?;
+    let file = token_file(cache_dir);
+    let list = runtime()?.block_on(async {
+        let token = token(&client, &file).await?;
+        anyhow::Ok(client.characters(&token).await?)
+    })?;
+    if let Err(e) = crate::campaign::save_account(cache_dir, &list) {
+        tracing::warn!(error = format!("{e:#}"), "keeping the account's characters");
+    }
+    Ok(list)
+}
+
 /// The sign-in for the Trader's searches on the real trade site: the
 /// saved one (renewed when it has ended), only if GGG granted it trade.
 /// Sent with the Trader's searches and fetches and nowhere else (rule 7).
