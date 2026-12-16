@@ -1,5 +1,6 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
+assertion_line: 212
 expression: request
 input_file: fixtures/items/craft_normal_iron_ring.txt
 ---

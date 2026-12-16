@@ -642,11 +642,22 @@ pub fn button(ctx: &egui::Context, at: (i32, i32), open: bool, alerts: usize) ->
 /// The Market window's title (found by it, to give it the exe's icon).
 pub const WINDOW_TITLE: &str = "Market at a glance";
 
-/// The market window, when open. Closing it sets `m.open` false.
-pub fn window(ctx: &egui::Context, m: &mut Market, icons: &mut Icons) -> Option<MarketUse> {
+/// The market window, when open, at `at` (its top left in screen pixels;
+/// the app puts it there exactly once it exists). Closing it sets `m.open`
+/// false.
+pub fn window(
+    ctx: &egui::Context,
+    at: (i32, i32),
+    m: &mut Market,
+    icons: &mut Icons,
+) -> Option<MarketUse> {
+    // The builder takes points (scaled by the UI scale): near enough on a
+    // monitor of another scale, and corrected in pixels when it is found.
+    let ppp = ctx.pixels_per_point().max(0.1);
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
+        .with_position([at.0 as f32 / ppp, at.1 as f32 / ppp])
         .with_inner_size([540.0, 620.0])
         .with_min_inner_size([360.0, 300.0]);
     ctx.show_viewport_immediate(

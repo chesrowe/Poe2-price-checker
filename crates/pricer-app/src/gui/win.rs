@@ -12,11 +12,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, 
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST,
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW, MONITORINFOF_PRIMARY,
-    SM_CXICON, SM_CXSMICON, SM_CXVIRTUALSCREEN, SM_CYICON, SM_CYSMICON, SM_CYVIRTUALSCREEN,
-    SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WM_SETICON,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, IsZoomed, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW,
+    MONITORINFOF_PRIMARY, SM_CXICON, SM_CXSMICON, SM_CXVIRTUALSCREEN, SM_CYICON, SM_CYSMICON,
+    SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, WM_SETICON, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 /// A rectangle on the screen, in physical pixels.
@@ -288,8 +288,23 @@ pub fn window_at(window: Window) -> Option<(i32, i32)> {
     Some((r.left, r.top))
 }
 
+/// Whether a window is neither minimized nor maximized (where it is then
+/// is where it is left).
+pub fn is_restored(window: Window) -> bool {
+    // SAFETY: plain Win32 queries on a window handle.
+    unsafe { !IsIconic(window.hwnd()).as_bool() && !IsZoomed(window.hwnd()).as_bool() }
+}
+
+/// A window's width and height.
+pub fn window_size(window: Window) -> Option<(i32, i32)> {
+    let mut r = RECT::default();
+    // SAFETY: a valid out-pointer.
+    unsafe { GetWindowRect(window.hwnd(), &mut r) }.ok()?;
+    Some((r.right - r.left, r.bottom - r.top))
+}
+
 /// Moves a window, keeping its size and place in the z-order.
-fn move_to(window: Window, (x, y): (i32, i32)) {
+pub fn move_to(window: Window, (x, y): (i32, i32)) {
     // SAFETY: a window this process owns.
     let _ = unsafe {
         SetWindowPos(
@@ -305,7 +320,7 @@ fn move_to(window: Window, (x, y): (i32, i32)) {
 }
 
 /// Whether the primary mouse button (the left, unless swapped) is down.
-fn primary_button_down() -> bool {
+pub fn primary_button_down() -> bool {
     // SAFETY: plain Win32 queries.
     unsafe {
         let vk = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
