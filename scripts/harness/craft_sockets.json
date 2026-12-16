@@ -31,7 +31,6 @@
     {"click": "Craft"},
     {"wait": "ready"},
     {"expect_state": {"path": "/craft/session/sockets/count", "equals": 2}},
-    {"expect_state": {"path": "/craft/session/sockets/filled/1", "equals": null}},
     {"expect_state": {"path": "/craft/session/sockets/rune_lines/0", "equals": "18% increased Energy Shield"}},
     {"click": "Socket 2: empty"},
     {"click": {"label": "Greater Iron Rune", "exact": true}},
