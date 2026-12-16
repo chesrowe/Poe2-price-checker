@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::price::{Money, Rates};
+use pricer_core::trade::FetchResult;
 use pricer_core::trader::{
     self, Augments, Found, Required, Score, SearchOptions, SortBy, StatWeight, TraderInfo,
     score_text, sorted,
@@ -49,6 +50,12 @@ const PRICE_TYPES: [(&str, &str); 3] = [
 pub enum TraderUse {
     /// Open the trade site's page.
     Open(String),
+    /// Open the page for one listing found for `slot` (a search for it
+    /// alone is sent first: the site has no page for one listing).
+    OpenListing {
+        slot: String,
+        listing: Box<FetchResult>,
+    },
     /// Keep the weights (`trader_weights`), listings (`trader_listings`)
     /// and required mods (`trader_required`).
     Keep {
@@ -88,6 +95,10 @@ struct Row {
     picked: Option<usize>,
     /// "Put in build": done (with the backup's path) or failed.
     equipped: Option<Result<String, String>>,
+    /// The picked listing's page is being looked for.
+    opening: bool,
+    /// Why the picked listing's page couldn't be opened.
+    open_failed: Option<String>,
 }
 
 impl Row {
@@ -103,6 +114,8 @@ impl Row {
             note: None,
             picked: None,
             equipped: None,
+            opening: false,
+            open_failed: None,
         }
     }
 
@@ -491,6 +504,40 @@ impl Trader {
         }
     }
 
+    /// "Open" by a slot's listing (its index in `found`): its page is
+    /// looked for (once at a time).
+    fn open_listing(&mut self, slot: &str, i: usize) {
+        let Some(row) = self.row(slot) else { return };
+        let Some(f) = row.found.get(i) else { return };
+        if row.opening {
+            return;
+        }
+        let listing = Box::new(f.result.clone());
+        row.opening = true;
+        row.open_failed = None;
+        self.uses.push(TraderUse::OpenListing {
+            slot: slot.to_owned(),
+            listing,
+        });
+    }
+
+    /// The page for `slot`'s picked listing came (the URL, to open) or
+    /// didn't (said under the row).
+    pub fn listing_page(&mut self, slot: &str, result: Result<String, String>) -> Option<String> {
+        let row = self.row(slot)?;
+        row.opening = false;
+        match result {
+            Ok(url) => {
+                row.open_failed = None;
+                Some(url)
+            }
+            Err(e) => {
+                row.open_failed = Some(e);
+                None
+            }
+        }
+    }
+
     fn fail(&mut self, slot: &str, e: String) {
         if let Some(row) = self.row(slot) {
             row.step = Step::Failed(e);
@@ -602,6 +649,8 @@ impl Trader {
                     "url": r.url,
                     "note": r.note,
                     "picked": r.picked.map(|i| r.found[i].title()),
+                    "opening": r.opening,
+                    "open_failed": r.open_failed,
                     "found": found,
                     "equipped": r.equipped.as_ref().map(|e| match e {
                         Ok(_) => "ok".to_owned(),
@@ -718,6 +767,7 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
         match c {
             RowClick::FindBest => t.find_best(&slot),
             RowClick::Open(url) => t.uses.push(TraderUse::Open(url)),
+            RowClick::OpenListing(i) => t.open_listing(&slot, i),
             RowClick::Equip => t.equip(&slot),
             RowClick::Clear => {
                 if let Some(row) = t.row(&slot) {
@@ -765,6 +815,8 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
 enum RowClick {
     FindBest,
     Open(String),
+    /// The listing at this index in the row's `found`.
+    OpenListing(usize),
     Equip,
     Clear,
 }
@@ -1124,8 +1176,8 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
             }
             if let Some(url) = &r.url
                 && ui
-                    .button("Open")
-                    .on_hover_text("The search on the trade site")
+                    .button("Open search")
+                    .on_hover_text("The whole search on the trade site")
                     .clicked()
             {
                 click = Some(RowClick::Open(url.clone()));
@@ -1175,7 +1227,7 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
         let shown = listing_text(&r.found[picked]);
         egui::ComboBox::from_id_salt(("trader-row", &r.slot))
             .selected_text(shown)
-            .width(ui.available_width() - 70.0)
+            .width(ui.available_width() - 130.0)
             .show_ui(ui, |ui| {
                 for &j in &order {
                     let f = &r.found[j];
@@ -1189,7 +1241,19 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
         if let Some(s) = r.found[choice].score.as_ref() {
             score_label(ui, s);
         }
+        let open = ui
+            .add_enabled(!r.opening, egui::Button::new("Open"))
+            .on_hover_text("This listing on the trade site");
+        if open.clicked() {
+            click = Some(RowClick::OpenListing(choice));
+        }
     });
+    if r.opening {
+        ui.label(RichText::new("Finding the listing on the trade site...").color(MUTED));
+    }
+    if let Some(e) = &r.open_failed {
+        ui.colored_label(BAD, format!("Couldn't open the listing: {e}"));
+    }
     ui.label(
         RichText::new(format!(
             "{} of {} found",
@@ -1320,7 +1384,6 @@ fn strip_marks(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pricer_core::trade::FetchResult;
 
     fn result(id: &str) -> FetchResult {
         serde_json::from_value(json!({
@@ -1479,6 +1542,33 @@ mod tests {
         assert_eq!(t.state()["rows"][0]["step"], "failed: no weights");
         t.find_best("Belt");
         assert_eq!(t.take_asks().len(), 1);
+    }
+
+    #[test]
+    fn open_asks_for_that_listing_s_page_once_and_says_if_it_failed() {
+        let mut t = Trader::new();
+        t.refresh();
+        let id = t.take_asks()[0].0;
+        t.answered(id, Ok(info(&["Helmet"])));
+        t.rows[0].found = vec![Found::new(result("a")), Found::new(result("b"))];
+        t.open_listing("Helmet", 1);
+        t.open_listing("Helmet", 1);
+        let uses = t.take_uses();
+        assert_eq!(uses.len(), 1, "one search while one is out");
+        let TraderUse::OpenListing { slot, listing } = &uses[0] else {
+            panic!("the listing's page");
+        };
+        assert_eq!((slot.as_str(), listing.id.as_str()), ("Helmet", "b"));
+        assert_eq!(t.state()["rows"][0]["opening"], true);
+        assert_eq!(t.listing_page("Helmet", Err("rate limited".into())), None);
+        assert_eq!(t.state()["rows"][0]["open_failed"], "rate limited");
+        t.open_listing("Helmet", 0);
+        assert_eq!(t.state()["rows"][0]["open_failed"], json!(null));
+        assert_eq!(
+            t.listing_page("Helmet", Ok("https://x/y".into())),
+            Some("https://x/y".into())
+        );
+        assert_eq!(t.state()["rows"][0]["opening"], false);
     }
 
     #[test]

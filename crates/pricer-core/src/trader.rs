@@ -444,6 +444,54 @@ pub fn listed_weight(item: &FetchedItem) -> Option<f64> {
     })
 }
 
+/// A search that finds one listing: its seller's, of its base (and name,
+/// for a unique), at its item level and price, any status. The trade site
+/// has no page for a single listing, so "Open" sends this and opens its
+/// page, where the listing is the one found (or one of the seller's few
+/// alike).
+pub fn listing_search(result: &FetchResult) -> Value {
+    let item = &result.item;
+    let base = plain_text(&item.base_type);
+    let base = if base.is_empty() {
+        plain_text(&item.type_line)
+    } else {
+        base
+    };
+    let mut query = json!({ "status": { "option": "any" } });
+    if !base.is_empty() {
+        query["type"] = json!(base);
+    }
+    let name = plain_text(&item.name);
+    if item.rarity.as_deref() == Some("Unique") && !name.is_empty() {
+        query["name"] = json!(name);
+    }
+    let mut trade = serde_json::Map::new();
+    let seller = &result.listing.account.name;
+    if !seller.is_empty() {
+        trade.insert("account".into(), json!({ "input": seller }));
+    }
+    if let Some(p) = &result.listing.price {
+        trade.insert(
+            "price".into(),
+            json!({ "option": p.currency, "min": p.amount, "max": p.amount }),
+        );
+    }
+    let mut filters = serde_json::Map::new();
+    if !trade.is_empty() {
+        filters.insert("trade_filters".into(), json!({ "filters": trade }));
+    }
+    if let Some(ilvl) = item.ilvl {
+        filters.insert(
+            "type_filters".into(),
+            json!({ "filters": { "ilvl": { "min": ilvl, "max": ilvl } } }),
+        );
+    }
+    if !filters.is_empty() {
+        query["filters"] = Value::Object(filters);
+    }
+    json!({ "query": query, "sort": { "price": "asc" } })
+}
+
 /// A listing as Path of Building's item text (what PoB's Trader builds from
 /// the fetch answer, `TradeQueryRequests:FetchResultBlock`).
 pub fn pob_text(item: &FetchedItem) -> String {
@@ -751,6 +799,77 @@ mod tests {
 
     fn item(json: &str) -> FetchedItem {
         serde_json::from_str(json).unwrap()
+    }
+
+    fn listing(item_json: &str, seller: &str, price: Option<(f64, &str)>) -> FetchResult {
+        FetchResult {
+            id: "abc".into(),
+            listing: Listing {
+                account: crate::trade::Account {
+                    name: seller.into(),
+                    online: None,
+                },
+                price: price.map(|(amount, currency)| Price {
+                    amount,
+                    currency: currency.into(),
+                    kind: None,
+                }),
+                ..Listing::default()
+            },
+            item: item(item_json),
+        }
+    }
+
+    #[test]
+    fn a_listing_s_search_finds_that_listing() {
+        let rare = listing(
+            r#"{"rarity": "Rare", "name": "Sol Knot", "typeLine": "Prismatic Ring",
+                "baseType": "Prismatic Ring", "ilvl": 79}"#,
+            "Seller#1234",
+            Some((40.0, "divine")),
+        );
+        assert_eq!(
+            listing_search(&rare),
+            json!({
+                "query": {
+                    "status": {"option": "any"},
+                    "type": "Prismatic Ring",
+                    "filters": {
+                        "trade_filters": {"filters": {
+                            "account": {"input": "Seller#1234"},
+                            "price": {"option": "divine", "min": 40.0, "max": 40.0}
+                        }},
+                        "type_filters": {"filters": {"ilvl": {"min": 79, "max": 79}}}
+                    }
+                },
+                "sort": {"price": "asc"}
+            })
+        );
+        // A unique is searched by name too; a magic item by its base, not
+        // its affixed type line.
+        let unique = listing(
+            r#"{"rarity": "Unique", "name": "Andvarius", "typeLine": "Gold Ring",
+                "baseType": "Gold Ring"}"#,
+            "S",
+            None,
+        );
+        let q = &listing_search(&unique)["query"];
+        assert_eq!(q["name"], "Andvarius");
+        assert_eq!(q["type"], "Gold Ring");
+        assert!(
+            q["filters"]["trade_filters"]["filters"]
+                .get("price")
+                .is_none()
+        );
+        let magic = listing(
+            r#"{"rarity": "Magic", "name": "", "typeLine": "Glowing Ruby Ring of the Lynx",
+                "baseType": "Ruby Ring", "ilvl": 50}"#,
+            "S",
+            None,
+        );
+        let q = &listing_search(&magic)["query"];
+        assert_eq!(q["type"], "Ruby Ring");
+        assert!(q.get("name").is_none());
     }
 
     #[test]
