@@ -1,0 +1,329 @@
+//! The Next passives window: where to put the next passive points. Path
+//! of Building (in the `pob-calc` helper) works out, for each passive the
+//! build's tree reaches within a few points, what allocating it and the
+//! passives on the way gives; the window lists them best per point first
+//! (`pricer_core::passives`). It reads the PoB build only: the game's own
+//! tree is never looked at, and nothing is allocated.
+//!
+//! The window asks; the app does: [`Passives::take_asks`] are the helper's
+//! jobs, and their answers come back through [`Passives::answered`].
+
+use eframe::egui::{self, Color32, RichText, Ui};
+use pricer_core::passives::{self, PassivesInfo, RankBy, ranked};
+use serde_json::{Value, json};
+
+use super::panel::{BAD, MUTED, RISING};
+use crate::pob_calc::{TraderAnswer, TraderAsk};
+
+pub const WINDOW_TITLE: &str = "Next passives";
+
+/// The bit set in the id of this window's helper jobs (with
+/// [`crate::pob_calc::TRADER`], so none replaces another's).
+pub const PASSIVES: u64 = 1 << 61;
+
+/// A notable's name, a keystone's.
+const NOTABLE: Color32 = Color32::from_rgb(232, 220, 120);
+const KEYSTONE: Color32 = Color32::from_rgb(200, 120, 60);
+
+/// The most passives listed.
+const SHOWN: usize = 60;
+
+pub struct Passives {
+    pub open: bool,
+    /// PoB's answer; why not, if it couldn't.
+    info: Option<Result<PassivesInfo, String>>,
+    /// The job being worked out.
+    asking: Option<u64>,
+    /// How many points away to look.
+    pub depth: u32,
+    pub by: RankBy,
+    /// Small passives listed too.
+    pub small: bool,
+    next: u64,
+    asks: Vec<(u64, TraderAsk)>,
+    /// Why the build can't be used (no PoB build...), from the app.
+    pub problem: Option<String>,
+}
+
+impl Passives {
+    pub fn new() -> Passives {
+        Passives {
+            open: false,
+            info: None,
+            asking: None,
+            depth: passives::DEFAULT_DEPTH,
+            by: RankBy::Both,
+            small: false,
+            next: 0,
+            asks: Vec::new(),
+            problem: None,
+        }
+    }
+
+    /// PoB is asked again (the window was opened, the build changed, or
+    /// the depth did): once at a time.
+    pub fn refresh(&mut self) {
+        if self.asking.is_some() {
+            return;
+        }
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | PASSIVES | self.next;
+        self.asking = Some(id);
+        self.asks
+            .push((id, TraderAsk::Passives { depth: self.depth }));
+    }
+
+    /// Whether PoB's answer is wanted and not yet asked for.
+    pub fn wants_info(&self) -> bool {
+        self.info.is_none() && self.asking.is_none() && self.problem.is_none()
+    }
+
+    pub fn build_changed(&mut self) {
+        self.info = None;
+        if self.open {
+            self.refresh();
+        }
+    }
+
+    pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
+        std::mem::take(&mut self.asks)
+    }
+
+    /// PoB answered (or didn't): whether it was this window's job.
+    pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) -> bool {
+        if self.asking != Some(id) {
+            return id & PASSIVES != 0;
+        }
+        self.asking = None;
+        self.info = Some(match answer {
+            Ok(TraderAnswer::Passives(info)) => Ok(info),
+            Ok(other) => Err(format!("unexpected answer {other:?}")),
+            Err(e) => Err(e),
+        });
+        // The depth was changed while PoB worked: asked again for it.
+        if let Some(Ok(info)) = &self.info
+            && info.depth.is_some_and(|d| d != self.depth)
+            && self.open
+        {
+            self.refresh();
+        }
+        true
+    }
+
+    /// Whether nothing is being worked out (a harness's "ready").
+    pub fn settled(&self) -> bool {
+        self.asking.is_none()
+            && self.asks.is_empty()
+            && !(self.open && self.info.is_none() && self.problem.is_none())
+    }
+
+    /// The window's state, for the harness: the passives as listed.
+    pub fn state(&self) -> Value {
+        let mut v = json!({
+            "open": self.open,
+            "asking": self.asking.is_some(),
+            "depth": self.depth,
+            "by": self.by.label(),
+            "small": self.small,
+            "problem": self.problem,
+        });
+        match &self.info {
+            Some(Ok(info)) => {
+                let list: Vec<Value> = ranked(info, self.by, self.small)
+                    .iter()
+                    .take(SHOWN)
+                    .map(|n| {
+                        json!({
+                            "name": n.name,
+                            "kind": n.kind,
+                            "points": n.points,
+                            "rank": n.rank(&info.build, self.by),
+                            "changes": n.changes(&info.build).into_iter().map(|c| c.0).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect();
+                v["skill"] = json!(info.build.main_name());
+                v["considered"] = json!(info.nodes.len());
+                v["listed"] = json!(list);
+            }
+            Some(Err(e)) => v["error"] = json!(e),
+            None => {}
+        }
+        v
+    }
+}
+
+pub fn window(ctx: &egui::Context, p: &mut Passives) {
+    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
+        .with_title(WINDOW_TITLE)
+        .with_always_on_top()
+        // Opened by the tree's key: the game keeps the keyboard.
+        .with_active(false)
+        .with_inner_size([620.0, 720.0])
+        .with_min_inner_size([420.0, 300.0]);
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of("passives"),
+        builder,
+        |ui, _class| {
+            if super::title_bar::show(ui, WINDOW_TITLE)
+                || ui.ctx().input(|i| i.viewport().close_requested())
+            {
+                p.open = false;
+                return;
+            }
+            egui::CentralPanel::default().show(ui, |ui| {
+                super::look::across(ui, |ui| contents(ui, p, f32::INFINITY))
+            });
+            super::title_bar::resize_edges(ui);
+        },
+    );
+}
+
+/// The window's contents: in its window, or in the panel for a harness
+/// run. The list is at most `height` tall.
+pub fn contents(ui: &mut Ui, p: &mut Passives, height: f32) {
+    if let Some(problem) = &p.problem {
+        ui.colored_label(BAD, problem);
+        return;
+    }
+    let working = p.asking.is_some();
+    let info = match &p.info {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Path of Building is working out each passive within reach...");
+            });
+            return;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            if ui.button("Try again").clicked() {
+                p.info = None;
+                p.refresh();
+            }
+            return;
+        }
+        Some(Ok(info)) => info,
+    };
+    let skill = info.build.main_name().unwrap_or("the build's main skill");
+    let whose = if info.build.minion { "'s minion" } else { "" };
+    ui.label(
+        RichText::new(format!(
+            "Passives your PoB build's tree reaches, by what Path of Building says each \
+             (and the passives on the way) adds per point, for {skill}{whose}. \
+             Keep PoB's build in step with the game (Import from game) for the right tree."
+        ))
+        .color(MUTED),
+    );
+    let mut ask_again = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Rank by");
+        egui::ComboBox::from_id_salt("passives-rank")
+            .selected_text(p.by.label())
+            .show_ui(ui, |ui| {
+                for by in RankBy::ALL {
+                    ui.selectable_value(&mut p.by, by, by.label());
+                }
+            });
+        ui.label("within");
+        let before = p.depth;
+        egui::ComboBox::from_id_salt("passives-depth")
+            .selected_text(format!("{} points", p.depth))
+            .show_ui(ui, |ui| {
+                for d in 1..=passives::MAX_DEPTH {
+                    ui.selectable_value(&mut p.depth, d, format!("{d} points"));
+                }
+            });
+        if p.depth != before {
+            ask_again = true;
+        }
+        ui.checkbox(&mut p.small, "Small passives");
+        if working {
+            ui.spinner();
+        } else if ui
+            .button("Work out again")
+            .on_hover_text(
+                "Ask Path of Building again (it does on its own when the build is saved)",
+            )
+            .clicked()
+        {
+            ask_again = true;
+        }
+    });
+    if let (Some(used), Some(level)) = (info.used, info.level) {
+        ui.label(
+            RichText::new(format!("{used} passive points spent; level {level}.")).color(MUTED),
+        );
+    }
+    super::look::separator(ui);
+    let list = ranked(info, p.by, p.small);
+    if list.is_empty() {
+        ui.label(format!(
+            "No passive within {} points changes {skill}'s numbers{}.",
+            info.depth.unwrap_or(p.depth),
+            if p.small {
+                ""
+            } else {
+                " (small passives aside)"
+            }
+        ));
+    }
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for (i, n) in list.iter().take(SHOWN).enumerate() {
+                let colour = match n.kind.as_str() {
+                    "Keystone" => KEYSTONE,
+                    "Notable" => NOTABLE,
+                    _ => ui.visuals().text_color(),
+                };
+                let row = ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("{}.", i + 1)).color(MUTED));
+                    ui.label(RichText::new(&n.name).color(colour).strong());
+                    ui.label(RichText::new(n.cost_text()).color(MUTED));
+                    for (text, good) in n.changes(&info.build) {
+                        ui.label(RichText::new(text).color(if good { RISING } else { BAD }));
+                    }
+                });
+                row.response.on_hover_ui(|ui| {
+                    ui.label(RichText::new(&n.name).color(colour).strong());
+                    if !n.kind.is_empty() && n.kind != "Normal" {
+                        ui.label(RichText::new(&n.kind).color(MUTED));
+                    }
+                    for s in &n.stats {
+                        ui.label(s);
+                    }
+                    if !n.via.is_empty() {
+                        super::look::separator(ui);
+                        ui.label(RichText::new("On the way:").color(MUTED));
+                        for v in n.via.iter().rev() {
+                            ui.label(format!("  {}", v.name));
+                        }
+                    }
+                    if let Some(text) = n.dps_before_after(&info.build) {
+                        super::look::separator(ui);
+                        ui.label(text);
+                    }
+                    if !n.lines.is_empty() {
+                        super::look::separator(ui);
+                        ui.label(
+                            RichText::new("Allocating it and the passives on the way gives:")
+                                .color(MUTED),
+                        );
+                        for line in &n.lines {
+                            ui.label(RichText::new(&line.text).color(if line.good {
+                                RISING
+                            } else {
+                                BAD
+                            }));
+                        }
+                    }
+                });
+            }
+        });
+    // The old list stays until PoB's new answer comes.
+    if ask_again {
+        p.refresh();
+    }
+}

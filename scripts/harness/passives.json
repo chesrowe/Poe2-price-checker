@@ -1,0 +1,57 @@
+{
+  "about": "Next passives on the fixture build: PoB works out each passive within reach of its tree and the window lists them best per point; ticking Small passives lists the small ones too, and Rank by Damage re-sorts without asking PoB again.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "passives",
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/panel/kind",
+        "equals": "passives"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/passives/error",
+        "exists": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/passives/considered",
+        "exists": true
+      }
+    },
+    {
+      "click": "Small passives"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/passives/small",
+        "equals": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/passives/listed/0/name",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/passives/asking",
+        "equals": false
+      }
+    },
+    {
+      "shot": "passives.png"
+    }
+  ]
+}

@@ -170,6 +170,8 @@ pub enum MarketUse {
     Open(String),
     /// Open or close the Trader (PoB's "Trade for these items").
     Trader,
+    /// Open or close the Next passives window.
+    Passives,
     /// Open the Settings (the gear in the Market window's title bar).
     Settings,
 }
@@ -791,6 +793,16 @@ pub fn contents(ui: &mut Ui, m: &mut Market, icons: &mut Icons, height: f32) -> 
             .clicked()
         {
             used = Some(MarketUse::Trader);
+        }
+        if ui
+            .button("Next passives")
+            .on_hover_text(
+                "Where your next passive points add most, by Path of Building's numbers \
+                 for your PoB build",
+            )
+            .clicked()
+        {
+            used = Some(MarketUse::Passives);
         }
     });
     ui.add(

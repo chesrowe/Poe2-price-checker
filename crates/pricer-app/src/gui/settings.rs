@@ -236,6 +236,13 @@ pub(super) fn contents(
             ui.label("Game window title");
             ui.text_edit_singleline(&mut c.window_title);
             ui.end_row();
+            ui.label("Passive tree key").on_hover_text(
+                "The game's key for the passive tree (P): pressing it in game opens and \
+                 closes the Next passives window too. The key is only watched, never taken \
+                 from the game. Empty: off.",
+            );
+            ui.text_edit_singleline(&mut c.passive_tree_key);
+            ui.end_row();
             ui.label("Stat range %")
                 .on_hover_text("How far below each roll a stat filter starts");
             ui.add(egui::DragValue::new(&mut c.stat_range_pct).range(0..=100));

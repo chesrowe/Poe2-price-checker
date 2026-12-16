@@ -18,6 +18,7 @@ mod harness;
 mod look;
 mod market;
 mod panel;
+mod passives;
 mod preview;
 pub(crate) mod session;
 mod settings;
@@ -132,6 +133,9 @@ struct Shared {
     /// The game (or one of our windows) is the foreground window: the
     /// Market button shows only then.
     game_in_front: AtomicBool,
+    /// The game's passive tree is open, as its key tells
+    /// (`passive_tree_key`): the Next passives window follows it.
+    tree_open: AtomicBool,
     /// A hotkey copy is under way: the clipboard changes it makes (the
     /// game's copy, then what was there put back) aren't the game's own.
     capturing: AtomicBool,
@@ -183,6 +187,7 @@ struct MenuIds {
     market: MenuId,
     campaign: MenuId,
     trader: MenuId,
+    passives: MenuId,
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
@@ -243,6 +248,14 @@ struct App {
     trader_iconed: bool,
     /// The build the Trader's rows are of: its file and when it was saved.
     trader_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    /// The Next passives window: PoB's gain for each passive within reach.
+    passives: passives::Passives,
+    passives_iconed: bool,
+    /// The build its list is of: its file and when it was saved.
+    passives_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    /// The tree's state last followed: the window opens and closes only
+    /// when it changes, so it can still be opened and closed by hand.
+    tree_was_open: bool,
     /// The latest checks' items by check id, newest last: an answer is
     /// recorded in Recent checks even when its panel has closed.
     checked_items: CheckedItems,
@@ -341,6 +354,7 @@ impl App {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
             game_in_front: AtomicBool::new(false),
+            tree_open: AtomicBool::new(false),
             capturing: AtomicBool::new(false),
             clip_seen: AtomicU32::new(capture::clipboard_sequence()),
         });
@@ -353,6 +367,7 @@ impl App {
                 market: none(),
                 campaign: none(),
                 trader: none(),
+                passives: none(),
                 settings: none(),
                 reload: none(),
                 logs: none(),
@@ -410,6 +425,10 @@ impl App {
             trader: trader::Trader::new(),
             trader_iconed: false,
             trader_build: None,
+            passives: passives::Passives::new(),
+            passives_iconed: false,
+            passives_build: None,
+            tree_was_open: false,
             checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
@@ -510,6 +529,7 @@ impl App {
             app.updated(&config.contact_email, from, pricer_net::VERSION);
         }
         spawn_front_thread(Arc::clone(&shared), ctx.clone());
+        spawn_tree_thread(Arc::clone(&shared), ctx.clone());
         spawn_clipboard_thread(Arc::clone(&shared), Arc::clone(&worker));
         spawn_hotkey_thread(shared, worker);
         if config.contact().is_none() {
@@ -832,6 +852,8 @@ impl App {
             self.campaign.open = !self.campaign.open;
         } else if *id == self.menu.trader {
             self.trader.open = !self.trader.open;
+        } else if *id == self.menu.passives {
+            self.passives.open = !self.passives.open;
         }
     }
 
@@ -1056,6 +1078,18 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Passives) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(passives::WINDOW_TITLE)
+                                    .strong()
+                                    .size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            passives::contents(ui, &mut self.passives, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Campaign) {
@@ -1615,7 +1649,11 @@ impl eframe::App for App {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique(panel::FORCE_FILLER_TOOLTIP), true));
         }
         while let Ok((id, answer)) = self.calc.trader_answers.try_recv() {
-            self.trader.answered(id, answer);
+            if id & passives::PASSIVES != 0 {
+                self.passives.answered(id, answer);
+            } else {
+                self.trader.answered(id, answer);
+            }
         }
         while let Ok((id, answer)) = self.calc.answers.try_recv() {
             if id & crate::pob_calc::CRAFT != 0 {
@@ -1695,6 +1733,7 @@ impl eframe::App for App {
                     Content::Craft => self.craft.settled(),
                     Content::Campaign => self.campaign.settled(),
                     Content::Trader => self.trader.settled(),
+                    Content::Passives => self.passives.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -1719,6 +1758,7 @@ impl eframe::App for App {
         self.show_craft(&ctx);
         self.show_campaign(&ctx);
         self.show_trader(&ctx);
+        self.show_passives(&ctx);
 
         self.show_settings(&ctx);
     }
@@ -1832,6 +1872,83 @@ impl App {
             && let Some(window) = win::find(trader::WINDOW_TITLE)
         {
             self.trader_iconed = win::use_exe_icon(window);
+        }
+    }
+
+    /// The Next passives window, while open (in the panel for a harness
+    /// run): asked again when the build is saved.
+    fn show_passives(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        let tree = self.shared.tree_open.load(Ordering::Relaxed);
+        if tree != self.tree_was_open {
+            self.tree_was_open = tree;
+            self.passives.open = tree;
+        }
+        if !self.passives.open {
+            self.passives_iconed = false;
+        } else {
+            let build = self.pob.current(&config.pob_build);
+            match (build, self.pob.path().map(std::path::Path::to_owned)) {
+                (Some(_), Some(path)) => {
+                    self.passives.problem = None;
+                    let now = Some((path, self.pob.saved()));
+                    if self.passives_build != now {
+                        let first = self.passives_build.is_none();
+                        self.passives_build = now;
+                        if !first {
+                            self.passives.build_changed();
+                        }
+                    }
+                    if self.passives.wants_info() {
+                        self.passives.refresh();
+                    }
+                }
+                _ => {
+                    self.passives.problem = Some(format!(
+                        "{}: save a build in Path of Building, or name one in Settings (pob_build).",
+                        self.pob
+                            .problem
+                            .clone()
+                            .unwrap_or_else(|| "No Path of Building build".into())
+                    ));
+                }
+            }
+        }
+        let asks = self.passives.take_asks();
+        if !asks.is_empty() {
+            match self.passives_build.clone() {
+                Some((build, _)) => {
+                    for (id, ask) in asks {
+                        self.calc.ask(crate::pob_calc::Job {
+                            id,
+                            pob_dir: config.pob_dir.clone(),
+                            calc_dir: self.paths.cache_dir.join("pob-calc"),
+                            build: build.clone(),
+                            item: None,
+                            skill: config.pob_skill.clone(),
+                            trader: Some(ask),
+                        });
+                    }
+                }
+                None => {
+                    for (id, _) in asks {
+                        self.passives
+                            .answered(id, Err("no Path of Building build".into()));
+                    }
+                }
+            }
+        }
+        // A preview or harness run shows it in the panel.
+        if !self.passives.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        passives::window(ctx, &mut self.passives);
+        if let Some(window) = win::find(passives::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard.
+            win::set_styles(window, true);
+            if !self.passives_iconed {
+                self.passives_iconed = win::use_exe_icon(window);
+            }
         }
     }
 
@@ -2052,6 +2169,7 @@ impl App {
             }
             market::MarketUse::Seen => self.market.seen(),
             market::MarketUse::Trader => self.trader.open = !self.trader.open,
+            market::MarketUse::Passives => self.passives.open = !self.passives.open,
             market::MarketUse::Settings => self.open_settings(),
             market::MarketUse::StopLive(id) => {
                 self.worker.stop_live(id);
@@ -2583,6 +2701,54 @@ fn spawn_front_thread(shared: Arc<Shared>, ctx: egui::Context) {
     }
 }
 
+/// How often the passive tree's key is looked at: often enough to see
+/// every press (a tap lasts about 50 ms).
+const TREE_EVERY: Duration = Duration::from_millis(20);
+
+/// Follows the game's passive tree from its key (`passive_tree_key`), for
+/// the Next passives window: the key's state is only looked at
+/// (`GetAsyncKeyState`), never taken from the game, and nothing is sent.
+fn spawn_tree_thread(shared: Arc<Shared>, ctx: egui::Context) {
+    let spawned = std::thread::Builder::new()
+        .name("tree".into())
+        .spawn(move || {
+            let mut watch = pricer_core::passives::TreeWatch::default();
+            loop {
+                let (key, title) = {
+                    let c = shared.config.lock().unwrap();
+                    (
+                        pricer_core::passives::key_code(&c.passive_tree_key),
+                        c.window_title.clone(),
+                    )
+                };
+                let Some(key) = key else {
+                    watch = Default::default();
+                    if shared.tree_open.swap(false, Ordering::Relaxed) {
+                        ctx.request_repaint();
+                    }
+                    std::thread::sleep(FRONT_EVERY);
+                    continue;
+                };
+                let game = win::foreground().is_some_and(|(_, t)| t == title);
+                let keys = pricer_core::passives::Keys {
+                    game_in_front: game,
+                    ours_in_front: !game && win::game_or_ours_in_front(&title),
+                    key: game && win::key_down(key),
+                    esc: game && win::key_down(win::VK_ESC),
+                    enter: game && win::key_down(win::VK_ENTER),
+                };
+                let open = watch.step(keys);
+                if shared.tree_open.swap(open, Ordering::Relaxed) != open {
+                    ctx.request_repaint();
+                }
+                std::thread::sleep(if game { TREE_EVERY } else { FRONT_EVERY });
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::error!(error = %e, "could not follow the passive tree's key");
+    }
+}
+
 const CLIPBOARD_EVERY: Duration = Duration::from_millis(150);
 
 /// Prices item text the game puts on the clipboard by itself (the trade
@@ -2701,6 +2867,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let market = MenuItem::new("Market at a glance", true, None);
     let campaign = MenuItem::new("Campaign tracker", true, None);
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
+    let passives = MenuItem::new("Next passives (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
@@ -2713,6 +2880,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &market,
         &campaign,
         &trader,
+        &passives,
         &settings,
         &reload,
         &logs,
@@ -2727,6 +2895,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         market: market.id().clone(),
         campaign: campaign.id().clone(),
         trader: trader.id().clone(),
+        passives: passives.id().clone(),
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),
