@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 210
 expression: request
 input_file: fixtures/items/ee2_normal_shield.txt
 ---
@@ -20,7 +19,7 @@ input_file: fixtures/items/ee2_normal_shield.txt
       "type_filters": {
         "filters": {
           "rarity": {
-            "option": "nonunique"
+            "option": "normal"
           },
           "category": {
             "option": "armour.shield"
