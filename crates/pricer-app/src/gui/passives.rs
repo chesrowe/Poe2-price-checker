@@ -44,6 +44,17 @@ pub struct Passives {
     /// A new choice of what to rank by, for the app to keep
     /// (`passives_rank`).
     keep: Option<String>,
+    /// The build or skill changed while PoB worked: its answer is stale.
+    stale: bool,
+    /// The skill PoB's numbers are for, as configured (`pob_skill`).
+    skill: Option<String>,
+    /// A skill picked in the window, for the app to keep (`pob_skill`).
+    pub picked_skill: Option<String>,
+    /// Whose build it is (`Poison Shadow's build "Poison Shadow"`), from
+    /// the app.
+    pub whose: Option<String>,
+    /// The character playing has no build of their own, from the app.
+    pub mismatch: Option<String>,
     /// The game's passive tree key, as configured (`passive_tree_key`).
     pub tree_key: String,
     /// A new tree key picked in the window, for the app to keep.
@@ -65,6 +76,11 @@ impl Passives {
             small: false,
             configured: false,
             keep: None,
+            stale: false,
+            skill: None,
+            picked_skill: None,
+            whose: None,
+            mismatch: None,
             tree_key: String::new(),
             keep_key: None,
             next: 0,
@@ -76,6 +92,13 @@ impl Passives {
     /// The config's choice of what to rank by, the first time.
     pub fn configure(&mut self, config: &pricer_core::Config) {
         self.tree_key = config.passive_tree_key.trim().to_uppercase();
+        // Another skill picked (here, on the price panel or in the
+        // simulator): PoB is asked again for it.
+        let skill = config.pob_skill.trim().to_owned();
+        if self.skill.as_ref().is_some_and(|s| *s != skill) {
+            self.build_changed();
+        }
+        self.skill = Some(skill);
         if !std::mem::replace(&mut self.configured, true) {
             self.by = RankBy::parse(&config.passives_rank);
         }
@@ -111,6 +134,7 @@ impl Passives {
 
     pub fn build_changed(&mut self) {
         self.info = None;
+        self.stale = self.asking.is_some();
         if self.open {
             self.refresh();
         }
@@ -126,6 +150,12 @@ impl Passives {
             return id & PASSIVES != 0;
         }
         self.asking = None;
+        if std::mem::take(&mut self.stale) {
+            if self.open {
+                self.refresh();
+            }
+            return true;
+        }
         self.info = Some(match answer {
             Ok(TraderAnswer::Passives(info)) => Ok(info),
             Ok(other) => Err(format!("unexpected answer {other:?}")),
@@ -157,6 +187,8 @@ impl Passives {
             "by": self.by.word(),
             "small": self.small,
             "tree_key": self.tree_key,
+            "whose": self.whose,
+            "mismatch": self.mismatch,
             "problem": self.problem,
         });
         match &self.info {
@@ -239,15 +271,18 @@ pub fn contents(ui: &mut Ui, p: &mut Passives, height: f32) {
         Some(Ok(info)) => info,
     };
     let skill = info.build.main_name().unwrap_or("the build's main skill");
-    let whose = if info.build.minion { "'s minion" } else { "" };
+    let minion = if info.build.minion { "'s minion" } else { "" };
+    let build = p.whose.as_deref().unwrap_or("your PoB build");
     ui.label(
         RichText::new(format!(
-            "Passives your PoB build's tree reaches, by what Path of Building says each \
-             (and the passives on the way) adds per point, for {skill}{whose}. \
-             Keep PoB's build in step with the game (Import from game) for the right tree."
+            "Passives the tree of {build} reaches, by what Path of Building says each \
+             (and the passives on the way) adds per point, for {skill}{minion}."
         ))
         .color(MUTED),
     );
+    if let Some(m) = &p.mismatch {
+        ui.colored_label(BAD, m);
+    }
     let mut ask_again = false;
     ui.horizontal_wrapped(|ui| {
         ui.label("Rank by");
@@ -336,6 +371,9 @@ pub fn contents(ui: &mut Ui, p: &mut Passives, height: f32) {
             ask_again = true;
         }
     });
+    if let Some(skill) = super::panel::skill_picker(ui, &info.build) {
+        p.picked_skill = Some(skill);
+    }
     if let Some(note) = info.missing_ailments_note() {
         ui.label(RichText::new(note).color(MUTED).small());
     }

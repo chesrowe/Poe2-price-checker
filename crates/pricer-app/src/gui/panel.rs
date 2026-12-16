@@ -2035,7 +2035,7 @@ pub(super) fn pob_says(ui: &mut Ui, pob: &PobCalc) -> Option<String> {
                 .on_hover_text(e);
         }
         PobCalc::Got(answer) => {
-            picked = skill_picker(ui, answer);
+            picked = skill_picker(ui, &answer.build);
             if answer.slots.is_empty() {
                 ui.label(small("Path of Building: no slot of your build takes it").color(MUTED));
             }
@@ -2052,8 +2052,9 @@ pub const BUILDS_OWN_SKILL: &str = "the build's main skill";
 
 /// "DPS for [skill v]": which of the build's skills PoB's numbers are
 /// for. The name picked, when one is (empty: the build's own).
-fn skill_picker(ui: &mut Ui, answer: &CalcAnswer) -> Option<String> {
-    let build = &answer.build;
+/// "PoB's numbers for [skill]": the build's skills to pick from, when it
+/// has more than one; the name picked (empty: the build's own).
+pub(super) fn skill_picker(ui: &mut Ui, build: &pricer_core::pob::CalcBuild) -> Option<String> {
     if build.skills.len() < 2 {
         return None;
     }
