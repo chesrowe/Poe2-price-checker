@@ -322,12 +322,12 @@ pub fn worthless_text(why: Option<Worthless>, plan: Option<&crate::query::QueryP
     match why {
         Some(Worthless::Floor { sellers }) => {
             return format!(
-                "Worthless: {sellers} sellers ask one Transmutation or Augmentation \
+                "Trash: {sellers} sellers ask one Transmutation or Augmentation \
                  (or less). Vendor it."
             );
         }
         Some(Worthless::Unsellable) => {
-            return "Worthless: worth about an exalted or less, and items at that price \
+            return "Trash: worth about an exalted or less, and items at that price \
                     don't sell. Vendor it."
                 .to_owned();
         }
@@ -338,7 +338,7 @@ pub fn worthless_text(why: Option<Worthless>, plan: Option<&crate::query::QueryP
         .map(|f| format!(" (item level {})", f.value))
         .unwrap_or_default();
     format!(
-        "Worthless: a low-level item{level}, and most listings ask the least anyone asks. \
+        "Trash: a low-level item{level}, and most listings ask the least anyone asks. \
          Vendor it."
     )
 }

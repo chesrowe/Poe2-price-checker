@@ -724,11 +724,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Partly automated: `panel_keyboard` script, 2026-12-15. The game
       keeping the keyboard needs a person in game.
 - [x] A worthless item (2026-12-13, harness, the `fixed` stand-in): a
-      Glass Shank of item level 3 says "Worthless: ... Vendor it." with its
+      Glass Shank of item level 3 says "Trash: ... Vendor it." with its
       1-regal listings counted; an item-level-80 rare with the same listings
       still says "likely price fixing". In game the user saw a level 1
       Basket Trap called price-fixed before this.
-- [ ] In game: a campaign item (an act 1 drop) priced: "Worthless" where
+- [ ] In game: a campaign item (an act 1 drop) priced: "Trash" where
       the worth would be (no price there), no price-fixing line.
       Partly automated: `worthless_low_level` script, 2026-12-15. A real act
       1 drop needs a person.

@@ -305,7 +305,7 @@ trade site shows asking prices, not sales:
   says so ("Vendor it"). Not when the estimate is only "at least" (a stat
   was dropped to find listings).
 - **A worthless item shows no price:** where the worth would be, the panel
-  says "Worthless" (and `check` says `worth: Worthless`); the lowest asking
+  says "Trash" (and `check` says `worth: Trash`); the lowest asking
   price and the reason stay below it.
 - **The ten cheapest that are left are weighed:** instant buyout counts
   most, then a seller online, away, offline; a listing from today counts
