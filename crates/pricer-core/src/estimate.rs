@@ -116,6 +116,11 @@ pub struct Estimate {
     /// The listings are of lesser items (a stat was dropped), so the item is
     /// worth at least this.
     pub at_least: bool,
+    /// An item at least as good (over the search's stats) is on instant
+    /// buyout for less than the counted listings say: anyone can buy that
+    /// one now, so this one is worth no more ([`estimate`] caps `fair` and
+    /// `fast` at its price).
+    pub capped: bool,
 }
 
 impl Estimate {
@@ -123,10 +128,15 @@ impl Estimate {
     /// 45 ex". (No range of asking prices: items sell at the low end, and a
     /// range would read as what sells. The lowest shows on its own line.)
     pub fn basis(&self) -> String {
-        match self.sellers {
+        let sellers = match self.sellers {
             1 => "1 seller".to_owned(),
             n if self.one_price => format!("{n} sellers, all asking {}", self.fair),
             n => format!("{n} sellers"),
+        };
+        if self.capped {
+            format!("{sellers}, a better one on sale for {}", self.fair)
+        } else {
+            sellers
         }
     }
 }
@@ -200,8 +210,19 @@ pub fn estimate(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    // The last big gap among the cheapest few: everything under it goes.
-    let gap = (0..GAP_MOST.min(counted.len().saturating_sub(GAP_AFTER)))
+    // An item at least as good as this one that anyone can buy right now
+    // is no bait: its price is the most this one is worth.
+    let ceiling = counted
+        .iter()
+        .position(|&i| !facts.relaxed && at_least_as_good_now(&listings[i]));
+    let cap = ceiling.map(|p| all[counted[p]]);
+
+    // The last big gap among the cheapest few, under any such item:
+    // everything under it goes.
+    let most = GAP_MOST
+        .min(counted.len().saturating_sub(GAP_AFTER))
+        .min(ceiling.unwrap_or(usize::MAX));
+    let gap = (0..most)
         .rfind(|&k| all[counted[k + 1]] >= GAP * all[counted[k]])
         .filter(|_| !worthless);
     if let Some(k) = gap {
@@ -221,7 +242,8 @@ pub fn estimate(
         .map(|&i| listings[i].versus.as_ref().map_or(1.0, |v| v.likeness()))
         .collect();
     let counts: Vec<f64> = weights.iter().zip(&likeness).map(|(w, l)| w * l).collect();
-    let fair = weighted_quantile(&values, &counts, 0.5);
+    let median = weighted_quantile(&values, &counts, 0.5);
+    let fair = cap.map_or(median, |c| median.min(c));
     let fast = weighted_quantile(&values, &counts, FAST).min(fair);
 
     let mut why = Vec::new();
@@ -277,7 +299,18 @@ pub fn estimate(
         sellers: n,
         one_price,
         at_least: facts.relaxed,
+        capped: fair < median,
     })
+}
+
+/// Whether a buyer can take this listing right now (instant buyout) and its
+/// rolls are at least the item's over every stat the search used.
+fn at_least_as_good_now(l: &Listing) -> bool {
+    use crate::versus::Verdict;
+    l.instant
+        && l.versus
+            .as_ref()
+            .is_some_and(|v| matches!(v.verdict, Some(Verdict::Better | Verdict::Same)))
 }
 
 /// The first of sorted `values` at which the weights reach `q` of their sum.
@@ -508,6 +541,103 @@ mod tests {
         .unwrap();
         assert_eq!(e.fair.to_string(), "22 ex", "all alike unlike: as before");
         assert!(e.why.contains(&"listings' rolls differ from yours"));
+    }
+
+    /// A listing with better rolls than the item's (over the search's stats).
+    fn better() -> crate::versus::Versus {
+        crate::versus::Versus {
+            verdict: Some(crate::versus::Verdict::Better),
+            stats: vec![crate::versus::StatVersus {
+                text: "+# to Accuracy Rating".to_owned(),
+                ours: 100.0,
+                theirs: Some(110.0),
+                higher_is_better: true,
+            }],
+        }
+    }
+
+    /// Estimates `s`'s listings again (after their `versus` was set), as
+    /// [`summarize`] does once it has compared them.
+    fn estimate_all(s: &mut Summary, facts: SearchFacts) -> Estimate {
+        for l in &mut s.listings {
+            l.left_out = None;
+        }
+        estimate(
+            &mut s.listings,
+            false,
+            false,
+            facts,
+            Some(&rates()),
+            "exalted",
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_better_item_a_buyer_can_take_now_caps_the_price() {
+        // As seen: better items at 5, 11.8 and 59 ex on instant buyout,
+        // the rest at 1 to 3 divine (here 400 to 1200 ex).
+        let prices = [
+            5.0, 11.8, 59.1, 400.0, 400.0, 400.0, 800.0, 800.0, 1200.0, 1200.0,
+        ];
+        let mut s = summary(&ex(&prices), SearchFacts::default());
+        for l in &mut s.listings {
+            l.versus = Some(better());
+        }
+        let e = estimate_all(&mut s, SearchFacts::default());
+        assert!(
+            s.listings.iter().all(|l| l.left_out.is_none()),
+            "a better item on instant buyout is no bait: anyone can buy it"
+        );
+        assert_eq!(
+            (e.fast.to_string(), e.fair.to_string()),
+            ("5 ex".to_owned(), "5 ex".to_owned()),
+            "nobody pays more for this item than for a better one on sale"
+        );
+        assert!(e.capped);
+        assert_eq!(e.basis(), "10 sellers, a better one on sale for 5 ex");
+    }
+
+    #[test]
+    fn a_cheap_better_item_caps_only_what_a_buyer_can_take() {
+        let prices = [5.0, 11.8, 59.1, 400.0, 400.0, 400.0, 800.0, 800.0];
+        // Not on instant buyout: the seller may never answer, so it's bait.
+        let at = "2026-12-10T18:00:00Z";
+        let l: Vec<String> = prices
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| offer(&format!("s{i}"), (p, "exalted"), at, i >= 3, ONLINE))
+            .collect();
+        let mut s = sum_up(&l, SearchFacts::default());
+        for l in &mut s.listings {
+            l.versus = Some(better());
+        }
+        let e = estimate_all(&mut s, SearchFacts::default());
+        assert_eq!(e.fair.to_string(), "1 div");
+        assert!(!e.capped);
+
+        // Not better: a worse item is cheap for a reason.
+        let mut s = summary(&ex(&prices), SearchFacts::default());
+        let e = estimate_all(&mut s, SearchFacts::default());
+        assert_eq!(e.fair.to_string(), "1 div");
+        assert!(!e.capped);
+        assert_eq!(
+            s.listings.iter().filter(|l| l.left_out.is_some()).count(),
+            3
+        );
+
+        // Searched without a stat: "better" leaves out what was dropped.
+        let relaxed = SearchFacts {
+            relaxed: true,
+            ..SearchFacts::default()
+        };
+        let mut s = summary(&ex(&prices), relaxed);
+        for l in &mut s.listings {
+            l.versus = Some(better());
+        }
+        let e = estimate_all(&mut s, relaxed);
+        assert_eq!(e.fair.to_string(), "1 div");
+        assert!(!e.capped);
     }
 
     #[test]
