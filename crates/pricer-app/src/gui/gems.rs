@@ -175,6 +175,7 @@ impl Gems {
             "place": place,
             "above_level": self.filter.above_level,
             "used_elsewhere": self.filter.used_elsewhere,
+            "retired": self.filter.retired,
             "losses": self.filter.losses,
             "problem": self.problem,
             "whose": self.whose,
@@ -375,10 +376,15 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32) {
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut g.filter.above_level, "Above your level")
             .on_hover_text("Gems that need a higher character level than the build's");
-        ui.checkbox(&mut g.filter.used_elsewhere, "Used by other skills")
+        ui.checkbox(&mut g.filter.used_elsewhere, "Lineage on other skills")
             .on_hover_text(
-                "Gems another of your skills has (or one of their family): each support gem \
-             goes in one skill only, so taking it means moving it",
+                "Lineage supports another of your skills has: a Lineage support goes in one \
+                 skill only, so taking it means moving it (other supports can be in several)",
+            );
+        ui.checkbox(&mut g.filter.retired, "Retired gems")
+            .on_hover_text(
+                "Supports no longer obtainable in 1.0 that Path of Building still knows \
+             (Bleed I to IV, Poison I to III...)",
             );
         ui.checkbox(&mut g.filter.losses, "Losses too")
             .on_hover_text("Gems that make it worse are listed too, last");
@@ -429,7 +435,7 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32) {
                 Place::NewSocket => "in a new socket".to_owned(),
                 Place::Replacing(i) => info.place_text(i),
             },
-            if g.filter.above_level && g.filter.used_elsewhere {
+            if g.filter.above_level && g.filter.used_elsewhere && g.filter.retired {
                 ""
             } else {
                 " (with these filters)"
@@ -458,7 +464,10 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32) {
                     if let Some(other) = &c.used_by {
                         ui.label(RichText::new(format!("on {other}")).small().color(MUTED));
                     }
-                    if let Some(l) = c.level_required.filter(|l| info.level.is_some_and(|me| *l > me)) {
+                    if let Some(l) = c
+                        .level_required
+                        .filter(|l| info.level.is_some_and(|me| *l > me))
+                    {
                         ui.label(RichText::new(format!("level {l}")).small().color(BAD));
                     }
                 });
@@ -483,7 +492,7 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32) {
                     if let Some(other) = &c.used_by {
                         ui.label(
                             RichText::new(format!(
-                                "{other} has it (or one of its family): a support gem goes in one skill only"
+                                "{other} has it: a Lineage support goes in one skill only"
                             ))
                             .color(MUTED),
                         );

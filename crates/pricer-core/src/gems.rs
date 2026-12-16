@@ -79,10 +79,14 @@ pub struct Candidate {
     /// The character level it needs.
     #[serde(default)]
     pub level_required: Option<u32>,
-    /// Another of the build's skills has it (or one of its family): a
-    /// support gem goes in one skill only.
+    /// A Lineage support another of the build's skills has: one copy per
+    /// character (other supports can be in several skills).
     #[serde(default)]
     pub used_by: Option<String>,
+    /// No longer obtainable in 1.0 (PoB still knows it: Bleed I to IV,
+    /// Poison I to III...).
+    #[serde(default)]
+    pub retired: bool,
     #[serde(default)]
     pub description: Option<String>,
     /// It tried in each place.
@@ -307,8 +311,10 @@ pub fn useful_lines(o: &Outcome) -> impl Iterator<Item = &CalcLine> {
 pub struct Filter {
     /// Gems above the character's level too.
     pub above_level: bool,
-    /// Gems another skill of the build has (or one of their family).
+    /// Lineage supports another skill of the build has.
     pub used_elsewhere: bool,
+    /// Gems no longer obtainable.
+    pub retired: bool,
     /// Gems that make it worse too.
     pub losses: bool,
 }
@@ -327,6 +333,7 @@ pub fn ranked<'a>(
         .iter()
         .filter(|c| filter.above_level || c.level_required.is_none_or(|l| l <= level))
         .filter(|c| filter.used_elsewhere || c.used_by.is_none())
+        .filter(|c| filter.retired || !c.retired)
         .filter_map(|c| {
             let t = info.try_at(c, place, by)?;
             let gain = info.gain(&t.outcome, by);
@@ -388,6 +395,8 @@ mod tests {
                            {"target": 5, "dps_after": 1060.0}]},
                 {"name": "Pure Brutality", "family": "Brutality", "level_required": 72,
                  "tries": [{"target": 3, "dps_after": 1200.0}]},
+                {"name": "Old Bleed", "retired": true,
+                 "tries": [{"target": 5, "dps_after": 1400.0}]},
                 {"name": "Chain", "used_by": "Lightning Arrow",
                  "tries": [{"target": 5, "dps_after": 1300.0}]},
                 {"name": "Worse", "tries": [{"target": 5, "dps_after": 900.0}]}
@@ -426,18 +435,19 @@ mod tests {
             .iter()
             .map(|(c, t)| (c.name.as_str(), t.target))
             .collect();
-        // Pure Brutality is above level 60; Chain is used by another
-        // skill; Worse only loses.
+        // Pure Brutality is above level 60; Chain (Lineage) is on another
+        // skill; Old Bleed is retired; Worse only loses.
         assert_eq!(names, [("Brutality II", 3), ("Pierce", 5)]);
         let all = Filter {
             above_level: true,
             used_elsewhere: true,
+            retired: true,
             losses: true,
         };
         let list = ranked(&i, &RankBy::Damage, Place::Best, all);
-        assert_eq!(list.len(), 5);
-        assert_eq!(list[0].0.name, "Chain");
-        assert_eq!(list[4].0.name, "Worse");
+        assert_eq!(list.len(), 6);
+        assert_eq!(list[0].0.name, "Old Bleed");
+        assert_eq!(list[5].0.name, "Worse");
     }
 
     #[test]
