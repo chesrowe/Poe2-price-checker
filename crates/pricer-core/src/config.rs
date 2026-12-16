@@ -598,10 +598,12 @@ impl Config {
                 );
             }
             if let Some((other, _)) = taken.iter().find(|(_, t)| same_keys(t, keys)) {
-                return Err(ConfigError::Invalid {
-                    key,
-                    problem: format!("is already {other}'s"),
-                });
+                let problem = if *other == "hotkey" {
+                    format!("{keys} is already the price hotkey")
+                } else {
+                    format!("{keys} is already {other}")
+                };
+                return Err(ConfigError::Invalid { key, problem });
             }
             taken.push((key, keys));
         }
@@ -832,7 +834,7 @@ overlay_timeout_secs = 8
             ..Config::default()
         };
         assert!(
-            matches!(price.validate(), Err(ConfigError::Invalid { key: "craft_hotkey", ref problem }) if problem.contains("hotkey's")),
+            matches!(price.validate(), Err(ConfigError::Invalid { key: "craft_hotkey", ref problem }) if problem.contains("already the price hotkey")),
             "{:?}",
             price.validate()
         );

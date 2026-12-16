@@ -13,7 +13,7 @@
     {"key": "ctrl+a"},
     {"type": "Ctrl+D"},
     {"click": "Save"},
-    {"expect_state": {"path": "/settings/status", "contains": "hotkey's"}},
+    {"expect_state": {"path": "/settings/status", "contains": "already the price hotkey"}},
     {"expect_state": {"path": "/config/market_hotkey", "equals": "Ctrl+Shift+F7"}},
     {"click": {"label": "Ctrl+D", "role": "TextInput", "nth": 1}},
     {"key": "ctrl+a"},

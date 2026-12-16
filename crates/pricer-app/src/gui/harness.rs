@@ -2042,7 +2042,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
     let m = &app.market;
     let c = app.config();
     let keys = |c: &pricer_core::config::Config| {
-        json!({
+        let mut keys = json!({
             "hotkey": c.hotkey,
             "league": c.league,
             "display_currency": c.display_currency,
@@ -2053,7 +2053,11 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "waystone_want": c.waystone_want,
             "ui_scale_pct": c.ui_scale_pct,
             "pob_skill": c.pob_skill,
-        })
+        });
+        for (key, value) in c.window_hotkeys() {
+            keys[key] = json!(value);
+        }
+        keys
     };
     let config = keys(&c);
     // The file as it is on disk now (a scratch config: `--config`).
