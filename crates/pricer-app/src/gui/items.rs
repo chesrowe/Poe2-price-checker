@@ -258,7 +258,7 @@ impl Items {
 }
 
 /// An item's name in its rarity's colour, as PoB writes it.
-fn rarity_colour(rarity: Option<&str>) -> Color32 {
+pub(super) fn rarity_colour(rarity: Option<&str>) -> Color32 {
     match rarity {
         Some("MAGIC") => Color32::from_rgb(136, 136, 255),
         Some("RARE") => Color32::from_rgb(255, 255, 119),

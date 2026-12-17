@@ -811,7 +811,11 @@ what attribute passives planned give, and a right-click on an allocated
 attribute passive switches it. "Find" rings passives by name or line, and
 "Show" centres on each in turn. "Power" colours the passives within a few
 points by what each adds per point spent (DPS or effective HP, as Next
-passives ranks them), and hovering one says how much. As in the other windows, changes are a
+passives ranks them), and hovering one says how much. "Jewels" lists each
+jewel socket you've allocated: "Socket N" centres on it, and its picker puts
+one of the build's jewels in it or takes it out (PoB's Items tab's socket
+slots); a socketed jewel shows on the tree in its rarity's colour, with its
+radius ring, and hovering the socket gives PoB's tooltip for the jewel. As in the other windows, changes are a
 plan until saved or dropped. Optional hotkey: `pob_tree_hotkey`.
 
 **Build (PoB's notes and sharing):** "Build (PoB)" in the menu button's

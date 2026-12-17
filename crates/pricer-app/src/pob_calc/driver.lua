@@ -1633,6 +1633,49 @@ end
 -- between them (an arc's centre and radius when PoB draws an arc), and
 -- what the build allocates. The layout is the tree version's, so the app
 -- keeps it; `tree_alloc` gives only what changes with the build.
+-- The allocated jewel sockets (by node: the jewel in it, the build's
+-- jewels that fit it, its radius ring in tree units), and the jewels.
+local function jewel_sockets(b)
+	local itemsTab, spec = b.itemsTab, b.spec
+	local sockets = setmetatable({}, { __jsontype = "object" })
+	local jewels = setmetatable({}, { __jsontype = "array" })
+	local listed = {}
+	local mult = (data.gameConstants or {})["PassiveTreeJewelDistanceMultiplier"] or 1
+	for nodeId, slot in pairs(itemsTab.sockets or {}) do
+		if spec.allocNodes[nodeId] then
+			local fits = setmetatable({}, { __jsontype = "array" })
+			for _, id in ipairs(itemsTab.itemOrderList or {}) do
+				local item = itemsTab.items[id]
+				if item and itemsTab:IsItemValidForSlot(item, slot.slotName) then
+					fits[#fits + 1] = id
+					if not listed[id] then
+						listed[id] = true
+						jewels[#jewels + 1] = {
+							id = id,
+							name = StripEscapes(tostring(item.name or "?")),
+							rarity = item.rarity,
+							base = item.baseName,
+						}
+					end
+				end
+			end
+			local worn = itemsTab.items[spec.jewels[nodeId] or 0]
+			local ring
+			if worn and worn.jewelRadiusIndex then
+				local rad = data.jewelRadius[spec:GetJewelRadiusIndex(worn)]
+				if rad then ring = { rad.inner * mult, rad.outer * mult } end
+			end
+			sockets[tostring(nodeId)] = {
+				slot = slot.slotName,
+				jewel = worn and worn.id or nil,
+				fits = fits,
+				ring = ring,
+			}
+		end
+	end
+	return sockets, jewels
+end
+
 local function tree_alloc_facts(b)
 	local spec = b.spec
 	local alloc = setmetatable({}, { __jsontype = "array" })
@@ -1650,9 +1693,12 @@ local function tree_alloc_facts(b)
 	end
 	local used, ascUsed = spec:CountAllocNodes()
 	local points = b.controls.pointDisplay or {}
+	local sockets, jewels = jewel_sockets(b)
 	return {
 		alloc = alloc,
 		chosen = chosen,
+		sockets = sockets,
+		jewels = jewels,
 		used = used,
 		asc_used = ascUsed,
 		-- Passives, each weapon set's, the ascendancy's (PoB's colours).

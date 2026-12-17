@@ -105,8 +105,28 @@ pub struct TreeAlloc {
     pub class: Option<String>,
     #[serde(default)]
     pub ascendancy: Option<String>,
+    /// The allocated jewel sockets, by node.
+    #[serde(default)]
+    pub sockets: std::collections::BTreeMap<u32, Socket>,
+    /// The build's jewels that fit an allocated socket.
+    #[serde(default)]
+    pub jewels: Vec<crate::pob_items::BuildItem>,
     #[serde(default)]
     pub edits: Edits,
+}
+
+/// An allocated jewel socket: its item slot (`Jewel <node>`), the jewel in
+/// it, the build's jewels that fit it, and its jewel's radius ring (inner,
+/// outer; tree units), if it has one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Socket {
+    pub slot: String,
+    #[serde(default)]
+    pub jewel: Option<u32>,
+    #[serde(default)]
+    pub fits: Vec<u32>,
+    #[serde(default)]
+    pub ring: Option<[f32; 2]>,
 }
 
 /// PoB's tooltip for a passive (its colour codes kept), and the passives
@@ -211,6 +231,14 @@ mod tests {
         let a: TreeAlloc =
             serde_json::from_str(r#"{"alloc":[4,7],"chosen":{"7":"Dexterity"},"used":2}"#).unwrap();
         assert_eq!(a.chosen.get(&7).map(String::as_str), Some("Dexterity"));
+        let a: TreeAlloc = serde_json::from_str(
+            r#"{"sockets":{"61":{"slot":"Jewel 61","jewel":2,"fits":[2,3],"ring":[0,840]}},
+                "jewels":[{"id":2,"name":"Gloom Spark","rarity":"RARE"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(a.sockets[&61].ring, Some([0.0, 840.0]));
+        assert_eq!(a.sockets[&61].jewel, Some(2));
+        assert_eq!(a.jewels[0].name, "Gloom Spark");
         assert!(!l.fits(&TreeAlloc::default()));
     }
 

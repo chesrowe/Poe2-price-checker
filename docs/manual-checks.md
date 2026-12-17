@@ -1038,7 +1038,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `pob_tree`) On the fixture build: the tree is laid out
       with nothing allocated; Fast Acting Toxins found and shown, hovered
       for PoB's tooltip (16 points to node); a click plans 16 passives,
-      Drop plan takes them back; Power DPS colours passives. Needs PoB.
+      Drop plan takes them back; Power DPS colours passives; a planned
+      socket with a jewel equipped shows in Jewels, and Empty takes it
+      out. Needs PoB.
+- [ ] On a character with jewels: each socketed jewel shows on its
+      socket with its radius ring where PoB draws one; hovering the socket
+      gives the jewel's tooltip; moving a jewel to another socket changes
+      the numbers as PoB's Items tab does.
 - [ ] On your own character: Power DPS lights the same passives Next
       passives ranks top, brightest first.
 - [ ] On your own character: the allocated passives match PoB's tree;

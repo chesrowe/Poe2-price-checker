@@ -1,5 +1,5 @@
 {
-  "about": "The passive tree window on the fixture build: PoB's tree laid out, nothing allocated; a passive found by name and shown is under the canvas's middle, where hovering it gives PoB's own tooltip and the path to it; a click plans it and the way to it (the fixture is never saved), and dropping the plan takes it all back. Node power: Power set to DPS colours the passives within a few points that add DPS.",
+  "about": "The passive tree window on the fixture build: PoB's tree laid out, nothing allocated; a passive found by name and shown is under the canvas's middle, where hovering it gives PoB's own tooltip and the path to it; a click plans it and the way to it (the fixture is never saved), and dropping the plan takes it all back. Node power: Power set to DPS colours the passives within a few points that add DPS. Jewels: a socket planned and a jewel put in it shows in the Jewels row; picking Empty there takes it out.",
   "needs": ["pob"],
   "steps": [
     "pob_tree",
@@ -44,6 +44,22 @@
     {"expect_state": {"path": "/pob_tree/power", "equals": "DPS"}},
     {"expect_state": {"path": "/pob_tree/power_error", "exists": false}},
     {"expect_state": {"path": "/pob_tree/power_nodes", "exists": true}},
-    {"shot": "pob-tree-power.png"}
+    {"shot": "pob-tree-power.png"},
+    {"pob_plan": {"kind": "alloc", "node": 60735}},
+    {"pob_plan": {"kind": "equip", "slot": "Jewel 60735", "item": "Item Class: Jewels\nRarity: Rare\nGloom Spark\nTime-Lost Ruby\n--------\nRadius: Small\nItem Level: 80\n--------\n+12% to Fire Resistance\n8% increased maximum Life\n"}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/pob_tree/sockets/0", "equals": "Gloom Spark, Time-Lost Ruby"}},
+    {"expect_state": {"path": "/pob_tree/jewels/0", "equals": "Gloom Spark, Time-Lost Ruby"}},
+    {"click": "Socket 1"},
+    {"wait_ms": 300},
+    {"shot": "pob-tree-jewel.png"},
+    {"click": {"role": "ComboBox", "label": "Jewel in socket 1"}},
+    {"click": {"label": "Empty", "exact": true}},
+    {"expect_log": "the build's plan changed"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/pob_tree/sockets/0", "equals": ""}},
+    {"pob_plan": "drop"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/pob_tree/sockets", "equals": []}}
   ]
 }
