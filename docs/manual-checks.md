@@ -1092,6 +1092,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       fills the editor with PoB's text; the edited text's tooltip shows on
       Save's hover; Save keeps them worn as "Harness Grip"; Remove from
       build takes them off; Drop plan puts them back. Needs PoB.
+- [ ] (Harness, `items_mods`) On the fixture build: a typed line's roll
+      shows at 25%; the Add modifier list offers Prefix and Suffix; Add
+      puts a prefix into the text; Save plans it; Drop plan takes it back.
+      Needs PoB.
+- [ ] On your own character: a roll slider moved changes the number in
+      Save's tooltip; an essence or desecrated mod added shows in the
+      tooltip as PoB shows it.
 - [ ] On your own character: an item edited (a mod's roll changed) and
       saved changes the Character window as PoB's tooltip said; typing in
       the editor doesn't reach the game.

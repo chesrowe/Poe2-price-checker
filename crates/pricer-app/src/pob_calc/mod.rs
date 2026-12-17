@@ -33,7 +33,7 @@ use pricer_core::pob::{
     CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, NewItem, NotesInfo, SkillAt,
 };
 use pricer_core::pob_config::ConfigInfo;
-use pricer_core::pob_items::{ItemDb, ItemsInfo};
+use pricer_core::pob_items::{ItemDb, ItemMods, ItemsInfo};
 use pricer_core::pob_skills::SkillsInfo;
 use pricer_core::pob_tree::{NodeTip, TreeAlloc, TreeLayout};
 use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
@@ -690,6 +690,22 @@ impl Calc {
         serde_json::from_value(v).context("PoB's item database")
     }
 
+    /// The mods PoB's "Add modifier..." offers for an item's text.
+    pub fn item_mods(&mut self, item: &str) -> Result<ItemMods> {
+        let v = self.ask(json!({ "op": "item_mods", "item": item }), COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's mods for the item")
+    }
+
+    /// The item's text with one of those mods added (by source and id), as
+    /// PoB's "Add modifier..." makes it.
+    pub fn item_add_mod(&mut self, item: &str, source: &str, id: &str) -> Result<String> {
+        let v = self.ask(
+            json!({ "op": "item_add_mod", "item": item, "source": source, "id": id }),
+            COMPARE_TIMEOUT,
+        )?;
+        serde_json::from_value(v["text"].clone()).context("the item's text")
+    }
+
     /// PoB's tooltip for an item not in the build, as its item database
     /// shows it: the item, then what wearing it would change.
     pub fn new_item_tooltip(
@@ -1291,6 +1307,10 @@ fn run_trader(
         TraderAsk::NewItemTooltip(item) => c
             .new_item_tooltip(item, main)
             .map(TraderAnswer::NewItemTooltip),
+        TraderAsk::ItemMods { item } => c.item_mods(item).map(TraderAnswer::ItemMods),
+        TraderAsk::AddItemMod { item, source, id } => {
+            c.item_add_mod(item, source, id).map(TraderAnswer::ItemText)
+        }
         TraderAsk::Notes => c.notes().map(TraderAnswer::Notes),
         TraderAsk::BuildCode => c.build_code().map(TraderAnswer::BuildCode),
         TraderAsk::Tree => c.tree().map(|t| TraderAnswer::Tree(Box::new(t))),
@@ -1462,6 +1482,16 @@ pub enum TraderAsk {
     },
     /// PoB's tooltip for an item not in the build.
     NewItemTooltip(NewItem),
+    /// The mods PoB's "Add modifier..." offers for an item's text.
+    ItemMods {
+        item: String,
+    },
+    /// The item's text with one of those mods added.
+    AddItemMod {
+        item: String,
+        source: String,
+        id: String,
+    },
     /// PoB's Notes tab.
     Notes,
     /// PoB's build code for the build (plan included).
@@ -1515,7 +1545,9 @@ impl TraderAsk {
             TraderAsk::Items
             | TraderAsk::ItemTooltip { .. }
             | TraderAsk::ItemDb { .. }
-            | TraderAsk::NewItemTooltip(_) => "Items",
+            | TraderAsk::NewItemTooltip(_)
+            | TraderAsk::ItemMods { .. }
+            | TraderAsk::AddItemMod { .. } => "Items",
             TraderAsk::Notes | TraderAsk::BuildCode => "Build",
             TraderAsk::Tree | TraderAsk::TreeAlloc | TraderAsk::NodeTooltip { .. } => {
                 "Passive tree"
@@ -1547,6 +1579,9 @@ pub enum TraderAnswer {
     ItemTooltip(Vec<String>),
     ItemDb(ItemDb),
     NewItemTooltip(Vec<String>),
+    ItemMods(ItemMods),
+    /// An item's text, as PoB writes it.
+    ItemText(String),
     Notes(NotesInfo),
     BuildCode(String),
     Tree(Box<TreeLayout>),
@@ -2662,6 +2697,46 @@ mod tests {
             None,
         );
         assert!(unread.is_err());
+        // PoB's "Add modifier...": the gloves' prefixes, one added.
+        let text = edited.raw.clone();
+        let mods = calc.item_mods(&text).unwrap();
+        let labels: Vec<&str> = mods.sources.iter().map(|s| s.label.as_str()).collect();
+        assert!(
+            labels.contains(&"Prefix") && labels.contains(&"Suffix"),
+            "{labels:?}"
+        );
+        let prefixes = &mods.sources.iter().find(|s| s.id == "PREFIX").unwrap().mods;
+        let life = prefixes
+            .iter()
+            .find(|m| m.lines.iter().any(|l| l.contains("maximum Life")))
+            .expect("a life prefix for gloves");
+        let added = calc.item_add_mod(&text, "PREFIX", &life.id).unwrap();
+        assert!(added.contains("+40 to maximum Life"), "{added}");
+        assert_eq!(
+            added.lines().filter(|l| l.contains("maximum Life")).count(),
+            2,
+            "{added}"
+        );
+        // Its tooltip shows the roll, not the range (PoB's database view does).
+        let rolled = pricer_core::pob_items::set_range(
+            &added,
+            pricer_core::pob_items::ranged_lines(&added)
+                .iter()
+                .find(|r| r.text.contains("maximum Life"))
+                .unwrap()
+                .line,
+            1.0,
+        );
+        let tip = calc
+            .new_item_tooltip(&NewItem::Text { item: rolled }, None)
+            .unwrap();
+        let plain: Vec<String> = tip.iter().map(|l| pricer_core::sheet::plain(l)).collect();
+        assert!(
+            !plain
+                .iter()
+                .any(|l| l.contains("to maximum Life") && l.contains('(')),
+            "{plain:?}"
+        );
         // Taken out of the build, and off.
         calc.edit(&Change::RemoveItem { id: 11 }, None).unwrap();
         let items = calc.items(None).unwrap();

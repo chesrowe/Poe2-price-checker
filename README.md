@@ -861,7 +861,11 @@ it). "Edit" beside a worn item (or "Edit an item" for any of the build's
 items) opens its text as PoB's "Edit..." shows it: change any line, hover
 "Save" for PoB's tooltip on the edited item (lines PoB can't read show
 red), and Save keeps it worn where it was; "Remove from build" takes it
-out of the build's items. Each
+out of the build's items. Each line with a roll range gets a slider (where
+in its range it rolled, as PoB's range sliders), and "Add a modifier from
+Path of Building's list" offers PoB's prefixes, suffixes, essences,
+desecrated and rune-influenced mods for the item, found by words; Add puts
+one into the text. Each
 change is a plan, as in the Skills window: every PoB number in the app
 shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 
