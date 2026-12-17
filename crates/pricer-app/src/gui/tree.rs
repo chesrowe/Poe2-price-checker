@@ -8,6 +8,11 @@
 //! passive as PoB's tree does, kept as the build's plan until saved or
 //! dropped, so every PoB number in the app shows it first.
 //!
+//! Beside the tree, Next passives: PoB's gain for each passive within a
+//! few points, best per point first (`pricer_core::passives`), the same
+//! numbers node power colours the tree by; a row shows its passive on the
+//! tree, or plans it. The game's passive tree key opens the window.
+//!
 //! The window asks; the app does: [`Tree::take_asks`] are the helper's
 //! jobs, [`Tree::take_edits`] the plan's changes, and the answers come
 //! back through [`Tree::answered`] and [`Tree::edit_answered`].
@@ -15,12 +20,12 @@
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
-use pricer_core::passives::PassivesInfo;
+use pricer_core::passives::{self, PassivesInfo, RankBy};
 use pricer_core::pob::Change;
 use pricer_core::pob_tree::{NodeTip, Sprite, TreeAlloc, TreeLayout, TreeNode, arc_points};
 use serde_json::{Value, json};
 
-use super::panel::{BAD, MUTED};
+use super::panel::{BAD, MUTED, RISING};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
 
 pub const WINDOW_TITLE: &str = "Passive tree";
@@ -50,6 +55,42 @@ impl Power {
             Power::Ehp => "Effective HP",
         }
     }
+}
+
+/// A notable's name, a keystone's, in the Next passives list.
+const NOTABLE: Color32 = Color32::from_rgb(232, 220, 120);
+const KEYSTONE: Color32 = Color32::from_rgb(200, 120, 60);
+
+/// The most passives the Next passives list shows.
+const LISTED: usize = 60;
+
+/// The Next passives list's width beside the tree.
+const LIST_WIDTH: f32 = 300.0;
+
+/// The Next passives list's choices.
+struct Next {
+    /// Shown beside the tree.
+    shown: bool,
+    by: RankBy,
+    /// Small passives listed too.
+    small: bool,
+    /// How many points away to look.
+    depth: u32,
+    /// The config's choice taken in, once.
+    configured: bool,
+    /// A new choice of what to rank by, for the app to keep
+    /// (`passives_rank`).
+    keep_rank: Option<String>,
+    /// The game's passive tree key, as configured (`passive_tree_key`),
+    /// and a new one picked here, for the app to keep.
+    tree_key: String,
+    keep_key: Option<String>,
+}
+
+/// What a click in the Next passives list asks.
+enum Pick {
+    Show(u32),
+    Plan(u32),
 }
 
 /// Where the tree is looked at: the tree point at the canvas's middle,
@@ -96,6 +137,8 @@ pub struct Tree {
     asking_power: Option<u64>,
     /// The passive found that "Show" centres on next.
     shown: usize,
+    /// Next passives, beside the tree.
+    next_list: Next,
     /// The passive under the pointer.
     hovered: Option<u32>,
     /// PoB's art for the tree: its sheets, decoded in the background.
@@ -132,6 +175,16 @@ impl Tree {
             attribute: 0,
             view: None,
             shown: 0,
+            next_list: Next {
+                shown: true,
+                by: RankBy::Both,
+                small: false,
+                depth: passives::DEFAULT_DEPTH,
+                configured: false,
+                keep_rank: None,
+                tree_key: String::new(),
+                keep_key: None,
+            },
             power: Power::Off,
             power_info: None,
             asking_power: None,
@@ -148,6 +201,26 @@ impl Tree {
             self.build_changed();
         }
         self.skill = Some(skill);
+        self.next_list.tree_key = config.passive_tree_key.trim().to_uppercase();
+        if !std::mem::replace(&mut self.next_list.configured, true) {
+            self.next_list.by = RankBy::parse(&config.passives_rank);
+        }
+    }
+
+    /// What Next passives ranks by, when it was changed: for the config.
+    pub fn take_keep_rank(&mut self) -> Option<String> {
+        self.next_list.keep_rank.take()
+    }
+
+    /// The tree key, when it was changed here: for the config.
+    pub fn take_keep_key(&mut self) -> Option<String> {
+        self.next_list.keep_key.take()
+    }
+
+    /// PoB's gain for each passive within reach is wanted: for node power
+    /// or the Next passives list.
+    fn wants_power(&self) -> bool {
+        self.power != Power::Off || self.next_list.shown
     }
 
     fn ask(&mut self, ask: TraderAsk) -> u64 {
@@ -160,9 +233,9 @@ impl Tree {
     /// What the build allocates is asked (and the layout, until known;
     /// node power, while shown).
     pub fn refresh(&mut self) {
-        if self.power != Power::Off && self.power_info.is_none() && self.asking_power.is_none() {
+        if self.wants_power() && self.power_info.is_none() && self.asking_power.is_none() {
             self.asking_power = Some(self.ask(TraderAsk::Passives {
-                depth: pricer_core::passives::DEFAULT_DEPTH,
+                depth: self.next_list.depth,
             }));
         }
         if self.layout.is_none() && self.asking_layout.is_none() {
@@ -244,6 +317,15 @@ impl Tree {
                 Ok(other) => Err(format!("unexpected answer {other:?}")),
                 Err(e) => Err(e),
             });
+            // The depth was changed while PoB worked: asked again for it.
+            if let Some(Ok(info)) = &self.power_info
+                && info.depth.is_some_and(|d| d != self.next_list.depth)
+            {
+                self.power_info = None;
+                if self.open {
+                    self.refresh();
+                }
+            }
             return;
         }
         if self.asking_layout == Some(id) {
@@ -319,6 +401,7 @@ impl Tree {
             "attribute": ATTRIBUTES[self.attribute],
             "hovered": self.hovered,
             "power": self.power.label(),
+            "tree_key": self.next_list.tree_key,
         });
         // PoB's art: sheets in (of those wanted), and why one didn't load.
         if let Some(art) = &self.art {
@@ -331,9 +414,32 @@ impl Tree {
                 v["art"]["failed"] = json!(e);
             }
         }
+        let nx = &self.next_list;
+        v["next"] = json!({
+            "shown": nx.shown,
+            "by": nx.by.word(),
+            "depth": nx.depth,
+            "small": nx.small,
+        });
         match &self.power_info {
             Some(Ok(info)) => {
                 v["power_nodes"] = json!(power_of(info, self.power).len());
+                let listed: Vec<Value> = passives::ranked(info, &nx.by, nx.small)
+                    .iter()
+                    .take(LISTED)
+                    .map(|n| {
+                        json!({
+                            "id": n.id,
+                            "name": n.name,
+                            "kind": n.kind,
+                            "points": n.points,
+                            "rank": info.rank(n, &nx.by),
+                            "changes": info.changes(n, &nx.by).into_iter().map(|c| c.0).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect();
+                v["next"]["considered"] = json!(info.nodes.len());
+                v["next"]["listed"] = json!(listed);
             }
             Some(Err(e)) => v["power_error"] = json!(e),
             None => {}
@@ -679,6 +785,17 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         {
             t.view = None;
         }
+        if ui
+            .checkbox(&mut t.next_list.shown, "Next passives")
+            .on_hover_text(
+                "Beside the tree: the passives within a few points, best per point \
+                 first, by Path of Building's numbers",
+            )
+            .changed()
+            && t.next_list.shown
+        {
+            want_power = true;
+        }
     });
     if let Some(skill) = super::panel::skill_picker(ui, &alloc.build) {
         t.picked_skill = Some(skill);
@@ -745,9 +862,11 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         });
     }
 
-    // The canvas.
+    // The canvas, and Next passives beside it (below it when narrow, as in
+    // the panel).
+    let beside = t.next_list.shown && ui.available_width() >= 2.0 * LIST_WIDTH + 100.0;
     let size = Vec2::new(
-        ui.available_width(),
+        ui.available_width() - if beside { LIST_WIDTH + 8.0 } else { 0.0 },
         ui.available_height()
             .min(height)
             .min(ui.available_width() * 1.1)
@@ -1049,9 +1168,249 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         t.failed = None;
         t.edits.extend(edits);
     }
+    if t.next_list.shown {
+        let (nx, info, working) = (
+            &mut t.next_list,
+            t.power_info.as_ref(),
+            t.asking_power.is_some(),
+        );
+        let (pick, again) = if beside {
+            let at = Rect::from_min_size(
+                rect.right_top() + Vec2::new(8.0, 0.0),
+                Vec2::new(LIST_WIDTH, rect.height()),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+                next_list(ui, nx, info, working)
+            })
+            .inner
+        } else {
+            next_list(ui, nx, info, working)
+        };
+        if again {
+            // The depth changed: PoB is asked again (if it's working, its
+            // answer for the old depth is asked again when it comes).
+            if t.asking_power.is_none() {
+                t.power_info = None;
+            }
+            want_power = true;
+        }
+        match pick {
+            Some(Pick::Show(id)) => {
+                if let Some(n) = layout.nodes.iter().find(|n| n.id == id) {
+                    let zoom = t.view.map_or(SHOW_ZOOM, |v| v.zoom.max(SHOW_ZOOM));
+                    t.view = Some(View {
+                        centre: [n.x, n.y],
+                        zoom,
+                    });
+                }
+            }
+            Some(Pick::Plan(id)) => {
+                t.failed = None;
+                t.edits.push(TraderAsk::Edit(Change::Alloc {
+                    node: id,
+                    attribute: Some(ATTRIBUTES[t.attribute].to_owned()),
+                }));
+            }
+            None => {}
+        }
+    }
     if want_power {
         t.refresh();
     }
+}
+
+/// Next passives: what ranks them, then the passives within reach, best
+/// first. A row's name shows it on the tree; Plan allocates it (and the
+/// way to it). Whether PoB is to be asked again (the depth changed).
+fn next_list(
+    ui: &mut Ui,
+    nx: &mut Next,
+    info: Option<&Result<PassivesInfo, String>>,
+    working: bool,
+) -> (Option<Pick>, bool) {
+    let mut pick = None;
+    let mut again = false;
+    ui.label(RichText::new("Next passives").strong());
+    let info = match info {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Path of Building is working out each passive within reach...");
+            });
+            return (None, false);
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            return (None, false);
+        }
+        Some(Ok(info)) => info,
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Rank by");
+        let before = nx.by.clone();
+        let shown = match &nx.by {
+            RankBy::Stat(stat) => info.stat_label(stat).to_owned(),
+            other => other.label().to_owned(),
+        };
+        egui::ComboBox::from_id_salt("pob-tree-next-rank")
+            .selected_text(shown)
+            .height(400.0)
+            .show_ui(ui, |ui| {
+                for by in RankBy::MAIN {
+                    let label = by.label().to_owned();
+                    ui.selectable_value(&mut nx.by, by, label);
+                }
+                ui.separator();
+                // PoB's own stats: Poison DPS, Bleed DPS, Armour...
+                for s in &info.stat_list {
+                    ui.selectable_value(&mut nx.by, RankBy::Stat(s.stat.clone()), &s.label);
+                }
+            })
+            .response
+            .on_hover_text(
+                "Damage and defence: your skill's DPS and your effective hit pool. \
+                 Below the line, any stat Path of Building counts that some passive \
+                 changes, such as Poison DPS or Bleed DPS.",
+            );
+        if nx.by != before {
+            nx.keep_rank = Some(nx.by.word().to_owned());
+        }
+        ui.label("within");
+        let before = nx.depth;
+        egui::ComboBox::from_id_salt("pob-tree-next-depth")
+            .selected_text(format!("{} points", nx.depth))
+            .show_ui(ui, |ui| {
+                for d in 1..=passives::MAX_DEPTH {
+                    ui.selectable_value(&mut nx.depth, d, format!("{d} points"));
+                }
+            });
+        again = nx.depth != before;
+        ui.checkbox(&mut nx.small, "Small passives");
+        if working {
+            ui.spinner();
+        }
+    });
+    // Picked from a list: the window never takes the keyboard for it.
+    let key_now = nx.tree_key.clone();
+    let mut key = key_now.clone();
+    egui::ComboBox::from_id_salt("pob-tree-key")
+        .selected_text(if key.is_empty() {
+            "Opens with the game's tree: off".to_owned()
+        } else {
+            format!("Opens with the game's tree ({key})")
+        })
+        .height(300.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut key, String::new(), "Off");
+            let keys = ('A'..='Z')
+                .map(String::from)
+                .chain(('0'..='9').map(String::from))
+                .chain((1..=12).map(|n| format!("F{n}")));
+            for k in keys {
+                let label = k.clone();
+                ui.selectable_value(&mut key, k, label);
+            }
+        })
+        .response
+        .on_hover_text(
+            "The game's passive tree key (P): pressing it in game opens and closes \
+             this window with the tree; Esc or leaving the game closes it. The key is \
+             only watched, never taken from the game.",
+        );
+    if key != key_now {
+        nx.tree_key = key.clone();
+        nx.keep_key = Some(key);
+    }
+    if let Some(note) = info.missing_ailments_note() {
+        ui.label(RichText::new(note).color(MUTED).small());
+    }
+    super::look::separator(ui);
+    let list = passives::ranked(info, &nx.by, nx.small);
+    if list.is_empty() {
+        ui.label(format!(
+            "No passive within {} points changes what you rank by{}.",
+            info.depth.unwrap_or(nx.depth),
+            if nx.small {
+                ""
+            } else {
+                " (small passives aside)"
+            }
+        ));
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("pob-tree-next")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for (i, n) in list.iter().take(LISTED).enumerate() {
+                let Some(id) = n.id.and_then(|id| u32::try_from(id).ok()) else {
+                    continue;
+                };
+                let colour = match n.kind.as_str() {
+                    "Keystone" => KEYSTONE,
+                    "Notable" => NOTABLE,
+                    _ => ui.visuals().text_color(),
+                };
+                let row = ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("{}.", i + 1)).color(MUTED));
+                    let r = super::craft::stable(ui, ("pob-tree-next-show", id), |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(&n.name).color(colour).strong())
+                                .sense(Sense::click()),
+                        )
+                    });
+                    if r.on_hover_text("Show it on the tree").clicked() {
+                        pick = Some(Pick::Show(id));
+                    }
+                    ui.label(RichText::new(n.cost_text()).color(MUTED));
+                    let r = super::craft::stable(ui, ("pob-tree-next-plan", id), |ui| {
+                        ui.add_enabled(!working, egui::Button::new("Plan").small())
+                    });
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            !working,
+                            format!("Plan {}", n.name),
+                        )
+                    });
+                    if r.on_hover_text("Plan it, and the passives on the way")
+                        .clicked()
+                    {
+                        pick = Some(Pick::Plan(id));
+                    }
+                    for (text, good) in info.changes(n, &nx.by) {
+                        ui.label(RichText::new(text).color(if good { RISING } else { BAD }));
+                    }
+                });
+                row.response.on_hover_ui(|ui| {
+                    ui.label(RichText::new(&n.name).color(colour).strong());
+                    for s in &n.stats {
+                        ui.label(s);
+                    }
+                    if !n.via.is_empty() {
+                        super::look::separator(ui);
+                        ui.label(RichText::new("On the way:").color(MUTED));
+                        for v in n.via.iter().rev() {
+                            ui.label(format!("  {}", v.name));
+                        }
+                    }
+                    if let Some(text) = n.dps_before_after(&info.build) {
+                        super::look::separator(ui);
+                        ui.label(text);
+                    }
+                    if n.useful_lines().next().is_some() {
+                        super::look::separator(ui);
+                        for line in n.useful_lines() {
+                            ui.label(RichText::new(&line.text).color(if line.good {
+                                RISING
+                            } else {
+                                BAD
+                            }));
+                        }
+                    }
+                });
+            }
+        });
+    (pick, again)
 }
 
 /// What a passive adds, by node power.

@@ -68,12 +68,6 @@ pub struct Config {
     /// changes it.
     pub market_window_width: i32,
     pub market_window_height: i32,
-    /// Where the Next passives window opens, and its size (pixels; a size
-    /// of 0 = its own); moving or resizing the window changes them.
-    pub passives_window_x: i32,
-    pub passives_window_y: i32,
-    pub passives_window_width: i32,
-    pub passives_window_height: i32,
     /// Where the Character window opens, and its size.
     pub sheet_window_x: i32,
     pub sheet_window_y: i32,
@@ -137,10 +131,11 @@ pub struct Config {
     /// panel); empty = the build's own main skill.
     pub pob_skill: String,
     /// The game's passive tree key: pressed while the game is in front, it
-    /// opens and closes the Next passives window too; empty = it doesn't.
+    /// opens and closes the passive tree window too; empty = it doesn't.
     pub passive_tree_key: String,
-    /// What Next passives ranks by: `both`, `damage`, `defence` or one of
-    /// Path of Building's stats (`PoisonDPS`); picked in its window.
+    /// What Next passives (beside the passive tree) ranks by: `both`,
+    /// `damage`, `defence` or one of Path of Building's stats
+    /// (`PoisonDPS`); picked there.
     pub passives_rank: String,
     /// What the Skills window's support gems rank by: `damage`, `both`, `defence`
     /// or one of Path of Building's stats; empty = damage. Picked there.
@@ -159,7 +154,6 @@ pub struct Config {
     pub build_hotkey: String,
     pub trader_hotkey: String,
     pub craft_hotkey: String,
-    pub passives_hotkey: String,
     pub settings_hotkey: String,
     /// The Campaign window shows only what's still to get (its "Hide done"
     /// box, ticked there).
@@ -212,10 +206,6 @@ impl Default for Config {
             market_window_y: 120,
             market_window_width: 0,
             market_window_height: 0,
-            passives_window_x: 520,
-            passives_window_y: 160,
-            passives_window_width: 0,
-            passives_window_height: 0,
             sheet_window_x: 580,
             sheet_window_y: 120,
             sheet_window_width: 0,
@@ -264,7 +254,6 @@ impl Default for Config {
             build_hotkey: String::new(),
             trader_hotkey: String::new(),
             craft_hotkey: String::new(),
-            passives_hotkey: String::new(),
             settings_hotkey: String::new(),
             passives_rank: String::new(),
             gems_rank: String::new(),
@@ -312,6 +301,12 @@ const RETIRED: &[&str] = &[
     "gems_window_y",
     "gems_window_width",
     "gems_window_height",
+    // The Next passives window, now beside the passive tree.
+    "passives_hotkey",
+    "passives_window_x",
+    "passives_window_y",
+    "passives_window_width",
+    "passives_window_height",
 ];
 
 /// Retired keys whose value a new key takes when the file has no value of
@@ -375,16 +370,6 @@ const KEYS: &[(&str, &str)] = &[
         "its size (pixels; 0 = its own); resize it to change",
     ),
     ("market_window_height", ""),
-    (
-        "passives_window_x",
-        "where Next passives opens (pixels); move it to change",
-    ),
-    ("passives_window_y", ""),
-    (
-        "passives_window_width",
-        "its size (pixels; 0 = its own); resize it to change",
-    ),
-    ("passives_window_height", ""),
     (
         "sheet_window_x",
         "where the Character window opens (pixels); move it to change",
@@ -489,7 +474,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     (
         "passive_tree_key",
-        "the game's tree key: opens Next passives with it; empty = off",
+        "the game's tree key: opens the passive tree window with it; empty = off",
     ),
     (
         "market_hotkey",
@@ -505,11 +490,10 @@ const KEYS: &[(&str, &str)] = &[
     ("build_hotkey", "the Build window (PoB: notes, code, share)"),
     ("trader_hotkey", "Trade for items (PoB)"),
     ("craft_hotkey", "the crafting simulator"),
-    ("passives_hotkey", "Next passives"),
     ("settings_hotkey", "the Settings"),
     (
         "passives_rank",
-        "what Next passives ranks by (pick it there); empty = both",
+        "what Next passives (beside the tree) ranks by (pick it there); empty = both",
     ),
     (
         "gems_rank",
@@ -758,7 +742,7 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 13] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 12] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
@@ -771,7 +755,6 @@ impl Config {
             ("build_hotkey", &self.build_hotkey),
             ("trader_hotkey", &self.trader_hotkey),
             ("craft_hotkey", &self.craft_hotkey),
-            ("passives_hotkey", &self.passives_hotkey),
             ("settings_hotkey", &self.settings_hotkey),
         ]
     }
@@ -915,10 +898,6 @@ mod tests {
             market_window_y: 300,
             market_window_width: 700,
             market_window_height: 900,
-            passives_window_x: 30,
-            passives_window_y: 40,
-            passives_window_width: 600,
-            passives_window_height: 700,
             sheet_window_x: 40,
             sheet_window_y: 60,
             sheet_window_width: 360,
@@ -967,7 +946,6 @@ mod tests {
             build_hotkey: "Ctrl+F1".into(),
             trader_hotkey: "F8".into(),
             craft_hotkey: "F9".into(),
-            passives_hotkey: "F10".into(),
             settings_hotkey: "Ctrl+Shift+S".into(),
             passives_rank: "PoisonDPS".into(),
             gems_rank: "BleedDPS".into(),

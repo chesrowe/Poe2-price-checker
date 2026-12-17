@@ -27,7 +27,7 @@
 //!   "trader",                         // the Trader (PoB's "Trade for these items"), in the panel
 //!   "menu",                           // the menu button's list, in the panel (a row
 //!                                     // clicked draws its window there)
-//!   "passives",                       // the Next passives window, in the panel
+//!   "passives",                       // the passive tree (Next passives beside it), in the panel
 //!   "gems",                           // the Skills window (its support gems), in the panel
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
@@ -1328,9 +1328,10 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            // Next passives are beside the passive tree.
             Step::Passives => {
-                app.passives.open = true;
-                app.open = Some(Open::new(0, None, Content::Passives, self.anchor()));
+                app.pob_tree.open = true;
+                app.open = Some(Open::new(0, None, Content::Tree, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
@@ -2110,7 +2111,6 @@ fn ready(app: &App) -> bool {
         Content::Campaign => app.campaign.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
-        Content::Passives => app.passives.settled(),
         Content::Sheet => app.sheet.settled(),
         Content::Calcs => app.calcs.settled(),
         Content::PobConfig => app.pob_config.settled(),
@@ -2184,7 +2184,6 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Campaign => json!({ "kind": "campaign" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
-            Content::Passives => json!({ "kind": "passives" }),
             Content::Sheet => json!({ "kind": "sheet" }),
             Content::Calcs => json!({ "kind": "calcs" }),
             Content::PobConfig => json!({ "kind": "pob_config" }),
@@ -2305,7 +2304,6 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "news": r.news,
             "hotkey": r.keys,
         })).collect::<Vec<_>>(),
-        "passives": app.passives.state(),
         "gems": app.gems.state(),
         "sheet": app.sheet.state(),
         "calcs": app.calcs.state(),

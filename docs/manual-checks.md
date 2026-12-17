@@ -968,13 +968,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Next passives
 
-- [ ] (Harness, `passives`) The window lists the fixture build's
-      reachable passives, small ones once ticked. Needs PoB.
+- [ ] (Harness, `passives`) Beside the passive tree, the list shows the
+      fixture build's reachable passives, small ones once ticked; Plan
+      makes the plan. Needs PoB.
+- [ ] Passive tree window on your own build, wide enough: the list sits
+      to the right of the tree; clicking a row's name centres the tree on
+      that passive; Plan lights it and the way to it, and the list is
+      worked out again.
 - [ ] `poe2-pricer passives` on your own build: the top passives read
       like PoB's own tree tooltips ("Allocating this node and all nodes
       leading to it") for the same build and skill, and the time printed
       is bearable.
-- [ ] In game, with the overlay running: P opens the Next passives window
+- [ ] In game, with the overlay running: P opens the passive tree window
       with the tree and P or Esc closes it; typing a P in chat doesn't;
       alt-tabbing away closes it; clicking in the window leaves the game
       with the keyboard (P still closes the tree).
@@ -1083,10 +1088,6 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Support gems (the skill gem planner)
 
-- [ ] In game: the Next passives window moves by its title bar and
-      resizes by its edges and corners, while the game keeps the keyboard;
-      it opens again where it was left, at that size, after closing it and
-      after a restart.
 - [ ] (Harness, `gems`) The Skills window lists support gems for the
       fixture build's selected group, every one tried once Losses too is
       ticked; "Put in" makes the build's plan. Needs PoB.
