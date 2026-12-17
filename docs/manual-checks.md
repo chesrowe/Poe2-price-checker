@@ -797,6 +797,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "no socketable adds this". Needs a person (or copies of real items).
 
 ### The crafting simulator
+
+- [ ] (Harness, `craft_base`) The window opened with no item finds Iron
+      Ring and starts a Normal one; Put in build plans it in the fixture
+      build. Needs the game and PoB.
+- [ ] On your own character: an item crafted from a base and put in the
+      build shows in the Items window, worn in its slot, and the Character
+      window's numbers change as the simulator's PoB line said.
 - [ ] (Harness, `craft_sockets`) Artificer's Orb adds a socket up to the
       class's limit; a socketable picked for a socket adds its line, one
       over it replaces it; Undo takes it back.

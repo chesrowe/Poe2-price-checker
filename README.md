@@ -32,7 +32,7 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   favourites, a currency converter and alerts when a favourite's price
   moves.
 - **[Crafting simulator](#crafting-simulator).** Open any normal, magic or
-  rare item from its price check and craft on it: orbs of every tier,
+  rare item from its price check, or start from any base, and craft on it: orbs of every tier,
   omens, essences, corruption, sockets and desecration, with the game's own
   modifier tiers and levels and Craft of Exile's weights. Pick each outcome
   or roll it, undo, and see what the result would sell for.
@@ -396,7 +396,7 @@ game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
 windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree (PoB), Build (PoB), Trade for items (PoB),
-Crafting simulator (once an item was opened in it from a price check), Next
+Crafting simulator, Next
 passives, Support gems and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -498,7 +498,12 @@ limits.
 ### Crafting simulator
 
 A Normal, Magic or Rare item's panel has "Craft"
-in its title row. It opens the item in a window of its own, drawn like
+in its title row. Opened from the menu with no item, or with "New from a
+base...", the window finds any of the game's bases by name or class and
+starts on a Normal item of it, at the item level picked. "Put in build"
+puts the item as crafted into your Path of Building build, worn in its
+slot, as a plan (every PoB number in the app shows it until you save or
+drop it in the Items window). It opens the item in a window of its own, drawn like
 the game's item tooltip (its name in the rarity's header bar, the mods
 centred under the advanced copy's `{ Prefix Modifier "..." (Tier: N) }`
 lines, crafted and fractured mods in the game's colours), its prefixes

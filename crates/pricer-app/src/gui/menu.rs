@@ -129,7 +129,9 @@ impl Entry {
                 "Path of Building's stats for the character you're playing, as its sidebar lists them"
             }
             Entry::Trader => "Path of Building's \"Trade for these items\": upgrades for each slot",
-            Entry::Craft => "The crafting simulator, on the item last opened in it",
+            Entry::Craft => {
+                "The crafting simulator: the item last opened in it, or one from any base"
+            }
             Entry::Passives => {
                 "Where to spend passive points, by Path of Building's numbers \
                  (it also opens with the game's passive tree)"

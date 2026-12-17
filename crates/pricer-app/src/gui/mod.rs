@@ -816,7 +816,7 @@ impl App {
         }
         let pressed = std::mem::take(&mut *self.shared.window_pressed.lock().unwrap());
         for entry in pressed {
-            if entry != menu::Entry::Craft || self.craft.has_item() {
+            {
                 tracing::debug!(window = entry.label(), "window hotkey");
                 self.menu_pick(entry);
             }
@@ -2157,6 +2157,9 @@ impl eframe::App for App {
                 if id & tree::TREE != 0 {
                     self.pob_tree.edit_answered(&answer);
                 }
+                if id & craft::CRAFT_PLAN != 0 {
+                    self.craft.edit_answered(&answer);
+                }
                 if id & build::BUILD != 0 {
                     self.build_win.set_answered(&answer);
                 }
@@ -2946,6 +2949,13 @@ impl App {
         self.items.configure(&config);
         if let Some(skill) = self.items.picked_skill.take() {
             self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+        }
+        for ask in self.craft.take_edits() {
+            if self.ask_plan(craft::CRAFT_PLAN, ask) {
+                self.craft.editing += 1;
+            } else {
+                self.craft.put_refused("no Path of Building build");
+            }
         }
         for ask in self.items.take_edits() {
             if self.ask_plan(items::ITEMS, ask) {
@@ -3872,7 +3882,7 @@ impl App {
                     menu::Entry::Tree => (self.pob_tree.open, true, 0),
                     menu::Entry::Build => (self.build_win.open, true, 0),
                     menu::Entry::Trader => (self.trader.open, true, 0),
-                    menu::Entry::Craft => (self.craft.open, self.craft.has_item(), 0),
+                    menu::Entry::Craft => (self.craft.open, true, 0),
                     menu::Entry::Passives => (self.passives.open, true, 0),
                     menu::Entry::Gems => (self.gems.open, true, 0),
                     menu::Entry::Settings => (self.settings.is_some(), true, 0),

@@ -36,6 +36,7 @@
 //!   "items",                          // the Items window, in the panel
 //!   "pob_tree",                       // the passive tree window, in the panel
 //!   "build_window",                   // the Build window (notes, code, share), in the panel
+//!   "crafting",                       // the crafting simulator (no item yet), in the panel
 //!   {"client_log": ["Hero (Ranger) is now level 2"]},
 //!   {"pob_plan": {"kind": "level", "level": 1}},  // or "undo", "redo", "save", "drop"
 //!                                     // lines added to the game's log the app follows
@@ -235,6 +236,9 @@ pub enum Step {
     PobTree,
     /// The Build window, drawn in the panel.
     BuildWindow,
+    /// The crafting simulator with no item (to start from a base), drawn
+    /// in the panel.
+    Crafting,
     /// Appends lines to the game's log the campaign tracker follows (the
     /// file `POE2_PRICER_CLIENT_LOG` names, as `harness_mock.py` sets it;
     /// refused without it). A line without a date gets the game's prefix:
@@ -1296,6 +1300,12 @@ impl Harness {
             Step::Items => {
                 app.items.open = true;
                 app.open = Some(Open::new(0, None, Content::Items, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
+            Step::Crafting => {
+                app.craft.open = true;
+                app.open = Some(Open::new(0, None, Content::Craft, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
