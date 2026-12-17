@@ -22,6 +22,7 @@ mod pob_calc;
 mod pob_copy;
 #[cfg(windows)]
 mod pob_import;
+mod rotation;
 mod screen;
 mod self_update;
 mod trader;
@@ -435,6 +436,38 @@ enum Command {
         /// (for --always), and stop.
         #[arg(long, value_name = "WORDS")]
         find_passive: Option<String>,
+        /// Print the answer as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The skill rotation's damage: Path of Building works out each step's
+    /// skill under the step's own settings (Ambushing, the enemy Poisoned),
+    /// and the rotation is played out over time (cooldowns, the poison
+    /// limit, Necrotic Poison, Viper's Bite turning poisons Necrotic, poisons
+    /// re-inflicted). Nothing is changed in the build.
+    Rotation {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// A step, in order (repeat for each): the skill's name, then `+`
+        /// and any of ambush, no-ambush, poisoned, not-poisoned, necrotic,
+        /// no-necrotic, triggered, x<N> (times in a row), part<N>. A step
+        /// after Shroud Ambushes; Viper's Bite turns poisons Necrotic.
+        /// None: the build's kept rotation.
+        #[arg(long, value_name = "STEP")]
+        step: Vec<String>,
+        /// The skill used while a step waits for its cooldown (default:
+        /// the last step's).
+        #[arg(long, value_name = "SKILL")]
+        filler: Option<String>,
+        /// Wait out cooldowns, using nothing meanwhile.
+        #[arg(long, conflicts_with = "filler")]
+        wait: bool,
+        /// Keep these steps as the build's rotation (the Skill rotation
+        /// window shows them).
+        #[arg(long)]
+        save: bool,
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
@@ -859,6 +892,27 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 save_prices,
                 always,
                 find_passive,
+                json,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Rotation {
+            file,
+            step,
+            filler,
+            wait,
+            save,
+            json,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            rotation::run(rotation::Request {
+                config,
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                steps: step,
+                filler,
+                wait,
+                save,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)

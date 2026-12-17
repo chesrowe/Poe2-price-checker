@@ -109,6 +109,8 @@ crates/
     pob_copy.rs                        the app's own PoB copy: PoB's manifest.xml, files kept,
                                        an update's plan, State (in use, previous, held back)
     optimize.rs                        the build optimizer: what's asked, its answer, its numbers
+    rotation.rs                        the skill rotation: steps, PoB's numbers per step,
+                                       played out over time (cooldowns, poison limit, Necrotic)
     trader.rs                          PoB's "Trade for these items": listings as PoB text,
                                        the weighted search's least weight, sort orders
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
@@ -166,6 +168,8 @@ crates/
                                        once PoB reads them (`pob_patches_off`)
     trader.rs                          `trader`: the Trader from the command line
     optimize.rs                        `optimize`: the build optimizer from the command line
+    rotation.rs                        `rotation`: the skill rotation from the command line;
+                                       each build's rotation kept (cache pob-calc/rotations.json)
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market window; sheet.rs: the Character window
@@ -176,6 +180,7 @@ crates/
                                        the Build window (notes, build code, share);
                                        optimizer.rs: the build optimizer (its search on
                                        a helper of its own: pob_calc::OptimizeRun);
+                                       rotation.rs: the Skill rotation window;
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; craft.rs:

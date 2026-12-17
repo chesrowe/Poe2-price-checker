@@ -768,6 +768,43 @@ impl Calc {
         serde_json::from_value(v).context("PoB's support gems answer")
     }
 
+    /// The skill rotation's steps worked out by PoB, each under its own
+    /// settings (see [`pricer_core::rotation`]), for the skill `main` to
+    /// be the main one again after. Nothing is kept.
+    pub fn rotation(
+        &mut self,
+        steps: &[pricer_core::rotation::StepAsk],
+        main: Option<SkillAt>,
+    ) -> Result<pricer_core::rotation::RotationAnswer> {
+        let mut request = json!({ "op": "rotation", "steps": steps });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, GEMS_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's rotation answer")
+    }
+
+    /// `rotation` worked out on the loaded build (`build`, its skills),
+    /// the skill `main` made the main one again after. A step naming a
+    /// skill the build lacks is a problem in the answer, not an error.
+    pub fn work_rotation(
+        &mut self,
+        build: &CalcBuild,
+        rotation: &pricer_core::rotation::Rotation,
+        main: Option<SkillAt>,
+    ) -> Result<pricer_core::rotation::RotationWorked> {
+        use pricer_core::rotation::RotationWorked;
+        if rotation.steps.is_empty() {
+            return Ok(RotationWorked::without(build.clone(), None));
+        }
+        let asks = match rotation.asks(build) {
+            Ok(a) => a,
+            Err(e) => return Ok(RotationWorked::without(build.clone(), Some(e))),
+        };
+        let answer = self.rotation(&asks, main)?;
+        Ok(RotationWorked::from_answer(rotation, answer))
+    }
+
     /// The goals and passive points the build has, for the optimizer,
     /// for the skill `main`.
     pub fn optimize_facts(
@@ -1201,6 +1238,9 @@ fn run_trader(
         TraderAsk::Gems { group } => c.gems(main, *group).map(TraderAnswer::Gems),
         TraderAsk::Sheet => c.sheet(main).map(TraderAnswer::Sheet),
         TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
+        TraderAsk::Rotation(rotation) => c
+            .work_rotation(&build, rotation, main)
+            .map(|w| TraderAnswer::Rotation(Box::new(w))),
         TraderAsk::Config => c.config(main).map(TraderAnswer::Config),
         TraderAsk::Skills => c.skills(main).map(TraderAnswer::Skills),
         TraderAsk::Items => c.items(main).map(TraderAnswer::Items),
@@ -1367,6 +1407,8 @@ pub enum TraderAsk {
     Sheet,
     /// PoB's Calcs tab (the Calcs window's).
     Calcs,
+    /// The skill rotation worked out (the Skill rotation window's).
+    Rotation(pricer_core::rotation::Rotation),
     /// PoB's Configuration tab (the Configuration window's).
     Config,
     /// PoB's Skills tab: socket groups, gems, every gem it knows.
@@ -1432,6 +1474,7 @@ impl TraderAsk {
             TraderAsk::Gems { .. } => "Support gems",
             TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
+            TraderAsk::Rotation(_) => "Skill rotation",
             TraderAsk::Config | TraderAsk::SetConfig(_) => "Configuration",
             TraderAsk::Skills => "Skills",
             TraderAsk::OptimizeFacts => "Optimizer",
@@ -1463,6 +1506,7 @@ pub enum TraderAnswer {
     Sheet(SheetInfo),
     Breakdown(Breakdown),
     Calcs(CalcsInfo),
+    Rotation(Box<pricer_core::rotation::RotationWorked>),
     Config(ConfigInfo),
     Skills(SkillsInfo),
     Items(ItemsInfo),
@@ -2110,6 +2154,30 @@ mod tests {
         );
         assert!(calc.breakdown("NoSuchStat", None, None).is_err());
         // The Calcs tab: its Life box, and a cell's breakdown.
+        // The skill rotation: the main skill alone, used over and over, is
+        // PoB's own damage for it; a skill the build lacks is a problem.
+        {
+            use pricer_core::rotation::{Rotation, Step};
+            let name = b.skill.clone().unwrap();
+            let one = Rotation {
+                steps: vec![Step::new(&name, None)],
+                ..Rotation::default()
+            };
+            let worked = calc.work_rotation(&b, &one, None).unwrap();
+            let dps = worked.result.as_ref().unwrap().dps;
+            let pob = b.dps.unwrap();
+            assert!((dps - pob).abs() <= 0.01 * pob, "{dps} vs PoB's {pob}");
+            let missing = Rotation {
+                steps: vec![Step::new("No Such Skill", None)],
+                ..Rotation::default()
+            };
+            let worked = calc.work_rotation(&b, &missing, None).unwrap();
+            assert!(worked.result.is_none());
+            assert!(worked.problem.unwrap().contains("No Such Skill"));
+            // The build's own numbers are back as they were.
+            let again = calc.load(&build).unwrap().clone();
+            assert_eq!(again.dps, b.dps);
+        }
         let calcs = calc.calcs(None).unwrap();
         let life_box = calcs.sections.iter().find(|s| s.id == "Life").unwrap();
         let total_base = life_box.subsections[0]

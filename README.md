@@ -395,7 +395,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Configuration (PoB), Skills and support gems (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
+windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills and support gems (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
 Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -761,6 +761,29 @@ shield, resistances, armour, evasion, block, flasks...), in its three
 columns (Offence, Attributes and pools, Defences), with PoB's own numbers
 for the skill picked on the price panel and the build's plan. Hover a
 number for PoB's breakdown of it. Optional hotkey: `calcs_hotkey`.
+
+**Skill rotation:** "Skill rotation (PoB)" in the menu button's list or
+the tray: list the skills you use in order (say Shroud, then an Ambushing
+Viper Strike, Pestilent Volley, Viper's Bite) and get the damage per
+second of the whole rotation, with what each step adds. Path of Building
+works out each step with its own settings: Ambushing (ticked for a step
+after Shroud), the enemy Poisoned (as it is at that moment, or always, or
+never), Viper's Bite turning poisons Necrotic. The rotation is then
+played out over time: cooldowns (while one runs, the last step's skill is
+used, or one you pick, or nothing), the poison limit (the strongest
+count), Necrotic Poison (no limit), poisons re-inflicted as Necrotic when
+they expire, and "can't inflict a second non-Necrotic poison". It shows
+the DPS once ailments have built up, the first cycle's, each step's hit
+and ailment DPS and uses per cycle, and each skill used alone for
+comparison. A step can be used several times in a row, or marked
+"Triggered" (Virulent Burst: it takes no time). Single target; a skill
+part PoB doesn't model (Pestilent Volley's gas cloud) counts only what PoB
+has. Each build's rotation is kept (`<cache>/pob-calc/rotations.json`).
+From the command line: `poe2-pricer rotation --step Shroud --step "Viper
+Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
+the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`...;
+`--filler <skill>` or `--wait` for cooldowns). Optional hotkey:
+`rotation_hotkey`.
 
 **Configuration (PoB's Configuration tab):** "Configuration (PoB)" in the
 menu button's list or the tray opens Path of Building's Configuration
@@ -1142,6 +1165,7 @@ key (`alert_move_pct: invalid type …`).
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
 | `sheet_window_x`, `sheet_window_y`, `sheet_window_width`, `sheet_window_height` | `580`, `120`, `0`, `0` | The same for the Character window |
 | `calcs_window_x`, `calcs_window_y`, `calcs_window_width`, `calcs_window_height` | `620`, `100`, `0`, `0` | The same for the Calcs window |
+| `rotation_window_x`, `rotation_window_y`, `rotation_window_width`, `rotation_window_height` | `640`, `120`, `0`, `0` | The same for the Skill rotation window |
 | `pob_config_window_x`, `pob_config_window_y`, `pob_config_window_width`, `pob_config_window_height` | `660`, `80`, `0`, `0` | The same for the Configuration window |
 | `skills_window_x`, `skills_window_y`, `skills_window_width`, `skills_window_height` | `700`, `90`, `0`, `0` | The same for the Skills window |
 | `items_window_x`, `items_window_y`, `items_window_width`, `items_window_height` | `740`, `100`, `0`, `0` | The same for the Items window |
@@ -1156,7 +1180,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one playing (each into their own build, made when missing), else the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `gems_rank` | `""` | What the Skills window's support gems rank by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
