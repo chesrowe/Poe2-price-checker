@@ -30,7 +30,7 @@
     {"expect_state": {"path": "/rotation/names/1", "equals": "Bossing"}},
     {"expect_state": {"path": "/rotation/steps/0", "equals": "High Velocity Rounds"}},
     {"shot": "rotation-named.png"},
-    {"click": {"label": "Bossing", "exact": true, "nth": 0}},
+    {"click": {"role": "ComboBox", "nth": 0}},
     {"wait_for": "Bossing"},
     {"click": {"label": "Bossing", "exact": true, "nth": 1}},
     {"wait": "ready"},
