@@ -136,8 +136,9 @@ pub const SPREADS_NECROTIC: &[&str] = &["Pestilent Volley"];
 /// The most enemies a pack can have.
 pub const PACK_MAX: u32 = 50;
 /// Skills that put you in Stealth: the next attack after one Ambushes
+/// (Bloodstalker: the Assassin's First Blood)
 /// ([`default_effects`]).
-pub const STEALTH_SKILLS: &[&str] = &["Shroud"];
+pub const STEALTH_SKILLS: &[&str] = &["Shroud", "Bloodstalker"];
 
 /// Whether the enemy counts as Poisoned for a step.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,7 +218,7 @@ fn enemies(n: u32, whole: &str) -> String {
 
 impl Step {
     /// A step for `skill`, set as the skill usually is: Viper's Bite turns
-    /// poisons Necrotic; Shroud leaves Stealth for the next attack
+    /// poisons Necrotic; Shroud and Bloodstalker leave Stealth for the next attack
     /// ([`default_effects`]).
     pub fn new(skill: &str) -> Step {
         Step {
@@ -1821,6 +1822,7 @@ mod tests {
         assert!(!shroud.ambush);
         assert_eq!(shroud.effects, default_effects("Shroud"));
         assert_eq!(shroud.label(), "Shroud");
+        assert_eq!(Step::new("Bloodstalker").effects, default_effects("Shroud"));
         let strike = Step::new("Viper Strike");
         assert!(!strike.ambush && strike.effects.is_empty());
         let bite = Step::new("Viper's Bite");
