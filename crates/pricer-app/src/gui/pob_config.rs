@@ -475,12 +475,15 @@ fn patches(ui: &mut Ui, info: &ConfigInfo) -> Option<(String, bool)> {
         "The app's patches to Path of Building".to_owned()
     };
     egui::CollapsingHeader::new(RichText::new(title).strong())
-        .id_salt("pob-config-patches")
+        // Its own id once a patch is in use, so it opens then (egui keeps
+        // a header's first open state by its id).
+        .id_salt(("pob-config-patches", used > 0))
         .default_open(used > 0)
         .show(ui, |ui| {
             ui.label(
                 RichText::new(
-                    "Lines Path of Building doesn't read yet, read by the app until it does.                      A patch steps aside by itself once Path of Building handles its lines.",
+                    "Lines Path of Building doesn't read yet, read by the app until it does. \
+                     A patch steps aside by itself once Path of Building handles its lines.",
                 )
                 .small()
                 .color(MUTED),

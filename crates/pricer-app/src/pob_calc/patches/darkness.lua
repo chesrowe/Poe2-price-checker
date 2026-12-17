@@ -25,9 +25,9 @@ return {
 		end),
 	},
 	config = {
-		{ after = "conditionAmbushing", var = "darknessExpended", type = "count",
+		{ after = "conditionAmbushing", var = "darknessExpended", type = "countAllowZero",
 			label = "Darkness expended by the hit:", ifCond = "Ambushing",
-			tooltip = "Ambushing Attacks expend all of your Darkness to deal 2% more damage per Darkness expended.\nEmpty: all of it (30, plus any Maximum Darkness you have).\n(Added by poe2-pricer: Path of Building doesn't model Darkness yet.)",
+			tooltip = "Ambushing Attacks expend all of your Darkness to deal 2% more damage per Darkness expended.\nEmpty: all of it (30, plus any Maximum Darkness you have); 0: none.\n(Added by poe2-pricer: Path of Building doesn't model Darkness yet.)",
 			apply = function(val, modList, enemyModList)
 				modList:NewMod("Multiplier:DarknessExpended", "BASE", val, "Config")
 				modList:NewMod("Condition:DarknessExpendedSet", "FLAG", true, "Config")
