@@ -849,8 +849,12 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         {
             t.view = None;
         }
+        let mine = t.preview.is_none();
         if ui
-            .checkbox(&mut t.next_list.shown, "Next passives")
+            .add_enabled(
+                mine,
+                egui::Checkbox::new(&mut t.next_list.shown, "Next passives"),
+            )
             .on_hover_text(
                 "Beside the tree: the passives within a few points, best per point \
                  first, by Path of Building's numbers",
