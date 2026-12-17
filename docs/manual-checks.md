@@ -1062,6 +1062,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the optimizer's results has the picture the game shows for it
       (Viper Strike, Viper's Bite and the newer supports too).
 
+- [ ] (Harness, `skills_rows`) On the fixture build: the main group's
+      row is open at first, a click on it closes it and another opens it,
+      Collapse all and Expand all work. With the game's files the rows
+      are the game's skill menu art (`row_art`).
+- [ ] On your own character: each row's supports sit in the sockets
+      beside its skill gem, in the game's order and colours; the titles
+      fit their name boxes.
+
 - [ ] (Harness, `skills`) On the fixture build: Fragmentation Rounds'
       group is the main one; "brutality i" found and clicked adds Brutality
       I as a plan, its tick turns it off, and Drop plan takes it out.

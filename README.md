@@ -832,8 +832,12 @@ whole patch stops.
 
 **Skills (PoB's Skills tab):** "Skills and support gems (PoB)" in the menu button's list
 or the tray opens Path of Building's Skills tab for the character you're
-playing: the socket groups (the main skill's starred), and the gems of
-the one picked, in their colours. Find a gem by name and click it to add
+playing, laid out like the game's own skill menu: each socket group is a
+row in the game's art, the skill gem in its socket and its supports in
+the sockets beside it (the main skill's row trimmed in gold). Click a row
+to open it (the socket strip, then its gems' controls) or close it;
+Expand all and Collapse all do every row. The gems of an open row show
+in their colours. Find a gem by name and click it to add
 it (or start a new group with it), change a gem's level or quality with
 - and +, turn a gem or a group off, count a group in Full DPS, label or
 remove a group. Each change is a plan: every PoB number in the app
