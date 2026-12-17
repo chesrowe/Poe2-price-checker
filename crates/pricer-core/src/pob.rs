@@ -858,6 +858,29 @@ pub enum Change {
     Level { level: u32 },
     /// The Configuration tab's Custom Modifiers: every group, in order.
     CustomMods { groups: Vec<CustomModGroup> },
+    /// A new item added to the build (a unique from PoB's database, a
+    /// Normal item of a base, or an item's text), and worn in its slot (or
+    /// `slot`) when `wear`.
+    AddItem {
+        #[serde(flatten)]
+        item: NewItem,
+        #[serde(default)]
+        wear: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<String>,
+    },
+}
+
+/// A new item, as PoB's Items tab makes one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum NewItem {
+    /// A unique from PoB's database, by its name there ("Andvarius, Gold Ring").
+    Unique { name: String },
+    /// A Normal item of a base, by PoB's label for it.
+    Base { name: String },
+    /// An item's text, as the game copies it or PoB writes it.
+    Text { item: String },
 }
 
 /// A group of PoB's Custom Modifiers: lines of mod text PoB adds to the

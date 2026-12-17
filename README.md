@@ -794,7 +794,12 @@ PoB's own tooltip, with what taking it off would change. "Wear..." puts
 another of the build's items in a slot (PoB's tooltip says what it would
 change), "Take off" empties one, and an item copied from the game
 (Ctrl+Alt+C) and pasted into the box goes on in a slot of its kind (the
-first empty one), or the slot picked. Each
+first empty one), or the slot picked. "Add a unique or a base from Path
+of Building" finds PoB's uniques (by name, base or a line of their mods)
+or its bases, by type too; hover one for PoB's tooltip (what wearing it
+would change), "Add" puts it in the build's items and "Wear" also wears it
+in its slot (a base comes as a Normal item, as PoB's Craft item makes
+it). Each
 change is a plan, as in the Skills window: every PoB number in the app
 shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 
