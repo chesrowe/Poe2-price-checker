@@ -2551,6 +2551,32 @@ function ops.item_mods(req)
 	return { ok = true, sources = setmetatable(item_mod_sources(b, item), { __jsontype = "array" }) }
 end
 
+-- What can go in the item's sockets, as PoB's rune lists offer it (each
+-- rune, soul core or idol: name, label, lines), and how many sockets its
+-- base can have.
+function ops.item_runes(req)
+	local b = build()
+	local item = item_from_text(req.item)
+	local runes = setmetatable({}, { __jsontype = "array" })
+	for _, rune in ipairs(b.itemsTab:GetValidRunesForItem(item)) do
+		if rune.name ~= "None" then
+			local lines = setmetatable({}, { __jsontype = "array" })
+			for _, line in ipairs(rune.lines or {}) do lines[#lines + 1] = StripEscapes(line) end
+			runes[#runes + 1] = {
+				name = rune.name,
+				label = StripEscapes(tostring(rune.label or rune.name)),
+				lines = lines,
+				type = rune.type,
+			}
+		end
+	end
+	return {
+		ok = true,
+		runes = runes,
+		socket_limit = item.base and item.base.socketLimit or 0,
+	}
+end
+
 -- The item's text with one of those mods added, as PoB's popup's Add
 -- makes it (a desecrated mod marked so).
 function ops.item_add_mod(req)

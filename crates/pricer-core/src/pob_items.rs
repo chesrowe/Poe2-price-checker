@@ -240,6 +240,29 @@ impl ItemMod {
     }
 }
 
+/// What can go in an item's sockets (PoB's rune lists), and how many
+/// sockets its base can have.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ItemRunes {
+    #[serde(default)]
+    pub runes: Vec<Rune>,
+    #[serde(default)]
+    pub socket_limit: usize,
+}
+
+/// A rune, soul core or idol: PoB's name for it (as `Rune:` lines have
+/// it), its label, its lines for this item.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Rune {
+    pub name: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub lines: Vec<String>,
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+}
+
 /// A line of an item's text (as PoB writes it) with a roll range, such
 /// as `{range:0.5}+(42-49) to maximum Life`: which line, its text without
 /// PoB's `{...}` marks, and where in its range it rolled (0 to 1; PoB's
@@ -324,11 +347,152 @@ pub fn set_range(text: &str, line: usize, range: f32) -> String {
         new.push_str(rest);
         out.push(new);
     }
-    let mut joined = out.join("\n");
-    if text.ends_with('\n') {
+    rejoin(text, out)
+}
+
+/// A unique's variants as PoB writes them (`Variant: ...` lines), and the
+/// one picked (`Selected Variant: n`, from 1); `None` without variants.
+pub fn variants(text: &str) -> Option<(Vec<String>, usize)> {
+    let names: Vec<String> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("Variant: "))
+        .map(str::to_owned)
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let picked = text
+        .lines()
+        .find_map(|l| l.strip_prefix("Selected Variant: "))
+        .and_then(|n| n.trim().parse::<usize>().ok())
+        .unwrap_or(names.len())
+        .clamp(1, names.len());
+    Some((names, picked))
+}
+
+/// The text with another variant picked (from 1).
+pub fn set_variant(text: &str, picked: usize) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let line = format!("Selected Variant: {picked}");
+    match lines
+        .iter()
+        .position(|l| l.starts_with("Selected Variant: "))
+    {
+        Some(i) => lines[i] = line,
+        None => {
+            let last = lines.iter().rposition(|l| l.starts_with("Variant: "));
+            lines.insert(last.map_or(lines.len(), |i| i + 1), line);
+        }
+    }
+    rejoin(text, lines)
+}
+
+fn rejoin(old: &str, lines: Vec<String>) -> String {
+    let mut joined = lines.join("\n");
+    if old.ends_with('\n') {
         joined.push('\n');
     }
     joined
+}
+
+/// Whether a `Sockets:` value is an item's sockets (S), not a jewel's (J).
+fn item_sockets(line: &str) -> Option<usize> {
+    let value = line.strip_prefix("Sockets: ")?;
+    let count = value.split_whitespace().filter(|s| *s == "S").count();
+    (count > 0).then_some(count)
+}
+
+/// An item's sockets and the rune (or soul core, idol...) in each, as
+/// PoB writes them ("None": empty).
+pub fn sockets(text: &str) -> Vec<String> {
+    let Some(count) = text.lines().find_map(item_sockets) else {
+        return Vec::new();
+    };
+    let mut runes: Vec<String> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("Rune: "))
+        .map(str::to_owned)
+        .take(count)
+        .collect();
+    runes.resize(count, "None".to_owned());
+    runes
+}
+
+/// The text with these sockets (one rune name each, "None" for empty), as
+/// PoB writes them: `Sockets: S S` and a `Rune:` line per socket, where
+/// the old ones were (else before its level line or implicits).
+pub fn set_sockets(text: &str, runes: &[String]) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let mut at = None;
+    for l in text.lines() {
+        if item_sockets(l).is_some() {
+            at.get_or_insert(lines.len());
+        } else if !l.starts_with("Rune: ") {
+            lines.push(l.to_owned());
+        }
+    }
+    let at = at
+        .or_else(|| {
+            lines
+                .iter()
+                .position(|l| l.starts_with("LevelReq: ") || l.starts_with("Implicits: "))
+        })
+        .unwrap_or(lines.len().min(3));
+    if !runes.is_empty() {
+        let mut new = vec![format!("Sockets: {}", vec!["S"; runes.len()].join(" "))];
+        new.extend(runes.iter().map(|r| format!("Rune: {r}")));
+        lines.splice(at..at, new);
+    }
+    rejoin(text, lines)
+}
+
+#[cfg(test)]
+mod socket_tests {
+    use super::*;
+
+    const KNIFE: &str = "Rarity: RARE\nMind Song\nEngraved Knife\nVariant: Old\nVariant: Current\n\
+        Selected Variant: 2\nQuality: 20\nSockets: S S\nRune: Desert Rune\nRune: None\n\
+        LevelReq: 40\nImplicits: 0\n+9 to Dexterity";
+
+    #[test]
+    fn variants_are_read_and_picked() {
+        assert_eq!(
+            variants(KNIFE),
+            Some((vec!["Old".to_owned(), "Current".to_owned()], 2))
+        );
+        let old = set_variant(KNIFE, 1);
+        assert_eq!(variants(&old).unwrap().1, 1);
+        assert_eq!(variants("Rarity: RARE\nA\nB"), None);
+    }
+
+    #[test]
+    fn sockets_and_their_runes_are_read_and_set() {
+        assert_eq!(sockets(KNIFE), ["Desert Rune", "None"]);
+        let three = set_sockets(
+            KNIFE,
+            &["Desert Rune".into(), "Iron Rune".into(), "None".into()],
+        );
+        assert!(
+            three.contains(
+                "Quality: 20\nSockets: S S S\nRune: Desert Rune\nRune: Iron Rune\nRune: None\nLevelReq: 40"
+            ),
+            "{three}"
+        );
+        let none = set_sockets(KNIFE, &[]);
+        assert!(
+            !none.contains("Sockets") && !none.contains("Rune:"),
+            "{none}"
+        );
+        assert!(none.contains("Quality: 20\nLevelReq: 40"), "{none}");
+        // An item without sockets gets them before its level line.
+        let one = set_sockets(&none, &["None".into()]);
+        assert!(
+            one.contains("Quality: 20\nSockets: S\nRune: None\nLevelReq: 40"),
+            "{one}"
+        );
+        // A jewel's sockets line isn't an item's.
+        assert!(sockets("Rarity: UNIQUE\nX\nY\nSockets: J J").is_empty());
+    }
 }
 
 #[cfg(test)]

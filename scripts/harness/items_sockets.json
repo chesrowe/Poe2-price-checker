@@ -1,0 +1,118 @@
+{
+  "about": "The item editor's sockets on the fixture build's gloves, retyped without sockets: PoB says how many sockets the base can have; + adds an empty socket to the text, - takes it away; Save with a socket plans it (the fixture is never saved), Drop plan takes it back.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "items",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "Edit",
+        "role": "Button",
+        "nth": 1
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/items/editor/runes/error",
+        "exists": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/items/editor/runes/socket_limit",
+        "exists": true
+      }
+    },
+    {
+      "state": "items-sockets-state.json"
+    },
+    {
+      "click": {
+        "role": "MultilineTextInput",
+        "nth": 0
+      }
+    },
+    {
+      "key": "ctrl+a"
+    },
+    {
+      "type": "Rarity: RARE\nHarness Grip\nCultist Gauntlets\n+40 to maximum Life"
+    },
+    {
+      "expect_state": {
+        "path": "/items/editor/sockets/0",
+        "exists": false
+      }
+    },
+    {
+      "click": {
+        "label": "+",
+        "role": "Button"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/items/editor/sockets/0",
+        "equals": "None"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/items/editor/text",
+        "contains": "Rune: None"
+      }
+    },
+    {
+      "shot": "items-sockets.png"
+    },
+    {
+      "click": {
+        "label": "-",
+        "role": "Button"
+      }
+    },
+    {
+      "click": {
+        "label": "+",
+        "role": "Button"
+      }
+    },
+    {
+      "click": "Save"
+    },
+    {
+      "expect_log": "the build's plan changed"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/items/planned",
+        "equals": true
+      }
+    },
+    {
+      "click": "Drop plan"
+    },
+    {
+      "expect_log": "the build's plan dropped"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/items/planned",
+        "equals": false
+      }
+    }
+  ]
+}

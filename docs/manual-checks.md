@@ -1096,6 +1096,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       shows at 25%; the Add modifier list offers Prefix and Suffix; Add
       puts a prefix into the text; Save plans it; Drop plan takes it back.
       Needs PoB.
+- [ ] (Harness, `items_sockets`) On the fixture build: PoB gives the
+      gloves' socket limit; + adds an empty socket, - takes it away; Save
+      plans it, Drop plan takes it back. Needs PoB.
+- [ ] On your own character: a worn item's runes show in its sockets; a
+      rune picked changes Save's tooltip as PoB's Items tab does; a
+      unique's variant picked changes its lines.
 - [ ] On your own character: a roll slider moved changes the number in
       Save's tooltip; an essence or desecrated mod added shows in the
       tooltip as PoB shows it.

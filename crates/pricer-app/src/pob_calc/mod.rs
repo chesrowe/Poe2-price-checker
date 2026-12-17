@@ -33,7 +33,7 @@ use pricer_core::pob::{
     CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, NewItem, NotesInfo, SkillAt,
 };
 use pricer_core::pob_config::ConfigInfo;
-use pricer_core::pob_items::{ItemDb, ItemMods, ItemsInfo};
+use pricer_core::pob_items::{ItemDb, ItemMods, ItemRunes, ItemsInfo};
 use pricer_core::pob_skills::SkillsInfo;
 use pricer_core::pob_tree::{NodeTip, TreeAlloc, TreeLayout};
 use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
@@ -696,6 +696,12 @@ impl Calc {
         serde_json::from_value(v).context("PoB's mods for the item")
     }
 
+    /// What PoB lets go in the item's sockets, and how many it can have.
+    pub fn item_runes(&mut self, item: &str) -> Result<ItemRunes> {
+        let v = self.ask(json!({ "op": "item_runes", "item": item }), COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's runes for the item")
+    }
+
     /// The item's text with one of those mods added (by source and id), as
     /// PoB's "Add modifier..." makes it.
     pub fn item_add_mod(&mut self, item: &str, source: &str, id: &str) -> Result<String> {
@@ -1308,6 +1314,7 @@ fn run_trader(
             .new_item_tooltip(item, main)
             .map(TraderAnswer::NewItemTooltip),
         TraderAsk::ItemMods { item } => c.item_mods(item).map(TraderAnswer::ItemMods),
+        TraderAsk::ItemRunes { item } => c.item_runes(item).map(TraderAnswer::ItemRunes),
         TraderAsk::AddItemMod { item, source, id } => {
             c.item_add_mod(item, source, id).map(TraderAnswer::ItemText)
         }
@@ -1486,6 +1493,10 @@ pub enum TraderAsk {
     ItemMods {
         item: String,
     },
+    /// What PoB lets go in the item's sockets.
+    ItemRunes {
+        item: String,
+    },
     /// The item's text with one of those mods added.
     AddItemMod {
         item: String,
@@ -1547,6 +1558,7 @@ impl TraderAsk {
             | TraderAsk::ItemDb { .. }
             | TraderAsk::NewItemTooltip(_)
             | TraderAsk::ItemMods { .. }
+            | TraderAsk::ItemRunes { .. }
             | TraderAsk::AddItemMod { .. } => "Items",
             TraderAsk::Notes | TraderAsk::BuildCode => "Build",
             TraderAsk::Tree | TraderAsk::TreeAlloc | TraderAsk::NodeTooltip { .. } => {
@@ -1580,6 +1592,7 @@ pub enum TraderAnswer {
     ItemDb(ItemDb),
     NewItemTooltip(Vec<String>),
     ItemMods(ItemMods),
+    ItemRunes(ItemRunes),
     /// An item's text, as PoB writes it.
     ItemText(String),
     Notes(NotesInfo),
@@ -2736,6 +2749,26 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("to maximum Life") && l.contains('(')),
             "{plain:?}"
+        );
+        // Its sockets: what PoB lets go in them; one rune put in.
+        let runes = calc.item_runes(&added).unwrap();
+        assert!(runes.socket_limit > 0, "{runes:?}");
+        let rune = runes.runes.first().expect("a rune for gloves");
+        let socketed =
+            pricer_core::pob_items::set_sockets(&added, std::slice::from_ref(&rune.name));
+        calc.edit(
+            &Change::EditItem {
+                id: 11,
+                item: socketed,
+            },
+            None,
+        )
+        .unwrap();
+        let items = calc.items(None).unwrap();
+        let gloves = items.items.iter().find(|i| i.id == 11).unwrap();
+        assert_eq!(
+            pricer_core::pob_items::sockets(&gloves.raw),
+            std::slice::from_ref(&rune.name)
         );
         // Taken out of the build, and off.
         calc.edit(&Change::RemoveItem { id: 11 }, None).unwrap();
