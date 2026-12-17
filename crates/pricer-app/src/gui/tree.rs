@@ -848,7 +848,10 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         {
             let rarity = alloc.jewels.iter().find(|j| j.id == id);
             let gem = super::items::rarity_colour(rarity.and_then(|j| j.rarity.as_deref()));
-            painter.circle_filled(p, r * 0.6, gem);
+            // A dark ring around it: a rare's yellow on the gold of an
+            // allocated socket reads as one otherwise.
+            painter.circle_filled(p, r * 0.7, Color32::from_rgb(20, 20, 24));
+            painter.circle_filled(p, r * 0.5, gem);
             if let Some([inner, outer]) = socket.ring {
                 let ring = Stroke::new(1.5, gem.gamma_multiply(0.6));
                 painter.circle_stroke(p, outer * view.zoom, ring);
