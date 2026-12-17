@@ -33,6 +33,7 @@ use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, S
 use pricer_core::pob_config::ConfigInfo;
 use pricer_core::pob_items::ItemsInfo;
 use pricer_core::pob_skills::SkillsInfo;
+use pricer_core::pob_tree::{NodeTip, TreeAlloc, TreeLayout};
 use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
 use serde_json::{Value, json};
@@ -542,6 +543,35 @@ impl Calc {
         serde_json::from_value(v).context("PoB's Items answer")
     }
 
+    /// PoB's passive tree as it lays it out for the build: every node and
+    /// link (the same for every build of the tree version, class and
+    /// ascendancy), and what the build allocates.
+    pub fn tree(&mut self) -> Result<TreeLayout> {
+        let v = self.ask(json!({ "op": "tree" }), COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's tree answer")
+    }
+
+    /// What the build (plan included) allocates, and its numbers.
+    pub fn tree_alloc(&mut self, main: Option<SkillAt>) -> Result<TreeAlloc> {
+        let mut request = json!({ "op": "tree_alloc" });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's tree answer")
+    }
+
+    /// PoB's tooltip for passive `id` (its colour codes kept): its lines,
+    /// then what allocating (or taking back) it would change.
+    pub fn node_tooltip(&mut self, id: u32, main: Option<SkillAt>) -> Result<NodeTip> {
+        let mut request = json!({ "op": "node_tooltip", "id": id });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's passive tooltip")
+    }
+
     /// PoB's tooltip for the build's item `id` (its colour codes kept):
     /// the item, then what wearing it in `slot` (or where it's worn)
     /// would change.
@@ -1007,6 +1037,11 @@ fn run_trader(
         TraderAsk::ItemTooltip { id, slot } => c
             .item_tooltip(*id, slot.as_deref(), main)
             .map(TraderAnswer::ItemTooltip),
+        TraderAsk::Tree => c.tree().map(|t| TraderAnswer::Tree(Box::new(t))),
+        TraderAsk::TreeAlloc => c
+            .tree_alloc(main)
+            .map(|t| TraderAnswer::TreeAlloc(Box::new(t))),
+        TraderAsk::NodeTooltip { id } => c.node_tooltip(*id, main).map(TraderAnswer::NodeTooltip),
         TraderAsk::SetConfig(change) => c
             .set_config(change, main)
             .map(|(edited, backup)| TraderAnswer::Configured { edited, backup }),
@@ -1090,6 +1125,14 @@ pub enum TraderAsk {
         id: u32,
         slot: Option<String>,
     },
+    /// PoB's passive tree: every node and link.
+    Tree,
+    /// What the build allocates.
+    TreeAlloc,
+    /// PoB's tooltip for a passive.
+    NodeTooltip {
+        id: u32,
+    },
     /// A Configuration option set and kept (saved, or in the open plan).
     SetConfig(pricer_core::pob::Change),
     /// PoB's breakdown of a Calcs tab cell, by where it sits.
@@ -1125,6 +1168,9 @@ impl TraderAsk {
             TraderAsk::Config | TraderAsk::SetConfig(_) => "Configuration",
             TraderAsk::Skills => "Skills",
             TraderAsk::Items | TraderAsk::ItemTooltip { .. } => "Items",
+            TraderAsk::Tree | TraderAsk::TreeAlloc | TraderAsk::NodeTooltip { .. } => {
+                "Passive tree"
+            }
             TraderAsk::Edit(_)
             | TraderAsk::Undo
             | TraderAsk::Redo
@@ -1149,6 +1195,9 @@ pub enum TraderAnswer {
     Skills(SkillsInfo),
     Items(ItemsInfo),
     ItemTooltip(Vec<String>),
+    Tree(Box<TreeLayout>),
+    TreeAlloc(Box<TreeAlloc>),
+    NodeTooltip(NodeTip),
     /// A Configuration option set: the build after it; the backup when
     /// it was saved (not when it joined an open plan).
     Configured {
@@ -1852,6 +1901,102 @@ mod tests {
 
     #[test]
     #[ignore]
+    fn a_copy_of_pobs_source_lays_out_and_allocates_the_tree() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let a = builds.path().join("A.xml");
+        std::fs::copy(&fixture, &a).unwrap();
+
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&a).unwrap();
+        let layout = calc.tree().unwrap();
+        assert!(layout.nodes.len() > 3000, "{}", layout.nodes.len());
+        assert!(layout.links.len() > 3000, "{}", layout.links.len());
+        assert!(layout.links.iter().any(|l| l.arc.is_some()));
+        assert!(layout.nodes.iter().any(|n| n.start == Some(true)));
+        let before = calc.tree_alloc(None).unwrap();
+        assert!(layout.fits(&before));
+        assert!(before.alloc.is_empty(), "{:?}", before.alloc);
+
+        // PoB's tooltip: the passive, then what taking the path would give.
+        let tip = calc.node_tooltip(55, None).unwrap();
+        let plain: Vec<String> = tip
+            .lines
+            .iter()
+            .map(|l| pricer_core::sheet::plain(l))
+            .collect();
+        assert_eq!(plain[0], "Fast Acting Toxins");
+        assert_eq!(tip.path.len(), 16, "{:?}", tip.path);
+        assert!(
+            plain.iter().any(|l| l.contains("points to node")),
+            "{plain:?}"
+        );
+
+        let e = calc
+            .edit(
+                &Change::Alloc {
+                    node: 55,
+                    attribute: None,
+                },
+                None,
+            )
+            .unwrap();
+        assert!(e.edits.unsaved);
+        let after = calc.tree_alloc(None).unwrap();
+        assert!(
+            after.alloc.contains(&55) && after.alloc.len() == 16,
+            "{:?}",
+            after.alloc
+        );
+        assert_eq!(after.used, 16);
+        calc.edit(&Change::Dealloc { node: 55 }, None).unwrap();
+        assert!(!calc.tree_alloc(None).unwrap().alloc.contains(&55));
+
+        // An attribute passive, given what PoB's hotkeys pick, and switched.
+        let attr = layout
+            .nodes
+            .iter()
+            .find(|n| n.attribute == Some(true) && n.asc.is_none())
+            .unwrap()
+            .id;
+        let path = calc.node_tooltip(attr, None).unwrap().path;
+        calc.edit(
+            &Change::Alloc {
+                node: attr,
+                attribute: Some("Dexterity".into()),
+            },
+            None,
+        )
+        .unwrap();
+        let a = calc.tree_alloc(None).unwrap();
+        assert_eq!(a.chosen.get(&attr).map(String::as_str), Some("Dexterity"));
+        // Every attribute passive on the way too (passives allocated
+        // before keep theirs).
+        let on_path: Vec<&String> = path.iter().filter_map(|id| a.chosen.get(id)).collect();
+        assert!(on_path.len() > 1, "{path:?} {:?}", a.chosen);
+        assert!(on_path.iter().all(|c| *c == "Dexterity"), "{:?}", a.chosen);
+        calc.edit(
+            &Change::Alloc {
+                node: attr,
+                attribute: Some("Intelligence".into()),
+            },
+            None,
+        )
+        .unwrap();
+        let a = calc.tree_alloc(None).unwrap();
+        assert_eq!(
+            a.chosen.get(&attr).map(String::as_str),
+            Some("Intelligence")
+        );
+    }
+
+    #[test]
+    #[ignore]
     fn a_copy_of_pobs_source_keeps_configuration_in_the_build() {
         use pricer_core::pob::Change;
         let dir = std::env::var("POE2_PRICER_POB_DIR")
@@ -2028,7 +2173,15 @@ mod tests {
             let (a, b) = (a.unwrap(), b.unwrap());
             (a - b).abs() <= 1e-6 * a.abs().max(1.0)
         };
-        let alloc = calc.edit(&Change::Alloc { node }, None).unwrap();
+        let alloc = calc
+            .edit(
+                &Change::Alloc {
+                    node,
+                    attribute: None,
+                },
+                None,
+            )
+            .unwrap();
         println!("alloc: {:?}", alloc.lines);
         assert_eq!(calc.passives(1, None).unwrap().used, Some(used + 1));
         let boss = calc

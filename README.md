@@ -395,7 +395,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Trade for items (PoB),
+windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree (PoB), Trade for items (PoB),
 Crafting simulator (once an item was opened in it from a price check), Next
 passives, Support gems and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
@@ -798,6 +798,20 @@ first empty one), or the slot picked. Each
 change is a plan, as in the Skills window: every PoB number in the app
 shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 
+**Passive tree (PoB's tree):** "Passive tree (PoB)" in the menu button's
+list or the tray opens Path of Building's passive tree for the character
+you're playing, laid out by PoB: allocated passives in gold, with PoB's
+points line (passives, weapon sets, ascendancy) and the build's DPS and
+life above it. Drag to move it, the mouse wheel zooms, "Fit" shows it
+all. Hover a passive for PoB's own tooltip (what taking it and the
+passives on the way would change; the way is lit green, or red for what
+taking an allocated one back would drop). A click plans it and the way to
+it, a click on an allocated one takes it back; "Attributes give" picks
+what attribute passives planned give, and a right-click on an allocated
+attribute passive switches it. "Find" rings passives by name or line, and
+"Show" centres on each in turn. As in the other windows, changes are a
+plan until saved or dropped. Optional hotkey: `pob_tree_hotkey`.
+
 **Next passives (where to put your passive points):** "Next passives" in
 the menu button's list, or the tray's "Next passives (PoB)", opens a window
 listing the passives your Path of Building build's tree can reach within a
@@ -1055,6 +1069,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_config_window_x`, `pob_config_window_y`, `pob_config_window_width`, `pob_config_window_height` | `660`, `80`, `0`, `0` | The same for the Configuration window |
 | `skills_window_x`, `skills_window_y`, `skills_window_width`, `skills_window_height` | `700`, `90`, `0`, `0` | The same for the Skills window |
 | `items_window_x`, `items_window_y`, `items_window_width`, `items_window_height` | `740`, `100`, `0`, `0` | The same for the Items window |
+| `pob_tree_window_x`, `pob_tree_window_y`, `pob_tree_window_width`, `pob_tree_window_height` | `760`, `80`, `0`, `0` | The same for the passive tree window |
 | `panel_x`, `panel_y` | `1300`, `120` | Where the price panel opens (its top left, in pixels; kept on the nearest screen); dragging its title sets them. (`overlay_timeout_secs`, from before the panel closed only by its x, is read and dropped.) |
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
@@ -1063,7 +1078,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one playing (each into their own build, made when missing), else the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `trader_hotkey`, `craft_hotkey`, `passives_hotkey`, `gems_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `trader_hotkey`, `craft_hotkey`, `passives_hotkey`, `gems_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the Next passives window too (a letter, a digit or F1 to F24; picked in its window); empty = off |
 | `passives_rank` | `""` | What Next passives ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `gems_rank` | `""` | What Support gems ranks by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |

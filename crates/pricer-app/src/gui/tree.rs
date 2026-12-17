@@ -1,0 +1,797 @@
+//! The passive tree window: Path of Building's tree for the character
+//! being played. PoB (in the `pob-calc` helper) lays the tree out (every
+//! passive and link, `pricer_core::pob_tree`) and says what the build
+//! allocates; the window draws it, pans (drag) and zooms (wheel), finds
+//! passives by name or line, and shows PoB's own tooltip for the passive
+//! under the pointer (what taking it, and the passives on the way, would
+//! change), with that path lit. A click allocates (or takes back) a
+//! passive as PoB's tree does, kept as the build's plan until saved or
+//! dropped, so every PoB number in the app shows it first.
+//!
+//! The window asks; the app does: [`Tree::take_asks`] are the helper's
+//! jobs, [`Tree::take_edits`] the plan's changes, and the answers come
+//! back through [`Tree::answered`] and [`Tree::edit_answered`].
+
+use std::collections::{HashMap, HashSet};
+
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use pricer_core::pob::Change;
+use pricer_core::pob_tree::{NodeTip, TreeAlloc, TreeLayout, TreeNode, arc_points};
+use serde_json::{Value, json};
+
+use super::panel::{BAD, MUTED};
+use crate::pob_calc::{TraderAnswer, TraderAsk};
+
+pub const WINDOW_TITLE: &str = "Passive tree";
+
+/// The bit set in the id of this window's helper jobs (with
+/// [`crate::pob_calc::TRADER`], so none replaces another's).
+pub const TREE: u64 = 1 << 53;
+
+/// What attribute passives give, as PoB's hotkeys pick it.
+const ATTRIBUTES: [&str; 3] = ["Strength", "Dexterity", "Intelligence"];
+
+/// Where the tree is looked at: the tree point at the canvas's middle,
+/// and screen points per tree unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct View {
+    centre: [f32; 2],
+    zoom: f32,
+}
+
+pub struct Tree {
+    pub open: bool,
+    layout: Option<Result<TreeLayout, String>>,
+    alloc: Option<Result<TreeAlloc, String>>,
+    /// The layout and the allocation being worked out.
+    asking_layout: Option<u64>,
+    asking: Option<u64>,
+    next: u64,
+    asks: Vec<(u64, TraderAsk)>,
+    /// PoB's tooltips by passive; the one being worked out, and the last
+    /// one hovered (asked next).
+    tips: HashMap<u32, Result<NodeTip, String>>,
+    asking_tip: Option<(u64, u32)>,
+    wanted: Option<u32>,
+    /// The plan's changes (and its Save, Drop, Undo, Redo), for the app to send.
+    edits: Vec<TraderAsk>,
+    /// Sent and not yet answered.
+    pub editing: usize,
+    /// The last change PoB refused.
+    pub failed: Option<String>,
+    pub problem: Option<String>,
+    stale: bool,
+    skill: Option<String>,
+    pub picked_skill: Option<String>,
+    pub whose: Option<String>,
+    pub mismatch: Option<String>,
+    /// The find box, and what attribute passives allocated give.
+    find: String,
+    attribute: usize,
+    view: Option<View>,
+    /// The passive found that "Show" centres on next.
+    shown: usize,
+    /// The passive under the pointer.
+    hovered: Option<u32>,
+    /// A text box has the keyboard (the window takes it from the game
+    /// while one is typed in), and whether it was given it.
+    pub typing: bool,
+    pub keyboard: bool,
+}
+
+impl Tree {
+    pub fn new() -> Tree {
+        Tree {
+            open: false,
+            layout: None,
+            alloc: None,
+            asking_layout: None,
+            asking: None,
+            next: 0,
+            asks: Vec::new(),
+            tips: HashMap::new(),
+            asking_tip: None,
+            wanted: None,
+            edits: Vec::new(),
+            editing: 0,
+            failed: None,
+            problem: None,
+            stale: false,
+            skill: None,
+            picked_skill: None,
+            whose: None,
+            mismatch: None,
+            find: String::new(),
+            attribute: 0,
+            view: None,
+            shown: 0,
+            hovered: None,
+            typing: false,
+            keyboard: false,
+        }
+    }
+
+    pub fn configure(&mut self, config: &pricer_core::Config) {
+        let skill = config.pob_skill.trim().to_owned();
+        if self.skill.as_ref().is_some_and(|s| *s != skill) {
+            self.build_changed();
+        }
+        self.skill = Some(skill);
+    }
+
+    fn ask(&mut self, ask: TraderAsk) -> u64 {
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | TREE | self.next;
+        self.asks.push((id, ask));
+        id
+    }
+
+    /// What the build allocates is asked (and the layout, until known).
+    pub fn refresh(&mut self) {
+        if self.layout.is_none() && self.asking_layout.is_none() {
+            self.asking_layout = Some(self.ask(TraderAsk::Tree));
+        }
+        if self.asking.is_none() {
+            self.asking = Some(self.ask(TraderAsk::TreeAlloc));
+        }
+    }
+
+    pub fn wants_info(&self) -> bool {
+        self.alloc.is_none() && self.asking.is_none() && self.problem.is_none()
+    }
+
+    /// The build was saved, switched, or its plan changed: what it
+    /// allocates is asked again (the old shown meanwhile), the tooltips
+    /// forgotten.
+    pub fn build_changed(&mut self) {
+        self.stale = self.asking.is_some();
+        self.tips.clear();
+        if self.open {
+            self.refresh();
+        } else {
+            self.alloc = None;
+        }
+    }
+
+    pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
+        self.ask_tip();
+        std::mem::take(&mut self.asks)
+    }
+
+    pub fn take_edits(&mut self) -> Vec<TraderAsk> {
+        std::mem::take(&mut self.edits)
+    }
+
+    /// The tooltip last hovered is asked for, if it isn't known or being
+    /// worked out (one at a time).
+    fn ask_tip(&mut self) {
+        if self.asking_tip.is_some() || self.asking.is_some() || self.editing > 0 {
+            return;
+        }
+        let Some(node) = self.wanted.take() else {
+            return;
+        };
+        if self.tips.contains_key(&node) {
+            return;
+        }
+        let id = self.ask(TraderAsk::NodeTooltip { id: node });
+        self.asking_tip = Some((id, node));
+    }
+
+    /// A change to the plan was made (or refused).
+    pub fn edit_answered(&mut self, answer: &Result<TraderAnswer, String>) {
+        self.editing = self.editing.saturating_sub(1);
+        self.failed = answer.as_ref().err().cloned();
+    }
+
+    pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if let Some((asked, node)) = self.asking_tip
+            && asked == id
+        {
+            self.asking_tip = None;
+            let tip = match answer {
+                Ok(TraderAnswer::NodeTooltip(tip)) => Ok(tip),
+                Ok(other) => Err(format!("unexpected answer {other:?}")),
+                Err(e) => Err(e),
+            };
+            self.tips.insert(node, tip);
+            return;
+        }
+        if self.asking_layout == Some(id) {
+            self.asking_layout = None;
+            self.layout = Some(match answer {
+                Ok(TraderAnswer::Tree(layout)) => Ok(*layout),
+                Ok(other) => Err(format!("unexpected answer {other:?}")),
+                Err(e) => Err(e),
+            });
+            self.view = None;
+            return;
+        }
+        if self.asking != Some(id) {
+            return;
+        }
+        self.asking = None;
+        if std::mem::take(&mut self.stale) {
+            if self.open {
+                self.refresh();
+            }
+            return;
+        }
+        let alloc = match answer {
+            Ok(TraderAnswer::TreeAlloc(alloc)) => Ok(*alloc),
+            Ok(other) => Err(format!("unexpected answer {other:?}")),
+            Err(e) => Err(e),
+        };
+        // Another class, ascendancy or tree version: its own layout.
+        if let (Ok(a), Some(Ok(layout))) = (&alloc, &self.layout)
+            && !layout.fits(a)
+        {
+            self.layout = None;
+            self.view = None;
+            if self.asking_layout.is_none() {
+                self.asking_layout = Some(self.ask(TraderAsk::Tree));
+            }
+        }
+        self.alloc = Some(alloc);
+    }
+
+    pub fn settled(&self) -> bool {
+        self.asking.is_none()
+            && self.asking_layout.is_none()
+            && self.asking_tip.is_none()
+            && self.wanted.is_none_or(|n| self.tips.contains_key(&n))
+            && self.asks.is_empty()
+            && self.edits.is_empty()
+            && self.editing == 0
+            && !(self.open
+                && (self.alloc.is_none() || self.layout.is_none())
+                && self.problem.is_none())
+    }
+
+    /// The window's state, for the harness: the layout's size, what's
+    /// allocated, the passives found, the tooltips known (plain text).
+    pub fn state(&self) -> Value {
+        let mut v = json!({
+            "open": self.open,
+            "asking": self.asking.is_some() || self.asking_layout.is_some(),
+            "editing": self.editing,
+            "failed": self.failed,
+            "problem": self.problem,
+            "whose": self.whose,
+            "mismatch": self.mismatch,
+            "find": self.find,
+            "attribute": ATTRIBUTES[self.attribute],
+            "hovered": self.hovered,
+        });
+        match &self.layout {
+            Some(Ok(layout)) => {
+                v["nodes"] = json!(layout.nodes.len());
+                v["links"] = json!(layout.links.len());
+                v["class"] = json!(layout.class.as_deref().unwrap_or(""));
+                v["found"] = json!(layout.find(&self.find));
+            }
+            Some(Err(e)) => v["layout_error"] = json!(e),
+            None => {}
+        }
+        match &self.alloc {
+            Some(Ok(a)) => {
+                v["skill"] = json!(a.build.main_name());
+                v["life"] = json!(a.build.life);
+                v["planned"] = json!(a.edits.unsaved);
+                v["alloc"] = json!(a.alloc.len());
+                v["used"] = json!(a.used);
+                v["asc_used"] = json!(a.asc_used);
+                v["points"] = json!(
+                    a.points
+                        .as_deref()
+                        .map(|p| pricer_core::sheet::plain(p).trim().to_owned())
+                        .unwrap_or_default()
+                );
+                let chosen: serde_json::Map<String, Value> = a
+                    .chosen
+                    .iter()
+                    .map(|(id, c)| (id.to_string(), json!(c)))
+                    .collect();
+                v["chosen"] = Value::Object(chosen);
+            }
+            Some(Err(e)) => v["error"] = json!(e),
+            None => {}
+        }
+        let tips: serde_json::Map<String, Value> = self
+            .tips
+            .iter()
+            .map(|(id, tip)| {
+                let tip = match tip {
+                    Ok(tip) => json!({
+                        "lines": tip
+                            .lines
+                            .iter()
+                            .map(|l| pricer_core::sheet::plain(l))
+                            .collect::<Vec<_>>(),
+                        "path": tip.path.len(),
+                    }),
+                    Err(e) => json!({ "error": e }),
+                };
+                (id.to_string(), tip)
+            })
+            .collect();
+        v["tips"] = Value::Object(tips);
+        v
+    }
+}
+
+pub const MIN_SIZE: [f32; 2] = [520.0, 420.0];
+
+pub fn window(ctx: &egui::Context, t: &mut Tree) -> Option<super::title_bar::Hold> {
+    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
+        .with_title(WINDOW_TITLE)
+        .with_always_on_top()
+        // The game keeps the keyboard (but while a box is typed in).
+        .with_active(false)
+        .with_inner_size([900.0, 800.0])
+        .with_min_inner_size(MIN_SIZE);
+    let ((), hold) = super::title_bar::app_moved(ctx, || {
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("pob_tree"),
+            builder,
+            |ui, _class| {
+                if super::title_bar::show(ui, WINDOW_TITLE)
+                    || ui.ctx().input(|i| i.viewport().close_requested())
+                {
+                    t.open = false;
+                    return;
+                }
+                egui::CentralPanel::default().show(ui, |ui| {
+                    super::look::across(ui, |ui| contents(ui, t, f32::INFINITY))
+                });
+                super::title_bar::resize_edges(ui);
+                t.typing = ui.ctx().text_edit_focused();
+            },
+        )
+    });
+    hold
+}
+
+/// PoB's tooltip for a passive, or its name and lines while PoB works
+/// the rest out.
+fn tip(ui: &mut Ui, node: &TreeNode, tip: Option<&Result<NodeTip, String>>, chosen: Option<&str>) {
+    ui.set_max_width(380.0);
+    match tip {
+        Some(Ok(tip)) => {
+            for line in &tip.lines {
+                if line.is_empty() {
+                    ui.separator();
+                } else {
+                    for part in line.split('\n') {
+                        ui.label(super::sheet::coloured(ui, part));
+                    }
+                }
+            }
+        }
+        other => {
+            ui.label(RichText::new(&node.name).strong());
+            if let Some(chosen) = chosen {
+                ui.label(format!("Gives {chosen}"));
+            } else {
+                for line in &node.stats {
+                    ui.label(line);
+                }
+            }
+            match other {
+                Some(Err(e)) => {
+                    ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+                }
+                _ => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Path of Building is working it out...").small());
+                    });
+                }
+            }
+        }
+    }
+    if node.attribute == Some(true) {
+        ui.label(
+            RichText::new("Right-click an allocated attribute passive to switch what it gives.")
+                .small()
+                .color(MUTED),
+        );
+    }
+}
+
+/// A passive's radius, in tree units.
+fn radius(node: &TreeNode) -> f32 {
+    match node.kind.as_str() {
+        "Keystone" => 70.0,
+        "Notable" => 48.0,
+        "Socket" => 48.0,
+        "ClassStart" => 90.0,
+        "AscendClassStart" => 40.0,
+        _ if node.asc == Some(true) => 34.0,
+        _ => 30.0,
+    }
+}
+
+/// The zoom "Show" goes to at least: a passive's name readable.
+const SHOW_ZOOM: f32 = 0.2;
+
+const ALLOCATED: Color32 = Color32::from_rgb(222, 178, 82);
+const PATH: Color32 = Color32::from_rgb(120, 205, 120);
+const DROPPED: Color32 = Color32::from_rgb(220, 90, 80);
+const FOUND: Color32 = Color32::from_rgb(90, 210, 235);
+
+/// A passive's fill when not allocated.
+fn fill(node: &TreeNode) -> Color32 {
+    match node.kind.as_str() {
+        "Keystone" => Color32::from_rgb(120, 80, 150),
+        "Notable" => Color32::from_rgb(130, 105, 60),
+        "Socket" => Color32::from_rgb(60, 100, 140),
+        "ClassStart" | "AscendClassStart" => Color32::from_rgb(70, 70, 70),
+        _ if node.asc == Some(true) => Color32::from_rgb(110, 60, 60),
+        _ => Color32::from_rgb(85, 85, 85),
+    }
+}
+
+pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
+    if let Some(problem) = &t.problem {
+        ui.colored_label(BAD, problem);
+        return;
+    }
+    let working = t.asking.is_some() || t.editing > 0;
+    let (layout, alloc) = match (&t.layout, &t.alloc) {
+        (Some(Err(e)), _) | (_, Some(Err(e))) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            if ui.button("Try again").clicked() {
+                t.layout = None;
+                t.alloc = None;
+                t.refresh();
+            }
+            return;
+        }
+        (Some(Ok(layout)), Some(Ok(alloc))) => (layout, alloc),
+        _ => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Path of Building is laying out your passive tree...");
+            });
+            return;
+        }
+    };
+    let mut edits: Vec<TraderAsk> = Vec::new();
+    ui.horizontal_wrapped(|ui| {
+        if let Some(whose) = &t.whose {
+            ui.label(RichText::new(format!("Path of Building's tree for {whose}.")).color(MUTED));
+        }
+        if let Some(points) = &alloc.points {
+            // One piece: PoB's figures read wrong split across lines.
+            let r = ui.add(
+                egui::Label::new(super::sheet::coloured(ui, points.trim()))
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            );
+            r.on_hover_text(format!(
+                "Passives used of those you have, each weapon set's, the ascendancy's.\n{}",
+                alloc.required.as_deref().unwrap_or("")
+            ));
+        }
+        if let (Some(dps), Some(life)) = (alloc.build.dps, alloc.build.life) {
+            ui.label(RichText::new(format!("DPS {dps:.1}  Life {life:.0}")).color(MUTED));
+        }
+        if working {
+            ui.spinner();
+        }
+    });
+    if let Some(m) = &t.mismatch {
+        ui.colored_label(BAD, m);
+    }
+    ui.horizontal_wrapped(|ui| {
+        if alloc.edits.unsaved {
+            ui.colored_label(BAD, "Planned changes not saved; the numbers include them.");
+            if ui
+                .small_button("Save plan")
+                .on_hover_text("Write the plan into the build's file")
+                .clicked()
+            {
+                edits.push(TraderAsk::Save { anyway: false });
+            }
+            if ui
+                .small_button("Drop plan")
+                .on_hover_text("Back to the build as its file has it")
+                .clicked()
+            {
+                edits.push(TraderAsk::DropPlan);
+            }
+        } else {
+            ui.label(
+                RichText::new(
+                    "Click a passive to plan it (and the way to it), again to take it back. \
+                     Every Path of Building number in the app shows the plan until you save \
+                     or drop it.",
+                )
+                .small()
+                .color(MUTED),
+            );
+        }
+        if alloc.edits.undo > 0 && ui.small_button("Undo").clicked() {
+            edits.push(TraderAsk::Undo);
+        }
+        if alloc.edits.redo > 0 && ui.small_button("Redo").clicked() {
+            edits.push(TraderAsk::Redo);
+        }
+    });
+    if let Some(e) = &t.failed {
+        ui.colored_label(BAD, format!("Not done: {e}"));
+    }
+    let found = layout.find(&t.find);
+    ui.horizontal(|ui| {
+        ui.label("Find");
+        if ui
+            .add(
+                egui::TextEdit::singleline(&mut t.find)
+                    .hint_text("a passive's name or line")
+                    .desired_width(180.0),
+            )
+            .changed()
+        {
+            t.shown = 0;
+        }
+        if !t.find.trim().is_empty() {
+            ui.label(RichText::new(format!("{} found", found.len())).color(MUTED));
+        }
+        if !found.is_empty()
+            && ui
+                .small_button("Show")
+                .on_hover_text("Centre the tree on a passive found (again: the next)")
+                .clicked()
+        {
+            let id = found[t.shown % found.len()];
+            t.shown += 1;
+            if let Some(n) = layout.nodes.iter().find(|n| n.id == id) {
+                let zoom = t.view.map_or(SHOW_ZOOM, |v| v.zoom.max(SHOW_ZOOM));
+                t.view = Some(View {
+                    centre: [n.x, n.y],
+                    zoom,
+                });
+            }
+        }
+        ui.label("Attributes give");
+        egui::ComboBox::from_id_salt("pob-tree-attribute")
+            .selected_text(ATTRIBUTES[t.attribute])
+            .show_ui(ui, |ui| {
+                for (i, a) in ATTRIBUTES.iter().enumerate() {
+                    ui.selectable_value(&mut t.attribute, i, *a);
+                }
+            })
+            .response
+            .on_hover_text("What attribute passives you plan (and those on the way) give");
+        if ui
+            .small_button("Fit")
+            .on_hover_text("The whole tree in view")
+            .clicked()
+        {
+            t.view = None;
+        }
+    });
+    if let Some(skill) = super::panel::skill_picker(ui, &alloc.build) {
+        t.picked_skill = Some(skill);
+    }
+
+    // The canvas.
+    let size = Vec2::new(
+        ui.available_width(),
+        ui.available_height()
+            .min(height)
+            .min(ui.available_width() * 1.1)
+            .max(200.0),
+    );
+    let (response, painter) = ui.allocate_painter(size, Sense::click_and_drag());
+    let rect = response.rect;
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "The passive tree"));
+    painter.rect_filled(rect, 0.0, Color32::from_rgb(14, 14, 16));
+    let mut view = t.view.unwrap_or_else(|| fit(layout, rect));
+    if response.dragged() {
+        let d = response.drag_delta() / view.zoom;
+        view.centre[0] -= d.x;
+        view.centre[1] -= d.y;
+    }
+    if response.hovered() {
+        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        if scroll != 0.0
+            && let Some(at) = response.hover_pos()
+        {
+            ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+            let before = to_tree(view, rect, at);
+            let fitted = fit(layout, rect).zoom;
+            view.zoom = (view.zoom * (scroll * 0.002).exp()).clamp(fitted * 0.5, 1.5);
+            let after = to_tree(view, rect, at);
+            view.centre[0] += before[0] - after[0];
+            view.centre[1] += before[1] - after[1];
+        }
+    }
+    t.view = Some(view);
+    let screen = |x: f32, y: f32| to_screen(view, rect, [x, y]);
+
+    let allocated: HashSet<u32> = alloc.alloc.iter().copied().collect();
+    let by_id: HashMap<u32, &TreeNode> = layout.nodes.iter().map(|n| (n.id, n)).collect();
+    let is_alloc = |n: &TreeNode| allocated.contains(&n.id) || n.start == Some(true);
+    // The passive under the pointer: the nearest within its circle (a
+    // few points more when small).
+    let pointer = response.hover_pos();
+    let hovered = pointer.and_then(|p| {
+        layout
+            .nodes
+            .iter()
+            .filter(|n| n.kind != "ClassStart" && n.kind != "AscendClassStart")
+            .map(|n| (n, screen(n.x, n.y).distance(p)))
+            .filter(|(n, d)| *d <= (radius(n) * view.zoom).max(5.0) + 2.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(n, _)| n)
+    });
+    t.hovered = hovered.map(|n| n.id);
+    let hover_tip = hovered.and_then(|n| t.tips.get(&n.id));
+    let lit: HashSet<u32> = match hover_tip {
+        Some(Ok(tip)) => tip.path.iter().copied().collect(),
+        _ => HashSet::new(),
+    };
+    let dropping = hovered.is_some_and(|n| allocated.contains(&n.id));
+    let lit_colour = if dropping { DROPPED } else { PATH };
+    let found_set: HashSet<u32> = found.iter().copied().collect();
+
+    let visible = rect.expand(40.0);
+    let link_width = (view.zoom * 10.0).clamp(1.0, 4.0);
+    for link in &layout.links {
+        let (Some(a), Some(b)) = (by_id.get(&link.from), by_id.get(&link.to)) else {
+            continue;
+        };
+        let (pa, pb) = (screen(a.x, a.y), screen(b.x, b.y));
+        if !visible.contains(pa) && !visible.contains(pb) {
+            continue;
+        }
+        let colour = if lit.contains(&a.id) && lit.contains(&b.id)
+            || (lit.contains(&a.id) && is_alloc(b))
+            || (lit.contains(&b.id) && is_alloc(a))
+        {
+            lit_colour
+        } else if is_alloc(a) && is_alloc(b) {
+            ALLOCATED
+        } else {
+            Color32::from_rgb(52, 52, 56)
+        };
+        let stroke = Stroke::new(link_width, colour);
+        match link.arc {
+            Some(arc) => {
+                let span = pa.distance(pb);
+                let steps = ((span / 6.0) as usize).clamp(2, 24);
+                let points: Vec<Pos2> = arc_points([a.x, a.y], [b.x, b.y], arc, steps)
+                    .into_iter()
+                    .map(|[x, y]| screen(x, y))
+                    .collect();
+                painter.add(egui::Shape::line(points, stroke));
+            }
+            None => {
+                painter.line_segment([pa, pb], stroke);
+            }
+        }
+    }
+    let labels = view.zoom > 0.12;
+    for n in &layout.nodes {
+        let p = screen(n.x, n.y);
+        if !visible.contains(p) {
+            continue;
+        }
+        let r = (radius(n) * view.zoom).max(1.5);
+        let on = is_alloc(n);
+        painter.circle_filled(p, r, if on { ALLOCATED } else { fill(n) });
+        if lit.contains(&n.id) && !on || dropping && lit.contains(&n.id) {
+            painter.circle_stroke(p, r + 1.5, Stroke::new(2.0, lit_colour));
+        }
+        if found_set.contains(&n.id) {
+            painter.circle_stroke(p, r + 3.0, Stroke::new(2.0, FOUND));
+        }
+        if let Some(c) = alloc.chosen.get(&n.id)
+            && r >= 6.0
+        {
+            painter.text(
+                p,
+                egui::Align2::CENTER_CENTER,
+                &c[..1],
+                egui::FontId::proportional(r.min(14.0)),
+                Color32::BLACK,
+            );
+        }
+        if labels && matches!(n.kind.as_str(), "Notable" | "Keystone") && !n.name.is_empty() {
+            painter.text(
+                p + Vec2::new(0.0, r + 2.0),
+                egui::Align2::CENTER_TOP,
+                &n.name,
+                egui::FontId::proportional(11.0),
+                Color32::from_gray(190),
+            );
+        }
+    }
+    if let Some(n) = hovered {
+        let p = screen(n.x, n.y);
+        let r = (radius(n) * view.zoom).max(5.0);
+        painter.circle_stroke(p, r + 2.0, Stroke::new(1.5, Color32::WHITE));
+        let chosen = alloc.chosen.get(&n.id).map(String::as_str);
+        let tip_now = t.tips.get(&n.id);
+        let clicked = response.clicked();
+        let right = response.secondary_clicked();
+        response.on_hover_ui_at_pointer(|ui| tip(ui, n, tip_now, chosen));
+        if clicked {
+            let attribute = Some(ATTRIBUTES[t.attribute].to_owned());
+            edits.push(TraderAsk::Edit(if allocated.contains(&n.id) {
+                Change::Dealloc { node: n.id }
+            } else {
+                Change::Alloc {
+                    node: n.id,
+                    attribute,
+                }
+            }));
+        } else if right && allocated.contains(&n.id) && n.attribute == Some(true) {
+            // The next attribute after what it gives now.
+            let now = chosen
+                .and_then(|c| ATTRIBUTES.iter().position(|a| *a == c))
+                .unwrap_or(0);
+            edits.push(TraderAsk::Edit(Change::Alloc {
+                node: n.id,
+                attribute: Some(ATTRIBUTES[(now + 1) % 3].to_owned()),
+            }));
+        }
+        if !t.tips.contains_key(&n.id) {
+            t.wanted = Some(n.id);
+            ui.ctx().request_repaint();
+        }
+    }
+    if !edits.is_empty() {
+        t.failed = None;
+        t.edits.extend(edits);
+    }
+}
+
+/// The view with the whole tree in `rect`.
+fn fit(layout: &TreeLayout, rect: Rect) -> View {
+    let Some([x0, y0, x1, y1]) = layout.bounds() else {
+        return View {
+            centre: [0.0, 0.0],
+            zoom: 0.02,
+        };
+    };
+    let w = (x1 - x0).max(1.0);
+    let h = (y1 - y0).max(1.0);
+    View {
+        centre: [(x0 + x1) / 2.0, (y0 + y1) / 2.0],
+        zoom: (rect.width() / w).min(rect.height() / h) * 0.95,
+    }
+}
+
+fn to_screen(view: View, rect: Rect, at: [f32; 2]) -> Pos2 {
+    rect.center()
+        + Vec2::new(
+            (at[0] - view.centre[0]) * view.zoom,
+            (at[1] - view.centre[1]) * view.zoom,
+        )
+}
+
+fn to_tree(view: View, rect: Rect, at: Pos2) -> [f32; 2] {
+    let d = (at - rect.center()) / view.zoom;
+    [view.centre[0] + d.x, view.centre[1] + d.y]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_and_tree_points_go_both_ways() {
+        let rect = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(400.0, 300.0));
+        let view = View {
+            centre: [1000.0, -500.0],
+            zoom: 0.05,
+        };
+        let p = to_screen(view, rect, [1200.0, -300.0]);
+        assert_eq!(p, Pos2::new(220.0, 180.0));
+        let back = to_tree(view, rect, p);
+        assert!((back[0] - 1200.0).abs() < 0.01 && (back[1] + 300.0).abs() < 0.01);
+    }
+}

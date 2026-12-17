@@ -1,0 +1,241 @@
+//! The passive tree window: Path of Building's tree as it lays it out for
+//! the build in use (the character being played), as `pob-calc`'s `tree`
+//! answers (every node, where, and the links between them), and what the
+//! build allocates (`tree_alloc`, asked again after each change).
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::pob::{CalcBuild, Edits};
+
+/// The tree's layout: the same for every build of a tree version, class
+/// and ascendancy.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TreeLayout {
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub class: Option<String>,
+    #[serde(default)]
+    pub ascendancy: Option<String>,
+    #[serde(default)]
+    pub nodes: Vec<TreeNode>,
+    #[serde(default)]
+    pub links: Vec<TreeLink>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TreeNode {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+    /// PoB's kind: `Normal`, `Notable`, `Keystone`, `Socket`, `ClassStart`,
+    /// `AscendClassStart`.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub stats: Vec<String>,
+    /// The build's ascendancy's.
+    #[serde(default)]
+    pub asc: Option<bool>,
+    /// An attribute passive (the game asks which attribute).
+    #[serde(default)]
+    pub attribute: Option<bool>,
+    /// Where the build's class starts.
+    #[serde(default)]
+    pub start: Option<bool>,
+}
+
+/// A link between two nodes: a line, or (`arc`) part of a circle around
+/// its centre, as PoB draws the links along a group's orbit.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct TreeLink {
+    pub from: u32,
+    pub to: u32,
+    pub arc: Option<[f32; 3]>,
+}
+
+impl<'de> Deserialize<'de> for TreeLink {
+    /// `[from, to]` or `[from, to, centre x, centre y, radius]`.
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v: Vec<f64> = Vec::deserialize(d)?;
+        match v.as_slice() {
+            [a, b] => Ok(TreeLink {
+                from: *a as u32,
+                to: *b as u32,
+                arc: None,
+            }),
+            [a, b, x, y, r] => Ok(TreeLink {
+                from: *a as u32,
+                to: *b as u32,
+                arc: Some([*x as f32, *y as f32, *r as f32]),
+            }),
+            _ => Err(serde::de::Error::custom(
+                "a link is [from, to] or [from, to, x, y, r]",
+            )),
+        }
+    }
+}
+
+/// What the build allocates now, and its numbers.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TreeAlloc {
+    #[serde(flatten)]
+    pub build: CalcBuild,
+    #[serde(default)]
+    pub alloc: Vec<u32>,
+    /// What each allocated attribute passive gives (`Strength`...).
+    #[serde(default)]
+    pub chosen: std::collections::BTreeMap<u32, String>,
+    #[serde(default)]
+    pub used: u32,
+    #[serde(default)]
+    pub asc_used: u32,
+    /// PoB's points line: passives used of those had, each weapon set's,
+    /// the ascendancy's ("^7 16 / 123 ^x.. 0 / 24 ..."; its colour codes).
+    #[serde(default)]
+    pub points: Option<String>,
+    /// PoB's hover text for it: the level needed, the act...
+    #[serde(default)]
+    pub required: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub class: Option<String>,
+    #[serde(default)]
+    pub ascendancy: Option<String>,
+    #[serde(default)]
+    pub edits: Edits,
+}
+
+/// PoB's tooltip for a passive (its colour codes kept), and the passives
+/// allocating it takes, or taking it back drops.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NodeTip {
+    #[serde(default)]
+    pub lines: Vec<String>,
+    #[serde(default)]
+    pub path: Vec<u32>,
+}
+
+impl TreeLayout {
+    /// Whether this layout is the one for the build `alloc` describes.
+    pub fn fits(&self, alloc: &TreeAlloc) -> bool {
+        self.version == alloc.version
+            && self.class == alloc.class
+            && self.ascendancy == alloc.ascendancy
+    }
+
+    /// The nodes whose name or a line holds `find` (any case).
+    pub fn find(&self, find: &str) -> Vec<u32> {
+        let find = find.trim().to_lowercase();
+        if find.is_empty() {
+            return Vec::new();
+        }
+        self.nodes
+            .iter()
+            .filter(|n| n.kind != "ClassStart" && n.kind != "AscendClassStart")
+            .filter(|n| {
+                n.name.to_lowercase().contains(&find)
+                    || n.stats.iter().any(|s| s.to_lowercase().contains(&find))
+            })
+            .map(|n| n.id)
+            .collect()
+    }
+
+    /// The box all nodes sit in: min x, min y, max x, max y.
+    pub fn bounds(&self) -> Option<[f32; 4]> {
+        let mut nodes = self.nodes.iter();
+        let first = nodes.next()?;
+        Some(nodes.fold([first.x, first.y, first.x, first.y], |b, n| {
+            [b[0].min(n.x), b[1].min(n.y), b[2].max(n.x), b[3].max(n.y)]
+        }))
+    }
+}
+
+/// The points along a link's arc, from one end to the other the short way
+/// round, `steps` segments.
+pub fn arc_points(from: [f32; 2], to: [f32; 2], arc: [f32; 3], steps: usize) -> Vec<[f32; 2]> {
+    let [cx, cy, r] = arc;
+    let a1 = (from[1] - cy).atan2(from[0] - cx);
+    let a2 = (to[1] - cy).atan2(to[0] - cx);
+    let mut d = a2 - a1;
+    while d > std::f32::consts::PI {
+        d -= std::f32::consts::TAU;
+    }
+    while d < -std::f32::consts::PI {
+        d += std::f32::consts::TAU;
+    }
+    let steps = steps.max(1);
+    (0..=steps)
+        .map(|i| {
+            let a = a1 + d * i as f32 / steps as f32;
+            [cx + r * a.cos(), cy + r * a.sin()]
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layout() -> TreeLayout {
+        serde_json::from_str(
+            r#"{"version":"1_0","class":"Ranger","ascendancy":"None",
+                "nodes":[{"id":4,"kind":"Normal","name":"Shock Chance",
+                  "stats":["15% increased chance to Shock"],"x":3249.4,"y":4552.8},
+                  {"id":55,"kind":"Notable","name":"Fast Acting Toxins",
+                  "stats":["Damaging Ailments deal damage 12% faster"],"x":4219.7,"y":5087.7},
+                  {"id":50459,"kind":"ClassStart","name":"RANGER","start":true,"x":1274.7,"y":735.9}],
+                "links":[[4,55],[10508,21684,-9246.3,1481.2,662]]}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_layout_reads_as_pob_gives_it() {
+        let l = layout();
+        assert_eq!(l.links[0].arc, None);
+        assert_eq!(l.links[1].arc, Some([-9246.3, 1481.2, 662.0]));
+        assert_eq!(l.nodes[2].start, Some(true));
+        assert_eq!(l.bounds(), Some([1274.7, 735.9, 4219.7, 5087.7]));
+        assert!(serde_json::from_str::<TreeLink>("[1,2,3]").is_err());
+        let alloc = TreeAlloc {
+            version: Some("1_0".into()),
+            class: Some("Ranger".into()),
+            ascendancy: Some("None".into()),
+            ..TreeAlloc::default()
+        };
+        assert!(l.fits(&alloc));
+        let a: TreeAlloc =
+            serde_json::from_str(r#"{"alloc":[4,7],"chosen":{"7":"Dexterity"},"used":2}"#).unwrap();
+        assert_eq!(a.chosen.get(&7).map(String::as_str), Some("Dexterity"));
+        assert!(!l.fits(&TreeAlloc::default()));
+    }
+
+    #[test]
+    fn passives_are_found_by_name_or_line() {
+        let l = layout();
+        assert_eq!(l.find("toxins"), [55]);
+        assert_eq!(l.find("SHOCK"), [4]);
+        assert_eq!(l.find("ranger"), Vec::<u32>::new());
+        assert!(l.find("  ").is_empty());
+    }
+
+    #[test]
+    fn an_arc_goes_the_short_way_round() {
+        // A quarter circle from (1, 0) to (0, 1) about the origin.
+        let p = arc_points([1.0, 0.0], [0.0, 1.0], [0.0, 0.0, 1.0], 2);
+        assert_eq!(p.len(), 3);
+        let mid = p[1];
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(
+            (mid[0] - h).abs() < 1e-5 && (mid[1] - h).abs() < 1e-5,
+            "{mid:?}"
+        );
+        // Across the -pi/pi seam, still the short way.
+        let p = arc_points([-1.0, 0.01], [-1.0, -0.01], [0.0, 0.0, 1.0], 4);
+        assert!(p.iter().all(|q| q[0] < -0.99), "{p:?}");
+    }
+}

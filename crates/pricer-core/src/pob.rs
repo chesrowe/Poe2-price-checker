@@ -799,8 +799,15 @@ pub struct CalcLine {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Change {
-    /// Allocate a passive and the passives on the way to it.
-    Alloc { node: u32 },
+    /// Allocate a passive and the passives on the way to it. `attribute`
+    /// (`Strength`, `Dexterity`, `Intelligence`): what attribute passives
+    /// on the way give, as PoB's attribute hotkeys pick it; for an
+    /// attribute passive already allocated, it's switched to that.
+    Alloc {
+        node: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attribute: Option<String>,
+    },
     /// Unallocate a passive and the passives that hang from it.
     Dealloc { node: u32 },
     /// A Configuration setting by PoB's name (`enemyIsBoss`...): a number,
@@ -967,7 +974,11 @@ pub fn thousands(v: f64) -> String {
 mod tests {
     #[test]
     fn a_change_is_the_json_pobs_driver_reads() {
-        let alloc = serde_json::to_value(Change::Alloc { node: 5 }).unwrap();
+        let alloc = serde_json::to_value(Change::Alloc {
+            node: 5,
+            attribute: None,
+        })
+        .unwrap();
         assert_eq!(alloc, serde_json::json!({ "kind": "alloc", "node": 5 }));
         let back: Change =
             serde_json::from_str(r#"{"kind":"config","var":"enemyIsBoss"}"#).unwrap();

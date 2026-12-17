@@ -938,9 +938,35 @@ local CHANGE_TAB = {
 	equip = "items", unequip = "items", level = "level",
 }
 
+-- PoB's index of attribute `name` among an attribute passive's options
+-- (the same order on every one, as PoB's hotkeys take it).
+local function attribute_index(spec, node, name)
+	local index = 0
+	if node.isAttribute then index = spec:GetAttributeIndexForNodeId(node.id, name) end
+	if index == 0 then
+		for _, other in pairs(spec.nodes) do
+			if other.isAttribute then
+				index = spec:GetAttributeIndexForNodeId(other.id, name)
+				break
+			end
+		end
+	end
+	if index == 0 then error("no attribute " .. tostring(name), 0) end
+	return index
+end
+
 function changes.alloc(b, c)
 	local node = node_of(b, c.node)
+	local spec = b.spec
+	if c.attribute then spec.attributeIndex = attribute_index(spec, node, c.attribute) end
+	if node.alloc and node.isAttribute and c.attribute then
+		-- As PoB's right-click on an allocated attribute passive: switched.
+		spec:SwitchAttributeNode(node.id, spec.attributeIndex)
+		spec:AddUndoState()
+		return "tree"
+	end
 	if node.alloc then error((node.dn or "that passive") .. " is already allocated", 0) end
+	-- Attribute passives on the way get spec.attributeIndex, as in PoB.
 	b.spec:AllocNode(node)
 	if not node.alloc then error((node.dn or "that passive") .. " can't be reached", 0) end
 	b.spec:AddUndoState()
@@ -1563,6 +1589,162 @@ function ops.config(req)
 		}
 	end
 	return build_facts(b, { ok = true, sections = kept, custom_mods = groups, edits = edit_state() })
+end
+
+-- The passive tree, as PoB lays it out: every node (where, what kind,
+-- its name and lines; the build's ascendancy's only) and the links
+-- between them (an arc's centre and radius when PoB draws an arc), and
+-- what the build allocates. The layout is the tree version's, so the app
+-- keeps it; `tree_alloc` gives only what changes with the build.
+local function tree_alloc_facts(b)
+	local spec = b.spec
+	local alloc = setmetatable({}, { __jsontype = "array" })
+	for id, node in pairs(spec.allocNodes or {}) do
+		if node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+			alloc[#alloc + 1] = id
+		end
+	end
+	table.sort(alloc)
+	-- What each allocated attribute passive gives (its option's name).
+	local chosen = setmetatable({}, { __jsontype = "object" })
+	for id, node in pairs(spec.allocNodes or {}) do
+		local over = spec.hashOverrides and spec.hashOverrides[id]
+		if node.isAttribute and over and over.dn then chosen[tostring(id)] = StripEscapes(tostring(over.dn)) end
+	end
+	local used, ascUsed = spec:CountAllocNodes()
+	local points = b.controls.pointDisplay or {}
+	return {
+		alloc = alloc,
+		chosen = chosen,
+		used = used,
+		asc_used = ascUsed,
+		-- Passives, each weapon set's, the ascendancy's (PoB's colours).
+		points = points.str and tostring(points.str) or nil,
+		required = points.req and StripEscapes(tostring(points.req)) or nil,
+		class = spec.curClassName,
+		ascendancy = spec.curAscendClassName,
+		version = spec.treeVersion,
+	}
+end
+
+-- Whether a node is where the class `class` starts.
+local function class_start(node, class)
+	if node.type ~= "ClassStart" or not class then return false end
+	for _, name in pairs(node.classesStart or {}) do
+		if name == class or (type(name) == "table" and name.name == class) then return true end
+	end
+	return false
+end
+
+function ops.tree(req)
+	local b = build()
+	local spec = b.spec
+	local asc = spec.curAscendClassName
+	local nodes = setmetatable({}, { __jsontype = "array" })
+	local keep = {}
+	for id, node in pairs(spec.nodes) do
+		local mine = not node.ascendancyName or node.ascendancyName == asc
+		if node.type ~= "OnlyImage" and mine and node.x and node.y and node.group then
+			keep[id] = node
+			local stats = setmetatable({}, { __jsontype = "array" })
+			for _, line in ipairs(node.sd or {}) do stats[#stats + 1] = StripEscapes(tostring(line)) end
+			nodes[#nodes + 1] = {
+				id = id,
+				x = math.floor(node.x * 10 + 0.5) / 10,
+				y = math.floor(node.y * 10 + 0.5) / 10,
+				kind = node.type,
+				name = StripEscapes(tostring(node.dn or "")),
+				stats = stats,
+				asc = node.ascendancyName and true or nil,
+				attribute = node.isAttribute and true or nil,
+				start = class_start(node, spec.curClassName) or nil,
+			}
+		end
+	end
+	table.sort(nodes, function(x, y) return x.id < y.id end)
+	local tree = spec.tree
+	local links = setmetatable({}, { __jsontype = "array" })
+	for id, node in pairs(keep) do
+		for _, connection in pairs(node.connections or {}) do
+			local other = keep[connection.id]
+			if other and other.id ~= id and other.ascendancyName == node.ascendancyName
+				and node.classesStart == nil and other.classesStart == nil then
+				local link = { node.id, other.id }
+				local orbit = math.abs(connection.orbit or 0)
+				local radius = orbit ~= 0 and tree.orbitRadii[orbit + 1]
+				if radius then
+					local r = radius * tree.scaleImage
+					local dx, dy = other.x - node.x, other.y - node.y
+					local dist = math.sqrt(dx * dx + dy * dy)
+					if dist > 0 and dist < r * 2 then
+						local perp = math.sqrt(r * r - dist * dist / 4) * (connection.orbit > 0 and 1 or -1)
+						link[3] = math.floor((node.x + dx / 2 + perp * (dy / dist)) * 10 + 0.5) / 10
+						link[4] = math.floor((node.y + dy / 2 - perp * (dx / dist)) * 10 + 0.5) / 10
+						link[5] = math.floor(r * 10 + 0.5) / 10
+					end
+				end
+				links[#links + 1] = link
+			end
+		end
+	end
+	local out = tree_alloc_facts(b)
+	out.ok = true
+	out.nodes = nodes
+	out.links = links
+	out.edits = edit_state()
+	return out
+end
+
+function ops.tree_alloc(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local out = tree_alloc_facts(b)
+	out.ok = true
+	out.edits = edit_state()
+	return build_facts(b, out)
+end
+
+-- PoB's tooltip for a passive, as its tree shows it: its name and lines,
+-- then what allocating (or unallocating) it and the passives on the way
+-- would change.
+function ops.node_tooltip(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local node = node_of(b, req.id)
+	local viewer = b.treeTab and b.treeTab.viewer
+	if not viewer then error("Path of Building's tree view isn't loaded", 0) end
+	local tip = setmetatable({ lines = {}, childTooltips = {} }, {
+		__index = function(_, k)
+			if type(k) == "string" and k:match("^%u") then return function() end end
+		end,
+	})
+	function tip:AddLine(_, text) self.lines[#self.lines + 1] = tostring(text) end
+	function tip:AddSeparator() self.lines[#self.lines + 1] = "" end
+	function tip:CheckForUpdate() return true end
+	-- As PoB's tree view works it out before drawing.
+	local small = 0
+	for _, n in pairs(b.spec.allocNodes) do
+		if n.modList then small = small + n.modList:Sum("INC", nil, "SmallPassiveSkillEffect") end
+	end
+	viewer:AddNodeTooltip(tip, node, b, small)
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, line in ipairs(tip.lines) do
+		local plain = StripEscapes(line):match("^%s*(.-)%s*$")
+		-- PoB's own key hints aren't the app's; one gap between parts.
+		if plain:match("^Tip: ") or plain:match("Right%-Click") then
+		elseif plain == "" then
+			if #lines > 0 and lines[#lines] ~= "" then lines[#lines + 1] = "" end
+		else
+			lines[#lines + 1] = line
+		end
+	end
+	while lines[#lines] == "" do lines[#lines] = nil end
+	-- The passives allocating it takes (or taking it back drops).
+	local path = setmetatable({}, { __jsontype = "array" })
+	for _, n in ipairs(node.alloc and (node.depends or {}) or (node.path or {})) do
+		path[#path + 1] = n.id
+	end
+	return { ok = true, lines = lines, path = path }
 end
 
 -- PoB's Items tab: each slot shown (what's worn), and every item the

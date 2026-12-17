@@ -34,6 +34,7 @@ pub mod pob_config;
 pub mod pob_copy;
 pub mod pob_items;
 pub mod pob_skills;
+pub mod pob_tree;
 pub mod price;
 pub mod pseudo;
 pub mod query;
