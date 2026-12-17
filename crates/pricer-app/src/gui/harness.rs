@@ -984,6 +984,9 @@ pub struct Harness {
     window: Option<(egui::Rect, Option<[f32; 4]>, u32)>,
     /// The widget egui reported clicked since the press was queued.
     clicked: Option<u64>,
+    /// The app's state at the press: a click egui gives to an id no widget
+    /// has is taken only if the state moved since.
+    before_press: Option<serde_json::Value>,
     /// How often this click step has pressed.
     tries: u32,
     /// How often the pointer was moved a hair to get the hover.
@@ -1039,6 +1042,7 @@ impl Harness {
             window: None,
             nudges: 0,
             clicked: None,
+            before_press: None,
             tries: 0,
         };
         Ok((harness, outcome))
@@ -1539,6 +1543,7 @@ impl Harness {
                         return;
                     }
                     if click {
+                        self.before_press = Some(state(app));
                         self.press();
                         self.tries += 1;
                         self.clicked = None;
@@ -1558,9 +1563,19 @@ impl Harness {
                     }
                     // The click's widget, by its id at the press or now.
                     let now = find(&self.widgets, &target).map(|w| w.node);
-                    let clicked = self.clicked.map(|id| match now {
-                        Some(now) if id == now => self.aim,
-                        _ => id,
+                    // An id no widget has now is one of a pass egui threw
+                    // away (its ids are by layout, which moved). Whether
+                    // the press acted is told by the app's state: moved,
+                    // it's the target's; still, nothing took it (press
+                    // again). Only a click another widget shown took is
+                    // elsewhere.
+                    let moved = || self.before_press.as_ref() != Some(&state(app));
+                    let clicked = self.clicked.and_then(|id| match now {
+                        Some(now) if id == now => Some(self.aim),
+                        _ if !self.widgets.iter().any(|w| w.node == id) => {
+                            moved().then_some(self.aim)
+                        }
+                        _ => Some(id),
                     });
                     match check_click(clicked, self.aim, self.tries) {
                         Click::Took => {}

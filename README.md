@@ -809,7 +809,9 @@ taking an allocated one back would drop). A click plans it and the way to
 it, a click on an allocated one takes it back; "Attributes give" picks
 what attribute passives planned give, and a right-click on an allocated
 attribute passive switches it. "Find" rings passives by name or line, and
-"Show" centres on each in turn. As in the other windows, changes are a
+"Show" centres on each in turn. "Power" colours the passives within a few
+points by what each adds per point spent (DPS or effective HP, as Next
+passives ranks them), and hovering one says how much. As in the other windows, changes are a
 plan until saved or dropped. Optional hotkey: `pob_tree_hotkey`.
 
 **Build (PoB's notes and sharing):** "Build (PoB)" in the menu button's

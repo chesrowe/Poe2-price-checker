@@ -1038,7 +1038,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `pob_tree`) On the fixture build: the tree is laid out
       with nothing allocated; Fast Acting Toxins found and shown, hovered
       for PoB's tooltip (16 points to node); a click plans 16 passives,
-      Drop plan takes them back. Needs PoB.
+      Drop plan takes them back; Power DPS colours passives. Needs PoB.
+- [ ] On your own character: Power DPS lights the same passives Next
+      passives ranks top, brightest first.
 - [ ] On your own character: the allocated passives match PoB's tree;
       dragging and the mouse wheel move and zoom smoothly; a planned
       passive changes the Character window's numbers as PoB does;
