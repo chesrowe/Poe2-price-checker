@@ -74,6 +74,9 @@
     },
     "optimizer",
     {
+      "wait_for": "Show on tree"
+    },
+    {
       "click": "Stop"
     },
     {

@@ -648,6 +648,40 @@ end
 
 -- The build's facts beside a comparison or a load: its main skill and the
 -- numbers PoB has for it.
+-- The main skill's minion choices, as PoB's sidebar offers them under the
+-- skill: which minion (a list for skills that have one) and which of its
+-- skills; nil for a skill without minions (or one that takes item sets).
+local function main_active(b)
+	local group = (b.skillsTab.socketGroupList or {})[b.mainSocketGroup or 0]
+	local skill = group and group.displaySkillList and group.displaySkillList[group.mainActiveSkill or 1]
+	return skill, skill and skill.activeEffect and skill.activeEffect.srcInstance
+end
+local function minion_choices(b)
+	local ok, choices = pcall(function()
+		local skill, src = main_active(b)
+		if not skill or not src then return nil end
+		local effect = skill.activeEffect
+		local list = skill.minionList or effect.grantedEffect.minionList
+		if not list or not list[1] or effect.grantedEffect.minionHasItemSet then return nil end
+		local minions = setmetatable({}, { __jsontype = "array" })
+		for _, id in ipairs(list) do
+			local m = (b.data or data).minions[id]
+			if m then minions[#minions + 1] = { id = id, label = m.name } end
+		end
+		local skills = setmetatable({}, { __jsontype = "array" })
+		for _, ms in ipairs(skill.minion and skill.minion.activeSkillList or {}) do
+			skills[#skills + 1] = ms.activeEffect.grantedEffect.name
+		end
+		return {
+			minions = minions,
+			minion = src.skillMinion or (minions[1] and minions[1].id),
+			skills = skills,
+			skill = src.skillMinionSkill or 1,
+		}
+	end)
+	return ok and choices or nil
+end
+
 local function build_facts(b, into)
 	local base = b.calcsTab.mainOutput
 	local minion = is_minion(b)
@@ -661,6 +695,7 @@ local function build_facts(b, into)
 	into.ehp = base.TotalEHP
 	into.skills = skill_list(b)
 	into.main = main_of(b)
+	into.minions = minion_choices(b)
 	return into
 end
 
@@ -1168,6 +1203,7 @@ local CHANGE_TAB = {
 	alloc = "tree", dealloc = "tree", config = "config", custom_mods = "config", gem = "skills", group = "skills",
 	add_gem = "skills", remove_gem = "skills", remove_group = "skills", wear = "items",
 	equip = "items", unequip = "items", add_item = "items", level = "level",
+	minion = "skills", edit_item = "items", remove_item = "items",
 }
 
 -- PoB's index of attribute `name` among an attribute passive's options
@@ -1282,6 +1318,35 @@ function changes.gem(b, c)
 	if c.quality ~= nil then gem.quality = math.min(math.max(math.floor(tonumber(c.quality) or 0), 0), 23) end
 	if c.enabled ~= nil then gem.enabled = c.enabled and true or false end
 	b.skillsTab:ProcessSocketGroup(group)
+	b.skillsTab:AddUndoState()
+	return "skills"
+end
+
+-- The main skill's minion, or the minion's skill (from 1), as PoB's
+-- sidebar lists pick them (kept in the skill's gem, as PoB keeps them).
+function changes.minion(b, c)
+	local skill, src = main_active(b)
+	if not skill or not src then error("the main skill has no minions", 0) end
+	local choices = minion_choices(b)
+	if not choices then error("the main skill has no minions to pick", 0) end
+	if c.minion ~= nil then
+		local found = false
+		for _, m in ipairs(choices.minions) do
+			if m.id == c.minion or m.label == c.minion then
+				src.skillMinion = m.id
+				src.skillMinionCalcs = m.id
+				found = true
+			end
+		end
+		if not found then error("the main skill has no minion " .. tostring(c.minion), 0) end
+	end
+	if c.skill ~= nil then
+		local n = tonumber(c.skill) or 0
+		if n < 1 or n > #choices.skills then error("the minion has no skill " .. tostring(c.skill), 0) end
+		src.skillMinionSkill = n
+		src.skillMinionSkillCalcs = n
+	end
+	b.buildFlag = true
 	b.skillsTab:AddUndoState()
 	return "skills"
 end
