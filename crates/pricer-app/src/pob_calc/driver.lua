@@ -1369,6 +1369,75 @@ function ops.calc_breakdown(req)
 	return { ok = true, label = row.label, sections = sections }
 end
 
+-- PoB's Configuration tab: each section (General, Skill Options, When In
+-- Combat, For Effective DPS...) with the options PoB shows for this build
+-- (its own `shown` rules: the skills, items and conditions the build has),
+-- and any set away from its default even where PoB would hide it (PoB
+-- shows those in red). Each option: its var, kind, label, value, default,
+-- choices (a list's), and PoB's tooltip.
+function ops.config(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local tab = b.configTab
+	local input = tab.configSets[tab.activeConfigSetId].input
+	local sections = setmetatable({}, { __jsontype = "array" })
+	local current
+	local function text_of(v)
+		if type(v) == "function" then
+			local ok, out = pcall(v, tab.modList, b)
+			v = ok and out or nil
+		end
+		return type(v) == "string" and v ~= "" and v or nil
+	end
+	for _, data in ipairs(require("Modules.ConfigOptions")) do
+		if data.section then
+			current = { section = data.section, col = data.col, options = setmetatable({}, { __jsontype = "array" }) }
+			sections[#sections + 1] = current
+		elseif data.var and current then
+			local control = tab.varControls[data.var]
+			local shown = true
+			if control and type(control.shown) == "function" then
+				local ok, out = pcall(control.shown)
+				shown = ok and out and true or false
+			elseif control and control.shown == false then
+				shown = false
+			end
+			local value = input[data.var]
+			local default = tab:GetDefaultState(data.var, type(value))
+			local hidden_set = value ~= nil and value ~= default and not shown
+			if shown or hidden_set then
+				local list
+				if data.type == "list" then
+					list = setmetatable({}, { __jsontype = "array" })
+					for _, entry in ipairs(data.list or {}) do
+						list[#list + 1] = { val = entry.val, label = StripEscapes(tostring(entry.label)) }
+					end
+				end
+				local tip
+				if control then
+					tip = text_of(control.tooltipText)
+				end
+				tip = tip or text_of(data.tooltip)
+				current.options[#current.options + 1] = {
+					var = data.var,
+					kind = data.type,
+					label = StripEscapes(tostring(data.label or data.var)):gsub(":%s*$", ""),
+					value = value,
+					default = default,
+					list = list,
+					tooltip = tip and StripEscapes(tip) or nil,
+					unused = hidden_set or nil,
+				}
+			end
+		end
+	end
+	local kept = setmetatable({}, { __jsontype = "array" })
+	for _, section in ipairs(sections) do
+		if #section.options > 0 then kept[#kept + 1] = section end
+	end
+	return build_facts(b, { ok = true, sections = kept, edits = edit_state() })
+end
+
 -- The next passive points: each passive the tree can reach within a few
 -- points, with what allocating it and the passives on the way gives, by
 -- PoB's own calculation (its tree's "Allocating this node and all nodes

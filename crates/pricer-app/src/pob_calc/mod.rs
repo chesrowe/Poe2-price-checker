@@ -30,6 +30,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use pricer_core::gems::GemsInfo;
 use pricer_core::passives::PassivesInfo;
 use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, SkillAt};
+use pricer_core::pob_config::ConfigInfo;
 use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
 use serde_json::{Value, json};
@@ -506,6 +507,39 @@ impl Calc {
         serde_json::from_value(v).context("PoB's breakdown answer")
     }
 
+    /// PoB's Configuration tab for the build (plan included): the
+    /// options that apply to it, and their values.
+    pub fn config(&mut self, main: Option<SkillAt>) -> Result<ConfigInfo> {
+        let mut request = json!({ "op": "config" });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's Configuration answer")
+    }
+
+    /// A Configuration option set, kept for good: saved to the build at
+    /// once (its old text backed up), unless a plan is open, which it
+    /// then joins (saved with it). The edit's answer, and the backup when
+    /// saved.
+    pub fn set_config(
+        &mut self,
+        change: &Change,
+        main: Option<SkillAt>,
+    ) -> Result<(Edited, Option<PathBuf>)> {
+        if !matches!(change, Change::Config { .. }) {
+            bail!("not a Configuration option");
+        }
+        let planned = self.edits.unsaved;
+        let mut edited = self.edit(change, main)?;
+        if planned {
+            return Ok((edited, None));
+        }
+        let backup = self.save(false)?;
+        edited.edits = self.edits;
+        Ok((edited, Some(backup)))
+    }
+
     /// PoB's Calcs tab for the skill `main` (plan included).
     pub fn calcs(&mut self, main: Option<SkillAt>) -> Result<CalcsInfo> {
         let mut request = json!({ "op": "calcs" });
@@ -923,6 +957,10 @@ fn run_trader(
         TraderAsk::Gems => c.gems(main).map(TraderAnswer::Gems),
         TraderAsk::Sheet => c.sheet(main).map(TraderAnswer::Sheet),
         TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
+        TraderAsk::Config => c.config(main).map(TraderAnswer::Config),
+        TraderAsk::SetConfig(change) => c
+            .set_config(change, main)
+            .map(|(edited, backup)| TraderAnswer::Configured { edited, backup }),
         TraderAsk::CalcBreakdown { at } => c.calc_breakdown(*at, main).map(TraderAnswer::Breakdown),
         TraderAsk::Breakdown { key, actor } => c
             .breakdown(key, actor.as_deref(), main)
@@ -992,6 +1030,10 @@ pub enum TraderAsk {
     Sheet,
     /// PoB's Calcs tab (the Calcs window's).
     Calcs,
+    /// PoB's Configuration tab (the Configuration window's).
+    Config,
+    /// A Configuration option set and kept (saved, or in the open plan).
+    SetConfig(pricer_core::pob::Change),
     /// PoB's breakdown of a Calcs tab cell, by where it sits.
     CalcBreakdown {
         at: [u32; 4],
@@ -1022,6 +1064,7 @@ impl TraderAsk {
             TraderAsk::Gems => "Support gems",
             TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
+            TraderAsk::Config | TraderAsk::SetConfig(_) => "Configuration",
             TraderAsk::Edit(_)
             | TraderAsk::Undo
             | TraderAsk::Redo
@@ -1042,6 +1085,13 @@ pub enum TraderAnswer {
     Sheet(SheetInfo),
     Breakdown(Breakdown),
     Calcs(CalcsInfo),
+    Config(ConfigInfo),
+    /// A Configuration option set: the build after it; the backup when
+    /// it was saved (not when it joined an open plan).
+    Configured {
+        edited: Edited,
+        backup: Option<PathBuf>,
+    },
     /// Saved; the build's old text kept here.
     Equipped {
         backup: PathBuf,
@@ -1583,6 +1633,70 @@ mod tests {
     /// A plan (edits not saved) outlives the helper and a switch to another
     /// build, and goes only when saved or dropped. Run by hand like the
     /// tests above.
+    /// The Configuration tab: an option set is saved to the build at once
+    /// (kept for good), unless a plan is open, which it then joins.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_keeps_configuration_in_the_build() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let a = builds.path().join("A.xml");
+        std::fs::copy(&fixture, &a).unwrap();
+
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&a).unwrap();
+        let info = calc.config(None).unwrap();
+        let find_opt = |info: &ConfigInfo, var: &str| {
+            info.sections
+                .iter()
+                .flat_map(|s| &s.options)
+                .find(|o| o.var == var)
+                .cloned()
+        };
+        let blinded = find_opt(&info, "conditionEnemyBlinded").expect("PoB shows Blinded");
+        assert!(!blinded.on());
+        let boss = find_opt(&info, "enemyIsBoss").unwrap();
+        assert!(boss.list.as_ref().is_some_and(|l| l.len() > 1));
+
+        let set = Change::Config {
+            var: "conditionEnemyBlinded".into(),
+            value: Some(json!(true)),
+        };
+        let (edited, backup) = calc.set_config(&set, None).unwrap();
+        assert!(backup.is_some(), "saved at once");
+        assert!(!edited.edits.unsaved);
+        assert!(
+            std::fs::read_to_string(&a)
+                .unwrap()
+                .contains("conditionEnemyBlinded")
+        );
+        drop(calc);
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&a).unwrap();
+        assert!(
+            find_opt(&calc.config(None).unwrap(), "conditionEnemyBlinded")
+                .unwrap()
+                .on()
+        );
+
+        // With a plan open, the option joins it, nothing is written.
+        calc.edit(&Change::Level { level: 1 }, None).unwrap();
+        let before = std::fs::read(&a).unwrap();
+        let off = Change::Config {
+            var: "conditionEnemyBlinded".into(),
+            value: Some(json!(false)),
+        };
+        let (edited, backup) = calc.set_config(&off, None).unwrap();
+        assert!(backup.is_none() && edited.edits.unsaved);
+        assert_eq!(std::fs::read(&a).unwrap(), before);
+        assert!(calc.set_config(&Change::Level { level: 2 }, None).is_err());
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_keeps_a_plan_until_saved_or_dropped() {
