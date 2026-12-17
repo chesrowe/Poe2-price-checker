@@ -48,6 +48,7 @@ pub enum Entry {
     Campaign,
     Sheet,
     Calcs,
+    Rotation,
     PobConfig,
     Skills,
     Items,
@@ -61,11 +62,12 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 13] = [
+    pub const ALL: [Entry; 14] = [
         Entry::Market,
         Entry::Campaign,
         Entry::Sheet,
         Entry::Calcs,
+        Entry::Rotation,
         Entry::PobConfig,
         Entry::Skills,
         Entry::Items,
@@ -83,6 +85,7 @@ impl Entry {
             Entry::Campaign => "Campaign tracker",
             Entry::Sheet => "Character (PoB)",
             Entry::Calcs => "Calcs (PoB)",
+            Entry::Rotation => "Skill rotation (PoB)",
             Entry::PobConfig => "Configuration (PoB)",
             Entry::Skills => "Skills and support gems (PoB)",
             Entry::Items => "Items (PoB)",
@@ -101,6 +104,10 @@ impl Entry {
             Entry::Campaign => "The campaign's rewards you can miss, and its quest items",
             Entry::Calcs => {
                 "Path of Building's Calcs tab for the character you're playing, every number broken down"
+            }
+            Entry::Rotation => {
+                "Your skills in the order you use them, and the damage of the whole \
+                 rotation: cooldowns, the poison limit, Necrotic Poison"
             }
             Entry::Items => {
                 "Path of Building's Items tab for the character you're playing: \

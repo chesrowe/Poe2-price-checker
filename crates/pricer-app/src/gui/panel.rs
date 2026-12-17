@@ -74,6 +74,8 @@ pub enum Content {
     Sheet,
     /// The Calcs window, for a harness run.
     Calcs,
+    /// The Skill rotation window, for a harness run.
+    Rotation,
     /// The Configuration window, for a harness run.
     PobConfig,
     /// The Skills window, for a harness run.
@@ -435,6 +437,7 @@ pub fn draw(
         | Content::Menu
         | Content::Sheet
         | Content::Calcs
+        | Content::Rotation
         | Content::PobConfig
         | Content::Skills
         | Content::Items

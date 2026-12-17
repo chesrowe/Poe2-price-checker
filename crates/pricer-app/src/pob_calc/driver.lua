@@ -364,8 +364,12 @@ end
 -- A patch's hooks, called from places its `source` edits put them in
 -- PoB's code (in memory; PoB's files are never changed): the sum of
 -- every active patch's answer, 0 if none.
+-- Hooks a caller has quieted for a while (the rotation counts what they
+-- add itself): their answers are 0.
+local quiet_hooks = {}
 function POE2_PRICER_HOOK(name, ...)
 	local sum = 0
+	if quiet_hooks[name] then return sum end
 	for _, patch in ipairs(patches) do
 		local hook = patch.hooks and patch.hooks[name]
 		if hook and active(patch) and patch.edited then
@@ -3531,6 +3535,171 @@ function ops.optimize(req)
 	facts.notes = notes
 	facts.tree_alloc = final_tree
 	return facts
+end
+
+-- The skill rotation: each step's skill worked out by PoB under that
+-- step's settings (its Configuration overrides: Ambushing, enemy
+-- Poisoned...), as numbers a rotation is added up from: the time a use
+-- takes, its cooldown, the hit damage of one use and the ailments one use
+-- leaves (how many, each one's DPS and duration, the limit on them). Each
+-- step may ask for several variants (the app picks one by the rotation's
+-- state). Nothing is kept: the settings, skill part and main skill go
+-- back as they were.
+local ROTATION_AILMENTS = { "Poison", "Bleed", "Ignite" }
+local function num(v)
+	v = tonumber(v)
+	if not v or v ~= v or v == math.huge or v == -math.huge then return nil end
+	return v
+end
+local function rotation_numbers(b)
+	local env = b.calcsTab.mainEnv
+	local out = b.calcsTab.mainOutput
+	local skill = env and env.player and env.player.mainSkill
+	local facts = { ailments = setmetatable({}, { __jsontype = "array" }) }
+	if not skill then return facts end
+	-- Uses a second: Speed (a crossbow's reload counted), except that PoB
+	-- caps it by the cooldown, which the rotation counts itself: then
+	-- CastRate, the speed before it (dual wielding, each hand has its own:
+	-- the mean of the two).
+	local speed = num(out.HitSpeed) or num(out.Speed)
+	local rate = speed
+	if num(out.Cooldown) then
+		rate = num(out.CastRate)
+		if not rate and out.MainHand and out.OffHand then
+			local mh, oh = num(out.MainHand.CastRate), num(out.OffHand.CastRate)
+			if mh and oh then rate = (mh + oh) / 2 end
+		end
+		rate = rate or num(out.MainHand and out.MainHand.CastRate) or speed
+	end
+	local cast = skill.activeEffect and skill.activeEffect.grantedEffect and num(skill.activeEffect.grantedEffect.castTime)
+	facts.speed = speed
+	facts.use_time = (rate and rate > 0) and 1 / rate or cast
+	facts.cooldown = num(out.Cooldown)
+	local avg = num(out.AverageDamage)
+	if avg and avg > 0 then
+		facts.hit = avg * (num(out.DpsMultiplier) or 1)
+	elseif num(out.TotalDPS) and speed and speed > 0 then
+		facts.hit = num(out.TotalDPS) / speed
+	end
+	facts.mana_cost = num(out.ManaCost)
+	local cfg = skill.skillCfg
+	local mods = skill.skillModList
+	local necrotic = false
+	pcall(function() necrotic = mods:Flag(cfg, "Condition:NecroticPoison") and true or false end)
+	for _, kind in ipairs(ROTATION_AILMENTS) do
+		local dps, dur = num(out[kind .. "DPS"]), num(out[kind .. "Duration"])
+		local max, potential = num(out[kind .. "StacksMax"]) or 1, num(out[kind .. "StackPotential"])
+		if dps and dps > 0 and dur and dur > 0 and potential and potential > 0 then
+			local stacks = potential * max
+			local per_use
+			if facts.cooldown and facts.cooldown > 0 then
+				per_use = stacks * math.max(facts.cooldown, num(out.HitTime) or num(out.Time) or 0) / dur
+			elseif speed and speed > 0 then
+				per_use = stacks / (dur * speed)
+			end
+			if per_use then
+				facts.ailments[#facts.ailments + 1] = {
+					kind = kind,
+					per_use = per_use,
+					each_dps = dps / math.min(stacks, max),
+					duration = dur,
+					limit = (kind == "Poison" and necrotic) and nil or max,
+					necrotic = (kind == "Poison" and necrotic) or nil,
+				}
+			end
+		end
+	end
+	pcall(function()
+		local chance = mods:Sum("BASE", cfg, "NecroticReinflictChance")
+		if chance > 0 then
+			facts.reinflict = {
+				chance = math.min(chance, 100) / 100,
+				seconds = mods:Override(cfg, "NecroticReinflictSeconds") or 16,
+			}
+		end
+		if mods:Flag(cfg, "Condition:OneNonNecroticPoison") then facts.one_regular_poison = true end
+	end)
+	return facts
+end
+
+function ops.rotation(req)
+	local b = build()
+	local before_main = main_asked(req)
+	local tab = b.configTab
+	local input = tab.configSets[tab.activeConfigSetId].input
+	local skills = skill_list(b)
+	-- Each skill's parts (Viper's Bite: Strike, Serpent).
+	for _, s in ipairs(skills) do
+		local group = b.skillsTab.socketGroupList[s.group]
+		local active = group and group.displaySkillList and group.displaySkillList[s.active]
+		local parts = active and active.activeEffect and active.activeEffect.grantedEffect.parts
+		if parts and #parts > 1 then
+			s.parts = setmetatable({}, { __jsontype = "array" })
+			for i, part in ipairs(parts) do s.parts[i] = StripEscapes(part.name or ("Part " .. i)) end
+		end
+	end
+	local answers = setmetatable({}, { __jsontype = "array" })
+	local unknown = {}
+	quiet_hooks.extra_ailments = true
+	local ok, err = pcall(function()
+		for i, step in ipairs(req.steps or {}) do
+			local group = b.skillsTab.socketGroupList[tonumber(step.group) or 0]
+			if not group then error("step " .. i .. ": the build has no skill group " .. tostring(step.group), 0) end
+			local active = tonumber(step.active) or 1
+			local display = group.displaySkillList and group.displaySkillList[active]
+			if not display then error("step " .. i .. ": that skill group has no skill " .. active, 0) end
+			-- A step with nothing to work out (a later round asks only for
+			-- settings the rotation was missing).
+			if type(step.variants) == "table" and #step.variants == 0 then
+				answers[i] = { variants = setmetatable({}, { __jsontype = "array" }) }
+				goto next_step
+			end
+			local src = display.activeEffect.srcInstance
+			local part_was = src.skillPart
+			if tonumber(step.part) then src.skillPart = tonumber(step.part) end
+			pick_main(b, { group = tonumber(step.group), active = active })
+			local variants = setmetatable({}, { __jsontype = "array" })
+			for v, overrides in ipairs(step.variants or { {} }) do
+				local was = {}
+				for var, value in pairs(overrides) do
+					-- A setting a patch adds is missing while it's off.
+					if pcall(config_var, var) then
+						was[var] = { value = input[var] }
+						input[var] = value
+					else
+						unknown[var] = true
+					end
+				end
+				tab:BuildModList()
+				recalc(b)
+				local got = rotation_numbers(b)
+				got.name = main_skill_name(b)
+				variants[v] = got
+				for var, old in pairs(was) do input[var] = old.value end
+			end
+			src.skillPart = part_was
+			answers[i] = { variants = variants }
+			::next_step::
+		end
+	end)
+	quiet_hooks.extra_ailments = nil
+	tab:BuildModList()
+	b.buildFlag = true
+	local main = before_main
+	if main then
+		b.mainSocketGroup = -1
+		pick_main(b, main)
+	else
+		recalc(b)
+	end
+	if not ok then error(err, 0) end
+	local unknown_list = setmetatable({}, { __jsontype = "array" })
+	for var in pairs(unknown) do unknown_list[#unknown_list + 1] = var end
+	table.sort(unknown_list)
+	return build_facts(b, {
+		ok = true, steps = answers, skill_parts = skills, unknown_settings = unknown_list,
+		edits = edit_state(),
+	})
 end
 
 reply({ ok = true, ready = true })

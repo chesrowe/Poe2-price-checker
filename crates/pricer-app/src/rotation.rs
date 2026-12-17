@@ -1,0 +1,213 @@
+//! `poe2-pricer rotation`: the skill rotation's damage from the command
+//! line. Path of Building works out each step's skill under the step's
+//! own settings (Ambushing, the enemy Poisoned), and the rotation is
+//! played out over time (see [`pricer_core::rotation`]). Each build's
+//! rotation is kept in the cache (`pob-calc/rotations.json`), shared with
+//! the Skill rotation window. Nothing is changed in the build.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use pricer_core::Config;
+use pricer_core::pob::dps_number;
+use pricer_core::rotation::{Kept, Rotation, RotationWorked, Step};
+
+/// Where each build's rotation is kept.
+pub fn store(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("pob-calc").join("rotations.json")
+}
+
+pub fn read_kept(path: &Path) -> Kept {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn write_kept(path: &Path, kept: &Kept) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(kept)?;
+    std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+}
+
+/// The key a build's rotation is kept under.
+pub fn build_key(path: &Path) -> String {
+    path.display().to_string()
+}
+
+pub struct Request {
+    pub config: Config,
+    pub cache_dir: PathBuf,
+    pub file: Option<PathBuf>,
+    /// The steps (`Step::parse`); none: the build's kept rotation.
+    pub steps: Vec<String>,
+    /// The skill used while a step waits for its cooldown (none: the last
+    /// step's).
+    pub filler: Option<String>,
+    /// Wait out cooldowns instead.
+    pub wait: bool,
+    /// Keep the steps given as the build's rotation.
+    pub save: bool,
+    pub json: bool,
+}
+
+pub fn run(req: Request) -> Result<()> {
+    let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
+    let store = store(&req.cache_dir);
+    let mut kept = read_kept(&store);
+    let key = build_key(&path);
+    let rotation = if req.steps.is_empty() {
+        kept.builds.get(&key).cloned().unwrap_or_default()
+    } else {
+        let mut steps: Vec<Step> = Vec::new();
+        for spec in &req.steps {
+            steps.push(Step::parse(spec).map_err(anyhow::Error::msg)?);
+        }
+        Rotation {
+            steps,
+            ..Rotation::default()
+        }
+    };
+    let mut rotation = rotation;
+    if req.filler.is_some() {
+        rotation.filler = req.filler.clone();
+        rotation.wait = false;
+    }
+    if req.wait {
+        rotation.wait = true;
+    }
+    if let Some(name) = &rotation.filler
+        && !rotation.steps.iter().any(|s| s.skill == *name)
+    {
+        anyhow::bail!("the filler {name:?} isn't one of the rotation's steps");
+    }
+    let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
+    let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
+    let build = calc.load(&path)?.clone();
+    if rotation.steps.is_empty() {
+        let names: Vec<&str> = build.skills.iter().map(|s| s.name.as_str()).collect();
+        anyhow::bail!(
+            "no rotation is kept for this build: give its steps in order, e.g. \
+             --step Shroud --step \"Viper Strike\" --step \"Viper's Bite+x2\"; its skills: {}",
+            names.join(", ")
+        );
+    }
+    let main = build.skill_named(&req.config.pob_skill);
+    let worked = calc.work_rotation(&build, &rotation, main)?;
+    let changed = !req.steps.is_empty() || req.filler.is_some() || req.wait;
+    if req.save && changed {
+        kept.builds.insert(key, rotation.clone());
+        write_kept(&store, &kept)?;
+    }
+    if req.json {
+        println!("{}", serde_json::to_string_pretty(&worked)?);
+        return Ok(());
+    }
+    print!("{}", report(&rotation, &worked));
+    if req.save && changed {
+        println!("kept as this build's rotation ({})", store.display());
+    }
+    Ok(())
+}
+
+/// The rotation's outcome as text.
+pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let Some(r) = &worked.result else {
+        let _ = writeln!(
+            out,
+            "no outcome: {}",
+            worked.problem.as_deref().unwrap_or("nothing worked out")
+        );
+        return out;
+    };
+    let labels: Vec<String> = rotation.steps.iter().map(Step::label).collect();
+    let _ = writeln!(out, "rotation: {}", labels.join(" -> "));
+    if rotation.wait {
+        let _ = writeln!(out, "  cooldowns are waited out");
+    }
+    let _ = writeln!(
+        out,
+        "  {} DPS once built up (first cycle {}), a cycle every {:.2} s{}",
+        dps_number(r.dps),
+        dps_number(r.first_cycle_dps),
+        r.cycle_seconds,
+        if r.waiting > 0.005 {
+            format!(", {:.2} s of it waiting on cooldowns", r.waiting)
+        } else {
+            String::new()
+        }
+    );
+    let mut parts = vec![format!("hits {}", dps_number(r.hit_dps))];
+    for (kind, dps) in &r.ailment_dps {
+        if *dps >= 0.05 {
+            parts.push(format!("{kind} {}", dps_number(*dps)));
+        }
+    }
+    let _ = writeln!(out, "  {}", parts.join(" · "));
+    let w = r
+        .steps
+        .iter()
+        .map(|s| s.label.chars().count())
+        .max()
+        .unwrap_or(4)
+        .max(4);
+    let _ = writeln!(
+        out,
+        "  {:<w$} {:>6} {:>9} {:>10} {:>9} {:>12}  under",
+        "step", "uses", "time", "hit/use", "hit DPS", "ailment DPS"
+    );
+    for s in &r.steps {
+        let time = match (s.use_time, s.cooldown) {
+            (t, Some(cd)) if t > 0.0 => format!("{t:.2}s/{cd:.1}"),
+            (t, _) if t > 0.0 => format!("{t:.2}s"),
+            _ => "trig.".into(),
+        };
+        let _ = writeln!(
+            out,
+            "  {:<w$} {:>6.1} {:>9} {:>10} {:>9} {:>12}  {}",
+            s.label,
+            s.uses_per_cycle,
+            time,
+            dps_number(s.hit),
+            dps_number(s.hit_dps),
+            dps_number(s.ailment_dps),
+            s.conditions.join(", ")
+        );
+    }
+    if !worked.alone.is_empty() {
+        let each: Vec<String> = worked
+            .alone
+            .iter()
+            .map(|(name, dps)| format!("{name} {}", dps_number(*dps)))
+            .collect();
+        let _ = writeln!(out, "  each used alone: {}", each.join(" · "));
+    }
+    for step in &rotation.steps {
+        if !step.effects.is_empty() {
+            let then: Vec<String> = step.effects.iter().map(|e| e.label()).collect();
+            let _ = writeln!(out, "  {} leaves: {}", step.skill, then.join("; "));
+        }
+    }
+    if !r.missing.is_empty() {
+        let _ = writeln!(
+            out,
+            "  note: {} step settings weren't worked out by PoB in time; those uses count as the step's first numbers",
+            r.missing.len()
+        );
+    }
+    for note in &r.notes {
+        let _ = writeln!(out, "  note: {note}");
+    }
+    if !worked.unknown_settings.is_empty() {
+        let _ = writeln!(
+            out,
+            "  note: this Path of Building has no setting {} (a patch turned off?): those steps are worked out without it",
+            worked.unknown_settings.join(", ")
+        );
+    }
+    out
+}

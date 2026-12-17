@@ -1,0 +1,704 @@
+//! The Skill rotation window: the skills you use in order (Shroud, an
+//! Ambushing Viper Strike, Pestilent Volley, Viper's Bite...), and the
+//! damage per second of the whole rotation, with what each step adds.
+//! Path of Building (in the `pob-calc` helper) works out each step under
+//! its own settings, and the rotation is played out over time (see
+//! [`pricer_core::rotation`]). Each build's rotation is kept in the cache
+//! (`pob-calc/rotations.json`, shared with `poe2-pricer rotation`).
+//! Nothing is changed in the build.
+//!
+//! The window asks; the app does: [`RotationWindow::take_asks`] are the
+//! helper's jobs, and their answers come back through
+//! [`RotationWindow::answered`].
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, RichText, Ui};
+use pricer_core::pob::dps_number;
+use pricer_core::rotation::{
+    EFFECT_CHOICES, Effect, Kept, Lasts, Poisoned, Rotation, RotationWorked, Step, setting_label,
+};
+use serde_json::{Value, json};
+
+use super::craft::stable;
+use super::panel::{BAD, MUTED, RISING};
+use crate::pob_calc::{TraderAnswer, TraderAsk};
+
+pub const WINDOW_TITLE: &str = "Skill rotation";
+
+/// The bit set in the id of this window's helper jobs (with
+/// [`crate::pob_calc::TRADER`], so none replaces another's).
+pub const ROTATION: u64 = 1 << 49;
+
+pub const MIN_SIZE: [f32; 2] = [440.0, 320.0];
+
+pub struct RotationWindow {
+    pub open: bool,
+    info: Option<Result<RotationWorked, String>>,
+    asking: Option<u64>,
+    next: u64,
+    asks: Vec<(u64, TraderAsk)>,
+    pub problem: Option<String>,
+    stale: bool,
+    pub whose: Option<String>,
+    pub mismatch: Option<String>,
+    /// The rotation shown, for the build in use.
+    pub rotation: Rotation,
+    /// The build it is for (its file), and where rotations are kept.
+    build: Option<PathBuf>,
+    store: Option<PathBuf>,
+    kept: Kept,
+}
+
+impl RotationWindow {
+    pub fn new() -> RotationWindow {
+        RotationWindow {
+            open: false,
+            info: None,
+            asking: None,
+            next: 0,
+            asks: Vec::new(),
+            problem: None,
+            stale: false,
+            whose: None,
+            mismatch: None,
+            rotation: Rotation::default(),
+            build: None,
+            store: None,
+            kept: Kept::default(),
+        }
+    }
+
+    /// Where the rotations are kept (read the first time).
+    pub fn set_store(&mut self, path: PathBuf) {
+        if self.store.as_ref() == Some(&path) {
+            return;
+        }
+        self.kept = crate::rotation::read_kept(&path);
+        self.store = Some(path);
+    }
+
+    /// The build in use: its kept rotation is shown.
+    pub fn set_build(&mut self, path: &Path) {
+        if self.build.as_deref() == Some(path) {
+            return;
+        }
+        self.build = Some(path.to_owned());
+        self.rotation = self
+            .kept
+            .builds
+            .get(&crate::rotation::build_key(path))
+            .cloned()
+            .unwrap_or_default();
+    }
+
+    fn keep(&mut self) {
+        let (Some(build), Some(store)) = (&self.build, &self.store) else {
+            return;
+        };
+        let key = crate::rotation::build_key(build);
+        if self.rotation.steps.is_empty() {
+            self.kept.builds.remove(&key);
+        } else {
+            self.kept.builds.insert(key, self.rotation.clone());
+        }
+        if let Err(e) = crate::rotation::write_kept(store, &self.kept) {
+            tracing::warn!(error = format!("{e:#}"), "the rotation not kept");
+        }
+    }
+
+    pub fn refresh(&mut self) {
+        if self.asking.is_some() {
+            self.stale = true;
+            return;
+        }
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | ROTATION | self.next;
+        self.asking = Some(id);
+        self.asks
+            .push((id, TraderAsk::Rotation(self.rotation.clone())));
+    }
+
+    pub fn wants_info(&self) -> bool {
+        self.info.is_none() && self.asking.is_none() && self.problem.is_none()
+    }
+
+    /// The build was saved, switched, or its plan changed.
+    pub fn build_changed(&mut self) {
+        if self.open {
+            self.refresh();
+        } else {
+            self.info = None;
+        }
+    }
+
+    /// The rotation was changed here: kept, and worked out again.
+    fn edited(&mut self) {
+        self.keep();
+        self.refresh();
+    }
+
+    pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
+        std::mem::take(&mut self.asks)
+    }
+
+    pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if self.asking != Some(id) {
+            return;
+        }
+        self.asking = None;
+        if std::mem::take(&mut self.stale) {
+            self.refresh();
+            return;
+        }
+        self.info = Some(match answer {
+            Ok(TraderAnswer::Rotation(w)) => Ok(*w),
+            Ok(other) => Err(format!("unexpected answer {other:?}")),
+            Err(e) => Err(e),
+        });
+    }
+
+    pub fn settled(&self) -> bool {
+        self.asking.is_none()
+            && self.asks.is_empty()
+            && !(self.open && self.info.is_none() && self.problem.is_none())
+    }
+
+    /// The window's state, for the harness.
+    pub fn state(&self) -> Value {
+        let mut v = json!({
+            "open": self.open,
+            "asking": self.asking.is_some(),
+            "problem": self.problem,
+            "whose": self.whose,
+            "steps": self.rotation.steps.iter().map(Step::label).collect::<Vec<_>>(),
+            "filler": self.rotation.filler,
+            "wait": self.rotation.wait,
+        });
+        match &self.info {
+            Some(Ok(w)) => {
+                v["skills"] = json!(w.build.skills.iter().map(|s| &s.name).collect::<Vec<_>>());
+                v["worked_problem"] = json!(w.problem);
+                if let Some(r) = &w.result {
+                    v["dps"] = json!(r.dps);
+                    v["first_cycle_dps"] = json!(r.first_cycle_dps);
+                    v["cycle_seconds"] = json!(r.cycle_seconds);
+                    v["waiting"] = json!(r.waiting);
+                    v["rows"] = json!(
+                        r.steps
+                            .iter()
+                            .map(|s| json!({
+                                "label": s.label,
+                                "uses": s.uses_per_cycle,
+                                "hit": s.hit,
+                                "hit_dps": s.hit_dps,
+                                "ailment_dps": s.ailment_dps,
+                            "conditions": s.conditions,
+                            }))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+            Some(Err(e)) => v["error"] = json!(e),
+            None => {}
+        }
+        v
+    }
+}
+
+pub fn window(ctx: &egui::Context, r: &mut RotationWindow) -> Option<super::title_bar::Hold> {
+    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
+        .with_title(WINDOW_TITLE)
+        .with_always_on_top()
+        // The game keeps the keyboard: nothing here is typed.
+        .with_active(false)
+        .with_inner_size([640.0, 620.0])
+        .with_min_inner_size(MIN_SIZE);
+    let ((), hold) = super::title_bar::app_moved(ctx, || {
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("rotation"),
+            builder,
+            |ui, _class| {
+                if super::title_bar::show(ui, WINDOW_TITLE)
+                    || ui.ctx().input(|i| i.viewport().close_requested())
+                {
+                    r.open = false;
+                    return;
+                }
+                egui::CentralPanel::default().show(ui, |ui| {
+                    super::look::across(ui, |ui| contents(ui, r, f32::INFINITY))
+                });
+                super::title_bar::resize_edges(ui);
+            },
+        )
+    });
+    hold
+}
+
+/// A change asked for from a step's row.
+enum RowChange {
+    Up(usize),
+    Down(usize),
+    Remove(usize),
+    Edited,
+}
+
+fn poisoned_label(p: Poisoned) -> &'static str {
+    match p {
+        Poisoned::Auto => "enemy Poisoned: as it is then",
+        Poisoned::Yes => "enemy Poisoned: always",
+        Poisoned::No => "enemy Poisoned: never",
+    }
+}
+
+/// One step's row: its skill and settings, and buttons to move it.
+fn step_row(
+    ui: &mut Ui,
+    i: usize,
+    count: usize,
+    step: &mut Step,
+    skills: &[String],
+    parts: &[String],
+) -> Option<RowChange> {
+    let mut change = None;
+    stable(ui, ("rotation-step", i), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(format!("{}.", i + 1)).strong());
+            egui::ComboBox::from_id_salt(("rotation-skill", i))
+                .selected_text(step.skill.clone())
+                .show_ui(ui, |ui| {
+                    for s in skills {
+                        if ui.selectable_label(step.skill == *s, s).clicked() && step.skill != *s {
+                            *step = Step::new(s);
+                            change = Some(RowChange::Edited);
+                        }
+                    }
+                });
+            if parts.len() > 1 {
+                let now = step.part.unwrap_or(1) as usize;
+                egui::ComboBox::from_id_salt(("rotation-part", i))
+                    .selected_text(parts.get(now - 1).cloned().unwrap_or_default())
+                    .show_ui(ui, |ui| {
+                        for (p, name) in parts.iter().enumerate() {
+                            if ui.selectable_label(now == p + 1, name).clicked() {
+                                step.part = Some(p as u32 + 1);
+                                change = Some(RowChange::Edited);
+                            }
+                        }
+                    });
+            }
+            if ui
+                .small_button("-")
+                .on_hover_text("Used once fewer in a row")
+                .clicked()
+                && step.times > 1
+            {
+                step.times -= 1;
+                change = Some(RowChange::Edited);
+            }
+            ui.label(format!("x{}", step.times));
+            if ui
+                .small_button("+")
+                .on_hover_text("Used once more in a row")
+                .clicked()
+            {
+                step.times += 1;
+                change = Some(RowChange::Edited);
+            }
+            if i > 0 && ui.small_button("Up").on_hover_text("Earlier").clicked() {
+                change = Some(RowChange::Up(i));
+            }
+            if i + 1 < count && ui.small_button("Down").on_hover_text("Later").clicked() {
+                change = Some(RowChange::Down(i));
+            }
+            if ui.small_button("Remove").clicked() {
+                change = Some(RowChange::Remove(i));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(18.0);
+            if ui
+                .checkbox(&mut step.ambush, "Always Ambushing")
+                .on_hover_text(
+                    "Its hit is Ambushing whatever came before (without this, it Ambushes \
+                     when an earlier step, such as Shroud, left Stealth for it)",
+                )
+                .changed()
+            {
+                change = Some(RowChange::Edited);
+            }
+            egui::ComboBox::from_id_salt(("rotation-poisoned", i))
+                .selected_text(poisoned_label(step.poisoned))
+                .show_ui(ui, |ui| {
+                    for p in [Poisoned::Auto, Poisoned::Yes, Poisoned::No] {
+                        if ui
+                            .selectable_label(step.poisoned == p, poisoned_label(p))
+                            .clicked()
+                        {
+                            step.poisoned = p;
+                            change = Some(RowChange::Edited);
+                        }
+                    }
+                });
+            if ui
+                .checkbox(&mut step.necrotic, "Turns poison Necrotic")
+                .on_hover_text(
+                    "As Viper's Bite: the target's regular poisons become Necrotic \
+                     (no limit) and last again",
+                )
+                .changed()
+            {
+                change = Some(RowChange::Edited);
+            }
+            if ui
+                .checkbox(&mut step.free, "Triggered")
+                .on_hover_text("Another skill triggers it (Virulent Burst): it takes no time")
+                .changed()
+            {
+                change = Some(RowChange::Edited);
+            }
+        });
+        if effects_row(ui, i, step) {
+            change = Some(RowChange::Edited);
+        }
+    });
+    change
+}
+
+/// How long a condition lasts, as the window offers it.
+const LASTS_CHOICES: &[Lasts] = &[
+    Lasts::NextAttack,
+    Lasts::Seconds(2.0),
+    Lasts::Seconds(4.0),
+    Lasts::Seconds(6.0),
+    Lasts::Seconds(8.0),
+    Lasts::AfterNextAttack(4.0),
+];
+
+/// What the step leaves for the steps after it: each condition, how long
+/// it lasts, and one to add. True if anything changed.
+fn effects_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
+    let mut changed = false;
+    // One line per effect, so a long list never wraps a name away from its
+    // dropdown.
+    let mut gone = None;
+    for (e, effect) in step.effects.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            let then = if e == 0 { "Then:" } else { "and:" };
+            ui.label(RichText::new(then).color(MUTED))
+                .on_hover_text("What this step leaves for the steps after it");
+            ui.label(setting_label(&effect.setting));
+            egui::ComboBox::from_id_salt(("rotation-lasts", i, e))
+                .selected_text(effect.lasts.label())
+                .show_ui(ui, |ui| {
+                    for l in LASTS_CHOICES {
+                        if ui.selectable_label(effect.lasts == *l, l.label()).clicked() {
+                            effect.lasts = *l;
+                            changed = true;
+                        }
+                    }
+                });
+            if ui
+                .small_button("x")
+                .on_hover_text("It leaves this no more")
+                .clicked()
+            {
+                gone = Some(e);
+            }
+        });
+    }
+    if let Some(e) = gone {
+        step.effects.remove(e);
+        changed = true;
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(18.0);
+        if step.effects.is_empty() {
+            ui.label(RichText::new("Then:").color(MUTED))
+                .on_hover_text("What this step leaves for the steps after it");
+        }
+        egui::ComboBox::from_id_salt(("rotation-effect-add", i))
+            .selected_text("leaves...")
+            .show_ui(ui, |ui| {
+                for (setting, label) in EFFECT_CHOICES {
+                    if step.effects.iter().any(|e| e.setting == *setting) {
+                        continue;
+                    }
+                    if ui.selectable_label(false, *label).clicked() {
+                        step.effects.push(Effect {
+                            setting: (*setting).to_owned(),
+                            lasts: Lasts::Seconds(4.0),
+                        });
+                        changed = true;
+                    }
+                }
+            });
+    });
+    changed
+}
+
+pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
+    if let Some(problem) = &r.problem {
+        ui.colored_label(BAD, problem);
+        return;
+    }
+    let working = r.asking.is_some();
+    let worked = match &r.info {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Path of Building is working your rotation out...");
+            });
+            return;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            if ui.button("Try again").clicked() {
+                r.info = None;
+                r.refresh();
+            }
+            return;
+        }
+        Some(Ok(w)) => w.clone(),
+    };
+    if let Some(whose) = &r.whose {
+        ui.label(RichText::new(format!("The skill rotation of {whose}.")).color(MUTED));
+    }
+    if let Some(m) = &r.mismatch {
+        ui.colored_label(BAD, m);
+    }
+    if worked.build.dps.is_some() && worked.build.skills.is_empty() {
+        ui.colored_label(BAD, "Path of Building lists no skills for this build.");
+    }
+    let skills: Vec<String> = worked.build.skills.iter().map(|s| s.name.clone()).collect();
+    let mut edited = false;
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(
+                    "Your skills in the order you use them; the rotation repeats. What a step \
+                     leaves (Shroud: Stealth, so the next attack Ambushes) carries to the steps \
+                     after it, and Path of Building works each use out under the conditions on \
+                     then. Played out over time: cooldowns, the poison limit, Necrotic Poison.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            let count = r.rotation.steps.len();
+            let mut change = None;
+            for i in 0..count {
+                let parts = worked.parts_of(&r.rotation.steps[i].skill).to_vec();
+                if let Some(c) = step_row(ui, i, count, &mut r.rotation.steps[i], &skills, &parts) {
+                    change = Some(c);
+                }
+                ui.add_space(2.0);
+            }
+            match change {
+                Some(RowChange::Up(i)) => r.rotation.steps.swap(i, i - 1),
+                Some(RowChange::Down(i)) => r.rotation.steps.swap(i, i + 1),
+                Some(RowChange::Remove(i)) => {
+                    let gone = r.rotation.steps.remove(i);
+                    if r.rotation.filler.as_deref() == Some(gone.skill.as_str())
+                        && !r.rotation.steps.iter().any(|s| s.skill == gone.skill)
+                    {
+                        r.rotation.filler = None;
+                    }
+                }
+                Some(RowChange::Edited) | None => {}
+            }
+            edited |= change.is_some();
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("rotation-add")
+                    .selected_text("Add a step...")
+                    .show_ui(ui, |ui| {
+                        for s in &skills {
+                            if ui.selectable_label(false, s).clicked() {
+                                let step = Step::new(s);
+                                r.rotation.steps.push(step);
+                                edited = true;
+                            }
+                        }
+                    });
+                if working {
+                    ui.spinner();
+                }
+            });
+            if !r.rotation.steps.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label("While a cooldown runs:");
+                    let now = if r.rotation.wait {
+                        "wait".to_owned()
+                    } else {
+                        match &r.rotation.filler {
+                            Some(s) => format!("use {s}"),
+                            None => "use the last step's skill".to_owned(),
+                        }
+                    };
+                    egui::ComboBox::from_id_salt("rotation-filler")
+                        .selected_text(now)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(
+                                    !r.rotation.wait && r.rotation.filler.is_none(),
+                                    "use the last step's skill",
+                                )
+                                .clicked()
+                            {
+                                r.rotation.wait = false;
+                                r.rotation.filler = None;
+                                edited = true;
+                            }
+                            let mut seen: Vec<&str> = Vec::new();
+                            for s in &r.rotation.steps {
+                                if seen.contains(&s.skill.as_str()) {
+                                    continue;
+                                }
+                                seen.push(&s.skill);
+                                let on = !r.rotation.wait
+                                    && r.rotation.filler.as_deref() == Some(s.skill.as_str());
+                                if ui
+                                    .selectable_label(on, format!("use {}", s.skill))
+                                    .clicked()
+                                {
+                                    r.rotation.wait = false;
+                                    r.rotation.filler = Some(s.skill.clone());
+                                    edited = true;
+                                }
+                            }
+                            if ui.selectable_label(r.rotation.wait, "wait").clicked() {
+                                r.rotation.wait = true;
+                                edited = true;
+                            }
+                        });
+                });
+            }
+            super::look::separator(ui);
+            outcome(ui, &worked, r.rotation.steps.is_empty());
+        });
+    if edited {
+        r.edited();
+    }
+}
+
+/// The rotation's damage and each step's share.
+fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
+    if empty {
+        ui.label(
+            RichText::new("Add your skills in the order you use them, e.g. Shroud, Viper Strike, Pestilent Volley, Viper's Bite.")
+                .color(MUTED),
+        );
+        return;
+    }
+    if let Some(p) = &w.problem {
+        ui.colored_label(BAD, p);
+    }
+    let Some(r) = &w.result else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("{} DPS", dps_number(r.dps)))
+                .size(20.0)
+                .strong()
+                .color(RISING),
+        );
+        ui.label(
+            RichText::new(format!(
+                "once built up · first cycle {} · a cycle every {:.2} s",
+                dps_number(r.first_cycle_dps),
+                r.cycle_seconds
+            ))
+            .color(MUTED),
+        );
+    });
+    let mut parts = vec![format!("Hits {}", dps_number(r.hit_dps))];
+    for (kind, dps) in &r.ailment_dps {
+        if *dps >= 0.05 {
+            parts.push(format!("{kind} {}", dps_number(*dps)));
+        }
+    }
+    ui.label(parts.join(" · "));
+    if r.poisons_at_end.0 + r.poisons_at_end.1 > 0.0 {
+        ui.label(
+            RichText::new(format!(
+                "On the target as a cycle ends: {:.1} Poison, {:.1} Necrotic Poison",
+                r.poisons_at_end.0, r.poisons_at_end.1
+            ))
+            .small()
+            .color(MUTED),
+        );
+    }
+    ui.add_space(4.0);
+    egui::Grid::new("rotation-outcome")
+        .num_columns(7)
+        .spacing([10.0, 2.0])
+        .striped(true)
+        .show(ui, |ui| {
+            for h in [
+                "Step",
+                "Uses",
+                "Time",
+                "Hit per use",
+                "Hit DPS",
+                "Ailment DPS",
+                "Under",
+            ] {
+                ui.label(RichText::new(h).strong());
+            }
+            ui.end_row();
+            for s in &r.steps {
+                ui.label(&s.label);
+                ui.label(format!("{:.1}", s.uses_per_cycle));
+                let time = match (s.use_time, s.cooldown) {
+                    (t, Some(cd)) if t > 0.0 => format!("{t:.2} s (cooldown {cd:.1} s)"),
+                    (t, _) if t > 0.0 => format!("{t:.2} s"),
+                    _ => "triggered".into(),
+                };
+                ui.label(time);
+                ui.label(dps_number(s.hit));
+                ui.label(dps_number(s.hit_dps));
+                ui.label(dps_number(s.ailment_dps));
+                ui.label(RichText::new(s.conditions.join(", ")).small().color(MUTED));
+                ui.end_row();
+            }
+        });
+    if !w.alone.is_empty() {
+        let each: Vec<String> = w
+            .alone
+            .iter()
+            .map(|(name, dps)| format!("{name} {}", dps_number(*dps)))
+            .collect();
+        ui.label(
+            RichText::new(format!(
+                "Each used alone, over and over: {}",
+                each.join(" · ")
+            ))
+            .color(MUTED),
+        );
+    }
+    for note in &r.notes {
+        ui.label(RichText::new(note).color(MUTED));
+    }
+    if !w.unknown_settings.is_empty() {
+        ui.colored_label(
+            BAD,
+            format!(
+                "This Path of Building has no setting {} (a patch turned off in the \
+                 Configuration window?): those steps are worked out without it.",
+                w.unknown_settings.join(", ")
+            ),
+        );
+    }
+    ui.label(
+        RichText::new(
+            "Single target. Each step uses Path of Building's numbers for that skill; a \
+             skill PoB doesn't model fully (Pestilent Volley's gas cloud) counts only what \
+             PoB has.",
+        )
+        .small()
+        .color(MUTED),
+    );
+}

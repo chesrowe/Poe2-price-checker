@@ -26,6 +26,7 @@ mod optimizer;
 mod panel;
 mod pob_config;
 mod preview;
+mod rotation;
 pub(crate) mod session;
 mod settings;
 mod sheet;
@@ -209,6 +210,7 @@ struct MenuIds {
     trader: MenuId,
     sheet: MenuId,
     calcs: MenuId,
+    rotation: MenuId,
     pob_config: MenuId,
     skills: MenuId,
     items: MenuId,
@@ -297,6 +299,11 @@ struct App {
     calcs_iconed: bool,
     calcs_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     calcs_window: Placed,
+    /// The Skill rotation window: the rotation's damage, step by step.
+    rotation: rotation::RotationWindow,
+    rotation_iconed: bool,
+    rotation_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    rotation_window: Placed,
     /// The Configuration window: PoB's Configuration tab for the character
     /// playing (kept in their build, or in the plan while one is open).
     pob_config: pob_config::PobConfig,
@@ -457,6 +464,7 @@ impl App {
                 trader: none(),
                 sheet: none(),
                 calcs: none(),
+                rotation: none(),
                 pob_config: none(),
                 skills: none(),
                 items: none(),
@@ -533,6 +541,10 @@ impl App {
             calcs_iconed: false,
             calcs_build: None,
             calcs_window: Placed::default(),
+            rotation: rotation::RotationWindow::new(),
+            rotation_iconed: false,
+            rotation_build: None,
+            rotation_window: Placed::default(),
             pob_config: pob_config::PobConfig::new(),
             pob_config_iconed: false,
             pob_config_build: None,
@@ -1094,6 +1106,8 @@ impl App {
             self.sheet.open = !self.sheet.open;
         } else if *id == self.menu.calcs {
             self.calcs.open = !self.calcs.open;
+        } else if *id == self.menu.rotation {
+            self.rotation.open = !self.rotation.open;
         } else if *id == self.menu.pob_config {
             self.pob_config.open = !self.pob_config.open;
         } else if *id == self.menu.skills {
@@ -1487,6 +1501,18 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             pob_config::contents(ui, &mut self.pob_config, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Rotation) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(rotation::WINDOW_TITLE)
+                                    .strong()
+                                    .size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            rotation::contents(ui, &mut self.rotation, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Calcs) {
@@ -2178,6 +2204,8 @@ impl eframe::App for App {
                 self.pob_config.answered(id, answer);
             } else if id & calcs::CALCS != 0 {
                 self.calcs.answered(id, answer);
+            } else if id & rotation::ROTATION != 0 {
+                self.rotation.answered(id, answer);
             } else if id & sheet::SHEET != 0 {
                 self.sheet.answered(id, answer);
             } else if id & gems::GEMS != 0 {
@@ -2270,6 +2298,7 @@ impl eframe::App for App {
                     Content::Menu => true,
                     Content::Sheet => self.sheet.settled(),
                     Content::Calcs => self.calcs.settled(),
+                    Content::Rotation => self.rotation.settled(),
                     Content::PobConfig => self.pob_config.settled(),
                     Content::Skills => self.skills.settled() && self.gems.settled(),
                     Content::Items => self.items.settled(),
@@ -2304,6 +2333,7 @@ impl eframe::App for App {
         self.show_gems();
         self.show_sheet(&ctx);
         self.show_calcs(&ctx);
+        self.show_rotation(&ctx);
         self.show_pob_config(&ctx);
         self.show_skills(&ctx);
         self.show_items(&ctx);
@@ -2664,6 +2694,104 @@ impl App {
         }
     }
 
+    /// The Skill rotation window, while open (in the panel for a harness run):
+    /// asked again when the build is saved, switched or planned on.
+    fn show_rotation(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        self.rotation
+            .set_store(crate::rotation::store(&self.paths.cache_dir));
+        if !self.rotation.open {
+            self.rotation_iconed = false;
+        } else {
+            let build = self.pob.current(&config.pob_build);
+            match (build, self.pob.path().map(std::path::Path::to_owned)) {
+                (Some(b), Some(path)) => {
+                    self.rotation.problem = None;
+                    let (whose, mismatch) = self.whose_build(&b, &path);
+                    self.rotation.whose = Some(whose);
+                    self.rotation.mismatch = mismatch;
+                    self.rotation.set_build(&path);
+                    let now = Some((path, self.pob.saved()));
+                    if self.rotation_build != now {
+                        let first = self.rotation_build.is_none();
+                        self.rotation_build = now;
+                        if !first {
+                            self.rotation.build_changed();
+                        }
+                    }
+                    if self.rotation.wants_info() {
+                        self.rotation.refresh();
+                    }
+                }
+                _ => {
+                    self.rotation.problem = Some(format!(
+                        "{}: play a character the app can import, save a build in Path of \
+                         Building, or name one in Settings (pob_build).",
+                        self.pob
+                            .problem
+                            .clone()
+                            .unwrap_or_else(|| "No Path of Building build".into())
+                    ));
+                }
+            }
+        }
+        let asks = self.rotation.take_asks();
+        if !asks.is_empty() {
+            match self.rotation_build.clone() {
+                Some((build, _)) => {
+                    for (id, ask) in asks {
+                        self.calc.ask(crate::pob_calc::Job {
+                            id,
+                            pob_dir: config.pob_dir.clone(),
+                            calc_dir: self.paths.cache_dir.join("pob-calc"),
+                            build: build.clone(),
+                            item: None,
+                            skill: config.pob_skill.clone(),
+                            trader: Some(ask),
+                        });
+                    }
+                }
+                None => {
+                    for (id, _) in asks {
+                        self.rotation
+                            .answered(id, Err("no Path of Building build".into()));
+                    }
+                }
+            }
+        }
+        // A preview or harness run shows it in the panel.
+        if !self.rotation.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let hold = rotation::window(ctx, &mut self.rotation);
+        let saved = [
+            config.rotation_window_x,
+            config.rotation_window_y,
+            config.rotation_window_width,
+            config.rotation_window_height,
+        ];
+        let min = points_to_pixels(ctx, rotation::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.rotation_window
+                .keep(self.rotation.open, rotation::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where the Skill rotation window is", |c| {
+                (c.rotation_window_x, c.rotation_window_y) = (x, y);
+                (c.rotation_window_width, c.rotation_window_height) = (w, h);
+            });
+        }
+        if self.rotation_window.grabbed() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(rotation::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard.
+            win::set_styles(window, true);
+            if !self.rotation_iconed {
+                self.rotation_iconed = win::use_exe_icon(window);
+            }
+        }
+    }
+
     /// A window of the app's that leaves the keyboard with the game takes
     /// it while one of its text boxes is typed in (as the panel does), and
     /// gives it back to the game after. `given`: whether it has it now.
@@ -2689,6 +2817,7 @@ impl App {
     fn pob_windows_changed(&mut self) {
         self.sheet.build_changed();
         self.calcs.build_changed();
+        self.rotation.build_changed();
         self.pob_config.build_changed();
         self.skills.build_changed();
         self.gems.build_changed();
@@ -3886,6 +4015,7 @@ impl App {
                     menu::Entry::Campaign => (self.campaign.open, true, 0),
                     menu::Entry::Sheet => (self.sheet.open, true, 0),
                     menu::Entry::Calcs => (self.calcs.open, true, 0),
+                    menu::Entry::Rotation => (self.rotation.open, true, 0),
                     menu::Entry::PobConfig => (self.pob_config.open, true, 0),
                     menu::Entry::Skills => (self.skills.open, true, 0),
                     menu::Entry::Items => (self.items.open, true, 0),
@@ -3938,6 +4068,10 @@ impl App {
                     self.calcs.open = true;
                     Content::Calcs
                 }
+                menu::Entry::Rotation => {
+                    self.rotation.open = true;
+                    Content::Rotation
+                }
                 menu::Entry::PobConfig => {
                     self.pob_config.open = true;
                     Content::PobConfig
@@ -3979,6 +4113,7 @@ impl App {
             menu::Entry::Craft => self.craft.open = !self.craft.open,
             menu::Entry::Sheet => self.sheet.open = !self.sheet.open,
             menu::Entry::Calcs => self.calcs.open = !self.calcs.open,
+            menu::Entry::Rotation => self.rotation.open = !self.rotation.open,
             menu::Entry::PobConfig => self.pob_config.open = !self.pob_config.open,
             menu::Entry::Skills => self.skills.open = !self.skills.open,
             menu::Entry::Items => self.items.open = !self.items.open,
@@ -4567,6 +4702,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
     let sheet = MenuItem::new("Character (PoB)", true, None);
     let calcs = MenuItem::new("Calcs (PoB)", true, None);
+    let rotation = MenuItem::new("Skill rotation (PoB)", true, None);
     let pob_config = MenuItem::new("Configuration (PoB)", true, None);
     let skills = MenuItem::new("Skills and support gems (PoB)", true, None);
     let items = MenuItem::new("Items (PoB)", true, None);
@@ -4586,6 +4722,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &campaign,
         &sheet,
         &calcs,
+        &rotation,
         &pob_config,
         &skills,
         &items,
@@ -4609,6 +4746,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         trader: trader.id().clone(),
         sheet: sheet.id().clone(),
         calcs: calcs.id().clone(),
+        rotation: rotation.id().clone(),
         pob_config: pob_config.id().clone(),
         skills: skills.id().clone(),
         items: items.id().clone(),

@@ -78,6 +78,11 @@ pub struct Config {
     pub calcs_window_y: i32,
     pub calcs_window_width: i32,
     pub calcs_window_height: i32,
+    /// Where the Skill rotation window opens, and its size.
+    pub rotation_window_x: i32,
+    pub rotation_window_y: i32,
+    pub rotation_window_width: i32,
+    pub rotation_window_height: i32,
     /// Where the Configuration window opens, and its size.
     pub pob_config_window_x: i32,
     pub pob_config_window_y: i32,
@@ -153,6 +158,7 @@ pub struct Config {
     pub campaign_hotkey: String,
     pub sheet_hotkey: String,
     pub calcs_hotkey: String,
+    pub rotation_hotkey: String,
     pub pob_config_hotkey: String,
     pub skills_hotkey: String,
     pub items_hotkey: String,
@@ -221,6 +227,10 @@ impl Default for Config {
             calcs_window_y: 100,
             calcs_window_width: 0,
             calcs_window_height: 0,
+            rotation_window_x: 640,
+            rotation_window_y: 120,
+            rotation_window_width: 0,
+            rotation_window_height: 0,
             pob_config_window_x: 660,
             pob_config_window_y: 80,
             pob_config_window_width: 0,
@@ -258,6 +268,7 @@ impl Default for Config {
             campaign_hotkey: String::new(),
             sheet_hotkey: String::new(),
             calcs_hotkey: String::new(),
+            rotation_hotkey: String::new(),
             pob_config_hotkey: String::new(),
             skills_hotkey: String::new(),
             items_hotkey: String::new(),
@@ -405,6 +416,16 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("calcs_window_height", ""),
     (
+        "rotation_window_x",
+        "where the Skill rotation window opens (pixels); move it to change",
+    ),
+    ("rotation_window_y", ""),
+    (
+        "rotation_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("rotation_window_height", ""),
+    (
         "pob_config_window_x",
         "where the Configuration window opens (pixels); move it to change",
     ),
@@ -507,6 +528,7 @@ const KEYS: &[(&str, &str)] = &[
     ("campaign_hotkey", "the campaign tracker"),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
+    ("rotation_hotkey", "the Skill rotation window (PoB)"),
     ("pob_config_hotkey", "the Configuration window (PoB)"),
     ("skills_hotkey", "the Skills window (PoB)"),
     ("items_hotkey", "the Items window (PoB)"),
@@ -759,12 +781,13 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 13] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 14] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
             ("sheet_hotkey", &self.sheet_hotkey),
             ("calcs_hotkey", &self.calcs_hotkey),
+            ("rotation_hotkey", &self.rotation_hotkey),
             ("pob_config_hotkey", &self.pob_config_hotkey),
             ("skills_hotkey", &self.skills_hotkey),
             ("items_hotkey", &self.items_hotkey),
@@ -924,6 +947,10 @@ mod tests {
             calcs_window_y: 80,
             calcs_window_width: 560,
             calcs_window_height: 820,
+            rotation_window_x: 70,
+            rotation_window_y: 85,
+            rotation_window_width: 640,
+            rotation_window_height: 620,
             pob_config_window_x: 80,
             pob_config_window_y: 90,
             pob_config_window_width: 470,
@@ -961,6 +988,7 @@ mod tests {
             campaign_hotkey: "Ctrl+Shift+C".into(),
             sheet_hotkey: "F6".into(),
             calcs_hotkey: "F5".into(),
+            rotation_hotkey: "Ctrl+F5".into(),
             pob_config_hotkey: "F4".into(),
             skills_hotkey: "F3".into(),
             items_hotkey: "F2".into(),

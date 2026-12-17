@@ -31,6 +31,7 @@
 //!   "gems",                           // the Skills window (its support gems), in the panel
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
+//!   "rotation",                       // the Skill rotation window, in the panel
 //!   "pob_config",                     // the Configuration window, in the panel
 //!   "skills",                         // the Skills window, in the panel
 //!   "items",                          // the Items window, in the panel
@@ -227,6 +228,8 @@ pub enum Step {
     Sheet,
     /// The Calcs window, drawn in the panel.
     Calcs,
+    /// The Skill rotation window, drawn in the panel.
+    Rotation,
     /// The Configuration window, drawn in the panel.
     PobConfig,
     /// The Skills window, drawn in the panel.
@@ -1290,6 +1293,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Rotation => {
+                app.rotation.open = true;
+                app.open = Some(Open::new(0, None, Content::Rotation, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::PobConfig => {
                 app.pob_config.open = true;
                 app.open = Some(Open::new(0, None, Content::PobConfig, self.anchor()));
@@ -2122,6 +2131,7 @@ fn ready(app: &App) -> bool {
         Content::Menu => true,
         Content::Sheet => app.sheet.settled(),
         Content::Calcs => app.calcs.settled(),
+        Content::Rotation => app.rotation.settled(),
         Content::PobConfig => app.pob_config.settled(),
         Content::Skills => app.skills.settled() && app.gems.settled(),
         Content::Items => app.items.settled(),
@@ -2196,6 +2206,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Menu => json!({ "kind": "menu" }),
             Content::Sheet => json!({ "kind": "sheet" }),
             Content::Calcs => json!({ "kind": "calcs" }),
+            Content::Rotation => json!({ "kind": "rotation" }),
             Content::PobConfig => json!({ "kind": "pob_config" }),
             Content::Skills => json!({ "kind": "skills" }),
             Content::Items => json!({ "kind": "items" }),
@@ -2319,6 +2330,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "gems": app.gems.state(),
         "sheet": app.sheet.state(),
         "calcs": app.calcs.state(),
+        "rotation": app.rotation.state(),
         "pob_config": app.pob_config.state(),
         "skills": app.skills.state(),
         "items": app.items.state(),
