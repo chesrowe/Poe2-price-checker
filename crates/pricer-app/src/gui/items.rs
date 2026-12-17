@@ -554,7 +554,13 @@ impl Items {
                 "name": e.name,
                 "text": e.text,
                 "sockets": pricer_core::pob_items::sockets(&e.text),
-                "variant": pricer_core::pob_items::variants(&e.text).map(|(names, at)| names[at - 1].clone()),
+                "variant": pricer_core::pob_items::variant_choices(&e.text)
+                    .first()
+                    .map(|c| c.picked_name().to_owned()),
+                "variants": pricer_core::pob_items::variant_choices(&e.text)
+                    .iter()
+                    .map(|c| json!({ "label": c.label, "picked": c.picked_name() }))
+                    .collect::<Vec<_>>(),
                 "runes": match &e.runes {
                     Some(Ok(r)) => json!({ "count": r.runes.len(), "socket_limit": r.socket_limit }),
                     Some(Err(err)) => json!({ "error": err }),
@@ -1179,23 +1185,27 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
     }
 }
 
-/// A unique's variant, picked as PoB's variant list does.
+/// A unique's variants (and versions), each picked as PoB's lists do:
+/// one list per pick PoB keeps (a group's, a second variant's...).
 fn variant(ui: &mut Ui, ed: &mut Editor) {
-    let Some((names, picked)) = pricer_core::pob_items::variants(&ed.text) else {
-        return;
-    };
-    ui.horizontal(|ui| {
-        ui.label("Variant");
-        egui::ComboBox::from_id_salt("pob-items-edit-variant")
-            .selected_text(&names[picked - 1])
-            .show_ui(ui, |ui| {
-                for (i, name) in names.iter().enumerate() {
-                    if ui.selectable_label(i + 1 == picked, name).clicked() && i + 1 != picked {
-                        ed.text = pricer_core::pob_items::set_variant(&ed.text, i + 1);
+    for choice in pricer_core::pob_items::variant_choices(&ed.text) {
+        ui.horizontal(|ui| {
+            ui.label(&choice.label);
+            egui::ComboBox::from_id_salt(("pob-items-edit-variant", format!("{:?}", choice.key)))
+                .selected_text(choice.picked_name())
+                .show_ui(ui, |ui| {
+                    for (n, name) in &choice.options {
+                        if ui.selectable_label(*n == choice.picked, name).clicked()
+                            && *n != choice.picked
+                        {
+                            ed.text = pricer_core::pob_items::set_variant_choice(
+                                &ed.text, choice.key, *n,
+                            );
+                        }
                     }
-                }
-            });
-    });
+                });
+        });
+    }
 }
 
 /// The item's sockets (as many as its base can have) and what's in each,

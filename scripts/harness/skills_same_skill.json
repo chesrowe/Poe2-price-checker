@@ -1,0 +1,26 @@
+{
+  "about": "Eighth audit, finding 3: two groups with the same skill. A skill is picked by its name, and a name two groups share picks the first, so the second group's \"Use <skill>\" did nothing. It now says the earlier group's numbers are the ones Path of Building gives.",
+  "needs": ["pob"],
+  "steps": [
+    "skills",
+    {"wait": "ready"},
+    {"click": {"role": "TextInput", "nth": 2}},
+    {"type": "fragmentation rou"},
+    {"wait_ms": 300},
+    {"click": {"label": "Fragmentation Rounds", "role": "Button", "nth": 1}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/skills/groups/1/title", "contains": "Fragmentation Rounds"}},
+    {"click": "Collapse all"},
+    {"wait_ms": 200},
+    {"click": {"label": "Fragmentation Rounds", "role": "Button", "nth": 1}},
+    {"wait_ms": 200},
+    {"expect_state": {"path": "/skills/selected", "equals": 1}},
+    {"expect_state": {"path": "/skills/groups/1/open", "equals": true}},
+    {"expect_text": "not this group"},
+    {"expect_no_text": "Use Fragmentation Rounds"},
+    {"expect_text": "An earlier group has Fragmentation Rounds too"},
+    {"click": "Drop plan"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/skills/planned", "equals": false}}
+  ]
+}
