@@ -722,6 +722,34 @@ pub struct CalcBuild {
     /// Where the main skill the numbers are for sits in `skills`.
     #[serde(default)]
     pub main: Option<SkillAt>,
+    /// The main skill's minion choices (PoB's sidebar lists under it), for
+    /// a skill with minions.
+    #[serde(default)]
+    pub minions: Option<MinionChoices>,
+}
+
+/// Which minion a skill summons (for skills with a list) and which of the
+/// minion's skills PoB works out, as its sidebar picks them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MinionChoices {
+    #[serde(default)]
+    pub minions: Vec<MinionChoice>,
+    /// The minion picked (its id).
+    #[serde(default)]
+    pub minion: Option<String>,
+    /// The minion's skills, by name.
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// The minion's skill picked, from 1.
+    #[serde(default)]
+    pub skill: Option<u32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MinionChoice {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
 }
 
 /// A skill of the build: its name, and where it sits (its socket group,
@@ -865,6 +893,14 @@ pub enum Change {
     EditItem { id: u32, item: String },
     /// An item taken out of the build, and off wherever it was worn.
     RemoveItem { id: u32 },
+    /// The main skill's minion (by id or name) or the minion's skill (from
+    /// 1), as PoB's sidebar picks them.
+    Minion {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minion: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        skill: Option<u32>,
+    },
     /// The character's level.
     Level { level: u32 },
     /// The Configuration tab's Custom Modifiers: every group, in order.

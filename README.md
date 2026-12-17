@@ -751,7 +751,10 @@ quest, gem). The numbers are for the skill picked on the price panel (or the
 build's main skill) and include the build's plan, with **Save plan** and
 **Drop plan** there too. It follows the build in use: when you switch
 characters, save in PoB, import or change the plan, it's worked out again.
-Optional hotkey: `sheet_hotkey`.
+For a minion skill, the window also lists PoB's minion stats, and lets you
+pick which minion (for skills with a choice) and which of its skills PoB
+works out, as PoB's sidebar does. That pick is a plan change, kept in the
+skill's gem when saved. Optional hotkey: `sheet_hotkey`.
 
 **Calcs (PoB's Calcs tab):** "Calcs (PoB)" in the menu button's list or
 the tray opens Path of Building's Calcs tab for the character you're

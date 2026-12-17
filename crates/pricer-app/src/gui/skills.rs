@@ -777,7 +777,15 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: 
                     if open {
                         ui.indent(("pob-skills-group", i), |ui| {
                             if i == s.selected {
-                                group_details(ui, &mut s.label, &mut s.find, info, i, &mut change);
+                                group_details(
+                                    ui,
+                                    &mut s.label,
+                                    &mut s.find,
+                                    &mut s.picked_skill,
+                                    info,
+                                    i,
+                                    &mut change,
+                                );
                             } else {
                                 gem_grid(ui, g, i as u32 + 1, &mut change);
                                 if g.editable()
@@ -837,6 +845,7 @@ fn group_details(
     ui: &mut Ui,
     label: &mut Option<(usize, String)>,
     find: &mut String,
+    picked_skill: &mut Option<String>,
     info: &SkillsInfo,
     selected: usize,
     change: &mut impl FnMut(Change),
@@ -846,6 +855,29 @@ fn group_details(
     };
     let at = selected as u32 + 1;
     let editable = g.editable();
+    // The group looked at isn't always the skill the numbers are for (the
+    // starred one): say so, and offer to switch.
+    if !g.main
+        && let Some(skill) = g.skills.first()
+    {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Path of Building's numbers are for {}, not this group.",
+                    info.build.main_name().unwrap_or("the starred skill")
+                ))
+                .small()
+                .color(MUTED),
+            );
+            if ui
+                .small_button(format!("Use {skill}"))
+                .on_hover_text("Work the numbers out for this group's skill instead")
+                .clicked()
+            {
+                *picked_skill = Some(skill.clone());
+            }
+        });
+    }
     if let Some(source) = &g.source {
         ui.label(
             RichText::new(format!(
