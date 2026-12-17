@@ -2,9 +2,11 @@
   "about": "The Configuration window on the fixture build: PoB's options by section as it shows them, found by PoB's search; ticking 'Is the enemy Blinded?' while a plan is open joins the plan (the fixture is never saved), and dropping the plan takes it back off.",
   "needs": ["pob"],
   "steps": [
+    "pob_config",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/pob_config/planned", "equals": false}},
     {"pob_plan": {"kind": "level", "level": 1}},
     {"expect_log": "the build's plan changed"},
-    "pob_config",
     {"wait": "ready"},
     {"expect_state": {"path": "/panel/content/kind", "equals": "pob_config"}},
     {"expect_state": {"path": "/pob_config/error", "exists": false}},
