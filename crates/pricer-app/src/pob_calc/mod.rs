@@ -53,6 +53,7 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("ambush", include_str!("patches/ambush.lua")),
     ("darkness", include_str!("patches/darkness.lua")),
     ("shade", include_str!("patches/shade.lua")),
+    ("necrotic", include_str!("patches/necrotic.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -1980,6 +1981,51 @@ mod tests {
         assert!(info.custom_mods[0].unread().count() == 2);
         set_patches_off(&[]);
         assert!((plain - base).abs() < 0.01, "{base} {plain}");
+    }
+
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_stacks_necrotic_poison_with_the_patch() {
+        use pricer_core::pob::{Change, CustomModGroup};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let poison = "100% chance to Poison on Hit\n50% increased Poison Duration";
+        let dps = |off: &[&str], extra: &str| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            let e = calc
+                .edit(
+                    &Change::CustomMods {
+                        groups: vec![CustomModGroup {
+                            title: "Poison".into(),
+                            enabled: true,
+                            text: format!("{poison}{extra}"),
+                        }],
+                    },
+                    None,
+                )
+                .unwrap();
+            e.build.dps.unwrap()
+        };
+        let plain = dps(&[], "");
+        // Necrotic: no stack limit, so more poisons count.
+        let necrotic = dps(&[], "\nPoison you inflict is Necrotic");
+        assert!(necrotic > plain * 1.2, "{plain} -> {necrotic}");
+        // Re-inflicted as Necrotic on expiry: more poisons too.
+        let again = dps(
+            &[],
+            "\nNon-Necrotic Poison you inflict has 50% chance to be re-inflicted as \
+             Necrotic Poison after expiring, with an unscalable duration of 16 seconds",
+        );
+        assert!(again > plain * 1.2, "{plain} -> {again}");
+        // The patch off: as PoB has it.
+        let off = dps(&["necrotic"], "\nPoison you inflict is Necrotic");
+        set_patches_off(&[]);
+        assert!((off - plain).abs() < 0.01, "{plain} {off}");
     }
 
     #[test]

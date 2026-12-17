@@ -1031,6 +1031,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       patches list shows the tree's and gear's "with Ambushing Skills"
       and "Maximum Darkness" lines. An open plan survives turning a patch
       off and on.
+- [ ] Necrotic Poison, against the game: with Viper Strike's poisons and
+      "Are your Poisons Necrotic (Viper's Bite)?" ticked, the Poison DPS
+      has no stack limit (the Calcs window's poison stacks are all
+      counted); compare one number with the game (the poison total on a
+      target after a few Viper Strikes then a Viper's Bite).
 
 ### Skills window (PoB's Skills tab)
 

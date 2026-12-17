@@ -272,7 +272,10 @@ function P.exact(pattern, make)
 		return make(unpack(caps))
 	end
 end
+local patches_loaded = false
 local function load_patches()
+	if patches_loaded then return end
+	patches_loaded = true
 	for _, p in ipairs(POE2_PRICER_PATCHES or {}) do
 		local chunk, err = loadstring(p.source, "=patch " .. p.name)
 		local ok, patch = false, err
@@ -293,9 +296,10 @@ local pob_parse
 -- mods too, not only its lines) stands aside.
 local function active(patch)
 	if not patch.on then return false end
-	if patch.aside == nil then
+	-- Known once PoB's parser is there (the skill data loads before it).
+	if patch.aside == nil and pob_parse then
 		patch.aside = false
-		if pob_parse and type(patch.pob_reads) == "string" then
+		if type(patch.pob_reads) == "string" then
 			local ok, list, extra = pcall(pob_parse, patch.pob_reads)
 			patch.aside = ok and list ~= nil and list[1] ~= nil and not extra
 		end
@@ -342,6 +346,78 @@ local function add_config_options(varList)
 		end
 	end
 end
+-- Skill stats PoB has no mapping for (in the game's skill data), mapped
+-- by the patches; a stat PoB maps is PoB's.
+local function patch_stat_map(make)
+	return function(mod, flag, skill)
+		local map = make(mod, flag, skill)
+		for _, patch in ipairs(patches) do
+			if active(patch) and patch.skill_stats then
+				for stat, entry in pairs(patch.skill_stats(mod, flag, skill)) do
+					if map[stat] == nil then map[stat] = entry end
+				end
+			end
+		end
+		return map
+	end
+end
+-- A patch's hooks, called from places its `source` edits put them in
+-- PoB's code (in memory; PoB's files are never changed): the sum of
+-- every active patch's answer, 0 if none.
+function POE2_PRICER_HOOK(name, ...)
+	local sum = 0
+	for _, patch in ipairs(patches) do
+		local hook = patch.hooks and patch.hooks[name]
+		if hook and active(patch) and patch.edited then
+			local ok, out = pcall(hook, ...)
+			if ok and type(out) == "number" then sum = sum + out end
+		end
+	end
+	return sum
+end
+-- A module PoB requires, with the patches' edits to its code: each edit
+-- a plain text found once and replaced. An edit whose text PoB's code no
+-- longer has leaves that patch's hooks out (`broken` says which).
+local function patched_module(module)
+	local path = module:gsub("%.", "/") .. ".lua"
+	return function()
+		local f = assert(io.open(path, "rb"))
+		local text = f:read("*a")
+		f:close()
+		for _, patch in ipairs(patches) do
+			local edits = patch.source and patch.source[path]
+			if edits and active(patch) then
+				local new, ok = text, true
+				for _, e in ipairs(edits) do
+					local at = new:find(e.find, 1, true)
+					if not at or new:find(e.find, at + 1, true) then
+						ok = false
+						patch.broken = "Path of Building's code changed (" .. path .. ")"
+						break
+					end
+					new = new:sub(1, at - 1) .. e.replace .. new:sub(at + #e.find)
+				end
+				if ok then
+					text = new
+					patch.edited = true
+				end
+			end
+		end
+		local chunk = assert(loadstring(text, "@" .. path))
+		return chunk(module)
+	end
+end
+local function preload_patched_modules()
+	local modules = {}
+	for _, patch in ipairs(patches) do
+		for path in pairs(patch.source or {}) do
+			modules[(path:gsub("%.lua$", ""):gsub("/", "."))] = true
+		end
+	end
+	for module in pairs(modules) do
+		package.preload[module] = patched_module(module)
+	end
+end
 -- Mods every build gets from the patches (with the Configuration's).
 local function patch_ConfigTab(class)
 	local build_mod_list = class.BuildModList
@@ -369,8 +445,12 @@ function LoadModule(name, ...)
 	if name == "Modules/ModTools.lua" and modLib and modLib.parseMod then
 		load_patches()
 		modLib.parseMod = patched_parser(modLib.parseMod)
+		preload_patched_modules()
 	elseif name == "Classes/ConfigTab.lua" and common.classes.ConfigTab then
 		patch_ConfigTab(common.classes.ConfigTab)
+	elseif name == "Data/SkillStatMap.lua" and type(r[1]) == "function" then
+		load_patches()
+		r[1] = patch_stat_map(r[1])
 	end
 	return unpack(r)
 end
@@ -1850,7 +1930,7 @@ local function patch_report(b)
 		local lines = setmetatable({}, { __jsontype = "array" })
 		for line in pairs(used[patch.name] or {}) do lines[#lines + 1] = line end
 		table.sort(lines)
-		out[#out + 1] = { name = patch.name, label = patch.label or patch.name, about = patch.about, on = patch.on, aside = active(patch) == false and patch.on or nil, lines = lines }
+		out[#out + 1] = { name = patch.name, label = patch.label or patch.name, about = patch.about, on = patch.on, aside = active(patch) == false and patch.on or nil, broken = patch.broken, lines = lines }
 	end
 	return out
 end

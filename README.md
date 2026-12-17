@@ -784,8 +784,13 @@ read yet, the app reads itself until PoB does: "with Ambushing Skills"
 damage and critical hit lines and Lucky Ambushing Hits (with an "Is the
 hit Ambushing?" option among PoB's), Darkness (an Ambushing Attack's 2%
 more damage per Darkness expended, "+N to Maximum Darkness", "per
-Darkness spent in the last 8 seconds"), and lines "per Shade you have"
-(with a Shades count). The Configuration window lists them at the
+Darkness spent in the last 8 seconds"), lines "per Shade you have"
+(with a Shades count), and Necrotic Poison: poison that is Necrotic
+("Poison you inflict is Necrotic", a weapon's, a skill's such as Viper's
+Bite's serpent or Cobra Lash) has no stack limit, "Are your Poisons
+Necrotic (Viper's Bite)?" (shown with Viper's Bite) counts every skill's
+poisons as turned Necrotic, and poison re-inflicted as Necrotic on
+expiry adds the poisons it brings back (16 seconds each). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a

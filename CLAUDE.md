@@ -161,7 +161,7 @@ crates/
                                        (stand-ins for PoB's zlib and lua-utf8), Service;
                                        the Trader's ops (PoB's TradeQueryGenerator);
                                        patches/*.lua: lines PoB doesn't read yet
-                                       (ambush, Darkness, Shades), each stepping aside
+                                       (ambush, Darkness, Shades, Necrotic Poison), each stepping aside
                                        once PoB reads them (`pob_patches_off`)
     trader.rs                          `trader`: the Trader from the command line
     paths.rs, config_file.rs           where files live; config load/save
