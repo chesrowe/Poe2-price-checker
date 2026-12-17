@@ -925,7 +925,10 @@ Optional hotkey: `build_hotkey`.
 the tray lets Path of Building search your character's build for the
 changes that give the most of what you pick: the skill's damage, defence
 (EHP), both, or any stat PoB counts (Poison DPS, Bleed DPS, Armour...;
-poison and the like are offered even before the build has any). Tick what
+poison and the like are offered even before the build has any), or
+"Skill rotation DPS": the rotation picked in the Skill rotation window,
+each change worked out over all its steps (the whole pack's DPS if it has
+a pack; slower, as each try is several calculations). Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold) and passives
@@ -1167,6 +1170,7 @@ poe2-pricer gems                        # the skill gem planner: supports ranked
 poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
 poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
 poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques and passives
+poe2-pricer optimize --goal rotation              # ... for the skill rotation's DPS (--rotation <name> for another)
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # uniques up to 50 ex each; a passive always had
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)

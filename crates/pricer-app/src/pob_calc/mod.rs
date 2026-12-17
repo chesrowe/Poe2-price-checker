@@ -906,14 +906,34 @@ impl Calc {
         main: Option<SkillAt>,
         with: Option<&pricer_core::gems::GemPlace>,
     ) -> Result<pricer_core::rotation::RotationWorked> {
-        use pricer_core::rotation::{RotationWorked, learn, simulate_with};
+        self.settle_rotation(build, rotation, main, with)
+            .map(|(worked, _)| worked)
+    }
+
+    /// `work_rotation_with`, and every step's settings PoB worked out
+    /// for it (all the rounds' asks as one: the optimizer asks them of
+    /// each change).
+    fn settle_rotation(
+        &mut self,
+        build: &CalcBuild,
+        rotation: &pricer_core::rotation::Rotation,
+        main: Option<SkillAt>,
+        with: Option<&pricer_core::gems::GemPlace>,
+    ) -> Result<(
+        pricer_core::rotation::RotationWorked,
+        Vec<pricer_core::rotation::StepAsk>,
+    )> {
+        use pricer_core::rotation::{RotationWorked, StepAsk, learn, simulate_with};
         if rotation.steps.is_empty() {
-            return Ok(RotationWorked::without(build.clone(), None));
+            return Ok((RotationWorked::without(build.clone(), None), Vec::new()));
         }
         let mut asks = match rotation.asks(build) {
             Ok(a) => a,
-            Err(e) => return Ok(RotationWorked::without(build.clone(), Some(e))),
+            Err(e) => {
+                return Ok((RotationWorked::without(build.clone(), Some(e)), Vec::new()));
+            }
         };
+        let first = asks.clone();
         // Played out, the rotation shows the conditions each step is used
         // under (what earlier steps left): PoB works those out in turn,
         // until none is missing (a few rounds at most).
@@ -950,7 +970,18 @@ impl Calc {
                 .more_asks(build, &missing)
                 .map_err(anyhow::Error::msg)?;
         }
-        Ok(RotationWorked::from_known(rotation, &known, last, unknown))
+        let settled = first
+            .into_iter()
+            .zip(&known)
+            .map(|(ask, k)| StepAsk {
+                variants: k.asked.clone(),
+                ..ask
+            })
+            .collect();
+        Ok((
+            RotationWorked::from_known(rotation, &known, last, unknown),
+            settled,
+        ))
     }
 
     /// The goals and passive points the build has, for the optimizer,
@@ -982,6 +1013,29 @@ impl Calc {
         if let Some(at) = main {
             request["main"] = json!(at);
         }
+        // The skill rotation's DPS as the goal: every setting its steps
+        // are used under, worked out once here; the search sends PoB's
+        // numbers for them with each change, and the rotation is played
+        // out here.
+        let mut rotating = None;
+        if let Some(map) = request.as_object_mut() {
+            map.remove("rotation");
+        }
+        if ask.goal == pricer_core::optimize::ROTATION_GOAL {
+            let rotation = ask
+                .rotation
+                .as_ref()
+                .filter(|r| !r.steps.is_empty())
+                .context("no skill rotation is kept for this build: make one in the Skill rotation window")?;
+            let build = self.build.clone().context("no build loaded")?;
+            let (worked, steps) = self.settle_rotation(&build, rotation, main, None)?;
+            if let Some(problem) = worked.problem {
+                bail!("the skill rotation: {problem}");
+            }
+            let played = rotation.played_with(&build);
+            request["rotation_steps"] = json!(steps);
+            rotating = Some((rotation.clone(), played, steps));
+        }
         let mut line = request.to_string();
         line.push('\n');
         self.stdin
@@ -990,6 +1044,21 @@ impl Calc {
             .context("the helper isn't listening")?;
         loop {
             let v = self.answer(OPTIMIZE_STEP_TIMEOUT)?;
+            if v["rotation_numbers"].as_bool() == Some(true) {
+                let dps = match &rotating {
+                    Some((rotation, played, steps)) => {
+                        rotation_dps(rotation, played, steps, &v["steps"])
+                    }
+                    None => 0.0,
+                };
+                let mut back = json!({ "dps": dps }).to_string();
+                back.push('\n');
+                self.stdin
+                    .write_all(back.as_bytes())
+                    .and_then(|()| self.stdin.flush())
+                    .context("the helper isn't listening")?;
+                continue;
+            }
             let info: pricer_core::optimize::OptimizeInfo =
                 serde_json::from_value(v.clone()).context("PoB's optimizer answer")?;
             if v["progress"].as_bool() == Some(true) {
@@ -1504,6 +1573,35 @@ pub enum OptimizeEvent {
 /// The build optimizer, running on a helper of its own (the app's other
 /// Path of Building windows keep theirs), on a thread of its own: it goes
 /// on with its window closed, until it's done or stopped.
+/// The rotation's DPS from PoB's numbers for each step (`answers`, the
+/// helper's for `steps`): the whole pack's when the rotation has one.
+/// Nothing (0) when they don't read or the rotation can't be played out.
+fn rotation_dps(
+    rotation: &pricer_core::rotation::Rotation,
+    played: &pricer_core::rotation::Played,
+    steps: &[pricer_core::rotation::StepAsk],
+    answers: &Value,
+) -> f64 {
+    use pricer_core::rotation::{StepAnswer, learn, simulate_with};
+    let Ok(answers) = serde_json::from_value::<Vec<StepAnswer>>(answers.clone()) else {
+        return 0.0;
+    };
+    let mut known = Vec::new();
+    learn(&mut known, steps, answers);
+    match simulate_with(
+        &played.steps,
+        &known,
+        rotation.steps.len(),
+        played.filler,
+        rotation.pack(),
+        &played.triggered,
+    ) {
+        Ok(r) if rotation.pack() > 1 => r.pack_dps,
+        Ok(r) => r.dps,
+        Err(_) => 0.0,
+    }
+}
+
 pub struct OptimizeRun {
     pub events: Receiver<OptimizeEvent>,
     calc_dir: PathBuf,
@@ -2243,6 +2341,69 @@ mod tests {
             }
         };
         assert!(stopped && done.stopped, "{:?}", done.notes);
+    }
+
+    /// The optimizer aiming at the skill rotation's DPS, on PoB's own
+    /// source: it starts from the rotation's own number (as the Skill
+    /// rotation window works it out), and its changes, made in the build,
+    /// give the rotation the DPS it says.
+    #[test]
+    #[ignore]
+    fn the_optimizer_aims_at_the_skill_rotation() {
+        use pricer_core::optimize::{OptimizeRequest, ROTATION_GOAL};
+        use pricer_core::rotation::{Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let rotation = Rotation {
+            steps: vec![
+                Step::new("High Velocity Rounds"),
+                Step::new("Fragmentation Rounds"),
+            ],
+            ..Rotation::default()
+        };
+        let base = calc.work_rotation(&b, &rotation, None).unwrap();
+        let base_dps = base.result.as_ref().unwrap().dps;
+        assert!(base_dps > 0.0);
+        let ask = OptimizeRequest {
+            goal: ROTATION_GOAL.into(),
+            items: false,
+            points: 2,
+            rotation: Some(rotation.clone()),
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        println!("{:#?} {:?}", info.moves, info.summary());
+        let before = info.before.as_ref().unwrap().score;
+        let after = info.after.as_ref().unwrap().score;
+        assert!(
+            (before - base_dps).abs() <= 1e-3 * base_dps,
+            "{before} vs the window's {base_dps}"
+        );
+        assert!(
+            !info.moves.is_empty() && after > before,
+            "{after} vs {before}"
+        );
+        // No rotation: refused, plainly.
+        let none = OptimizeRequest {
+            rotation: None,
+            ..ask.clone()
+        };
+        let e = calc.optimize(&none, None, &mut |_| {}).unwrap_err();
+        assert!(format!("{e:#}").contains("rotation"), "{e:#}");
+        // Made in the build, the changes give the rotation what it said.
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, None).unwrap());
+        }
+        let edited = last.unwrap().build;
+        let worked = calc.work_rotation(&edited, &rotation, None).unwrap();
+        let dps = worked.result.unwrap().dps;
+        assert!((dps - after).abs() <= 1e-3 * after, "{dps} vs {after}");
     }
 
     /// The optimizer on PoB's own source: a unique over the budget (or

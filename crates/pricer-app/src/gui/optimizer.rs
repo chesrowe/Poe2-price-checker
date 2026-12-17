@@ -17,8 +17,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, Ui};
-use pricer_core::optimize::{OptimizeInfo, OptimizeRequest, UniquePrices};
+use pricer_core::optimize::{OptimizeInfo, OptimizeRequest, ROTATION_GOAL, UniquePrices};
 use pricer_core::pob_items::ItemsInfo;
+use pricer_core::rotation::Rotation;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -136,6 +137,9 @@ pub struct Optimizer {
     gear_stale: bool,
     /// What it wore when the last search started.
     run_gear: Option<ItemsInfo>,
+    /// The skill rotation picked for the build (the Skill rotation
+    /// window's), for the rotation goal.
+    pub rotation: Option<Rotation>,
 }
 
 impl Optimizer {
@@ -178,6 +182,7 @@ impl Optimizer {
             asking_gear: None,
             gear_stale: false,
             run_gear: None,
+            rotation: None,
         }
     }
 
@@ -251,6 +256,9 @@ impl Optimizer {
     fn request(&self) -> OptimizeRequest {
         let mut ask = self.ask.clone();
         ask.always = self.always();
+        if ask.goal == ROTATION_GOAL {
+            ask.rotation = self.rotation.clone();
+        }
         if ask.items
             && let Some(p) = self.priced_ok()
         {
@@ -438,6 +446,7 @@ impl Optimizer {
             "always": self.always(),
             "budget": if self.budget_on { Some(self.budget) } else { None },
             "priced": self.priced_ok().map(|p| p.prices.len()),
+            "rotation": self.rotation.as_ref().map(Rotation::shown_name),
         });
         if let Some(Ok(f)) = &self.facts {
             v["spare_points"] = json!(f.spare_points);
@@ -512,7 +521,7 @@ pub fn window(ctx: &egui::Context, o: &mut Optimizer) -> Option<super::title_bar
 }
 
 /// The goals offered: the three main ones, then PoB's stats.
-fn goal_choices(facts: &OptimizeInfo) -> Vec<(String, String)> {
+fn goal_choices(facts: &OptimizeInfo, rotation: Option<&Rotation>) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = [
         ("damage", "Damage (the skill's DPS)"),
         ("defence", "Defence (EHP)"),
@@ -521,6 +530,17 @@ fn goal_choices(facts: &OptimizeInfo) -> Vec<(String, String)> {
     .iter()
     .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
     .collect();
+    if let Some(r) = rotation {
+        let whom = if r.pack() > 1 {
+            format!(", pack of {}", r.pack())
+        } else {
+            String::new()
+        };
+        out.push((
+            ROTATION_GOAL.to_owned(),
+            format!("Skill rotation DPS (\"{}\"{whom})", r.shown_name()),
+        ));
+    }
     out.extend(
         facts
             .goals
@@ -532,7 +552,7 @@ fn goal_choices(facts: &OptimizeInfo) -> Vec<(String, String)> {
 
 fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
     ui.add_enabled_ui(!busy, |ui| {
-        let choices = goal_choices(facts);
+        let choices = goal_choices(facts, o.rotation.as_ref());
         let shown = choices
             .iter()
             .find(|(k, _)| *k == o.ask.goal)

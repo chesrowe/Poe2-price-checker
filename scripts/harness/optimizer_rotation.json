@@ -1,0 +1,33 @@
+{
+  "about": "The build optimizer aiming at the skill rotation's DPS on the fixture build: a rotation made in the Skill rotation window is offered as a goal (by its name), picked, a passive search started and stopped, its best counted by the rotation.",
+  "needs": ["pob"],
+  "steps": [
+    "rotation",
+    {"wait": "ready"},
+    {"click": "Add a step..."},
+    {"wait_for": "High Velocity Rounds"},
+    {"click": {"label": "High Velocity Rounds", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/rotation/steps/0", "equals": "High Velocity Rounds"}},
+    "optimizer",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/rotation", "equals": "Rotation"}},
+    {"click": {"label": "Damage (the skill's DPS)", "exact": true}},
+    {"wait_for": "Skill rotation DPS"},
+    {"click": "Skill rotation DPS (\"Rotation\")"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/goal", "equals": "rotation"}},
+    {"click": "Support gems"},
+    {"click": "Uniques"},
+    {"shot": "optimizer-rotation.png"},
+    {"click": "Start"},
+    {"wait_ms": 8000},
+    "optimizer",
+    {"click": "Stop"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/running", "equals": false}},
+    {"expect_state": {"path": "/optimizer/error", "exists": false}},
+    {"expect_state": {"path": "/optimizer/moves/0/kind", "equals": "passive"}},
+    {"shot": "optimizer-rotation-done.png"}
+  ]
+}
