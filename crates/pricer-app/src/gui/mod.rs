@@ -641,7 +641,6 @@ impl App {
             return Ok(app);
         }
         app.register_hotkey(&config.hotkey);
-        app.import_if_due(&ctx, &config);
         // Get Path of Building started and the build loaded now, so the
         // first price check doesn't wait for it.
         if app.pob.current(&config.pob_build).is_some()
@@ -657,6 +656,9 @@ impl App {
                 trader: None,
             });
         }
+        // After the build in use is found: a plan kept on it holds the
+        // import back.
+        app.import_if_due(&ctx, &config);
         app.exe = std::env::current_exe()
             .ok()
             .filter(|exe| !crate::self_update::is_dev_build(exe));
@@ -1252,9 +1254,14 @@ impl App {
             || self.preview.is_some()
             || config.contact().is_none()
             || !self.importer.due(config.pob_import_minutes)
-            // A plan open on the build: the import waits (it would bring
-            // the game's state in under it).
-            || self.calc.plan_open()
+            // A plan on the build: the import waits (it would bring the
+            // game's state in under it), whether open in the helper or
+            // kept from an earlier run and not loaded yet.
+            || crate::pob_calc::import_waits(
+                self.calc.plan_open(),
+                &self.paths.cache_dir.join("pob-calc"),
+                self.pob.path(),
+            )
         {
             return;
         }

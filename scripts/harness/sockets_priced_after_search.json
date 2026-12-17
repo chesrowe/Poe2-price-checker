@@ -1,0 +1,15 @@
+{
+  "about": "Searching at once, while poe.ninja is still asked for the runes' prices (slow here), doesn't stop that: the runes are priced all the same. Before, Search stopped the check's task and the runes' prices spun on for good. Seventh audit, finding 4.",
+  "steps": [
+    {"config": {"wait_for_search": true}},
+    {"mock": {"faults": [{"on": "/poe2/api/economy/", "delay_ms": 1500, "times": 20}]}},
+    {"price": "../../fixtures/items/ee2_bow_three_augments.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "planned"}},
+    {"expect_state": {"path": "/panel/sockets/prices/0", "exists": false}},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"wait_ms": 9000},
+    {"expect_state": {"path": "/panel/sockets/prices/0", "exists": true}}
+  ]
+}

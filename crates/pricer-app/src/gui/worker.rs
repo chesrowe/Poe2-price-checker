@@ -345,7 +345,7 @@ impl Worker {
                     worker.send(ToUi::ItemArt { id, art: None });
                 }
                 worker.send(ToUi::Planned { id, plan });
-                worker.socket_prices(&pricer, id, &socketables).await;
+                worker.price_sockets(pricer, id, socketables);
             });
             return;
         }
@@ -364,17 +364,22 @@ impl Worker {
                 }
             }
             worker.send(ToUi::Checked { id, result });
-            worker.socket_prices(&pricer, id, &socketables).await;
+            worker.price_sockets(pricer, id, socketables);
         });
     }
 
-    /// Prices the socketables found in the check `id`'s item, if any.
-    async fn socket_prices(&self, pricer: &Pricer, id: u64, names: &[String]) {
+    /// Prices the socketables found in the check `id`'s item, if any, in
+    /// a task of its own: a search the panel starts meanwhile (which stops
+    /// the check's task) must not leave them unpriced for good.
+    fn price_sockets(self: &Arc<Self>, pricer: Arc<Pricer>, id: u64, names: Vec<String>) {
         if names.is_empty() {
             return;
         }
-        let prices = pricer.socketable_prices(names).await;
-        self.send(ToUi::SocketPrices { id, prices });
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let prices = pricer.socketable_prices(&names).await;
+            worker.send(ToUi::SocketPrices { id, prices });
+        });
     }
 
     /// Prices the crafting simulator's item, beside the panel's check
