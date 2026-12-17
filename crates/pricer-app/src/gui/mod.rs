@@ -4723,6 +4723,8 @@ impl Placed {
             } else {
                 win::window_size(window).unwrap_or((540, 620))
             };
+            // A size saved before the window's least size grew.
+            size = (size.0.max(min.0), size.1.max(min.1));
             let area = win::work_area_at(x, y).or_else(|| win::work_area_of(window));
             let at = match area {
                 Some(area) => {

@@ -230,7 +230,8 @@ fn gem_colour(colour: Option<&str>) -> Color32 {
     }
 }
 
-pub const MIN_SIZE: [f32; 2] = [640.0, 360.0];
+/// Wide enough for the support gems beside the groups.
+pub const MIN_SIZE: [f32; 2] = [1000.0, 360.0];
 
 pub fn window(
     ctx: &egui::Context,
@@ -448,19 +449,27 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: 
         .get(s.selected)
         .is_some_and(SkillGroup::editable);
     let mut put = None;
-    ui.columns(2, |cols| {
+    // Wide: the support gems beside the groups; narrow (the harness's
+    // panel): below them.
+    let wide = ui.available_width() >= 1000.0;
+    let mut supports = |ui: &mut Ui| {
         egui::ScrollArea::vertical()
             .id_salt("pob-skills-supports")
             .max_height(height)
             .auto_shrink([false, true])
-            .show(&mut cols[1], |ui| {
+            .show(ui, |ui| {
                 put = super::gems::contents(ui, g, f32::INFINITY, editable);
             });
-        let ui = &mut cols[0];
-        // Both ways: a gem row wider than its half scrolls, never spills
-        // into the support gems beside it.
-        egui::ScrollArea::both()
-            .id_salt("pob-skills-groups")
+    };
+    let mut groups = |ui: &mut Ui| {
+        // Beside the supports, both ways: a gem row wider than its half
+        // scrolls, never spills into them.
+        let area = if wide {
+            egui::ScrollArea::both()
+        } else {
+            egui::ScrollArea::vertical()
+        };
+        area.id_salt("pob-skills-groups")
             .max_height(height)
             .auto_shrink([false, true])
             .show(ui, |ui| {
@@ -586,7 +595,17 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: 
                     s.picked = true;
                 }
             });
-    });
+    };
+    if wide {
+        ui.columns(2, |cols| {
+            supports(&mut cols[1]);
+            groups(&mut cols[0]);
+        });
+    } else {
+        groups(ui);
+        super::look::separator(ui);
+        supports(ui);
+    }
     if let Some(c) = put {
         change(c);
     }
