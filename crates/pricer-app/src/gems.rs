@@ -36,7 +36,14 @@ pub fn run(req: Request) -> Result<()> {
         );
     }
     let started = std::time::Instant::now();
-    let info = calc.gems(main, None)?;
+    // The build's kept skill rotation: its DPS with the most promising
+    // gems is a stat to rank by too (`--rank RotationDPS`).
+    let kept = crate::rotation::read_kept(&crate::rotation::store(&req.cache_dir));
+    let rotation = kept
+        .builds
+        .get(&crate::rotation::build_key(&path))
+        .filter(|r| !r.steps.is_empty());
+    let info = calc.gems_with_rotation(main, None, &build, rotation)?;
     let tries: usize = info.candidates.iter().map(|c| c.tries.len()).sum();
     eprintln!(
         "PoB tried {} support gems ({tries} places) in {:.1}s",

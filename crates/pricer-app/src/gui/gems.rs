@@ -307,10 +307,19 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, editable: bool) -> Optio
             .response
             .on_hover_text(
                 "Damage: your skill's DPS. Below the line, any stat Path of Building counts \
-                 that some support gem changes, such as Poison DPS or Bleed DPS.",
+                 that some support gem changes, such as Poison DPS or Bleed DPS, and your \
+                 Skill rotation's DPS when the rotation uses this skill.",
             );
         if g.by != before {
             g.keep = Some(g.by.word().to_owned());
+        }
+        if g.by == RankBy::Stat(gems::ROTATION_DPS.to_owned()) {
+            ui.label(RichText::new("(?)").color(MUTED))
+                .on_hover_text(format!(
+                    "Your Skill rotation's DPS with each gem in place, worked out again for the \
+                 {} gems that add most to the skill itself (others show 0)",
+                    gems::ROTATION_SHORTLIST
+                ));
         }
         ui.label("put");
         let place_text = |place: Place| match place {

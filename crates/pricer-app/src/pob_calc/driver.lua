@@ -3837,6 +3837,40 @@ function ops.rotation(req)
 	end
 	local answers = setmetatable({}, { __jsontype = "array" })
 	local unknown = {}
+	-- A support gem tried in a place (the support gem list's rotation
+	-- ranking): put there for the whole rotation, then taken back. With no
+	-- gem named, the gem in that place is turned off instead.
+	local with_list, with_at, with_old, with_off
+	if type(req.with) == "table" and (req.with.gem or "") == "" then
+		local g = b.skillsTab.socketGroupList[tonumber(req.with.group) or 0]
+		with_off = g and g.gemList[tonumber(req.with.target) or 0]
+		if not with_off then error("no gem in that place to turn off", 0) end
+		with_old = with_off.enabled
+		with_off.enabled = false
+		b.buildFlag = true
+	elseif type(req.with) == "table" then
+		local g = b.skillsTab.socketGroupList[tonumber(req.with.group) or 0]
+		local gemData
+		for _, gd in pairs((b.data or data).gems) do
+			if gd.name == req.with.gem and gd.grantedEffect and gd.grantedEffect.support then
+				gemData = gd
+				break
+			end
+		end
+		if not g then error("the build has no skill group " .. tostring(req.with.group), 0) end
+		if not gemData then error("Path of Building has no support gem " .. tostring(req.with.gem), 0) end
+		local ok_level, level = pcall(b.skillsTab.ProcessGemLevel, b.skillsTab, gemData)
+		with_list, with_at = g.gemList, tonumber(req.with.target) or (#g.gemList + 1)
+		with_old = with_list[with_at]
+		with_list[with_at] = {
+			level = (ok_level and tonumber(level)) or gemData.naturalMaxLevel or 1,
+			quality = 0, count = 1, enabled = true,
+			enableGlobal1 = true, enableGlobal2 = true,
+			gemId = gemData.id, nameSpec = gemData.name,
+			skillId = gemData.grantedEffectId, gemData = gemData,
+		}
+		b.buildFlag = true
+	end
 	quiet_hooks.extra_ailments = true
 	local ok, err = pcall(function()
 		for i, step in ipairs(req.steps or {}) do
@@ -3880,6 +3914,8 @@ function ops.rotation(req)
 		end
 	end)
 	quiet_hooks.extra_ailments = nil
+	if with_list then with_list[with_at] = with_old end
+	if with_off then with_off.enabled = with_old end
 	tab:BuildModList()
 	b.buildFlag = true
 	local main = before_main
