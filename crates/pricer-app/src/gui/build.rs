@@ -1,0 +1,427 @@
+//! The Build window: Path of Building's Notes tab and the sharing part of
+//! its Import/Export tab, for the character being played. The notes are
+//! the build's, kept at once (or with the open plan), as Configuration
+//! is. "Build code" is PoB's own code for the build as the app has it
+//! (plan included); "Share" sends that code to pobb.in or poe.ninja, as
+//! PoB's own "Share" does, and gives the link. Nothing leaves the PC
+//! until Share is pressed.
+//!
+//! The window asks; the app does: [`BuildWindow::take_asks`] are the
+//! helper's jobs, [`BuildWindow::take_sets`] the notes saved,
+//! [`BuildWindow::take_share`] a code to share and
+//! [`BuildWindow::take_open`] a link to open; the answers come back
+//! through [`BuildWindow::answered`], [`BuildWindow::set_answered`] and
+//! [`BuildWindow::shared`].
+
+use eframe::egui::{self, RichText, Ui};
+use pricer_core::pob::{Change, NotesInfo};
+use pricer_net::pob_share::ShareSite;
+use serde_json::{Value, json};
+
+use super::panel::{BAD, MUTED};
+use crate::pob_calc::{TraderAnswer, TraderAsk};
+
+pub const WINDOW_TITLE: &str = "Build";
+
+/// The bit set in the id of this window's helper jobs (with
+/// [`crate::pob_calc::TRADER`], so none replaces another's).
+pub const BUILD: u64 = 1 << 52;
+
+pub struct BuildWindow {
+    pub open: bool,
+    notes: Option<Result<NotesInfo, String>>,
+    asking: Option<u64>,
+    asking_code: Option<u64>,
+    next: u64,
+    asks: Vec<(u64, TraderAsk)>,
+    /// The notes as typed, and as the build had them when typing began.
+    draft: String,
+    held: String,
+    sets: Vec<Change>,
+    /// Notes saves sent and not yet answered.
+    pub setting: usize,
+    pub failed: Option<String>,
+    pub problem: Option<String>,
+    stale: bool,
+    pub whose: Option<String>,
+    pub mismatch: Option<String>,
+    /// PoB's build code, once made, and the site to share it on.
+    code: Option<Result<String, String>>,
+    site: ShareSite,
+    share: Option<(ShareSite, String)>,
+    pub sharing: bool,
+    link: Option<Result<String, String>>,
+    open_link: Option<String>,
+    /// A text box has the keyboard (the window takes it from the game
+    /// while one is typed in), and whether it was given it.
+    pub typing: bool,
+    pub keyboard: bool,
+}
+
+impl BuildWindow {
+    pub fn new() -> BuildWindow {
+        BuildWindow {
+            open: false,
+            notes: None,
+            asking: None,
+            asking_code: None,
+            next: 0,
+            asks: Vec::new(),
+            draft: String::new(),
+            held: String::new(),
+            sets: Vec::new(),
+            setting: 0,
+            failed: None,
+            problem: None,
+            stale: false,
+            whose: None,
+            mismatch: None,
+            code: None,
+            site: ShareSite::PobbIn,
+            share: None,
+            sharing: false,
+            link: None,
+            open_link: None,
+            typing: false,
+            keyboard: false,
+        }
+    }
+
+    fn ask(&mut self, ask: TraderAsk) -> u64 {
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | BUILD | self.next;
+        self.asks.push((id, ask));
+        id
+    }
+
+    pub fn refresh(&mut self) {
+        if self.asking.is_none() {
+            self.asking = Some(self.ask(TraderAsk::Notes));
+        }
+    }
+
+    pub fn wants_info(&self) -> bool {
+        self.notes.is_none() && self.asking.is_none() && self.problem.is_none()
+    }
+
+    /// The build was saved, switched, or its plan changed: the notes are
+    /// asked again; a code made before is the old build's.
+    pub fn build_changed(&mut self) {
+        self.stale = self.asking.is_some();
+        self.code = None;
+        self.link = None;
+        if self.open {
+            self.refresh();
+        } else {
+            self.notes = None;
+        }
+    }
+
+    pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
+        std::mem::take(&mut self.asks)
+    }
+
+    pub fn take_sets(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.sets)
+    }
+
+    pub fn take_share(&mut self) -> Option<(ShareSite, String)> {
+        self.share.take()
+    }
+
+    pub fn take_open(&mut self) -> Option<String> {
+        self.open_link.take()
+    }
+
+    /// The notes were saved (or weren't).
+    pub fn set_answered(&mut self, answer: &Result<TraderAnswer, String>) {
+        self.setting = self.setting.saturating_sub(1);
+        self.failed = answer.as_ref().err().cloned();
+    }
+
+    /// The share's link, or why there's none.
+    pub fn shared(&mut self, link: Result<String, String>) {
+        self.sharing = false;
+        self.link = Some(link);
+    }
+
+    pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if self.asking_code == Some(id) {
+            self.asking_code = None;
+            self.code = Some(match answer {
+                Ok(TraderAnswer::BuildCode(code)) => Ok(code),
+                Ok(other) => Err(format!("unexpected answer {other:?}")),
+                Err(e) => Err(e),
+            });
+            return;
+        }
+        if self.asking != Some(id) {
+            return;
+        }
+        self.asking = None;
+        if std::mem::take(&mut self.stale) {
+            if self.open {
+                self.refresh();
+            }
+            return;
+        }
+        self.notes = Some(match answer {
+            Ok(TraderAnswer::Notes(info)) => {
+                // What's typed and not saved stays; else the build's own.
+                if self.draft == self.held {
+                    self.draft.clone_from(&info.text);
+                }
+                self.held.clone_from(&info.text);
+                Ok(info)
+            }
+            Ok(other) => Err(format!("unexpected answer {other:?}")),
+            Err(e) => Err(e),
+        });
+    }
+
+    pub fn settled(&self) -> bool {
+        self.asking.is_none()
+            && self.asking_code.is_none()
+            && self.asks.is_empty()
+            && self.sets.is_empty()
+            && self.setting == 0
+            && !self.sharing
+            && self.share.is_none()
+            && !(self.open && self.notes.is_none() && self.problem.is_none())
+    }
+
+    /// The window's state, for the harness.
+    pub fn state(&self) -> Value {
+        let mut v = json!({
+            "open": self.open,
+            "asking": self.asking.is_some(),
+            "setting": self.setting,
+            "failed": self.failed,
+            "problem": self.problem,
+            "whose": self.whose,
+            "draft": self.draft,
+            "site": self.site.label(),
+            "sharing": self.sharing,
+        });
+        match &self.notes {
+            Some(Ok(n)) => {
+                v["notes"] = json!(n.text);
+                v["planned"] = json!(n.edits.unsaved);
+            }
+            Some(Err(e)) => v["error"] = json!(e),
+            None => {}
+        }
+        match &self.code {
+            Some(Ok(code)) => v["code"] = json!(code),
+            Some(Err(e)) => v["code_error"] = json!(e),
+            None => {}
+        }
+        match &self.link {
+            Some(Ok(link)) => v["link"] = json!(link),
+            Some(Err(e)) => v["link_error"] = json!(e),
+            None => {}
+        }
+        v
+    }
+}
+
+pub const MIN_SIZE: [f32; 2] = [420.0, 360.0];
+
+pub fn window(ctx: &egui::Context, b: &mut BuildWindow) -> Option<super::title_bar::Hold> {
+    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
+        .with_title(WINDOW_TITLE)
+        .with_always_on_top()
+        // The game keeps the keyboard (but while a box is typed in).
+        .with_active(false)
+        .with_inner_size([520.0, 560.0])
+        .with_min_inner_size(MIN_SIZE);
+    let ((), hold) = super::title_bar::app_moved(ctx, || {
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("pob_build"),
+            builder,
+            |ui, _class| {
+                if super::title_bar::show(ui, WINDOW_TITLE)
+                    || ui.ctx().input(|i| i.viewport().close_requested())
+                {
+                    b.open = false;
+                    return;
+                }
+                egui::CentralPanel::default().show(ui, |ui| {
+                    super::look::across(ui, |ui| contents(ui, b, f32::INFINITY))
+                });
+                super::title_bar::resize_edges(ui);
+                b.typing = ui.ctx().text_edit_focused();
+            },
+        )
+    });
+    hold
+}
+
+pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
+    if let Some(problem) = &b.problem {
+        ui.colored_label(BAD, problem);
+        return;
+    }
+    let notes = match &b.notes {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Path of Building is reading your build...");
+            });
+            return;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            if ui.button("Try again").clicked() {
+                b.notes = None;
+                b.refresh();
+            }
+            return;
+        }
+        Some(Ok(notes)) => notes.clone(),
+    };
+    ui.horizontal_wrapped(|ui| {
+        if let Some(whose) = &b.whose {
+            ui.label(RichText::new(format!("Path of Building's build for {whose}.")).color(MUTED));
+        }
+        if b.asking.is_some() || b.setting > 0 {
+            ui.spinner();
+        }
+    });
+    if let Some(m) = &b.mismatch {
+        ui.colored_label(BAD, m);
+    }
+    if let Some(e) = &b.failed {
+        ui.colored_label(BAD, format!("Not done: {e}"));
+    }
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.label(RichText::new("Share the build").strong());
+            ui.label(
+                RichText::new(if notes.edits.unsaved {
+                    "As the app has it, planned changes included."
+                } else {
+                    "PoB's build code: paste it into Path of Building's Import."
+                })
+                .small()
+                .color(MUTED),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(b.asking_code.is_none(), egui::Button::new("Build code"))
+                    .on_hover_text("Path of Building's code for this build (Generate)")
+                    .clicked()
+                {
+                    b.link = None;
+                    b.asking_code = Some(b.ask(TraderAsk::BuildCode));
+                }
+                if b.asking_code.is_some() {
+                    ui.spinner();
+                }
+            });
+            let mut copy: Option<String> = None;
+            match &b.code {
+                Some(Ok(code)) => {
+                    let mut shown = code.as_str();
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            // Monospace: the game's small caps hide the code's case.
+                            egui::TextEdit::singleline(&mut shown)
+                                .font(egui::TextStyle::Monospace)
+                                .desired_width(ui.available_width() - 60.0),
+                        );
+                        if ui.small_button("Copy").clicked() {
+                            copy = Some(code.clone());
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Share on");
+                        egui::ComboBox::from_id_salt("pob-build-site")
+                            .selected_text(b.site.label())
+                            .show_ui(ui, |ui| {
+                                for site in ShareSite::ALL {
+                                    ui.selectable_value(&mut b.site, site, site.label());
+                                }
+                            });
+                        if ui
+                            .add_enabled(!b.sharing, egui::Button::new("Share"))
+                            .on_hover_text(
+                                "Send the code to the site for a link anyone can open \
+                                 (the build is public there)",
+                            )
+                            .clicked()
+                        {
+                            b.sharing = true;
+                            b.link = None;
+                            b.share = Some((b.site, code.clone()));
+                        }
+                        if b.sharing {
+                            ui.spinner();
+                        }
+                    });
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+                }
+                None => {}
+            }
+            match &b.link {
+                Some(Ok(link)) => {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.link(link).clicked() {
+                            b.open_link = Some(link.clone());
+                        }
+                        if ui.small_button("Copy link").clicked() {
+                            copy = Some(link.clone());
+                        }
+                    });
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(BAD, format!("Not shared: {e}"));
+                }
+                None => {}
+            }
+            if let Some(text) = copy {
+                ui.ctx().copy_text(text);
+            }
+            super::look::separator(ui);
+            ui.label(RichText::new("Notes").strong());
+            ui.label(
+                RichText::new(
+                    "The build's notes, as Path of Building's Notes tab has them \
+                     (^xRRGGBB colours a line from there on). Saved with the build.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut b.draft)
+                    .desired_rows(10)
+                    .desired_width(f32::INFINITY),
+            );
+            let changed = b.draft != b.held;
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(changed && b.setting == 0, egui::Button::new("Save notes"))
+                    .clicked()
+                {
+                    b.failed = None;
+                    b.sets.push(Change::Notes {
+                        text: b.draft.clone(),
+                    });
+                }
+                if changed && ui.small_button("Back to the build's").clicked() {
+                    b.draft.clone_from(&b.held);
+                }
+            });
+            if !b.held.trim().is_empty() {
+                ui.collapsing("As PoB shows them", |ui| {
+                    for line in b.held.lines() {
+                        ui.label(super::sheet::coloured(ui, line));
+                    }
+                });
+            }
+        });
+}

@@ -1046,6 +1046,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       right-click switches an allocated one; typing in Find works in
       game.
 
+### Build window (notes, build code, share)
+
+- [ ] (Harness, `build_window`) On the fixture build: its notes; Build
+      code makes PoB's code; Share on the pobb.in stand-in gives its link;
+      notes saved during a plan go with the plan. Needs PoB.
+- [ ] On your own character: the code pasted into Path of Building's
+      Import (Import from code) gives the same build; Share on pobb.in and
+      on poe.ninja each give a link that opens the build there; notes
+      saved show in PoB's Notes tab.
+
 ### Support gems (the skill gem planner)
 
 - [ ] In game: the Support gems and Next passives windows move by their

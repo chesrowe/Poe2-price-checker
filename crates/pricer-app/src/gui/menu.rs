@@ -52,6 +52,7 @@ pub enum Entry {
     Skills,
     Items,
     Tree,
+    Build,
     Trader,
     Craft,
     Passives,
@@ -61,7 +62,7 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 13] = [
+    pub const ALL: [Entry; 14] = [
         Entry::Market,
         Entry::Campaign,
         Entry::Sheet,
@@ -70,6 +71,7 @@ impl Entry {
         Entry::Skills,
         Entry::Items,
         Entry::Tree,
+        Entry::Build,
         Entry::Trader,
         Entry::Craft,
         Entry::Passives,
@@ -87,6 +89,7 @@ impl Entry {
             Entry::Skills => "Skills (PoB)",
             Entry::Items => "Items (PoB)",
             Entry::Tree => "Passive tree (PoB)",
+            Entry::Build => "Build (PoB)",
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
             Entry::Passives => "Next passives",
@@ -105,6 +108,10 @@ impl Entry {
             Entry::Items => {
                 "Path of Building's Items tab for the character you're playing: \
                  try other items in each slot, as a plan"
+            }
+            Entry::Build => {
+                "The build's notes, Path of Building's build code, and a pobb.in or \
+                 poe.ninja link to share it"
             }
             Entry::Tree => {
                 "Path of Building's passive tree for the character you're playing: \

@@ -113,6 +113,8 @@ pub enum ToUi {
     InstallFailed(String),
     /// What the releases an update brought changed, newest first.
     ReleaseNotes(Vec<pricer_core::update::Notes>),
+    /// A build shared (the Build window's Share): its link, or why not.
+    Shared(Result<String, String>),
     /// What run `run` of live alert `alert`'s socket said.
     Live {
         alert: u64,
@@ -684,6 +686,30 @@ impl Worker {
     /// Asks GitHub (one request) what the releases after `from` up to `to`
     /// changed, for the "Updated to" notice. A failure only leaves the
     /// notice without them.
+    /// Shares PoB's build `code` on `site` (as PoB's Share does); the link
+    /// comes back as [`ToUi::Shared`]. `POE2_PRICER_SHARE_URL` points it at
+    /// a stand-in.
+    pub fn share_build(
+        self: &Arc<Self>,
+        contact_email: String,
+        site: pricer_net::pob_share::ShareSite,
+        code: String,
+    ) {
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let base =
+                std::env::var("POE2_PRICER_SHARE_URL").unwrap_or_else(|_| site.base().to_owned());
+            let link = pricer_net::pob_share::share(&contact_email, site, &base, &code)
+                .await
+                .map_err(|e| e.to_string());
+            match &link {
+                Ok(link) => tracing::info!(%link, "the build shared"),
+                Err(e) => tracing::warn!(error = %e, "the build not shared"),
+            }
+            worker.send(ToUi::Shared(link));
+        });
+    }
+
     pub fn release_notes(
         self: &Arc<Self>,
         contact_email: String,

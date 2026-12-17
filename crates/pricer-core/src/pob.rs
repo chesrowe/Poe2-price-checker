@@ -810,6 +810,8 @@ pub enum Change {
     },
     /// Unallocate a passive and the passives that hang from it.
     Dealloc { node: u32 },
+    /// The build's notes (PoB's Notes tab), its colour codes kept.
+    Notes { text: String },
     /// A Configuration setting by PoB's name (`enemyIsBoss`...): a number,
     /// on/off, a choice's value or text; `None` for PoB's default.
     Config {
@@ -866,6 +868,15 @@ pub struct CustomModGroup {
     pub enabled: bool,
     /// One mod per line, as PoB reads an item's.
     pub text: String,
+}
+
+/// PoB's Notes tab: the build's notes, and the edits held.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotesInfo {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub edits: Edits,
 }
 
 /// The edits held in PoB's copy of the build.

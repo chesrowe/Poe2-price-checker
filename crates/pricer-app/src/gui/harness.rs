@@ -35,6 +35,7 @@
 //!   "skills",                         // the Skills window, in the panel
 //!   "items",                          // the Items window, in the panel
 //!   "pob_tree",                       // the passive tree window, in the panel
+//!   "build_window",                   // the Build window (notes, code, share), in the panel
 //!   {"client_log": ["Hero (Ranger) is now level 2"]},
 //!   {"pob_plan": {"kind": "level", "level": 1}},  // or "undo", "redo", "save", "drop"
 //!                                     // lines added to the game's log the app follows
@@ -232,6 +233,8 @@ pub enum Step {
     Items,
     /// The passive tree window, drawn in the panel.
     PobTree,
+    /// The Build window, drawn in the panel.
+    BuildWindow,
     /// Appends lines to the game's log the campaign tracker follows (the
     /// file `POE2_PRICER_CLIENT_LOG` names, as `harness_mock.py` sets it;
     /// refused without it). A line without a date gets the game's prefix:
@@ -1292,6 +1295,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::BuildWindow => {
+                app.build_win.open = true;
+                app.open = Some(Open::new(0, None, Content::Build, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::PobTree => {
                 app.pob_tree.open = true;
                 app.open = Some(Open::new(0, None, Content::Tree, self.anchor()));
@@ -2035,6 +2044,7 @@ fn ready(app: &App) -> bool {
         Content::Skills => app.skills.settled(),
         Content::Items => app.items.settled(),
         Content::Tree => app.pob_tree.settled(),
+        Content::Build => app.build_win.settled(),
         Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }
@@ -2109,6 +2119,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Skills => json!({ "kind": "skills" }),
             Content::Items => json!({ "kind": "items" }),
             Content::Tree => json!({ "kind": "pob_tree" }),
+            Content::Build => json!({ "kind": "build_window" }),
             Content::Settings => json!({ "kind": "settings" }),
             Content::Notice {
                 text, url, notes, ..
@@ -2230,6 +2241,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "skills": app.skills.state(),
         "items": app.items.state(),
         "pob_tree": app.pob_tree.state(),
+        "build_window": app.build_win.state(),
         // Whether the game's tooltip art is drawn (game_look, extracted).
         "game_look": { "art": app.look.is_some() },
         // The UI scale in place (1.0 = 100%).
