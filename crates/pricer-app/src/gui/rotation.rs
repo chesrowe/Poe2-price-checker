@@ -379,12 +379,15 @@ const LASTS_CHOICES: &[Lasts] = &[
 /// it lasts, and one to add. True if anything changed.
 fn effects_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
     let mut changed = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(18.0);
-        ui.label(RichText::new("Then:").color(MUTED))
-            .on_hover_text("What this step leaves for the steps after it");
-        let mut gone = None;
-        for (e, effect) in step.effects.iter_mut().enumerate() {
+    // One line per effect, so a long list never wraps a name away from its
+    // dropdown.
+    let mut gone = None;
+    for (e, effect) in step.effects.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            let then = if e == 0 { "Then:" } else { "and:" };
+            ui.label(RichText::new(then).color(MUTED))
+                .on_hover_text("What this step leaves for the steps after it");
             ui.label(setting_label(&effect.setting));
             egui::ComboBox::from_id_salt(("rotation-lasts", i, e))
                 .selected_text(effect.lasts.label())
@@ -403,10 +406,17 @@ fn effects_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
             {
                 gone = Some(e);
             }
-        }
-        if let Some(e) = gone {
-            step.effects.remove(e);
-            changed = true;
+        });
+    }
+    if let Some(e) = gone {
+        step.effects.remove(e);
+        changed = true;
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(18.0);
+        if step.effects.is_empty() {
+            ui.label(RichText::new("Then:").color(MUTED))
+                .on_hover_text("What this step leaves for the steps after it");
         }
         egui::ComboBox::from_id_salt(("rotation-effect-add", i))
             .selected_text("leaves...")
