@@ -661,6 +661,8 @@ fn always(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         }
     }
     if changed {
+        // The passive found is on the list now: the search starts over.
+        o.find.clear();
         o.set_always(ids);
     }
 }
