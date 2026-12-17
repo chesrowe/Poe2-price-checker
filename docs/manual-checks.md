@@ -1033,6 +1033,19 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       goes on in the slot picked, and the Character window shows the
       change; hovering a "Wear..." item shows what it would change.
 
+### Passive tree window (PoB's tree)
+
+- [ ] (Harness, `pob_tree`) On the fixture build: the tree is laid out
+      with nothing allocated; Fast Acting Toxins found and shown, hovered
+      for PoB's tooltip (16 points to node); a click plans 16 passives,
+      Drop plan takes them back. Needs PoB.
+- [ ] On your own character: the allocated passives match PoB's tree;
+      dragging and the mouse wheel move and zoom smoothly; a planned
+      passive changes the Character window's numbers as PoB does;
+      attribute passives get what "Attributes give" says, and a
+      right-click switches an allocated one; typing in Find works in
+      game.
+
 ### Support gems (the skill gem planner)
 
 - [ ] In game: the Support gems and Next passives windows move by their

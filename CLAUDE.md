@@ -89,6 +89,7 @@ crates/
     pob_config.rs                      the Configuration window: PoB's options as it shows them
     pob_skills.rs                      the Skills window: socket groups, gems, gems PoB knows
     pob_items.rs                       the Items window: slots, the build's items
+    pob_tree.rs                        the passive tree window: PoB's layout, what's allocated
     price.rs                           currency Rates, listing Summary
     estimate.rs                        the sell-price estimate and its confidence
     drivers.rs                         mods the dearer listings have
@@ -164,7 +165,8 @@ crates/
                                        the Market window; sheet.rs: the Character window
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
-                                       window; items.rs: the Items window;
+                                       window; items.rs: the Items window; tree.rs:
+                                       the passive tree window (a painted canvas);
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; craft.rs:

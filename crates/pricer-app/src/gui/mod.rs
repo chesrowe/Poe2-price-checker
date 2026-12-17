@@ -32,6 +32,7 @@ mod skills;
 mod textures;
 mod title_bar;
 mod trader;
+mod tree;
 mod win;
 mod worker;
 
@@ -215,6 +216,7 @@ struct MenuIds {
     pob_config: MenuId,
     skills: MenuId,
     items: MenuId,
+    pob_tree: MenuId,
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
@@ -323,6 +325,12 @@ struct App {
     items_iconed: bool,
     items_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     items_window: Placed,
+    /// The passive tree window: PoB's tree for the character playing
+    /// (changes are a plan until saved).
+    pob_tree: tree::Tree,
+    pob_tree_iconed: bool,
+    pob_tree_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    pob_tree_window: Placed,
     /// The tree's state last followed: the window opens and closes only
     /// when it changes, so it can still be opened and closed by hand.
     tree_was_open: bool,
@@ -455,6 +463,7 @@ impl App {
                 pob_config: none(),
                 skills: none(),
                 items: none(),
+                pob_tree: none(),
                 settings: none(),
                 reload: none(),
                 logs: none(),
@@ -543,6 +552,10 @@ impl App {
             items_iconed: false,
             items_build: None,
             items_window: Placed::default(),
+            pob_tree: tree::Tree::new(),
+            pob_tree_iconed: false,
+            pob_tree_build: None,
+            pob_tree_window: Placed::default(),
             tree_was_open: false,
             checked_items: CheckedItems::default(),
             session,
@@ -1088,6 +1101,8 @@ impl App {
             self.skills.open = !self.skills.open;
         } else if *id == self.menu.items {
             self.items.open = !self.items.open;
+        } else if *id == self.menu.pob_tree {
+            self.pob_tree.open = !self.pob_tree.open;
         }
     }
 
@@ -1398,6 +1413,16 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Tree) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(tree::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            tree::contents(ui, &mut self.pob_tree, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Items) {
@@ -2103,12 +2128,16 @@ impl eframe::App for App {
                 if id & items::ITEMS != 0 {
                     self.items.edit_answered(&answer);
                 }
+                if id & tree::TREE != 0 {
+                    self.pob_tree.edit_answered(&answer);
+                }
                 // The Character window shows the build as it now is.
                 self.sheet.build_changed();
                 self.calcs.build_changed();
                 self.pob_config.build_changed();
                 self.skills.build_changed();
                 self.items.build_changed();
+                self.pob_tree.build_changed();
                 // Done: the open panel compares again.
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id & !PLAN) {
                     match answer {
@@ -2123,7 +2152,9 @@ impl eframe::App for App {
                 }
                 continue;
             }
-            if id & items::ITEMS != 0 {
+            if id & tree::TREE != 0 {
+                self.pob_tree.answered(id, answer);
+            } else if id & items::ITEMS != 0 {
                 self.items.answered(id, answer);
             } else if id & skills::SKILLS != 0 {
                 self.skills.answered(id, answer);
@@ -2230,6 +2261,7 @@ impl eframe::App for App {
                     Content::PobConfig => self.pob_config.settled(),
                     Content::Skills => self.skills.settled(),
                     Content::Items => self.items.settled(),
+                    Content::Tree => self.pob_tree.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -2262,6 +2294,7 @@ impl eframe::App for App {
         self.show_pob_config(&ctx);
         self.show_skills(&ctx);
         self.show_items(&ctx);
+        self.show_pob_tree(&ctx);
 
         self.show_settings(&ctx);
     }
@@ -2984,6 +3017,121 @@ impl App {
         }
     }
 
+    /// The passive tree window, while open (in the panel for a harness run):
+    /// asked again when the build is saved, switched or planned on; its
+    /// changes go to the build's plan.
+    fn show_pob_tree(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        self.pob_tree.configure(&config);
+        if let Some(skill) = self.pob_tree.picked_skill.take() {
+            self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+        }
+        for ask in self.pob_tree.take_edits() {
+            if self.ask_plan(tree::TREE, ask) {
+                self.pob_tree.editing += 1;
+            } else {
+                self.pob_tree.failed = Some("no Path of Building build".into());
+            }
+        }
+        if !self.pob_tree.open {
+            self.pob_tree_iconed = false;
+            if std::mem::take(&mut self.pob_tree.keyboard)
+                && let Some(game) = self.game
+            {
+                win::activate(game);
+            }
+        } else {
+            let build = self.pob.current(&config.pob_build);
+            match (build, self.pob.path().map(std::path::Path::to_owned)) {
+                (Some(b), Some(path)) => {
+                    self.pob_tree.problem = None;
+                    let (whose, mismatch) = self.whose_build(&b, &path);
+                    self.pob_tree.whose = Some(whose);
+                    self.pob_tree.mismatch = mismatch;
+                    let now = Some((path, self.pob.saved()));
+                    if self.pob_tree_build != now {
+                        let first = self.pob_tree_build.is_none();
+                        self.pob_tree_build = now;
+                        if !first {
+                            self.pob_tree.build_changed();
+                        }
+                    }
+                    if self.pob_tree.wants_info() {
+                        self.pob_tree.refresh();
+                    }
+                }
+                _ => {
+                    self.pob_tree.problem = Some(format!(
+                        "{}: play a character the app can import, save a build in Path of \
+                         Building, or name one in Settings (pob_build).",
+                        self.pob
+                            .problem
+                            .clone()
+                            .unwrap_or_else(|| "No Path of Building build".into())
+                    ));
+                }
+            }
+        }
+        let asks = self.pob_tree.take_asks();
+        if !asks.is_empty() {
+            match self.pob_tree_build.clone() {
+                Some((build, _)) => {
+                    for (id, ask) in asks {
+                        self.calc.ask(crate::pob_calc::Job {
+                            id,
+                            pob_dir: config.pob_dir.clone(),
+                            calc_dir: self.paths.cache_dir.join("pob-calc"),
+                            build: build.clone(),
+                            item: None,
+                            skill: config.pob_skill.clone(),
+                            trader: Some(ask),
+                        });
+                    }
+                }
+                None => {
+                    for (id, _) in asks {
+                        self.pob_tree
+                            .answered(id, Err("no Path of Building build".into()));
+                    }
+                }
+            }
+        }
+        // A preview or harness run shows it in the panel.
+        if !self.pob_tree.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let hold = tree::window(ctx, &mut self.pob_tree);
+        let saved = [
+            config.pob_tree_window_x,
+            config.pob_tree_window_y,
+            config.pob_tree_window_width,
+            config.pob_tree_window_height,
+        ];
+        let min = points_to_pixels(ctx, tree::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.pob_tree_window
+                .keep(self.pob_tree.open, tree::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where the Items window is", |c| {
+                (c.pob_tree_window_x, c.pob_tree_window_y) = (x, y);
+                (c.pob_tree_window_width, c.pob_tree_window_height) = (w, h);
+            });
+        }
+        if self.pob_tree_window.grabbed() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(tree::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard,
+            // but while a passive is looked for.
+            self.keyboard_while_typing(window, self.pob_tree.typing, |me| {
+                &mut me.pob_tree.keyboard
+            });
+            if !self.pob_tree_iconed {
+                self.pob_tree_iconed = win::use_exe_icon(window);
+            }
+        }
+    }
+
     /// The Support gems window, while open (in the panel for a harness
     /// run): asked again when the build is saved.
     fn show_gems(&mut self, ctx: &egui::Context) {
@@ -3565,6 +3713,7 @@ impl App {
                     menu::Entry::PobConfig => (self.pob_config.open, true, 0),
                     menu::Entry::Skills => (self.skills.open, true, 0),
                     menu::Entry::Items => (self.items.open, true, 0),
+                    menu::Entry::Tree => (self.pob_tree.open, true, 0),
                     menu::Entry::Trader => (self.trader.open, true, 0),
                     menu::Entry::Craft => (self.craft.open, self.craft.has_item(), 0),
                     menu::Entry::Passives => (self.passives.open, true, 0),
@@ -3633,6 +3782,10 @@ impl App {
                     self.items.open = true;
                     Content::Items
                 }
+                menu::Entry::Tree => {
+                    self.pob_tree.open = true;
+                    Content::Tree
+                }
                 menu::Entry::Settings => {
                     self.open_settings();
                     Content::Settings
@@ -3655,6 +3808,7 @@ impl App {
             menu::Entry::PobConfig => self.pob_config.open = !self.pob_config.open,
             menu::Entry::Skills => self.skills.open = !self.skills.open,
             menu::Entry::Items => self.items.open = !self.items.open,
+            menu::Entry::Tree => self.pob_tree.open = !self.pob_tree.open,
             menu::Entry::Settings => self.open_settings(),
         }
     }
@@ -4289,6 +4443,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let pob_config = MenuItem::new("Configuration (PoB)", true, None);
     let skills = MenuItem::new("Skills (PoB)", true, None);
     let items = MenuItem::new("Items (PoB)", true, None);
+    let pob_tree = MenuItem::new("Passive tree (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
@@ -4305,6 +4460,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &pob_config,
         &skills,
         &items,
+        &pob_tree,
         &trader,
         &passives,
         &gems,
@@ -4329,6 +4485,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         pob_config: pob_config.id().clone(),
         skills: skills.id().clone(),
         items: items.id().clone(),
+        pob_tree: pob_tree.id().clone(),
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),

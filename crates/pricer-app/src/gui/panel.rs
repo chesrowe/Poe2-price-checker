@@ -84,6 +84,8 @@ pub enum Content {
     Skills,
     /// The Items window, for a harness run.
     Items,
+    /// The passive tree window, for a harness run.
+    Tree,
     /// The Settings in the panel (only the harness does this).
     Settings,
     /// A word from the app (it was updated), with a link; closes by itself
@@ -437,7 +439,8 @@ pub fn draw(
         | Content::Calcs
         | Content::PobConfig
         | Content::Skills
-        | Content::Items => None,
+        | Content::Items
+        | Content::Tree => None,
         Content::Notice {
             text, url, notes, ..
         } => {
