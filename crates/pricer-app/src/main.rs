@@ -637,6 +637,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     pob_dir: config.pob_dir.clone(),
                     pob_build: config.pob_build.clone(),
                     character: character.unwrap_or(config.pob_character),
+                    // The character the game's log saw playing last, if
+                    // the log can be read.
+                    playing: campaign::playing(&config.game_dir, &paths.cache_dir, None)
+                        .ok()
+                        .flatten(),
                     file,
                     tree: !items_only,
                 };

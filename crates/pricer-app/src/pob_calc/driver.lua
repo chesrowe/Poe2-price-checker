@@ -435,7 +435,10 @@ function ops.load(req)
 	-- paths in the ANSI code page, which can't name every folder); a path
 	-- alone is read here.
 	local xml = req.xml
-	if not xml then
+	-- A new, empty build (a character's first, for an import to fill).
+	if req.new then
+		xml = nil
+	elseif not xml then
 		local f, err = raw_open(req.path, "r")
 		if not f then error("can't read " .. tostring(req.path) .. ": " .. tostring(err), 0) end
 		xml = f:read("*a")
@@ -445,7 +448,7 @@ function ops.load(req)
 	-- ever will here: clear it, or every load after would fail with it.
 	__mainObject__.promptMsg = nil
 	__mainObject__.promptFunc = nil
-	__mainObject__.main:SetMode("BUILD", false, req.name or "", xml)
+	__mainObject__.main:SetMode("BUILD", false, req.name or (req.new and "Unnamed build") or "", xml)
 	runCallback("OnFrame")
 	if __mainObject__.promptMsg then
 		error(prompt_text(__mainObject__.promptMsg), 0)

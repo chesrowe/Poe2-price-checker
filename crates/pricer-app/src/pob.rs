@@ -124,6 +124,46 @@ pub fn load(path: &Path) -> Result<Build> {
     pob::read(&text).with_context(|| path.display().to_string())
 }
 
+/// Where a character's own build is looked for, and a new one made: the
+/// folder the setting names, the folder of the file it names, or PoB's
+/// builds folder when empty.
+pub fn builds_folder(setting: &str) -> Option<PathBuf> {
+    let setting = setting.trim();
+    if setting.is_empty() {
+        return default_folder();
+    }
+    let path = PathBuf::from(setting);
+    if path.is_file() {
+        return path.parent().map(Path::to_owned);
+    }
+    Some(path)
+}
+
+/// The most builds read when looking for a character's own.
+const MAX_READ_THEIRS: usize = 200;
+
+/// A file name for a character's new build in `folder`: `<name>.xml`, or
+/// `<name> (2).xml`... when taken. Characters' names are letters, digits
+/// and underscores; anything else is left out.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn new_build_path(folder: &Path, character: &str) -> PathBuf {
+    let mut stem: String = character
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-' || *c == ' ')
+        .collect();
+    stem = stem.trim().to_owned();
+    if stem.is_empty() {
+        stem = "Character".to_owned();
+    }
+    let mut path = folder.join(format!("{stem}.xml"));
+    let mut n = 2;
+    while path.exists() {
+        path = folder.join(format!("{stem} ({n}).xml"));
+        n += 1;
+    }
+    path
+}
+
 /// The build in use: from a folder, the newest that wears something (a
 /// new empty build doesn't take its place). Each file is read again only
 /// when its modified time changes.
@@ -142,9 +182,57 @@ pub struct Watched {
 }
 
 impl Watched {
+    /// A file read, or why it isn't a build: read again only when its
+    /// modified time changed.
+    fn read_cached(&mut self, path: &Path, modified: SystemTime) -> Result<Arc<Build>, String> {
+        let fresh = self.read.get(path).is_some_and(|(t, _)| *t == modified);
+        if !fresh {
+            let read = match load(path) {
+                Ok(b) => {
+                    tracing::info!(build = %path.display(), "read a Path of Building build");
+                    Ok(Arc::new(b))
+                }
+                Err(e) => {
+                    tracing::warn!(error = format!("{e:#}"), "could not read a PoB build");
+                    Err(format!("{e:#}"))
+                }
+            };
+            self.read.insert(path.to_owned(), (modified, read));
+        }
+        self.read[path].1.clone()
+    }
+
+    /// The newest build in the setting's folder (see [`builds_folder`])
+    /// imported from the character `name`.
+    pub fn theirs(&mut self, setting: &str, name: &str) -> Option<(PathBuf, Arc<Build>)> {
+        let folder = builds_folder(setting)?;
+        let hash = pricer_net::account::character_hash(name);
+        let found = candidates(&folder.to_string_lossy());
+        for (path, modified) in found.into_iter().take(MAX_READ_THEIRS) {
+            if let Ok(build) = self.read_cached(&path, modified)
+                && build
+                    .character_hash
+                    .as_deref()
+                    .is_some_and(|h| h.eq_ignore_ascii_case(&hash))
+            {
+                return Some((path, build));
+            }
+        }
+        None
+    }
+
     /// The build the setting names, as last saved. Cheap when nothing
-    /// changed: a folder listing and the files' modified times.
+    /// changed: a folder listing and the files' modified times. With a
+    /// character playing, their own build comes first, from the folder
+    /// even when the setting names another character's file.
     pub fn current(&mut self, setting: &str) -> Option<Arc<Build>> {
+        if let Some(name) = self.playing.clone().filter(|n| !n.trim().is_empty())
+            && let Some((path, build)) = self.theirs(setting, &name)
+        {
+            self.chosen = Some(path);
+            self.problem = None;
+            return Some(build);
+        }
         let found = candidates(setting);
         if found.is_empty() {
             self.chosen = None;
@@ -164,24 +252,10 @@ impl Watched {
             .filter(|n| !n.trim().is_empty())
             .map(pricer_net::account::character_hash);
         for (path, modified) in found.into_iter().take(MAX_READ) {
-            let fresh = self.read.get(&path).is_some_and(|(t, _)| *t == modified);
-            if !fresh {
-                let read = match load(&path) {
-                    Ok(b) => {
-                        tracing::info!(build = %path.display(), "read a Path of Building build");
-                        Ok(Arc::new(b))
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = format!("{e:#}"), "could not read a PoB build");
-                        Err(format!("{e:#}"))
-                    }
-                };
-                self.read.insert(path.clone(), (modified, read));
-            }
-            let build = match &self.read[&path].1 {
-                Ok(b) => Arc::clone(b),
+            let build = match self.read_cached(&path, modified) {
+                Ok(b) => b,
                 Err(e) => {
-                    problem.get_or_insert(e.clone());
+                    problem.get_or_insert(e);
                     continue;
                 }
             };
@@ -566,6 +640,65 @@ mod tests {
         w.playing = Some("NewWitch".into());
         w.current(folder).unwrap();
         assert_eq!(w.path(), Some(ranger.as_path()));
+    }
+
+    #[test]
+    fn a_file_named_gives_way_to_the_build_of_the_character_playing() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = std::fs::read_to_string(FIXTURE).unwrap();
+        let of = |name: &str| {
+            fixture.replace(
+                "<Import exportParty=\"false\"/>",
+                &format!(
+                    "<Import exportParty=\"false\" lastCharacterHash=\"{}\"/>",
+                    pricer_net::account::character_hash(name)
+                ),
+            )
+        };
+        let shadow = dir.path().join("Poison Shadow.xml");
+        std::fs::write(&shadow, of("PoisonShadow")).unwrap();
+        let ranger = dir.path().join("Bleed Ranger.xml");
+        std::fs::write(&ranger, of("BleedRanger")).unwrap();
+        let named = shadow.to_str().unwrap();
+        let mut w = Watched::default();
+        w.current(named).unwrap();
+        assert_eq!(w.path(), Some(shadow.as_path()));
+        // Another character playing: theirs, from the named file's folder.
+        w.playing = Some("BleedRanger".into());
+        w.current(named).unwrap();
+        assert_eq!(w.path(), Some(ranger.as_path()));
+        assert_eq!(
+            w.theirs(named, "BleedRanger").map(|t| t.0),
+            Some(ranger.clone())
+        );
+        // One with none: the file named, as before.
+        w.playing = Some("NewWitch".into());
+        w.current(named).unwrap();
+        assert_eq!(w.path(), Some(shadow.as_path()));
+        assert!(w.theirs(named, "NewWitch").is_none());
+        // Where a new character's build goes: beside, never over another.
+        assert_eq!(builds_folder(named), Some(dir.path().to_owned()));
+        assert_eq!(
+            builds_folder(dir.path().to_str().unwrap()),
+            Some(dir.path().to_owned())
+        );
+        assert_eq!(
+            new_build_path(dir.path(), "NewWitch"),
+            dir.path().join("NewWitch.xml")
+        );
+        std::fs::write(dir.path().join("NewWitch.xml"), "x").unwrap();
+        assert_eq!(
+            new_build_path(dir.path(), "NewWitch"),
+            dir.path().join("NewWitch (2).xml")
+        );
+        assert_eq!(
+            new_build_path(dir.path(), "../..\\x:y"),
+            dir.path().join("xy.xml")
+        );
+        assert_eq!(
+            new_build_path(dir.path(), "/.."),
+            dir.path().join("Character.xml")
+        );
     }
 
     #[test]

@@ -377,6 +377,26 @@ impl Calc {
         Ok(imported)
     }
 
+    /// A new build named `name` with `character` imported into it, as
+    /// [`Calc::import`] does: the build's text, for the caller to save.
+    pub fn import_new(&mut self, name: &str, character: &Value, tree: bool) -> Result<Imported> {
+        self.loaded = None;
+        self.build = None;
+        self.edits = Edits::default();
+        self.ask(
+            json!({ "op": "load", "new": true, "name": name }),
+            LOAD_TIMEOUT,
+        )?;
+        let v = self.ask(
+            json!({ "op": "import", "character": character, "tree": tree }),
+            LOAD_TIMEOUT,
+        )?;
+        let imported: Imported =
+            serde_json::from_value(v.clone()).context("PoB's import answer")?;
+        self.build = serde_json::from_value(v).ok();
+        Ok(imported)
+    }
+
     /// The Trader's facts: the build's slots and what each wears, and the
     /// stats a search can be told by, for the skill `main`.
     pub fn trader(&mut self, main: Option<SkillAt>) -> Result<TraderInfo> {
@@ -1244,6 +1264,39 @@ mod tests {
         assert!(!gems.candidates.is_empty());
         // Nothing of PoB's is written but under the cache folder.
         assert!(calc.alive());
+    }
+
+    /// A character's first build: a new, empty build with the character
+    /// imported into it. Run by hand like the test above.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_makes_a_characters_first_build() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let answer = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/character.json"),
+        )
+        .unwrap();
+        let character = pricer_core::account::read_character(&answer).unwrap();
+        let name = character["name"].as_str().unwrap().to_owned();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        let made = calc.import_new(&name, &character, true).unwrap();
+        println!("{} {:?} {:?}", made.status, made.messages, made.build);
+        let build = pricer_core::pob::read(&made.xml).unwrap();
+        assert_eq!(
+            build.character_hash.as_deref(),
+            Some(pricer_net::account::character_hash(&name).as_str())
+        );
+        assert!(!build.equipped().is_empty());
+        assert!(made.build.life.unwrap_or(0.0) > 0.0);
+        // Then it loads from its file like any build.
+        let builds = tempfile::tempdir().unwrap();
+        let path = builds.path().join(format!("{name}.xml"));
+        std::fs::write(&path, &made.xml).unwrap();
+        let loaded = calc.load(&path).unwrap().clone();
+        assert_eq!(loaded.life, made.build.life);
     }
 
     /// Editing the loaded build in PoB's memory: passives, settings, gems,

@@ -5,5 +5,5 @@
  "explicitMods":["+80 to maximum Life","+30% to [Resistances|Cold Resistance]"]}
 ],
 "skills":[],
-"passives":{"hashes":[],"specialisations":{},"skill_overrides":{},"jewel_data":{}},
+"passives":{"hashes":[],"specialisations":{},"skill_overrides":{},"jewel_data":{},"quest_stats":[]},
 "jewels":[]}}
