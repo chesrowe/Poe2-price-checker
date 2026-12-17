@@ -1256,3 +1256,29 @@ fn ask_passives(
 ) -> Result<()> {
     anyhow::bail!("--ask needs Windows (the PoB import's sign-in)")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The command line is read within the main thread's stack on Windows
+    /// (1 MB), in a debug build too. Before, clap's code for the commands
+    /// needed more than that unoptimised, and a debug exe died of a stack
+    /// overflow before doing anything, `--help` included. Seventh audit,
+    /// finding 5.
+    #[test]
+    fn the_command_line_is_read_within_a_windows_main_threads_stack() {
+        const WINDOWS_MAIN_STACK: usize = 1024 * 1024;
+        let read = std::thread::Builder::new()
+            .stack_size(WINDOWS_MAIN_STACK)
+            .spawn(|| {
+                use clap::CommandFactory;
+                Cli::command().debug_assert();
+                Cli::try_parse_from(["poe2-pricer", "parse", "--file", "item.txt"]).is_ok()
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(read);
+    }
+}

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/pricer-core", "crates/pricer-net", "crates/pricer-bundle", "crates/pricer-app"]
 
 [workspace.package]
-version = "0.1.89"
+version = "0.1.91"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -77,3 +77,9 @@ todo = "warn"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Unoptimised, clap's code for the program's many commands needs more
+# stack than Windows gives the main thread (1 MB): a debug exe died before
+# doing anything. A little optimisation shares its stack slots.
+[profile.dev.package.pricer-app]
+opt-level = 1

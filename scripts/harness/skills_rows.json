@@ -1,0 +1,24 @@
+{
+  "about": "The Skills window's groups as the game's skill menu lays them out: each a row (the skill gem, its supports in sockets beside it), the one shown open at first; a click on its row closes it and another opens it; Collapse all and Expand all. With the game's files, the rows are the game's own art.",
+  "needs": ["pob"],
+  "steps": [
+    "skills",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/skills/groups/0/title", "equals": "Fragmentation Rounds"}},
+    {"expect_state": {"path": "/skills/groups/0/open", "equals": true}},
+    {"shot": "skills-rows-open.png"},
+    {"click": {"label": "Fragmentation Rounds", "role": "Button"}},
+    {"wait_ms": 200},
+    {"expect_state": {"path": "/skills/groups/0/open", "equals": false}},
+    {"shot": "skills-rows-closed.png"},
+    {"click": {"label": "Fragmentation Rounds", "role": "Button"}},
+    {"wait_ms": 200},
+    {"expect_state": {"path": "/skills/groups/0/open", "equals": true}},
+    {"click": "Collapse all"},
+    {"wait_ms": 200},
+    {"expect_state": {"path": "/skills/groups/0/open", "equals": false}},
+    {"click": "Expand all"},
+    {"wait_ms": 200},
+    {"expect_state": {"path": "/skills/groups/0/open", "equals": true}}
+  ]
+}

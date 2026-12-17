@@ -39,7 +39,11 @@ pub fn read(files: &GameFiles) -> Result<GameData, Error> {
     };
     let bases = dat(BASE_ITEMS)?;
     // Pictures are a nicety: without them, the rest still reads.
-    let gems = dat(ITEM_VISUALS).and_then(|visuals| gem_art(&bases, &visuals));
+    let pictures = dat(ITEM_VISUALS).and_then(|visuals| pictures(&bases, &visuals));
+    let (gems, items) = match pictures {
+        Ok((gems, items)) => (Ok(gems), items),
+        Err(e) => (Err(e), Vec::new()),
+    };
     // So are anoints.
     let anointed = (|| {
         anoints(
@@ -50,6 +54,7 @@ pub fn read(files: &GameFiles) -> Result<GameData, Error> {
         )
     })();
     Ok(GameData {
+        item_art: items,
         areas: areas(&dat(WORLD_AREAS)?)?,
         exchange: exchange(&dat(EXCHANGE)?, &dat(EXCHANGE_CATEGORIES)?, &bases)?,
         gem_art: gems.as_ref().map(Clone::clone).unwrap_or_default(),
@@ -144,6 +149,13 @@ const GEM_ART: &str = "Art/2DItems/Gems/";
 /// different pictures under `Art/2DItems/Gems/`), and a patch that leaves
 /// no such column is an error.
 pub fn gem_art(bases: &Dat, visuals: &Dat) -> Result<Vec<GemArt>, Error> {
+    pictures(bases, visuals).map(|(gems, _)| gems)
+}
+
+/// Gems' pictures ([`gem_art`]), and every other named item's (gear,
+/// flasks, runes...: `Metadata/Items/` bases whose picture is under
+/// `Art/2DItems/`), by the same columns. Each name once, sorted.
+pub fn pictures(bases: &Dat, visuals: &Dat) -> Result<(Vec<GemArt>, Vec<GemArt>), Error> {
     // The visuals' columns of pictures: strings that are `Art/...dds` paths
     // in most of the first rows. (A table can have several, and a column
     // read from the middle of a string can look like one too: the pair of
@@ -171,12 +183,17 @@ pub fn gem_art(bases: &Dat, visuals: &Dat) -> Result<Vec<GemArt>, Error> {
             .filter(|s| s.ends_with(".dds"))
     };
     let mut gems = Vec::new();
+    let mut others = Vec::new();
     for row in 0..bases.rows() {
         let id = bases.string(row, 0)?;
-        if GEM_IDS.iter().any(|p| id.starts_with(p)) {
+        let gem = GEM_IDS.iter().any(|p| id.starts_with(p));
+        if gem || id.starts_with("Metadata/Items/") {
             let name = bases.string(row, 32)?;
-            if !name.is_empty() {
+            if name.is_empty() {
+            } else if gem {
                 gems.push((row, name));
+            } else {
+                others.push((row, name));
             }
         }
     }
@@ -213,20 +230,24 @@ pub fn gem_art(bases: &Dat, visuals: &Dat) -> Result<Vec<GemArt>, Error> {
             "no column takes the gems to their pictures under Art/2DItems/Gems/",
         ));
     }
-    let mut out: Vec<GemArt> = gems
-        .into_iter()
-        .filter_map(|(row, name)| {
-            let art = bases
-                .row_ref(row, col)
-                .ok()
-                .flatten()
-                .and_then(|r| art_of(r, dds_col))?;
-            Some(GemArt { name, art })
-        })
-        .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    out.dedup_by(|a, b| a.name == b.name);
-    Ok(out)
+    let arts = |list: Vec<(usize, String)>, under: &str| {
+        let mut out: Vec<GemArt> = list
+            .into_iter()
+            .filter_map(|(row, name)| {
+                let art = bases
+                    .row_ref(row, col)
+                    .ok()
+                    .flatten()
+                    .and_then(|r| art_of(r, dds_col))
+                    .filter(|a| a.starts_with(under))?;
+                Some(GemArt { name, art })
+            })
+            .collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out.dedup_by(|a, b| a.name == b.name);
+        out
+    };
+    Ok((arts(gems, ""), arts(others, "Art/2DItems/")))
 }
 
 /// A Distilled Emotion every anoint is made of (the game's short names).
@@ -461,7 +482,15 @@ mod tests {
             11,
         ));
         let bases = Dat::parse(table(&rows, &base_var), "bases").unwrap();
-        let art = gem_art(&bases, &visuals).unwrap();
+        let (art, items) = pictures(&bases, &visuals).unwrap();
+        assert_eq!(art, gem_art(&bases, &visuals).unwrap());
+        assert_eq!(
+            items,
+            [GemArt {
+                name: "Iron Ring".into(),
+                art: "Art/2DItems/Rings/IronRing.dds".into()
+            }]
+        );
         assert_eq!(art.len(), 11);
         let three = art.iter().find(|g| g.name == "Gem 3").unwrap();
         assert_eq!(three.art, "Art/2DItems/Gems/New/Gem3.dds");

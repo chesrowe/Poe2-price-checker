@@ -1352,7 +1352,14 @@ impl Play<'_> {
         {
             let takes = use_time(&self.numbers[f].variants[0], &self.steps[f]) > 0.0;
             while takes && self.ready_at(i) > self.now && self.ready_at(f) <= self.now {
+                let before = self.now;
                 self.use_step(f);
+                // Under the settings it was used with, it took no time
+                // (PoB had none for them): it fills nothing, the rest is
+                // waited out.
+                if self.now <= before {
+                    break;
+                }
             }
         }
         let at = self.ready_at(i);
@@ -1920,6 +1927,36 @@ mod tests {
         rot.wait = true;
         assert_eq!(rot.filler_step(), None);
         assert_eq!(rot.played().1, None);
+    }
+
+    /// A filler whose numbers under the settings it's used with take no
+    /// time (PoB had no use time for that variant) fills nothing: the
+    /// cooldown is waited out. Before, the filler was used over and over
+    /// at the same instant, and the rotation never ended (the PoB helper's
+    /// thread hung). Seventh audit, finding 2.
+    #[test]
+    fn a_filler_that_takes_no_time_under_its_settings_doesnt_hang() {
+        let mut a = numbers(0.5, 100.0, vec![poison(1.0, 10.0, 10.0, None)]);
+        a.cooldown = Some(2.0);
+        // B: half a second with the enemy not Poisoned, no use time when
+        // Poisoned (which A sees to).
+        let mut b = step("B");
+        b.poisoned = Poisoned::Auto;
+        let mut timeless = numbers(0.5, 1.0, vec![]);
+        timeless.use_time = None;
+        let answer = StepAnswer {
+            variants: vec![numbers(0.5, 1.0, vec![]), timeless],
+            asked: b.variants(),
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(sim(&[step("A"), b], &[one(a), answer], Some(1)));
+        });
+        let r = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the rotation ends")
+            .unwrap();
+        assert!(close(r.cycle_seconds, 2.0), "{}", r.cycle_seconds);
     }
 
     #[test]

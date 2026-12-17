@@ -4214,6 +4214,46 @@ function ops.rotation(req)
 	end
 	local answers = setmetatable({}, { __jsontype = "array" })
 	local unknown = {}
+	-- Each group's own main skill, put back after (picking a step's skill
+	-- sets it: Viper Strike's group would be left on Virulent Burst).
+	local actives_were = {}
+	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		actives_were[g] = group.mainActiveSkill
+	end
+	-- A support gem tried in a place (the support gem list's rotation
+	-- ranking): put there for the whole rotation, then taken back. With no
+	-- gem named, the gem in that place is turned off instead.
+	local with_list, with_at, with_old, with_off
+	if type(req.with) == "table" and (req.with.gem or "") == "" then
+		local g = b.skillsTab.socketGroupList[tonumber(req.with.group) or 0]
+		with_off = g and g.gemList[tonumber(req.with.target) or 0]
+		if not with_off then error("no gem in that place to turn off", 0) end
+		with_old = with_off.enabled
+		with_off.enabled = false
+		b.buildFlag = true
+	elseif type(req.with) == "table" then
+		local g = b.skillsTab.socketGroupList[tonumber(req.with.group) or 0]
+		local gemData
+		for _, gd in pairs((b.data or data).gems) do
+			if gd.name == req.with.gem and gd.grantedEffect and gd.grantedEffect.support then
+				gemData = gd
+				break
+			end
+		end
+		if not g then error("the build has no skill group " .. tostring(req.with.group), 0) end
+		if not gemData then error("Path of Building has no support gem " .. tostring(req.with.gem), 0) end
+		local ok_level, level = pcall(b.skillsTab.ProcessGemLevel, b.skillsTab, gemData)
+		with_list, with_at = g.gemList, tonumber(req.with.target) or (#g.gemList + 1)
+		with_old = with_list[with_at]
+		with_list[with_at] = {
+			level = (ok_level and tonumber(level)) or gemData.naturalMaxLevel or 1,
+			quality = 0, count = 1, enabled = true,
+			enableGlobal1 = true, enableGlobal2 = true,
+			gemId = gemData.id, nameSpec = gemData.name,
+			skillId = gemData.grantedEffectId, gemData = gemData,
+		}
+		b.buildFlag = true
+	end
 	quiet_hooks.extra_ailments = true
 	local ok, err = pcall(function()
 		for i, step in ipairs(req.steps or {}) do
@@ -4221,6 +4261,17 @@ function ops.rotation(req)
 			if not group then error("step " .. i .. ": the build has no skill group " .. tostring(step.group), 0) end
 			local active = tonumber(step.active) or 1
 			local display = group.displaySkillList and group.displaySkillList[active]
+			-- A skill a support grants (Cloud of Vipers) is gone while a gem
+			-- tried (`with`) takes that support's place: it deals nothing.
+			if not display and (with_list or with_off) then
+				local none = setmetatable({}, { __jsontype = "array" })
+				for v = 1, math.max(1, #(step.variants or {})) do
+					none[v] = { name = "(gone)", use_time = 0, hit = 0,
+						ailments = setmetatable({}, { __jsontype = "array" }) }
+				end
+				answers[i] = { variants = none }
+				goto next_step
+			end
 			if not display then error("step " .. i .. ": that skill group has no skill " .. active, 0) end
 			-- A step with nothing to work out (a later round asks only for
 			-- settings the rotation was missing).
@@ -4257,6 +4308,11 @@ function ops.rotation(req)
 		end
 	end)
 	quiet_hooks.extra_ailments = nil
+	if with_list then with_list[with_at] = with_old end
+	if with_off then with_off.enabled = with_old end
+	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		if actives_were[g] ~= nil then group.mainActiveSkill = actives_were[g] end
+	end
 	tab:BuildModList()
 	b.buildFlag = true
 	local main = before_main

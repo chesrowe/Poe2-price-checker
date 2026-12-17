@@ -835,8 +835,12 @@ whole patch stops.
 
 **Skills (PoB's Skills tab):** "Skills and support gems (PoB)" in the menu button's list
 or the tray opens Path of Building's Skills tab for the character you're
-playing: the socket groups (the main skill's starred), and the gems of
-the one picked, in their colours. Find a gem by name and click it to add
+playing, laid out like the game's own skill menu: each socket group is a
+row in the game's art, the skill gem in its socket and its supports in
+the sockets beside it (the main skill's row trimmed in gold). Click a row
+to open it (the socket strip, then its gems' controls) or close it;
+Expand all and Collapse all do every row. The gems of an open row show
+in their colours. Find a gem by name and click it to add
 it (or start a new group with it), change a gem's level or quality with
 - and +, turn a gem or a group off, count a group in Full DPS, label or
 remove a group. Each change is a plan: every PoB number in the app
@@ -846,7 +850,12 @@ through it. Groups an item gives can't be changed, as in PoB. Beside the
 groups are the support gems for the group picked (below). Each gem shows
 its picture from the game's files (taken once into the cache, as the
 item pictures are); the support list and the optimizer's results show
-them too. Optional hotkey: `skills_hotkey`.
+them too. When your Skill rotation uses the skill picked, "Rank by" also
+offers "Skill rotation DPS": the 12 gems that add most to the skill itself
+are each worked out again over the whole rotation (your supports now
+too, turned off one at a time), so a gem is judged by what it does for
+the rotation (`poe2-pricer gems --by RotationDPS`). Optional hotkey:
+`skills_hotkey`.
 
 **Items (PoB's Items tab):** "Items (PoB)" in the menu button's list or
 the tray opens Path of Building's Items tab for the character you're
@@ -952,7 +961,12 @@ tree" opens the passive tree window with the search's tree in place of
 your build's: passives to take ringed in green, to refund in red, and
 listed by name above it, to copy in game with the window beside the game's
 tree. Nothing is planned or saved; "Back to your build" shows your own
-tree again. Optional
+tree again. When the search picks uniques, the results show your gear as
+the game's inventory does, on the game's own equipment panel: each item's
+picture in its slot, its sockets with their runes and soul cores, and the
+slots the search would change lit green with the new unique and what it
+gains (hover a slot for the item, its price and what it replaces).
+Optional
 hotkey: `optimizer_hotkey`.
 
 The command line does the same without the overlay, on any system (a
