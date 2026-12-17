@@ -96,6 +96,8 @@ fn print(info: &OptimizeInfo) {
         println!("{line}");
     }
     for line in &info.lines {
-        println!("  {}", pricer_core::optimize::tidy_line(&line.text));
+        if let Some(text) = pricer_core::optimize::tidy_line(&line.text) {
+            println!("  {text}");
+        }
     }
 }

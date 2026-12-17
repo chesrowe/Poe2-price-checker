@@ -501,10 +501,11 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 ui.add_space(6.0);
                 ui.label(RichText::new("All together, by Path of Building:").strong());
                 for line in &best.lines {
+                    let Some(text) = pricer_core::optimize::tidy_line(&line.text) else {
+                        continue;
+                    };
                     let colour = if line.good { RISING } else { BAD };
-                    ui.label(
-                        RichText::new(pricer_core::optimize::tidy_line(&line.text)).color(colour),
-                    );
+                    ui.label(RichText::new(text).color(colour));
                 }
             }
         });

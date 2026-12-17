@@ -82,17 +82,29 @@ fn yes() -> bool {
     true
 }
 
-/// PoB's comparison line without a percentage from next to nothing
-/// (`+361.7 Total DoT DPS (+123740566.4%)` reads `+361.7 Total DoT DPS`).
-pub fn tidy_line(text: &str) -> String {
+/// PoB's comparison line as the optimizer shows it: none for a change
+/// that rounds to nothing (`+0.0 Ignite DPS (+2611.5%)`), and without a
+/// percentage from next to nothing (`+361.7 Total DoT DPS (+123740566.4%)`
+/// reads `+361.7 Total DoT DPS`).
+pub fn tidy_line(text: &str) -> Option<String> {
+    let lead: String = text
+        .chars()
+        .take_while(|c| matches!(c, '+' | '-' | '.' | ',') || c.is_ascii_digit())
+        .filter(|c| *c != ',')
+        .collect();
+    if let Ok(v) = lead.trim_start_matches('+').parse::<f64>()
+        && v.abs() < 0.05
+    {
+        return None;
+    }
     if let Some(open) = text.rfind(" (")
         && let Some(inner) = text[open + 2..].strip_suffix("%)")
         && let Ok(pct) = inner.trim_start_matches('+').parse::<f64>()
         && pct.abs() >= 10_000.0
     {
-        return text[..open].to_owned();
+        return Some(text[..open].to_owned());
     }
-    text.to_owned()
+    Some(text.to_owned())
 }
 
 /// The helper's answer: the goals the build can be searched for, the
@@ -348,18 +360,22 @@ mod tests {
 
     #[test]
     fn a_percentage_from_next_to_nothing_is_dropped() {
+        let t = |s: &str| tidy_line(s);
         assert_eq!(
-            tidy_line("+361.7 Total DoT DPS (+123740566.4%)"),
-            "+361.7 Total DoT DPS"
+            t("+361.7 Total DoT DPS (+123740566.4%)").as_deref(),
+            Some("+361.7 Total DoT DPS")
         );
         assert_eq!(
-            tidy_line("+162 Total Life (+29.1%)"),
-            "+162 Total Life (+29.1%)"
+            t("+162 Total Life (+29.1%)").as_deref(),
+            Some("+162 Total Life (+29.1%)")
         );
         assert_eq!(
-            tidy_line("-14.5% Movement Speed Modifier"),
-            "-14.5% Movement Speed Modifier"
+            t("-14.5% Movement Speed Modifier").as_deref(),
+            Some("-14.5% Movement Speed Modifier")
         );
+        assert_eq!(t("+0.0 Ignite DPS (+2611.5%)"), None);
+        assert_eq!(t("-0.0 Ignite DPS"), None);
+        assert_eq!(t("+1,234 Armour").as_deref(), Some("+1,234 Armour"));
     }
 
     #[test]
