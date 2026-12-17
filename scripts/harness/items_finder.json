@@ -10,8 +10,6 @@
     {"click": "Add a unique or a base from Path of Building"},
     {"wait": "ready"},
     {"expect_state": {"path": "/items/finder/kind", "equals": "unique"}},
-    {"scroll": [0, -800]},
-    {"wait_ms": 300},
     {"click": {"role": "TextInput"}},
     {"type": "andvarius"},
     {"wait_ms": 300},
