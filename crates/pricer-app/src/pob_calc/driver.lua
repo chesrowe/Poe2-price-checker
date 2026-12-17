@@ -3484,6 +3484,8 @@ function ops.optimize(req)
 	end)
 	-- Where the search ended up, by PoB's numbers, against the build.
 	local final = current
+	-- The tree it ended with, for the app to show beside the build's.
+	local final_tree = (ok and tree_alloc_facts(b) or {}).alloc
 	restore()
 	if not ok then error(err, 0) end
 	if stopped then
@@ -3501,6 +3503,7 @@ function ops.optimize(req)
 	facts.out_of_time = out_of_time
 	facts.stopped = stopped
 	facts.notes = notes
+	facts.tree_alloc = final_tree
 	return facts
 end
 

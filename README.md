@@ -885,7 +885,12 @@ to" and set a price to try only uniques poe.ninja prices at that or less
 find a passive by words in its name or text ("movement speed stealth") and
 add it; the search never refunds it, and takes it first (with the way to
 it) if it isn't allocated yet, whatever it adds. The list is kept for each
-build, and the budget too (`<cache>/pob-calc/optimizer.json`). Optional
+build, and the budget too (`<cache>/pob-calc/optimizer.json`). "Show on
+tree" opens the passive tree window with the search's tree in place of
+your build's: passives to take ringed in green, to refund in red, and
+listed by name above it, to copy in game with the window beside the game's
+tree. Nothing is planned or saved; "Back to your build" shows your own
+tree again. Optional
 hotkey: `optimizer_hotkey`.
 
 The command line does the same without the overlay, on any system (a

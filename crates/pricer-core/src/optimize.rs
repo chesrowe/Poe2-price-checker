@@ -173,6 +173,10 @@ pub struct OptimizeInfo {
     /// ones the build must always have.
     #[serde(default)]
     pub passives: Vec<PassiveChoice>,
+    /// The passives allocated at the end of the search (none for the
+    /// facts, or while it runs), as the tree window shows a build's.
+    #[serde(default)]
+    pub tree_alloc: Vec<u32>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
