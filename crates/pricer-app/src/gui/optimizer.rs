@@ -494,7 +494,7 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
                     }
                 });
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Change:");
             ui.checkbox(&mut o.ask.gems, "Support gems");
             ui.checkbox(&mut o.ask.items, "Uniques");
@@ -505,6 +505,9 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
             );
             ui.checkbox(&mut o.ask.socketables, "Socketables")
                 .on_hover_text("Runes, soul cores and idols in the sockets your gear has");
+            ui.checkbox(&mut o.ask.flasks, "Flasks and charms").on_hover_text(
+                "PoB's unique flasks and charms, each counted as kept up (its slot ticked active, as in PoB)",
+            );
             ui.checkbox(&mut o.ask.passives, "Passives");
         });
         if o.ask.passives {
