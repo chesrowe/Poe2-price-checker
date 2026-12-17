@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::pob::{Change, NewItem};
-use pricer_core::pob_items::{BuildItem, DbEntry, ItemDb, ItemMods, ItemsInfo};
+use pricer_core::pob_items::{BuildItem, DbEntry, ItemDb, ItemMods, ItemRunes, ItemsInfo};
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
@@ -70,6 +70,8 @@ struct Editor {
     mods_shown: bool,
     source: String,
     find: String,
+    /// What PoB lets go in its sockets (asked when the editor opens).
+    runes: Option<Result<ItemRunes, String>>,
 }
 
 /// The key of PoB's tooltip for an edited item's text (in `new_tips`).
@@ -125,6 +127,7 @@ pub struct Items {
     editor: Option<Editor>,
     asking_mods: Option<(u64, u32)>,
     asking_add: Option<(u64, u32)>,
+    asking_runes: Option<(u64, u32)>,
 }
 
 impl Items {
@@ -163,6 +166,7 @@ impl Items {
             editor: None,
             asking_mods: None,
             asking_add: None,
+            asking_runes: None,
         }
     }
 
@@ -256,6 +260,20 @@ impl Items {
             ));
             self.asking_mods = Some((id, ed.id));
         }
+        if let Some(ed) = &self.editor
+            && ed.runes.is_none()
+            && self.asking_runes.is_none()
+        {
+            self.next += 1;
+            let id = crate::pob_calc::TRADER | ITEMS | self.next;
+            self.asks.push((
+                id,
+                TraderAsk::ItemRunes {
+                    item: ed.text.trim().to_owned(),
+                },
+            ));
+            self.asking_runes = Some((id, ed.id));
+        }
         let query: DbQuery = (
             self.db_kind,
             self.db_find.trim().to_owned(),
@@ -296,6 +314,21 @@ impl Items {
         self.failed = answer.as_ref().err().cloned();
     }
 
+    /// The edited item's text written again by PoB (after a socket changed,
+    /// so the runes' lines match).
+    fn rewrite(&mut self) {
+        let Some(ed) = &self.editor else { return };
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | ITEMS | self.next;
+        self.asks.push((
+            id,
+            TraderAsk::RewriteItem {
+                item: ed.text.trim().to_owned(),
+            },
+        ));
+        self.asking_add = Some((id, ed.id));
+    }
+
     /// A mod to add to the edited item, worked out by PoB.
     fn add_mod(&mut self, source: &str, mod_id: &str) {
         let Some(ed) = &self.editor else { return };
@@ -320,6 +353,19 @@ impl Items {
             if let Some(ed) = self.editor.as_mut().filter(|e| e.id == item) {
                 ed.mods = Some(match answer {
                     Ok(TraderAnswer::ItemMods(mods)) => Ok(mods),
+                    Ok(other) => Err(format!("unexpected answer {other:?}")),
+                    Err(e) => Err(e),
+                });
+            }
+            return;
+        }
+        if let Some((asked, item)) = self.asking_runes
+            && asked == id
+        {
+            self.asking_runes = None;
+            if let Some(ed) = self.editor.as_mut().filter(|e| e.id == item) {
+                ed.runes = Some(match answer {
+                    Ok(TraderAnswer::ItemRunes(runes)) => Ok(runes),
                     Ok(other) => Err(format!("unexpected answer {other:?}")),
                     Err(e) => Err(e),
                 });
@@ -403,6 +449,8 @@ impl Items {
         self.asking.is_none()
             && self.asking_mods.is_none()
             && self.asking_add.is_none()
+            && self.asking_runes.is_none()
+            && !self.editor.as_ref().is_some_and(|e| e.runes.is_none())
             && !self
                 .editor
                 .as_ref()
@@ -505,6 +553,13 @@ impl Items {
                 "id": e.id,
                 "name": e.name,
                 "text": e.text,
+                "sockets": pricer_core::pob_items::sockets(&e.text),
+                "variant": pricer_core::pob_items::variants(&e.text).map(|(names, at)| names[at - 1].clone()),
+                "runes": match &e.runes {
+                    Some(Ok(r)) => json!({ "count": r.runes.len(), "socket_limit": r.socket_limit }),
+                    Some(Err(err)) => json!({ "error": err }),
+                    None => json!(null),
+                },
                 "rolls": pricer_core::pob_items::ranged_lines(&e.text)
                     .iter()
                     .map(|r| json!({ "text": r.text, "range": r.range }))
@@ -1006,6 +1061,7 @@ fn editor_for(info: &ItemsInfo, id: u32) -> Option<Editor> {
         mods_shown: false,
         source: String::new(),
         find: String::new(),
+        runes: None,
     })
 }
 
@@ -1063,6 +1119,8 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
             .desired_rows(12)
             .desired_width(f32::INFINITY),
     );
+    variant(ui, ed);
+    let socketed = sockets(ui, ed);
     rolls(ui, ed);
     let header = egui::CollapsingHeader::new("Add a modifier from Path of Building's list")
         .id_salt("pob-items-edit-mods")
@@ -1110,11 +1168,109 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
     if close {
         it.editor = None;
     }
+    if socketed {
+        it.rewrite();
+        ui.ctx().request_repaint();
+    }
     if let Some((source, id)) = picked {
         it.failed = None;
         it.add_mod(&source, &id);
         ui.ctx().request_repaint();
     }
+}
+
+/// A unique's variant, picked as PoB's variant list does.
+fn variant(ui: &mut Ui, ed: &mut Editor) {
+    let Some((names, picked)) = pricer_core::pob_items::variants(&ed.text) else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.label("Variant");
+        egui::ComboBox::from_id_salt("pob-items-edit-variant")
+            .selected_text(&names[picked - 1])
+            .show_ui(ui, |ui| {
+                for (i, name) in names.iter().enumerate() {
+                    if ui.selectable_label(i + 1 == picked, name).clicked() && i + 1 != picked {
+                        ed.text = pricer_core::pob_items::set_variant(&ed.text, i + 1);
+                    }
+                }
+            });
+    });
+}
+
+/// The item's sockets (as many as its base can have) and what's in each,
+/// from PoB's lists of runes, soul cores and idols for it.
+/// Whether they changed (PoB then writes the text again).
+fn sockets(ui: &mut Ui, ed: &mut Editor) -> bool {
+    let Some(Ok(runes)) = &ed.runes else {
+        if let Some(Err(e)) = &ed.runes {
+            ui.colored_label(BAD, format!("Path of Building couldn't list runes: {e}"));
+        }
+        return false;
+    };
+    let mut current = pricer_core::pob_items::sockets(&ed.text);
+    let limit = runes.socket_limit.max(current.len());
+    if limit == 0 {
+        return false;
+    }
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!("Sockets: {} of {limit}", current.len()));
+        if ui
+            .add_enabled(current.len() < limit, egui::Button::new("+").small())
+            .on_hover_text("One more socket")
+            .clicked()
+        {
+            current.push("None".to_owned());
+            changed = true;
+        }
+        if ui
+            .add_enabled(!current.is_empty(), egui::Button::new("-").small())
+            .on_hover_text("One socket fewer (the last)")
+            .clicked()
+        {
+            current.pop();
+            changed = true;
+        }
+    });
+    for (i, name) in current.clone().iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Socket {}", i + 1)).color(MUTED));
+            let shown = runes
+                .runes
+                .iter()
+                .find(|r| r.name == *name)
+                .map_or(name.as_str(), |r| r.label.as_str());
+            egui::ComboBox::from_id_salt(("pob-items-edit-socket", i))
+                .selected_text(shown)
+                .width(260.0)
+                .height(320.0)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(name == "None", "None").clicked() && name != "None" {
+                        current[i] = "None".to_owned();
+                        changed = true;
+                    }
+                    for r in &runes.runes {
+                        let row =
+                            ui.selectable_label(r.name == *name, &r.label)
+                                .on_hover_ui(|ui| {
+                                    ui.label(RichText::new(&r.name).strong());
+                                    for line in &r.lines {
+                                        ui.label(line);
+                                    }
+                                });
+                        if row.clicked() && r.name != *name {
+                            current[i] = r.name.clone();
+                            changed = true;
+                        }
+                    }
+                });
+        });
+    }
+    if changed {
+        ed.text = pricer_core::pob_items::set_sockets(&ed.text, &current);
+    }
+    changed
 }
 
 /// A slider per line with a roll range (PoB's range sliders): where in its
