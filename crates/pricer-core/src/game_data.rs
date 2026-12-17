@@ -44,6 +44,10 @@ pub struct GameData {
     /// Every skill and support gem's picture.
     #[serde(default)]
     pub gem_art: Vec<GemArt>,
+    /// Every other item's picture (gear, flasks, runes...), by its base
+    /// name: EE2's list misses many.
+    #[serde(default)]
+    pub item_art: Vec<GemArt>,
     /// Why the gems' pictures weren't read (the rest still was).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gem_art_error: Option<String>,
@@ -73,6 +77,7 @@ mod tests {
             }],
             exchange: Vec::new(),
             gem_art: Vec::new(),
+            item_art: Vec::new(),
             gem_art_error: None,
         };
         assert_eq!(

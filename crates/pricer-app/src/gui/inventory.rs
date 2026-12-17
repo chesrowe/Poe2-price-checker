@@ -80,6 +80,11 @@ pub fn show(ui: &mut Ui, slots: &[Slot], moves: &[Move], priced: Option<&UniqueP
     }
 }
 
+/// A flask's picture: a strip of three (glass, glass, liquid).
+fn is_flask_strip(art: &str) -> bool {
+    art.starts_with("Art/2DItems/Flasks/")
+}
+
 fn is_potion(slot: &str) -> bool {
     slot.starts_with("Flask") || slot.starts_with("Charm")
 }
@@ -123,10 +128,24 @@ fn paint_slot(ui: &Ui, slot: &Slot, moves: &[Move], rect: Rect, hovered: bool, f
         .and_then(|a| super::gem_icons::art_texture(ui.ctx(), a))
     {
         Some(t) => {
-            let size = t.resolution_vec2();
+            let flask = item.art.as_deref().is_some_and(is_flask_strip);
+            let mut size = t.resolution_vec2();
+            if flask {
+                size.x /= 3.0;
+            }
             let fit = (inner.width() / size.x).min(inner.height() / size.y);
             let at = Rect::from_center_size(inner.center(), size * fit);
-            painter.image(t.id(), at, FULL, Color32::WHITE);
+            if flask {
+                // The game's flask pictures are three side by side: the
+                // glass, the glass again with a dark stopper, and the
+                // liquid alone; a full flask is the liquid under the glass.
+                let third =
+                    |i: f32| Rect::from_min_max(pos2(i / 3.0, 0.0), pos2((i + 1.0) / 3.0, 1.0));
+                painter.image(t.id(), at, third(2.0), Color32::WHITE);
+                painter.image(t.id(), at, third(0.0), Color32::WHITE);
+            } else {
+                painter.image(t.id(), at, FULL, Color32::WHITE);
+            }
         }
         None => {
             // No picture (yet): the name, in its rarity's colour.

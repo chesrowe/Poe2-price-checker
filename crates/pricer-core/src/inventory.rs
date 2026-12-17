@@ -143,7 +143,18 @@ pub fn slots(gear: Option<&ItemsInfo>, moves: &[Move]) -> Vec<Slot> {
             let worn = gear
                 .and_then(|g| g.slots.iter().find(|s| s.slot == place.slot))
                 .and_then(|s| s.item.as_ref())
-                .map(|i| shown(&i.name, i.base.as_deref(), i.rarity.as_deref(), &i.raw));
+                .map(|i| {
+                    // A slot's item comes without its text; the build's
+                    // list of items has it.
+                    let raw = Some(i.raw.as_str())
+                        .filter(|r| !r.is_empty())
+                        .or_else(|| {
+                            gear.and_then(|g| g.items.iter().find(|x| x.id == i.id))
+                                .map(|x| x.raw.as_str())
+                        })
+                        .unwrap_or_default();
+                    shown(&i.name, i.base.as_deref(), i.rarity.as_deref(), raw)
+                });
             Slot {
                 place,
                 worn,
@@ -243,12 +254,18 @@ pub fn art(name: &str, base: Option<&str>, rarity: Option<&str>) -> Option<Strin
         idx.base(base)
             .or_else(|| idx.base(plain))
             .and_then(|i| i.art.clone())
+            .or_else(|| crate::items::item_art(base))
+            .or_else(|| crate::items::item_art(plain))
     })
 }
 
-/// The picture of anything the list names (a rune, a soul core...).
+/// The picture of anything the list names (a rune, a soul core...), else
+/// the game's tables'.
 fn any_art(name: &str) -> Option<String> {
-    index().find(name).find_map(|i| i.art.clone())
+    index()
+        .find(name)
+        .find_map(|i| i.art.clone())
+        .or_else(|| crate::items::item_art(name))
 }
 
 #[cfg(test)]
@@ -260,7 +277,7 @@ mod tests {
         SlotWorn {
             slot: slot.into(),
             item: Some(BuildItem {
-                id: 1,
+                id: if slot == "Helmet" { 1 } else { 2 },
                 name: name.into(),
                 rarity: Some(rarity.into()),
                 base: Some(base.into()),
@@ -307,19 +324,20 @@ mod tests {
     fn worn_items_and_the_searchs_uniques_go_in_their_slots() {
         let gear = ItemsInfo {
             slots: vec![
-                worn(
-                    "Helmet",
-                    "Doom Crown",
-                    "Hunter Hood",
-                    "RARE",
-                    "Rarity: RARE\nDoom Crown\nHunter Hood\nSockets: S S\nRune: Iron Rune\n",
-                ),
+                // As PoB answers: the slot's item without its text.
+                worn("Helmet", "Doom Crown", "Hunter Hood", "RARE", ""),
                 worn("Ring 1", "Some Ring", "Sapphire Ring", "RARE", ""),
                 SlotWorn {
                     slot: "Boots".into(),
                     item: None,
                 },
             ],
+            items: vec![BuildItem {
+                id: 1,
+                raw: "Rarity: RARE\nDoom Crown\nHunter Hood\nSockets: S S\nRune: Iron Rune\n"
+                    .into(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
         let moves = vec![
