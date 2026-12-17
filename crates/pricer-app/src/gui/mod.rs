@@ -3271,6 +3271,11 @@ impl App {
         }
         self.optimizer
             .set_store(self.paths.cache_dir.join("pob-calc").join("optimizer.json"));
+        for ask in self.calcs.take_edits() {
+            if !self.ask_plan(calcs::CALCS, ask) {
+                self.calcs.problem = Some("no Path of Building build".into());
+            }
+        }
         for ask in self.optimizer.take_edits() {
             if self.ask_plan(optimizer::OPTIMIZER, ask) {
                 self.optimizer.editing += 1;

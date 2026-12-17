@@ -980,7 +980,13 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     if let Some(m) = &o.mismatch {
         ui.colored_label(BAD, m);
     }
-    if facts.edits.unsaved {
+    if facts.edits.unsaved && !o.running() {
+        super::sheet::plan_buttons(
+            ui,
+            "Planned changes not saved; the search starts from the build with them.",
+            &mut o.edits,
+        );
+    } else if facts.edits.unsaved {
         ui.colored_label(
             BAD,
             "Planned changes not saved; the search starts from the build with them.",

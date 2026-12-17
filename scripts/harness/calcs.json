@@ -1,5 +1,5 @@
 {
-  "about": "The Calcs window on the fixture build: PoB's Calcs tab boxes with their cells as PoB formats them, by column; hovering Life's Total Base shows PoB's breakdown of it, and a plan's level shows at once.",
+  "about": "The Calcs window on the fixture build: PoB's Calcs tab boxes with their cells as PoB formats them, by column; hovering Life's Total Base shows PoB's breakdown of it, a plan's level shows at once, and Drop plan beside the red line takes it back.",
   "needs": ["pob"],
   "steps": [
     "calcs",
@@ -23,7 +23,8 @@
     {"expect_log": "the build's plan changed"},
     {"wait": "ready"},
     {"expect_state": {"path": "/calcs/planned", "equals": true}},
-    {"pob_plan": "drop"},
+    {"expect_text": "Drop plan"},
+    {"click": "Drop plan", "exact": true},
     {"expect_log": "the build's plan dropped"},
     {"wait": "ready"},
     {"expect_state": {"path": "/calcs/planned", "equals": false}},
