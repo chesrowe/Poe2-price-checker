@@ -28,7 +28,7 @@
 //!   "menu",                           // the menu button's list, in the panel (a row
 //!                                     // clicked draws its window there)
 //!   "passives",                       // the Next passives window, in the panel
-//!   "gems",                           // the Support gems window, in the panel
+//!   "gems",                           // the Skills window (its support gems), in the panel
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
 //!   "pob_config",                     // the Configuration window, in the panel
@@ -1267,9 +1267,11 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            // The support gems are beside the Skills window's groups.
             Step::Gems => {
+                app.skills.open = true;
                 app.gems.open = true;
-                app.open = Some(Open::new(0, None, Content::Gems, self.anchor()));
+                app.open = Some(Open::new(0, None, Content::Skills, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
@@ -2109,11 +2111,10 @@ fn ready(app: &App) -> bool {
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
         Content::Passives => app.passives.settled(),
-        Content::Gems => app.gems.settled(),
         Content::Sheet => app.sheet.settled(),
         Content::Calcs => app.calcs.settled(),
         Content::PobConfig => app.pob_config.settled(),
-        Content::Skills => app.skills.settled(),
+        Content::Skills => app.skills.settled() && app.gems.settled(),
         Content::Items => app.items.settled(),
         Content::Tree => app.pob_tree.settled(),
         Content::Build => app.build_win.settled(),
@@ -2184,7 +2185,6 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
             Content::Passives => json!({ "kind": "passives" }),
-            Content::Gems => json!({ "kind": "gems" }),
             Content::Sheet => json!({ "kind": "sheet" }),
             Content::Calcs => json!({ "kind": "calcs" }),
             Content::PobConfig => json!({ "kind": "pob_config" }),

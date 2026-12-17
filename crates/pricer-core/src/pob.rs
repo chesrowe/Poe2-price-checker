@@ -842,8 +842,14 @@ pub enum Change {
         label: Option<String>,
     },
     /// A gem PoB knows by its name added to a group (from 1), at the level
-    /// PoB gives a new gem; group 0 makes a new group for it.
-    AddGem { group: u32, name: String },
+    /// PoB gives a new gem; group 0 makes a new group for it. With
+    /// `replace`, it takes that gem's place (from 1) instead.
+    AddGem {
+        group: u32,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replace: Option<u32>,
+    },
     /// A gem taken out of its group (group and gem from 1).
     RemoveGem { group: u32, gem: u32 },
     /// A socket group removed (not an item's).

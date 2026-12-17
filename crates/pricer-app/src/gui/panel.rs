@@ -72,8 +72,6 @@ pub enum Content {
     Menu,
     /// The Next passives window, for a harness run.
     Passives,
-    /// The Support gems window, for a harness run.
-    Gems,
     /// The Character window, for a harness run.
     Sheet,
     /// The Calcs window, for a harness run.
@@ -436,7 +434,6 @@ pub fn draw(
         | Content::Trader
         | Content::Menu
         | Content::Passives
-        | Content::Gems
         | Content::Sheet
         | Content::Calcs
         | Content::PobConfig

@@ -6,6 +6,9 @@
 //! makes it, and kept as the build's plan until saved or dropped, so every
 //! PoB number in the app shows what it would do first.
 //!
+//! Beside the groups, the support gems for the selected group's skill
+//! ([`super::gems`]): what each would change, and "Put in" to plan it.
+//!
 //! The window asks; the app does: [`Skills::take_asks`] are the helper's
 //! jobs, [`Skills::take_edits`] the plan's changes, and the answers come
 //! back through [`Skills::answered`] and [`Skills::edit_answered`].
@@ -224,15 +227,19 @@ fn gem_colour(colour: Option<&str>) -> Color32 {
     }
 }
 
-pub const MIN_SIZE: [f32; 2] = [420.0, 320.0];
+pub const MIN_SIZE: [f32; 2] = [640.0, 360.0];
 
-pub fn window(ctx: &egui::Context, s: &mut Skills) -> Option<super::title_bar::Hold> {
+pub fn window(
+    ctx: &egui::Context,
+    s: &mut Skills,
+    g: &mut super::gems::Gems,
+) -> Option<super::title_bar::Hold> {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
         // The game keeps the keyboard (but while a box is typed in).
         .with_active(false)
-        .with_inner_size([520.0, 760.0])
+        .with_inner_size([1040.0, 760.0])
         .with_min_inner_size(MIN_SIZE);
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
@@ -246,7 +253,7 @@ pub fn window(ctx: &egui::Context, s: &mut Skills) -> Option<super::title_bar::H
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, s, f32::INFINITY))
+                    super::look::across(ui, |ui| contents(ui, s, g, f32::INFINITY))
                 });
                 super::title_bar::resize_edges(ui);
                 s.typing = ui.ctx().text_edit_focused();
@@ -352,7 +359,7 @@ fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Op
     change
 }
 
-pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
+pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: f32) {
     if let Some(problem) = &s.problem {
         ui.colored_label(BAD, problem);
         return;
@@ -431,122 +438,151 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
         s.picked_skill = Some(skill);
     }
     super::look::separator(ui);
-    egui::ScrollArea::vertical()
-        .max_height(height)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.label(RichText::new("Socket groups").strong());
-            if let Some(i) = group_list(ui, &info.groups, s.selected) {
-                s.selected = i;
-                s.label = None;
-            }
-            super::look::separator(ui);
-            if let Some(g) = info.groups.get(s.selected) {
-                let at = s.selected as u32 + 1;
-                let editable = g.editable();
-                ui.label(RichText::new(g.title()).strong().size(15.0));
-                if let Some(source) = &g.source {
-                    ui.label(
-                        RichText::new(format!(
-                            "From {source}: Path of Building doesn't let it be changed."
-                        ))
-                        .small()
-                        .color(MUTED),
-                    );
+    // The support gems are for the group shown.
+    g.set_group(Some(s.selected as u32 + 1));
+    let editable = info
+        .groups
+        .get(s.selected)
+        .is_some_and(SkillGroup::editable);
+    let mut put = None;
+    ui.columns(2, |cols| {
+        egui::ScrollArea::vertical()
+            .id_salt("pob-skills-supports")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show(&mut cols[1], |ui| {
+                put = super::gems::contents(ui, g, f32::INFINITY, editable);
+            });
+        let ui = &mut cols[0];
+        egui::ScrollArea::vertical()
+            .id_salt("pob-skills-groups")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.label(RichText::new("Socket groups").strong());
+                if let Some(i) = group_list(ui, &info.groups, s.selected) {
+                    s.selected = i;
+                    s.label = None;
                 }
-                ui.add_enabled_ui(editable, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Label:");
-                        let text = match &mut s.label {
-                            Some((i, text)) if *i == s.selected => text,
-                            _ => {
-                                s.label = Some((s.selected, g.own_label.clone()));
-                                &mut s.label.as_mut().unwrap().1
-                            }
-                        };
-                        let r = ui.add(
-                            egui::TextEdit::singleline(text)
-                                .hint_text("none: its first skill's name")
-                                .desired_width(200.0),
+                super::look::separator(ui);
+                if let Some(g) = info.groups.get(s.selected) {
+                    let at = s.selected as u32 + 1;
+                    let editable = g.editable();
+                    ui.label(RichText::new(g.title()).strong().size(15.0));
+                    if let Some(source) = &g.source {
+                        ui.label(
+                            RichText::new(format!(
+                                "From {source}: Path of Building doesn't let it be changed."
+                            ))
+                            .small()
+                            .color(MUTED),
                         );
-                        if r.lost_focus() && *text != g.own_label {
-                            change(Change::Group {
-                                group: at,
-                                enabled: None,
-                                full_dps: None,
-                                label: Some(text.clone()),
-                            });
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        let mut on = g.enabled;
-                        if ui
-                            .checkbox(&mut on, "Enabled")
-                            .on_hover_text("Turn the whole group on or off")
-                            .changed()
-                        {
-                            change(Change::Group {
-                                group: at,
-                                enabled: Some(on),
-                                full_dps: None,
-                                label: None,
-                            });
-                        }
-                        let mut full = g.full_dps;
-                        if ui
-                            .checkbox(&mut full, "Include in Full DPS")
-                            .on_hover_text("Count its skills in PoB's Full DPS")
-                            .changed()
-                        {
-                            change(Change::Group {
-                                group: at,
-                                enabled: None,
-                                full_dps: Some(full),
-                                label: None,
-                            });
-                        }
-                        if ui
-                            .small_button("Remove group")
-                            .on_hover_text("Take the group and its gems out of the build")
-                            .clicked()
-                        {
-                            change(Change::RemoveGroup { group: at });
-                        }
-                    });
-                });
-                egui::Grid::new("pob-skills-gems")
-                    .num_columns(6)
-                    .spacing([8.0, 4.0])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for (n, gem) in g.gems.iter().enumerate() {
-                            if let Some(c) = gem_row(ui, at, n as u32 + 1, gem, editable) {
-                                change(c);
+                    }
+                    ui.add_enabled_ui(editable, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Label:");
+                            let text = match &mut s.label {
+                                Some((i, text)) if *i == s.selected => text,
+                                _ => {
+                                    s.label = Some((s.selected, g.own_label.clone()));
+                                    &mut s.label.as_mut().unwrap().1
+                                }
+                            };
+                            let r = ui.add(
+                                egui::TextEdit::singleline(text)
+                                    .hint_text("none: its first skill's name")
+                                    .desired_width(200.0),
+                            );
+                            if r.lost_focus() && *text != g.own_label {
+                                change(Change::Group {
+                                    group: at,
+                                    enabled: None,
+                                    full_dps: None,
+                                    label: Some(text.clone()),
+                                });
                             }
-                            ui.end_row();
-                        }
+                        });
+                        ui.horizontal(|ui| {
+                            let mut on = g.enabled;
+                            if ui
+                                .checkbox(&mut on, "Enabled")
+                                .on_hover_text("Turn the whole group on or off")
+                                .changed()
+                            {
+                                change(Change::Group {
+                                    group: at,
+                                    enabled: Some(on),
+                                    full_dps: None,
+                                    label: None,
+                                });
+                            }
+                            let mut full = g.full_dps;
+                            if ui
+                                .checkbox(&mut full, "Include in Full DPS")
+                                .on_hover_text("Count its skills in PoB's Full DPS")
+                                .changed()
+                            {
+                                change(Change::Group {
+                                    group: at,
+                                    enabled: None,
+                                    full_dps: Some(full),
+                                    label: None,
+                                });
+                            }
+                            if ui
+                                .small_button("Remove group")
+                                .on_hover_text("Take the group and its gems out of the build")
+                                .clicked()
+                            {
+                                change(Change::RemoveGroup { group: at });
+                            }
+                        });
                     });
-                if g.gems.is_empty() {
-                    ui.label(RichText::new("No gems.").color(MUTED));
-                }
-                if editable {
-                    ui.add_space(6.0);
-                    if let Some(name) = gem_search(ui, &mut s.find, info, "Add a gem:") {
-                        change(Change::AddGem { group: at, name });
+                    egui::Grid::new("pob-skills-gems")
+                        .num_columns(6)
+                        .spacing([8.0, 4.0])
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for (n, gem) in g.gems.iter().enumerate() {
+                                if let Some(c) = gem_row(ui, at, n as u32 + 1, gem, editable) {
+                                    change(c);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    if g.gems.is_empty() {
+                        ui.label(RichText::new("No gems.").color(MUTED));
+                    }
+                    if editable {
+                        ui.add_space(6.0);
+                        if let Some(name) = gem_search(ui, &mut s.find, info, "Add a gem:") {
+                            change(Change::AddGem {
+                                group: at,
+                                name,
+                                replace: None,
+                            });
+                        }
                     }
                 }
-            }
-            super::look::separator(ui);
-            ui.label(
-                RichText::new("A new group starts with the gem picked here.")
-                    .small()
-                    .color(MUTED),
-            );
-            if let Some(name) = gem_search(ui, &mut s.find_new, info, "New group:") {
-                change(Change::AddGem { group: 0, name });
-                s.selected = info.groups.len();
-            }
-        });
+                super::look::separator(ui);
+                ui.label(
+                    RichText::new("A new group starts with the gem picked here.")
+                        .small()
+                        .color(MUTED),
+                );
+                if let Some(name) = gem_search(ui, &mut s.find_new, info, "New group:") {
+                    change(Change::AddGem {
+                        group: 0,
+                        name,
+                        replace: None,
+                    });
+                    s.selected = info.groups.len();
+                }
+            });
+    });
+    if let Some(c) = put {
+        change(c);
+    }
     if let Some(p) = plan {
         edits.push(p);
     }

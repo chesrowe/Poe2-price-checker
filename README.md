@@ -395,9 +395,9 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree (PoB), Build (PoB), Trade for items (PoB),
+windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Configuration (PoB), Skills and support gems (PoB), Items (PoB), Passive tree (PoB), Build (PoB), Trade for items (PoB),
 Crafting simulator, Next
-passives, Support gems and Settings. A row opens its window, or closes it when it is open (the row is
+passives and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
 its own hotkey (Settings, "Window hotkeys", e.g. Ctrl+M for the Market):
@@ -780,16 +780,17 @@ item, e.g. "+100 to maximum Life") added to your character while their
 group is ticked; lines PoB can't read are listed under their group.
 Optional hotkey: `pob_config_hotkey`.
 
-**Skills (PoB's Skills tab):** "Skills (PoB)" in the menu button's list
+**Skills (PoB's Skills tab):** "Skills and support gems (PoB)" in the menu button's list
 or the tray opens Path of Building's Skills tab for the character you're
 playing: the socket groups (the main skill's starred), and the gems of
 the one picked, in their colours. Find a gem by name and click it to add
 it (or start a new group with it), change a gem's level or quality with
 - and +, turn a gem or a group off, count a group in Full DPS, label or
 remove a group. Each change is a plan: every PoB number in the app
-(price checks, Character, Calcs, Support gems...) shows it at once, until
+(price checks, Character, Calcs, support gems...) shows it at once, until
 you "Save plan" into the build or "Drop plan"; Undo and Redo step
-through it. Groups an item gives can't be changed, as in PoB. Optional
+through it. Groups an item gives can't be changed, as in PoB. Beside the
+groups are the support gems for the group picked (below). Optional
 hotkey: `skills_hotkey`.
 
 **Items (PoB's Items tab):** "Items (PoB)" in the menu button's list or
@@ -861,10 +862,9 @@ keyboard from the game. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
 Building installed and a saved build.
 
-**Support gems (the skill gem planner):** "Support gems" in the menu
-button's list, or the tray's "Support gems (PoB)", opens a window showing how each
-support gem would change your skill, by Path of Building's own
-calculation on your PoB build. It lists your skill's supports with what
+**Support gems (the skill gem planner):** beside the Skills window's
+groups, how each support gem would change the skill of the group picked,
+by Path of Building's own calculation on your PoB build. It lists your skill's supports with what
 each adds now (the least one marked: the first to swap out), then every
 support gem that can support the skill, best first, each tried in place
 of each of your supports and in a socket of its own: put "where each does
@@ -877,8 +877,9 @@ skills has (a Lineage support goes in one skill only; other supports can
 be in several), retired gems no longer obtainable in 1.0 (Bleed I to IV,
 Poison I to III...; Path of Building still knows them) and gems that only
 lose are hidden unless ticked. Hover a row for its tags, where else it was tried, and
-PoB's full comparison. The skill is the one picked on the price panel (or
-the build's main skill); nothing in the build is changed.
+PoB's full comparison. Trying gems changes nothing; "Put in" on a row
+puts that gem where it was tried (in place of a support, or added to the
+group) as a plan, like any change in the Skills window.
 `poe2-pricer gems` lists the same from the command line (`--by PoisonDPS`,
 `--all`). Needs Path of Building installed and a saved build.
 
@@ -1089,7 +1090,6 @@ key (`alert_move_pct: invalid type …`).
 | `menu_x`, `menu_y` | `16`, `240` | Where the menu button is, in points; dragging it sets them (an older config's `market_x`, `market_y` are taken) |
 | `market_window_x`, `market_window_y` | `400`, `120` | Where Market at a glance opens (its top left, in pixels; kept on the nearest screen); moving the window sets them |
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
-| `gems_window_x`, `gems_window_y`, `gems_window_width`, `gems_window_height` | `460`, `140`, `0`, `0` | Where the Support gems window opens and its size (pixels; a size of 0: its own); moving or resizing it sets them |
 | `passives_window_x`, `passives_window_y`, `passives_window_width`, `passives_window_height` | `520`, `160`, `0`, `0` | The same for Next passives |
 | `sheet_window_x`, `sheet_window_y`, `sheet_window_width`, `sheet_window_height` | `580`, `120`, `0`, `0` | The same for the Character window |
 | `calcs_window_x`, `calcs_window_y`, `calcs_window_width`, `calcs_window_height` | `620`, `100`, `0`, `0` | The same for the Calcs window |
@@ -1106,10 +1106,10 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one playing (each into their own build, made when missing), else the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `trader_hotkey`, `craft_hotkey`, `passives_hotkey`, `gems_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `trader_hotkey`, `craft_hotkey`, `passives_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the Next passives window too (a letter, a digit or F1 to F24; picked in its window); empty = off |
 | `passives_rank` | `""` | What Next passives ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
-| `gems_rank` | `""` | What Support gems ranks by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
+| `gems_rank` | `""` | What the Skills window's support gems rank by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |

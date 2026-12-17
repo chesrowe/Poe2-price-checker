@@ -287,7 +287,7 @@ pub fn check(dir: &Path, cache_dir: &Path) -> Result<()> {
     if passives.nodes.is_empty() {
         bail!("no passives worked out");
     }
-    let gems = calc.gems(None).context("working out support gems")?;
+    let gems = calc.gems(None, None).context("working out support gems")?;
     if gems.candidates.is_empty() {
         bail!("no support gems worked out");
     }

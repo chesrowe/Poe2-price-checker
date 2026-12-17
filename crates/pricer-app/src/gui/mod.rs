@@ -211,7 +211,6 @@ struct MenuIds {
     campaign: MenuId,
     trader: MenuId,
     passives: MenuId,
-    gems: MenuId,
     sheet: MenuId,
     calcs: MenuId,
     pob_config: MenuId,
@@ -290,13 +289,11 @@ struct App {
     passives_iconed: bool,
     /// The build its list is of: its file and when it was saved.
     passives_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
-    /// The Support gems window (the skill gem planner): PoB's numbers
-    /// for each support gem on the main skill.
+    /// The support gems beside the Skills window's groups (the skill gem
+    /// planner): PoB's numbers for each support gem on the group's skill.
     gems: gems::Gems,
-    gems_iconed: bool,
     /// The build its list is of: its file and when it was saved.
     gems_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
-    gems_window: Placed,
     passives_window: Placed,
     /// The Character window: PoB's sidebar for the character playing.
     sheet: sheet::Sheet,
@@ -465,7 +462,6 @@ impl App {
                 campaign: none(),
                 trader: none(),
                 passives: none(),
-                gems: none(),
                 sheet: none(),
                 calcs: none(),
                 pob_config: none(),
@@ -537,9 +533,7 @@ impl App {
             passives_iconed: false,
             passives_build: None,
             gems: gems::Gems::new(),
-            gems_iconed: false,
             gems_build: None,
-            gems_window: Placed::default(),
             passives_window: Placed::default(),
             sheet: sheet::Sheet::new(),
             sheet_iconed: false,
@@ -1103,8 +1097,6 @@ impl App {
             self.trader.open = !self.trader.open;
         } else if *id == self.menu.passives {
             self.passives.open = !self.passives.open;
-        } else if *id == self.menu.gems {
-            self.gems.open = !self.gems.open;
         } else if *id == self.menu.sheet {
             self.sheet.open = !self.sheet.open;
         } else if *id == self.menu.calcs {
@@ -1470,7 +1462,12 @@ impl App {
                             );
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
-                            skills::contents(ui, &mut self.skills, CRAFT_PANEL_HEIGHT);
+                            skills::contents(
+                                ui,
+                                &mut self.skills,
+                                &mut self.gems,
+                                CRAFT_PANEL_HEIGHT,
+                            );
                             return None;
                         }
                         if matches!(open.content, Content::PobConfig) {
@@ -1503,16 +1500,6 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             sheet::contents(ui, &mut self.sheet, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Gems) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(gems::WINDOW_TITLE).strong().size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            gems::contents(ui, &mut self.gems, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Passives) {
@@ -2168,6 +2155,7 @@ impl eframe::App for App {
                 self.calcs.build_changed();
                 self.pob_config.build_changed();
                 self.skills.build_changed();
+                self.gems.build_changed();
                 self.items.build_changed();
                 self.pob_tree.build_changed();
                 self.build_win.build_changed();
@@ -2290,11 +2278,10 @@ impl eframe::App for App {
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
                     Content::Passives => self.passives.settled(),
-                    Content::Gems => self.gems.settled(),
                     Content::Sheet => self.sheet.settled(),
                     Content::Calcs => self.calcs.settled(),
                     Content::PobConfig => self.pob_config.settled(),
-                    Content::Skills => self.skills.settled(),
+                    Content::Skills => self.skills.settled() && self.gems.settled(),
                     Content::Items => self.items.settled(),
                     Content::Tree => self.pob_tree.settled(),
                     Content::Build => self.build_win.settled(),
@@ -2324,7 +2311,7 @@ impl eframe::App for App {
         self.show_campaign(&ctx);
         self.show_trader(&ctx);
         self.show_passives(&ctx);
-        self.show_gems(&ctx);
+        self.show_gems();
         self.show_sheet(&ctx);
         self.show_calcs(&ctx);
         self.show_pob_config(&ctx);
@@ -2911,7 +2898,7 @@ impl App {
         if !self.skills.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = skills::window(ctx, &mut self.skills);
+        let hold = skills::window(ctx, &mut self.skills, &mut self.gems);
         let saved = [
             config.skills_window_x,
             config.skills_window_y,
@@ -3298,29 +3285,23 @@ impl App {
         }
     }
 
-    /// The Support gems window, while open (in the panel for a harness
-    /// run): asked again when the build is saved.
-    fn show_gems(&mut self, ctx: &egui::Context) {
+    /// The support gems beside the Skills window's groups, while it is
+    /// open: asked again when the build is saved. Drawn by the Skills
+    /// window.
+    fn show_gems(&mut self) {
         let config = self.config();
         self.gems.configure(&config);
-        if let Some(skill) = self.gems.picked_skill.take() {
-            self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
-        }
         if let Some(rank) = self.gems.take_keep() {
             self.change_config("what Support gems ranks by", |c| {
                 c.gems_rank = rank.clone();
             });
         }
-        if !self.gems.open {
-            self.gems_iconed = false;
-        } else {
+        self.gems.open = self.skills.open;
+        if self.gems.open {
             let build = self.pob.current(&config.pob_build);
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
+                (Some(_), Some(path)) => {
                     self.gems.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.gems.whose = Some(whose);
-                    self.gems.mismatch = mismatch;
                     let now = Some((path, self.pob.saved()));
                     if self.gems_build != now {
                         let first = self.gems_build.is_none();
@@ -3333,15 +3314,8 @@ impl App {
                         self.gems.refresh();
                     }
                 }
-                _ => {
-                    self.gems.problem = Some(format!(
-                        "{}: save a build in Path of Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
-                }
+                // The Skills window says why.
+                _ => self.gems.problem = Some("no Path of Building build".into()),
             }
         }
         let asks = self.gems.take_asks();
@@ -3366,37 +3340,6 @@ impl App {
                             .answered(id, Err("no Path of Building build".into()));
                     }
                 }
-            }
-        }
-        // A preview or harness run shows it in the panel.
-        if !self.gems.open || self.preview.is_some() || self.harness.is_some() {
-            return;
-        }
-        let hold = gems::window(ctx, &mut self.gems);
-        let saved = [
-            config.gems_window_x,
-            config.gems_window_y,
-            config.gems_window_width,
-            config.gems_window_height,
-        ];
-        let min = points_to_pixels(ctx, gems::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.gems_window
-                .keep(self.gems.open, gems::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where Support gems is", |c| {
-                (c.gems_window_x, c.gems_window_y) = (x, y);
-                (c.gems_window_width, c.gems_window_height) = (w, h);
-            });
-        }
-        if self.gems_window.grabbed() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(gems::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
-            if !self.gems_iconed {
-                self.gems_iconed = win::use_exe_icon(window);
             }
         }
     }
@@ -3884,7 +3827,6 @@ impl App {
                     menu::Entry::Trader => (self.trader.open, true, 0),
                     menu::Entry::Craft => (self.craft.open, true, 0),
                     menu::Entry::Passives => (self.passives.open, true, 0),
-                    menu::Entry::Gems => (self.gems.open, true, 0),
                     menu::Entry::Settings => (self.settings.is_some(), true, 0),
                 };
                 menu::Row {
@@ -3924,10 +3866,6 @@ impl App {
                 menu::Entry::Passives => {
                     self.passives.open = true;
                     Content::Passives
-                }
-                menu::Entry::Gems => {
-                    self.gems.open = true;
-                    Content::Gems
                 }
                 menu::Entry::Sheet => {
                     self.sheet.open = true;
@@ -3973,7 +3911,6 @@ impl App {
             menu::Entry::Trader => self.trader.open = !self.trader.open,
             menu::Entry::Craft => self.craft.open = !self.craft.open,
             menu::Entry::Passives => self.passives.open = !self.passives.open,
-            menu::Entry::Gems => self.gems.open = !self.gems.open,
             menu::Entry::Sheet => self.sheet.open = !self.sheet.open,
             menu::Entry::Calcs => self.calcs.open = !self.calcs.open,
             menu::Entry::PobConfig => self.pob_config.open = !self.pob_config.open,
@@ -4609,11 +4546,10 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let campaign = MenuItem::new("Campaign tracker", true, None);
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
     let passives = MenuItem::new("Next passives (PoB)", true, None);
-    let gems = MenuItem::new("Support gems (PoB)", true, None);
     let sheet = MenuItem::new("Character (PoB)", true, None);
     let calcs = MenuItem::new("Calcs (PoB)", true, None);
     let pob_config = MenuItem::new("Configuration (PoB)", true, None);
-    let skills = MenuItem::new("Skills (PoB)", true, None);
+    let skills = MenuItem::new("Skills and support gems (PoB)", true, None);
     let items = MenuItem::new("Items (PoB)", true, None);
     let pob_tree = MenuItem::new("Passive tree (PoB)", true, None);
     let build_win = MenuItem::new("Build: notes, code, share (PoB)", true, None);
@@ -4637,7 +4573,6 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &build_win,
         &trader,
         &passives,
-        &gems,
         &settings,
         &reload,
         &logs,
@@ -4653,7 +4588,6 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         campaign: campaign.id().clone(),
         trader: trader.id().clone(),
         passives: passives.id().clone(),
-        gems: gems.id().clone(),
         sheet: sheet.id().clone(),
         calcs: calcs.id().clone(),
         pob_config: pob_config.id().clone(),

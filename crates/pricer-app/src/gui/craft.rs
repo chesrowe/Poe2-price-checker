@@ -2601,7 +2601,7 @@ fn currency_button(
 /// Shows `add` in a scope whose id is `key` alone, so the widgets in it keep
 /// their ids however the layout around them changes (`push_id` mixes in
 /// the parent's automatic ids, which move). `key` must be unique in a frame.
-fn stable<R>(
+pub(super) fn stable<R>(
     ui: &mut Ui,
     key: impl std::hash::Hash + std::fmt::Debug,
     add: impl FnOnce(&mut Ui) -> R,

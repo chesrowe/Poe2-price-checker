@@ -692,10 +692,15 @@ impl Calc {
     /// The skill gem planner's numbers: the skill `main`'s supports, what
     /// each adds, and every support gem that can support it, tried in
     /// each support's place and in a new socket. Nothing is kept.
-    pub fn gems(&mut self, main: Option<SkillAt>) -> Result<GemsInfo> {
+    /// `group` (from 1), if given, is the group whose skill is tried
+    /// (its own main skill), in place of `main`.
+    pub fn gems(&mut self, main: Option<SkillAt>, group: Option<u32>) -> Result<GemsInfo> {
         let mut request = json!({ "op": "gems" });
         if let Some(at) = main {
             request["main"] = json!(at);
+        }
+        if let Some(g) = group {
+            request["group"] = json!(g);
         }
         let v = self.ask(request, GEMS_TIMEOUT)?;
         serde_json::from_value(v).context("PoB's support gems answer")
@@ -1083,7 +1088,7 @@ fn run_trader(
             .trade_score(slot, items, options, main)
             .map(TraderAnswer::Scores),
         TraderAsk::Passives { depth } => c.passives(*depth, main).map(TraderAnswer::Passives),
-        TraderAsk::Gems => c.gems(main).map(TraderAnswer::Gems),
+        TraderAsk::Gems { group } => c.gems(main, *group).map(TraderAnswer::Gems),
         TraderAsk::Sheet => c.sheet(main).map(TraderAnswer::Sheet),
         TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
         TraderAsk::Config => c.config(main).map(TraderAnswer::Config),
@@ -1175,8 +1180,11 @@ pub enum TraderAsk {
     Passives {
         depth: u32,
     },
-    /// The skill gem planner's numbers (the Support gems window's).
-    Gems,
+    /// The skill gem planner's numbers (the Skills window's support
+    /// gems), for `group`'s skill (from 1), or the main skill.
+    Gems {
+        group: Option<u32>,
+    },
     /// PoB's sidebar (the Character window's).
     Sheet,
     /// PoB's Calcs tab (the Calcs window's).
@@ -1241,7 +1249,7 @@ impl TraderAsk {
     pub fn what(&self) -> &'static str {
         match self {
             TraderAsk::Passives { .. } => "Next passives",
-            TraderAsk::Gems => "Support gems",
+            TraderAsk::Gems { .. } => "Support gems",
             TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Config | TraderAsk::SetConfig(_) => "Configuration",
@@ -1730,7 +1738,7 @@ mod tests {
         assert!(slots.iter().any(|s| s.slot.starts_with("Ring")));
         let passives = calc.passives(3, None).unwrap();
         assert!(!passives.nodes.is_empty());
-        let gems = calc.gems(None).unwrap();
+        let gems = calc.gems(None, None).unwrap();
         assert!(!gems.candidates.is_empty());
         // PoB's sidebar: its life line says what the build's facts do.
         let sheet = calc.sheet(None).unwrap();
@@ -1865,12 +1873,30 @@ mod tests {
         let added = Change::AddGem {
             group: 1,
             name: "brutality i".into(),
+            replace: None,
         };
         let e = calc.edit(&added, None).unwrap();
         assert!(e.build.dps.unwrap() > dps && e.edits.unsaved);
         let info = calc.skills(None).unwrap();
         assert_eq!(info.groups[0].gems[1].name, "Brutality I");
         assert!(info.groups[0].gems[1].support);
+        // In its place, as the support gems list's "Put in" does.
+        calc.edit(
+            &Change::AddGem {
+                group: 1,
+                name: "Brutality II".into(),
+                replace: Some(2),
+            },
+            None,
+        )
+        .unwrap();
+        let info = calc.skills(None).unwrap();
+        assert_eq!(info.groups[0].gems.len(), 2);
+        assert_eq!(info.groups[0].gems[1].name, "Brutality II");
+        // The supports tried for a group named.
+        let gems = calc.gems(None, Some(1)).unwrap();
+        assert!(gems.supports.iter().any(|s| s.name == "Brutality II"));
+        assert!(calc.gems(None, Some(99)).is_err());
         calc.edit(&Change::RemoveGem { group: 1, gem: 2 }, None)
             .unwrap();
         assert_eq!(calc.skills(None).unwrap().groups[0].gems.len(), 1);
@@ -1878,7 +1904,8 @@ mod tests {
             calc.edit(
                 &Change::AddGem {
                     group: 1,
-                    name: "No Such Gem".into()
+                    name: "No Such Gem".into(),
+                    replace: None,
                 },
                 None
             )
@@ -1891,6 +1918,7 @@ mod tests {
             &Change::AddGem {
                 group: 0,
                 name: "Lightning Arrow".into(),
+                replace: None,
             },
             None,
         )
@@ -2583,7 +2611,7 @@ mod tests {
         let mut calc = Calc::start(&pob, &cache.path().join("calc")).unwrap();
         let before = calc.load(&build).unwrap().clone();
         let started = std::time::Instant::now();
-        let info = calc.gems(None).unwrap();
+        let info = calc.gems(None, None).unwrap();
         println!(
             "{} gems, {} supports, in {:.1}s; dps {:?}",
             info.candidates.len(),
@@ -2633,7 +2661,7 @@ mod tests {
             );
         }
         // Nothing was kept: the build's numbers are as they were.
-        let again = calc.gems(None).unwrap();
+        let again = calc.gems(None, None).unwrap();
         assert_eq!(again.build.dps, before.dps);
         assert_eq!(again.supports.len(), info.supports.len());
     }

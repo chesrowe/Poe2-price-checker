@@ -1093,12 +1093,22 @@ function changes.add_gem(b, c)
 		if group.source then error("that group comes from an item", 0) end
 	end
 	local gemData = gem_named(b, c.name)
-	table.insert(group.gemList, {
+	local gem = {
 		nameSpec = gemData.name, gemId = gemData.id, skillId = gemData.grantedEffectId,
 		level = tab:ProcessGemLevel(gemData), quality = tab.defaultGemQuality or 0,
 		enabled = true, enableGlobal1 = true, enableGlobal2 = true, count = 1,
 		corrupted = false, corruptLevel = 0,
-	})
+	}
+	-- In place of a gem the group has (one change, one undo).
+	local replace = tonumber(c.replace)
+	if replace and g ~= 0 then
+		if not group.gemList[replace] then
+			error("the group has no gem " .. tostring(c.replace), 0)
+		end
+		group.gemList[replace] = gem
+	else
+		table.insert(group.gemList, gem)
+	end
 	tab:ProcessSocketGroup(group)
 	tab:AddUndoState()
 	return "skills"
@@ -2344,7 +2354,15 @@ end
 -- sort. Nothing is kept: each gem is put back as it was.
 function ops.gems(req)
 	local b = build()
-	pick_main(b, main_asked(req))
+	-- A group named (the Skills window's): its own main skill, for now.
+	local want = main_asked(req)
+	local named = tonumber(req.group)
+	if named then
+		local g = (b.skillsTab.socketGroupList or {})[named]
+		if not g then error("the build has no skill group " .. tostring(req.group), 0) end
+		want = { group = named, active = tonumber(g.mainActiveSkill) or 1 }
+	end
+	pick_main(b, want)
 	local at = main_of(b)
 	local group = (b.skillsTab.socketGroupList or {})[at.group]
 	if not group then error("the build has no main skill", 0) end

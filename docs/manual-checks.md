@@ -1083,13 +1083,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Support gems (the skill gem planner)
 
-- [ ] In game: the Support gems and Next passives windows move by their
-      title bar and resize by their edges and corners, while the game
-      keeps the keyboard; each opens again where it was left, at that size,
-      after closing it and after a restart.
-- [ ] (Harness, `gems`) The window lists support gems for the fixture
-      build's main skill, every one tried once Losses too is ticked.
-      Needs PoB.
+- [ ] In game: the Next passives window moves by its title bar and
+      resizes by its edges and corners, while the game keeps the keyboard;
+      it opens again where it was left, at that size, after closing it and
+      after a restart.
+- [ ] (Harness, `gems`) The Skills window lists support gems for the
+      fixture build's selected group, every one tried once Losses too is
+      ticked; "Put in" makes the build's plan. Needs PoB.
+- [ ] In game, Skills and support gems: click another group; the support
+      gems list is worked out again for that group's skill. "Put in" on a
+      gem shown "in place of" a support swaps it (the support is gone from
+      the group), one shown "in a new socket" adds it; the DPS beside the
+      skill moves as the row said; Undo takes it back.
 - [ ] (By hand, `the_installed_pob_plans_support_gems`) PoB says what the
       fixture skill's Brutality I adds, tries Brutality's family only in
       its place, and keeps nothing.

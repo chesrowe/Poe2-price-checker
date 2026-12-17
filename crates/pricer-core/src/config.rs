@@ -68,13 +68,8 @@ pub struct Config {
     /// changes it.
     pub market_window_width: i32,
     pub market_window_height: i32,
-    /// Where the Support gems and Next passives windows open, and their
-    /// sizes (pixels; a size of 0 = their own); moving or resizing a
-    /// window changes them.
-    pub gems_window_x: i32,
-    pub gems_window_y: i32,
-    pub gems_window_width: i32,
-    pub gems_window_height: i32,
+    /// Where the Next passives window opens, and its size (pixels; a size
+    /// of 0 = its own); moving or resizing the window changes them.
     pub passives_window_x: i32,
     pub passives_window_y: i32,
     pub passives_window_width: i32,
@@ -147,7 +142,7 @@ pub struct Config {
     /// What Next passives ranks by: `both`, `damage`, `defence` or one of
     /// Path of Building's stats (`PoisonDPS`); picked in its window.
     pub passives_rank: String,
-    /// What the Support gems window ranks by: `damage`, `both`, `defence`
+    /// What the Skills window's support gems rank by: `damage`, `both`, `defence`
     /// or one of Path of Building's stats; empty = damage. Picked there.
     pub gems_rank: String,
     /// Hotkeys that open and close each of the app's windows (as the menu
@@ -165,7 +160,6 @@ pub struct Config {
     pub trader_hotkey: String,
     pub craft_hotkey: String,
     pub passives_hotkey: String,
-    pub gems_hotkey: String,
     pub settings_hotkey: String,
     /// The Campaign window shows only what's still to get (its "Hide done"
     /// box, ticked there).
@@ -218,10 +212,6 @@ impl Default for Config {
             market_window_y: 120,
             market_window_width: 0,
             market_window_height: 0,
-            gems_window_x: 460,
-            gems_window_y: 140,
-            gems_window_width: 0,
-            gems_window_height: 0,
             passives_window_x: 520,
             passives_window_y: 160,
             passives_window_width: 0,
@@ -275,7 +265,6 @@ impl Default for Config {
             trader_hotkey: String::new(),
             craft_hotkey: String::new(),
             passives_hotkey: String::new(),
-            gems_hotkey: String::new(),
             settings_hotkey: String::new(),
             passives_rank: String::new(),
             gems_rank: String::new(),
@@ -317,6 +306,12 @@ const RETIRED: &[&str] = &[
     "market_y",
     "campaign_x",
     "campaign_y",
+    // The Support gems window, now beside the Skills window's groups.
+    "gems_hotkey",
+    "gems_window_x",
+    "gems_window_y",
+    "gems_window_width",
+    "gems_window_height",
 ];
 
 /// Retired keys whose value a new key takes when the file has no value of
@@ -380,16 +375,6 @@ const KEYS: &[(&str, &str)] = &[
         "its size (pixels; 0 = its own); resize it to change",
     ),
     ("market_window_height", ""),
-    (
-        "gems_window_x",
-        "where Support gems opens (pixels); move it to change",
-    ),
-    ("gems_window_y", ""),
-    (
-        "gems_window_width",
-        "its size (pixels; 0 = its own); resize it to change",
-    ),
-    ("gems_window_height", ""),
     (
         "passives_window_x",
         "where Next passives opens (pixels); move it to change",
@@ -521,7 +506,6 @@ const KEYS: &[(&str, &str)] = &[
     ("trader_hotkey", "Trade for items (PoB)"),
     ("craft_hotkey", "the crafting simulator"),
     ("passives_hotkey", "Next passives"),
-    ("gems_hotkey", "Support gems"),
     ("settings_hotkey", "the Settings"),
     (
         "passives_rank",
@@ -529,7 +513,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     (
         "gems_rank",
-        "what Support gems ranks by (pick it there); empty = damage",
+        "what the Skills window's support gems rank by (pick it there); empty = damage",
     ),
     (
         "campaign_hide_done",
@@ -774,7 +758,7 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 14] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 13] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
@@ -788,7 +772,6 @@ impl Config {
             ("trader_hotkey", &self.trader_hotkey),
             ("craft_hotkey", &self.craft_hotkey),
             ("passives_hotkey", &self.passives_hotkey),
-            ("gems_hotkey", &self.gems_hotkey),
             ("settings_hotkey", &self.settings_hotkey),
         ]
     }
@@ -932,10 +915,6 @@ mod tests {
             market_window_y: 300,
             market_window_width: 700,
             market_window_height: 900,
-            gems_window_x: -1100,
-            gems_window_y: 320,
-            gems_window_width: 640,
-            gems_window_height: 760,
             passives_window_x: 30,
             passives_window_y: 40,
             passives_window_width: 600,
@@ -989,7 +968,6 @@ mod tests {
             trader_hotkey: "F8".into(),
             craft_hotkey: "F9".into(),
             passives_hotkey: "F10".into(),
-            gems_hotkey: "F11".into(),
             settings_hotkey: "Ctrl+Shift+S".into(),
             passives_rank: "PoisonDPS".into(),
             gems_rank: "BleedDPS".into(),
@@ -1031,7 +1009,7 @@ overlay_timeout_secs = 8
     fn a_window_hotkey_must_not_clash() {
         let ok = Config {
             market_hotkey: "Ctrl+M".into(),
-            gems_hotkey: "Ctrl+Shift+G".into(),
+            skills_hotkey: "Ctrl+Shift+G".into(),
             ..Config::default()
         };
         assert_eq!(ok.validate(), Ok(()));
