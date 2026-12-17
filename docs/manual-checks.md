@@ -1018,6 +1018,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "+" uses a step twice in a row, a condition left for the next step,
       a pack of 3 with a step reaching the whole pack, Remove drops a
       step. Needs PoB.
+- [ ] (Harness, `rotation_named`) Several rotations for one build: New
+      rotation makes an empty "Rotation 2", it's renamed, the first is
+      picked back with its steps, Delete rotation drops the other.
+- [ ] Switch characters in game: the window shows the new character's own
+      rotations, and switching back shows the first one's again.
 - [ ] On your own character (Shroud, Viper Strike, Pestilent Volley,
       Viper's Bite): Viper Strike after Shroud is ticked Ambushing, Viper's
       Bite turns poison Necrotic; a step's hit per use matches PoB's

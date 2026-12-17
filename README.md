@@ -790,12 +790,17 @@ some or the whole pack) and how many it spreads poison to (Pestilent
 Volley's gas: the main target's strongest poison lands on the others as
 Necrotic, the whole pack by default), and the pack's DPS shows beside the
 main target's. PoB's numbers are for one target; a skill part PoB doesn't
-model (Pestilent Volley's own poison) counts only what PoB has. Each build's rotation is kept (`<cache>/pob-calc/rotations.json`).
+model (Pestilent Volley's own poison) counts only what PoB has. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
+the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
+"New rotation" starts another, the box beside the list renames it and
+"Delete rotation" drops it. The window follows the character you play,
+so each character has its own. The rotation picked is the one the gem
+ranking uses.
 From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+then=conditionEnemyHindered/4` (`/next`, `/after4`), `+targets=all`,
-`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns; `--pack 5`). Optional hotkey:
+`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns; `--pack 5`; `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
 
 **Configuration (PoB's Configuration tab):** "Configuration (PoB)" in the
