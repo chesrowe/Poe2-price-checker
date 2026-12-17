@@ -395,6 +395,18 @@ enum Command {
         /// Leave items as they are.
         #[arg(long)]
         no_items: bool,
+        /// Don't try anoints.
+        #[arg(long)]
+        no_anoints: bool,
+        /// Don't try unique jewels in the tree's sockets.
+        #[arg(long)]
+        no_jewels: bool,
+        /// Don't try runes, soul cores or idols in sockets.
+        #[arg(long)]
+        no_socketables: bool,
+        /// Don't try unique flasks or charms.
+        #[arg(long)]
+        no_flasks: bool,
         /// Passive points to spend (default: those PoB counts unspent).
         #[arg(long)]
         points: Option<u32>,
@@ -865,6 +877,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             skill,
             no_gems,
             no_items,
+            no_anoints,
+            no_jewels,
+            no_socketables,
+            no_flasks,
             points,
             respec,
             keep,
@@ -888,6 +904,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 goal,
                 gems: !no_gems,
                 items: !no_items,
+                anoints: !no_anoints,
+                jewels: !no_jewels,
+                socketables: !no_socketables,
+                flasks: !no_flasks,
                 passives: true,
                 // u32::MAX: PoB's count of points unspent.
                 points: points.unwrap_or(u32::MAX),

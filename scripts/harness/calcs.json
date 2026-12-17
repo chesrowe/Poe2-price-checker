@@ -24,7 +24,7 @@
     {"wait": "ready"},
     {"expect_state": {"path": "/calcs/planned", "equals": true}},
     {"expect_text": "Drop plan"},
-    {"click": "Drop plan", "exact": true},
+    {"click": {"label": "Drop plan", "exact": true}},
     {"expect_log": "the build's plan dropped"},
     {"wait": "ready"},
     {"expect_state": {"path": "/calcs/planned", "equals": false}},

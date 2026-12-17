@@ -2362,6 +2362,9 @@ mod tests {
             last = Some(calc.edit(&change, None).unwrap());
         }
         let planned = last.unwrap().build.dps.unwrap();
+        // Put in the plan, every point is still spent: no passive left out.
+        let facts = calc.optimize_facts(None).unwrap();
+        assert_eq!(facts.used_points, Some(used), "{:?}", facts.spare_points);
         assert!(
             (planned - after).abs() < 1e-6 * after,
             "{planned} vs {after}"
