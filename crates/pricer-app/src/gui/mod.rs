@@ -812,6 +812,7 @@ impl App {
 
     /// Uses this config from now on, in memory (a harness `config` step).
     fn set_config(&mut self, config: Config) {
+        crate::pob_calc::set_patches_off(&config.pob_patches_off);
         *self.shared.config.lock().unwrap() = config.clone();
         self.worker.reload(&config);
         self.market.pricer_rebuilt();
@@ -2147,15 +2148,7 @@ impl eframe::App for App {
                     self.optimizer.edit_answered(&answer);
                 }
                 // The Character window shows the build as it now is.
-                self.sheet.build_changed();
-                self.calcs.build_changed();
-                self.pob_config.build_changed();
-                self.skills.build_changed();
-                self.gems.build_changed();
-                self.items.build_changed();
-                self.pob_tree.build_changed();
-                self.build_win.build_changed();
-                self.optimizer.build_changed();
+                self.pob_windows_changed();
                 // Done: the open panel compares again.
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id & !PLAN) {
                     match answer {
@@ -2691,6 +2684,19 @@ impl App {
         }
     }
 
+    /// Every PoB window asks again (the build or how PoB reads it changed).
+    fn pob_windows_changed(&mut self) {
+        self.sheet.build_changed();
+        self.calcs.build_changed();
+        self.pob_config.build_changed();
+        self.skills.build_changed();
+        self.gems.build_changed();
+        self.items.build_changed();
+        self.pob_tree.build_changed();
+        self.build_win.build_changed();
+        self.optimizer.build_changed();
+    }
+
     /// The Configuration window, while open (in the panel for a harness
     /// run): asked again when the build is saved, switched or planned on;
     /// each option set goes to the build (or its plan) as an edit.
@@ -2699,6 +2705,16 @@ impl App {
         self.pob_config.configure(&config);
         if let Some(skill) = self.pob_config.picked_skill.take() {
             self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+        }
+        if let Some((name, on)) = self.pob_config.patch_toggled.take() {
+            self.change_config("the PoB patches", |c| {
+                c.pob_patches_off.retain(|n| *n != name);
+                if !on {
+                    c.pob_patches_off.push(name.clone());
+                }
+            });
+            // The helper starts again with the patch on or off.
+            self.pob_windows_changed();
         }
         for change in self.pob_config.take_sets() {
             if self.ask_plan(
@@ -4039,6 +4055,7 @@ impl App {
         if let Some(settings) = &mut self.settings {
             change(&mut settings.config);
         }
+        crate::pob_calc::set_patches_off(&config.pob_patches_off);
         *self.shared.config.lock().unwrap() = config;
     }
 

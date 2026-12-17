@@ -18,8 +18,31 @@ pub struct ConfigInfo {
     /// The Custom Modifiers box's groups.
     #[serde(default)]
     pub custom_mods: Vec<CustomMods>,
+    /// The app's patches to PoB, and what each reads in the build.
+    #[serde(default)]
+    pub patches: Vec<Patch>,
     #[serde(default)]
     pub edits: Edits,
+}
+
+/// One of the app's patches to Path of Building: lines PoB doesn't read
+/// yet (Ambushing, Darkness, Shades...), read by the app until PoB does.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Patch {
+    pub name: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub about: String,
+    #[serde(default = "yes")]
+    pub on: bool,
+    /// Path of Building reads the patch's lines itself now: not used.
+    #[serde(default)]
+    pub aside: bool,
+    /// The build's lines it reads now (its gear, tree, skills, Custom
+    /// Modifiers), as the last calculation took them.
+    #[serde(default)]
+    pub lines: Vec<String>,
 }
 
 /// A group of Custom Modifiers as the build holds it, with each line and

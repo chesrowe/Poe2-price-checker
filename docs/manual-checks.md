@@ -1020,6 +1020,22 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game: typing in the Configuration window's Find or Custom
       Modifiers box types there (the window takes the keyboard), and a
       click on a tick after gives the keyboard back to the game.
+- [ ] (Harness, `pob_patches`) On the fixture build with a plan open: a
+      Custom Modifiers line "50% increased Damage with Ambushing Skills"
+      is read and listed under the ambush patch; "Is the hit Ambushing?"
+      can be ticked; turning the patch off is kept in `pob_patches_off`
+      and leaves the line unread; on again, read again. Needs PoB.
+- [ ] On your own character (an ambush Shadow): ticking "Is the hit
+      Ambushing?" raises the DPS by the build's ambush lines and the
+      Darkness expended (2% more each, 30 plus Maximum Darkness), and the
+      patches list shows the tree's and gear's "with Ambushing Skills"
+      and "Maximum Darkness" lines. An open plan survives turning a patch
+      off and on.
+- [ ] Necrotic Poison, against the game: with Viper Strike's poisons and
+      "Are your Poisons Necrotic (Viper's Bite)?" ticked, the Poison DPS
+      has no stack limit (the Calcs window's poison stacks are all
+      counted); compare one number with the game (the poison total on a
+      target after a few Viper Strikes then a Viper's Bite).
 
 ### Skills window (PoB's Skills tab)
 
