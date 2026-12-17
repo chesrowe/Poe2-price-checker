@@ -17,7 +17,7 @@ pub const SCALE: f32 = 0.4;
 
 const PANEL_FILL: Color32 = Color32::from_rgb(24, 22, 20);
 /// A mod line, in the blue the game writes them in.
-const MOD_TEXT: Color32 = Color32::from_rgb(136, 136, 255);
+pub const MOD_TEXT: Color32 = Color32::from_rgb(136, 136, 255);
 const SLOT_FILL: Color32 = Color32::from_rgb(12, 11, 10);
 const SLOT_EDGE: Color32 = Color32::from_rgb(110, 90, 55);
 const NEW_TINT: Color32 = Color32::from_rgba_premultiplied(20, 60, 20, 90);

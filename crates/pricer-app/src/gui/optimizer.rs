@@ -904,15 +904,18 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 });
                 ui.add_space(6.0);
             }
+            if let Some(check) = rares(ui, &best.moves) {
+                o.price_check = Some(check);
+            }
             egui::Grid::new("optimizer-grid")
                 .num_columns(4)
                 .spacing([10.0, 2.0])
                 .striped(true)
                 .show(ui, |ui| {
                     for (at, m) in best.moves.iter().enumerate() {
-                        // Items in the inventory above are not listed again
-                        // (rares are: their mods and price check).
-                        if m.rare.is_none() && inventory.iter().any(|s| s.move_at == Some(at)) {
+                        // Items in the inventory above are not listed again,
+                        // nor rares (they have their own list, below it).
+                        if m.rare.is_some() || inventory.iter().any(|s| s.move_at == Some(at)) {
                             continue;
                         }
                         ui.label(RichText::new(m.kind_label()).color(MUTED));
@@ -921,25 +924,6 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                                 ui.horizontal(|ui| {
                                     super::gem_icons::show(ui, name, super::skills::ICON);
                                     ui.label(&m.text);
-                                });
-                            }
-                            _ if m.rare.is_some() => {
-                                let rare = m.rare.as_ref().expect("checked");
-                                ui.vertical(|ui| {
-                                    ui.label(&m.text);
-                                    for line in rare.lines() {
-                                        ui.label(RichText::new(line).small().color(MUTED));
-                                    }
-                                    if ui
-                                        .small_button("Price check")
-                                        .on_hover_text(
-                                            "Price a rare like this on the trade site, in the \
-                                             price panel (its search can be opened there)",
-                                        )
-                                        .clicked()
-                                    {
-                                        o.price_check = Some(rare.game_text());
-                                    }
                                 });
                             }
                             _ => {
@@ -984,6 +968,42 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 }
             }
         });
+}
+
+/// The search's rares, each with its mods and a price check (the game's
+/// text of the one clicked).
+fn rares(ui: &mut Ui, moves: &[pricer_core::optimize::Move]) -> Option<String> {
+    let mut check = None;
+    for m in moves {
+        let Some(rare) = &m.rare else { continue };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(m.kind_label()).color(MUTED));
+            ui.label(&m.text);
+            let colour = if m.gain.starts_with('-') { BAD } else { RISING };
+            ui.label(RichText::new(&m.gain).color(colour));
+            if ui
+                .small_button("Price check")
+                .on_hover_text(
+                    "Price a rare like this on the trade site, in the price panel (its \
+                     search can be opened there)",
+                )
+                .clicked()
+            {
+                check = Some(rare.game_text());
+            }
+        });
+        ui.indent(("optimizer-rare", &m.text), |ui| {
+            for line in rare.lines() {
+                ui.label(
+                    RichText::new(line)
+                        .small()
+                        .color(super::inventory::MOD_TEXT),
+                );
+            }
+        });
+        ui.add_space(4.0);
+    }
+    check
 }
 
 pub fn contents(ui: &mut Ui, o: &mut Optimizer, height: f32) {
