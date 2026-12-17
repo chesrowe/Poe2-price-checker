@@ -342,6 +342,38 @@ fn plain_row(ui: &mut Ui, g: &SkillGroup, selected: bool, open: bool) -> egui::R
         .union(inner.response.interact(egui::Sense::click()))
 }
 
+/// The title laid out to fit `area` (a row's name box): on one line at
+/// the largest size that fits, else on two lines, smaller as needed; at
+/// the smallest, what still doesn't fit is cut.
+fn fit_title(
+    ui: &Ui,
+    title: &str,
+    area: egui::Rect,
+    colour: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let font = |size: f32| egui::FontId::new(size, super::look::small_caps());
+    let mut size = 15.0_f32;
+    while size > 9.0 {
+        let one = ui
+            .painter()
+            .layout_no_wrap(title.to_owned(), font(size), colour);
+        if one.size().x <= area.width() && one.size().y <= area.height() {
+            return one;
+        }
+        size -= 0.5;
+    }
+    let mut size = 13.0_f32;
+    loop {
+        let two = ui
+            .painter()
+            .layout(title.to_owned(), font(size), colour, area.width());
+        if (two.size().y <= area.height() && two.rows.len() <= 2) || size <= 8.0 {
+            return two;
+        }
+        size -= 0.5;
+    }
+}
+
 /// The game's skill row art: 848 pixels across; collapsed 88 high, opened
 /// 200 (an 88 high header over the socket strip).
 const ROW_ART: [f32; 2] = [848.0, 88.0];
@@ -401,19 +433,16 @@ fn art_row(ui: &mut Ui, g: &SkillGroup, row: &egui::TextureHandle, open: bool) -
     } else {
         MUTED
     };
-    let font = egui::FontId::new(
-        (15.0 * scale / 0.66).clamp(11.0, 16.0),
-        super::look::small_caps(),
-    );
-    let galley = ui
-        .painter()
-        .layout(row_title(g), font, colour, name_box.width() - 8.0);
-    let pos = name_box.center() - galley.size() / 2.0;
-    ui.painter().with_clip_rect(name_box).galley(
-        egui::pos2(pos.x.max(name_box.left() + 4.0), pos.y),
-        galley,
+    let galley = fit_title(
+        ui,
+        &row_title(g),
+        name_box.shrink2(egui::vec2(5.0, 2.0)),
         colour,
     );
+    let pos = name_box.center() - galley.size() / 2.0;
+    ui.painter()
+        .with_clip_rect(name_box)
+        .galley(pos, galley, colour);
     // The sockets: the skill gem's, then the supports'.
     let ([sx, sy, sr], (xs, y, r)) = if open {
         (OPEN_SKILL, OPEN_SUPPORTS)
