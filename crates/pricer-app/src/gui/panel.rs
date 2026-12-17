@@ -84,6 +84,8 @@ pub enum Content {
     Tree,
     /// The Build window, for a harness run.
     Build,
+    /// The build optimizer's window, for a harness run.
+    Optimizer,
     /// The Settings in the panel (only the harness does this).
     Settings,
     /// A word from the app (it was updated), with a link; closes by itself
@@ -437,7 +439,8 @@ pub fn draw(
         | Content::Skills
         | Content::Items
         | Content::Tree
-        | Content::Build => None,
+        | Content::Build
+        | Content::Optimizer => None,
         Content::Notice {
             text, url, notes, ..
         } => {

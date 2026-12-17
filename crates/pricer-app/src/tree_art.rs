@@ -32,7 +32,9 @@ pub fn load(path: &Path) -> Result<Sheet> {
         bytes
     } else {
         bytes
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect()
     };

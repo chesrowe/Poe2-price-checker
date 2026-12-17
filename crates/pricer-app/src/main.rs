@@ -14,6 +14,7 @@ mod gui;
 mod icons;
 mod log_capture;
 mod logging;
+mod optimize;
 mod passives;
 mod paths;
 mod pob;
@@ -366,6 +367,56 @@ enum Command {
         #[arg(long, default_value_t = 25)]
         top: usize,
         /// Print it as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The build optimizer: Path of Building searches the main skill's
+    /// support gems, its uniques for each slot and the passive tree for
+    /// the changes that give the most of a goal, keeping attribute
+    /// requirements met and resistances where they were. Prints the
+    /// changes in order; nothing is changed in the build.
+    Optimize {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// damage, defence, both, or one of Path of Building's stats
+        /// (PoisonDPS, BleedDPS, Armour...).
+        #[arg(long, default_value = "damage")]
+        goal: String,
+        /// The skill (default: the config's pob_skill, else the build's
+        /// main skill).
+        #[arg(long)]
+        skill: Option<String>,
+        /// Leave support gems as they are.
+        #[arg(long)]
+        no_gems: bool,
+        /// Leave items as they are.
+        #[arg(long)]
+        no_items: bool,
+        /// Passive points to spend (default: those PoB counts unspent).
+        #[arg(long)]
+        points: Option<u32>,
+        /// Allocated passives it may refund and spend elsewhere.
+        #[arg(long, default_value_t = 0)]
+        respec: u32,
+        /// The share (percent) of the other side to keep: EHP for a
+        /// damage goal, damage for a defence goal; 0: no matter.
+        #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u32).range(0..=100))]
+        keep: u32,
+        /// Let resistances drop.
+        #[arg(long)]
+        any_resists: bool,
+        /// Let movement speed drop.
+        #[arg(long)]
+        any_speed: bool,
+        /// Try gems and uniques above the character's level too.
+        #[arg(long)]
+        higher_level: bool,
+        /// Stop after this many seconds (0: when nothing more gains).
+        #[arg(long, default_value_t = 0)]
+        seconds: u32,
+        /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
     },
@@ -736,6 +787,48 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 by,
                 all,
                 top,
+                json,
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Optimize {
+            file,
+            goal,
+            skill,
+            no_gems,
+            no_items,
+            points,
+            respec,
+            keep,
+            any_resists,
+            any_speed,
+            higher_level,
+            seconds,
+            json,
+        }) => {
+            let mut config = load_config(&config_path)?.config;
+            if let Some(skill) = skill {
+                config.pob_skill = skill;
+            }
+            let ask = pricer_core::optimize::OptimizeRequest {
+                goal,
+                gems: !no_gems,
+                items: !no_items,
+                passives: true,
+                // u32::MAX: PoB's count of points unspent.
+                points: points.unwrap_or(u32::MAX),
+                respec,
+                keep: f64::from(keep) / 100.0,
+                keep_resists: !any_resists,
+                keep_speed: !any_speed,
+                higher_level,
+                seconds,
+            };
+            optimize::run(optimize::Request {
+                config,
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                ask,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)
