@@ -1,5 +1,5 @@
 {
-  "about": "The Skill rotation window on the fixture build: steps added from the build's skills in order, the rotation worked out by PoB and played out (a skill alone is PoB's own DPS for it), a step used twice in a row, and removed again.",
+  "about": "The Skill rotation window on the fixture build: steps added from the build's skills in order, the rotation worked out by PoB and played out, a step used twice in a row, a condition the first step leaves (enemy Hindered) carried to the next step's uses, and a step removed again.",
   "needs": ["pob"],
   "steps": [
     "rotation",
@@ -27,6 +27,12 @@
     {"expect_state": {"path": "/rotation/steps/1", "equals": "Fragmentation Rounds x2"}},
     {"expect_state": {"path": "/rotation/rows/1/uses", "equals": 2.0}},
     {"expect_text": "Each used alone"},
+    {"click": {"label": "leaves...", "nth": 0}},
+    {"wait_for": "enemy Hindered (slowed)"},
+    {"click": {"label": "enemy Hindered (slowed)", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/rotation/steps/0", "equals": "High Velocity Rounds (then enemy Hindered (slowed) for 4 s)"}},
+    {"expect_state": {"path": "/rotation/rows/1/conditions/0", "equals": "enemy Hindered (slowed)"}},
     {"shot": "rotation.png"},
     {"click": {"label": "Remove", "exact": true, "nth": 0}},
     {"wait": "ready"},

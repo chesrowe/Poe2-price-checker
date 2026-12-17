@@ -793,16 +793,44 @@ impl Calc {
         rotation: &pricer_core::rotation::Rotation,
         main: Option<SkillAt>,
     ) -> Result<pricer_core::rotation::RotationWorked> {
-        use pricer_core::rotation::RotationWorked;
+        use pricer_core::rotation::{RotationWorked, learn, simulate};
         if rotation.steps.is_empty() {
             return Ok(RotationWorked::without(build.clone(), None));
         }
-        let asks = match rotation.asks(build) {
+        let mut asks = match rotation.asks(build) {
             Ok(a) => a,
             Err(e) => return Ok(RotationWorked::without(build.clone(), Some(e))),
         };
-        let answer = self.rotation(&asks, main)?;
-        Ok(RotationWorked::from_answer(rotation, answer))
+        // Played out, the rotation shows the conditions each step is used
+        // under (what earlier steps left): PoB works those out in turn,
+        // until none is missing (a few rounds at most).
+        let (played, filler) = rotation.played();
+        let mut known = Vec::new();
+        let mut unknown = Vec::new();
+        let mut last;
+        let mut round = 0;
+        loop {
+            let mut answer = self.rotation(&asks, main)?;
+            learn(&mut known, &asks, std::mem::take(&mut answer.steps));
+            for u in std::mem::take(&mut answer.unknown_settings) {
+                if !unknown.contains(&u) {
+                    unknown.push(u);
+                }
+            }
+            last = answer;
+            round += 1;
+            let missing = match simulate(&played, &known, rotation.steps.len(), filler) {
+                Ok(r) => r.missing,
+                Err(_) => Vec::new(),
+            };
+            if missing.is_empty() || round >= 4 {
+                break;
+            }
+            asks = rotation
+                .more_asks(build, &missing)
+                .map_err(anyhow::Error::msg)?;
+        }
+        Ok(RotationWorked::from_known(rotation, &known, last, unknown))
     }
 
     /// The goals and passive points the build has, for the optimizer,
@@ -2160,7 +2188,7 @@ mod tests {
             use pricer_core::rotation::{Rotation, Step};
             let name = b.skill.clone().unwrap();
             let one = Rotation {
-                steps: vec![Step::new(&name, None)],
+                steps: vec![Step::new(&name)],
                 ..Rotation::default()
             };
             let worked = calc.work_rotation(&b, &one, None).unwrap();
@@ -2168,7 +2196,7 @@ mod tests {
             let pob = b.dps.unwrap();
             assert!((dps - pob).abs() <= 0.01 * pob, "{dps} vs PoB's {pob}");
             let missing = Rotation {
-                steps: vec![Step::new("No Such Skill", None)],
+                steps: vec![Step::new("No Such Skill")],
                 ..Rotation::default()
             };
             let worked = calc.work_rotation(&b, &missing, None).unwrap();

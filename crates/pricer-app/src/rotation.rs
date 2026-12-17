@@ -63,8 +63,7 @@ pub fn run(req: Request) -> Result<()> {
     } else {
         let mut steps: Vec<Step> = Vec::new();
         for spec in &req.steps {
-            let step = Step::parse(spec, steps.last()).map_err(anyhow::Error::msg)?;
-            steps.push(step);
+            steps.push(Step::parse(spec).map_err(anyhow::Error::msg)?);
         }
         Rotation {
             steps,
@@ -144,12 +143,21 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
     );
     let mut parts = vec![format!("hits {}", dps_number(r.hit_dps))];
     for (kind, dps) in &r.ailment_dps {
-        parts.push(format!("{kind} {}", dps_number(*dps)));
+        if *dps >= 0.05 {
+            parts.push(format!("{kind} {}", dps_number(*dps)));
+        }
     }
     let _ = writeln!(out, "  {}", parts.join(" · "));
+    let w = r
+        .steps
+        .iter()
+        .map(|s| s.label.chars().count())
+        .max()
+        .unwrap_or(4)
+        .max(4);
     let _ = writeln!(
         out,
-        "  {:<44} {:>6} {:>9} {:>10} {:>9} {:>12}",
+        "  {:<w$} {:>6} {:>9} {:>10} {:>9} {:>12}  under",
         "step", "uses", "time", "hit/use", "hit DPS", "ailment DPS"
     );
     for s in &r.steps {
@@ -160,13 +168,14 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
         };
         let _ = writeln!(
             out,
-            "  {:<44} {:>6.1} {:>9} {:>10} {:>9} {:>12}",
+            "  {:<w$} {:>6.1} {:>9} {:>10} {:>9} {:>12}  {}",
             s.label,
             s.uses_per_cycle,
             time,
             dps_number(s.hit),
             dps_number(s.hit_dps),
-            dps_number(s.ailment_dps)
+            dps_number(s.ailment_dps),
+            s.conditions.join(", ")
         );
     }
     if !worked.alone.is_empty() {
@@ -176,6 +185,19 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             .map(|(name, dps)| format!("{name} {}", dps_number(*dps)))
             .collect();
         let _ = writeln!(out, "  each used alone: {}", each.join(" · "));
+    }
+    for step in &rotation.steps {
+        if !step.effects.is_empty() {
+            let then: Vec<String> = step.effects.iter().map(|e| e.label()).collect();
+            let _ = writeln!(out, "  {} leaves: {}", step.skill, then.join("; "));
+        }
+    }
+    if !r.missing.is_empty() {
+        let _ = writeln!(
+            out,
+            "  note: {} step settings weren't worked out by PoB in time; those uses count as the step's first numbers",
+            r.missing.len()
+        );
     }
     for note in &r.notes {
         let _ = writeln!(out, "  note: {note}");

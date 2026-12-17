@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, Ui};
 use pricer_core::pob::dps_number;
-use pricer_core::rotation::{Kept, Poisoned, Rotation, RotationWorked, Step};
+use pricer_core::rotation::{
+    EFFECT_CHOICES, Effect, Kept, Lasts, Poisoned, Rotation, RotationWorked, Step, setting_label,
+};
 use serde_json::{Value, json};
 
 use super::craft::stable;
@@ -191,6 +193,7 @@ impl RotationWindow {
                                 "hit": s.hit,
                                 "hit_dps": s.hit_dps,
                                 "ailment_dps": s.ailment_dps,
+                            "conditions": s.conditions,
                             }))
                             .collect::<Vec<_>>()
                     );
@@ -266,9 +269,7 @@ fn step_row(
                 .show_ui(ui, |ui| {
                     for s in skills {
                         if ui.selectable_label(step.skill == *s, s).clicked() && step.skill != *s {
-                            let ambush = step.ambush;
-                            *step = Step::new(s, None);
-                            step.ambush = ambush;
+                            *step = Step::new(s);
                             change = Some(RowChange::Edited);
                         }
                     }
@@ -287,7 +288,7 @@ fn step_row(
                     });
             }
             if ui
-                .small_button("−")
+                .small_button("-")
                 .on_hover_text("Used once fewer in a row")
                 .clicked()
                 && step.times > 1
@@ -304,10 +305,10 @@ fn step_row(
                 step.times += 1;
                 change = Some(RowChange::Edited);
             }
-            if i > 0 && ui.small_button("↑").on_hover_text("Earlier").clicked() {
+            if i > 0 && ui.small_button("Up").on_hover_text("Earlier").clicked() {
                 change = Some(RowChange::Up(i));
             }
-            if i + 1 < count && ui.small_button("↓").on_hover_text("Later").clicked() {
+            if i + 1 < count && ui.small_button("Down").on_hover_text("Later").clicked() {
                 change = Some(RowChange::Down(i));
             }
             if ui.small_button("Remove").clicked() {
@@ -317,8 +318,11 @@ fn step_row(
         ui.horizontal_wrapped(|ui| {
             ui.add_space(18.0);
             if ui
-                .checkbox(&mut step.ambush, "Ambushing")
-                .on_hover_text("Used from Stealth (after Shroud): its hit is Ambushing")
+                .checkbox(&mut step.ambush, "Always Ambushing")
+                .on_hover_text(
+                    "Its hit is Ambushing whatever came before (without this, it Ambushes \
+                     when an earlier step, such as Shroud, left Stealth for it)",
+                )
                 .changed()
             {
                 change = Some(RowChange::Edited);
@@ -354,8 +358,74 @@ fn step_row(
                 change = Some(RowChange::Edited);
             }
         });
+        if effects_row(ui, i, step) {
+            change = Some(RowChange::Edited);
+        }
     });
     change
+}
+
+/// How long a condition lasts, as the window offers it.
+const LASTS_CHOICES: &[Lasts] = &[
+    Lasts::NextAttack,
+    Lasts::Seconds(2.0),
+    Lasts::Seconds(4.0),
+    Lasts::Seconds(6.0),
+    Lasts::Seconds(8.0),
+    Lasts::AfterNextAttack(4.0),
+];
+
+/// What the step leaves for the steps after it: each condition, how long
+/// it lasts, and one to add. True if anything changed.
+fn effects_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(18.0);
+        ui.label(RichText::new("Then:").color(MUTED))
+            .on_hover_text("What this step leaves for the steps after it");
+        let mut gone = None;
+        for (e, effect) in step.effects.iter_mut().enumerate() {
+            ui.label(setting_label(&effect.setting));
+            egui::ComboBox::from_id_salt(("rotation-lasts", i, e))
+                .selected_text(effect.lasts.label())
+                .show_ui(ui, |ui| {
+                    for l in LASTS_CHOICES {
+                        if ui.selectable_label(effect.lasts == *l, l.label()).clicked() {
+                            effect.lasts = *l;
+                            changed = true;
+                        }
+                    }
+                });
+            if ui
+                .small_button("x")
+                .on_hover_text("It leaves this no more")
+                .clicked()
+            {
+                gone = Some(e);
+            }
+        }
+        if let Some(e) = gone {
+            step.effects.remove(e);
+            changed = true;
+        }
+        egui::ComboBox::from_id_salt(("rotation-effect-add", i))
+            .selected_text("leaves...")
+            .show_ui(ui, |ui| {
+                for (setting, label) in EFFECT_CHOICES {
+                    if step.effects.iter().any(|e| e.setting == *setting) {
+                        continue;
+                    }
+                    if ui.selectable_label(false, *label).clicked() {
+                        step.effects.push(Effect {
+                            setting: (*setting).to_owned(),
+                            lasts: Lasts::Seconds(4.0),
+                        });
+                        changed = true;
+                    }
+                }
+            });
+    });
+    changed
 }
 
 pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
@@ -399,9 +469,10 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
         .show(ui, |ui| {
             ui.label(
                 RichText::new(
-                    "Your skills in the order you use them; the rotation repeats. Path of \
-                     Building works each step out with its own settings, then the rotation is \
-                     played out over time: cooldowns, the poison limit, Necrotic Poison.",
+                    "Your skills in the order you use them; the rotation repeats. What a step \
+                     leaves (Shroud: Stealth, so the next attack Ambushes) carries to the steps \
+                     after it, and Path of Building works each use out under the conditions on \
+                     then. Played out over time: cooldowns, the poison limit, Necrotic Poison.",
                 )
                 .small()
                 .color(MUTED),
@@ -435,7 +506,7 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                     .show_ui(ui, |ui| {
                         for s in &skills {
                             if ui.selectable_label(false, s).clicked() {
-                                let step = Step::new(s, r.rotation.steps.last());
+                                let step = Step::new(s);
                                 r.rotation.steps.push(step);
                                 edited = true;
                             }
@@ -552,7 +623,7 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
     }
     ui.add_space(4.0);
     egui::Grid::new("rotation-outcome")
-        .num_columns(6)
+        .num_columns(7)
         .spacing([10.0, 2.0])
         .striped(true)
         .show(ui, |ui| {
@@ -563,6 +634,7 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
                 "Hit per use",
                 "Hit DPS",
                 "Ailment DPS",
+                "Under",
             ] {
                 ui.label(RichText::new(h).strong());
             }
@@ -579,6 +651,7 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
                 ui.label(dps_number(s.hit));
                 ui.label(dps_number(s.hit_dps));
                 ui.label(dps_number(s.ailment_dps));
+                ui.label(RichText::new(s.conditions.join(", ")).small().color(MUTED));
                 ui.end_row();
             }
         });

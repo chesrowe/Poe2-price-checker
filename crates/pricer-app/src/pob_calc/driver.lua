@@ -3619,6 +3619,12 @@ function ops.rotation(req)
 			local active = tonumber(step.active) or 1
 			local display = group.displaySkillList and group.displaySkillList[active]
 			if not display then error("step " .. i .. ": that skill group has no skill " .. active, 0) end
+			-- A step with nothing to work out (a later round asks only for
+			-- settings the rotation was missing).
+			if type(step.variants) == "table" and #step.variants == 0 then
+				answers[i] = { variants = setmetatable({}, { __jsontype = "array" }) }
+				goto next_step
+			end
 			local src = display.activeEffect.srcInstance
 			local part_was = src.skillPart
 			if tonumber(step.part) then src.skillPart = tonumber(step.part) end
@@ -3644,6 +3650,7 @@ function ops.rotation(req)
 			end
 			src.skillPart = part_was
 			answers[i] = { variants = variants }
+			::next_step::
 		end
 	end)
 	quiet_hooks.extra_ailments = nil

@@ -763,12 +763,16 @@ for the skill picked on the price panel and the build's plan. Hover a
 number for PoB's breakdown of it. Optional hotkey: `calcs_hotkey`.
 
 **Skill rotation:** "Skill rotation (PoB)" in the menu button's list or
-the tray: list the skills you use in order (say Shroud, then an Ambushing
-Viper Strike, Pestilent Volley, Viper's Bite) and get the damage per
-second of the whole rotation, with what each step adds. Path of Building
-works out each step with its own settings: Ambushing (ticked for a step
-after Shroud), the enemy Poisoned (as it is at that moment, or always, or
-never), Viper's Bite turning poisons Necrotic. The rotation is then
+the tray: list the skills you use in order (say Shroud, Viper Strike, Pestilent Volley,
+Viper's Bite) and get the damage per second of the whole rotation, with
+what each step adds. Conditions carry from step to step: Shroud leaves
+Stealth until your next attack, so that attack is Ambushing and breaks
+it (Stealth broken recently, 4 s); any step can leave more ("Then:":
+enemy Hindered, Blinded, Maimed, Opening Blow... until the next attack,
+for some seconds, or from the next attack on). Path of Building works
+out each use under the conditions on at that moment, and whether the
+enemy is Poisoned then (or always, or never); Viper's Bite turns
+poisons Necrotic. The result shows what each step was used under. The rotation is then
 played out over time: cooldowns (while one runs, the last step's skill is
 used, or one you pick, or nothing), the poison limit (the strongest
 count), Necrotic Poison (no limit), poisons re-inflicted as Necrotic when
@@ -781,7 +785,8 @@ part PoB doesn't model (Pestilent Volley's gas cloud) counts only what PoB
 has. Each build's rotation is kept (`<cache>/pob-calc/rotations.json`).
 From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
-the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`...;
+the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
+`+then=conditionEnemyHindered/4` (`/next`, `/after4`)...;
 `--filler <skill>` or `--wait` for cooldowns). Optional hotkey:
 `rotation_hotkey`.
 

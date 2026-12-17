@@ -21,15 +21,110 @@ use serde::{Deserialize, Serialize};
 
 use crate::pob::{CalcBuild, SkillAt};
 
-/// PoB's Configuration settings a step sets for its own calculation.
+/// PoB's Configuration settings a step is worked out under, by PoB's
+/// name for them.
+pub type Settings = BTreeMap<String, serde_json::Value>;
+
 pub const AMBUSHING: &str = "conditionAmbushing";
 pub const ENEMY_POISONED: &str = "conditionEnemyPoisoned";
+pub const IN_STEALTH: &str = "conditionInStealth";
+pub const STEALTH_BROKEN: &str = "conditionStealthBrokenRecently";
+
+/// "Recently", in the game: the last 4 seconds.
+pub const RECENTLY: f64 = 4.0;
+
+/// The conditions a step can leave for the steps after it: PoB's setting
+/// and how the window names it.
+pub const EFFECT_CHOICES: &[(&str, &str)] = &[
+    (IN_STEALTH, "in Stealth"),
+    (AMBUSHING, "Ambushing"),
+    (STEALTH_BROKEN, "Stealth broken recently"),
+    ("conditionOpeningBlow", "Opening Blow"),
+    ("conditionEnemyHindered", "enemy Hindered (slowed)"),
+    ("conditionEnemyBlinded", "enemy Blinded"),
+    ("conditionEnemyMaimed", "enemy Maimed"),
+    ("conditionEnemyDazed", "enemy Dazed"),
+    ("conditionEnemyIntimidated", "enemy Intimidated"),
+    ("conditionEnemyArmourBroken", "enemy Armour Broken"),
+    ("conditionEnemyCursed", "enemy Cursed"),
+    ("conditionEnemyStunned", "enemy Stunned"),
+    ("conditionEnemyPinned", "enemy Pinned"),
+    ("conditionHitRecently", "hit recently"),
+    ("conditionCritRecently", "crit recently"),
+    ("conditionUsedSkillRecently", "used a skill recently"),
+];
+
+/// A setting's name in the window ("enemy Hindered (slowed)"), PoB's own
+/// name if it isn't one of [`EFFECT_CHOICES`].
+pub fn setting_label(setting: &str) -> String {
+    if setting == ENEMY_POISONED {
+        return "enemy Poisoned".into();
+    }
+    EFFECT_CHOICES
+        .iter()
+        .find(|(s, _)| *s == setting)
+        .map(|(_, l)| (*l).to_owned())
+        .unwrap_or_else(|| setting.to_owned())
+}
+
+/// How long a condition a step leaves lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lasts {
+    /// Until the next attack (counted for it): Shroud's Stealth, Ambushing.
+    NextAttack,
+    /// This long from now.
+    Seconds(f64),
+    /// This long from the next attack on (Stealth broken recently).
+    AfterNextAttack(f64),
+}
+
+impl Lasts {
+    pub fn label(self) -> String {
+        match self {
+            Lasts::NextAttack => "until the next attack".into(),
+            Lasts::Seconds(s) => format!("for {s} s"),
+            Lasts::AfterNextAttack(s) => format!("for {s} s after the next attack"),
+        }
+    }
+}
+
+/// A condition a step leaves for the steps after it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Effect {
+    pub setting: String,
+    pub lasts: Lasts,
+}
+
+impl Effect {
+    pub fn label(&self) -> String {
+        format!("{} {}", setting_label(&self.setting), self.lasts.label())
+    }
+}
+
+/// What a skill leaves, as the game's text has it: Shroud puts you in
+/// Stealth, and the next attack is Ambushing and breaks it.
+pub fn default_effects(skill: &str) -> Vec<Effect> {
+    let e = |setting: &str, lasts| Effect {
+        setting: setting.into(),
+        lasts,
+    };
+    if STEALTH_SKILLS.contains(&skill) {
+        return vec![
+            e(IN_STEALTH, Lasts::NextAttack),
+            e(AMBUSHING, Lasts::NextAttack),
+            e(STEALTH_BROKEN, Lasts::AfterNextAttack(RECENTLY)),
+        ];
+    }
+    Vec::new()
+}
 
 /// Skills that turn the target's poisons Necrotic when they hit (their
 /// gem text: "all regular Poison on the target is transformed into
 /// Necrotic Poison and its duration is refreshed").
 pub const TURNS_NECROTIC: &[&str] = &["Viper's Bite"];
-/// Skills that put you in Stealth: the next attack after one Ambushes.
+/// Skills that put you in Stealth: the next attack after one Ambushes
+/// ([`default_effects`]).
 pub const STEALTH_SKILLS: &[&str] = &["Shroud"];
 
 /// Whether the enemy counts as Poisoned for a step.
@@ -54,7 +149,7 @@ pub struct Step {
     pub part: Option<u32>,
     /// Used this many times in a row.
     pub times: u32,
-    /// The hit is Ambushing (used from Stealth).
+    /// The hit is always Ambushing (whatever came before).
     pub ambush: bool,
     pub poisoned: Poisoned,
     /// Turns the target's regular poisons Necrotic (Viper's Bite).
@@ -63,7 +158,10 @@ pub struct Step {
     pub free: bool,
     /// Other PoB settings for this step, by PoB's name for them.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub settings: BTreeMap<String, serde_json::Value>,
+    pub settings: Settings,
+    /// What it leaves for the steps after it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
 }
 
 impl Default for Step {
@@ -77,39 +175,61 @@ impl Default for Step {
             necrotic: false,
             free: false,
             settings: BTreeMap::new(),
+            effects: Vec::new(),
         }
     }
 }
 
 impl Step {
     /// A step for `skill`, set as the skill usually is: Viper's Bite turns
-    /// poisons Necrotic; after a Stealth skill, the hit Ambushes.
-    pub fn new(skill: &str, after: Option<&Step>) -> Step {
+    /// poisons Necrotic; Shroud leaves Stealth for the next attack
+    /// ([`default_effects`]).
+    pub fn new(skill: &str) -> Step {
         Step {
             skill: skill.to_owned(),
             necrotic: TURNS_NECROTIC.contains(&skill),
-            ambush: after.is_some_and(|s| STEALTH_SKILLS.contains(&s.skill.as_str()))
-                && !STEALTH_SKILLS.contains(&skill),
+            effects: default_effects(skill),
             ..Step::default()
         }
     }
 
-    /// The settings PoB works the step out under, one set per variant:
-    /// with `Poisoned::Auto`, the enemy not Poisoned and then Poisoned.
-    pub fn variants(&self) -> Vec<BTreeMap<String, serde_json::Value>> {
+    /// The step's own settings (before what earlier steps left).
+    pub fn base_settings(&self) -> Settings {
         let mut base = self.settings.clone();
         if self.ambush {
             base.insert(AMBUSHING.into(), true.into());
         }
-        let with = |poisoned: bool| {
-            let mut v = base.clone();
-            v.insert(ENEMY_POISONED.into(), poisoned.into());
-            v
+        base
+    }
+
+    /// The settings of one use: its own, those `active` (left by earlier
+    /// steps, unless its own say otherwise), and whether the enemy is
+    /// Poisoned (as `poisoned` says, for `Poisoned::Auto`).
+    pub fn settings_with(&self, active: &[&str], poisoned: bool) -> Settings {
+        let mut s = self.base_settings();
+        for a in active {
+            s.entry((*a).to_owned()).or_insert(true.into());
+        }
+        let p = match self.poisoned {
+            Poisoned::Auto => poisoned,
+            Poisoned::Yes => true,
+            Poisoned::No => false,
         };
+        s.insert(ENEMY_POISONED.into(), p.into());
+        s
+    }
+
+    /// The settings PoB first works the step out under, one set per
+    /// variant: with `Poisoned::Auto`, the enemy not Poisoned and then
+    /// Poisoned. (Conditions earlier steps leave are asked for once the
+    /// rotation has been played out and shows them: [`RotationResult::missing`].)
+    pub fn variants(&self) -> Vec<Settings> {
         match self.poisoned {
-            Poisoned::Auto => vec![with(false), with(true)],
-            Poisoned::Yes => vec![with(true)],
-            Poisoned::No => vec![with(false)],
+            Poisoned::Auto => vec![
+                self.settings_with(&[], false),
+                self.settings_with(&[], true),
+            ],
+            _ => vec![self.settings_with(&[], false)],
         }
     }
 
@@ -134,6 +254,10 @@ impl Step {
         if self.free {
             notes.push("triggered".into());
         }
+        if !self.effects.is_empty() && self.effects != default_effects(&self.skill) {
+            let then: Vec<String> = self.effects.iter().map(Effect::label).collect();
+            notes.push(format!("then {}", then.join(", ")));
+        }
         if !notes.is_empty() {
             s = format!("{s} ({})", notes.join(", "));
         }
@@ -148,14 +272,16 @@ impl Step {
     /// A step from the command line: the skill's name, then `+` and
     /// any of `ambush`, `no-ambush`, `poisoned`, `not-poisoned`,
     /// `necrotic`, `no-necrotic`, `triggered`, `x<N>` (times in a row),
-    /// `part<N>`. "Viper Strike+x2".
-    pub fn parse(spec: &str, after: Option<&Step>) -> Result<Step, String> {
+    /// `part<N>`, `then=<setting>/<next|N|afterN>` (a condition it leaves:
+    /// until the next attack, N seconds, N seconds after the next
+    /// attack), `no-effects`. "Viper Strike+x2".
+    pub fn parse(spec: &str) -> Result<Step, String> {
         let mut words = spec.split('+').map(str::trim);
         let skill = words.next().unwrap_or("");
         if skill.is_empty() {
             return Err(format!("{spec:?} names no skill"));
         }
-        let mut step = Step::new(skill, after);
+        let mut step = Step::new(skill);
         for w in words {
             let lower = w.to_ascii_lowercase();
             match lower.as_str() {
@@ -166,6 +292,32 @@ impl Step {
                 "necrotic" => step.necrotic = true,
                 "no-necrotic" => step.necrotic = false,
                 "triggered" | "free" => step.free = true,
+                "no-effects" => step.effects.clear(),
+                _ if lower.starts_with("then=") => {
+                    let (setting, lasts) = w[5..].split_once('/').unwrap_or((&w[5..], "next"));
+                    let lasts = match lasts.trim() {
+                        "next" => Lasts::NextAttack,
+                        l if l.starts_with("after") => Lasts::AfterNextAttack(
+                            l[5..]
+                                .parse()
+                                .map_err(|_| format!("{w:?}: after<seconds>"))?,
+                        ),
+                        l => Lasts::Seconds(
+                            l.parse()
+                                .map_err(|_| format!("{w:?}: next, <seconds> or after<seconds>"))?,
+                        ),
+                    };
+                    let setting = setting.trim();
+                    let setting = EFFECT_CHOICES
+                        .iter()
+                        .find(|(s, l)| {
+                            s.eq_ignore_ascii_case(setting) || l.eq_ignore_ascii_case(setting)
+                        })
+                        .map(|(s, _)| (*s).to_owned())
+                        .unwrap_or_else(|| setting.to_owned());
+                    step.effects.retain(|e| e.setting != setting);
+                    step.effects.push(Effect { setting, lasts });
+                }
                 _ => {
                     if let Some(n) = lower.strip_prefix('x').and_then(|n| n.parse().ok()) {
                         step.times = n;
@@ -174,7 +326,7 @@ impl Step {
                         step.part = Some(n);
                     } else {
                         return Err(format!(
-                            "{w:?} isn't one of ambush, no-ambush, poisoned, not-poisoned, necrotic, no-necrotic, triggered, x<N>, part<N>"
+                            "{w:?} isn't one of ambush, no-ambush, poisoned, not-poisoned, necrotic, no-necrotic, triggered, x<N>, part<N>, then=<setting>/<next|N|afterN>, no-effects"
                         ));
                     }
                 }
@@ -215,7 +367,7 @@ pub struct StepAsk {
     pub active: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub part: Option<u32>,
-    pub variants: Vec<BTreeMap<String, serde_json::Value>>,
+    pub variants: Vec<Settings>,
 }
 
 impl Rotation {
@@ -234,6 +386,7 @@ impl Rotation {
             times: 1,
             ambush: false,
             free: false,
+            effects: Vec::new(),
             ..self.steps[at].clone()
         })
     }
@@ -252,10 +405,35 @@ impl Rotation {
     /// The helper's request for each step, the skills found by name in
     /// the build; an error names a skill the build doesn't have.
     pub fn asks(&self, build: &CalcBuild) -> Result<Vec<StepAsk>, String> {
+        self.asks_for(build, |_, step| step.variants())
+    }
+
+    /// The helper's request for the settings the last play-out was
+    /// missing ([`RotationResult::missing`]); steps with none ask nothing.
+    pub fn more_asks(
+        &self,
+        build: &CalcBuild,
+        missing: &[(usize, Settings)],
+    ) -> Result<Vec<StepAsk>, String> {
+        self.asks_for(build, |i, _| {
+            missing
+                .iter()
+                .filter(|(at, _)| *at == i)
+                .map(|(_, s)| s.clone())
+                .collect()
+        })
+    }
+
+    fn asks_for(
+        &self,
+        build: &CalcBuild,
+        variants: impl Fn(usize, &Step) -> Vec<Settings>,
+    ) -> Result<Vec<StepAsk>, String> {
         self.played()
             .0
             .iter()
-            .map(|step| {
+            .enumerate()
+            .map(|(i, step)| {
                 let at: SkillAt = build
                     .skill_named(&step.skill)
                     .ok_or_else(|| format!("the build has no skill {:?}", step.skill))?;
@@ -263,7 +441,7 @@ impl Rotation {
                     group: at.group,
                     active: at.active,
                     part: step.part,
-                    variants: step.variants(),
+                    variants: variants(i, step),
                 })
             })
             .collect()
@@ -322,6 +500,32 @@ pub struct StepNumbers {
 #[serde(default)]
 pub struct StepAnswer {
     pub variants: Vec<StepNumbers>,
+    /// The settings each variant was asked under (filled in by the app,
+    /// from what it asked).
+    pub asked: Vec<Settings>,
+}
+
+impl StepAnswer {
+    /// The numbers for these settings, if PoB has worked them out.
+    fn under(&self, settings: &Settings) -> Option<&StepNumbers> {
+        self.asked
+            .iter()
+            .position(|a| a == settings)
+            .and_then(|i| self.variants.get(i))
+    }
+}
+
+/// Adds PoB's answer to `asks` to what is known (`known[i]` for step i).
+pub fn learn(known: &mut Vec<StepAnswer>, asks: &[StepAsk], answers: Vec<StepAnswer>) {
+    known.resize_with(asks.len(), StepAnswer::default);
+    for ((k, ask), answer) in known.iter_mut().zip(asks).zip(answers) {
+        for (settings, numbers) in ask.variants.iter().zip(answer.variants) {
+            if k.under(settings).is_none() {
+                k.asked.push(settings.clone());
+                k.variants.push(numbers);
+            }
+        }
+    }
 }
 
 /// The helper's answer to the `rotation` op.
@@ -374,16 +578,23 @@ impl RotationWorked {
         }
     }
 
-    /// PoB's answer for `rotation`'s steps ([`Rotation::asks`]), played out.
-    pub fn from_answer(rotation: &Rotation, answer: RotationAnswer) -> RotationWorked {
+    /// What PoB has worked out for `rotation`'s steps (`known`, see
+    /// [`learn`]), played out; `last` is PoB's last answer (the build's
+    /// facts after it).
+    pub fn from_known(
+        rotation: &Rotation,
+        known: &[StepAnswer],
+        last: RotationAnswer,
+        unknown_settings: Vec<String>,
+    ) -> RotationWorked {
         let (played, filler) = rotation.played();
-        let mut worked = RotationWorked::without(answer.build, None);
-        worked.unknown_settings = answer.unknown_settings;
-        worked.skill_parts = answer.skill_parts;
-        match simulate(&played, &answer.steps, rotation.steps.len(), filler) {
+        let mut worked = RotationWorked::without(last.build, None);
+        worked.unknown_settings = unknown_settings;
+        worked.skill_parts = last.skill_parts;
+        match simulate(&played, known, rotation.steps.len(), filler) {
             Ok(r) => {
                 worked.result = Some(r);
-                worked.alone = alone(&played, &answer.steps);
+                worked.alone = alone(&played, known);
             }
             Err(e) => worked.problem = Some(e),
         }
@@ -420,6 +631,9 @@ pub struct StepResult {
     pub poisoned_share: f64,
     /// Uses a cycle (fillers counted).
     pub uses_per_cycle: f64,
+    /// The conditions it was used under most (what earlier steps left,
+    /// its own, the enemy Poisoned), by their names.
+    pub conditions: Vec<String>,
 }
 
 /// The rotation's outcome.
@@ -439,6 +653,9 @@ pub struct RotationResult {
     /// Poisons on the target at the end of a cycle: regular, Necrotic.
     pub poisons_at_end: (f64, f64),
     pub notes: Vec<String>,
+    /// Settings a step was used under that PoB hasn't worked out yet (by
+    /// step): the play-out used the step's first numbers for them.
+    pub missing: Vec<(usize, Settings)>,
 }
 
 /// An ailment on the target.
@@ -634,6 +851,18 @@ fn use_time(n: &StepNumbers, step: &Step) -> f64 {
     }
 }
 
+/// A condition a step left, while it lasts.
+#[derive(Debug, Clone)]
+struct Left {
+    setting: String,
+    /// Until this time (infinite: until the next attack).
+    ends: f64,
+    /// Not yet on: this long from the next attack.
+    after_attack: Option<f64>,
+    /// The use that left it (it doesn't count as its own next attack).
+    by_use: u64,
+}
+
 /// The rotation being played out.
 struct Play<'a> {
     steps: &'a [Step],
@@ -646,9 +875,59 @@ struct Play<'a> {
     ready: BTreeMap<String, f64>,
     now: f64,
     waited: f64,
+    /// Conditions earlier steps left.
+    left: Vec<Left>,
+    uses_made: u64,
+    /// Settings asked for that PoB hasn't worked out.
+    missing: Vec<(usize, Settings)>,
+    /// Each step's uses by their settings.
+    used_under: Vec<BTreeMap<String, (u32, Settings)>>,
 }
 
 impl Play<'_> {
+    /// The conditions on now.
+    fn active(&self) -> Vec<&str> {
+        self.left
+            .iter()
+            .filter(|l| l.after_attack.is_none() && l.ends > self.now + 1e-12)
+            .map(|l| l.setting.as_str())
+            .collect()
+    }
+
+    /// After a use of `step`: an attack ends what lasts until it and
+    /// starts what lasts from it; then the step's own conditions.
+    fn after_use(&mut self, step: &Step, at: f64) {
+        let this = self.uses_made;
+        if !step.free {
+            self.left.retain_mut(|l| {
+                if l.by_use == this {
+                    return true;
+                }
+                if let Some(d) = l.after_attack.take() {
+                    l.ends = at + d;
+                    return true;
+                }
+                l.ends.is_finite()
+            });
+        }
+        self.left
+            .retain(|l| l.after_attack.is_some() || l.ends > at + 1e-12);
+        for e in &step.effects {
+            self.left.retain(|l| l.setting != e.setting);
+            let (ends, after_attack) = match e.lasts {
+                Lasts::NextAttack => (f64::INFINITY, None),
+                Lasts::Seconds(d) => (at + d, None),
+                Lasts::AfterNextAttack(d) => (f64::INFINITY, Some(d)),
+            };
+            self.left.push(Left {
+                setting: e.setting.clone(),
+                ends,
+                after_attack,
+                by_use: this,
+            });
+        }
+    }
+
     fn ready_at(&self, i: usize) -> f64 {
         self.ready
             .get(&step_key(&self.steps[i]))
@@ -668,11 +947,24 @@ impl Play<'_> {
     fn use_step(&mut self, i: usize) {
         let (step, answer) = (&self.steps[i], &self.numbers[i]);
         let now = self.now;
+        self.uses_made += 1;
         let poisoned = self.target.poisoned(now);
-        let n = match (step.poisoned, answer.variants.len()) {
-            (Poisoned::Auto, len) if len > 1 && poisoned => &answer.variants[1],
-            _ => &answer.variants[0],
+        let settings = step.settings_with(&self.active(), poisoned);
+        let n = match answer.under(&settings) {
+            Some(n) => n,
+            None => {
+                if !self
+                    .missing
+                    .iter()
+                    .any(|(at, s)| *at == i && *s == settings)
+                {
+                    self.missing.push((i, settings.clone()));
+                }
+                &answer.variants[0]
+            }
         };
+        let key = serde_json::to_string(&settings).unwrap_or_default();
+        self.used_under[i].entry(key).or_insert((0, settings)).0 += 1;
         if poisoned {
             self.poisoned_uses[i] += 1;
         }
@@ -686,6 +978,7 @@ impl Play<'_> {
             self.ready.insert(step_key(step), now + cd);
         }
         let t = use_time(n, step);
+        self.after_use(step, now);
         self.target.pass(now, now + t);
         self.now += t;
     }
@@ -693,6 +986,12 @@ impl Play<'_> {
     /// Step `i` comes next: while its cooldown runs, the filler step is
     /// used (if it takes time and is itself ready), else the time waits.
     fn next(&mut self, i: usize, filler: Option<usize>) {
+        self.until_ready(i, filler);
+        self.use_step(i);
+    }
+
+    /// The time until step `i` is ready passes: filled, or waited.
+    fn until_ready(&mut self, i: usize, filler: Option<usize>) {
         if let Some(f) =
             filler.filter(|&f| f != i && step_key(&self.steps[f]) != step_key(&self.steps[i]))
         {
@@ -703,7 +1002,6 @@ impl Play<'_> {
         }
         let at = self.ready_at(i);
         self.wait_until(at);
-        self.use_step(i);
     }
 
     fn mark(&self) -> Mark {
@@ -771,6 +1069,10 @@ pub fn simulate(
         ready: BTreeMap::new(),
         now: 0.0,
         waited: 0.0,
+        left: Vec::new(),
+        uses_made: 0,
+        missing: Vec::new(),
+        used_under: vec![BTreeMap::new(); steps.len()],
     };
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
@@ -779,12 +1081,15 @@ pub fn simulate(
     let mut first_cycle_damage = 0.0;
     let mut end_poisons = (0.0, 0.0);
     let mut cycles = 0;
+    // A cycle starts when its first step is used: the wait for that
+    // step's cooldown (or the filler) belongs to the cycle before.
     while (cycles < 6 || play.now < 90.0) && cycles < 1000 {
         for (i, step) in steps[..cycle].iter().enumerate() {
             for _ in 0..step.times.max(1) {
                 play.next(i, filler);
             }
         }
+        play.until_ready(0, filler);
         cycles += 1;
         cycle_starts.push(play.now);
         marks.push(play.mark());
@@ -843,10 +1148,16 @@ pub fn simulate(
     for (i, (step, answer)) in steps.iter().zip(numbers).enumerate() {
         let used = (u1[i] - u0[i]).max(1);
         let share = (p1[i] - p0[i]) as f64 / used as f64;
-        let most = if step.poisoned == Poisoned::Auto && answer.variants.len() > 1 && share >= 0.5 {
-            &answer.variants[1]
-        } else {
-            &answer.variants[0]
+        let (most, conditions) = match play.used_under[i].values().max_by_key(|(n, _)| *n) {
+            Some((_, settings)) => (
+                answer.under(settings).unwrap_or(&answer.variants[0]),
+                settings
+                    .iter()
+                    .filter(|(_, v)| **v == serde_json::Value::Bool(true))
+                    .map(|(k, _)| setting_label(k))
+                    .collect(),
+            ),
+            None => (&answer.variants[0], Vec::new()),
         };
         if i >= cycle && u1[i] == u0[i] {
             continue;
@@ -865,11 +1176,13 @@ pub fn simulate(
             ailment_dps: (a1[i] - a0[i]) / span,
             poisoned_share: share,
             uses_per_cycle: (u1[i] - u0[i]) as f64 / measured,
+            conditions,
         };
         result.hit_dps += r.hit_dps;
         result.steps.push(r);
     }
     result.dps = result.hit_dps + result.ailment_dps.values().sum::<f64>();
+    result.missing = std::mem::take(&mut play.missing);
     if result.waiting > 0.05 {
         result.notes.push(format!(
             "Each cycle waits {:.1} s for a cooldown: a step to use meanwhile would add damage.",
@@ -905,12 +1218,14 @@ pub fn alone(steps: &[Step], numbers: &[StepAnswer]) -> Vec<(String, f64)> {
         if step.free || out.iter().any(|(s, _)| *s == step.skill) {
             continue;
         }
-        // Not every use can Ambush: alone, it's used out of Stealth.
+        // Not every use can Ambush: alone, it's used out of Stealth, and
+        // leaves nothing for itself.
         if step.ambush {
             continue;
         }
         let one = Step {
             times: 1,
+            effects: Vec::new(),
             ..step.clone()
         };
         if let Ok(r) = simulate(
@@ -962,7 +1277,10 @@ mod tests {
     }
 
     fn one(n: StepNumbers) -> StepAnswer {
-        StepAnswer { variants: vec![n] }
+        StepAnswer {
+            variants: vec![n],
+            asked: Vec::new(),
+        }
     }
 
     fn step(skill: &str) -> Step {
@@ -1023,9 +1341,10 @@ mod tests {
         };
         assert_eq!(rot.filler_step().unwrap().skill, "B");
         rot.steps[0].ambush = true;
+        rot.steps[0].effects = default_effects("Shroud");
         rot.filler = Some("A".into());
         let f = rot.filler_step().unwrap();
-        assert!(f.skill == "A" && !f.ambush);
+        assert!(f.skill == "A" && !f.ambush && f.effects.is_empty());
         let (played, at) = rot.played();
         assert_eq!((played.len(), at), (3, Some(2)));
         rot.wait = true;
@@ -1128,11 +1447,12 @@ mod tests {
     #[test]
     fn auto_poisoned_picks_the_poisoned_numbers() {
         let a = numbers(1.0, 0.0, vec![poison(1.0, 10.0, 5.0, Some(1.0))]);
-        let b = StepAnswer {
-            variants: vec![numbers(1.0, 10.0, vec![]), numbers(1.0, 50.0, vec![])],
-        };
         let mut s = step("B");
         s.poisoned = Poisoned::Auto;
+        let b = StepAnswer {
+            variants: vec![numbers(1.0, 10.0, vec![]), numbers(1.0, 50.0, vec![])],
+            asked: s.variants(),
+        };
         let r = sim(&[step("A"), s], &[one(a), b], None).unwrap();
         assert!(close(r.steps[1].hit, 50.0));
         assert!(close(r.steps[1].poisoned_share, 1.0));
@@ -1158,32 +1478,157 @@ mod tests {
 
     #[test]
     fn new_steps_follow_the_skill() {
-        let shroud = Step::new("Shroud", None);
+        let shroud = Step::new("Shroud");
         assert!(!shroud.ambush);
-        let strike = Step::new("Viper Strike", Some(&shroud));
-        assert!(strike.ambush);
-        let bite = Step::new("Viper's Bite", Some(&strike));
+        assert_eq!(shroud.effects, default_effects("Shroud"));
+        assert_eq!(shroud.label(), "Shroud");
+        let strike = Step::new("Viper Strike");
+        assert!(!strike.ambush && strike.effects.is_empty());
+        let bite = Step::new("Viper's Bite");
         assert!(bite.necrotic && !bite.ambush);
-        assert_eq!(strike.label(), "Viper Strike (Ambushing)");
         let v = strike.variants();
         assert_eq!(v.len(), 2);
         assert_eq!(v[1][ENEMY_POISONED], serde_json::Value::Bool(true));
-        assert_eq!(v[0][AMBUSHING], serde_json::Value::Bool(true));
+        assert!(!v[0].contains_key(AMBUSHING));
+    }
+
+    /// Numbers for a step under each settings, by which conditions are on.
+    fn by_conditions(
+        base: f64,
+        more: &[(&str, f64)],
+        step: &Step,
+        actives: &[&[&str]],
+    ) -> StepAnswer {
+        let mut a = StepAnswer::default();
+        for act in actives {
+            for poisoned in [false, true] {
+                let settings = step.settings_with(act, poisoned);
+                let hit = base
+                    + more
+                        .iter()
+                        .filter(|(c, _)| act.contains(c))
+                        .map(|(_, m)| m)
+                        .sum::<f64>();
+                a.asked.push(settings);
+                a.variants.push(numbers(1.0, hit, vec![]));
+            }
+        }
+        a
+    }
+
+    #[test]
+    fn conditions_follow_from_step_to_step() {
+        // Shroud (stealth until the next attack, Stealth broken for 4 s
+        // after it), then A twice, then B: A's first use Ambushes, its
+        // second doesn't; B sees Stealth broken recently and the enemy
+        // Hindered A left for 1.5 s.
+        let shroud = Step {
+            poisoned: Poisoned::No,
+            ..Step::new("Shroud")
+        };
+        let mut a = step("A");
+        a.times = 2;
+        a.effects = vec![Effect {
+            setting: "conditionEnemyHindered".into(),
+            lasts: Lasts::Seconds(1.5),
+        }];
+        let b = step("B");
+        let all: &[&[&str]] = &[
+            &[],
+            &[IN_STEALTH, AMBUSHING],
+            &[STEALTH_BROKEN, "conditionEnemyHindered"],
+            &[STEALTH_BROKEN],
+        ];
+        let answers = [
+            by_conditions(0.0, &[], &shroud, all),
+            by_conditions(
+                10.0,
+                &[
+                    (AMBUSHING, 100.0),
+                    (STEALTH_BROKEN, 1.0),
+                    ("conditionEnemyHindered", 1000.0),
+                ],
+                &a,
+                all,
+            ),
+            by_conditions(
+                5.0,
+                &[(STEALTH_BROKEN, 50.0), ("conditionEnemyHindered", 500.0)],
+                &b,
+                all,
+            ),
+        ];
+        let r = sim(&[shroud, a, b], &answers, None).unwrap();
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+        // Shroud at 0; A Ambushes at 1 (110); A at 2 sees Stealth broken
+        // and the Hindered its first use left (1,011); B at 3: Stealth
+        // broken, Hindered from A's second use until 3.5 (555). 4 s a cycle.
+        assert!(close(r.cycle_seconds, 4.0));
+        assert!(
+            close(r.steps[1].hit_dps, (110.0 + 1011.0) / 4.0),
+            "{}",
+            r.steps[1].hit_dps
+        );
+        assert!(
+            close(r.steps[2].hit_dps, 555.0 / 4.0),
+            "{}",
+            r.steps[2].hit_dps
+        );
+        assert!(
+            r.steps[2]
+                .conditions
+                .contains(&"Stealth broken recently".to_owned())
+        );
+        // Settings PoB hasn't worked out are asked for.
+        let answers = [
+            by_conditions(0.0, &[], &Step::new("Shroud"), &[&[]]),
+            by_conditions(10.0, &[], &step("A"), &[&[]]),
+        ];
+        let r = sim(
+            &[
+                Step {
+                    poisoned: Poisoned::No,
+                    ..Step::new("Shroud")
+                },
+                step("A"),
+            ],
+            &answers,
+            None,
+        )
+        .unwrap();
+        assert!(
+            r.missing
+                .iter()
+                .any(|(i, s)| *i == 1 && s.contains_key(AMBUSHING)),
+            "{:?}",
+            r.missing
+        );
     }
 
     #[test]
     fn steps_read_from_the_command_line() {
-        let shroud = Step::parse("Shroud", None).unwrap();
-        let strike = Step::parse("Viper Strike + x2 + not-poisoned", Some(&shroud)).unwrap();
+        let strike = Step::parse("Viper Strike + x2 + not-poisoned + ambush").unwrap();
         assert!(strike.ambush);
         assert_eq!(strike.times, 2);
         assert_eq!(strike.poisoned, Poisoned::No);
-        let bite = Step::parse("Viper's Bite+no-necrotic+part2+triggered", None).unwrap();
+        let bite = Step::parse("Viper's Bite+no-necrotic+part2+triggered").unwrap();
         assert!(!bite.necrotic && bite.free);
         assert_eq!(bite.part, Some(2));
-        assert!(Step::parse("Viper Strike+fast", None).is_err());
-        assert!(Step::parse("+x2", None).is_err());
-        assert!(Step::parse("A+x0", None).is_err());
+        assert!(Step::parse("Viper Strike+fast").is_err());
+        assert!(Step::parse("+x2").is_err());
+        assert!(Step::parse("A+x0").is_err());
+        let volley = Step::parse("Pestilent Volley+then=enemy Hindered (slowed)/3").unwrap();
+        assert_eq!(
+            volley.effects,
+            vec![Effect {
+                setting: "conditionEnemyHindered".into(),
+                lasts: Lasts::Seconds(3.0)
+            }]
+        );
+        let shroud = Step::parse("Shroud+no-effects+then=conditionOpeningBlow/next").unwrap();
+        assert_eq!(shroud.effects.len(), 1);
+        assert_eq!(shroud.effects[0].lasts, Lasts::NextAttack);
+        assert!(Step::parse("A+then=x/soon").is_err());
     }
 
     #[test]
