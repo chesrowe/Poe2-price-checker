@@ -54,6 +54,10 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("darkness", include_str!("patches/darkness.lua")),
     ("shade", include_str!("patches/shade.lua")),
     ("necrotic", include_str!("patches/necrotic.lua")),
+    (
+        "ailment_recently",
+        include_str!("patches/ailment_recently.lua"),
+    ),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -821,7 +825,7 @@ impl Calc {
         rotation: &pricer_core::rotation::Rotation,
         main: Option<SkillAt>,
     ) -> Result<pricer_core::rotation::RotationWorked> {
-        use pricer_core::rotation::{RotationWorked, learn, simulate};
+        use pricer_core::rotation::{RotationWorked, learn, simulate_with};
         if rotation.steps.is_empty() {
             return Ok(RotationWorked::without(build.clone(), None));
         }
@@ -832,7 +836,7 @@ impl Calc {
         // Played out, the rotation shows the conditions each step is used
         // under (what earlier steps left): PoB works those out in turn,
         // until none is missing (a few rounds at most).
-        let (played, filler) = rotation.played();
+        let played = rotation.played_with(build);
         let mut known = Vec::new();
         let mut unknown = Vec::new();
         let mut last;
@@ -847,12 +851,13 @@ impl Calc {
             }
             last = answer;
             round += 1;
-            let missing = match simulate(
-                &played,
+            let missing = match simulate_with(
+                &played.steps,
                 &known,
                 rotation.steps.len(),
-                filler,
+                played.filler,
                 rotation.pack(),
+                &played.triggered,
             ) {
                 Ok(r) => r.missing,
                 Err(_) => Vec::new(),
@@ -2460,6 +2465,62 @@ mod tests {
         let off = dps(&["necrotic"], "\nPoison you inflict is Necrotic");
         set_patches_off(&[]);
         assert!((off - plain).abs() < 0.01, "{plain} {off}");
+    }
+
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_reads_ailments_inflicted_lately_with_the_patch() {
+        use pricer_core::pob::{Change, CustomModGroup};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let line =
+            "50% increased Damage if you've inflicted a Damaging Ailment in the past 8 seconds";
+        let dps = |off: &[&str], on: bool| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            let base = calc.load(&build).unwrap().dps.unwrap();
+            let e = calc
+                .edit(
+                    &Change::CustomMods {
+                        groups: vec![CustomModGroup {
+                            title: "Weak Points".into(),
+                            enabled: true,
+                            text: line.into(),
+                        }],
+                    },
+                    None,
+                )
+                .unwrap();
+            if !on {
+                return (base, e.build.dps.unwrap());
+            }
+            let set = calc.edit(
+                &Change::Config {
+                    var: pricer_core::rotation::AILMENT_RECENTLY.into(),
+                    value: Some(json!(true)),
+                },
+                None,
+            );
+            match set {
+                Ok(e) => (base, e.build.dps.unwrap()),
+                Err(e) => {
+                    assert!(off.contains(&"ailment_recently"), "{e}");
+                    (base, f64::NAN)
+                }
+            }
+        };
+        // The line counts only while the condition is set.
+        let (base, unset) = dps(&[], false);
+        assert!((unset - base).abs() < 0.01, "{base} {unset}");
+        let (_, set) = dps(&[], true);
+        assert!(set > base * 1.3, "{base} -> {set}");
+        // The patch off: PoB has no such option.
+        let (_, off) = dps(&["ailment_recently"], true);
+        set_patches_off(&[]);
+        assert!(off.is_nan());
     }
 
     #[test]
