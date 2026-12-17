@@ -170,6 +170,8 @@ pub struct Calc {
     pub build: Option<CalcBuild>,
     /// PoB's settings folder (backups of saved builds go in it).
     calc_dir: PathBuf,
+    /// The PoB folder it runs (where its tree's art is).
+    pob_dir: PathBuf,
     /// The edits held in PoB's copy of the loaded build.
     edits: Edits,
 }
@@ -237,6 +239,7 @@ impl Calc {
             loaded: None,
             build: None,
             calc_dir: calc_dir.clone(),
+            pob_dir: std::fs::canonicalize(pob_dir).unwrap_or_else(|_| pob_dir.to_owned()),
             edits: Edits::default(),
         };
         calc.answer(START_TIMEOUT)
@@ -566,7 +569,10 @@ impl Calc {
     /// ascendancy), and what the build allocates.
     pub fn tree(&mut self) -> Result<TreeLayout> {
         let v = self.ask(json!({ "op": "tree" }), COMPARE_TIMEOUT)?;
-        serde_json::from_value(v).context("PoB's tree answer")
+        let mut layout: TreeLayout = serde_json::from_value(v).context("PoB's tree answer")?;
+        // PoB's art folder is under the folder it runs in.
+        layout.art_dir = layout.art_dir.map(|dir| plain(&self.pob_dir.join(dir)));
+        Ok(layout)
     }
 
     /// What the build (plan included) allocates, and its numbers.
@@ -1609,6 +1615,7 @@ mod tests {
             loaded: None,
             build: None,
             calc_dir: install.to_owned(),
+            pob_dir: install.to_owned(),
             edits: Edits::default(),
         }
     }

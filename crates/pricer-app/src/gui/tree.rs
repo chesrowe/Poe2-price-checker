@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use pricer_core::passives::PassivesInfo;
 use pricer_core::pob::Change;
-use pricer_core::pob_tree::{NodeTip, TreeAlloc, TreeLayout, TreeNode, arc_points};
+use pricer_core::pob_tree::{NodeTip, Sprite, TreeAlloc, TreeLayout, TreeNode, arc_points};
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
@@ -98,6 +98,8 @@ pub struct Tree {
     shown: usize,
     /// The passive under the pointer.
     hovered: Option<u32>,
+    /// PoB's art for the tree: its sheets, decoded in the background.
+    art: Option<Art>,
     /// A text box has the keyboard (the window takes it from the game
     /// while one is typed in), and whether it was given it.
     pub typing: bool,
@@ -134,6 +136,7 @@ impl Tree {
             power_info: None,
             asking_power: None,
             hovered: None,
+            art: None,
             typing: false,
             keyboard: false,
         }
@@ -246,7 +249,12 @@ impl Tree {
         if self.asking_layout == Some(id) {
             self.asking_layout = None;
             self.layout = Some(match answer {
-                Ok(TraderAnswer::Tree(layout)) => Ok(*layout),
+                Ok(TraderAnswer::Tree(layout)) => {
+                    if self.art.is_none() {
+                        self.art = Art::start(&layout);
+                    }
+                    Ok(*layout)
+                }
                 Ok(other) => Err(format!("unexpected answer {other:?}")),
                 Err(e) => Err(e),
             });
@@ -290,6 +298,7 @@ impl Tree {
             && self.asks.is_empty()
             && self.edits.is_empty()
             && self.editing == 0
+            && self.art.as_ref().is_none_or(Art::ready)
             && !(self.open
                 && (self.alloc.is_none() || self.layout.is_none())
                 && self.problem.is_none())
@@ -311,6 +320,17 @@ impl Tree {
             "hovered": self.hovered,
             "power": self.power.label(),
         });
+        // PoB's art: sheets in (of those wanted), and why one didn't load.
+        if let Some(art) = &self.art {
+            v["art"] = json!({
+                "sheets": art.sheets.len(),
+                "wanted": art.wanted,
+                "ready": art.ready(),
+            });
+            if let Some(e) = &art.failed {
+                v["art"]["failed"] = json!(e);
+            }
+        }
         match &self.power_info {
             Some(Ok(info)) => {
                 v["power_nodes"] = json!(power_of(info, self.power).len());
@@ -830,6 +850,32 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     let most = power.values().map(|p| p.per_point).fold(0.0_f64, f64::max);
     let labels = view.zoom > 0.12;
     let mut named: Vec<(&TreeNode, Pos2, f32)> = Vec::new();
+    // PoB's art once its sheets are in, where a node is big enough to see.
+    let art = t.art.as_mut().map(|a| {
+        a.poll(ui.ctx());
+        &*a
+    });
+    let art = art.filter(|a| a.ready());
+    let pictures = art.is_some() && view.zoom * 37.0 >= 3.0;
+    if let Some(art) = art.filter(|_| pictures) {
+        // The glow behind notables and keystones first, under every node.
+        for n in &layout.nodes {
+            let p = screen(n.x, n.y);
+            if !visible.contains(p) {
+                continue;
+            }
+            let Some(a) = &n.art else { continue };
+            let (Some(effect), Some(size)) = (&a.effect, a.effect_size) else {
+                continue;
+            };
+            let tint = if is_alloc(n) || lit.contains(&n.id) {
+                Color32::WHITE
+            } else {
+                Color32::from_white_alpha(38)
+            };
+            art.draw(&painter, &layout.sprites, effect, p, size * view.zoom, tint);
+        }
+    }
     for n in &layout.nodes {
         let p = screen(n.x, n.y);
         if !visible.contains(p) {
@@ -837,12 +883,61 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         }
         let r = (radius(n) * view.zoom).max(1.5);
         let on = is_alloc(n);
-        let colour = match power.get(&n.id) {
-            Some(pw) if !on && most > 0.0 => heat(pw.per_point / most, t.power),
+        let gain = power.get(&n.id).filter(|_| !on && most > 0.0);
+        let colour = match gain {
+            Some(pw) => heat(pw.per_point / most, t.power),
             _ if on => ALLOCATED,
             _ => fill(n),
         };
-        painter.circle_filled(p, r, colour);
+        let drawn = match (art.filter(|_| pictures), &n.art) {
+            (Some(art), Some(a)) => {
+                let state = if on {
+                    a.frames.alloc.as_ref()
+                } else if lit.contains(&n.id) {
+                    a.frames.path.as_ref()
+                } else {
+                    a.frames.unalloc.as_ref()
+                };
+                // The icon greyed until allocated (as PoB), in the power's
+                // colour where it has some.
+                let icon_tint = if on || hovered.is_some_and(|h| h.id == n.id) {
+                    Color32::WHITE
+                } else {
+                    Color32::from_gray(95)
+                };
+                let mut drawn = false;
+                if let (Some(icon), Some(size)) = (&a.icon, a.size) {
+                    drawn |= art.draw(
+                        &painter,
+                        &layout.sprites,
+                        icon,
+                        p,
+                        size * view.zoom,
+                        icon_tint,
+                    );
+                }
+                if let (Some(frame), Some(size)) = (state, a.frame_size.or(a.size)) {
+                    let tint = if dropping && lit.contains(&n.id) {
+                        DROPPED
+                    } else {
+                        Color32::WHITE
+                    };
+                    drawn |= art.draw(&painter, &layout.sprites, frame, p, size * view.zoom, tint);
+                }
+                // Node power over the art: a ring in its heat's colour,
+                // thicker the more it adds.
+                if let Some(pw) = gain {
+                    let share = (pw.per_point / most) as f32;
+                    let half = a.frame_size.or(a.size).unwrap_or(30.0) * view.zoom;
+                    painter.circle_stroke(p, half * 0.9, Stroke::new(2.0 + 3.0 * share, colour));
+                }
+                drawn
+            }
+            _ => false,
+        };
+        if !drawn {
+            painter.circle_filled(p, r, colour);
+        }
         if let Some(socket) = alloc.sockets.get(&n.id)
             && let Some(id) = socket.jewel
         {
@@ -1036,6 +1131,108 @@ fn to_screen(view: View, rect: Rect, at: [f32; 2]) -> Pos2 {
 fn to_tree(view: View, rect: Rect, at: Pos2) -> [f32; 2] {
     let d = (at - rect.center()) / view.zoom;
     [view.centre[0] + d.x, view.centre[1] + d.y]
+}
+
+/// PoB's sprite sheets for the tree, decoded on a thread of their own and
+/// then made textures, by file.
+struct Art {
+    coming: Option<std::sync::mpsc::Receiver<(String, Result<crate::tree_art::Sheet, String>)>>,
+    sheets: HashMap<String, (egui::TextureHandle, [f32; 2])>,
+    wanted: usize,
+    failed: Option<String>,
+}
+
+impl Art {
+    /// Starts decoding each sheet `layout`'s sprites are in.
+    fn start(layout: &TreeLayout) -> Option<Art> {
+        let dir = std::path::PathBuf::from(layout.art_dir.as_ref()?);
+        let files: HashSet<String> = layout.sprites.values().map(|s| s.0.clone()).collect();
+        if files.is_empty() {
+            return None;
+        }
+        let wanted = files.len();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for file in files {
+                let sheet = crate::tree_art::load(&dir.join(&file)).map_err(|e| format!("{e:#}"));
+                if tx.send((file, sheet)).is_err() {
+                    break;
+                }
+            }
+        });
+        Some(Art {
+            coming: Some(rx),
+            sheets: HashMap::new(),
+            wanted,
+            failed: None,
+        })
+    }
+
+    /// Takes in the sheets decoded since.
+    fn poll(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.coming else { return };
+        loop {
+            match rx.try_recv() {
+                Ok((file, Ok(sheet))) => {
+                    let size = [sheet.width as usize, sheet.height as usize];
+                    let image = egui::ColorImage::from_rgba_unmultiplied(size, &sheet.rgba);
+                    let texture = ctx.load_texture(
+                        format!("pob-tree/{file}"),
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.sheets
+                        .insert(file, (texture, [sheet.width as f32, sheet.height as f32]));
+                }
+                Ok((file, Err(e))) => {
+                    tracing::warn!(%file, error = %e, "a passive tree sheet didn't load");
+                    self.failed = Some(e);
+                    self.wanted = self.wanted.saturating_sub(1);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.coming = None;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Every sheet is in (those that loaded).
+    fn ready(&self) -> bool {
+        self.coming.is_none() || self.sheets.len() >= self.wanted
+    }
+
+    /// Draws sprite `name` centred on `at`, `half` points each way; false
+    /// when its sheet isn't there.
+    fn draw(
+        &self,
+        painter: &egui::Painter,
+        sprites: &std::collections::BTreeMap<String, Sprite>,
+        name: &str,
+        at: Pos2,
+        half: f32,
+        tint: Color32,
+    ) -> bool {
+        let Some((file, x, y, w, h)) = sprites.get(name) else {
+            return false;
+        };
+        let Some((texture, [sw, sh])) = self.sheets.get(file) else {
+            return false;
+        };
+        let uv = Rect::from_min_max(
+            Pos2::new(*x as f32 / sw, *y as f32 / sh),
+            Pos2::new((x + w) as f32 / sw, (y + h) as f32 / sh),
+        );
+        // PoB's sizes are for square art; a wider sprite keeps its shape.
+        let aspect = *h as f32 / (*w).max(1) as f32;
+        let rect = Rect::from_center_size(at, Vec2::new(half * 2.0, half * 2.0 * aspect));
+        painter.image(texture.id(), rect, uv, tint);
+        true
+    }
 }
 
 #[cfg(test)]

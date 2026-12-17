@@ -805,7 +805,9 @@ shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 
 **Passive tree (PoB's tree):** "Passive tree (PoB)" in the menu button's
 list or the tray opens Path of Building's passive tree for the character
-you're playing, laid out by PoB: allocated passives in gold, with PoB's
+you're playing, laid out and drawn by PoB's own art (each passive's icon,
+its frame lit when allocated or on the way, notables' and keystones'
+glow; plain circles when zoomed far out), with PoB's
 points line (passives, weapon sets, ascendancy) and the build's DPS and
 life above it. Drag to move it, the mouse wheel zooms, "Fit" shows it
 all. Hover a passive for PoB's own tooltip (what taking it and the

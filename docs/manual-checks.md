@@ -1052,6 +1052,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       socket with its radius ring where PoB draws one; hovering the socket
       gives the jewel's tooltip; moving a jewel to another socket changes
       the numbers as PoB's Items tab does.
+- [ ] The tree's art: each passive shows its icon and frame as in PoB;
+      allocated ones have the lit frame, the way to a hovered one the
+      highlighted frame; zooming out far turns them into circles.
 - [ ] On your own character: Power DPS lights the same passives Next
       passives ranks top, brightest first.
 - [ ] On your own character: the allocated passives match PoB's tree;

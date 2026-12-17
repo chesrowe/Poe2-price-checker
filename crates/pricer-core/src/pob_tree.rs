@@ -21,6 +21,46 @@ pub struct TreeLayout {
     pub nodes: Vec<TreeNode>,
     #[serde(default)]
     pub links: Vec<TreeLink>,
+    /// The tree's art: its folder in PoB's (`TreeData/<version>`), and the
+    /// sprites the nodes use, by name: sheet file, x, y, width, height
+    /// (pixels).
+    #[serde(default)]
+    pub art_dir: Option<String>,
+    #[serde(default)]
+    pub sprites: std::collections::BTreeMap<String, Sprite>,
+}
+
+/// A sprite in one of the tree's sheets: the file, then x, y, width,
+/// height in pixels.
+pub type Sprite = (String, u32, u32, u32, u32);
+
+/// A node's art, as PoB's tree view draws it: its icon, its frame by state
+/// (not allocated, on the path hovered, allocated), the glow behind it
+/// when allocated; their half sizes in tree units.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct NodeArt {
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub effect: Option<String>,
+    #[serde(default)]
+    pub frames: Frames,
+    #[serde(default)]
+    pub size: Option<f32>,
+    #[serde(default)]
+    pub frame_size: Option<f32>,
+    #[serde(default)]
+    pub effect_size: Option<f32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Frames {
+    #[serde(default)]
+    pub unalloc: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub alloc: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -45,6 +85,8 @@ pub struct TreeNode {
     /// Where the build's class starts.
     #[serde(default)]
     pub start: Option<bool>,
+    #[serde(default)]
+    pub art: Option<NodeArt>,
 }
 
 /// A link between two nodes: a line, or (`arc`) part of a circle around
@@ -203,8 +245,11 @@ mod tests {
     fn layout() -> TreeLayout {
         serde_json::from_str(
             r#"{"version":"1_0","class":"Ranger","ascendancy":"None",
+                "art_dir":"TreeData/1_0",
+                "sprites":{"PSSkillFrame":["frame.webp",1,2,54,54]},
                 "nodes":[{"id":4,"kind":"Normal","name":"Shock Chance",
-                  "stats":["15% increased chance to Shock"],"x":3249.4,"y":4552.8},
+                  "stats":["15% increased chance to Shock"],"x":3249.4,"y":4552.8,
+                  "art":{"frames":{"unalloc":"PSSkillFrame"},"size":37,"frame_size":54}},
                   {"id":55,"kind":"Notable","name":"Fast Acting Toxins",
                   "stats":["Damaging Ailments deal damage 12% faster"],"x":4219.7,"y":5087.7},
                   {"id":50459,"kind":"ClassStart","name":"RANGER","start":true,"x":1274.7,"y":735.9}],
@@ -219,6 +264,14 @@ mod tests {
         assert_eq!(l.links[0].arc, None);
         assert_eq!(l.links[1].arc, Some([-9246.3, 1481.2, 662.0]));
         assert_eq!(l.nodes[2].start, Some(true));
+        let art = l.nodes[0].art.as_ref().unwrap();
+        assert_eq!(art.frames.unalloc.as_deref(), Some("PSSkillFrame"));
+        assert_eq!(art.frame_size, Some(54.0));
+        assert_eq!(
+            l.sprites["PSSkillFrame"],
+            ("frame.webp".into(), 1, 2, 54, 54)
+        );
+        assert_eq!(l.art_dir.as_deref(), Some("TreeData/1_0"));
         assert_eq!(l.bounds(), Some([1274.7, 735.9, 4219.7, 5087.7]));
         assert!(serde_json::from_str::<TreeLink>("[1,2,3]").is_err());
         let alloc = TreeAlloc {
