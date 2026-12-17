@@ -760,8 +760,9 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 alloc: best.tree_alloc.iter().copied().collect(),
                 what: format!(
                     "the optimizer's tree ({})",
-                    best.goal_label(best.goal.as_deref().unwrap_or("damage"),)
+                    best.goal_label(best.goal.as_deref().unwrap_or("damage"))
                 ),
+                fitted: false,
             });
         }
         if o.editing > 0 {

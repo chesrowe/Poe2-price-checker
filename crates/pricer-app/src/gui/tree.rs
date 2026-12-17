@@ -104,6 +104,8 @@ pub struct Preview {
     pub alloc: HashSet<u32>,
     /// What it is, for the line above the tree.
     pub what: String,
+    /// The view was brought to its changes (done once, when first shown).
+    pub fitted: bool,
 }
 
 pub struct Tree {
@@ -778,7 +780,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     if back {
         t.preview = None;
     }
-    let preview_alloc = t.preview.as_ref().map(|p| &p.alloc);
+    let preview_alloc = t.preview.as_ref().map(|p| p.alloc.clone());
     let found = layout.find(&t.find);
     let mut want_power = false;
     ui.horizontal(|ui| {
@@ -926,7 +928,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
 
     // The canvas, and Next passives beside it (below it when narrow, as in
     // the panel).
-    let beside = t.next_list.shown && ui.available_width() >= 2.0 * LIST_WIDTH + 100.0;
+    // Next passives rank against the build's own tree: not beside another.
+    let listed = t.next_list.shown && t.preview.is_none();
+    let beside = listed && ui.available_width() >= 2.0 * LIST_WIDTH + 100.0;
     let size = Vec2::new(
         ui.available_width() - if beside { LIST_WIDTH + 8.0 } else { 0.0 },
         ui.available_height()
@@ -940,6 +944,34 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, "The passive tree"));
     painter.rect_filled(rect, 0.0, Color32::from_rgb(14, 14, 16));
     let mut view = t.view.unwrap_or_else(|| fit(layout, rect));
+    // Another tree, first shown: brought to what it changes.
+    if let Some(pv) = t.preview.as_mut()
+        && !pv.fitted
+    {
+        pv.fitted = true;
+        let changed: Vec<&TreeNode> = layout
+            .nodes
+            .iter()
+            .filter(|n| pv.alloc.contains(&n.id) != build_alloc.contains(&n.id))
+            .collect();
+        if !changed.is_empty() {
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for n in &changed {
+                x0 = x0.min(n.x);
+                y0 = y0.min(n.y);
+                x1 = x1.max(n.x);
+                y1 = y1.max(n.y);
+            }
+            let margin = 600.0;
+            let zoom = (rect.width() / (x1 - x0 + margin))
+                .min(rect.height() / (y1 - y0 + margin))
+                .clamp(fit(layout, rect).zoom, SHOW_ZOOM * 2.0);
+            view = View {
+                centre: [(x0 + x1) / 2.0, (y0 + y1) / 2.0],
+                zoom,
+            };
+        }
+    }
     if response.dragged() {
         let d = response.drag_delta() / view.zoom;
         view.centre[0] -= d.x;
@@ -962,11 +994,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     t.view = Some(view);
     let screen = |x: f32, y: f32| to_screen(view, rect, [x, y]);
 
-    let allocated: HashSet<u32> = preview_alloc
-        .cloned()
-        .unwrap_or_else(|| build_alloc.clone());
+    let allocated: HashSet<u32> = preview_alloc.clone().unwrap_or_else(|| build_alloc.clone());
     // Against the build's own: taken (green) and refunded (red).
-    let changed = |id: u32| match preview_alloc {
+    let changed = |id: u32| match &preview_alloc {
         Some(p) if p.contains(&id) && !build_alloc.contains(&id) => Some(PATH),
         Some(p) if !p.contains(&id) && build_alloc.contains(&id) => Some(DROPPED),
         _ => None,
@@ -1254,7 +1284,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         t.failed = None;
         t.edits.extend(edits);
     }
-    if t.next_list.shown {
+    if listed {
         let (nx, info, working) = (
             &mut t.next_list,
             t.power_info.as_ref(),
