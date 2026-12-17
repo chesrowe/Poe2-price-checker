@@ -819,7 +819,13 @@ impl Calc {
             }
             last = answer;
             round += 1;
-            let missing = match simulate(&played, &known, rotation.steps.len(), filler) {
+            let missing = match simulate(
+                &played,
+                &known,
+                rotation.steps.len(),
+                filler,
+                rotation.pack(),
+            ) {
                 Ok(r) => r.missing,
                 Err(_) => Vec::new(),
             };
