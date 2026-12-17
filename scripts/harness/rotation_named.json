@@ -32,7 +32,7 @@
     {"shot": "rotation-named.png"},
     {"click": {"role": "ComboBox", "nth": 0}},
     {"wait_for": "Bossing"},
-    {"click": {"label": "Bossing", "exact": true, "nth": 1}},
+    {"click": {"label": "Bossing", "exact": true, "nth": 0}},
     {"wait": "ready"},
     {"expect_state": {"path": "/rotation/name", "equals": "Bossing"}},
     {"click": {"label": "Delete rotation", "exact": true}},
