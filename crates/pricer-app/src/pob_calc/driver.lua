@@ -3431,6 +3431,8 @@ function ops.optimize(req)
 			moves = moves, tried = tried, seconds = os.clock() - started,
 		})
 	end
+	-- Where each move started from (its gain is against it).
+	local move_from = {}
 	local function record(kind, text, change, output, quiet, back)
 		local s = score(output)
 		-- A gem's place or a slot filled again: the earlier change is
@@ -3454,6 +3456,7 @@ function ops.optimize(req)
 			gain = gain_text(current, output),
 			score_after = s,
 		}
+		move_from[moves[#moves]] = current
 		current, current_score = output, s
 		if not quiet then committed() end
 	end
@@ -3733,7 +3736,8 @@ function ops.optimize(req)
 	-- Changes to an item the build wears (an anoint, socketables): tried
 	-- as a copy in its slot; the edit is of the build's own item, its whole
 	-- text each time (so later edits of it carry the earlier ones). An
-	-- item the search put in (a unique) isn't edited.
+	-- item the search put in (a unique) is changed in its own move: that
+	-- move puts in the item's text as edited, its gain counted again.
 	local edit_origin = {}
 	local function own_item(slot)
 		local id = slot.selItemId
@@ -3741,9 +3745,17 @@ function ops.optimize(req)
 		if temp_items[id] then return edit_origin[id] end
 		return id
 	end
-	local function wear_edited(slot, item, kind, text, output)
+	local function wear_edited(slot, item, kind, text, output, added)
 		local name = slot.slotName
 		local origin = own_item(slot)
+		local put_in
+		if not origin then
+			for i = #moves, 1, -1 do
+				local c = moves[i].change
+				if c.kind == "add_item" and c.slot == name then put_in = moves[i] break end
+			end
+			if not put_in then return false end
+		end
 		if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
 		local id = 1000000 + #moves + 1
 		while itemsTab.items[id] do id = id + 1 end
@@ -3752,7 +3764,18 @@ function ops.optimize(req)
 		temp_items[id] = true
 		edit_origin[id] = origin
 		slot.selItemId = id
+		if put_in then
+			local c = put_in.change
+			c.source, c.name, c.item = "text", nil, item:BuildRaw()
+			put_in.text = put_in.text .. added
+			put_in.gain = gain_text(move_from[put_in] or current, output)
+			put_in.score_after = score(output)
+			current, current_score = output, score(output)
+			committed()
+			return true
+		end
 		record(kind, text, { kind = "edit_item", id = origin, item = item:BuildRaw(), slot = name }, output)
+		return true
 	end
 	-- The slots worn with an item of the build's own, for `edit`.
 	local function own_slots(fits)
@@ -3761,7 +3784,8 @@ function ops.optimize(req)
 			local name = slot.slotName
 			local visible = not slot.inactive and (not slot.shown or slot.shown())
 			local worn = itemsTab.items[slot.selItemId or 0]
-			if visible and worn and not name:match("Swap") and own_item(slot) and fits(worn, slot) then
+			local ours = own_item(slot) or temp_items[slot.selItemId]
+			if visible and worn and not name:match("Swap") and ours and fits(worn, slot) then
 				list[#list + 1] = slot
 			end
 		end
@@ -3799,11 +3823,11 @@ function ops.optimize(req)
 					end
 				end
 			end
-			if best then
-				wear_edited(slot, best.item, "anoint",
+			if best and wear_edited(slot, best.item, "anoint",
 					string.format("Anoint %s with %s (%s)", worn.name or slot.slotName, best.node.dn,
 						table.concat(best.node.recipe, ", ")),
-					best_out)
+					best_out,
+					string.format(", anointed with %s (%s)", best.node.dn, table.concat(best.node.recipe, ", "))) then
 				improved = true
 			end
 		end
@@ -3869,7 +3893,11 @@ function ops.optimize(req)
 			local text = best.now == "None"
 				and string.format("%s in an empty socket of %s", best.name, best.worn.name)
 				or string.format("%s in place of %s in %s", best.name, best.now, best.worn.name)
-			wear_edited(best.slot, best.item, "socket", text, best_out)
+			if not wear_edited(best.slot, best.item, "socket", text, best_out,
+				best.now == "None" and string.format(", %s in an empty socket", best.name)
+					or string.format(", %s in place of %s", best.name, best.now)) then
+				break
+			end
 			improved = true
 		end
 		return improved

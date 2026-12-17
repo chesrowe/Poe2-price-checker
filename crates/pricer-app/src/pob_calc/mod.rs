@@ -2456,6 +2456,94 @@ mod tests {
         );
     }
 
+    /// With uniques and anoints both searched, a unique amulet the search
+    /// puts in is anointed too (its own move carries the anoint), and
+    /// playing the moves in order gives the search's numbers.
+    #[test]
+    #[ignore]
+    fn the_optimizer_anoints_a_unique_it_put_in() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let calc_dir = cache.path().join("pob-calc");
+        std::fs::create_dir_all(&calc_dir).unwrap();
+        let tree =
+            std::fs::read_to_string(Path::new(&dir).join("src/TreeData/1_0/tree.lua")).unwrap();
+        let recipes: serde_json::Map<String, Value> = tree
+            .split("stringId=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split_once('"').map(|(id, _)| id.to_owned()))
+            .map(|id| (id, json!(["Ire", "Guilt", "Greed"])))
+            .collect();
+        std::fs::write(
+            crate::game_data::anoints_file(&calc_dir),
+            serde_json::to_vec(&recipes).unwrap(),
+        )
+        .unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &calc_dir).unwrap();
+        calc.load(&build).unwrap();
+        // A plain amulet worn: a unique beats it, then the unique is anointed.
+        let amulet = "Rarity: RARE\nDoom Charm\nCrimson Amulet\n--------\nItem Level: 80\n--------\n+5 to maximum Life\n";
+        calc.edit(
+            &Change::AddItem {
+                item: NewItem::Text {
+                    item: amulet.into(),
+                },
+                wear: true,
+                slot: Some("Amulet".into()),
+                active: false,
+            },
+            None,
+        )
+        .unwrap();
+        let ask = OptimizeRequest {
+            gems: false,
+            passives: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        let amulet_move = info
+            .moves
+            .iter()
+            .find(|m| matches!(&m.change, Change::AddItem { slot: Some(s), .. } if s == "Amulet"))
+            .expect("a unique amulet put in");
+        assert!(
+            amulet_move.text.contains(", anointed with "),
+            "{}",
+            amulet_move.text
+        );
+        let Change::AddItem {
+            item: NewItem::Text { item },
+            ..
+        } = &amulet_move.change
+        else {
+            panic!("{:?}", amulet_move.change)
+        };
+        assert!(item.contains("Allocates "), "{item}");
+        assert!(
+            info.moves.iter().all(|m| m.kind != "anoint"),
+            "the anoint is the unique's own move: {:?}",
+            info.moves
+        );
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        let mut planned = 0.0;
+        for m in &info.moves {
+            planned = calc.edit(&m.change, None).unwrap().build.dps.unwrap();
+        }
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+    }
+
     /// The optimizer's jewels and socketables on PoB's own source: a unique
     /// jewel in an allocated socket, runes in the gloves' empty sockets;
     /// the edits it gives make the same numbers in the plan.

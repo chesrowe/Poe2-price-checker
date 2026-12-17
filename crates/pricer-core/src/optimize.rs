@@ -410,18 +410,39 @@ impl OptimizeInfo {
         }
     }
 
-    /// Moves a later one took back: a passive refunded that the build has
-    /// again at the end (taken on the way to another), or one taken and
-    /// refunded after. Known once the search gives its tree (`tree_alloc`).
+    /// Moves that change nothing in the end, by passive: all but a
+    /// passive's last move, and that one too when the passive ends as it
+    /// started (refunded, then taken again). Once the search gives its
+    /// tree (`tree_alloc`), that decides how a passive ends (one refunded
+    /// may come back on the way to another).
     pub fn undone(&self, at: usize) -> bool {
-        if self.tree_alloc.is_empty() {
+        let passive = |c: &Change| match c {
+            Change::Dealloc { node } | Change::Alloc { node, .. } => Some(*node),
+            _ => None,
+        };
+        let Some(node) = self.moves.get(at).and_then(|m| passive(&m.change)) else {
             return false;
+        };
+        let mine: Vec<&Change> = self
+            .moves
+            .iter()
+            .map(|m| &m.change)
+            .filter(|c| passive(c) == Some(node))
+            .collect();
+        if self.moves[at + 1..]
+            .iter()
+            .any(|m| passive(&m.change) == Some(node))
+        {
+            return true;
         }
-        match self.moves.get(at).map(|m| &m.change) {
-            Some(Change::Dealloc { node }) => self.tree_alloc.contains(node),
-            Some(Change::Alloc { node, .. }) => !self.tree_alloc.contains(node),
-            _ => false,
-        }
+        // Its first move says how it started: a refund, allocated.
+        let started = matches!(mine[0], Change::Dealloc { .. });
+        let ends = if self.tree_alloc.is_empty() {
+            matches!(mine[mine.len() - 1], Change::Alloc { .. })
+        } else {
+            self.tree_alloc.contains(&node)
+        };
+        started == ends
     }
 
     /// The whole gain toward the goal, in percent of where it started.
@@ -638,6 +659,20 @@ mod tests {
         };
         // While it runs there's no tree yet: nothing is hidden.
         assert!((0..4).all(|at| !info.undone(at)));
+        // A passive refunded and taken again changes nothing: neither shows.
+        info.moves.push(mv(Change::Alloc {
+            node: 2,
+            attribute: None,
+        }));
+        assert!(info.undone(1) && info.undone(4));
+        // Taken, refunded, taken: the last stands.
+        info.moves.push(mv(Change::Dealloc { node: 3 }));
+        info.moves.push(mv(Change::Alloc {
+            node: 3,
+            attribute: None,
+        }));
+        assert!(info.undone(2) && info.undone(5) && !info.undone(6));
+        info.moves.truncate(4);
         // 1 came back (on the way to 3); 4 was refunded again.
         info.tree_alloc = vec![1, 3, 9];
         assert_eq!(
