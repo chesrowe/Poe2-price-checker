@@ -50,6 +50,8 @@ pub struct Request {
     pub wait: bool,
     /// Enemies in the pack (none: as kept, else one).
     pub pack: Option<u32>,
+    /// Leave out the skills the steps trigger by themselves.
+    pub no_triggers: bool,
     /// Keep the steps given as the build's rotation.
     pub save: bool,
     pub json: bool,
@@ -80,6 +82,9 @@ pub fn run(req: Request) -> Result<()> {
     if req.wait {
         rotation.wait = true;
     }
+    if req.no_triggers {
+        rotation.no_triggers = true;
+    }
     if let Some(n) = req.pack {
         if !(1..=pricer_core::rotation::PACK_MAX).contains(&n) {
             anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
@@ -104,7 +109,11 @@ pub fn run(req: Request) -> Result<()> {
     }
     let main = build.skill_named(&req.config.pob_skill);
     let worked = calc.work_rotation(&build, &rotation, main)?;
-    let changed = !req.steps.is_empty() || req.filler.is_some() || req.wait || req.pack.is_some();
+    let changed = !req.steps.is_empty()
+        || req.filler.is_some()
+        || req.wait
+        || req.pack.is_some()
+        || req.no_triggers;
     if req.save && changed {
         kept.builds.insert(key, rotation.clone());
         write_kept(&store, &kept)?;

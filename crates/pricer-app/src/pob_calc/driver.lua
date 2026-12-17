@@ -3743,6 +3743,8 @@ local function rotation_numbers(b)
 		facts.hit = num(out.TotalDPS) / speed
 	end
 	facts.mana_cost = num(out.ManaCost)
+	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
+	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
 	local cfg = skill.skillCfg
 	local mods = skill.skillModList
 	local necrotic = false
