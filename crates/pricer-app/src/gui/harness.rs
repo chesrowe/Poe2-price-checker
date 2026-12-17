@@ -1497,12 +1497,36 @@ impl Harness {
                             return;
                         }
                         if self.frames > AFTER_INPUT_FRAMES * 4 {
+                            // What egui has there instead, to tell a cover
+                            // (a tooltip, a popup) from a widget that moved.
+                            let hovered: Vec<String> = ctx.interaction_snapshot(|s| {
+                                s.hovered
+                                    .iter()
+                                    .map(|id| {
+                                        let node = id.accesskit_id().0;
+                                        self.widgets.iter().find(|w| w.node == node).map_or_else(
+                                            || format!("#{node:x}"),
+                                            |w| {
+                                                format!(
+                                                    "{} {:?}",
+                                                    w.role,
+                                                    w.label.as_deref().unwrap_or("")
+                                                )
+                                            },
+                                        )
+                                    })
+                                    .collect()
+                            });
+                            let now = find(&self.widgets, &target).and_then(|w| w.bounds);
                             let why = format!(
                                 "{} isn't under the pointer at {:.0},{:.0} (scrolled out of \
-                                 view, or covered): scroll it into view first",
+                                 view, or covered): scroll it into view first [egui hovers \
+                                 {hovered:?}; its bounds now {now:?}; \
+                                 window {:?}]",
                                 target.label(),
                                 self.pointer.x,
-                                self.pointer.y
+                                self.pointer.y,
+                                ctx.viewport_rect(),
                             );
                             self.fail(app, ctx, why);
                         }
