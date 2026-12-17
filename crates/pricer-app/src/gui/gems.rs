@@ -39,6 +39,9 @@ pub struct Gems {
     info: Option<Result<GemsInfo, String>>,
     /// The job being worked out.
     asking: Option<u64>,
+    /// The list being worked out again over the skill rotation (the list
+    /// is shown, and usable, meanwhile).
+    rotating: Option<u64>,
     pub by: RankBy,
     /// Where the listed gems go.
     pub place: Place,
@@ -64,6 +67,7 @@ impl Gems {
             group: None,
             info: None,
             asking: None,
+            rotating: None,
             by: RankBy::Damage,
             place: Place::Best,
             filter: Filter::default(),
@@ -101,6 +105,8 @@ impl Gems {
         if self.asking.is_some() {
             return;
         }
+        // A rotation answer for the old list is no longer wanted.
+        self.rotating = None;
         self.next += 1;
         let id = crate::pob_calc::TRADER | GEMS | self.next;
         self.asking = Some(id);
@@ -144,6 +150,14 @@ impl Gems {
 
     /// PoB answered (or didn't).
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if self.rotating == Some(id) {
+            self.rotating = None;
+            // Without the rotation's numbers, the list stays as it was.
+            if let (Ok(TraderAnswer::Gems(info)), Some(Ok(_))) = (answer, &self.info) {
+                self.info = Some(Ok(info));
+            }
+            return;
+        }
         if self.asking != Some(id) {
             return;
         }
@@ -165,11 +179,21 @@ impl Gems {
         {
             self.place = Place::Best;
         }
+        // Then the most promising gems over the skill rotation, if the
+        // build's kept rotation uses this skill (a quick no otherwise).
+        if let Some(Ok(info)) = &self.info {
+            self.next += 1;
+            let id = crate::pob_calc::TRADER | GEMS | self.next;
+            self.rotating = Some(id);
+            self.asks
+                .push((id, TraderAsk::GemsRotation(Box::new(info.clone()))));
+        }
     }
 
     /// Whether nothing is being worked out (a harness's "ready").
     pub fn settled(&self) -> bool {
         self.asking.is_none()
+            && self.rotating.is_none()
             && self.asks.is_empty()
             && !(self.open && self.info.is_none() && self.problem.is_none())
     }
@@ -185,6 +209,7 @@ impl Gems {
             "open": self.open,
             "group": self.group,
             "asking": self.asking.is_some(),
+            "rotating": self.rotating.is_some(),
             "by": self.by.word(),
             "place": place,
             "above_level": self.filter.above_level,
@@ -353,6 +378,12 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, editable: bool) -> Optio
             .clicked()
         {
             ask_again = true;
+        }
+        if g.rotating.is_some() {
+            ui.spinner();
+            ui.label(
+                RichText::new("working out your Skill rotation with the best gems...").color(MUTED),
+            );
         }
     });
     ui.horizontal_wrapped(|ui| {

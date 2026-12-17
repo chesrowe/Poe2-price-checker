@@ -3878,6 +3878,17 @@ function ops.rotation(req)
 			if not group then error("step " .. i .. ": the build has no skill group " .. tostring(step.group), 0) end
 			local active = tonumber(step.active) or 1
 			local display = group.displaySkillList and group.displaySkillList[active]
+			-- A skill a support grants (Cloud of Vipers) is gone while a gem
+			-- tried (`with`) takes that support's place: it deals nothing.
+			if not display and (with_list or with_off) then
+				local none = setmetatable({}, { __jsontype = "array" })
+				for v = 1, math.max(1, #(step.variants or {})) do
+					none[v] = { name = "(gone)", use_time = 0, hit = 0,
+						ailments = setmetatable({}, { __jsontype = "array" }) }
+				end
+				answers[i] = { variants = none }
+				goto next_step
+			end
 			if not display then error("step " .. i .. ": that skill group has no skill " .. active, 0) end
 			-- A step with nothing to work out (a later round asks only for
 			-- settings the rotation was missing).
