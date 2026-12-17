@@ -389,6 +389,8 @@ impl Optimizer {
             "gems": self.ask.gems,
             "items": self.ask.items,
             "anoints": self.ask.anoints,
+            "jewels": self.ask.jewels,
+            "socketables": self.ask.socketables,
             "passives": self.ask.passives,
             "running": self.running(),
             "put_in": self.put_in,
@@ -497,6 +499,11 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
             ui.checkbox(&mut o.ask.items, "Uniques");
             ui.checkbox(&mut o.ask.anoints, "Anoints")
                 .on_hover_text("The notables the game's anoint recipes give, on your amulet");
+            ui.checkbox(&mut o.ask.jewels, "Jewels").on_hover_text(
+                "PoB's unique jewels (radius ones too) in your tree's allocated jewel sockets",
+            );
+            ui.checkbox(&mut o.ask.socketables, "Socketables")
+                .on_hover_text("Runes, soul cores and idols in the sockets your gear has");
             ui.checkbox(&mut o.ask.passives, "Passives");
         });
         if o.ask.passives {

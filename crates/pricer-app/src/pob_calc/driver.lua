@@ -3598,20 +3598,9 @@ function ops.optimize(req)
 	end
 
 	-- PoB's uniques in each slot (a weapon only of the kind worn).
-	local function item_phase()
-		if not req.items then return false end
+	-- PoB's uniques in these slots, `kind` naming the moves (item, jewel).
+	local function unique_phase(slots, move_kind, labels)
 		local uniques = optimizer_uniques()
-		local slots = {}
-		local weaponSet = itemsTab.activeItemSet and itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1
-		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
-			local name = slot.slotName
-			local visible = not slot.inactive and (not slot.shown or slot.shown())
-			local kind = name:match("^(%a+)")
-			if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
-				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
-				slots[#slots + 1] = slot
-			end
-		end
 		local improved = false
 		local shortlist = nil
 		for _ = 1, 12 do
@@ -3663,7 +3652,7 @@ function ops.optimize(req)
 			temp_items[id] = true
 			slot.selItemId = id
 			local worn = slots_saved[name] and itemsTab.items[slots_saved[name]]
-			record("item", string.format("%s in %s", unique_title(best.u), name),
+			record(move_kind, string.format("%s in %s", unique_title(best.u), labels and labels[name] or name),
 				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name }, best_out)
 			moves[#moves].price = tonumber(prices[unique_title(best.u)])
 			if shortlist[name] then
@@ -3674,6 +3663,37 @@ function ops.optimize(req)
 			improved = true
 		end
 		return improved
+	end
+
+	local function item_phase()
+		if not req.items then return false end
+		local slots = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			local visible = not slot.inactive and (not slot.shown or slot.shown())
+			local kind = name:match("^(%a+)")
+			if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
+				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
+				slots[#slots + 1] = slot
+			end
+		end
+		return unique_phase(slots, "item")
+	end
+
+	-- PoB's unique jewels (radius ones too: PoB works out what they do to
+	-- the passives around) in the tree's allocated jewel sockets.
+	local function jewel_phase()
+		if not req.jewels then return false end
+		local slots, labels = {}, {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			if slot.nodeId and spec.allocNodes[slot.nodeId] and slot.slotName:match("^Jewel")
+				and not slot.parentSlot then
+				slots[#slots + 1] = slot
+				labels[slot.slotName] = "the jewel socket " .. slot.nodeId
+			end
+		end
+		if #slots == 0 then return false end
+		return unique_phase(slots, "jewel", labels)
 	end
 
 	-- Changes to an item the build wears (an anoint, socketables): tried
@@ -3752,6 +3772,71 @@ function ops.optimize(req)
 					best_out)
 				improved = true
 			end
+		end
+		return improved
+	end
+
+	-- Socketables: each rune, soul core or idol PoB lets go in an item, in
+	-- each socket the build's own items have, as PoB's rune lists set them
+	-- (sockets holding the same thing are tried once). The best one at a
+	-- time, while one gains.
+	local function socketed(worn, at, name)
+		local item = new("Item"):Item(worn:BuildRaw())
+		item.id = worn.id
+		item.runes[at] = name
+		item:UpdateRunes()
+		item:BuildAndParseRaw()
+		return item
+	end
+	local function socket_phase()
+		if not req.socketables then return false end
+		local improved = false
+		local valid = {}
+		for _ = 1, 24 do
+			if time_up() then break end
+			local best, best_out, best_score
+			local slots = own_slots(function(worn, slot)
+				return (worn.itemSocketCount or 0) > 0 and not slot.nodeId
+					and not OPT_SKIP_SLOTS[slot.slotName:match("^(%a+)") or ""]
+			end)
+			for _, slot in ipairs(slots) do
+				local worn = itemsTab.items[slot.selItemId]
+				local runes = valid[worn.name]
+				if not runes then
+					runes = {}
+					for _, r in ipairs(itemsTab:GetValidRunesForItem(worn)) do
+						if r.name ~= "None" then runes[#runes + 1] = r.name end
+					end
+					valid[worn.name] = runes
+				end
+				local tried_with = {}
+				for at = 1, worn.itemSocketCount do
+					local now = worn.runes[at] or "None"
+					if not tried_with[now] then
+						tried_with[now] = true
+						for _, name in ipairs(runes) do
+							if time_up() then break end
+							if name ~= now then
+								local item = socketed(worn, at, name)
+								local output = calc({ repSlotName = slot.slotName, repItem = item })
+								if output and allowed(output) then
+									local s = score(output)
+									if better(s) and (not best_score or s > best_score) then
+										best = { slot = slot, item = item, name = name, now = now, worn = worn }
+										best_out, best_score = output, s
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+			if not best then break end
+			local text = best.now == "None"
+				and string.format("%s in an empty socket of %s", best.name, best.worn.name)
+				or string.format("%s in place of %s in %s", best.name, best.now, best.worn.name)
+			wear_edited(best.slot, best.item, "socket", text, best_out)
+			improved = true
 		end
 		return improved
 	end
@@ -3955,11 +4040,13 @@ function ops.optimize(req)
 			if time_up() then break end
 			local g = gem_phase()
 			local i = item_phase()
+			local j = jewel_phase()
 			local a = anoint_phase()
+			local r = socket_phase()
 			local p = false
 			if round == 1 then p = passive_phase() changed_tree = p end
-			if not (g or i or a or p) then break end
-			if round > 1 and not (g or i or a) then break end
+			if not (g or i or j or a or r or p) then break end
+			if round > 1 and not (g or i or j or a or r) then break end
 		end
 	end)
 	-- Where the search ended up, by PoB's numbers, against the build.

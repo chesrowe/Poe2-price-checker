@@ -492,6 +492,11 @@ impl Tree {
                     })
                     .collect();
                 v["sockets"] = json!(sockets);
+                // How many passives each socketed radius jewel reaches.
+                if let Some(Ok(layout)) = &self.layout {
+                    let reach: Vec<usize> = layout.in_radius(a).values().map(Vec::len).collect();
+                    v["in_radius"] = json!(reach);
+                }
                 v["jewels"] = json!(a.jewels.iter().map(|j| &j.name).collect::<Vec<_>>());
             }
             Some(Err(e)) => v["error"] = json!(e),
@@ -1102,6 +1107,19 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             art.draw(&painter, &layout.sprites, effect, p, size * view.zoom, tint);
         }
     }
+    // The passives in a socketed radius jewel's reach, in its colour.
+    let reach: HashMap<u32, Color32> = layout
+        .in_radius(alloc)
+        .into_iter()
+        .flat_map(|(socket, nodes)| {
+            let rarity = alloc.sockets[&socket]
+                .jewel
+                .and_then(|id| alloc.jewels.iter().find(|j| j.id == id))
+                .and_then(|j| j.rarity.as_deref());
+            let colour = super::items::rarity_colour(rarity).gamma_multiply(0.8);
+            nodes.into_iter().map(move |n| (n, colour))
+        })
+        .collect();
     for n in &layout.nodes {
         let p = screen(n.x, n.y);
         if !visible.contains(p) {
@@ -1180,6 +1198,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                     painter.circle_stroke(p, inner * view.zoom, ring);
                 }
             }
+        }
+        if let Some(&c) = reach.get(&n.id) {
+            painter.circle_stroke(p, r + 1.0, Stroke::new(1.5, c));
         }
         if lit.contains(&n.id) && !on || dropping && lit.contains(&n.id) {
             painter.circle_stroke(p, r + 1.5, Stroke::new(2.0, lit_colour));

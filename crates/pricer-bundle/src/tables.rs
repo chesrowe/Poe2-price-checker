@@ -264,6 +264,7 @@ pub fn anoints(
         .map(|r| emotions.i32(r, 16))
         .collect::<Result<_, _>>()?;
     let mut out = Vec::with_capacity(recipes.rows().min(1 << 14));
+    let mut empty = 0;
     for row in 0..recipes.rows() {
         let items = recipes.row_refs(row, 24)?;
         if items.len() != 3 || items.iter().any(|&i| i >= names.len()) {
@@ -273,10 +274,18 @@ pub fn anoints(
             .row_ref(row, 8)?
             .filter(|&r| r < results.rows())
             .ok_or_else(|| changed(recipes, "a recipe names no result"))?;
-        let passive = results
-            .row_ref(result, 24)?
-            .filter(|&r| r < passives.rows())
-            .ok_or_else(|| changed(results, "a result names no passive"))?;
+        // Some results are wholly empty (no passive: retired anoints, 58 of
+        // 1018 in 1.0): their recipes give nothing.
+        let Some(passive) = results.row_ref(result, 24)? else {
+            empty += 1;
+            continue;
+        };
+        if passive >= passives.rows() {
+            return Err(changed(
+                results,
+                "a result names a passive past the table's end",
+            ));
+        }
         let node = passives.string(passive, 0)?;
         if node.is_empty() {
             return Err(changed(passives, "a passive has no id"));
@@ -295,7 +304,7 @@ pub fn anoints(
             emotions: items.iter().map(|&i| names[i].clone()).collect(),
         });
     }
-    if out.len() < 100 {
+    if out.len() < 100 || empty * 4 > recipes.rows() {
         return Err(changed(recipes, "too few anoints"));
     }
     Ok(out)
@@ -523,7 +532,8 @@ mod tests {
             .collect();
         let passives = Dat::parse(table(&passives, &pv), "passives").unwrap();
         let mut sv = Vec::new();
-        let results: Vec<Vec<u8>> = [0u64, 1]
+        // A wholly empty result (a retired anoint) is the third.
+        let results: Vec<Vec<u8>> = [0u64, 1, 0xFEFE_FEFE_FEFE_FEFE]
             .iter()
             .map(|&p| {
                 let mut row = put(&mut sv, "Key").to_vec();
@@ -548,16 +558,36 @@ mod tests {
         // Too few to trust as a whole table, but read right.
         let err = anoints(&recipes, &results, &emotions, &passives).unwrap_err();
         assert!(err.to_string().contains("too few anoints"), "{err}");
-        let many: Vec<Vec<u8>> = (0..120)
-            .map(|i| recipe(&mut rv, i % 2, if i == 0 { &[0, 0, 0] } else { &[1, 2, 0] }))
+        let many: Vec<Vec<u8>> = (0..150)
+            .map(|i| {
+                let result = if i % 6 == 5 { 2 } else { i % 2 };
+                recipe(
+                    &mut rv,
+                    result,
+                    if i == 0 { &[0, 0, 0] } else { &[1, 2, 0] },
+                )
+            })
             .collect();
         let recipes = Dat::parse(table(&many, &rv), "recipes").unwrap();
         let got = anoints(&recipes, &results, &emotions, &passives).unwrap();
+        assert_eq!(got.len(), 125, "the empty results' recipes left out");
         assert_eq!(got[0].node, "fire75");
         assert_eq!(got[0].emotions, ["Ire", "Ire", "Ire"]);
         assert_eq!(got[1].node, "ailments38");
         assert_eq!(got[1].emotions, ["Paranoia", "Greed", "Ire"]);
         // A first recipe that isn't the lowest emotion thrice: a moved column.
+        // Mostly empty results: a moved column too.
+        let blank: Vec<Vec<u8>> = (0..120)
+            .map(|i| {
+                recipe(
+                    &mut rv,
+                    if i % 2 == 0 { 2 } else { 0 },
+                    if i == 0 { &[0, 0, 0] } else { &[1, 2, 0] },
+                )
+            })
+            .collect();
+        let recipes = Dat::parse(table(&blank, &rv), "recipes").unwrap();
+        assert!(anoints(&recipes, &results, &emotions, &passives).is_err());
         let moved: Vec<Vec<u8>> = (0..120).map(|_| recipe(&mut rv, 1, &[1, 2, 0])).collect();
         let recipes = Dat::parse(table(&moved, &rv), "recipes").unwrap();
         assert!(anoints(&recipes, &results, &emotions, &passives).is_err());

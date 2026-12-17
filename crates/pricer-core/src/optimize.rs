@@ -30,6 +30,12 @@ pub struct OptimizeRequest {
     /// Anoints on the build's amulet (the game's recipes).
     #[serde(default = "yes")]
     pub anoints: bool,
+    /// PoB's unique jewels in the tree's allocated jewel sockets.
+    #[serde(default = "yes")]
+    pub jewels: bool,
+    /// Runes, soul cores and idols in the sockets of the build's items.
+    #[serde(default = "yes")]
+    pub socketables: bool,
     pub passives: bool,
     /// Passive points to spend.
     pub points: u32,
@@ -74,6 +80,8 @@ impl Default for OptimizeRequest {
             gems: true,
             items: true,
             anoints: true,
+            jewels: true,
+            socketables: true,
             passives: true,
             points: 0,
             respec: 0,
@@ -344,7 +352,7 @@ impl Numbers {
 /// One change the search made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Move {
-    /// `gem`, `item`, `anoint`, `passive` or `respec`.
+    /// `gem`, `item`, `jewel`, `anoint`, `socket`, `passive` or `respec`.
     pub kind: String,
     pub text: String,
     /// The edit that makes it.
@@ -369,6 +377,8 @@ impl Move {
             "gem" => "Support gem",
             "item" => "Unique",
             "anoint" => "Anoint",
+            "jewel" => "Jewel",
+            "socket" => "Socketable",
             "respec" => "Refund",
             _ => "Passive",
         }
@@ -599,6 +609,8 @@ mod tests {
         r.items = false;
         assert!(r.searches_anything(), "anoints are still searched");
         r.anoints = false;
+        r.jewels = false;
+        r.socketables = false;
         assert!(!r.searches_anything());
         r.respec = 2;
         assert!(r.searches_anything());

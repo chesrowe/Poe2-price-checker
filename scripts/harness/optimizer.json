@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer on the fixture build: its goals and PoB's count of unspent points; a search started, its best so far shown while it runs and still running while another window shows, stopped with that kept; shown on the passive tree (the build's own tree back after); its changes put in the plan (the fixture is never saved), then the plan dropped.",
+  "about": "The build optimizer on the fixture build: its goals and PoB's count of unspent points; a search started (passives only, so its best has passives early and Stop lands mid-search), its best so far shown while it runs and still running while another window shows, stopped with that kept; shown on the passive tree (the build's own tree back after); its changes put in the plan (the fixture is never saved), then the plan dropped.",
   "needs": [
     "pob"
   ],
@@ -39,10 +39,75 @@
       "shot": "optimizer-settings.png"
     },
     {
+      "click": {
+        "label": "Support gems",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Uniques",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Anoints",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Jewels",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Socketables",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/gems",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/items",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/anoints",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/jewels",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/socketables",
+        "equals": false
+      }
+    },
+    {
       "click": "Start"
     },
     {
-      "wait_ms": 8000
+      "wait_for": "Show on tree"
     },
     {
       "expect_state": {
@@ -77,7 +142,17 @@
       "wait_for": "Show on tree"
     },
     {
-      "click": "Stop"
+      "expect_state": {
+        "path": "/optimizer/running",
+        "equals": true
+      }
+    },
+    {
+      "click": {
+        "label": "Stop",
+        "role": "Button",
+        "exact": true
+      }
     },
     {
       "wait": "ready"

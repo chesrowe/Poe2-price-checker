@@ -898,7 +898,7 @@ passives ranks them), and hovering one says how much. "Jewels" lists each
 jewel socket you've allocated: "Socket N" centres on it, and its picker puts
 one of the build's jewels in it or takes it out (PoB's Items tab's socket
 slots); a socketed jewel shows on the tree in its rarity's colour, with its
-radius ring, and hovering the socket gives PoB's tooltip for the jewel. Next passives
+radius ring (the passives it reaches ringed in its colour), and hovering the socket gives PoB's tooltip for the jewel. Next passives
 are listed beside the tree (below). As in the other windows, changes are a
 plan until saved or dropped. Optional hotkey: `pob_tree_hotkey`.
 
@@ -920,7 +920,9 @@ may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold), anoints
 (every notable the game's recipes give, on your amulet; the step names
-the three emotions) and passives
+the three emotions), jewels (PoB's unique jewels, radius ones too, in your
+tree's allocated jewel sockets), socketables (every rune, soul core and
+idol PoB allows, in the sockets your gear has) and passives
 (points to spend, PoB's count of your unspent ones to start with, and
 passives it may refund to spend elsewhere). Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay

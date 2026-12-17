@@ -2224,6 +2224,8 @@ mod tests {
             gems: false,
             items: false,
             passives: false,
+            jewels: false,
+            socketables: false,
             ..OptimizeRequest::default()
         };
         let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
@@ -2258,6 +2260,142 @@ mod tests {
         );
     }
 
+    /// The optimizer's jewels and socketables on PoB's own source: a unique
+    /// jewel in an allocated socket, runes in the gloves' empty sockets;
+    /// the edits it gives make the same numbers in the plan.
+    #[test]
+    #[ignore]
+    fn the_optimizer_tries_jewels_and_socketables() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        let only = OptimizeRequest {
+            gems: false,
+            items: false,
+            anoints: false,
+            passives: false,
+            jewels: false,
+            socketables: false,
+            ..OptimizeRequest::default()
+        };
+        // No socket allocated: no jewel tried.
+        let none = calc
+            .optimize(
+                &OptimizeRequest {
+                    jewels: true,
+                    ..only.clone()
+                },
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        assert!(none.moves.is_empty(), "{:?}", none.moves);
+        calc.edit(
+            &Change::Alloc {
+                node: 60735,
+                attribute: None,
+            },
+            None,
+        )
+        .unwrap();
+        let info = calc
+            .optimize(
+                &OptimizeRequest {
+                    jewels: true,
+                    ..only.clone()
+                },
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        let m = info.moves.first().expect("a jewel");
+        assert_eq!(m.kind, "jewel");
+        assert!(m.text.ends_with(" in the jewel socket 60735"), "{}", m.text);
+        assert!(
+            matches!(&m.change, Change::AddItem { slot: Some(s), .. } if s == "Jewel 60735"),
+            "{:?}",
+            m.change
+        );
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, None).unwrap());
+        }
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        let planned = last.unwrap().build.dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+
+        // The gloves with two empty sockets: runes put in.
+        let items = calc.items(None).unwrap();
+        let gloves = items.items.iter().find(|i| i.id == 11).unwrap();
+        let empty =
+            pricer_core::pob_items::set_sockets(&gloves.raw, &["None".into(), "None".into()]);
+        let empty = calc.item_text(&empty).unwrap();
+        calc.edit(
+            &Change::EditItem {
+                id: 11,
+                item: empty,
+            },
+            None,
+        )
+        .unwrap();
+        let info = calc
+            .optimize(
+                &OptimizeRequest {
+                    socketables: true,
+                    ..only.clone()
+                },
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        assert!(!info.moves.is_empty());
+        assert!(
+            info.moves.iter().all(|m| m.kind == "socket"),
+            "{:?}",
+            info.moves
+        );
+        // The gloves' empty sockets filled (and others' runes changed too,
+        // the fixture's crossbow's).
+        assert!(
+            info.moves.iter().any(|m| m
+                .text
+                .contains("in an empty socket of Grim Grasp, Cultist Gauntlets")
+                && matches!(m.change, Change::EditItem { id: 11, .. })),
+            "{:?}",
+            info.moves
+        );
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, None).unwrap());
+        }
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        let planned = last.unwrap().build.dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+        let items = calc.items(None).unwrap();
+        let gloves = items.items.iter().find(|i| i.id == 11).unwrap();
+        assert!(
+            pricer_core::pob_items::sockets(&gloves.raw)
+                .iter()
+                .any(|r| r != "None"),
+            "{}",
+            gloves.raw
+        );
+    }
+
     /// The optimizer on PoB's own source: a unique over the budget (or
     /// with no price) isn't picked; a passive asked for is taken first,
     /// and one allocated is never refunded.
@@ -2277,6 +2415,9 @@ mod tests {
         let uniques_only = OptimizeRequest {
             gems: false,
             passives: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
             ..OptimizeRequest::default()
         };
         let free = calc.optimize(&uniques_only, None, &mut |_| {}).unwrap();
@@ -2318,6 +2459,8 @@ mod tests {
         let ask = OptimizeRequest {
             gems: false,
             items: false,
+            jewels: false,
+            socketables: false,
             points: 60,
             respec: 5,
             always,
@@ -3260,6 +3403,9 @@ mod tests {
         let id = s.jewel.expect("the jewel is in the socket");
         assert_eq!(s.fits, [id]);
         assert!(s.ring.is_some_and(|[_, outer]| outer > 0.0), "{s:?}");
+        // The passives in its reach: some, all near the socket.
+        let reach = calc.tree().unwrap().in_radius(&a);
+        assert!(!reach[&socket].is_empty(), "{reach:?}");
         assert_eq!(a.jewels[0].name, "Gloom Spark, Time-Lost Ruby");
         // PoB's tooltip for the socket is its jewel's.
         let tip = calc.node_tooltip(socket, None).unwrap();

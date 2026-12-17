@@ -52,6 +52,7 @@
     {"wait": "ready"},
     {"expect_state": {"path": "/pob_tree/sockets/0", "equals": "Gloom Spark, Time-Lost Ruby"}},
     {"expect_state": {"path": "/pob_tree/jewels/0", "equals": "Gloom Spark, Time-Lost Ruby"}},
+    {"expect_state": {"path": "/pob_tree/in_radius/0", "exists": true}},
     {"click": "Socket 1"},
     {"wait_ms": 300},
     {"shot": "pob-tree-jewel.png"},
