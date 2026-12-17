@@ -11,7 +11,7 @@
 //! Beside the tree, Next passives: PoB's gain for each passive within a
 //! few points, best per point first (`pricer_core::passives`), the same
 //! numbers node power colours the tree by; a row shows its passive on the
-//! tree, or plans it. The game's passive tree key opens the window.
+//! tree, or plans it.
 //!
 //! The window asks; the app does: [`Tree::take_asks`] are the helper's
 //! jobs, [`Tree::take_edits`] the plan's changes, and the answers come
@@ -81,10 +81,6 @@ struct Next {
     /// A new choice of what to rank by, for the app to keep
     /// (`passives_rank`).
     keep_rank: Option<String>,
-    /// The game's passive tree key, as configured (`passive_tree_key`),
-    /// and a new one picked here, for the app to keep.
-    tree_key: String,
-    keep_key: Option<String>,
 }
 
 /// What a click in the Next passives list asks.
@@ -182,8 +178,6 @@ impl Tree {
                 depth: passives::DEFAULT_DEPTH,
                 configured: false,
                 keep_rank: None,
-                tree_key: String::new(),
-                keep_key: None,
             },
             power: Power::Off,
             power_info: None,
@@ -201,7 +195,6 @@ impl Tree {
             self.build_changed();
         }
         self.skill = Some(skill);
-        self.next_list.tree_key = config.passive_tree_key.trim().to_uppercase();
         if !std::mem::replace(&mut self.next_list.configured, true) {
             self.next_list.by = RankBy::parse(&config.passives_rank);
         }
@@ -210,11 +203,6 @@ impl Tree {
     /// What Next passives ranks by, when it was changed: for the config.
     pub fn take_keep_rank(&mut self) -> Option<String> {
         self.next_list.keep_rank.take()
-    }
-
-    /// The tree key, when it was changed here: for the config.
-    pub fn take_keep_key(&mut self) -> Option<String> {
-        self.next_list.keep_key.take()
     }
 
     /// PoB's gain for each passive within reach is wanted: for node power
@@ -401,7 +389,6 @@ impl Tree {
             "attribute": ATTRIBUTES[self.attribute],
             "hovered": self.hovered,
             "power": self.power.label(),
-            "tree_key": self.next_list.tree_key,
         });
         // PoB's art: sheets in (of those wanted), and why one didn't load.
         if let Some(art) = &self.art {
@@ -1290,37 +1277,6 @@ fn next_list(
             ui.spinner();
         }
     });
-    // Picked from a list: the window never takes the keyboard for it.
-    let key_now = nx.tree_key.clone();
-    let mut key = key_now.clone();
-    egui::ComboBox::from_id_salt("pob-tree-key")
-        .selected_text(if key.is_empty() {
-            "Opens with the game's tree: off".to_owned()
-        } else {
-            format!("Opens with the game's tree ({key})")
-        })
-        .height(300.0)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut key, String::new(), "Off");
-            let keys = ('A'..='Z')
-                .map(String::from)
-                .chain(('0'..='9').map(String::from))
-                .chain((1..=12).map(|n| format!("F{n}")));
-            for k in keys {
-                let label = k.clone();
-                ui.selectable_value(&mut key, k, label);
-            }
-        })
-        .response
-        .on_hover_text(
-            "The game's passive tree key (P): pressing it in game opens and closes \
-             this window with the tree; Esc or leaving the game closes it. The key is \
-             only watched, never taken from the game.",
-        );
-    if key != key_now {
-        nx.tree_key = key.clone();
-        nx.keep_key = Some(key);
-    }
     if let Some(note) = info.missing_ailments_note() {
         ui.label(RichText::new(note).color(MUTED).small());
     }

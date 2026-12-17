@@ -145,9 +145,6 @@ struct Shared {
     /// The game (or one of our windows) is the foreground window: the
     /// menu button shows only then.
     game_in_front: AtomicBool,
-    /// The game's passive tree is open, as its key tells
-    /// (`passive_tree_key`): the passive tree window follows it.
-    tree_open: AtomicBool,
     /// A hotkey copy is under way: the clipboard changes it makes (the
     /// game's copy, then what was there put back) aren't the game's own.
     capturing: AtomicBool,
@@ -328,9 +325,6 @@ struct App {
     build_win_iconed: bool,
     build_win_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     build_win_window: Placed,
-    /// The tree's state last followed: the window opens and closes only
-    /// when it changes, so it can still be opened and closed by hand.
-    tree_was_open: bool,
     /// The latest checks' items by check id, newest last: an answer is
     /// recorded in Recent checks even when its panel has closed.
     checked_items: CheckedItems,
@@ -438,7 +432,6 @@ impl App {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
             game_in_front: AtomicBool::new(false),
-            tree_open: AtomicBool::new(false),
             capturing: AtomicBool::new(false),
             clip_seen: AtomicU32::new(capture::clipboard_sequence()),
             window_keys: Mutex::new(Vec::new()),
@@ -550,7 +543,6 @@ impl App {
             build_win_iconed: false,
             build_win_build: None,
             build_win_window: Placed::default(),
-            tree_was_open: false,
             checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
@@ -665,7 +657,6 @@ impl App {
             app.updated(&config.contact_email, from, pricer_net::VERSION);
         }
         spawn_front_thread(Arc::clone(&shared), ctx.clone());
-        spawn_tree_thread(Arc::clone(&shared), ctx.clone());
         spawn_clipboard_thread(Arc::clone(&shared), Arc::clone(&worker));
         spawn_hotkey_thread(shared, worker, ctx.clone());
         if config.contact().is_none() {
@@ -3148,21 +3139,10 @@ impl App {
         if let Some(skill) = self.pob_tree.picked_skill.take() {
             self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
         }
-        if let Some(key) = self.pob_tree.take_keep_key() {
-            self.change_config("the passive tree key", |c| {
-                c.passive_tree_key = key.clone();
-            });
-        }
         if let Some(rank) = self.pob_tree.take_keep_rank() {
             self.change_config("what Next passives ranks by", |c| {
                 c.passives_rank = rank.clone();
             });
-        }
-        // The game's tree opened or closed (its key): this window with it.
-        let tree = self.shared.tree_open.load(Ordering::Relaxed);
-        if tree != self.tree_was_open {
-            self.tree_was_open = tree;
-            self.pob_tree.open = tree;
         }
         for ask in self.pob_tree.take_edits() {
             if self.ask_plan(tree::TREE, ask) {
@@ -4227,54 +4207,6 @@ fn spawn_front_thread(shared: Arc<Shared>, ctx: egui::Context) {
         });
     if let Err(e) = spawned {
         tracing::error!(error = %e, "could not watch the foreground window; the menu button stays hidden");
-    }
-}
-
-/// How often the passive tree's key is looked at: often enough to see
-/// every press (a tap lasts about 50 ms).
-const TREE_EVERY: Duration = Duration::from_millis(20);
-
-/// Follows the game's passive tree from its key (`passive_tree_key`), for
-/// the passive tree window: the key's state is only looked at
-/// (`GetAsyncKeyState`), never taken from the game, and nothing is sent.
-fn spawn_tree_thread(shared: Arc<Shared>, ctx: egui::Context) {
-    let spawned = std::thread::Builder::new()
-        .name("tree".into())
-        .spawn(move || {
-            let mut watch = pricer_core::passives::TreeWatch::default();
-            loop {
-                let (key, title) = {
-                    let c = shared.config.lock().unwrap();
-                    (
-                        pricer_core::passives::key_code(&c.passive_tree_key),
-                        c.window_title.clone(),
-                    )
-                };
-                let Some(key) = key else {
-                    watch = Default::default();
-                    if shared.tree_open.swap(false, Ordering::Relaxed) {
-                        ctx.request_repaint();
-                    }
-                    std::thread::sleep(FRONT_EVERY);
-                    continue;
-                };
-                let game = win::foreground().is_some_and(|(_, t)| t == title);
-                let keys = pricer_core::passives::Keys {
-                    game_in_front: game,
-                    ours_in_front: !game && win::game_or_ours_in_front(&title),
-                    key: game && win::key_down(key),
-                    esc: game && win::key_down(win::VK_ESC),
-                    enter: game && win::key_down(win::VK_ENTER),
-                };
-                let open = watch.step(keys);
-                if shared.tree_open.swap(open, Ordering::Relaxed) != open {
-                    ctx.request_repaint();
-                }
-                std::thread::sleep(if game { TREE_EVERY } else { FRONT_EVERY });
-            }
-        });
-    if let Err(e) = spawned {
-        tracing::error!(error = %e, "could not follow the passive tree's key");
     }
 }
 

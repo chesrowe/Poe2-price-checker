@@ -130,9 +130,6 @@ pub struct Config {
     /// The skill Path of Building's numbers are for (picked on the price
     /// panel); empty = the build's own main skill.
     pub pob_skill: String,
-    /// The game's passive tree key: pressed while the game is in front, it
-    /// opens and closes the passive tree window too; empty = it doesn't.
-    pub passive_tree_key: String,
     /// What Next passives (beside the passive tree) ranks by: `both`,
     /// `damage`, `defence` or one of Path of Building's stats
     /// (`PoisonDPS`); picked there.
@@ -242,7 +239,6 @@ impl Default for Config {
             pob_import_minutes: 15,
             pob_character: String::new(),
             pob_skill: String::new(),
-            passive_tree_key: crate::passives::DEFAULT_TREE_KEY.into(),
             market_hotkey: String::new(),
             campaign_hotkey: String::new(),
             sheet_hotkey: String::new(),
@@ -307,6 +303,8 @@ const RETIRED: &[&str] = &[
     "passives_window_y",
     "passives_window_width",
     "passives_window_height",
+    // The game's tree key no longer opens a window (Ches, 2026-12-17).
+    "passive_tree_key",
 ];
 
 /// Retired keys whose value a new key takes when the file has no value of
@@ -471,10 +469,6 @@ const KEYS: &[(&str, &str)] = &[
     (
         "pob_skill",
         "skill PoB's DPS is for (pick it on the panel); empty = the build's",
-    ),
-    (
-        "passive_tree_key",
-        "the game's tree key: opens the passive tree window with it; empty = off",
     ),
     (
         "market_hotkey",
@@ -706,14 +700,6 @@ impl Config {
         if !UI_SCALE_PCT.contains(&self.ui_scale_pct) {
             return invalid("ui_scale_pct", "must be between 50 and 300");
         }
-        if !self.passive_tree_key.trim().is_empty()
-            && crate::passives::key_code(&self.passive_tree_key).is_none()
-        {
-            return invalid(
-                "passive_tree_key",
-                "must be one key: a letter, a digit or F1 to F24 (empty: off)",
-            );
-        }
         if self.display_currency.trim().is_empty() {
             return invalid("display_currency", "must not be empty");
         }
@@ -934,7 +920,6 @@ mod tests {
             pob_import_minutes: 0,
             pob_character: "Poison Shadow".into(),
             pob_skill: "Fragmentation Rounds".into(),
-            passive_tree_key: "F7".into(),
             market_hotkey: "Ctrl+M".into(),
             campaign_hotkey: "Ctrl+Shift+C".into(),
             sheet_hotkey: "F6".into(),

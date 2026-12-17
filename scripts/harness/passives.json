@@ -9,7 +9,6 @@
     {"expect_state": {"path": "/pob_tree/power_error", "exists": false}},
     {"expect_state": {"path": "/pob_tree/next/considered", "exists": true}},
     {"expect_state": {"path": "/pob_tree/next/listed/0/name", "exists": true}},
-    {"expect_state": {"path": "/pob_tree/tree_key", "equals": "P"}},
     {"click": "Small passives"},
     {"wait": "ready"},
     {"expect_state": {"path": "/pob_tree/next/small", "equals": true}},

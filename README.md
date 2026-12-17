@@ -829,7 +829,7 @@ one of the build's jewels in it or takes it out (PoB's Items tab's socket
 slots); a socketed jewel shows on the tree in its rarity's colour, with its
 radius ring, and hovering the socket gives PoB's tooltip for the jewel. Next passives
 are listed beside the tree (below). As in the other windows, changes are a
-plan until saved or dropped. The game's tree key opens it too. Optional hotkey: `pob_tree_hotkey`.
+plan until saved or dropped. Optional hotkey: `pob_tree_hotkey`.
 
 **Build (PoB's notes and sharing):** "Build (PoB)" in the menu button's
 list or the tray shows the build's notes (Path of Building's Notes tab;
@@ -850,13 +850,8 @@ Armour...; kept in `passives_rank`).
 Each row shows the DPS, EHP, life and energy shield change; hover it for
 the passive's lines, the passives on the way and PoB's full comparison.
 Click its name to centre the tree on it, or "Plan" to plan it and the way
-to it. Small passives are left out unless ticked. With
-the tree key set (`P`, the game's own key, by default; "Opens with the
-game's tree" there, or `passive_tree_key`), pressing it
-while the game is in front opens and closes the passive tree window with the game's tree; Esc
-or leaving the game closes it, and typing in the chat box doesn't count.
-The key is only watched, never taken from the game, and a tree closed by
-its X button is missed until the next press. `poe2-pricer passives` lists the same from the
+to it. Small passives are left out unless ticked. The game's own tree
+key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
 Building installed and a saved build.
 
@@ -1104,7 +1099,6 @@ key (`alert_move_pct: invalid type …`).
 | `pob_character` | `""` | The character to import; empty = the one playing (each into their own build, made when missing), else the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
-| `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the passive tree window too (a letter, a digit or F1 to F24; picked there); empty = off |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `gems_rank` | `""` | What the Skills window's support gems rank by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |

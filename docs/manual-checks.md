@@ -979,10 +979,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       like PoB's own tree tooltips ("Allocating this node and all nodes
       leading to it") for the same build and skill, and the time printed
       is bearable.
-- [ ] In game, with the overlay running: P opens the passive tree window
-      with the tree and P or Esc closes it; typing a P in chat doesn't;
-      alt-tabbing away closes it; clicking in the window leaves the game
-      with the keyboard (P still closes the tree).
+- [ ] In game, with the overlay running: P opens the game's tree and no
+      window of the app.
 
 ### Character window (PoB's sidebar)
 

@@ -688,12 +688,6 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
                     ui.end_row();
                 }
             });
-        ui.label(
-            RichText::new(
-                "The passive tree window also follows the game's passive tree key, set in it.",
-            )
-            .small(),
-        );
     });
 }
 
