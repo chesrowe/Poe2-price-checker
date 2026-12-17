@@ -27,6 +27,8 @@ pub struct Request {
     /// The skill rotation of this name, for the rotation goal (none: the
     /// one picked for the build).
     pub rotation: Option<String>,
+    /// Enemies in the pack for the rotation goal (none: the rotation's).
+    pub pack: Option<u32>,
     pub json: bool,
 }
 
@@ -129,11 +131,14 @@ pub fn run(req: Request) -> Result<()> {
         ask.goal = ROTATION_GOAL.into();
     }
     if ask.goal == ROTATION_GOAL {
-        ask.rotation = Some(kept_rotation(
-            &req.cache_dir,
-            &path,
-            req.rotation.as_deref(),
-        )?);
+        let mut rotation = kept_rotation(&req.cache_dir, &path, req.rotation.as_deref())?;
+        if let Some(n) = req.pack {
+            if !(1..=pricer_core::rotation::PACK_MAX).contains(&n) {
+                anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
+            }
+            rotation.pack = n;
+        }
+        ask.rotation = Some(rotation);
     }
     let known = ["damage", "defence", "both", ROTATION_GOAL];
     if !known.contains(&ask.goal.as_str()) && !facts.goals.iter().any(|g| g.stat == ask.goal) {

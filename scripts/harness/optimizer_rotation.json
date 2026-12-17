@@ -17,6 +17,8 @@
     {"click": "Skill rotation DPS (\"Rotation\")"},
     {"wait": "ready"},
     {"expect_state": {"path": "/optimizer/goal", "equals": "rotation"}},
+    {"expect_state": {"path": "/optimizer/pack", "equals": 1}},
+    {"expect_text": "Enemies in the pack"},
     {"click": "Support gems"},
     {"click": "Uniques"},
     {"shot": "optimizer-rotation.png"},

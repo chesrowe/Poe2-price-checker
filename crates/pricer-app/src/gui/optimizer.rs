@@ -140,6 +140,8 @@ pub struct Optimizer {
     /// The skill rotation picked for the build (the Skill rotation
     /// window's), for the rotation goal.
     pub rotation: Option<Rotation>,
+    /// Enemies in the pack for the rotation goal (0: the rotation's own).
+    pack: u32,
 }
 
 impl Optimizer {
@@ -183,6 +185,7 @@ impl Optimizer {
             gear_stale: false,
             run_gear: None,
             rotation: None,
+            pack: 0,
         }
     }
 
@@ -258,6 +261,11 @@ impl Optimizer {
         ask.always = self.always();
         if ask.goal == ROTATION_GOAL {
             ask.rotation = self.rotation.clone();
+            if let Some(r) = ask.rotation.as_mut()
+                && self.pack > 0
+            {
+                r.pack = self.pack;
+            }
         }
         if ask.items
             && let Some(p) = self.priced_ok()
@@ -266,6 +274,15 @@ impl Optimizer {
             ask.budget = if self.budget_on { self.budget } else { 0.0 };
         }
         ask
+    }
+
+    /// Enemies in the pack the rotation goal counts.
+    fn pack_shown(&self) -> u32 {
+        match (self.pack, &self.rotation) {
+            (0, Some(r)) => r.pack(),
+            (0, None) => 1,
+            (n, _) => n,
+        }
     }
 
     pub fn configure(&mut self, config: &pricer_core::Config) {
@@ -447,6 +464,7 @@ impl Optimizer {
             "budget": if self.budget_on { Some(self.budget) } else { None },
             "priced": self.priced_ok().map(|p| p.prices.len()),
             "rotation": self.rotation.as_ref().map(Rotation::shown_name),
+            "pack": self.pack_shown(),
         });
         if let Some(Ok(f)) = &self.facts {
             v["spare_points"] = json!(f.spare_points);
@@ -531,14 +549,9 @@ fn goal_choices(facts: &OptimizeInfo, rotation: Option<&Rotation>) -> Vec<(Strin
     .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
     .collect();
     if let Some(r) = rotation {
-        let whom = if r.pack() > 1 {
-            format!(", pack of {}", r.pack())
-        } else {
-            String::new()
-        };
         out.push((
             ROTATION_GOAL.to_owned(),
-            format!("Skill rotation DPS (\"{}\"{whom})", r.shown_name()),
+            format!("Skill rotation DPS (\"{}\")", r.shown_name()),
         ));
     }
     out.extend(
@@ -575,6 +588,26 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
             ui.checkbox(&mut o.ask.items, "Uniques");
             ui.checkbox(&mut o.ask.passives, "Passives");
         });
+        if o.ask.goal == ROTATION_GOAL && o.rotation.is_some() {
+            ui.horizontal(|ui| {
+                ui.label("Enemies in the pack");
+                let mut n = o.pack_shown();
+                let r =
+                    ui.add(egui::DragValue::new(&mut n).range(1..=pricer_core::rotation::PACK_MAX));
+                if r.changed() {
+                    o.pack = n;
+                }
+                r.on_hover_text(
+                    "1: one target. More: the DPS to the whole pack, each step reaching as \
+                     many as it does in the Skill rotation window",
+                );
+                ui.label(
+                    RichText::new("(the Skill rotation window's to start with)")
+                        .small()
+                        .color(MUTED),
+                );
+            });
+        }
         if o.ask.passives {
             ui.horizontal(|ui| {
                 ui.label("Points to spend");

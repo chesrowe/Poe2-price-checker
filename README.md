@@ -927,8 +927,10 @@ changes that give the most of what you pick: the skill's damage, defence
 (EHP), both, or any stat PoB counts (Poison DPS, Bleed DPS, Armour...;
 poison and the like are offered even before the build has any), or
 "Skill rotation DPS": the rotation picked in the Skill rotation window,
-each change worked out over all its steps (the whole pack's DPS if it has
-a pack; slower, as each try is several calculations). Tick what
+each change worked out over all its steps (slower, as each try is
+several calculations). "Enemies in the pack" beside it starts at the
+rotation's own pack and can be changed for the search (above 1, it's the
+whole pack's DPS; `--pack N` from the command line). Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold) and passives

@@ -390,6 +390,10 @@ enum Command {
         /// (given alone, that goal).
         #[arg(long, value_name = "NAME")]
         rotation: Option<String>,
+        /// Enemies in the pack for the rotation goal (default: the
+        /// rotation's own).
+        #[arg(long, value_name = "N")]
+        pack: Option<u32>,
         /// The skill (default: the config's pob_skill, else the build's
         /// main skill).
         #[arg(long)]
@@ -873,6 +877,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             file,
             goal,
             rotation,
+            pack,
             skill,
             no_gems,
             no_items,
@@ -922,6 +927,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 always,
                 find_passive,
                 rotation,
+                pack,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)
