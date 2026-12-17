@@ -17,6 +17,7 @@ mod clip;
 mod craft;
 mod gems;
 mod harness;
+mod items;
 mod look;
 mod market;
 mod menu;
@@ -213,6 +214,7 @@ struct MenuIds {
     calcs: MenuId,
     pob_config: MenuId,
     skills: MenuId,
+    items: MenuId,
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
@@ -315,6 +317,12 @@ struct App {
     skills_iconed: bool,
     skills_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     skills_window: Placed,
+    /// The Items window: PoB's Items tab for the character playing
+    /// (changes are a plan until saved).
+    items: items::Items,
+    items_iconed: bool,
+    items_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    items_window: Placed,
     /// The tree's state last followed: the window opens and closes only
     /// when it changes, so it can still be opened and closed by hand.
     tree_was_open: bool,
@@ -446,6 +454,7 @@ impl App {
                 calcs: none(),
                 pob_config: none(),
                 skills: none(),
+                items: none(),
                 settings: none(),
                 reload: none(),
                 logs: none(),
@@ -530,6 +539,10 @@ impl App {
             skills_iconed: false,
             skills_build: None,
             skills_window: Placed::default(),
+            items: items::Items::new(),
+            items_iconed: false,
+            items_build: None,
+            items_window: Placed::default(),
             tree_was_open: false,
             checked_items: CheckedItems::default(),
             session,
@@ -1073,6 +1086,8 @@ impl App {
             self.pob_config.open = !self.pob_config.open;
         } else if *id == self.menu.skills {
             self.skills.open = !self.skills.open;
+        } else if *id == self.menu.items {
+            self.items.open = !self.items.open;
         }
     }
 
@@ -1383,6 +1398,16 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Items) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(items::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            items::contents(ui, &mut self.items, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Skills) {
@@ -2075,11 +2100,15 @@ impl eframe::App for App {
                 if id & skills::SKILLS != 0 {
                     self.skills.edit_answered(&answer);
                 }
+                if id & items::ITEMS != 0 {
+                    self.items.edit_answered(&answer);
+                }
                 // The Character window shows the build as it now is.
                 self.sheet.build_changed();
                 self.calcs.build_changed();
                 self.pob_config.build_changed();
                 self.skills.build_changed();
+                self.items.build_changed();
                 // Done: the open panel compares again.
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id & !PLAN) {
                     match answer {
@@ -2094,7 +2123,9 @@ impl eframe::App for App {
                 }
                 continue;
             }
-            if id & skills::SKILLS != 0 {
+            if id & items::ITEMS != 0 {
+                self.items.answered(id, answer);
+            } else if id & skills::SKILLS != 0 {
                 self.skills.answered(id, answer);
             } else if id & pob_config::POB_CONFIG != 0 {
                 self.pob_config.answered(id, answer);
@@ -2198,6 +2229,7 @@ impl eframe::App for App {
                     Content::Calcs => self.calcs.settled(),
                     Content::PobConfig => self.pob_config.settled(),
                     Content::Skills => self.skills.settled(),
+                    Content::Items => self.items.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -2229,6 +2261,7 @@ impl eframe::App for App {
         self.show_calcs(&ctx);
         self.show_pob_config(&ctx);
         self.show_skills(&ctx);
+        self.show_items(&ctx);
 
         self.show_settings(&ctx);
     }
@@ -2838,6 +2871,119 @@ impl App {
         }
     }
 
+    /// The Items window, while open (in the panel for a harness run):
+    /// asked again when the build is saved, switched or planned on; its
+    /// changes go to the build's plan.
+    fn show_items(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        self.items.configure(&config);
+        if let Some(skill) = self.items.picked_skill.take() {
+            self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+        }
+        for ask in self.items.take_edits() {
+            if self.ask_plan(items::ITEMS, ask) {
+                self.items.editing += 1;
+            } else {
+                self.items.failed = Some("no Path of Building build".into());
+            }
+        }
+        if !self.items.open {
+            self.items_iconed = false;
+            if std::mem::take(&mut self.items.keyboard)
+                && let Some(game) = self.game
+            {
+                win::activate(game);
+            }
+        } else {
+            let build = self.pob.current(&config.pob_build);
+            match (build, self.pob.path().map(std::path::Path::to_owned)) {
+                (Some(b), Some(path)) => {
+                    self.items.problem = None;
+                    let (whose, mismatch) = self.whose_build(&b, &path);
+                    self.items.whose = Some(whose);
+                    self.items.mismatch = mismatch;
+                    let now = Some((path, self.pob.saved()));
+                    if self.items_build != now {
+                        let first = self.items_build.is_none();
+                        self.items_build = now;
+                        if !first {
+                            self.items.build_changed();
+                        }
+                    }
+                    if self.items.wants_info() {
+                        self.items.refresh();
+                    }
+                }
+                _ => {
+                    self.items.problem = Some(format!(
+                        "{}: play a character the app can import, save a build in Path of \
+                         Building, or name one in Settings (pob_build).",
+                        self.pob
+                            .problem
+                            .clone()
+                            .unwrap_or_else(|| "No Path of Building build".into())
+                    ));
+                }
+            }
+        }
+        let asks = self.items.take_asks();
+        if !asks.is_empty() {
+            match self.items_build.clone() {
+                Some((build, _)) => {
+                    for (id, ask) in asks {
+                        self.calc.ask(crate::pob_calc::Job {
+                            id,
+                            pob_dir: config.pob_dir.clone(),
+                            calc_dir: self.paths.cache_dir.join("pob-calc"),
+                            build: build.clone(),
+                            item: None,
+                            skill: config.pob_skill.clone(),
+                            trader: Some(ask),
+                        });
+                    }
+                }
+                None => {
+                    for (id, _) in asks {
+                        self.items
+                            .answered(id, Err("no Path of Building build".into()));
+                    }
+                }
+            }
+        }
+        // A preview or harness run shows it in the panel.
+        if !self.items.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let hold = items::window(ctx, &mut self.items);
+        let saved = [
+            config.items_window_x,
+            config.items_window_y,
+            config.items_window_width,
+            config.items_window_height,
+        ];
+        let min = points_to_pixels(ctx, items::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.items_window
+                .keep(self.items.open, items::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where the Items window is", |c| {
+                (c.items_window_x, c.items_window_y) = (x, y);
+                (c.items_window_width, c.items_window_height) = (w, h);
+            });
+        }
+        if self.items_window.grabbed() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(items::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard,
+            // but while an item is pasted in.
+            self.keyboard_while_typing(window, self.items.typing, |me| &mut me.items.keyboard);
+            if !self.items_iconed {
+                self.items_iconed = win::use_exe_icon(window);
+            }
+        }
+    }
+
     /// The Support gems window, while open (in the panel for a harness
     /// run): asked again when the build is saved.
     fn show_gems(&mut self, ctx: &egui::Context) {
@@ -3418,6 +3564,7 @@ impl App {
                     menu::Entry::Calcs => (self.calcs.open, true, 0),
                     menu::Entry::PobConfig => (self.pob_config.open, true, 0),
                     menu::Entry::Skills => (self.skills.open, true, 0),
+                    menu::Entry::Items => (self.items.open, true, 0),
                     menu::Entry::Trader => (self.trader.open, true, 0),
                     menu::Entry::Craft => (self.craft.open, self.craft.has_item(), 0),
                     menu::Entry::Passives => (self.passives.open, true, 0),
@@ -3482,6 +3629,10 @@ impl App {
                     self.skills.open = true;
                     Content::Skills
                 }
+                menu::Entry::Items => {
+                    self.items.open = true;
+                    Content::Items
+                }
                 menu::Entry::Settings => {
                     self.open_settings();
                     Content::Settings
@@ -3503,6 +3654,7 @@ impl App {
             menu::Entry::Calcs => self.calcs.open = !self.calcs.open,
             menu::Entry::PobConfig => self.pob_config.open = !self.pob_config.open,
             menu::Entry::Skills => self.skills.open = !self.skills.open,
+            menu::Entry::Items => self.items.open = !self.items.open,
             menu::Entry::Settings => self.open_settings(),
         }
     }
@@ -4136,6 +4288,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let calcs = MenuItem::new("Calcs (PoB)", true, None);
     let pob_config = MenuItem::new("Configuration (PoB)", true, None);
     let skills = MenuItem::new("Skills (PoB)", true, None);
+    let items = MenuItem::new("Items (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
@@ -4151,6 +4304,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &calcs,
         &pob_config,
         &skills,
+        &items,
         &trader,
         &passives,
         &gems,
@@ -4174,6 +4328,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         calcs: calcs.id().clone(),
         pob_config: pob_config.id().clone(),
         skills: skills.id().clone(),
+        items: items.id().clone(),
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),

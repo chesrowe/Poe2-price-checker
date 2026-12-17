@@ -1022,6 +1022,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       typing a gem's name works in game (the window takes the keyboard
       while typing); Save plan writes it into the build (PoB shows it).
 
+### Items window (PoB's Items tab)
+
+- [ ] (Harness, `items`) On the fixture build: the slots' items; hovering
+      Doom Loop shows PoB's tooltip ("Removing this item from Ring 1...");
+      Take off on the gloves joins a plan, Drop plan puts them back.
+      Needs PoB.
+- [ ] On your own character: the slots match PoB's Items tab; an item
+      copied in game and pasted (Ctrl+V works while the box is typed in)
+      goes on in the slot picked, and the Character window shows the
+      change; hovering a "Wear..." item shows what it would change.
+
 ### Support gems (the skill gem planner)
 
 - [ ] In game: the Support gems and Next passives windows move by their
