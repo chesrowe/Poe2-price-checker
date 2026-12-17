@@ -1127,6 +1127,14 @@ pub fn has_plan(calc_dir: &Path, path: &Path) -> bool {
     plan_file(calc_dir, path).is_file()
 }
 
+/// Whether an import by itself waits: a plan is open in the helper, or
+/// one is kept for `build` (the build the import goes into), as after a
+/// restart, before the helper has loaded it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn import_waits(plan_open: bool, calc_dir: &Path, build: Option<&Path>) -> bool {
+    plan_open || build.is_some_and(|b| has_plan(calc_dir, b))
+}
+
 /// A modified time kept as `<secs> <nanos>`.
 fn read_time(path: &Path) -> Option<SystemTime> {
     let text = std::fs::read_to_string(path).ok()?;
@@ -1812,6 +1820,24 @@ fn short(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plan kept from an earlier run holds the due import back, though
+    /// the helper hasn't loaded the build yet (nothing is open in it).
+    /// Before, only a plan open in the helper did: just after a restart
+    /// the due import went in under the plan. Seventh audit, finding 1.
+    #[test]
+    fn a_kept_plan_holds_the_due_import_back_before_the_build_is_loaded() {
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("Poison Shadow.xml");
+        std::fs::write(&build, "<PathOfBuilding2/>").unwrap();
+        assert!(!import_waits(false, cache.path(), Some(&build)));
+        let plan = plan_file(cache.path(), &build);
+        std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
+        std::fs::write(&plan, "<PathOfBuilding2/>").unwrap();
+        assert!(import_waits(false, cache.path(), Some(&build)));
+        assert!(import_waits(true, cache.path(), None));
+        assert!(!import_waits(false, cache.path(), None));
+    }
 
     #[test]
     fn the_panels_and_the_crafts_newest_jobs_are_both_kept() {

@@ -684,13 +684,13 @@ impl Found {
 }
 
 /// The order to show `found` in: indexes into it. Listings PoB couldn't
-/// score go last; without rates, the price sorts fall back to gain.
+/// score go last; without rates, the price sorts fall back to gain. With
+/// rates, a listing in a currency they don't know goes last in the price
+/// sorts.
 pub fn sorted(found: &[Found], by: SortBy, rates: Option<&Rates>) -> Vec<usize> {
     let mut order: Vec<usize> = (0..found.len()).collect();
     let by = match by {
-        SortBy::ValuePerPrice | SortBy::Price if found.iter().any(|f| f.value(rates).is_none()) => {
-            SortBy::StatValue
-        }
+        SortBy::ValuePerPrice | SortBy::Price if rates.is_none() => SortBy::StatValue,
         other => other,
     };
     let key = |i: usize| -> Option<f64> {
@@ -1027,5 +1027,27 @@ mod tests {
         assert_eq!(sorted(&list, SortBy::Weight, None), vec![0, 1, 2]);
         // No rates: the price sorts fall back to gain.
         assert_eq!(sorted(&list, SortBy::Price, None), vec![2, 0, 1]);
+    }
+
+    /// One listing in a currency the rates don't know (a mirror) goes last
+    /// in the price sorts; the others still sort by price. Before, that one
+    /// listing turned "Cheapest" into "Most gain" for all of them.
+    /// Seventh audit, finding 3.
+    #[test]
+    fn a_listing_in_an_unknown_currency_doesnt_stop_the_price_sort() {
+        let rates = crate::price::tests::rates();
+        let list = vec![
+            found(300.0, "exalted", Some(3.0)),
+            found(1.0, "mirror", Some(9.0)),
+            found(100.0, "exalted", Some(1.0)),
+        ];
+        assert_eq!(sorted(&list, SortBy::Price, Some(&rates)), vec![2, 0, 1]);
+        // Gain for the price: the unknown one last as well.
+        assert_eq!(
+            sorted(&list, SortBy::ValuePerPrice, Some(&rates))[2],
+            1,
+            "{:?}",
+            sorted(&list, SortBy::ValuePerPrice, Some(&rates))
+        );
     }
 }
