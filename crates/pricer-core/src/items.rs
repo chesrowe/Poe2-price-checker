@@ -67,13 +67,18 @@ pub fn gem_art_from_game() -> usize {
 }
 
 /// A skill or support gem's picture (`Art/2DItems/Gems/...dds`): the
-/// game's own, else EE2's list's.
+/// game's own, else EE2's list's. A first tier that PoB names "<name> I"
+/// may be plain "<name>" in the game's tables (Ambrosia).
 pub fn gem_art(name: &str) -> Option<String> {
     let game = GEM_ART
         .read()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .and_then(|m| m.get(name).cloned());
+        .and_then(|m| {
+            m.get(name)
+                .or_else(|| name.strip_suffix(" I").and_then(|plain| m.get(plain)))
+                .cloned()
+        });
     game.or_else(|| {
         index()
             .find(name)
@@ -266,11 +271,19 @@ mod tests {
         assert_eq!(gem_art("Brutality I").as_deref(), Some(ee2));
         assert_eq!(gem_art("Viper Strike"), None, "EE2 has no picture for it");
         let viper = "Art/2DItems/Gems/New/ViperStrikeSkillGem.dds";
-        use_gem_art(&[crate::game_data::GemArt {
-            name: "Viper Strike".into(),
-            art: viper.into(),
-        }]);
+        let ambrosia = "Art/2DItems/Gems/New/NewSupport/AmbrosiaSupportGem.dds";
+        use_gem_art(&[
+            crate::game_data::GemArt {
+                name: "Viper Strike".into(),
+                art: viper.into(),
+            },
+            crate::game_data::GemArt {
+                name: "Ambrosia".into(),
+                art: ambrosia.into(),
+            },
+        ]);
         assert_eq!(gem_art("Viper Strike").as_deref(), Some(viper));
+        assert_eq!(gem_art("Ambrosia I").as_deref(), Some(ambrosia));
         assert_eq!(gem_art("Brutality I").as_deref(), Some(ee2));
         assert_eq!(gem_art("No Such Gem"), None);
     }
