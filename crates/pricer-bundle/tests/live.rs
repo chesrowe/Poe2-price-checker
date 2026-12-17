@@ -95,6 +95,7 @@ fn the_data_tables_read_with_their_layouts() {
         "Viper's Bite",
         "Brutality I",
         "Pestilent Volley",
+        "Ambrosia I",
     ] {
         println!(
             "{name}: {:?}",
@@ -107,4 +108,9 @@ fn the_data_tables_read_with_their_layouts() {
         Some("Art/2DItems/Gems/New/NewSupport/BrutalitySupportGem.dds")
     );
     assert!(art("Viper Strike").is_some());
+    // Under Metadata/Items/Gem/, not Gems/.
+    assert_eq!(
+        art("Ambrosia I"),
+        Some("Art/2DItems/Gems/New/NewSupport/AmbrosiaSupportGem.dds")
+    );
 }

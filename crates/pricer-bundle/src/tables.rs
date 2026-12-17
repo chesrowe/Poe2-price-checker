@@ -111,8 +111,9 @@ pub fn exchange(exchange: &Dat, categories: &Dat, bases: &Dat) -> Result<Vec<Exc
     Ok(out)
 }
 
-/// Gems' ids in `BaseItemTypes`.
-const GEM_IDS: &str = "Metadata/Items/Gems/";
+/// Gems' ids in `BaseItemTypes`: most are under `Gems/`, some (Ambrosia I,
+/// Fireball, Rageforged I...) under `Gem/`.
+const GEM_IDS: [&str; 2] = ["Metadata/Items/Gems/", "Metadata/Items/Gem/"];
 /// Where gems' pictures are.
 const GEM_ART: &str = "Art/2DItems/Gems/";
 
@@ -152,7 +153,8 @@ pub fn gem_art(bases: &Dat, visuals: &Dat) -> Result<Vec<GemArt>, Error> {
     };
     let mut gems = Vec::new();
     for row in 0..bases.rows() {
-        if bases.string(row, 0)?.starts_with(GEM_IDS) {
+        let id = bases.string(row, 0)?;
+        if GEM_IDS.iter().any(|p| id.starts_with(p)) {
             let name = bases.string(row, 32)?;
             if !name.is_empty() {
                 gems.push((row, name));
@@ -346,7 +348,7 @@ mod tests {
             .map(|i| {
                 base(
                     &mut base_var,
-                    &format!("{GEM_IDS}Gem{i}"),
+                    &format!("{}Gem{i}", GEM_IDS[i as usize % 2]),
                     &format!("Gem {i}"),
                     i,
                 )
