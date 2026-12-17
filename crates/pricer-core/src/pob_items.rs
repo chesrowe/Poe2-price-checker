@@ -44,6 +44,9 @@ pub struct BuildItem {
     /// The slots (of those shown) it can go in.
     #[serde(default)]
     pub slots: Vec<String>,
+    /// Its text, as PoB's "Edit..." shows it.
+    #[serde(default)]
+    pub raw: String,
 }
 
 impl ItemsInfo {

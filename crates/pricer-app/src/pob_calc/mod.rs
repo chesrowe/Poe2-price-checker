@@ -2629,6 +2629,44 @@ mod tests {
             .unwrap();
         assert_eq!(ring.rarity.as_deref(), Some("NORMAL"));
         assert_eq!(items.worn_in(ring.id), None);
+
+        // Edited as PoB's "Edit..." saves it: the same id, worn where it was.
+        let gloves = items.items.iter().find(|i| i.id == 11).unwrap();
+        assert!(gloves.raw.contains("Cultist Gauntlets"), "{}", gloves.raw);
+        calc.edit(
+            &Change::Wear {
+                slot: "Gloves".into(),
+                id: 11,
+            },
+            None,
+        )
+        .unwrap();
+        calc.edit(
+            &Change::EditItem {
+                id: 11,
+                item: "Rarity: RARE\nHarness Grip\nCultist Gauntlets\n+40 to maximum Life".into(),
+            },
+            None,
+        )
+        .unwrap();
+        let items = calc.items(None).unwrap();
+        let edited = items.items.iter().find(|i| i.id == 11).unwrap();
+        assert_eq!(edited.name, "Harness Grip, Cultist Gauntlets");
+        assert!(edited.raw.contains("+40 to maximum Life"), "{}", edited.raw);
+        assert_eq!(items.worn_in(11), Some("Gloves"));
+        let unread = calc.edit(
+            &Change::EditItem {
+                id: 11,
+                item: "nothing like an item".into(),
+            },
+            None,
+        );
+        assert!(unread.is_err());
+        // Taken out of the build, and off.
+        calc.edit(&Change::RemoveItem { id: 11 }, None).unwrap();
+        let items = calc.items(None).unwrap();
+        assert!(!items.items.iter().any(|i| i.id == 11));
+        assert_eq!(items.worn_in(11), None);
     }
 
     #[test]

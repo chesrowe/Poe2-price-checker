@@ -857,7 +857,11 @@ of Building" finds PoB's uniques (by name, base or a line of their mods)
 or its bases, by type too; hover one for PoB's tooltip (what wearing it
 would change), "Add" puts it in the build's items and "Wear" also wears it
 in its slot (a base comes as a Normal item, as PoB's Craft item makes
-it). Each
+it). "Edit" beside a worn item (or "Edit an item" for any of the build's
+items) opens its text as PoB's "Edit..." shows it: change any line, hover
+"Save" for PoB's tooltip on the edited item (lines PoB can't read show
+red), and Save keeps it worn where it was; "Remove from build" takes it
+out of the build's items. Each
 change is a plan, as in the Skills window: every PoB number in the app
 shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 
