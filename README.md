@@ -651,7 +651,10 @@ character you're playing, as PoB's own sidebar lists them and in its
 colours: level, class and ascendancy, passive points used (hover for the
 level and act PoB estimates), DPS, attributes, EHP and max hits, life,
 mana, spirit, defences, resistances, and PoB's warnings (requirements not
-met...). The numbers are for the skill picked on the price panel (or the
+met...). Hover a stat for PoB's own breakdown of it, as hovering it in
+PoB shows (its Calcs tab): the formula (base, increased, more, total) and
+a table of every modifier with where it comes from (which item, passive,
+quest, gem). The numbers are for the skill picked on the price panel (or the
 build's main skill) and include the build's plan, with **Save plan** and
 **Drop plan** there too. It follows the build in use: when you switch
 characters, save in PoB, import or change the plan, it's worked out again.

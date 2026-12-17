@@ -1147,6 +1147,75 @@ function ops.stats(req)
 	})
 end
 
+-- PoB's breakdown of one sidebar stat (what hovering it in PoB shows,
+-- from its Calcs tab): text lines (formulas) and tables (the modifiers
+-- and their sources, gear slots, damage types), as PoB's
+-- CalcBreakdownControl lays them out. Colour codes are left in.
+function ops.breakdown(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	b:RefreshStatList()
+	local actor = req.actor or "player"
+	local line
+	for _, row in ipairs(b.controls.statBox.list or {}) do
+		if row.breakdown == req.key and (row.actorName or "player") == actor then
+			line = row
+			break
+		end
+	end
+	if not line then error("PoB's sidebar has no " .. tostring(req.key), 0) end
+	local data = b:GetSidebarBreakdown(req.key, line.modNames, line.ignoredSections, actor)
+	local control = b.controls.breakdown
+	control.sourceData = nil
+	control:SetBreakdownData(data, true, actor)
+	local sections = setmetatable({}, { __jsontype = "array" })
+	for _, section in ipairs(control.shown and control.sectionList or {}) do
+		if section.type == "TEXT" then
+			local lines = setmetatable({}, { __jsontype = "array" })
+			for _, l in ipairs(section.lines) do lines[#lines + 1] = tostring(l) end
+			sections[#sections + 1] = { kind = "text", lines = lines }
+		elseif section.type == "TABLE" then
+			-- The columns some row has text in, as PoB draws them.
+			local cols = {}
+			for _, col in ipairs(section.colList) do
+				for _, row in ipairs(section.rowList) do
+					local v = row[col.key]
+					if v ~= nil and tostring(v) ~= "" then
+						cols[#cols + 1] = col
+						break
+					end
+				end
+			end
+			local columns = setmetatable({}, { __jsontype = "array" })
+			for _, col in ipairs(cols) do
+				columns[#columns + 1] = { label = col.label, right = col.right or nil }
+			end
+			local rows = setmetatable({}, { __jsontype = "array" })
+			for _, row in ipairs(section.rowList) do
+				local cells = setmetatable({}, { __jsontype = "array" })
+				for _, col in ipairs(cols) do
+					local v = row[col.key]
+					cells[#cells + 1] = v ~= nil and tostring(v) or ""
+				end
+				rows[#rows + 1] = cells
+			end
+			sections[#sections + 1] = {
+				kind = "table", label = section.label, footer = section.footer,
+				columns = columns, rows = rows,
+			}
+		end
+	end
+	control:SetBreakdownData()
+	return {
+		ok = true,
+		key = req.key,
+		actor = actor,
+		label = tostring(line[1] or ""),
+		value = line[2] and tostring(line[2]) or nil,
+		sections = sections,
+	}
+end
+
 -- The next passive points: each passive the tree can reach within a few
 -- points, with what allocating it and the passives on the way gives, by
 -- PoB's own calculation (its tree's "Allocating this node and all nodes

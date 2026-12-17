@@ -103,6 +103,76 @@ impl SheetInfo {
     }
 }
 
+/// PoB's breakdown of a sidebar stat (what hovering it in PoB shows, from
+/// its Calcs tab): the helper's answer to `breakdown`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Breakdown {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub actor: Option<String>,
+    /// The stat's line, as the sidebar has it.
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
+    pub sections: Vec<Section>,
+}
+
+/// A part of a breakdown: lines of a formula, or a table (the modifiers
+/// and where each comes from, gear slots, damage types).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Section {
+    Text {
+        #[serde(default)]
+        lines: Vec<String>,
+    },
+    Table {
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        footer: Option<String>,
+        #[serde(default)]
+        columns: Vec<Column>,
+        /// Each row's cells, one per column.
+        #[serde(default)]
+        rows: Vec<Vec<String>>,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Column {
+    pub label: String,
+    /// Right-aligned (numbers).
+    #[serde(default)]
+    pub right: bool,
+}
+
+impl Breakdown {
+    /// Its text without colours, a line per formula line and table row
+    /// (cells joined by " | "): for the harness and the log.
+    pub fn plain_lines(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for s in &self.sections {
+            match s {
+                Section::Text { lines } => out.extend(lines.iter().map(|l| plain(l))),
+                Section::Table { label, rows, .. } => {
+                    if let Some(label) = label {
+                        out.push(format!("{}:", plain(label)));
+                    }
+                    for row in rows {
+                        let cells: Vec<String> = row.iter().map(|c| plain(c)).collect();
+                        out.push(cells.join(" | "));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
 /// A run of text in one colour.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
@@ -234,6 +304,33 @@ mod tests {
         };
         assert_eq!(none.title(), "Ranger");
         assert_eq!(none.points_text(), None);
+    }
+
+    #[test]
+    fn a_breakdown_is_read_and_told_plainly() {
+        let v = serde_json::json!({
+            "actor": "player", "key": "Life", "label": "^xE05030Total Life:", "ok": true,
+            "sections": [
+                {"kind": "text", "lines": ["1268 ^8(base)", "x 1.05 ^8(increased/reduced)", "= 1331"]},
+                {"kind": "table", "label": "Total Base",
+                 "columns": [{"label": "Value", "right": true}, {"label": "Source"}, {"label": "Source Name"}],
+                 "rows": [["60", "Item", "^xFFFF77Grim Grasp, Cultist Gauntlets"]]}
+            ],
+            "value": "^71,331"
+        });
+        let b: Breakdown = serde_json::from_value(v).unwrap();
+        assert_eq!(b.sections.len(), 2);
+        assert!(matches!(&b.sections[1], Section::Table { columns, .. } if columns[0].right));
+        assert_eq!(
+            b.plain_lines(),
+            vec![
+                "1268 (base)",
+                "x 1.05 (increased/reduced)",
+                "= 1331",
+                "Total Base:",
+                "60 | Item | Grim Grasp, Cultist Gauntlets"
+            ]
+        );
     }
 
     #[test]

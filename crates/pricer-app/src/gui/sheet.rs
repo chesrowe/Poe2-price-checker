@@ -8,7 +8,9 @@
 //! jobs, and their answers come back through [`Sheet::answered`].
 
 use eframe::egui::{self, Color32, RichText, Ui};
-use pricer_core::sheet::{SheetInfo, plain, spans};
+use std::collections::HashMap;
+
+use pricer_core::sheet::{Breakdown, Section, SheetInfo, plain, spans};
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
@@ -45,6 +47,13 @@ pub struct Sheet {
     pub whose: Option<String>,
     /// The character playing has no build of their own, from the app.
     pub mismatch: Option<String>,
+    /// PoB's breakdowns of the stats hovered, by (actor, key); dropped
+    /// when the build changes.
+    breakdowns: HashMap<(String, String), Result<Breakdown, String>>,
+    /// The breakdown being worked out: its job, and which.
+    asking_breakdown: Option<(u64, (String, String))>,
+    /// The stat hovered last, whose breakdown is wanted.
+    wanted: Option<(String, String)>,
 }
 
 impl Sheet {
@@ -62,6 +71,9 @@ impl Sheet {
             picked_skill: None,
             whose: None,
             mismatch: None,
+            breakdowns: HashMap::new(),
+            asking_breakdown: None,
+            wanted: None,
         }
     }
 
@@ -93,6 +105,8 @@ impl Sheet {
     /// The build was saved, switched, or its plan changed. The old
     /// numbers stay shown until the new ones come.
     pub fn build_changed(&mut self) {
+        self.breakdowns.clear();
+        self.asking_breakdown = None;
         self.stale = self.asking.is_some();
         if self.open {
             self.refresh();
@@ -110,8 +124,45 @@ impl Sheet {
         self.plan.take()
     }
 
+    /// The breakdown of the stat hovered is asked for, if it isn't known
+    /// or being worked out (one at a time: the last hovered goes next).
+    fn ask_breakdown(&mut self) {
+        if self.asking_breakdown.is_some() || self.asking.is_some() {
+            return;
+        }
+        let Some(which) = self.wanted.take() else {
+            return;
+        };
+        if self.breakdowns.contains_key(&which) {
+            return;
+        }
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | SHEET | self.next;
+        self.asks.push((
+            id,
+            TraderAsk::Breakdown {
+                key: which.1.clone(),
+                actor: Some(which.0.clone()),
+            },
+        ));
+        self.asking_breakdown = Some((id, which));
+    }
+
     /// PoB answered (or didn't).
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if let Some((asked, which)) = self.asking_breakdown.take() {
+            if asked == id {
+                let b = match answer {
+                    Ok(TraderAnswer::Breakdown(b)) => Ok(b),
+                    Ok(other) => Err(format!("unexpected answer {other:?}")),
+                    Err(e) => Err(e),
+                };
+                self.breakdowns.insert(which, b);
+                self.ask_breakdown();
+                return;
+            }
+            self.asking_breakdown = Some((asked, which));
+        }
         if self.asking != Some(id) {
             return;
         }
@@ -132,6 +183,7 @@ impl Sheet {
     /// Whether nothing is being worked out (a harness's "ready").
     pub fn settled(&self) -> bool {
         self.asking.is_none()
+            && self.asking_breakdown.is_none()
             && self.asks.is_empty()
             && !(self.open && self.info.is_none() && self.problem.is_none())
     }
@@ -163,6 +215,19 @@ impl Sheet {
                 v["planned"] = json!(info.edits.unsaved);
                 v["stats"] = Value::Object(stats);
                 v["warnings"] = json!(info.warnings);
+                // The breakdowns worked out, by stat key: their plain lines.
+                let breakdowns: serde_json::Map<String, Value> = self
+                    .breakdowns
+                    .iter()
+                    .map(|((_, key), b)| {
+                        let v = match b {
+                            Ok(b) => json!(b.plain_lines()),
+                            Err(e) => json!({ "error": e }),
+                        };
+                        (key.clone(), v)
+                    })
+                    .collect();
+                v["breakdowns"] = Value::Object(breakdowns);
             }
             Some(Err(e)) => v["error"] = json!(e),
             None => {}
@@ -222,6 +287,77 @@ fn coloured(ui: &Ui, text: &str) -> egui::text::LayoutJob {
         );
     }
     job
+}
+
+/// PoB's breakdown of a stat, as its own hover shows it: the formula's
+/// lines, then each table (modifiers and where each comes from).
+fn breakdown_tip(ui: &mut Ui, b: Option<&Result<Breakdown, String>>) {
+    let b = match b {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Path of Building is breaking it down...");
+            });
+            return;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            return;
+        }
+        Some(Ok(b)) => b,
+    };
+    ui.set_max_width(720.0);
+    if b.sections.is_empty() {
+        ui.label(RichText::new("Path of Building has no breakdown of this.").color(MUTED));
+    }
+    for (i, section) in b.sections.iter().enumerate() {
+        if i > 0 {
+            ui.add_space(6.0);
+        }
+        match section {
+            Section::Text { lines } => {
+                for line in lines {
+                    ui.label(coloured(ui, line));
+                }
+            }
+            Section::Table {
+                label,
+                footer,
+                columns,
+                rows,
+            } => {
+                if let Some(label) = label {
+                    ui.label(RichText::new(format!("{}:", plain(label))).strong());
+                }
+                egui::Grid::new(("breakdown", i))
+                    .striped(true)
+                    .spacing([10.0, 1.0])
+                    .show(ui, |ui| {
+                        for c in columns {
+                            ui.label(RichText::new(&c.label).small().color(MUTED));
+                        }
+                        ui.end_row();
+                        for row in rows {
+                            for (cell, c) in row.iter().zip(columns) {
+                                let text = coloured(ui, cell);
+                                if c.right {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| ui.label(text),
+                                    );
+                                } else {
+                                    ui.label(text);
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+                if let Some(footer) = footer {
+                    ui.label(RichText::new(plain(footer)).small().color(MUTED));
+                }
+            }
+        }
+    }
 }
 
 /// The window's contents: in its window, or in the panel for a harness
@@ -292,7 +428,14 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
         s.picked_skill = Some(skill);
     }
     super::look::separator(ui);
+    ui.label(
+        RichText::new("Hover a stat for Path of Building's breakdown of it.")
+            .small()
+            .color(MUTED),
+    );
     let mut ask_again = false;
+    let mut wanted = None;
+    let breakdowns = &s.breakdowns;
     egui::ScrollArea::vertical()
         .max_height(height)
         .auto_shrink([false, true])
@@ -309,11 +452,26 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
                         }
                         match &line.value {
                             Some(value) => {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| ui.label(coloured(ui, &line.label)),
-                                );
-                                ui.label(coloured(ui, value));
+                                let label = ui
+                                    .with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| ui.label(coloured(ui, &line.label)),
+                                    )
+                                    .inner;
+                                let value = ui.label(coloured(ui, value));
+                                if let Some(key) = &line.breakdown {
+                                    let which = (
+                                        line.actor.clone().unwrap_or_else(|| "player".into()),
+                                        key.clone(),
+                                    );
+                                    let hovered = label.union(value);
+                                    if hovered.hovered() && !breakdowns.contains_key(&which) {
+                                        wanted = Some(which.clone());
+                                    }
+                                    hovered.on_hover_ui(|ui| {
+                                        breakdown_tip(ui, breakdowns.get(&which));
+                                    });
+                                }
                             }
                             None => {
                                 // A note of PoB's, under the stat it's about.
@@ -351,6 +509,10 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
     });
     if ask_again {
         s.refresh();
+    }
+    if wanted.is_some() {
+        s.wanted = wanted;
+        s.ask_breakdown();
     }
     if plan.is_some() {
         s.plan = plan;
