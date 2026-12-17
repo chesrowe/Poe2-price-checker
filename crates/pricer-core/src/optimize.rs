@@ -204,6 +204,9 @@ pub struct OptimizeInfo {
     /// facts, or while it runs), as the tree window shows a build's.
     #[serde(default)]
     pub tree_alloc: Vec<u32>,
+    /// What its attribute passives give at the end, by node id.
+    #[serde(default)]
+    pub tree_chosen: BTreeMap<String, String>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -515,9 +518,27 @@ impl OptimizeInfo {
         (cost, items.filter(|m| m.price.is_none()).count())
     }
 
-    /// The edits that make every change, in order.
+    /// The edits that make the search's build: the passive tree put in at
+    /// once as the search ended it (played one by one, a refund takes the
+    /// passives hanging from it along, and one refunded and taken back on
+    /// the way may not come back), then its other moves in order.
     pub fn changes(&self) -> Vec<Change> {
-        self.moves.iter().map(|m| m.change.clone()).collect()
+        let passive = |c: &Change| matches!(c, Change::Alloc { .. } | Change::Dealloc { .. });
+        if self.tree_alloc.is_empty() || !self.moves.iter().any(|m| passive(&m.change)) {
+            return self.moves.iter().map(|m| m.change.clone()).collect();
+        }
+        // The tree first: a jewel goes in a socket it allocates.
+        let mut out = vec![Change::SetTree {
+            nodes: self.tree_alloc.clone(),
+            chosen: self.tree_chosen.clone(),
+        }];
+        out.extend(
+            self.moves
+                .iter()
+                .filter(|m| !passive(&m.change))
+                .map(|m| m.change.clone()),
+        );
+        out
     }
 }
 

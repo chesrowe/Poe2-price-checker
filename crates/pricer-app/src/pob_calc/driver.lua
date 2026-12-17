@@ -1249,6 +1249,47 @@ function changes.dealloc(b, c)
 	return "tree"
 end
 
+-- The tree made to have exactly these passives (the class's starts kept),
+-- attribute passives giving the attribute named for them in `chosen`
+-- (else the one last picked): the optimizer's tree put in at once, so
+-- refunds with passives hanging from them don't take those along.
+function changes.set_tree(b, c)
+	local spec = b.spec
+	local want = {}
+	for _, id in ipairs(c.nodes or {}) do
+		local node = spec.nodes[tonumber(id)]
+		if not node then error("the tree has no passive " .. tostring(id), 0) end
+		want[node.id] = node
+	end
+	for id, node in pairs(spec.allocNodes) do
+		if not want[id] and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+			if node.isAttribute or node.isMultipleChoiceVariant then spec.hashOverrides[id] = nil end
+			spec:DeallocSingleNode(node)
+		end
+	end
+	local chosen = c.chosen or {}
+	for id, node in pairs(want) do
+		if not node.alloc then
+			node.alloc = true
+			node.allocMode = 0
+			spec.allocNodes[id] = node
+		end
+		if node.isAttribute then
+			local name = chosen[tostring(id)]
+			local ok, index = pcall(attribute_index, spec, node, name)
+			local over = spec.hashOverrides[id]
+			if name and ok and not (over and over.dn and StripEscapes(tostring(over.dn)) == name) then
+				spec:SwitchAttributeNode(id, index)
+			elseif not over then
+				spec:SwitchAttributeNode(id, spec.attributeIndex or 1)
+			end
+		end
+	end
+	spec:BuildAllDependsAndPaths()
+	spec:AddUndoState()
+	return "tree"
+end
+
 function changes.config(b, c)
 	local var = config_var(c.var)
 	local value = c.value
@@ -4128,7 +4169,8 @@ function ops.optimize(req)
 	-- Where the search ended up, by PoB's numbers, against the build.
 	local final = current
 	-- The tree it ended with, for the app to show beside the build's.
-	local final_tree = (ok and tree_alloc_facts(b) or {}).alloc
+	local final_facts = ok and tree_alloc_facts(b) or {}
+	local final_tree, final_chosen = final_facts.alloc, final_facts.chosen
 	restore()
 	if not ok then error(err, 0) end
 	if stopped then
@@ -4147,6 +4189,7 @@ function ops.optimize(req)
 	facts.stopped = stopped
 	facts.notes = notes
 	facts.tree_alloc = final_tree
+	facts.tree_chosen = final_chosen
 	return facts
 end
 

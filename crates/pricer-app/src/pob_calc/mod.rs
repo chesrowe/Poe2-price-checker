@@ -2305,6 +2305,7 @@ mod tests {
     #[ignore]
     fn the_optimizer_swaps_passives() {
         use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::Change;
         let dir = std::env::var("POE2_PRICER_POB_DIR")
             .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
         let pob = find(&dir).unwrap();
@@ -2357,11 +2358,18 @@ mod tests {
         assert!(refunds as u32 <= used);
         let after = info.after.as_ref().unwrap().dps.unwrap();
         assert!(after > before, "{after} vs {before}");
+        // The tree goes in at once, as the search ended it.
+        assert!(
+            matches!(info.changes().first(), Some(Change::SetTree { nodes, .. }) if *nodes == info.tree_alloc),
+            "{:?}",
+            info.changes()
+        );
         let mut last = None;
         for change in info.changes() {
             last = Some(calc.edit(&change, None).unwrap());
         }
         let planned = last.unwrap().build.dps.unwrap();
+        assert_eq!(calc.tree_alloc(None).unwrap().alloc, info.tree_alloc);
         // Put in the plan, every point is still spent: no passive left out.
         let facts = calc.optimize_facts(None).unwrap();
         assert_eq!(facts.used_points, Some(used), "{:?}", facts.spare_points);
