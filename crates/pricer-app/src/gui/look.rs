@@ -88,6 +88,8 @@ pub struct Art {
     options: Option<Close>,
     /// The square slot the crafting simulator's pictures sit in.
     slot: Option<egui::TextureHandle>,
+    /// The skill menu's pieces that were taken ([`game_ui::SKILL_PIECES`]).
+    skill: HashMap<&'static str, egui::TextureHandle>,
 }
 
 /// Loads the tooltip art from the cache, if `on` and every piece is there.
@@ -151,6 +153,13 @@ pub fn load(ctx: &egui::Context, cache_dir: &Path, on: bool) -> Option<Arc<Art>>
     });
     let options = states(normal, hover, down);
     let slot = texture("slot".to_owned(), game_ui::slot_file(cache_dir));
+    let skill = game_ui::SKILL_PIECES
+        .iter()
+        .filter_map(|&piece| {
+            let file = game_ui::skill_file(cache_dir, piece);
+            Some((piece, texture(format!("skill-{piece}"), file)?))
+        })
+        .collect();
     Some(Arc::new(Art {
         bars,
         separators,
@@ -159,6 +168,7 @@ pub fn load(ctx: &egui::Context, cache_dir: &Path, on: bool) -> Option<Arc<Art>>
         menu_surround,
         options,
         slot,
+        skill,
     }))
 }
 
@@ -267,6 +277,12 @@ fn frame(ctx: &egui::Context) -> Option<Frame> {
 /// The dress of what is drawn, when the game's art is there.
 pub fn current(ctx: &egui::Context) -> Option<Dress> {
     frame(ctx).map(|f| f.dress)
+}
+
+/// A piece of the game's skill menu ([`game_ui::SKILL_PIECES`]), when the
+/// game's look is on and it was taken.
+pub fn skill_piece(ctx: &egui::Context, piece: &str) -> Option<egui::TextureHandle> {
+    frame(ctx)?.art.skill.get(piece).cloned()
 }
 
 /// A scroll area inside another (a list in a scrolling window): drawn on

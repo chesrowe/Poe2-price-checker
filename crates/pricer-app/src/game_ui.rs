@@ -16,6 +16,10 @@
 //! - `ui/slot.png`: a square slot with gold corners (the cosmetics list's),
 //!   that the crafting simulator's orbs, omens and essences sit in.
 //!
+//! - `ui/skill-<piece>.png`: the game's skill menu (its Skills panel): a
+//!   skill's row, collapsed and opened, plain and lit, and the sockets its
+//!   gems sit in, untrimmed so the sockets stay where the rows cut them.
+//!
 //! Like the icons they are read from the install, never shipped, and are
 //! extracted again when the game's index changes (`ui/source.txt`).
 
@@ -29,7 +33,7 @@ use crate::icons::{install, stamp, write_atomically};
 const DIR: &str = "ui";
 const STAMP: &str = "source.txt";
 /// Bumped when what is extracted changes, so it is extracted again.
-const VERSION: &str = "menu";
+const VERSION: &str = "skills";
 const FONTS_IN_GAME: &str = "art/2dart/fonts/";
 const ART_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/4k/";
 const HUD_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/hud/4k/";
@@ -127,6 +131,34 @@ pub fn slot_file(cache_dir: &Path) -> PathBuf {
     dir(cache_dir).join("slot.png")
 }
 
+/// The skill menu's art.
+const SKILL_PANEL: &str = "art/textures/interface/2d/2dart/uiimages/ingame/skillpanel/";
+/// The skill menu's pieces taken, by the game's names less `skillpanel`:
+/// a skill's row (848x88 collapsed, 848x200 opened; `fill` lit, `item`
+/// for a skill an item gives), the skill gem's socket (`active...`, white
+/// or the main skill's gold) and the supports' (by gem colour).
+pub const SKILL_PIECES: [&str; 14] = [
+    "collapsegem",
+    "collapsegemfill",
+    "expandgem",
+    "expandgemfill",
+    "collapseitem",
+    "expanditem",
+    "socketactivecollapsewhite",
+    "socketactivecollapsegold",
+    "socketactiveexpandwhite",
+    "socketactiveexpandgold",
+    "socketsupportred",
+    "socketsupportgreen",
+    "socketsupportblue",
+    "socketsupportwhite",
+];
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn skill_file(cache_dir: &Path, piece: &str) -> PathBuf {
+    dir(cache_dir).join(format!("skill-{piece}.png"))
+}
+
 /// Every file taken: its path in the game, and the file it becomes.
 fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
     let fonts = FONTS
@@ -164,12 +196,19 @@ fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
             options_file(cache_dir, state),
         )
     });
+    let skill = SKILL_PIECES.iter().map(|piece| {
+        (
+            format!("{SKILL_PANEL}skillpanel{piece}.dds"),
+            skill_file(cache_dir, piece),
+        )
+    });
     fonts
         .chain(headers)
         .chain(separators)
         .chain(close)
         .chain(menu)
         .chain(options)
+        .chain(skill)
         .chain([
             (SLOT_IN_GAME.to_owned(), slot_file(cache_dir)),
             (HUD_LEFT_FRONT.to_owned(), menu_surround_file(cache_dir)),
@@ -222,8 +261,9 @@ pub fn update(game_dir: &str, cache_dir: &Path) -> Result<Outcome> {
         let bytes = files.read(path).and_then(|bytes| {
             if path == HUD_LEFT_FRONT {
                 dds::to_png(&crop(&dds::decode(&bytes)?, MENU_SURROUND)?)
-            } else if path.contains(OPTIONS_FILE) {
-                // Untrimmed: each state the same size, the gear in place.
+            } else if path.contains(OPTIONS_FILE) || path.starts_with(SKILL_PANEL) {
+                // Untrimmed: each state the same size, the gear (the
+                // sockets) in place.
                 dds::to_png(&dds::decode(&bytes)?)
             } else if path.ends_with(".dds") {
                 dds::to_png(&trim(&dds::decode(&bytes)?))
@@ -350,7 +390,7 @@ mod tests {
     fn every_piece_has_its_own_file_in_the_ui_folder() {
         let cache = Path::new("cache");
         let wanted = wanted(cache);
-        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3 + 3 + 3 + 2);
+        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3 + 3 + 3 + 14 + 2);
         assert!(wanted.iter().all(|(_, f)| f.parent() == Some(&*dir(cache))));
         let mut files: Vec<_> = wanted.iter().map(|(_, f)| f).collect();
         files.dedup();
@@ -370,6 +410,11 @@ mod tests {
         assert!(wanted.contains(&(
             "art/textures/interface/2d/2dart/uiimages/ingame/hud/4k/menupressed.dds".into(),
             cache.join("ui").join("menu-down.png"),
+        )));
+        assert!(wanted.contains(&(
+            "art/textures/interface/2d/2dart/uiimages/ingame/skillpanel/skillpanelcollapsegem.dds"
+                .into(),
+            cache.join("ui").join("skill-collapsegem.png"),
         )));
         assert!(wanted.contains(&(
             HUD_LEFT_FRONT.into(),
