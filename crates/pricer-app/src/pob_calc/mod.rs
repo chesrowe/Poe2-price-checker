@@ -29,7 +29,9 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result, anyhow, bail};
 use pricer_core::gems::GemsInfo;
 use pricer_core::passives::PassivesInfo;
-use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, SkillAt};
+use pricer_core::pob::{
+    CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, NotesInfo, SkillAt,
+};
 use pricer_core::pob_config::ConfigInfo;
 use pricer_core::pob_items::ItemsInfo;
 use pricer_core::pob_skills::SkillsInfo;
@@ -543,6 +545,22 @@ impl Calc {
         serde_json::from_value(v).context("PoB's Items answer")
     }
 
+    /// PoB's Notes tab: the build's notes (plan included).
+    pub fn notes(&mut self) -> Result<NotesInfo> {
+        let v = self.ask(json!({ "op": "notes" }), COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's notes")
+    }
+
+    /// PoB's build code for the build as the app has it (plan included),
+    /// as its Import/Export tab's "Generate" makes it.
+    pub fn build_code(&mut self) -> Result<String> {
+        let v = self.ask(json!({ "op": "build_code" }), COMPARE_TIMEOUT)?;
+        v["code"]
+            .as_str()
+            .map(str::to_owned)
+            .context("PoB's build code")
+    }
+
     /// PoB's passive tree as it lays it out for the build: every node and
     /// link (the same for every build of the tree version, class and
     /// ascendancy), and what the build allocates.
@@ -601,8 +619,11 @@ impl Calc {
         change: &Change,
         main: Option<SkillAt>,
     ) -> Result<(Edited, Option<PathBuf>)> {
-        if !matches!(change, Change::Config { .. } | Change::CustomMods { .. }) {
-            bail!("not a Configuration option");
+        if !matches!(
+            change,
+            Change::Config { .. } | Change::CustomMods { .. } | Change::Notes { .. }
+        ) {
+            bail!("not a Configuration option or the notes");
         }
         let planned = self.edits.unsaved;
         let mut edited = self.edit(change, main)?;
@@ -1037,6 +1058,8 @@ fn run_trader(
         TraderAsk::ItemTooltip { id, slot } => c
             .item_tooltip(*id, slot.as_deref(), main)
             .map(TraderAnswer::ItemTooltip),
+        TraderAsk::Notes => c.notes().map(TraderAnswer::Notes),
+        TraderAsk::BuildCode => c.build_code().map(TraderAnswer::BuildCode),
         TraderAsk::Tree => c.tree().map(|t| TraderAnswer::Tree(Box::new(t))),
         TraderAsk::TreeAlloc => c
             .tree_alloc(main)
@@ -1125,6 +1148,10 @@ pub enum TraderAsk {
         id: u32,
         slot: Option<String>,
     },
+    /// PoB's Notes tab.
+    Notes,
+    /// PoB's build code for the build (plan included).
+    BuildCode,
     /// PoB's passive tree: every node and link.
     Tree,
     /// What the build allocates.
@@ -1168,6 +1195,7 @@ impl TraderAsk {
             TraderAsk::Config | TraderAsk::SetConfig(_) => "Configuration",
             TraderAsk::Skills => "Skills",
             TraderAsk::Items | TraderAsk::ItemTooltip { .. } => "Items",
+            TraderAsk::Notes | TraderAsk::BuildCode => "Build",
             TraderAsk::Tree | TraderAsk::TreeAlloc | TraderAsk::NodeTooltip { .. } => {
                 "Passive tree"
             }
@@ -1195,6 +1223,8 @@ pub enum TraderAnswer {
     Skills(SkillsInfo),
     Items(ItemsInfo),
     ItemTooltip(Vec<String>),
+    Notes(NotesInfo),
+    BuildCode(String),
     Tree(Box<TreeLayout>),
     TreeAlloc(Box<TreeAlloc>),
     NodeTooltip(NodeTip),
@@ -1993,6 +2023,45 @@ mod tests {
             a.chosen.get(&attr).map(String::as_str),
             Some("Intelligence")
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_keeps_notes_and_makes_a_build_code() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let a = builds.path().join("A.xml");
+        std::fs::copy(&fixture, &a).unwrap();
+
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&a).unwrap();
+        assert!(calc.notes().unwrap().text.starts_with("Hand-written"));
+
+        // The code is PoB's: base64url of the zlib-packed build.
+        let code = calc.build_code().unwrap();
+        assert!(code.starts_with("eJ"), "{}", &code[..20]);
+        assert!(!code.contains(['+', '/']));
+
+        // Notes are kept at once (no plan open), as Configuration is.
+        let (e, backup) = calc
+            .set_config(
+                &Change::Notes {
+                    text: "Hello\r\n^xFF0000red".into(),
+                },
+                None,
+            )
+            .unwrap();
+        assert!(backup.is_some() && !e.edits.unsaved);
+        assert_eq!(calc.notes().unwrap().text, "Hello\n^xFF0000red");
+        let xml = std::fs::read_to_string(&a).unwrap();
+        assert!(xml.contains("Hello"), "the notes weren't saved");
+        calc.undo(None).unwrap();
+        assert!(calc.notes().unwrap().text.starts_with("Hand-written"));
     }
 
     #[test]

@@ -1028,6 +1028,22 @@ function changes.custom_mods(b, c)
 	return "config"
 end
 
+-- PoB's Notes tab: the build's notes (PoB's colour codes kept).
+local function notes_edit(b)
+	local edit = b.notesTab and b.notesTab.controls.edit
+	if not edit then error("Path of Building's notes aren't loaded", 0) end
+	return edit
+end
+
+function changes.notes(b, c)
+	if type(c.text) ~= "string" then error("notes are text", 0) end
+	local edit = notes_edit(b)
+	local was = edit.buf
+	local now = c.text:gsub("\r", "")
+	edit:SetText(now)
+	return "notes", { was = was, now = now }
+end
+
 function changes.gem(b, c)
 	local group, gem = gem_at(b, c)
 	if c.level ~= nil then gem.level = math.min(math.max(math.floor(tonumber(c.level) or 1), 1), 40) end
@@ -1207,6 +1223,8 @@ local function step(req, from, to, how)
 	local before = b.calcsTab.mainOutput
 	if entry.tab == "level" then
 		set_level(b, how == "undo" and entry.level.was or entry.level.now)
+	elseif entry.tab == "notes" then
+		notes_edit(b):SetText(how == "undo" and entry.level.was or entry.level.now)
 	else
 		local handler = undo_handler(b, entry.tab)
 		for _ = 1, entry.states or 1 do
@@ -1231,6 +1249,25 @@ end
 -- The build's text with its edits, for the app to write. The build's own
 -- main skill is put back first: a skill picked for a comparison is never
 -- saved.
+-- PoB's Notes tab's text.
+function ops.notes(req)
+	local b = build()
+	return { ok = true, text = notes_edit(b).buf, edits = edit_state() }
+end
+
+-- PoB's build code (Import/Export's "Generate"), of the build as the app
+-- has it (plan included), with its own main skill.
+function ops.build_code(req)
+	local b = build()
+	pick_main(b, own_main)
+	local xml = b:SaveDB("code")
+	if not xml then error("Path of Building couldn't write the build", 0) end
+	local packed, err = Deflate(xml)
+	if not packed then error("couldn't pack the build: " .. tostring(err), 0) end
+	local code = common.base64.encode(packed):gsub("+", "-"):gsub("/", "_")
+	return { ok = true, code = code }
+end
+
 function ops.save(req)
 	local b = build()
 	pick_main(b, own_main)

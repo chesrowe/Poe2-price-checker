@@ -10,6 +10,7 @@
 //! never hidden: when idle it is one pixel, off the screen, so it keeps
 //! running and shows again without the window library activating it.
 
+mod build;
 mod calcs;
 mod campaign;
 mod capture;
@@ -217,6 +218,7 @@ struct MenuIds {
     skills: MenuId,
     items: MenuId,
     pob_tree: MenuId,
+    build_win: MenuId,
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
@@ -331,6 +333,12 @@ struct App {
     pob_tree_iconed: bool,
     pob_tree_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     pob_tree_window: Placed,
+    /// The Build window: PoB's notes, build code and share links for the
+    /// character playing.
+    build_win: build::BuildWindow,
+    build_win_iconed: bool,
+    build_win_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    build_win_window: Placed,
     /// The tree's state last followed: the window opens and closes only
     /// when it changes, so it can still be opened and closed by hand.
     tree_was_open: bool,
@@ -464,6 +472,7 @@ impl App {
                 skills: none(),
                 items: none(),
                 pob_tree: none(),
+                build_win: none(),
                 settings: none(),
                 reload: none(),
                 logs: none(),
@@ -556,6 +565,10 @@ impl App {
             pob_tree_iconed: false,
             pob_tree_build: None,
             pob_tree_window: Placed::default(),
+            build_win: build::BuildWindow::new(),
+            build_win_iconed: false,
+            build_win_build: None,
+            build_win_window: Placed::default(),
             tree_was_open: false,
             checked_items: CheckedItems::default(),
             session,
@@ -968,6 +981,7 @@ impl App {
                 }
                 self.restart_now = asked;
             }
+            ToUi::Shared(link) => self.build_win.shared(link),
             ToUi::ReleaseNotes(notes) => {
                 if let Some(Open {
                     content:
@@ -1103,6 +1117,8 @@ impl App {
             self.items.open = !self.items.open;
         } else if *id == self.menu.pob_tree {
             self.pob_tree.open = !self.pob_tree.open;
+        } else if *id == self.menu.build_win {
+            self.build_win.open = !self.build_win.open;
         }
     }
 
@@ -1413,6 +1429,16 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Build) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(build::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            build::contents(ui, &mut self.build_win, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Tree) {
@@ -2131,6 +2157,9 @@ impl eframe::App for App {
                 if id & tree::TREE != 0 {
                     self.pob_tree.edit_answered(&answer);
                 }
+                if id & build::BUILD != 0 {
+                    self.build_win.set_answered(&answer);
+                }
                 // The Character window shows the build as it now is.
                 self.sheet.build_changed();
                 self.calcs.build_changed();
@@ -2138,6 +2167,7 @@ impl eframe::App for App {
                 self.skills.build_changed();
                 self.items.build_changed();
                 self.pob_tree.build_changed();
+                self.build_win.build_changed();
                 // Done: the open panel compares again.
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id & !PLAN) {
                     match answer {
@@ -2152,7 +2182,9 @@ impl eframe::App for App {
                 }
                 continue;
             }
-            if id & tree::TREE != 0 {
+            if id & build::BUILD != 0 {
+                self.build_win.answered(id, answer);
+            } else if id & tree::TREE != 0 {
                 self.pob_tree.answered(id, answer);
             } else if id & items::ITEMS != 0 {
                 self.items.answered(id, answer);
@@ -2262,6 +2294,7 @@ impl eframe::App for App {
                     Content::Skills => self.skills.settled(),
                     Content::Items => self.items.settled(),
                     Content::Tree => self.pob_tree.settled(),
+                    Content::Build => self.build_win.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -2295,6 +2328,7 @@ impl eframe::App for App {
         self.show_skills(&ctx);
         self.show_items(&ctx);
         self.show_pob_tree(&ctx);
+        self.show_build(&ctx);
 
         self.show_settings(&ctx);
     }
@@ -3017,6 +3051,128 @@ impl App {
         }
     }
 
+    /// The Build window, while open (in the panel for a harness run):
+    /// asked again when the build is saved, switched or planned on; its
+    /// changes go to the build's plan.
+    fn show_build(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        for change in self.build_win.take_sets() {
+            if self.ask_plan(build::BUILD, crate::pob_calc::TraderAsk::SetConfig(change)) {
+                self.build_win.setting += 1;
+            } else {
+                self.build_win.failed = Some("no Path of Building build".into());
+            }
+        }
+        if let Some((site, code)) = self.build_win.take_share() {
+            self.worker
+                .share_build(config.contact_email.clone(), site, code);
+        }
+        if let Some(url) = self.build_win.take_open() {
+            if let Some(harness) = &mut self.harness {
+                harness.opened(url);
+            } else if let Err(e) = open::that_detached(&url) {
+                tracing::warn!(error = %e, "could not open the browser");
+            }
+        }
+        if !self.build_win.open {
+            self.build_win_iconed = false;
+            if std::mem::take(&mut self.build_win.keyboard)
+                && let Some(game) = self.game
+            {
+                win::activate(game);
+            }
+        } else {
+            let build = self.pob.current(&config.pob_build);
+            match (build, self.pob.path().map(std::path::Path::to_owned)) {
+                (Some(b), Some(path)) => {
+                    self.build_win.problem = None;
+                    let (whose, mismatch) = self.whose_build(&b, &path);
+                    self.build_win.whose = Some(whose);
+                    self.build_win.mismatch = mismatch;
+                    let now = Some((path, self.pob.saved()));
+                    if self.build_win_build != now {
+                        let first = self.build_win_build.is_none();
+                        self.build_win_build = now;
+                        if !first {
+                            self.build_win.build_changed();
+                        }
+                    }
+                    if self.build_win.wants_info() {
+                        self.build_win.refresh();
+                    }
+                }
+                _ => {
+                    self.build_win.problem = Some(format!(
+                        "{}: play a character the app can import, save a build in Path of \
+                         Building, or name one in Settings (pob_build).",
+                        self.pob
+                            .problem
+                            .clone()
+                            .unwrap_or_else(|| "No Path of Building build".into())
+                    ));
+                }
+            }
+        }
+        let asks = self.build_win.take_asks();
+        if !asks.is_empty() {
+            match self.build_win_build.clone() {
+                Some((build, _)) => {
+                    for (id, ask) in asks {
+                        self.calc.ask(crate::pob_calc::Job {
+                            id,
+                            pob_dir: config.pob_dir.clone(),
+                            calc_dir: self.paths.cache_dir.join("pob-calc"),
+                            build: build.clone(),
+                            item: None,
+                            skill: config.pob_skill.clone(),
+                            trader: Some(ask),
+                        });
+                    }
+                }
+                None => {
+                    for (id, _) in asks {
+                        self.build_win
+                            .answered(id, Err("no Path of Building build".into()));
+                    }
+                }
+            }
+        }
+        // A preview or harness run shows it in the panel.
+        if !self.build_win.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let hold = build::window(ctx, &mut self.build_win);
+        let saved = [
+            config.build_window_x,
+            config.build_window_y,
+            config.build_window_width,
+            config.build_window_height,
+        ];
+        let min = points_to_pixels(ctx, build::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.build_win_window
+                .keep(self.build_win.open, build::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where the Items window is", |c| {
+                (c.build_window_x, c.build_window_y) = (x, y);
+                (c.build_window_width, c.build_window_height) = (w, h);
+            });
+        }
+        if self.build_win_window.grabbed() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(build::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard,
+            // but while the notes are typed in.
+            self.keyboard_while_typing(window, self.build_win.typing, |me| {
+                &mut me.build_win.keyboard
+            });
+            if !self.build_win_iconed {
+                self.build_win_iconed = win::use_exe_icon(window);
+            }
+        }
+    }
+
     /// The passive tree window, while open (in the panel for a harness run):
     /// asked again when the build is saved, switched or planned on; its
     /// changes go to the build's plan.
@@ -3714,6 +3870,7 @@ impl App {
                     menu::Entry::Skills => (self.skills.open, true, 0),
                     menu::Entry::Items => (self.items.open, true, 0),
                     menu::Entry::Tree => (self.pob_tree.open, true, 0),
+                    menu::Entry::Build => (self.build_win.open, true, 0),
                     menu::Entry::Trader => (self.trader.open, true, 0),
                     menu::Entry::Craft => (self.craft.open, self.craft.has_item(), 0),
                     menu::Entry::Passives => (self.passives.open, true, 0),
@@ -3786,6 +3943,10 @@ impl App {
                     self.pob_tree.open = true;
                     Content::Tree
                 }
+                menu::Entry::Build => {
+                    self.build_win.open = true;
+                    Content::Build
+                }
                 menu::Entry::Settings => {
                     self.open_settings();
                     Content::Settings
@@ -3809,6 +3970,7 @@ impl App {
             menu::Entry::Skills => self.skills.open = !self.skills.open,
             menu::Entry::Items => self.items.open = !self.items.open,
             menu::Entry::Tree => self.pob_tree.open = !self.pob_tree.open,
+            menu::Entry::Build => self.build_win.open = !self.build_win.open,
             menu::Entry::Settings => self.open_settings(),
         }
     }
@@ -4444,6 +4606,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let skills = MenuItem::new("Skills (PoB)", true, None);
     let items = MenuItem::new("Items (PoB)", true, None);
     let pob_tree = MenuItem::new("Passive tree (PoB)", true, None);
+    let build_win = MenuItem::new("Build: notes, code, share (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
@@ -4461,6 +4624,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &skills,
         &items,
         &pob_tree,
+        &build_win,
         &trader,
         &passives,
         &gems,
@@ -4486,6 +4650,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         skills: skills.id().clone(),
         items: items.id().clone(),
         pob_tree: pob_tree.id().clone(),
+        build_win: build_win.id().clone(),
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),

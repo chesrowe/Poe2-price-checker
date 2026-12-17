@@ -665,7 +665,7 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
         egui::Grid::new("window hotkeys")
             .num_columns(2)
             .show(ui, |ui| {
-                let boxes: [(&str, &mut String); 13] = [
+                let boxes: [(&str, &mut String); 14] = [
                     ("Market at a glance", &mut c.market_hotkey),
                     ("Campaign tracker", &mut c.campaign_hotkey),
                     ("Character (PoB)", &mut c.sheet_hotkey),
@@ -674,6 +674,7 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
                     ("Skills (PoB)", &mut c.skills_hotkey),
                     ("Items (PoB)", &mut c.items_hotkey),
                     ("Passive tree (PoB)", &mut c.pob_tree_hotkey),
+                    ("Build (PoB)", &mut c.build_hotkey),
                     ("Trade for items (PoB)", &mut c.trader_hotkey),
                     ("Crafting simulator", &mut c.craft_hotkey),
                     ("Next passives", &mut c.passives_hotkey),

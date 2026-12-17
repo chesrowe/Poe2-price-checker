@@ -128,6 +128,7 @@ crates/
     coe.rs                             Craft of Exile's data: fetched at most daily,
                                        kept in the cache (never in the repo)
     pob_copy.rs                        PoB's files from raw.githubusercontent.com, SHA-1 checked
+    pob_share.rs                       a build code shared on pobb.in / poe.ninja (PoB's Share)
   pricer-bundle/ reads the game's Steam install (Bundles2), read-only
     bundle.rs, index.rs                Oodle bundles; the index (path hash -> file,
                                        and every path: `game-files <words>`)
@@ -166,7 +167,8 @@ crates/
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window; items.rs: the Items window; tree.rs:
-                                       the passive tree window (a painted canvas);
+                                       the passive tree window (a painted canvas); build.rs:
+                                       the Build window (notes, build code, share);
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; craft.rs:
@@ -279,7 +281,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   of Exile (`mock_sites.py` serves one at `/coe/`); `POE2_PRICER_GITHUB_URL`
   points the "Updated to" notice's release notes at a stand-in GitHub API.
   `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
-  raw.githubusercontent.com. `POE2_PRICER_CLIENT_LOG` names the game log the campaign tracker follows
+  raw.githubusercontent.com; `POE2_PRICER_SHARE_URL` points Share at a
+  stand-in pobb.in (`mock_sites.py`'s `/share/`). `POE2_PRICER_CLIENT_LOG` names the game log the campaign tracker follows
   (the harness's `client_log` step appends to it).
 - **Building on Windows** needs the MSVC build tools (Visual Studio Build
   Tools, "Desktop development with C++"): `ring`, the TLS crypto, compiles C.

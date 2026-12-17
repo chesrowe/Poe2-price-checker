@@ -670,6 +670,10 @@ class Mock:
                 mock.note("POST", self.path, body)
                 if self.faulted("POST"):
                     return
+                if self.path == "/share/pob/":
+                    # pobb.in's stand-in (POE2_PRICER_SHARE_URL = <url>/share/):
+                    # a shared build's id.
+                    return self.send(b"MockBuild1", trade=False)
                 if "/exchange/" in self.path:
                     return self.send(mock.exchange(body))
                 collapse = False
