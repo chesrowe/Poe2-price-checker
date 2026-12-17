@@ -696,6 +696,12 @@ impl Calc {
         serde_json::from_value(v).context("PoB's mods for the item")
     }
 
+    /// The item's text as PoB writes it again (its runes' lines made anew).
+    pub fn item_text(&mut self, item: &str) -> Result<String> {
+        let v = self.ask(json!({ "op": "item_text", "item": item }), COMPARE_TIMEOUT)?;
+        serde_json::from_value(v["text"].clone()).context("the item's text")
+    }
+
     /// What PoB lets go in the item's sockets, and how many it can have.
     pub fn item_runes(&mut self, item: &str) -> Result<ItemRunes> {
         let v = self.ask(json!({ "op": "item_runes", "item": item }), COMPARE_TIMEOUT)?;
@@ -1315,6 +1321,7 @@ fn run_trader(
             .map(TraderAnswer::NewItemTooltip),
         TraderAsk::ItemMods { item } => c.item_mods(item).map(TraderAnswer::ItemMods),
         TraderAsk::ItemRunes { item } => c.item_runes(item).map(TraderAnswer::ItemRunes),
+        TraderAsk::RewriteItem { item } => c.item_text(item).map(TraderAnswer::ItemText),
         TraderAsk::AddItemMod { item, source, id } => {
             c.item_add_mod(item, source, id).map(TraderAnswer::ItemText)
         }
@@ -1497,6 +1504,10 @@ pub enum TraderAsk {
     ItemRunes {
         item: String,
     },
+    /// The item's text as PoB writes it again.
+    RewriteItem {
+        item: String,
+    },
     /// The item's text with one of those mods added.
     AddItemMod {
         item: String,
@@ -1559,6 +1570,7 @@ impl TraderAsk {
             | TraderAsk::NewItemTooltip(_)
             | TraderAsk::ItemMods { .. }
             | TraderAsk::ItemRunes { .. }
+            | TraderAsk::RewriteItem { .. }
             | TraderAsk::AddItemMod { .. } => "Items",
             TraderAsk::Notes | TraderAsk::BuildCode => "Build",
             TraderAsk::Tree | TraderAsk::TreeAlloc | TraderAsk::NodeTooltip { .. } => {
@@ -2764,6 +2776,18 @@ mod tests {
             None,
         )
         .unwrap();
+        assert!(
+            rune.label.starts_with(&format!("{}: ", rune.name)),
+            "{rune:?}"
+        );
+        // Written again by PoB: the rune's own lines come with it.
+        let rewritten = calc
+            .item_text(&pricer_core::pob_items::set_sockets(
+                &added,
+                std::slice::from_ref(&rune.name),
+            ))
+            .unwrap();
+        assert!(rewritten.contains("{rune}"), "{rewritten}");
         let items = calc.items(None).unwrap();
         let gloves = items.items.iter().find(|i| i.id == 11).unwrap();
         assert_eq!(

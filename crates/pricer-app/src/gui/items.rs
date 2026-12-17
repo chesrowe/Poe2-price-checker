@@ -314,6 +314,21 @@ impl Items {
         self.failed = answer.as_ref().err().cloned();
     }
 
+    /// The edited item's text written again by PoB (after a socket changed,
+    /// so the runes' lines match).
+    fn rewrite(&mut self) {
+        let Some(ed) = &self.editor else { return };
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | ITEMS | self.next;
+        self.asks.push((
+            id,
+            TraderAsk::RewriteItem {
+                item: ed.text.trim().to_owned(),
+            },
+        ));
+        self.asking_add = Some((id, ed.id));
+    }
+
     /// A mod to add to the edited item, worked out by PoB.
     fn add_mod(&mut self, source: &str, mod_id: &str) {
         let Some(ed) = &self.editor else { return };
@@ -1105,7 +1120,7 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
             .desired_width(f32::INFINITY),
     );
     variant(ui, ed);
-    sockets(ui, ed);
+    let socketed = sockets(ui, ed);
     rolls(ui, ed);
     let header = egui::CollapsingHeader::new("Add a modifier from Path of Building's list")
         .id_salt("pob-items-edit-mods")
@@ -1153,6 +1168,10 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
     if close {
         it.editor = None;
     }
+    if socketed {
+        it.rewrite();
+        ui.ctx().request_repaint();
+    }
     if let Some((source, id)) = picked {
         it.failed = None;
         it.add_mod(&source, &id);
@@ -1181,17 +1200,18 @@ fn variant(ui: &mut Ui, ed: &mut Editor) {
 
 /// The item's sockets (as many as its base can have) and what's in each,
 /// from PoB's lists of runes, soul cores and idols for it.
-fn sockets(ui: &mut Ui, ed: &mut Editor) {
+/// Whether they changed (PoB then writes the text again).
+fn sockets(ui: &mut Ui, ed: &mut Editor) -> bool {
     let Some(Ok(runes)) = &ed.runes else {
         if let Some(Err(e)) = &ed.runes {
             ui.colored_label(BAD, format!("Path of Building couldn't list runes: {e}"));
         }
-        return;
+        return false;
     };
     let mut current = pricer_core::pob_items::sockets(&ed.text);
     let limit = runes.socket_limit.max(current.len());
     if limit == 0 {
-        return;
+        return false;
     }
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
@@ -1250,6 +1270,7 @@ fn sockets(ui: &mut Ui, ed: &mut Editor) {
     if changed {
         ed.text = pricer_core::pob_items::set_sockets(&ed.text, &current);
     }
+    changed
 }
 
 /// A slider per line with a roll range (PoB's range sliders): where in its

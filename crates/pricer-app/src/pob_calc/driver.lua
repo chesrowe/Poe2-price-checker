@@ -2564,7 +2564,8 @@ function ops.item_runes(req)
 			for _, line in ipairs(rune.lines or {}) do lines[#lines + 1] = StripEscapes(line) end
 			runes[#runes + 1] = {
 				name = rune.name,
-				label = StripEscapes(tostring(rune.label or rune.name)),
+				-- PoB's label is the effect alone; the name tells runes apart.
+				label = rune.name .. ": " .. StripEscapes(tostring(rune.label or "")),
 				lines = lines,
 				type = rune.type,
 			}
@@ -2575,6 +2576,13 @@ function ops.item_runes(req)
 		runes = runes,
 		socket_limit = item.base and item.base.socketLimit or 0,
 	}
+end
+
+-- The item's text as PoB writes it again: lines that come from its
+-- runes (and the rest) made anew, after a socket was changed.
+function ops.item_text(req)
+	local item = item_from_text(req.item)
+	return { ok = true, text = item:BuildRaw() }
 end
 
 -- The item's text with one of those mods added, as PoB's popup's Add
