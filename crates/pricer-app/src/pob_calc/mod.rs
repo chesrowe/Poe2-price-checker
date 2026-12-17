@@ -1484,6 +1484,23 @@ mod tests {
             "{lines:?}"
         );
         assert!(calc.breakdown("NoSuchStat", None, None).is_err());
+        // A stat the sidebar names no breakdown for: the Calcs tab's, by
+        // the main hand's numbers.
+        let average = sheet
+            .lines
+            .iter()
+            .find(|l| plain(&l.label) == "Average Damage:")
+            .unwrap();
+        assert_eq!(average.breakdown.as_deref(), Some("MainHand.AverageDamage"));
+        let lines = calc
+            .breakdown("MainHand.AverageDamage", Some("player"), None)
+            .unwrap()
+            .plain_lines();
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("= 140.1"),
+            "{lines:?}"
+        );
         // Nothing of PoB's is written but under the cache folder.
         assert!(calc.alive());
     }

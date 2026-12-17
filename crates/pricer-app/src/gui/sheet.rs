@@ -200,15 +200,22 @@ impl Sheet {
         });
         match &self.info {
             Some(Ok(info)) => {
-                let stats: serde_json::Map<String, Value> = info
-                    .lines
-                    .iter()
-                    .filter_map(|l| {
-                        let value = l.value.as_deref()?;
-                        let label = plain(&l.label);
-                        Some((label.trim_end_matches(':').to_owned(), json!(plain(value))))
-                    })
-                    .collect();
+                // By label; a label PoB lists twice (Unreserved Spirit, as
+                // a number and a percentage) is "<label> (2)" the second time.
+                let mut stats = serde_json::Map::new();
+                for l in &info.lines {
+                    let Some(value) = l.value.as_deref() else {
+                        continue;
+                    };
+                    let label = plain(&l.label).trim_end_matches(':').to_owned();
+                    let mut key = label.clone();
+                    let mut n = 1;
+                    while stats.contains_key(&key) {
+                        n += 1;
+                        key = format!("{label} ({n})");
+                    }
+                    stats.insert(key, json!(plain(value)));
+                }
                 v["title"] = json!(info.title());
                 v["points"] = json!(info.points_text());
                 v["skill"] = json!(info.build.main_name());
@@ -306,7 +313,9 @@ fn breakdown_tip(ui: &mut Ui, b: Option<&Result<Breakdown, String>>) {
         }
         Some(Ok(b)) => b,
     };
-    ui.set_max_width(720.0);
+    // Within the window: a tooltip can't leave it, and would be cut.
+    let room = ui.ctx().content_rect().width() - 24.0;
+    ui.set_max_width(room.clamp(200.0, 720.0));
     if b.sections.is_empty() {
         ui.label(RichText::new("Path of Building has no breakdown of this.").color(MUTED));
     }

@@ -1107,6 +1107,54 @@ function ops.save(req)
 	return build_facts(b, { ok = true, xml = xml, edits = edit_state() })
 end
 
+-- Whether PoB has a breakdown to show for `key` in an actor's breakdowns
+-- (as Build.lua's GetStatBreakdownKey decides: something to draw).
+local function has_breakdown(breakdown, key)
+	if not breakdown then return false end
+	local ns, name = key:match("^(%a+)%.(%a+)$")
+	local data = ns and breakdown[ns] and breakdown[ns][name] or breakdown[key]
+	return type(data) == "table" and (#data > 0
+		or data.radius
+		or data.rowList and #data.rowList > 0
+		or data.reservations and #data.reservations > 0
+		or data.damageTypes and #data.damageTypes > 0
+		or data.slots and #data.slots > 0
+		or data.modList and #data.modList > 0) and true or false
+end
+
+-- The sidebar's rows, each with the breakdown behind it: the sidebar's
+-- own, or for a stat the sidebar names none for (the offence lines of
+-- many skills), the Calcs tab's for it, by the stat's name or the main
+-- hand's (PoB keeps attack numbers per hand).
+local function sidebar_rows(b)
+	b:RefreshStatList()
+	local stats = {}
+	for actor, list in pairs({ player = b.displayStats, minion = b.minionDisplayStats }) do
+		for _, data in ipairs(list or {}) do
+			if data.label and data.stat then
+				stats[actor .. "|" .. data.label .. ":"] = data.stat
+			end
+		end
+	end
+	local rows = {}
+	for _, row in ipairs(b.controls.statBox.list or {}) do
+		local key = type(row.breakdown) == "string" and row.breakdown or nil
+		local actor = row.actorName or "player"
+		if not key and row[2] and row.actorName then
+			local stat = stats[actor .. "|" .. StripEscapes(tostring(row[1]))]
+			local env = b.calcsTab.calcsEnv and b.calcsTab.calcsEnv[actor]
+			local breakdown = env and env.breakdown
+			if stat and has_breakdown(breakdown, stat) then
+				key = stat
+			elseif stat and has_breakdown(breakdown, "MainHand." .. stat) then
+				key = "MainHand." .. stat
+			end
+		end
+		rows[#rows + 1] = { row = row, key = key, actor = actor }
+	end
+	return rows
+end
+
 -- PoB's sidebar: the stats it lists under the build (BuildDisplayStats,
 -- as Build.lua's RefreshStatList draws them), with its colour codes left
 -- in for the app, and its warnings. Each line names the breakdown behind
@@ -1114,15 +1162,15 @@ end
 function ops.stats(req)
 	local b = build()
 	pick_main(b, main_asked(req))
-	b:RefreshStatList()
 	local lines = setmetatable({}, { __jsontype = "array" })
-	for _, row in ipairs(b.controls.statBox.list or {}) do
+	for _, r in ipairs(sidebar_rows(b)) do
+		local row = r.row
 		if row[1] then
 			lines[#lines + 1] = {
 				label = tostring(row[1]),
 				value = row[2] and tostring(row[2]) or nil,
 				centred = row.align == "CENTER_X" or nil,
-				breakdown = type(row.breakdown) == "string" and row.breakdown or nil,
+				breakdown = r.key,
 				actor = row.actorName,
 			}
 		elseif #lines > 0 and not lines[#lines].gap then
@@ -1154,12 +1202,11 @@ end
 function ops.breakdown(req)
 	local b = build()
 	pick_main(b, main_asked(req))
-	b:RefreshStatList()
 	local actor = req.actor or "player"
 	local line
-	for _, row in ipairs(b.controls.statBox.list or {}) do
-		if row.breakdown == req.key and (row.actorName or "player") == actor then
-			line = row
+	for _, r in ipairs(sidebar_rows(b)) do
+		if r.key == req.key and r.actor == actor then
+			line = r.row
 			break
 		end
 	end
