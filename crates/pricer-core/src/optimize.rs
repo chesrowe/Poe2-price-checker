@@ -410,6 +410,20 @@ impl OptimizeInfo {
         }
     }
 
+    /// Moves a later one took back: a passive refunded that the build has
+    /// again at the end (taken on the way to another), or one taken and
+    /// refunded after. Known once the search gives its tree (`tree_alloc`).
+    pub fn undone(&self, at: usize) -> bool {
+        if self.tree_alloc.is_empty() {
+            return false;
+        }
+        match self.moves.get(at).map(|m| &m.change) {
+            Some(Change::Dealloc { node }) => self.tree_alloc.contains(node),
+            Some(Change::Alloc { node, .. }) => !self.tree_alloc.contains(node),
+            _ => false,
+        }
+    }
+
     /// The whole gain toward the goal, in percent of where it started.
     pub fn gain_pct(&self) -> Option<f64> {
         let (b, a) = (self.before.as_ref()?, self.after.as_ref()?);
@@ -593,6 +607,42 @@ mod tests {
         assert_eq!(
             info.summary().last().unwrap(),
             "Mana attacking nonstop: keeps up (+2.1/s), then lasts 14s (-3.5/s)"
+        );
+    }
+
+    #[test]
+    fn a_refund_taken_back_later_is_undone() {
+        let mv = |change: Change| Move {
+            kind: "passive".into(),
+            text: String::new(),
+            change,
+            gain: String::new(),
+            score_after: 0.0,
+            price: None,
+            wanted: false,
+        };
+        let mut info = OptimizeInfo {
+            moves: vec![
+                mv(Change::Dealloc { node: 1 }),
+                mv(Change::Dealloc { node: 2 }),
+                mv(Change::Alloc {
+                    node: 3,
+                    attribute: None,
+                }),
+                mv(Change::Alloc {
+                    node: 4,
+                    attribute: None,
+                }),
+            ],
+            ..Default::default()
+        };
+        // While it runs there's no tree yet: nothing is hidden.
+        assert!((0..4).all(|at| !info.undone(at)));
+        // 1 came back (on the way to 3); 4 was refunded again.
+        info.tree_alloc = vec![1, 3, 9];
+        assert_eq!(
+            (0..5).map(|at| info.undone(at)).collect::<Vec<_>>(),
+            [true, false, false, true, false]
         );
     }
 

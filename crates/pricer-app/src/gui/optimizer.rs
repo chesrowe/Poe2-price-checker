@@ -485,10 +485,12 @@ impl Optimizer {
             v["moves"] = json!(
                 best.moves
                     .iter()
-                    .map(|m| {
+                    .enumerate()
+                    .map(|(at, m)| {
                         json!({
                             "kind": m.kind, "text": m.text, "gain": m.gain,
                             "price": m.price, "wanted": m.wanted,
+                            "undone": best.undone(at),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -907,6 +909,22 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     let inventory = o.inventory(&best);
     let items_moved = inventory.iter().any(|s| s.move_at.is_some());
     let mut want_icons = false;
+    let undone = (0..best.moves.len()).filter(|at| best.undone(*at)).count();
+    if undone > 0 {
+        ui.label(
+            RichText::new(format!(
+                "{undone} passive {} taken back later in the search {} not listed.",
+                if undone == 1 { "change" } else { "changes" },
+                if undone == 1 { "is" } else { "are" },
+            ))
+            .small()
+            .color(MUTED),
+        )
+        .on_hover_text(
+            "A passive refunded and then taken again on the way to another (or taken and \
+             later refunded): the list shows only what changes in the end",
+        );
+    }
     egui::ScrollArea::vertical()
         .id_salt("optimizer-moves")
         .max_height(height)
@@ -927,6 +945,11 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                     for (at, m) in best.moves.iter().enumerate() {
                         // Items in the inventory above are not listed again.
                         if inventory.iter().any(|s| s.move_at == Some(at)) {
+                            continue;
+                        }
+                        // A refund the build ends up having again (and the
+                        // like) isn't part of what changes.
+                        if best.undone(at) {
                             continue;
                         }
                         ui.label(RichText::new(m.kind_label()).color(MUTED));
