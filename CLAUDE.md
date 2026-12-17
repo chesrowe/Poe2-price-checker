@@ -232,7 +232,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   script.json`. Start a new screen with a `tree` step to see what can be
   targeted. Check what holds with `expect_*` steps, `expect_state` (a JSON
   pointer into the `state` dump) above all, not by reading pictures;
-  `expect_log`, `config` (settings changed in the running app), `mock`
+  `expect_log`, `config` (settings changed in the running app), `pob_plan`
+  (a change to the PoB build's plan, as the editing windows will), `mock`
   (the stand-in answers 429s, challenge pages, errors, delays, no results)
   and `expect_requests` (what the app sent) cover the rest.
   **The suite:** `python scripts/harness_suite.py --out-dir <scratchpad>

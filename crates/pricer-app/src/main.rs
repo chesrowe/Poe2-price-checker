@@ -227,8 +227,9 @@ enum Command {
     },
     /// Edit the Path of Building build as PoB's own tabs do, without
     /// opening PoB: each change in turn, with what it does to the build's
-    /// numbers. Nothing is written without --save (the old file is kept in
-    /// the cache). A change is JSON: {"kind":"alloc","node":N},
+    /// numbers. Nothing is written to the build without --save (the old
+    /// file is kept in the cache): edits not saved are kept as the build's
+    /// plan, here and in the overlay, until saved or dropped (--drop). A change is JSON: {"kind":"alloc","node":N},
     /// {"kind":"dealloc","node":N}, {"kind":"config","var":"enemyIsBoss",
     /// "value":"Uber"}, {"kind":"gem","group":1,"gem":2,"level":20},
     /// {"kind":"group","group":1,"enabled":false}, {"kind":"equip","slot":
@@ -249,8 +250,12 @@ enum Command {
         /// With --save: even if the file changed while editing.
         #[arg(long, requires = "save")]
         anyway: bool,
+        /// Drop the plan on the build (edits not saved, kept between runs
+        /// and shared with the overlay) before any change.
+        #[arg(long, conflicts_with = "save")]
+        drop: bool,
         /// The changes, in order.
-        #[arg(required = true, value_name = "CHANGE")]
+        #[arg(required_unless_present = "drop", value_name = "CHANGE")]
         changes: Vec<String>,
     },
     /// Import your character into the Path of Building build, as PoB's
@@ -604,6 +609,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             skill,
             save,
             anyway,
+            drop,
             changes,
         }) => {
             let config = load_config(&config_path)?.config;
@@ -618,6 +624,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 &place,
                 &changes,
                 save.then_some(anyway),
+                drop,
             )?;
             Ok(ExitCode::SUCCESS)
         }

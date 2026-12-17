@@ -313,26 +313,43 @@ impl Calc {
             .loaded
             .as_ref()
             .is_some_and(|(p, t)| p == path && (*t == modified || self.edits.unsaved));
-        if self.edits.unsaved && !same && self.build.is_some() {
-            tracing::warn!(
-                build = %path.display(),
-                "another build loaded: the edits not saved are dropped"
-            );
+        // Another build: the plan on this one is kept for when it's back.
+        if self.edits.unsaved
+            && !same
+            && self.build.is_some()
+            && let Some((old, _)) = self.loaded.clone()
+            && let Err(e) = self.keep_plan(&old)
+        {
+            tracing::warn!(error = format!("{e:#}"), build = %old.display(), "keeping a plan");
         }
         if !current || self.build.is_none() {
             self.loaded = None;
             let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+            // A plan kept for this build comes back in its place, on the
+            // file as it was when the plan began (a save then sees an
+            // import since).
+            let plan = std::fs::read_to_string(self.plan_file(path)).ok();
+            let planned = plan.is_some();
+            let base = planned
+                .then(|| read_time(&self.plan_file(path).with_extension("base")))
+                .flatten();
             // Read here and sent whole: LuaJIT would open the path in the
             // ANSI code page, which can't name a folder like "Документы".
-            let xml = std::fs::read_to_string(path)
-                .with_context(|| format!("reading {}", path.display()))?;
+            let xml = match plan {
+                Some(xml) => xml,
+                None => std::fs::read_to_string(path)
+                    .with_context(|| format!("reading {}", path.display()))?,
+            };
             let v = self.ask(
-                json!({ "op": "load", "path": plain(path), "xml": xml, "name": name }),
+                json!({ "op": "load", "path": plain(path), "xml": xml, "name": name, "planned": planned }),
                 LOAD_TIMEOUT,
             )?;
             self.build = Some(serde_json::from_value(v).context("PoB's build answer")?);
-            self.loaded = Some((path.to_owned(), modified));
-            self.edits = Edits::default();
+            self.loaded = Some((path.to_owned(), base.unwrap_or(modified)));
+            self.edits = Edits {
+                unsaved: planned,
+                ..Edits::default()
+            };
         }
         self.build.as_ref().context("no build")
     }
@@ -524,6 +541,14 @@ impl Calc {
         let v = self.ask(request.take(), COMPARE_TIMEOUT)?;
         let edited: Edited = serde_json::from_value(v).context("PoB's edit answer")?;
         self.edits = edited.edits;
+        // Kept on disk at each step: the plan outlives the helper and the
+        // app until it's saved or dropped.
+        if self.edits.unsaved
+            && let Some((path, _)) = self.loaded.clone()
+            && let Err(e) = self.keep_plan(&path)
+        {
+            tracing::warn!(error = format!("{e:#}"), "keeping the plan");
+        }
         Ok(edited)
     }
 
@@ -552,10 +577,52 @@ impl Calc {
         let saved_at = std::fs::metadata(&path)
             .and_then(|m| m.modified())
             .with_context(|| format!("reading {}", path.display()))?;
+        let plan = self.plan_file(&path);
+        let _ = std::fs::remove_file(plan.with_extension("base"));
+        let _ = std::fs::remove_file(plan);
         self.loaded = Some((path, saved_at));
         self.build = serde_json::from_value(v.clone()).ok().or(self.build.take());
         self.edits = serde_json::from_value(v["edits"].clone()).unwrap_or_default();
         Ok(backup)
+    }
+
+    fn plan_file(&self, path: &Path) -> PathBuf {
+        plan_file(&self.calc_dir, path)
+    }
+
+    /// Keeps the loaded build's plan (PoB's text of it as edited) for the
+    /// next time `path` is loaded.
+    fn keep_plan(&mut self, path: &Path) -> Result<()> {
+        let v = self.ask(
+            json!({ "op": "save", "name": "plan", "plan": true }),
+            LOAD_TIMEOUT,
+        )?;
+        let xml = v["xml"].as_str().context("PoB wrote no build")?;
+        let file = self.plan_file(path);
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        }
+        files::write_replacing(&file, xml)?;
+        // The file the plan stands on, by its modified time when loaded.
+        if let Some((_, at)) = &self.loaded {
+            let since = at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            files::write_replacing(
+                &file.with_extension("base"),
+                &format!("{} {}", since.as_secs(), since.subsec_nanos()),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Drops the plan on the loaded build: the build as its file has it.
+    pub fn drop_plan(&mut self) -> Result<&CalcBuild> {
+        let (path, _) = self.loaded.clone().context("no build loaded")?;
+        let plan = self.plan_file(&path);
+        let _ = std::fs::remove_file(plan.with_extension("base"));
+        let _ = std::fs::remove_file(plan);
+        self.loaded = None;
+        self.edits = Edits::default();
+        self.load(&path)
     }
 
     /// Whether the helper still runs and can be used.
@@ -615,6 +682,30 @@ impl Job {
     }
 }
 
+/// Where the plan (edits not saved) on the build at `path` is kept, in
+/// PoB's settings folder `calc_dir` (never beside the build): written at
+/// each edit, read back whenever the build is loaded, removed when the
+/// plan is saved or dropped.
+fn plan_file(calc_dir: &Path, path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let key = pricer_net::account::character_hash(&path.to_string_lossy());
+    calc_dir.join("plans").join(format!("{key}.xml"))
+}
+
+/// Whether the build at `path` has a plan kept in `calc_dir`.
+pub fn has_plan(calc_dir: &Path, path: &Path) -> bool {
+    plan_file(calc_dir, path).is_file()
+}
+
+/// A modified time kept as `<secs> <nanos>`.
+fn read_time(path: &Path) -> Option<SystemTime> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut parts = text.split_whitespace();
+    let secs: u64 = parts.next()?.parse().ok()?;
+    let nanos: u32 = parts.next()?.parse().ok()?;
+    std::time::UNIX_EPOCH.checked_add(Duration::new(secs, nanos))
+}
+
 /// A failed start is tried again only after this long (or for another
 /// install folder), never in a loop.
 const RETRY_AFTER: Duration = Duration::from_secs(120);
@@ -624,6 +715,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(120);
 /// each answer is sent back with its panel's id.
 pub struct Service {
     jobs: std::sync::mpsc::Sender<Job>,
+    /// The loaded build has a plan (edits not saved): the import waits.
+    plan_open: Arc<std::sync::atomic::AtomicBool>,
     pub answers: Receiver<(u64, Result<CalcAnswer, String>)>,
     /// The Trader's answers, by its job's id.
     pub trader_answers: Receiver<(u64, Result<TraderAnswer, String>)>,
@@ -635,6 +728,8 @@ impl Service {
         let (jobs, rx) = channel::<Job>();
         let (tx, answers) = channel();
         let (trader_tx, trader_answers) = channel();
+        let plan_open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let planned = Arc::clone(&plan_open);
         std::thread::Builder::new()
             .name("pob-calc".into())
             .spawn(move || {
@@ -649,6 +744,10 @@ impl Service {
                         };
                         if let Some(ask) = &job.trader {
                             let result = run_trader(&mut calc, &mut memo, &job, ask, &start);
+                            planned.store(
+                                calc.as_ref().is_some_and(|c| c.edits().unsaved),
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
                             if let Err(e) = &result {
                                 tracing::warn!(error = %e, ask = ask.what(), "Path of Building's calculation");
                             }
@@ -664,6 +763,10 @@ impl Service {
                         if let Err(e) = &result {
                             tracing::warn!(error = %e, "Path of Building's calculation");
                         }
+                        planned.store(
+                            calc.as_ref().is_some_and(|c| c.edits().unsaved),
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
                         if job.item.is_some() {
                             if tx.send((job.id, result)).is_err() {
                                 return;
@@ -676,9 +779,16 @@ impl Service {
             .expect("starting the pob-calc thread");
         Service {
             jobs,
+            plan_open,
             answers,
             trader_answers,
         }
+    }
+
+    /// Whether the loaded build has a plan (edits not saved), as of the
+    /// last job done.
+    pub fn plan_open(&self) -> bool {
+        self.plan_open.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn ask(&self, job: Job) {
@@ -765,6 +875,11 @@ fn run_trader(
         TraderAsk::Gems => c.gems(main).map(TraderAnswer::Gems),
         TraderAsk::Equip { slot, item } => equip(c, &job.build, &job.calc_dir, slot, item)
             .map(|backup| TraderAnswer::Equipped { backup }),
+        TraderAsk::Edit(change) => c.edit(change, main).map(TraderAnswer::Edited),
+        TraderAsk::Undo => c.undo(main).map(TraderAnswer::Edited),
+        TraderAsk::Redo => c.redo(main).map(TraderAnswer::Edited),
+        TraderAsk::Save { anyway } => c.save(*anyway).map(|backup| TraderAnswer::Saved { backup }),
+        TraderAsk::DropPlan => c.drop_plan().cloned().map(TraderAnswer::Dropped),
     };
     if answer.is_err() && !c.alive() {
         *calc = None;
@@ -775,6 +890,10 @@ fn run_trader(
 /// PoB's "Import Item", saved: the build file replaced whole, its old text
 /// kept in the cache. Refused when PoB saved the file meanwhile.
 fn equip(c: &mut Calc, build: &Path, calc_dir: &Path, slot: &str, item: &str) -> Result<PathBuf> {
+    // Saving the build would save the plan with it.
+    if c.edits().unsaved {
+        bail!("the build has planned changes not saved: save or drop them first");
+    }
     let before =
         std::fs::read_to_string(build).with_context(|| format!("reading {}", build.display()))?;
     let modified = std::fs::metadata(build).and_then(|m| m.modified()).ok();
@@ -804,12 +923,28 @@ pub enum TraderAsk {
         options: SearchOptions,
     },
     /// A listing put in the build, and the build saved.
-    Equip { slot: String, item: String },
+    Equip {
+        slot: String,
+        item: String,
+    },
     /// The passives within this many points, and what each gives (the
     /// Next passives window's).
-    Passives { depth: u32 },
+    Passives {
+        depth: u32,
+    },
     /// The skill gem planner's numbers (the Support gems window's).
     Gems,
+    /// One change to the build in memory (a plan, until saved).
+    Edit(pricer_core::pob::Change),
+    Undo,
+    Redo,
+    /// The plan written to the build's file (`anyway`: over a file saved
+    /// meanwhile).
+    Save {
+        anyway: bool,
+    },
+    /// The plan dropped: the build as its file has it.
+    DropPlan,
 }
 
 impl TraderAsk {
@@ -818,6 +953,11 @@ impl TraderAsk {
         match self {
             TraderAsk::Passives { .. } => "Next passives",
             TraderAsk::Gems => "Support gems",
+            TraderAsk::Edit(_)
+            | TraderAsk::Undo
+            | TraderAsk::Redo
+            | TraderAsk::Save { .. }
+            | TraderAsk::DropPlan => "the build's plan",
             _ => "Trader",
         }
     }
@@ -834,6 +974,14 @@ pub enum TraderAnswer {
     Equipped {
         backup: PathBuf,
     },
+    /// An edit, undo or redo done: the build's facts after it.
+    Edited(Edited),
+    /// The plan saved; the build's old text kept here.
+    Saved {
+        backup: PathBuf,
+    },
+    /// The plan dropped: the build's facts as its file has them.
+    Dropped(CalcBuild),
 }
 
 /// Starts the helper if needed and loads the job's build: its facts.
@@ -1297,6 +1445,67 @@ mod tests {
         std::fs::write(&path, &made.xml).unwrap();
         let loaded = calc.load(&path).unwrap().clone();
         assert_eq!(loaded.life, made.build.life);
+    }
+
+    /// A plan (edits not saved) outlives the helper and a switch to another
+    /// build, and goes only when saved or dropped. Run by hand like the
+    /// tests above.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_keeps_a_plan_until_saved_or_dropped() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let a = builds.path().join("A.xml");
+        let b = builds.path().join("B.xml");
+        std::fs::copy(&fixture, &a).unwrap();
+        std::fs::copy(&fixture, &b).unwrap();
+        let original = std::fs::read(&a).unwrap();
+
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        let start = calc.load(&a).unwrap().clone();
+        let planned = calc.edit(&Change::Level { level: 1 }, None).unwrap();
+        assert!(planned.build.life < start.life);
+        assert!(has_plan(cache.path(), &a));
+        // Another build, then back: the plan with it.
+        let other = calc.load(&b).unwrap().clone();
+        assert_eq!(other.life, start.life);
+        assert!(!calc.edits().unsaved);
+        let back = calc.load(&a).unwrap().clone();
+        assert_eq!(back.life, planned.build.life);
+        assert!(calc.edits().unsaved);
+        drop(calc);
+
+        // A new helper (the app started again): the plan still.
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        assert_eq!(calc.load(&a).unwrap().life, planned.build.life);
+        assert!(calc.edits().unsaved);
+        assert_eq!(
+            std::fs::read(&a).unwrap(),
+            original,
+            "the file isn't touched"
+        );
+        // The file changed under the plan (an import): no save over it.
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&a, String::from_utf8(original.clone()).unwrap() + "\n").unwrap();
+        let err = calc.save(false).unwrap_err().to_string();
+        assert!(err.contains("was changed since it was loaded"), "{err}");
+        // Dropped: the file's build, and no plan left.
+        let dropped = calc.drop_plan().unwrap().clone();
+        assert_eq!(dropped.life, start.life);
+        assert!(!calc.edits().unsaved);
+        assert!(!has_plan(cache.path(), &a));
+        // Saved: in the file, and no plan left.
+        calc.edit(&Change::Level { level: 1 }, None).unwrap();
+        calc.save(false).unwrap();
+        assert!(!has_plan(cache.path(), &a));
+        let mut fresh = Calc::start(&pob, cache.path()).unwrap();
+        assert_eq!(fresh.load(&a).unwrap().life, planned.build.life);
+        assert!(!fresh.edits().unsaved);
     }
 
     /// Editing the loaded build in PoB's memory: passives, settings, gems,

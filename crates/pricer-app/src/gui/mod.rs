@@ -56,6 +56,10 @@ use worker::{Anchor, ToUi, Worker};
 
 /// Physical pixels between the cursor and the panel.
 /// The height, in points, the panel is laid out in (the window then fits it).
+/// The id bits of a save or drop of the build's plan (the panel's id
+/// beside; with [`crate::pob_calc::TRADER`], so no panel job replaces it).
+const PLAN: u64 = crate::pob_calc::TRADER | 1 << 59;
+
 const PANEL_ROOM: f32 = 4000.0;
 /// Where the idle panel waits.
 const IDLE_POS: i32 = -32_000;
@@ -184,6 +188,10 @@ struct Open {
     pob_saved: Option<String>,
     /// Path of Building's own calculation for the item, once asked.
     pob: Option<panel::PobCalc>,
+    /// The build compared with has a plan (edits not saved).
+    pob_plan: bool,
+    /// Why the last save or drop of that plan failed.
+    pob_plan_failed: Option<String>,
     /// A rare's first look (`triage`), worked out when it opens.
     triage: Option<pricer_core::triage::Triage>,
     /// What sits in its sockets, worked out when it opens; priced later.
@@ -1065,6 +1073,26 @@ impl App {
         }
     }
 
+    /// Asks the PoB helper to change the plan on the build in use (an
+    /// edit, undo or redo; a save or drop), for the panel `id`; false
+    /// with no build. The panel compares again once it's done.
+    fn ask_plan(&mut self, id: u64, ask: crate::pob_calc::TraderAsk) -> bool {
+        let config = self.config();
+        let Some(path) = self.pob.path().map(std::path::Path::to_owned) else {
+            return false;
+        };
+        self.calc.ask(crate::pob_calc::Job {
+            id: PLAN | id,
+            pob_dir: config.pob_dir.clone(),
+            calc_dir: self.paths.cache_dir.join("pob-calc"),
+            build: path,
+            item: None,
+            skill: config.pob_skill.clone(),
+            trader: Some(ask),
+        });
+        true
+    }
+
     /// The build follows the character playing: when the game's log says
     /// another character is playing, they are imported into their own
     /// build at once (made if they have none), not at the next due import.
@@ -1087,8 +1115,16 @@ impl App {
         let first = self.imported_for.is_none();
         self.imported_for.clone_from(&playing);
         let name = playing.unwrap_or_default();
-        let has_build = self.pob.theirs(&config.pob_build, &name).is_some();
+        let theirs = self.pob.theirs(&config.pob_build, &name).map(|t| t.0);
+        let has_build = theirs.is_some();
         if first && has_build {
+            return;
+        }
+        // Their build has a plan: the import waits until it's saved or
+        // dropped (Ches's choice), as the due import does.
+        if theirs
+            .is_some_and(|p| crate::pob_calc::has_plan(&self.paths.cache_dir.join("pob-calc"), &p))
+        {
             return;
         }
         tracing::info!(character = %name, has_build, "another character playing: importing them");
@@ -1105,6 +1141,9 @@ impl App {
             || self.preview.is_some()
             || config.contact().is_none()
             || !self.importer.due(config.pob_import_minutes)
+            // A plan open on the build: the import waits (it would bring
+            // the game's state in under it).
+            || self.calc.plan_open()
         {
             return;
         }
@@ -1179,6 +1218,9 @@ impl App {
                 .map(|(path, saved)| {
                     crate::pob::saved_note(path, saved, std::time::SystemTime::now())
                 });
+            open.pob_plan = self.pob.path().is_some_and(|p| {
+                crate::pob_calc::has_plan(&self.paths.cache_dir.join("pob-calc"), p)
+            });
             // And PoB's own calculation, for an item a slot of the build takes.
             let slotted = pricer_core::category::trade_category(item)
                 .is_some_and(|c| !pricer_core::pob::slots_for(c).is_empty());
@@ -1369,6 +1411,8 @@ impl App {
                                     signed_in: import_signed_in,
                                     busy: import_busy,
                                     failed: import_failed.clone(),
+                                    plan: open.pob_plan,
+                                    plan_failed: open.pob_plan_failed.clone(),
                                 },
                             },
                         )
@@ -1505,6 +1549,20 @@ impl App {
                 let waker = ctx.clone();
                 self.importer.import(req, move || waker.request_repaint());
             }
+            // The plan saved or dropped by the PoB helper; the panel asks
+            // again once it's done.
+            Some(action @ (Action::SavePlan | Action::DropPlan)) => {
+                open.pob_plan_failed = None;
+                let id = open.id;
+                self.ask_plan(
+                    id,
+                    if matches!(action, Action::SavePlan) {
+                        crate::pob_calc::TraderAsk::Save { anyway: false }
+                    } else {
+                        crate::pob_calc::TraderAsk::DropPlan
+                    },
+                );
+            }
             // Not signed in (a scripted run never is): the Settings, where
             // the sign-in is (drawn in the panel in a scripted run).
             Some(Action::ImportPob) => {
@@ -1621,6 +1679,8 @@ impl Open {
             yours: None,
             pob_saved: None,
             pob: None,
+            pob_plan: false,
+            pob_plan_failed: None,
             triage,
             sockets,
         }
@@ -1881,6 +1941,40 @@ impl eframe::App for App {
             ctx.data_mut(|d| d.insert_temp(egui::Id::unique(panel::FORCE_FILLER_TOOLTIP), true));
         }
         while let Ok((id, answer)) = self.calc.trader_answers.try_recv() {
+            if id & PLAN == PLAN {
+                use crate::pob_calc::TraderAnswer;
+                match &answer {
+                    Ok(TraderAnswer::Edited(e)) => tracing::info!(
+                        undo = e.edits.undo,
+                        unsaved = e.edits.unsaved,
+                        dps = ?e.build.dps,
+                        life = ?e.build.life,
+                        "the build's plan changed"
+                    ),
+                    Ok(TraderAnswer::Saved { backup }) => tracing::info!(
+                        backup = %backup.display(),
+                        "the build's plan saved"
+                    ),
+                    Ok(TraderAnswer::Dropped(b)) => {
+                        tracing::info!(dps = ?b.dps, life = ?b.life, "the build's plan dropped");
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %e, "the build's plan"),
+                }
+                // Done: the open panel compares again.
+                if let Some(open) = self.open.as_mut().filter(|o| o.id == id & !PLAN) {
+                    match answer {
+                        Ok(_) => {
+                            open.yours = None;
+                            open.pob_saved = None;
+                            open.pob = None;
+                            open.pob_plan_failed = None;
+                        }
+                        Err(e) => open.pob_plan_failed = Some(e),
+                    }
+                }
+                continue;
+            }
             if id & gems::GEMS != 0 {
                 self.gems.answered(id, answer);
             } else if id & passives::PASSIVES != 0 {

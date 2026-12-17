@@ -446,6 +446,7 @@ pub fn edit(
     place: &CalcPlace,
     changes: &[String],
     save: Option<bool>,
+    drop: bool,
 ) -> Result<()> {
     let path = match file {
         Some(f) => f.to_owned(),
@@ -473,9 +474,17 @@ pub fn edit(
         place.calc_dir.parent().unwrap_or(&place.calc_dir),
     )?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
-    let start = calc.load(&path)?.clone();
-    let main = start.skill_named(&place.skill);
+    let mut start = calc.load(&path)?.clone();
     println!("build: {}", path.display());
+    if calc.edits().unsaved {
+        if drop {
+            start = calc.drop_plan()?.clone();
+            println!("  the plan on it dropped");
+        } else {
+            println!("  with its plan (edits not saved; --drop drops it)");
+        }
+    }
+    let main = start.skill_named(&place.skill);
     let numbers = |b: &pob::CalcBuild| {
         let dps = match (b.dps, b.dps_stat.as_deref()) {
             (Some(v), Some(stat)) => format!("{} {stat}", pob::dps_number(v)),
@@ -509,7 +518,11 @@ pub fn edit(
         None => {
             let edits = calc.edits();
             if edits.unsaved {
-                println!("not saved (--save writes it): {} edits to undo", edits.undo);
+                println!(
+                    "not saved: kept as the build's plan (--save writes it, --drop drops it); \
+                     {} edits to undo",
+                    edits.undo
+                );
             }
         }
     }

@@ -1,0 +1,24 @@
+{
+  "about": "A plan on the PoB build (edits not saved): after an edit the panel says so and PoB's numbers include it; Drop plan takes it back to the build's file. Never saves (the build is the repo's fixture).",
+  "needs": ["pob"],
+  "steps": [
+    {"price": "../../fixtures/items/rare_ruby_ring.txt"},
+    {"wait": "ready"},
+    {"expect_log": "calculations are ready"},
+    {"expect_state": {"path": "/panel/pob/slots/0/slot", "equals": "Ring 1"}},
+    {"expect_state": {"path": "/panel/pob_plan", "equals": false}},
+    {"expect_no_text": "planned changes not saved"},
+    {"pob_plan": {"kind": "level", "level": 1}},
+    {"expect_log": "the build's plan changed"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/pob_plan", "equals": true}},
+    {"expect_state": {"path": "/panel/pob/slots/0/slot", "equals": "Ring 1"}},
+    {"expect_text": "planned changes not saved"},
+    {"shot": "pob-plan.png"},
+    {"click": "Drop plan"},
+    {"expect_log": "the build's plan dropped"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/pob_plan", "equals": false}},
+    {"expect_no_text": "planned changes not saved"}
+  ]
+}

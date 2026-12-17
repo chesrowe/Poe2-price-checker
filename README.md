@@ -892,10 +892,18 @@ do (allocate or unallocate a passive, a Configuration setting, a gem's
 level, quality or whether it's on, a skill group on or off, an item worn or
 taken off, the character's level), printing PoB's lines for what each
 change does; `"undo"` and `"redo"` step back and forward across them all.
-Nothing is written without `--save`; the old file is kept in the cache
-(`pob-calc\backups`), and a file changed meanwhile (PoB saved it, an
-import) isn't written over unless `--anyway`. The app's own windows for
-these come later.
+Nothing is written to the build without `--save`; the old file is kept in
+the cache (`pob-calc\backups`), and a file changed meanwhile (PoB saved it,
+an import) isn't written over unless `--anyway`. Changes not saved are the
+build's **plan**: kept (in the cache's `pob-calc\plans`) until saved or
+dropped (`--drop`), through a switch to another character's build and back,
+and through a restart. PoB's numbers everywhere in the app (the price
+panel, Next passives, Support gems, the Trader) include the plan, and the
+price panel says so under the build's gear, with **Save plan** and **Drop
+plan**. While a build has a plan, the automatic import leaves it alone
+("Import now" still imports into the file; saving the plan after that is
+refused unless forced), and the Trader's "Put in build" waits until it's
+saved or dropped. The app's own windows for making changes come later.
 `poe2-pricer pob --item item.txt --dps` prints the same in the terminal
 (`--skill "<name>"` for another of the build's skills).
 
