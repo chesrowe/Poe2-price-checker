@@ -1254,11 +1254,13 @@ fn next_list(
                 }
             })
             .response
-            .on_hover_text(
+            .on_hover_text(format!(
                 "Damage and defence: your skill's DPS and your effective hit pool. \
                  Below the line, any stat Path of Building counts that some passive \
-                 changes, such as Poison DPS or Bleed DPS.",
-            );
+                 changes, such as Poison DPS or Bleed DPS.{}",
+                info.missing_ailments_note()
+                    .map_or_else(String::new, |n| format!("\n\n{n}"))
+            ));
         if nx.by != before {
             nx.keep_rank = Some(nx.by.word().to_owned());
         }
@@ -1277,9 +1279,6 @@ fn next_list(
             ui.spinner();
         }
     });
-    if let Some(note) = info.missing_ailments_note() {
-        ui.label(RichText::new(note).color(MUTED).small());
-    }
     super::look::separator(ui);
     let list = passives::ranked(info, &nx.by, nx.small);
     if list.is_empty() {
@@ -1307,17 +1306,6 @@ fn next_list(
                     _ => ui.visuals().text_color(),
                 };
                 let row = ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("{}.", i + 1)).color(MUTED));
-                    let r = super::craft::stable(ui, ("pob-tree-next-show", id), |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(&n.name).color(colour).strong())
-                                .sense(Sense::click()),
-                        )
-                    });
-                    if r.on_hover_text("Show it on the tree").clicked() {
-                        pick = Some(Pick::Show(id));
-                    }
-                    ui.label(RichText::new(n.cost_text()).color(MUTED));
                     let r = super::craft::stable(ui, ("pob-tree-next-plan", id), |ui| {
                         ui.add_enabled(!working, egui::Button::new("Plan").small())
                     });
@@ -1333,6 +1321,17 @@ fn next_list(
                     {
                         pick = Some(Pick::Plan(id));
                     }
+                    ui.label(RichText::new(format!("{}.", i + 1)).color(MUTED));
+                    let r = super::craft::stable(ui, ("pob-tree-next-show", id), |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(&n.name).color(colour).strong())
+                                .sense(Sense::click()),
+                        )
+                    });
+                    if r.on_hover_text("Show it on the tree").clicked() {
+                        pick = Some(Pick::Show(id));
+                    }
+                    ui.label(RichText::new(n.cost_text()).color(MUTED));
                     for (text, good) in info.changes(n, &nx.by) {
                         ui.label(RichText::new(text).color(if good { RISING } else { BAD }));
                     }

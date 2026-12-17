@@ -14,7 +14,7 @@
     {"expect_state": {"path": "/pob_tree/next/small", "equals": true}},
     {"expect_state": {"path": "/pob_tree/next/listed/0/name", "exists": true}},
     {"shot": "passives.png"},
-    {"click": "Plan "},
+    {"click": {"role": "Button", "label": "Plan "}},
     {"expect_log": "the build's plan changed"},
     {"wait": "ready"},
     {"expect_state": {"path": "/pob_tree/planned", "equals": true}},

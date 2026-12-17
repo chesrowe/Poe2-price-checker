@@ -48,8 +48,10 @@ pub struct Skills {
     pub picked_skill: Option<String>,
     pub whose: Option<String>,
     pub mismatch: Option<String>,
-    /// The group shown (from 0).
+    /// The group shown (from 0), and whether one was clicked (until
+    /// then, the main skill's).
     selected: usize,
+    picked: bool,
     /// The gem search boxes (a gem for the group shown, a new group's
     /// first gem), and the label being typed.
     find: String,
@@ -79,6 +81,7 @@ impl Skills {
             whose: None,
             mismatch: None,
             selected: 0,
+            picked: false,
             find: String::new(),
             find_new: String::new(),
             label: None,
@@ -147,7 +150,7 @@ impl Skills {
         }
         self.info = Some(match answer {
             Ok(TraderAnswer::Skills(info)) => {
-                if self.selected >= info.groups.len() {
+                if !self.picked || self.selected >= info.groups.len() {
                     self.selected = info.groups.iter().position(|g| g.main).unwrap_or(0);
                 }
                 Ok(info)
@@ -239,7 +242,7 @@ pub fn window(
         .with_always_on_top()
         // The game keeps the keyboard (but while a box is typed in).
         .with_active(false)
-        .with_inner_size([1040.0, 760.0])
+        .with_inner_size([1180.0, 760.0])
         .with_min_inner_size(MIN_SIZE);
     let ((), hold) = super::title_bar::app_moved(ctx, || {
         ctx.show_viewport_immediate(
@@ -454,7 +457,9 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: 
                 put = super::gems::contents(ui, g, f32::INFINITY, editable);
             });
         let ui = &mut cols[0];
-        egui::ScrollArea::vertical()
+        // Both ways: a gem row wider than its half scrolls, never spills
+        // into the support gems beside it.
+        egui::ScrollArea::both()
             .id_salt("pob-skills-groups")
             .max_height(height)
             .auto_shrink([false, true])
@@ -462,6 +467,7 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: 
                 ui.label(RichText::new("Socket groups").strong());
                 if let Some(i) = group_list(ui, &info.groups, s.selected) {
                     s.selected = i;
+                    s.picked = true;
                     s.label = None;
                 }
                 super::look::separator(ui);
@@ -577,6 +583,7 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: 
                         replace: None,
                     });
                     s.selected = info.groups.len();
+                    s.picked = true;
                 }
             });
     });
