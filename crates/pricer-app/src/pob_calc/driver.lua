@@ -2855,7 +2855,27 @@ function ops.optimize(req)
 		ok = true, goals = goals, spare_points = spare, used_points = used,
 		level = b.characterLevel, edits = edit_state(),
 	})
-	if req.dry then return facts end
+	if req.dry then
+		-- The passives that can be asked for (always had).
+		local list = setmetatable({}, { __jsontype = "array" })
+		for id, node in pairs(b.spec.nodes) do
+			if PASSIVE_KINDS[node.type] and not node.ascendancyName and not node.isAttribute
+				and node.dn and node.dn ~= "" then
+				local stats = setmetatable({}, { __jsontype = "array" })
+				for _, line in ipairs(node.sd or {}) do stats[#stats + 1] = line end
+				list[#list + 1] = {
+					id = tonumber(id) or id, name = node.dn, kind = node.type,
+					alloc = node.alloc and true or false, stats = stats,
+				}
+			end
+		end
+		table.sort(list, function(x, y)
+			if x.name ~= y.name then return x.name < y.name end
+			return x.id < y.id
+		end)
+		facts.passives = list
+		return facts
+	end
 
 	local goal = tostring(req.goal or "damage")
 	local entry = power_of[goal]
@@ -3066,6 +3086,17 @@ function ops.optimize(req)
 	local notes = setmetatable({}, { __jsontype = "array" })
 	local character = tonumber(b.characterLevel) or 100
 	local allow_higher = req.higher_level and true or false
+	-- poe.ninja's prices, by unique name, and the most one may cost.
+	local prices = type(req.prices) == "table" and req.prices or {}
+	local budget = tonumber(req.budget) or 0
+	local function unique_title(u)
+		return u.item.title or u.name:match("^(.-),") or u.name
+	end
+	local function affordable(u)
+		if budget <= 0 then return true end
+		local price = tonumber(prices[unique_title(u)])
+		return price ~= nil and price <= budget
+	end
 
 	-- Support gems: each enabled support's place in the main skill's group.
 	local function gem_phase()
@@ -3198,7 +3229,7 @@ function ops.optimize(req)
 					local level = item.requirements and item.requirements.level or 0
 					local weapon_ok = not name:match("^Weapon") or not worn
 						or (worn.base and item.base and worn.base.type == item.base.type)
-					if weapon_ok and (allow_higher or level <= character)
+					if weapon_ok and (allow_higher or level <= character) and affordable(u)
 						and (not worn or worn.name ~= item.name)
 						and itemsTab:IsItemValidForSlot(item, name) then
 						local output = calc({ repSlotName = name, repItem = item })
@@ -3233,8 +3264,9 @@ function ops.optimize(req)
 			temp_items[id] = true
 			slot.selItemId = id
 			local worn = slots_saved[name] and itemsTab.items[slots_saved[name]]
-			record("item", string.format("%s in %s", best.u.name, name),
+			record("item", string.format("%s in %s", unique_title(best.u), name),
 				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name }, best_out)
+			moves[#moves].price = tonumber(prices[unique_title(best.u)])
 			if shortlist[name] then
 				for i, u in ipairs(shortlist[name]) do
 					if u == best.u then table.remove(shortlist[name], i) break end
@@ -3288,13 +3320,22 @@ function ops.optimize(req)
 	end
 	local start_alloc = {}
 	for id in pairs(spec.allocNodes) do start_alloc[id] = true end
+	-- Passives asked for: never refunded, taken first when not had.
+	local wanted, wanted_list = {}, {}
+	for _, id in ipairs(type(req.always) == "table" and req.always or {}) do
+		local node = spec.nodes[tonumber(id)]
+		if node and not wanted[node] then
+			wanted[node] = true
+			wanted_list[#wanted_list + 1] = node
+		end
+	end
 	-- The allocated passive that gives least, of those with nothing
 	-- hanging from them (a refund takes only it).
 	local function cheapest_leaf()
 		local best, best_out, best_score
 		for id, node in pairs(spec.allocNodes) do
 			if time_up() then break end
-			if start_alloc[id] and node.type ~= "ClassStart" and node.type ~= "AscendClassStart"
+			if start_alloc[id] and not wanted[node] and node.type ~= "ClassStart" and node.type ~= "AscendClassStart"
 				and node.type ~= "Socket" and not node.ascendancyName and node.isFreeAllocate == nil
 				and node.depends and #node.depends == 1 then
 				local output = calc({ removeNodes = { [node] = true } })
@@ -3306,13 +3347,73 @@ function ops.optimize(req)
 		end
 		return best, best_out
 	end
+	local points = math.max(0, math.floor(tonumber(req.points) or 0))
+	local respec = math.max(0, math.floor(tonumber(req.respec) or 0))
+	-- The passives asked for, each with the way to it, whatever it adds:
+	-- from the points to spend, then from refunds (the least giving
+	-- first) when those run out.
+	local function take_wanted()
+		for _, node in ipairs(wanted_list) do
+			if time_up() then break end
+			if not node.alloc then
+				local path = type(node.path) == "table" and node.path or {}
+				local cost = 0
+				for _, p in ipairs(path) do if not p.alloc then cost = cost + 1 end end
+				if cost == 0 then
+					notes[#notes + 1] = string.format("%s can't be reached from the tree as it is.", node.dn or "?")
+				else
+					local short_by = math.max(0, cost - points)
+					local refunds = {}
+					if short_by > 0 and short_by <= respec then
+						local on_path = {}
+						for _, p in ipairs(path) do on_path[p] = true end
+						for _ = 1, short_by do
+							local leaf, output = cheapest_leaf()
+							if not leaf or on_path[leaf] then break end
+							spec:DeallocNode(leaf)
+							tree_changed = true
+							refunds[#refunds + 1] = { node = leaf, output = output }
+						end
+					end
+					if #refunds < short_by then
+						-- Not enough: put back what was refunded for it.
+						for i = #refunds, 1, -1 do spec:AllocNode(refunds[i].node) end
+						if #refunds > 0 then spec:BuildAllDependsAndPaths() end
+						notes[#notes + 1] = string.format(
+							"Not enough points for %s (%d needed): allow more points or refunds.", node.dn or "?", cost)
+					else
+						for _, r in ipairs(refunds) do
+							moves[#moves + 1] = {
+								kind = "respec", text = "Refund " .. (r.node.dn or "?") .. " (to make room)",
+								change = { kind = "dealloc", node = tonumber(r.node.id) or r.node.id },
+								gain = gain_text(current, r.output), score_after = score(r.output),
+							}
+							current, current_score = r.output, score(r.output)
+						end
+						respec = respec - #refunds
+						points = points - (cost - #refunds)
+						spec:AllocNode(node)
+						tree_changed = true
+						local output = calc({})
+						if node.alloc and output then
+							local via = cost > 1 and string.format(" (+%d on the way)", cost - 1) or ""
+							record("passive", string.format("Allocate %s%s (always)", node.dn or "?", via),
+								{ kind = "alloc", node = tonumber(node.id) or node.id }, output, true)
+							moves[#moves].wanted = true
+						else
+							notes[#notes + 1] = string.format("%s couldn't be allocated.", node.dn or "?")
+						end
+					end
+				end
+			end
+		end
+		committed()
+	end
 	local function passive_phase()
 		if not req.passives then return false end
 		local improved = false
-		local points = math.max(0, math.floor(tonumber(req.points) or 0))
 		local depth_cap = math.max(1, math.min(tonumber(req.depth) or 6, 10))
 		if points > 0 and spend(points, depth_cap) > 0 then improved = true end
-		local respec = math.max(0, math.floor(tonumber(req.respec) or 0))
 		-- Refund the passives that give least, spend the points again, and
 		-- keep it only if the build comes out ahead; fewer if not.
 		local n = respec
@@ -3354,6 +3455,7 @@ function ops.optimize(req)
 
 	local ok, err = pcall(function()
 		local changed_tree = false
+		if #wanted_list > 0 then take_wanted() end
 		for round = 1, 3 do
 			if time_up() then break end
 			local g = gem_phase()

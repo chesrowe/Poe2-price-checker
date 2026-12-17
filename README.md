@@ -878,8 +878,22 @@ the app's other windows keep working, and it goes on with the window
 closed for as long as it takes (or until "Stop after" minutes). Its best
 so far shows as it goes; Stop keeps that. "Put in plan" makes every change
 in the build's plan, to look at in the other PoB windows and save or drop.
-It never buys or crafts anything: the uniques it names are PoB's, not
-priced. Optional hotkey: `optimizer_hotkey`.
+It never buys or crafts anything. Each unique it picks shows poe.ninja's
+price (its cheapest uncorrupted listing), with the total; tick "Uniques up
+to" and set a price to try only uniques poe.ninja prices at that or less
+(one it has no price for isn't tried then). "Passives to always have":
+find a passive by words in its name or text ("movement speed stealth") and
+add it; the search never refunds it, and takes it first (with the way to
+it) if it isn't allocated yet, whatever it adds. The list is kept for each
+build, and the budget too (`<cache>/pob-calc/optimizer.json`). Optional
+hotkey: `optimizer_hotkey`.
+
+The command line does the same without the overlay, on any system (a
+Linux box too, with a PoB copy in `pob_dir`): `poe2-pricer optimize --file
+<build.xml> --goal PoisonDPS --respec 5 --budget 50 --always "Silent Steps"`;
+`--find-passive "stealth"` lists the passives those words find, with their
+ids (small passives share names: give those by id), and `--prices
+<file>` / `--save-prices <file>` take poe.ninja's prices from or to a file.
 
 **Next passives (where to put your passive points):** beside the passive
 tree (untick "Next passives" to hide it), the passives your Path of Building build's tree can reach within a
@@ -1078,6 +1092,7 @@ poe2-pricer gems                        # the skill gem planner: supports ranked
 poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
 poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
 poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques and passives
+poe2-pricer optimize --budget 50 --always "Silent Steps"  # uniques up to 50 ex each; a passive always had
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)

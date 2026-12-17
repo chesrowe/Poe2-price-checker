@@ -970,6 +970,7 @@ impl App {
                 self.restart_now = asked;
             }
             ToUi::Shared(link) => self.build_win.shared(link),
+            ToUi::UniquePrices(prices) => self.optimizer.priced(prices),
             ToUi::ReleaseNotes(notes) => {
                 if let Some(Open {
                     content:
@@ -3114,6 +3115,11 @@ impl App {
                 (_, Some(_)) => {}
             }
         }
+        if self.optimizer.take_prices_ask() {
+            self.worker.unique_prices();
+        }
+        self.optimizer
+            .set_store(self.paths.cache_dir.join("pob-calc").join("optimizer.json"));
         for ask in self.optimizer.take_edits() {
             if self.ask_plan(optimizer::OPTIMIZER, ask) {
                 self.optimizer.editing += 1;

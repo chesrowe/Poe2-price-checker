@@ -115,6 +115,8 @@ pub enum ToUi {
     ReleaseNotes(Vec<pricer_core::update::Notes>),
     /// A build shared (the Build window's Share): its link, or why not.
     Shared(Result<String, String>),
+    /// poe.ninja's unique prices, for the build optimizer.
+    UniquePrices(Result<pricer_core::optimize::UniquePrices, String>),
     /// What run `run` of live alert `alert`'s socket said.
     Live {
         alert: u64,
@@ -707,6 +709,23 @@ impl Worker {
                 Err(e) => tracing::warn!(error = %e, "the build not shared"),
             }
             worker.send(ToUi::Shared(link));
+        });
+    }
+
+    /// poe.ninja's unique prices (each overview kept an hour), for the
+    /// build optimizer; they come back as [`ToUi::UniquePrices`].
+    pub fn unique_prices(self: &Arc<Self>) {
+        let pricer = match self.pricer() {
+            Ok(p) => p,
+            Err(e) => return self.send(ToUi::UniquePrices(Err(e))),
+        };
+        let worker = Arc::clone(self);
+        self.runtime.spawn(async move {
+            let result = pricer.unique_prices().await.map_err(|e| e.to_string());
+            if let Err(e) = &result {
+                tracing::warn!(error = %e, "no unique prices for the optimizer");
+            }
+            worker.send(ToUi::UniquePrices(result));
         });
     }
 

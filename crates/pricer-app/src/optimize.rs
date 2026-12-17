@@ -6,16 +6,78 @@
 
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use pricer_core::Config;
-use pricer_core::optimize::{OptimizeInfo, OptimizeRequest};
+use pricer_core::optimize::{OptimizeInfo, OptimizeRequest, PassiveChoice, UniquePrices};
 
 pub struct Request {
     pub config: Config,
     pub cache_dir: PathBuf,
     pub file: Option<PathBuf>,
     pub ask: OptimizeRequest,
+    /// Unique prices from a file, not poe.ninja.
+    pub prices: Option<PathBuf>,
+    pub save_prices: Option<PathBuf>,
+    /// Passives always had, by name or id.
+    pub always: Vec<String>,
+    /// Only list the passives these words find.
+    pub find_passive: Option<String>,
     pub json: bool,
+}
+
+/// The unique prices: from the file given, else poe.ninja (none, with a
+/// warning, if it can't be asked; an error if a budget needs them).
+fn unique_prices(req: &Request) -> Result<Option<UniquePrices>> {
+    if let Some(path) = &req.prices {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("can't read {}", path.display()))?;
+        return Ok(Some(serde_json::from_str(&text).with_context(|| {
+            format!("{} isn't a unique price list", path.display())
+        })?));
+    }
+    let asked = || -> Result<UniquePrices> {
+        let pricer = pricer_net::pricer::Pricer::new(
+            &req.config,
+            &req.cache_dir,
+            &crate::check::endpoints(),
+        )?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        Ok(runtime.block_on(pricer.unique_prices())?)
+    };
+    match asked() {
+        Ok(p) => Ok(Some(p)),
+        Err(e) if req.ask.budget > 0.0 => {
+            Err(e.context("a budget needs poe.ninja's unique prices"))
+        }
+        Err(e) => {
+            eprintln!("uniques not priced: {e:#}");
+            Ok(None)
+        }
+    }
+}
+
+/// The passives a name or id names: one id, or every node of a name
+/// (small passives share theirs).
+fn passives_named<'a>(list: &'a [PassiveChoice], asked: &str) -> Vec<&'a PassiveChoice> {
+    if let Ok(id) = asked.trim().parse::<u32>() {
+        return list.iter().filter(|p| p.id == id).collect();
+    }
+    list.iter()
+        .filter(|p| p.name.eq_ignore_ascii_case(asked.trim()))
+        .collect()
+}
+
+fn passive_line(p: &PassiveChoice) -> String {
+    format!(
+        "{:>6}  {:<32} {:<8} {}{}",
+        p.id,
+        p.name,
+        p.kind,
+        if p.alloc { "(allocated) " } else { "" },
+        p.stats.join("; ")
+    )
 }
 
 pub fn run(req: Request) -> Result<()> {
@@ -46,6 +108,48 @@ pub fn run(req: Request) -> Result<()> {
     if ask.points == u32::MAX {
         ask.points = facts.spare_points.unwrap_or(0);
     }
+    if let Some(words) = &req.find_passive {
+        let found: Vec<&PassiveChoice> =
+            facts.passives.iter().filter(|p| p.matches(words)).collect();
+        if found.is_empty() {
+            println!("no passive has {words:?}");
+        }
+        for p in found {
+            println!("{}", passive_line(p));
+        }
+        return Ok(());
+    }
+    for asked in &req.always {
+        let found = passives_named(&facts.passives, asked);
+        if found.is_empty() {
+            anyhow::bail!("the tree has no passive {asked:?} (find one with --find-passive)");
+        }
+        let notable: Vec<&&PassiveChoice> = found.iter().filter(|p| p.kind != "Normal").collect();
+        if found.len() > 1 && notable.len() != 1 {
+            let lines: Vec<String> = found.iter().map(|p| passive_line(p)).collect();
+            anyhow::bail!(
+                "{} passives are named {asked:?}; give one by its id:\n{}",
+                found.len(),
+                lines.join("\n")
+            );
+        }
+        let one = notable.first().map(|p| **p).unwrap_or(found[0]);
+        ask.always.push(one.id);
+    }
+    let mut priced = None;
+    if ask.items {
+        priced = unique_prices(&req)?;
+        if let Some(p) = &priced {
+            ask.prices = p.prices.clone();
+            if let Some(path) = &req.save_prices {
+                std::fs::write(path, serde_json::to_string_pretty(p)?)
+                    .with_context(|| format!("can't write {}", path.display()))?;
+            }
+            if ask.budget > 0.0 {
+                eprintln!("uniques up to {} each", p.show(ask.budget));
+            }
+        }
+    }
     eprintln!(
         "build: {}; {} for {}; {} passive points to spend, {} to refund",
         path.display(),
@@ -72,11 +176,11 @@ pub fn run(req: Request) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&info)?);
         return Ok(());
     }
-    print(&info);
+    print(&info, priced.as_ref());
     Ok(())
 }
 
-fn print(info: &OptimizeInfo) {
+fn print(info: &OptimizeInfo, priced: Option<&UniquePrices>) {
     println!(
         "PoB ran {} calculations in {:.0}s",
         info.tried, info.seconds
@@ -90,7 +194,25 @@ fn print(info: &OptimizeInfo) {
     }
     println!("changes, in order:");
     for m in &info.moves {
-        println!("  {:<12} {:<50} {}", m.kind_label(), m.text, m.gain);
+        let price = match (priced, m.kind.as_str()) {
+            (Some(p), "item") => m
+                .price
+                .map(|v| format!("  {}", p.show(v)))
+                .unwrap_or_else(|| "  no price".into()),
+            _ => String::new(),
+        };
+        println!("  {:<12} {:<50} {}{price}", m.kind_label(), m.text, m.gain);
+    }
+    if let Some(p) = priced {
+        let (cost, unpriced) = info.uniques_cost();
+        if cost > 0.0 || unpriced > 0 {
+            let more = if unpriced > 0 {
+                format!(" ({unpriced} without a price)")
+            } else {
+                String::new()
+            };
+            println!("uniques cost about {}{more}", p.show(cost));
+        }
     }
     for line in info.summary() {
         println!("{line}");

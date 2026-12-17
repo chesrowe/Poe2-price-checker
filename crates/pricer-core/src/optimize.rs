@@ -10,9 +10,13 @@
 //! This module holds the pure parts: what is asked, the answer, and how
 //! its numbers read.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
+use crate::ninja::ItemOverview;
 use crate::pob::{CalcBuild, CalcLine, Change, Edits, dps_number, thousands};
+use crate::price::{BIG_CURRENCY, Money, Rates};
 use crate::trader::StatChoice;
 
 /// What to search for, and what to search.
@@ -41,6 +45,19 @@ pub struct OptimizeRequest {
     /// Stop after this long, in seconds (0: when nothing gains, or when
     /// stopped).
     pub seconds: u32,
+    /// poe.ninja's price of each unique, by its name (in one currency:
+    /// [`UniquePrices::currency`]); each item move says its price.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prices: BTreeMap<String, f64>,
+    /// The most a unique may cost, in the prices' currency (0: any). With
+    /// a budget, a unique poe.ninja has no price for isn't tried.
+    #[serde(default)]
+    pub budget: f64,
+    /// Passives the build must have, by node id: kept from refunds, and
+    /// taken first (with the way to them) when not yet allocated, whatever
+    /// they add.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub always: Vec<u32>,
 }
 
 impl Default for OptimizeRequest {
@@ -57,6 +74,9 @@ impl Default for OptimizeRequest {
             keep_speed: true,
             higher_level: false,
             seconds: 0,
+            prices: BTreeMap::new(),
+            budget: 0.0,
+            always: Vec::new(),
         }
     }
 }
@@ -149,8 +169,118 @@ pub struct OptimizeInfo {
     pub stopped: bool,
     #[serde(default)]
     pub notes: Vec<String>,
+    /// The tree's passives (no attributes, no ascendancy), for picking
+    /// ones the build must always have.
+    #[serde(default)]
+    pub passives: Vec<PassiveChoice>,
     #[serde(flatten)]
     pub build: CalcBuild,
+}
+
+/// A passive that can be asked for ([`OptimizeRequest::always`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PassiveChoice {
+    pub id: u32,
+    pub name: String,
+    /// `Normal`, `Notable` or `Keystone`.
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub alloc: bool,
+    /// What it gives, as the tree says.
+    #[serde(default)]
+    pub stats: Vec<String>,
+}
+
+impl PassiveChoice {
+    /// Whether it answers a search: every word in its name or its stats.
+    pub fn matches(&self, words: &str) -> bool {
+        let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+        if words.is_empty() {
+            return false;
+        }
+        let text = format!("{} {}", self.name, self.stats.join(" ")).to_lowercase();
+        words.iter().all(|w| text.contains(w.as_str()))
+    }
+}
+
+/// poe.ninja's unique prices, as the optimizer is given them: the
+/// cheapest uncorrupted listing of each name, in one currency.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UniquePrices {
+    /// The trade site's id of the prices' currency (`exalted`).
+    pub currency: String,
+    /// How many of it one divine is worth, when known.
+    pub per_divine: Option<f64>,
+    pub prices: BTreeMap<String, f64>,
+}
+
+impl UniquePrices {
+    /// The uniques in poe.ninja's overviews, priced in `display` (in the
+    /// overviews' own currency if the rates can't convert).
+    pub fn from_overviews(
+        overviews: &[ItemOverview],
+        rates: Option<&Rates>,
+        display: &str,
+    ) -> UniquePrices {
+        let primary = overviews
+            .first()
+            .map(|o| o.core.primary.clone())
+            .unwrap_or_default();
+        let convert = |v: f64| -> Option<f64> {
+            let r = rates?;
+            Some(r.from_primary(v, display)?.amount)
+        };
+        let converts = rates.is_some_and(|r| r.from_primary(1.0, display).is_some());
+        let currency = if converts || primary.is_empty() {
+            display.to_owned()
+        } else {
+            primary.clone()
+        };
+        let mut prices = BTreeMap::new();
+        for line in overviews.iter().flat_map(|o| &o.lines) {
+            if line.corrupted == Some(true) || line.name.is_empty() || line.primary_value <= 0.0 {
+                continue;
+            }
+            let value = if converts {
+                match convert(line.primary_value) {
+                    Some(v) => v,
+                    None => continue,
+                }
+            } else {
+                line.primary_value
+            };
+            prices
+                .entry(line.name.clone())
+                .and_modify(|p: &mut f64| *p = p.min(value))
+                .or_insert(value);
+        }
+        let per_divine = rates.and_then(|r| {
+            let divine = r.to_primary(1.0, BIG_CURRENCY)?;
+            Some(r.from_primary(divine, &currency)?.amount)
+        });
+        UniquePrices {
+            currency,
+            per_divine,
+            prices,
+        }
+    }
+
+    /// `12 ex`, or in divines once it is worth one.
+    pub fn show(&self, amount: f64) -> String {
+        match self.per_divine {
+            Some(d) if d > 0.0 && amount >= d && self.currency != BIG_CURRENCY => Money {
+                amount: amount / d,
+                currency: BIG_CURRENCY.into(),
+            }
+            .to_string(),
+            _ => Money {
+                amount,
+                currency: self.currency.clone(),
+            }
+            .to_string(),
+        }
+    }
 }
 
 /// A build's numbers, before or after.
@@ -189,6 +319,13 @@ pub struct Move {
     pub gain: String,
     #[serde(default)]
     pub score_after: f64,
+    /// A unique's price, in the request's prices' currency (none: not
+    /// priced, or not an item).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<f64>,
+    /// A passive taken because it was asked for, not for what it adds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wanted: bool,
 }
 
 impl Move {
@@ -275,6 +412,14 @@ impl OptimizeInfo {
                 ehp_line(),
             ],
         }
+    }
+
+    /// What the uniques picked cost, added (those with a price), and how
+    /// many have none.
+    pub fn uniques_cost(&self) -> (f64, usize) {
+        let items = self.moves.iter().filter(|m| m.kind == "item");
+        let cost = items.clone().filter_map(|m| m.price).sum();
+        (cost, items.filter(|m| m.price.is_none()).count())
     }
 
     /// The edits that make every change, in order.
@@ -402,5 +547,57 @@ mod tests {
         assert!(!r.searches_anything());
         r.respec = 2;
         assert!(r.searches_anything());
+    }
+
+    #[test]
+    fn uniques_are_priced_at_their_cheapest_uncorrupted_listing() {
+        let rates: crate::ninja::ExchangeOverview = serde_json::from_str(
+            r#"{"core": {"primary": "exalted", "secondary": "divine", "items": [],
+                         "rates": {"divine": 0.01}},
+                "lines": [{"id": "divine", "primaryValue": 100}], "items": []}"#,
+        )
+        .unwrap();
+        let rates = Rates::from_overview(&rates).unwrap();
+        let uniques: ItemOverview = serde_json::from_str(
+            r#"{"core": {"primary": "exalted", "secondary": "divine", "items": [], "rates": {}},
+                "lines": [
+                  {"name": "Plaguefinger", "baseType": "Leather Gloves", "primaryValue": 12},
+                  {"name": "Plaguefinger", "baseType": "Leather Gloves", "primaryValue": 3,
+                   "corrupted": true},
+                  {"name": "Plaguefinger", "baseType": "Leather Gloves", "primaryValue": 9},
+                  {"name": "Mageblood", "baseType": "Heavy Belt", "primaryValue": 25000}
+                ]}"#,
+        )
+        .unwrap();
+        let p = UniquePrices::from_overviews(&[uniques], Some(&rates), "exalted");
+        assert_eq!(p.currency, "exalted");
+        assert_eq!(p.prices.get("Plaguefinger"), Some(&9.0));
+        assert_eq!(p.prices.get("Mageblood"), Some(&25000.0));
+        assert_eq!(p.per_divine, Some(100.0));
+        assert_eq!(p.show(9.0), "9 ex");
+        assert_eq!(p.show(25000.0), "250 div");
+    }
+
+    #[test]
+    fn a_passive_is_found_by_its_name_or_what_it_gives() {
+        let p = PassiveChoice {
+            id: 1,
+            name: "Shadow Dancing".into(),
+            kind: "Notable".into(),
+            alloc: false,
+            stats: vec!["10% increased Movement Speed while Stealthed".into()],
+        };
+        assert!(p.matches("movement stealth"));
+        assert!(p.matches("shadow"));
+        assert!(!p.matches("movement life"));
+        assert!(!p.matches("  "));
+    }
+
+    #[test]
+    fn the_uniques_picked_are_added_up() {
+        let mut info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
+        assert_eq!(info.uniques_cost(), (0.0, 1));
+        info.moves[1].price = Some(9.0);
+        assert_eq!(info.uniques_cost(), (9.0, 0));
     }
 }

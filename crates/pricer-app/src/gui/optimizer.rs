@@ -13,11 +13,15 @@
 //! changes; the answers come back through [`Optimizer::answered`] and
 //! [`Optimizer::event`].
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, Ui};
-use pricer_core::optimize::{OptimizeInfo, OptimizeRequest};
+use pricer_core::optimize::{OptimizeInfo, OptimizeRequest, UniquePrices};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+use super::craft::stable;
 
 use super::panel::{BAD, MUTED, RISING};
 use crate::pob_calc::{OptimizeEvent, TraderAnswer, TraderAsk};
@@ -29,6 +33,40 @@ pub const WINDOW_TITLE: &str = "Build optimizer";
 pub const OPTIMIZER: u64 = 1 << 50;
 
 pub const MIN_SIZE: [f32; 2] = [420.0, 360.0];
+
+/// What the window keeps between runs (`<cache>/pob-calc/optimizer.json`):
+/// each build's passives to always have, and the unique budget.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    /// Node ids, by the build file's path.
+    pub always: BTreeMap<String, Vec<u32>>,
+    /// The most a unique may cost (none: any).
+    pub budget: Option<f64>,
+}
+
+impl Kept {
+    fn read(path: &Path) -> Kept {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    fn write(&self, path: &Path) {
+        let done = serde_json::to_string_pretty(self)
+            .map_err(std::io::Error::other)
+            .and_then(|t| {
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(path, t)
+            });
+        if let Err(e) = done {
+            tracing::warn!(error = %e, "the optimizer's settings not kept");
+        }
+    }
+}
 
 /// A search: where it stands.
 pub enum Run {
@@ -77,6 +115,17 @@ pub struct Optimizer {
     pub failed: Option<String>,
     /// The changes were put in the plan.
     pub put_in: bool,
+    /// poe.ninja's unique prices (none: not asked yet).
+    prices: Option<Result<UniquePrices, String>>,
+    prices_asked: bool,
+    /// The unique budget is on, and what it is.
+    budget_on: bool,
+    budget: f64,
+    /// Where [`Kept`] is, and what it holds.
+    store: Option<PathBuf>,
+    kept: Kept,
+    /// The passive search's words.
+    find: String,
 }
 
 impl Optimizer {
@@ -107,7 +156,88 @@ impl Optimizer {
             editing: 0,
             failed: None,
             put_in: false,
+            prices: None,
+            prices_asked: false,
+            budget_on: false,
+            budget: 50.0,
+            store: None,
+            kept: Kept::default(),
+            find: String::new(),
         }
+    }
+
+    /// Where the window's settings are kept: read the first time.
+    pub fn set_store(&mut self, path: PathBuf) {
+        if self.store.is_some() {
+            return;
+        }
+        self.kept = Kept::read(&path);
+        if let Some(b) = self.kept.budget {
+            self.budget_on = true;
+            self.budget = b;
+        }
+        self.store = Some(path);
+    }
+
+    fn keep(&self) {
+        if let Some(path) = &self.store {
+            self.kept.write(path);
+        }
+    }
+
+    fn build_key(&self) -> Option<String> {
+        self.build_now.as_ref().map(|p| p.display().to_string())
+    }
+
+    /// The passives always had, for the build in use.
+    pub fn always(&self) -> Vec<u32> {
+        self.build_key()
+            .and_then(|k| self.kept.always.get(&k).cloned())
+            .unwrap_or_default()
+    }
+
+    fn set_always(&mut self, ids: Vec<u32>) {
+        let Some(key) = self.build_key() else {
+            return;
+        };
+        if ids.is_empty() {
+            self.kept.always.remove(&key);
+        } else {
+            self.kept.always.insert(key, ids);
+        }
+        self.keep();
+    }
+
+    /// Whether poe.ninja's unique prices are to be asked for now.
+    pub fn take_prices_ask(&mut self) -> bool {
+        if self.open && self.ask.items && self.prices.is_none() && !self.prices_asked {
+            self.prices_asked = true;
+            return true;
+        }
+        false
+    }
+
+    pub fn priced(&mut self, prices: Result<UniquePrices, String>) {
+        self.prices_asked = false;
+        self.prices = Some(prices);
+    }
+
+    fn priced_ok(&self) -> Option<&UniquePrices> {
+        self.prices.as_ref().and_then(|p| p.as_ref().ok())
+    }
+
+    /// The search as asked: the window's settings, the prices and budget,
+    /// the passives always had.
+    fn request(&self) -> OptimizeRequest {
+        let mut ask = self.ask.clone();
+        ask.always = self.always();
+        if ask.items
+            && let Some(p) = self.priced_ok()
+        {
+            ask.prices = p.prices.clone();
+            ask.budget = if self.budget_on { self.budget } else { 0.0 };
+        }
+        ask
     }
 
     pub fn configure(&mut self, config: &pricer_core::Config) {
@@ -254,6 +384,9 @@ impl Optimizer {
             "running": self.running(),
             "put_in": self.put_in,
             "failed": self.failed,
+            "always": self.always(),
+            "budget": if self.budget_on { Some(self.budget) } else { None },
+            "priced": self.priced_ok().map(|p| p.prices.len()),
         });
         if let Some(Ok(f)) = &self.facts {
             v["spare_points"] = json!(f.spare_points);
@@ -266,7 +399,12 @@ impl Optimizer {
             v["moves"] = json!(
                 best.moves
                     .iter()
-                    .map(|m| json!({ "kind": m.kind, "text": m.text, "gain": m.gain }))
+                    .map(|m| {
+                        json!({
+                            "kind": m.kind, "text": m.text, "gain": m.gain,
+                            "price": m.price, "wanted": m.wanted,
+                        })
+                    })
                     .collect::<Vec<_>>()
             );
             v["gain_pct"] = json!(best.gain_pct());
@@ -367,6 +505,10 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
                 ui.add(egui::DragValue::new(&mut o.ask.respec).range(0..=60));
             });
         }
+        if o.ask.items {
+            unique_prices(ui, o);
+        }
+        always(ui, o, facts);
         if let Some(what) = o.ask.keep_guards() {
             ui.horizontal(|ui| {
                 ui.label(format!("Keep at least this much {what}"));
@@ -395,6 +537,134 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
     });
     o.ask.keep = f64::from(o.keep_pct) / 100.0;
     o.ask.seconds = o.minutes * 60;
+}
+
+/// poe.ninja's prices for the uniques, and the budget.
+fn unique_prices(ui: &mut Ui, o: &mut Optimizer) {
+    ui.horizontal(|ui| {
+        let was = (o.budget_on, o.budget);
+        ui.checkbox(&mut o.budget_on, "Uniques up to")
+            .on_hover_text(
+                "Only uniques poe.ninja prices at this or less each (one it has no \
+                 price for isn't tried)",
+            );
+        let currency = o
+            .priced_ok()
+            .map(|p| p.currency.clone())
+            .unwrap_or_else(|| "exalted".into());
+        ui.add_enabled(
+            o.budget_on,
+            egui::DragValue::new(&mut o.budget)
+                .range(0.0..=1_000_000.0)
+                .speed(1.0)
+                .suffix(format!(" {currency}")),
+        );
+        if was != (o.budget_on, o.budget) {
+            o.kept.budget = o.budget_on.then_some(o.budget);
+            o.keep();
+        }
+        match &o.prices {
+            None => {
+                ui.spinner();
+                ui.label(
+                    RichText::new("prices from poe.ninja...")
+                        .small()
+                        .color(MUTED),
+                );
+            }
+            Some(Ok(p)) => {
+                ui.label(
+                    RichText::new(format!("{} uniques priced by poe.ninja", p.prices.len()))
+                        .small()
+                        .color(MUTED),
+                );
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new("no prices").small().color(BAD))
+                    .on_hover_text(e.as_str());
+                if stable(ui, "optimizer-prices-again", |ui| {
+                    ui.small_button("Try again")
+                })
+                .clicked()
+                {
+                    o.prices = None;
+                }
+            }
+        }
+    });
+}
+
+/// The passives to always have: kept from refunds, taken first.
+fn always(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
+    let mut ids = o.always();
+    let name = |id: u32| {
+        facts
+            .passives
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| format!("passive {id}"))
+    };
+    ui.label("Passives to always have (kept, or taken first, whatever they add):")
+        .on_hover_text(
+            "Never refunded, and taken with the way to them before anything else when \
+             not allocated yet",
+        );
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        if ids.is_empty() {
+            ui.label(RichText::new("none").small().color(MUTED));
+        }
+        let mut drop = None;
+        for id in &ids {
+            let r = stable(ui, ("optimizer-always", *id), |ui| {
+                ui.small_button(format!("{} ×", name(*id)))
+            });
+            if r.on_hover_text("Take it off the list").clicked() {
+                drop = Some(*id);
+            }
+        }
+        if let Some(id) = drop {
+            ids.retain(|x| *x != id);
+            changed = true;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("Find a passive");
+        ui.add(
+            egui::TextEdit::singleline(&mut o.find)
+                .hint_text("movement speed stealth")
+                .desired_width(200.0),
+        );
+    });
+    if o.find.trim().len() >= 3 {
+        let found: Vec<_> = facts
+            .passives
+            .iter()
+            .filter(|p| !ids.contains(&p.id) && p.matches(&o.find))
+            .take(10)
+            .collect();
+        if found.is_empty() {
+            ui.label(
+                RichText::new("No passive has those words.")
+                    .small()
+                    .color(MUTED),
+            );
+        }
+        for p in found {
+            let label = format!("+ {}{}", p.name, if p.alloc { " (allocated)" } else { "" });
+            let r = stable(ui, ("optimizer-find", p.id), |ui| ui.small_button(label));
+            if r.on_hover_text(p.stats.join("\n")).clicked() {
+                ids.push(p.id);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        // The passive found is on the list now: the search starts over.
+        o.find.clear();
+        o.set_always(ids);
+    }
 }
 
 fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
@@ -484,8 +754,9 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
         .max_height(height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
+            let priced = o.priced_ok().cloned();
             egui::Grid::new("optimizer-grid")
-                .num_columns(3)
+                .num_columns(4)
                 .spacing([10.0, 2.0])
                 .striped(true)
                 .show(ui, |ui| {
@@ -494,9 +765,30 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                         ui.label(&m.text);
                         let colour = if m.gain.starts_with('-') { BAD } else { RISING };
                         ui.label(RichText::new(&m.gain).color(colour));
+                        match (&priced, m.kind.as_str(), m.price) {
+                            (Some(p), "item", Some(v)) => ui.label(p.show(v)),
+                            (Some(_), "item", None) => {
+                                ui.label(RichText::new("no price").color(MUTED))
+                            }
+                            _ => ui.label(""),
+                        };
                         ui.end_row();
                     }
                 });
+            if let Some(p) = &priced {
+                let (cost, unpriced) = best.uniques_cost();
+                if cost > 0.0 {
+                    let more = if unpriced > 0 {
+                        format!(", {unpriced} without a price")
+                    } else {
+                        String::new()
+                    };
+                    ui.label(
+                        RichText::new(format!("The uniques cost about {}{more}.", p.show(cost)))
+                            .color(MUTED),
+                    );
+                }
+            }
             if !best.lines.is_empty() {
                 ui.add_space(6.0);
                 ui.label(RichText::new("All together, by Path of Building:").strong());
@@ -565,14 +857,18 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 }
             }
         } else if ui
-            .add_enabled(o.ask.searches_anything(), egui::Button::new("Start"))
+            .add_enabled(
+                o.ask.searches_anything()
+                    && !(o.ask.items && o.budget_on && o.priced_ok().is_none()),
+                egui::Button::new("Start"),
+            )
             .on_hover_text(
                 "Search for the changes that give the most; it goes on with this \
                  window closed",
             )
             .clicked()
         {
-            o.start = Some(o.ask.clone());
+            o.start = Some(o.request());
         }
     });
     super::look::separator(ui);

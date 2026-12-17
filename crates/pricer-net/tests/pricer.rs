@@ -1227,3 +1227,49 @@ async fn the_real_site_without_a_sign_in_is_refused_before_anything_is_sent() {
         .unwrap_err();
     assert!(e.to_string().contains("Path of Building import"), "{e}");
 }
+
+#[tokio::test]
+async fn the_optimizers_uniques_are_priced_in_the_display_currency() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    for (kind, body) in [
+        (
+            "UniqueWeapons",
+            fixture("http/ninja", "stash_unique_empty.json"),
+        ),
+        (
+            "UniqueArmours",
+            r#"{"core": {"primary": "divine", "secondary": "exalted", "items": [], "rates": {}},
+                "lines": [
+                  {"name": "Plaguefinger", "baseType": "Leather Gloves", "primaryValue": 0.01},
+                  {"name": "Plaguefinger", "baseType": "Leather Gloves", "primaryValue": 0.001,
+                   "corrupted": true}]}"#
+                .to_owned(),
+        ),
+        (
+            "UniqueAccessories",
+            r#"{"core": {"primary": "divine", "secondary": "exalted", "items": [], "rates": {}},
+                "lines": [{"name": "Mageblood", "baseType": "Heavy Belt", "primaryValue": 300}]}"#
+                .to_owned(),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(UNIQUES))
+            .and(query_param("type", kind))
+            .respond_with(json(body))
+            .expect(1)
+            .mount(&sites.ninja)
+            .await;
+    }
+    let pricer = sites.pricer().with_league("Early Access");
+    let prices = pricer.unique_prices().await.unwrap();
+    assert_eq!(prices.currency, "exalted");
+    assert!(
+        (prices.prices["Plaguefinger"] - 9.08).abs() < 0.01,
+        "{prices:?}"
+    );
+    assert_eq!(prices.show(prices.prices["Mageblood"]), "300 div");
+    // Asked again: every answer is kept.
+    let again = pricer.unique_prices().await.unwrap();
+    assert_eq!(again, prices);
+}
