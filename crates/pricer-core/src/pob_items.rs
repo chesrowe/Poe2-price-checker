@@ -350,37 +350,219 @@ pub fn set_range(text: &str, line: usize, range: f32) -> String {
     rejoin(text, out)
 }
 
-/// A unique's variants as PoB writes them (`Variant: ...` lines), and the
-/// one picked (`Selected Variant: n`, from 1); `None` without variants.
-pub fn variants(text: &str) -> Option<(Vec<String>, usize)> {
-    let names: Vec<String> = text
-        .lines()
-        .filter_map(|l| l.strip_prefix("Variant: "))
-        .map(str::to_owned)
-        .collect();
-    if names.is_empty() {
-        return None;
-    }
-    let picked = text
-        .lines()
-        .find_map(|l| l.strip_prefix("Selected Variant: "))
-        .and_then(|n| n.trim().parse::<usize>().ok())
-        .unwrap_or(names.len())
-        .clamp(1, names.len());
-    Some((names, picked))
+/// Which of a unique's variant picks PoB keeps, by the line it keeps it
+/// in: `Selected Variant`, `Selected Alt Variant` (`n` of 1 to 5: Alt,
+/// Alt Two...), `Selected Version`, or a group's `Selected Variant Group`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VariantKey {
+    Variant,
+    Alt(u8),
+    Version,
+    Group(u32),
 }
 
-/// The text with another variant picked (from 1).
-pub fn set_variant(text: &str, picked: usize) -> String {
+const ALT_WORDS: [&str; 5] = ["", " Two", " Three", " Four", " Five"];
+
+impl VariantKey {
+    /// The start of the line PoB keeps this pick in.
+    fn prefix(self) -> String {
+        match self {
+            VariantKey::Variant => "Selected Variant: ".to_owned(),
+            VariantKey::Alt(n) => format!(
+                "Selected Alt Variant{}: ",
+                ALT_WORDS[usize::from(n.clamp(1, 5)) - 1]
+            ),
+            VariantKey::Version => "Selected Version: ".to_owned(),
+            VariantKey::Group(g) => format!("Selected Variant Group: {g}="),
+        }
+    }
+}
+
+/// One of a unique's variant picks, as PoB's item editor offers it: what
+/// it's called, its options (each numbered from 1, as PoB numbers them),
+/// and the one picked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariantChoice {
+    pub key: VariantKey,
+    pub label: String,
+    pub options: Vec<(usize, String)>,
+    pub picked: usize,
+}
+
+impl VariantChoice {
+    /// The name of the option picked.
+    pub fn picked_name(&self) -> &str {
+        self.options
+            .iter()
+            .find(|(n, _)| *n == self.picked)
+            .map_or("?", |(_, name)| name.as_str())
+    }
+}
+
+/// The numbers in a `{tag:1,2}` mark of the line, if it has one.
+fn tag_numbers(line: &str, tag: &str) -> Option<Vec<usize>> {
+    let start = line.find(&format!("{{{tag}:"))? + tag.len() + 2;
+    let end = start + line[start..].find('}')?;
+    Some(
+        line[start..end]
+            .split(',')
+            .filter_map(|n| n.trim().parse().ok())
+            .collect(),
+    )
+}
+
+/// A unique's variant picks as PoB reads them from its text (Item.lua):
+/// - variants in groups (`{group:g}` lines): one pick per group, from
+///   the variants its lines name (`Selected Variant Group: g=v`; PoB
+///   ignores `Selected Variant` then);
+/// - else the variant (`Selected Variant`, the last when not named), and
+///   for an item with `Has Alt Variant` lines (and no versions) a second
+///   (third...) one;
+/// - and the version (`Selected Version`), for an item with versions.
+///
+/// Empty for an item without variants or versions.
+pub fn variant_choices(text: &str) -> Vec<VariantChoice> {
+    let lines: Vec<&str> = text.lines().collect();
+    let named = |prefix: &str| -> Vec<(usize, String)> {
+        lines
+            .iter()
+            .filter_map(|l| l.strip_prefix(prefix))
+            .map(|v| {
+                // PoB's older `{id}Name` form.
+                match v.strip_prefix('{').and_then(|r| r.split_once('}')) {
+                    Some((_, name)) if !name.is_empty() => name.to_owned(),
+                    _ => v.to_owned(),
+                }
+            })
+            .enumerate()
+            .map(|(i, name)| (i + 1, name))
+            .collect()
+    };
+    let picked_in = |prefix: &str| -> Option<usize> {
+        lines
+            .iter()
+            .find_map(|l| l.strip_prefix(prefix))
+            .and_then(|n| n.trim().parse().ok())
+    };
+    let variants = named("Variant: ");
+    let versions = named("Version: ");
+    // Each group's variants, in the order PoB numbers them.
+    let mut groups: std::collections::BTreeMap<u32, Vec<usize>> = Default::default();
+    for l in &lines {
+        let (Some(gs), Some(vs)) = (tag_numbers(l, "group"), tag_numbers(l, "variant")) else {
+            continue;
+        };
+        for g in gs {
+            let list = groups.entry(g as u32).or_default();
+            list.extend(
+                vs.iter()
+                    .copied()
+                    .filter(|v| (1..=variants.len()).contains(v)),
+            );
+        }
+    }
+    let mut out = Vec::new();
+    if !versions.is_empty() {
+        out.push(VariantChoice {
+            key: VariantKey::Version,
+            label: "Version".to_owned(),
+            picked: picked_in("Selected Version: ")
+                .unwrap_or(versions.len())
+                .clamp(1, versions.len()),
+            options: versions.clone(),
+        });
+    }
+    if variants.is_empty() {
+        return out;
+    }
+    if groups.values().any(|g| !g.is_empty()) {
+        // PoB's NormaliseVariantSelections: a group keeps its pick when
+        // it's one of its own and no group before took it; the rest take
+        // their first variant not taken.
+        let mut used = std::collections::HashSet::new();
+        let mut picks = std::collections::BTreeMap::new();
+        for (&g, list) in &groups {
+            let kept = picked_in(&VariantKey::Group(g).prefix())
+                .filter(|v| list.contains(v) && !used.contains(v));
+            if let Some(v) = kept {
+                used.insert(v);
+                picks.insert(g, v);
+            }
+        }
+        for (&g, list) in &groups {
+            if picks.contains_key(&g) || list.is_empty() {
+                continue;
+            }
+            if let Some(&v) = list.iter().filter(|v| !used.contains(*v)).min() {
+                used.insert(v);
+                picks.insert(g, v);
+            }
+        }
+        for (&g, list) in &groups {
+            let mut ids = list.clone();
+            ids.sort_unstable();
+            ids.dedup();
+            let Some(&picked) = picks.get(&g) else {
+                continue;
+            };
+            out.push(VariantChoice {
+                key: VariantKey::Group(g),
+                label: if groups.len() > 1 {
+                    format!("Variant {g}")
+                } else {
+                    "Variant".to_owned()
+                },
+                options: ids
+                    .iter()
+                    .map(|&v| (v, variants[v - 1].1.clone()))
+                    .collect(),
+                picked,
+            });
+        }
+        return out;
+    }
+    let n = variants.len();
+    out.push(VariantChoice {
+        key: VariantKey::Variant,
+        label: "Variant".to_owned(),
+        options: variants.clone(),
+        picked: picked_in("Selected Variant: ").unwrap_or(n).clamp(1, n),
+    });
+    if versions.is_empty() {
+        for (i, word) in ALT_WORDS.iter().enumerate() {
+            let has = lines
+                .iter()
+                .any(|l| l.trim() == format!("Has Alt Variant{word}: true"));
+            if !has {
+                // PoB reads each only with the one before it.
+                break;
+            }
+            let key = VariantKey::Alt(i as u8 + 1);
+            out.push(VariantChoice {
+                key,
+                label: format!("Variant {}", i + 2),
+                options: variants.clone(),
+                picked: picked_in(&key.prefix()).unwrap_or(n).clamp(1, n),
+            });
+        }
+    }
+    out
+}
+
+/// The text with this pick (numbered from 1) kept in the line PoB reads
+/// it from.
+pub fn set_variant_choice(text: &str, key: VariantKey, picked: usize) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
-    let line = format!("Selected Variant: {picked}");
-    match lines
-        .iter()
-        .position(|l| l.starts_with("Selected Variant: "))
-    {
+    let prefix = key.prefix();
+    let line = format!("{prefix}{picked}");
+    match lines.iter().position(|l| l.starts_with(&prefix)) {
         Some(i) => lines[i] = line,
         None => {
-            let last = lines.iter().rposition(|l| l.starts_with("Variant: "));
+            let last = lines.iter().rposition(|l| {
+                ["Variant: ", "Version: ", "Selected ", "Has Alt Variant"]
+                    .iter()
+                    .any(|p| l.starts_with(p))
+            });
             lines.insert(last.map_or(lines.len(), |i| i + 1), line);
         }
     }
@@ -456,13 +638,114 @@ mod socket_tests {
 
     #[test]
     fn variants_are_read_and_picked() {
+        let choices = variant_choices(KNIFE);
+        assert_eq!(choices.len(), 1, "{choices:?}");
+        assert_eq!(choices[0].key, VariantKey::Variant);
         assert_eq!(
-            variants(KNIFE),
-            Some((vec!["Old".to_owned(), "Current".to_owned()], 2))
+            choices[0].options,
+            [(1, "Old".to_owned()), (2, "Current".to_owned())]
         );
-        let old = set_variant(KNIFE, 1);
-        assert_eq!(variants(&old).unwrap().1, 1);
-        assert_eq!(variants("Rarity: RARE\nA\nB"), None);
+        assert_eq!(choices[0].picked_name(), "Current");
+        let old = set_variant_choice(KNIFE, VariantKey::Variant, 1);
+        assert_eq!(variant_choices(&old)[0].picked, 1);
+        assert!(variant_choices("Rarity: RARE\nA\nB").is_empty());
+        // Not named: the last, as PoB has it.
+        let unnamed = KNIFE.replace("Selected Variant: 2\n", "");
+        assert_eq!(variant_choices(&unnamed)[0].picked, 2);
+        let picked = set_variant_choice(&unnamed, VariantKey::Variant, 1);
+        assert!(
+            picked.contains("Variant: Current\nSelected Variant: 1\nQuality"),
+            "{picked}"
+        );
+    }
+
+    /// Atziri's Splendour as PoB writes it: grouped variants (PoB keeps
+    /// one pick per group, `Selected Variant Group: g=v`, and ignores
+    /// `Selected Variant`). Eighth audit, finding 1.
+    const SPLENDOUR: &str = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\n\
+        Variant: Helmet\nVariant: Gloves\nVariant: Boots\nVariant: Shield\n\
+        Variant: Armour/Evasion/Energy Shield\nVariant: Armour\nVariant: Evasion\n\
+        Variant: Energy Shield\nVariant: Armour/Evasion\nVariant: Armour/Energy Shield\n\
+        Variant: Evasion/Energy Shield\nSelected Variant Group: 1=2\nSelected Variant Group: 2=6\n\
+        Sockets: S S\nRune: None\nRune: None\nImplicits: 1\n+1 to Level of all Corrupted Skill Gems\n\
+        {variant:3}{group:1}This item gains bonuses from Socketed Soul Cores as though it was also Boots\n\
+        {variant:2}{group:1}This item gains bonuses from Socketed Soul Cores as though it was also Gloves\n\
+        {variant:1}{group:1}This item gains bonuses from Socketed Soul Cores as though it was also a Helmet\n\
+        {variant:4}{group:1}This item gains bonuses from Socketed Soul Cores as though it was also a Shield\n\
+        {variant:6}{group:2}(200-300)% increased Armour\n\
+        {variant:7}{group:2}(200-300)% increased Evasion Rating\n\
+        {variant:5}{group:2}(80-120)% increased Armour, Evasion and Energy Shield";
+
+    #[test]
+    fn a_grouped_uniques_variants_are_shown_as_pob_picks_them() {
+        // PoB's picks are Gloves (group 1) and Armour (group 2): the
+        // picker showed the last variant, and picking one wrote a line
+        // PoB doesn't read for such an item.
+        let choices = variant_choices(SPLENDOUR);
+        let shown: Vec<_> = choices
+            .iter()
+            .map(|c| (c.key, c.picked_name().to_owned()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (VariantKey::Group(1), "Gloves".to_owned()),
+                (VariantKey::Group(2), "Armour".to_owned())
+            ]
+        );
+        // Each group offers its own variants.
+        assert_eq!(
+            choices[0].options.iter().map(|o| o.0).collect::<Vec<_>>(),
+            [1, 2, 3, 4]
+        );
+        assert_eq!(
+            choices[1].options.iter().map(|o| o.0).collect::<Vec<_>>(),
+            [5, 6, 7]
+        );
+        // Picking writes the group's line, which PoB reads.
+        let boots = set_variant_choice(SPLENDOUR, VariantKey::Group(1), 3);
+        assert!(boots.contains("Selected Variant Group: 1=3\n"), "{boots}");
+        assert!(!boots.contains("Selected Variant: "), "{boots}");
+        assert_eq!(variant_choices(&boots)[0].picked_name(), "Boots");
+        // A group without a pick takes its first variant, as PoB's does.
+        let unpicked = SPLENDOUR.replace("Selected Variant Group: 2=6\n", "");
+        assert_eq!(
+            variant_choices(&unpicked)[1].picked_name(),
+            "Armour/Evasion/Energy Shield"
+        );
+    }
+
+    /// A unique with a second variant pick (`Has Alt Variant`), and one
+    /// with versions: PoB keeps each pick in its own line, and the picker
+    /// offered only the first variant. Eighth audit, finding 1.
+    #[test]
+    fn alt_variants_and_versions_are_picks_of_their_own() {
+        let belt = "Rarity: UNIQUE\nX\nUtility Belt\nVariant: A\nVariant: B\nVariant: C\n\
+            Has Alt Variant: true\nHas Alt Variant Two: true\nSelected Variant: 1\n\
+            Selected Alt Variant: 2\n{variant:1}+1 to a\n{variant:2}+1 to b";
+        let choices = variant_choices(belt);
+        let keys: Vec<_> = choices.iter().map(|c| (c.key, c.picked)).collect();
+        assert_eq!(
+            keys,
+            [
+                (VariantKey::Variant, 1),
+                (VariantKey::Alt(1), 2),
+                (VariantKey::Alt(2), 3)
+            ]
+        );
+        let third = set_variant_choice(belt, VariantKey::Alt(2), 1);
+        assert!(third.contains("Selected Alt Variant Two: 1"), "{third}");
+        assert_eq!(variant_choices(&third)[2].picked, 1);
+        assert_eq!(variant_choices(&third)[1].picked, 2);
+
+        let idol = "Rarity: UNIQUE\nIdol of Uldurn\nCrimson Amulet\nVersion: Pre 0.5.0\n\
+            Version: Current\nSelected Version: 1\nImplicits: 1\n{version:2}(10-15)% increased Spirit";
+        let choices = variant_choices(idol);
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].key, VariantKey::Version);
+        assert_eq!(choices[0].picked_name(), "Pre 0.5.0");
+        let now = set_variant_choice(idol, VariantKey::Version, 2);
+        assert!(now.contains("Selected Version: 2\n"), "{now}");
     }
 
     #[test]

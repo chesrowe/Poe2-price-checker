@@ -877,7 +877,8 @@ out of the build's items. Each line with a roll range gets a slider (where
 in its range it rolled, as PoB's range sliders), and "Add a modifier from
 Path of Building's list" offers PoB's prefixes, suffixes, essences,
 desecrated and rune-influenced mods for the item, found by words; Add puts
-one into the text. A unique with variants gets PoB's variant list, and the item's
+one into the text. A unique with variants gets PoB's variant lists (one per
+pick PoB keeps: a second variant, each group's, its version), and the item's
 sockets (as many as its base can have, + and -) each pick a rune, soul
 core or idol from PoB's list for that item. Each
 change is a plan, as in the Skills window: every PoB number in the app
