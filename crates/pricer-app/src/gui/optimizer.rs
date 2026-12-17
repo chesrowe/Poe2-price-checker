@@ -136,6 +136,8 @@ pub struct Optimizer {
     gear_stale: bool,
     /// What it wore when the last search started.
     run_gear: Option<ItemsInfo>,
+    /// A rare of the search's to price check (the game's text for it).
+    price_check: Option<String>,
 }
 
 impl Optimizer {
@@ -178,7 +180,13 @@ impl Optimizer {
             asking_gear: None,
             gear_stale: false,
             run_gear: None,
+            price_check: None,
         }
+    }
+
+    /// A rare to price check in the panel (its search finds ones like it).
+    pub fn take_price_check(&mut self) -> Option<String> {
+        self.price_check.take()
     }
 
     /// The search's tree, to show in the passive tree window.
@@ -434,6 +442,7 @@ impl Optimizer {
             "respec": self.ask.respec,
             "gems": self.ask.gems,
             "items": self.ask.items,
+            "rares": self.ask.rares,
             "anoints": self.ask.anoints,
             "jewels": self.ask.jewels,
             "socketables": self.ask.socketables,
@@ -461,6 +470,7 @@ impl Optimizer {
                         json!({
                             "kind": m.kind, "text": m.text, "gain": m.gain,
                             "price": m.price, "wanted": m.wanted,
+                            "mods": m.rare.as_ref().map(|r| r.lines().collect::<Vec<_>>()),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -560,6 +570,11 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
             ui.label("Change:");
             ui.checkbox(&mut o.ask.gems, "Support gems");
             ui.checkbox(&mut o.ask.items, "Uniques");
+            ui.checkbox(&mut o.ask.rares, "Rares").on_hover_text(
+                "Rare items made for each slot: the base's own mods (ones that can roll \
+                 together, three prefixes and three suffixes), at the best tiers your level \
+                 can wear, rolled mid-range",
+            );
             ui.checkbox(&mut o.ask.anoints, "Anoints")
                 .on_hover_text("The notables the game's anoint recipes give, on your amulet");
             ui.checkbox(&mut o.ask.jewels, "Jewels").on_hover_text(
@@ -895,8 +910,9 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 .striped(true)
                 .show(ui, |ui| {
                     for (at, m) in best.moves.iter().enumerate() {
-                        // Items in the inventory above are not listed again.
-                        if inventory.iter().any(|s| s.move_at == Some(at)) {
+                        // Items in the inventory above are not listed again
+                        // (rares are: their mods and price check).
+                        if m.rare.is_none() && inventory.iter().any(|s| s.move_at == Some(at)) {
                             continue;
                         }
                         ui.label(RichText::new(m.kind_label()).color(MUTED));
@@ -905,6 +921,25 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                                 ui.horizontal(|ui| {
                                     super::gem_icons::show(ui, name, super::skills::ICON);
                                     ui.label(&m.text);
+                                });
+                            }
+                            _ if m.rare.is_some() => {
+                                let rare = m.rare.as_ref().expect("checked");
+                                ui.vertical(|ui| {
+                                    ui.label(&m.text);
+                                    for line in rare.lines() {
+                                        ui.label(RichText::new(line).small().color(MUTED));
+                                    }
+                                    if ui
+                                        .small_button("Price check")
+                                        .on_hover_text(
+                                            "Price a rare like this on the trade site, in the \
+                                             price panel (its search can be opened there)",
+                                        )
+                                        .clicked()
+                                    {
+                                        o.price_check = Some(rare.game_text());
+                                    }
                                 });
                             }
                             _ => {

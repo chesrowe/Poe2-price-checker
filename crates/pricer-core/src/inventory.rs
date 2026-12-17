@@ -314,6 +314,7 @@ mod tests {
             score_after: 0.0,
             price: None,
             wanted: false,
+            rare: None,
         }
     }
 
@@ -408,6 +409,7 @@ mod tests {
             score_after: 0.0,
             price: None,
             wanted: false,
+            rare: None,
         };
         let s = slots(Some(&gear), &[edit(1)]);
         assert_eq!(s[0].move_at, Some(0));
@@ -415,6 +417,27 @@ mod tests {
         assert_eq!(new.sockets[0].name.as_deref(), Some("Desert Rune"));
         // An item not worn: nowhere.
         assert!(slots(Some(&gear), &[edit(9)])[0].new.is_none());
+    }
+
+    #[test]
+    fn a_rare_the_search_made_shows_in_its_slot() {
+        let mut m = add_unique("x", "Ring 1");
+        m.kind = "rare".into();
+        m.change = Change::AddItem {
+            item: NewItem::Text {
+                item: "Rarity: RARE\nOptimizer's Pick\nRuby Ring\nItem Level: 46\n".into(),
+            },
+            wear: true,
+            slot: Some("Ring 1".into()),
+            active: false,
+        };
+        let slots = slots(None, &[m]);
+        let ring = slots.iter().find(|s| s.place.slot == "Ring 1").unwrap();
+        let new = ring.new.as_ref().unwrap();
+        assert_eq!(new.name, "Optimizer's Pick");
+        assert_eq!(new.base.as_deref(), Some("Ruby Ring"));
+        assert_eq!(new.rarity.as_deref(), Some("RARE"));
+        assert_eq!(ring.move_at, Some(0));
     }
 
     #[test]

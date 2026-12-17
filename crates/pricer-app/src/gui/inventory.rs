@@ -16,6 +16,8 @@ use super::panel::{BAD, MUTED, RISING};
 pub const SCALE: f32 = 0.4;
 
 const PANEL_FILL: Color32 = Color32::from_rgb(24, 22, 20);
+/// A mod line, in the blue the game writes them in.
+const MOD_TEXT: Color32 = Color32::from_rgb(136, 136, 255);
 const SLOT_FILL: Color32 = Color32::from_rgb(12, 11, 10);
 const SLOT_EDGE: Color32 = Color32::from_rgb(110, 90, 55);
 const NEW_TINT: Color32 = Color32::from_rgba_premultiplied(20, 60, 20, 90);
@@ -224,6 +226,11 @@ fn tooltip(ui: &mut Ui, slot: &Slot, moves: &[Move], priced: Option<&UniquePrice
     };
     describe(ui, item);
     if let Some(m) = slot.move_at.and_then(|at| moves.get(at)) {
+        if let Some(rare) = &m.rare {
+            for line in rare.lines() {
+                ui.label(RichText::new(line).color(MOD_TEXT));
+            }
+        }
         let colour = if m.gain.starts_with('-') { BAD } else { RISING };
         ui.label(RichText::new(format!("The search puts it on: {}", m.gain)).color(colour));
         if let (Some(p), Some(v)) = (priced, m.price) {

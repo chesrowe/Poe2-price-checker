@@ -392,9 +392,16 @@ enum Command {
         /// Leave support gems as they are.
         #[arg(long)]
         no_gems: bool,
-        /// Leave items as they are.
+        /// Leave items as they are (no uniques tried).
         #[arg(long)]
         no_items: bool,
+        /// Try no rare items.
+        #[arg(long)]
+        no_rares: bool,
+        /// Try only these kinds of change (repeat for more): gems, uniques,
+        /// rares, anoints, jewels, socketables, flasks, passives.
+        #[arg(long, value_name = "KIND", value_parser = ["gems", "uniques", "rares", "anoints", "jewels", "socketables", "flasks", "passives"])]
+        only: Vec<String>,
         /// Passive points to spend (default: those PoB counts unspent).
         #[arg(long)]
         points: Option<u32>,
@@ -865,6 +872,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             skill,
             no_gems,
             no_items,
+            no_rares,
+            only,
             points,
             respec,
             keep,
@@ -884,11 +893,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
             if let Some(skill) = skill {
                 config.pob_skill = skill;
             }
+            let kind = |k: &str| only.is_empty() || only.iter().any(|o| o == k);
             let ask = pricer_core::optimize::OptimizeRequest {
                 goal,
-                gems: !no_gems,
-                items: !no_items,
-                passives: true,
+                gems: !no_gems && kind("gems"),
+                items: !no_items && kind("uniques"),
+                rares: !no_rares && kind("rares"),
+                anoints: kind("anoints"),
+                jewels: kind("jewels"),
+                socketables: kind("socketables"),
+                flasks: kind("flasks"),
+                passives: kind("passives"),
                 // u32::MAX: PoB's count of points unspent.
                 points: points.unwrap_or(u32::MAX),
                 respec,

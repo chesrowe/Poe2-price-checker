@@ -3269,6 +3269,9 @@ impl App {
         if self.optimizer.take_prices_ask() {
             self.worker.unique_prices();
         }
+        if let Some(text) = self.optimizer.take_price_check() {
+            self.price_text(text);
+        }
         self.optimizer
             .set_store(self.paths.cache_dir.join("pob-calc").join("optimizer.json"));
         for ask in self.optimizer.take_edits() {

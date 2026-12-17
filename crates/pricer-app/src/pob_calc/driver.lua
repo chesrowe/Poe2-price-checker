@@ -3875,6 +3875,286 @@ function ops.optimize(req)
 		return improved
 	end
 
+	-- Rare items: for each slot, the bases a rare can be on (the one worn,
+	-- and the best of each kind the character can wear), each filled one
+	-- mod at a time with the base's own prefixes and suffixes (three of
+	-- each, one of a family, as the game rolls them), each at the highest
+	-- tier the character can wear (an item asks for 80% of its highest
+	-- mod's level), rolled mid-range. What's added first is what the build
+	-- is short of (resistances, attributes... that must not drop), then
+	-- what gains most. The best rare of a slot is worn if it beats what's
+	-- there.
+	local RARE_ROLL = 0.5
+	local rare_tier_cap = allow_higher and 1000 or math.floor((character + 1) / 0.8 - 1e-9)
+	-- How far a build is from what mustn't get worse (0: nowhere).
+	local function shortfall(output)
+		local v = 0
+		for _, a in ipairs(OPT_ATTRS) do v = v + math.max(0, short(output, a) - short0[a]) end
+		if keep_resists then
+			for _, r in ipairs(OPT_RESISTS) do v = v + math.max(0, resist0[r] - 0.5 - (tonumber(output[r]) or 0)) end
+		end
+		if keep_speed and speed0 then
+			v = v + 100 * math.max(0, speed0 - 1e-6 - (tonumber(output.EffectiveMovementSpeedMod) or speed0))
+		end
+		if keep_mana then
+			local secs = mana_seconds(output)
+			if mana_seconds0 == nil then
+				if secs ~= nil then v = v + 1 + -mana_net(output) end
+			elseif secs ~= nil then
+				v = v + math.max(0, mana_seconds0 - 0.05 - secs)
+			end
+		end
+		if keep > 0 then
+			if goal == "defence" then
+				if dps0 > 0 then v = v + 100 * math.max(0, keep - dps_of(output) / dps0) end
+			elseif goal ~= "both" and ehp0 > 0 then
+				v = v + 100 * math.max(0, keep - ehp_of(output) / ehp0)
+			end
+		end
+		return v
+	end
+	-- A base's mods on offer: each family's highest tier the character can
+	-- wear, of those its base can roll.
+	local function rare_offer(item)
+		local best = {}
+		for id, mod in pairs(item.affixes or {}) do
+			if (mod.type == "Prefix" or mod.type == "Suffix") and mod.group and mod[1]
+				and (mod.level or 0) <= rare_tier_cap and item:GetModSpawnWeight(mod) > 0 then
+				local had = best[mod.group]
+				if not had or (mod.level or 0) > (had.mod.level or 0) then
+					best[mod.group] = { id = id, mod = mod }
+				end
+			end
+		end
+		local list = {}
+		for _, m in pairs(best) do list[#list + 1] = m end
+		table.sort(list, function(x, y) return x.id < y.id end)
+		return list
+	end
+	-- A rare of the base with these mods.
+	local function rare_of(entry, picks)
+		local item = new_item(b, { source = "base", name = entry.label })
+		item.rarity = "RARE"
+		item.title = "Optimizer's Pick"
+		local level = entry.base.req and entry.base.req.level or 0
+		local top = level
+		for _, p in ipairs(picks) do
+			local mod = p.mod
+			top = math.max(top, mod.level or 0)
+			level = math.max(level, math.floor((mod.level or 0) * 0.8))
+			for _, line in ipairs(mod) do
+				local modLine = { line = line, range = RARE_ROLL, modTags = mod.modTags or {} }
+				modLine[mod.type:lower()] = true
+				item.explicitModLines[#item.explicitModLines + 1] = modLine
+			end
+		end
+		item.itemLevel = math.max(1, top)
+		item.requirements.level = level
+		item:BuildAndParseRaw()
+		return item
+	end
+	-- The bases a rare is tried on in a slot: the worn one's, and of its
+	-- kind the best of each sort (armour, evasion... the highest level
+	-- the character can wear); every one for jewellery (their implicits
+	-- differ). A weapon is of the kind worn.
+	local function rare_bases(slot, worn)
+		local list, seen = {}, {}
+		local function add(entry)
+			if entry and not seen[entry.label] then
+				seen[entry.label] = true
+				list[#list + 1] = entry
+			end
+		end
+		if worn and worn.base and worn.baseName then
+			for _, l in pairs(data.itemBaseLists) do
+				for _, entry in ipairs(l) do
+					if entry.base == worn.base then add(entry) end
+				end
+			end
+		end
+		local name = slot.slotName
+		local weapon = name:match("^Weapon")
+		if weapon and not (worn and worn.base) then return list end
+		local per_kind = {}
+		for kind, l in pairs(data.itemBaseLists) do
+			for _, entry in ipairs(l) do
+				local base = entry.base
+				local tags = base.tags or {}
+				local req = base.req and base.req.level or 0
+				local same = not weapon or (worn.base.type == base.type and worn.base.subType == base.subType)
+				if same and not tags.not_for_sale and not tags.demigods and (allow_higher or req <= character) then
+					per_kind[kind] = per_kind[kind] or {}
+					table.insert(per_kind[kind], entry)
+				end
+			end
+		end
+		for _, l in pairs(per_kind) do
+			table.sort(l, function(x, y)
+				local lx, ly = x.base.req and x.base.req.level or 0, y.base.req and y.base.req.level or 0
+				if lx ~= ly then return lx > ly end
+				return x.label < y.label
+			end)
+			local first = l[1]
+			if first then
+				local probe = rare_of(first, {})
+				if itemsTab:IsItemValidForSlot(probe, name) then
+					local jewellery = first.base.type == "Ring" or first.base.type == "Amulet" or first.base.type == "Belt"
+					local keep_n = jewellery and #l or (weapon and 3 or 1)
+					for i = 1, math.min(keep_n, #l) do add(l[i]) end
+				end
+			end
+		end
+		return list
+	end
+	-- The best rare of a base for a slot, as PoB works it out, and its
+	-- output: mods added one at a time, the most needed first.
+	local function best_rare(slot, entry)
+		local name = slot.slotName
+		local blank = rare_of(entry, {})
+		if not itemsTab:IsItemValidForSlot(blank, name) then return nil end
+		local offer = rare_offer(blank)
+		local picks, used = {}, {}
+		local counts = { Prefix = 0, Suffix = 0 }
+		local out = calc({ repSlotName = name, repItem = blank })
+		if not out then return nil end
+		local at_short, at_score = shortfall(out), score(out)
+		local item = blank
+		local shortlist = nil
+		for _ = 1, 6 do
+			if time_up() then break end
+			local best, best_item, best_out, best_short, best_score
+			local ranked = {}
+			for _, m in ipairs(shortlist or offer) do
+				if time_up() then break end
+				if not used[m.mod.group] and counts[m.mod.type] < 3 then
+					picks[#picks + 1] = m
+					local candidate = rare_of(entry, picks)
+					picks[#picks] = nil
+					local o = calc({ repSlotName = name, repItem = candidate })
+					if o then
+						local sh, s = shortfall(o), score(o)
+						ranked[#ranked + 1] = { m = m, short = sh, s = s }
+						local wins = not best_short or sh < best_short - 1e-9
+							or (math.abs(sh - best_short) <= 1e-9 and s > best_score)
+						if wins then best, best_item, best_out, best_short, best_score = m, candidate, o, sh, s end
+					end
+				end
+			end
+			-- Later mods only from the first step's best (by gain, and by
+			-- what they make up for).
+			if not shortlist then
+				shortlist = {}
+				local seen = {}
+				local function take(list, n)
+					for i = 1, math.min(n, #list) do
+						if not seen[list[i].m] then seen[list[i].m] = true shortlist[#shortlist + 1] = list[i].m end
+					end
+				end
+				table.sort(ranked, function(x, y) return x.s > y.s end)
+				take(ranked, 14)
+				table.sort(ranked, function(x, y) return x.short < y.short end)
+				take(ranked, 10)
+			end
+			if not best then break end
+			local gains = best_short < at_short - 1e-9
+				or (best_short <= at_short + 1e-9 and best_score > at_score + 1e-9 * math.max(1, math.abs(at_score)))
+			if not gains then break end
+			picks[#picks + 1] = best
+			used[best.mod.group] = true
+			counts[best.mod.type] = counts[best.mod.type] + 1
+			item, out, at_short, at_score = best_item, best_out, best_short, best_score
+		end
+		if #picks == 0 then return nil end
+		return { item = item, out = out, picks = picks, entry = entry }
+	end
+	-- What the app needs to search the trade site for one like it: the
+	-- base, levels, and each mod's lines as rolled.
+	local function rare_facts(r)
+		local function rolled(line, range)
+			return StripEscapes(itemLib.applyRange(line, range or RARE_ROLL))
+		end
+		local implicits = setmetatable({}, { __jsontype = "array" })
+		for _, modLine in ipairs(r.item.implicitModLines or {}) do
+			implicits[#implicits + 1] = rolled(modLine.line, modLine.range)
+		end
+		local mods = setmetatable({}, { __jsontype = "array" })
+		-- Prefixes first, as the game lists them.
+		local ordered = {}
+		for _, p in ipairs(r.picks) do if p.mod.type == "Prefix" then ordered[#ordered + 1] = p end end
+		for _, p in ipairs(r.picks) do if p.mod.type ~= "Prefix" then ordered[#ordered + 1] = p end end
+		for _, p in ipairs(ordered) do
+			local lines = setmetatable({}, { __jsontype = "array" })
+			for _, line in ipairs(p.mod) do lines[#lines + 1] = rolled(line) end
+			mods[#mods + 1] = { kind = p.mod.type:lower(), lines = lines }
+		end
+		return {
+			base = r.item.baseName,
+			item_level = r.item.itemLevel,
+			level = r.item.requirements.level,
+			implicits = implicits,
+			mods = mods,
+		}
+	end
+	local rare_kept = {}
+	local function rare_phase()
+		if not req.rares then return false end
+		local improved = false
+		local done = {}
+		for _ = 1, 12 do
+			if time_up() then break end
+			local best, best_score
+			for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+				if time_up() then break end
+				local name = slot.slotName
+				local visible = not slot.inactive and (not slot.shown or slot.shown())
+				local kind = name:match("^(%a+)")
+				if visible and not done[name] and not name:match("^Jewel") and not slot.parentSlot
+					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
+					local worn = itemsTab.items[slot.selItemId or 0]
+					-- After the first look, a slot's best two bases only.
+					local bases = rare_kept[name] or rare_bases(slot, worn)
+					local found = {}
+					for _, entry in ipairs(bases) do
+						if time_up() then break end
+						local r = best_rare(slot, entry)
+						if r then
+							found[#found + 1] = { entry = entry, s = score(r.out), ok = allowed(r.out) }
+							if r.out and allowed(r.out) and better(score(r.out)) then
+								local s = score(r.out)
+								if not best_score or s > best_score then best, best_score = { r = r, slot = slot }, s end
+							end
+						end
+					end
+					if not rare_kept[name] and not time_up() then
+						table.sort(found, function(x, y)
+							if x.ok ~= y.ok then return x.ok end
+							return x.s > y.s
+						end)
+						local keep_list = {}
+						for i = 1, math.min(2, #found) do keep_list[i] = found[i].entry end
+						rare_kept[name] = keep_list
+					end
+				end
+			end
+			if not best then break end
+			local slot, r = best.slot, best.r
+			local name = slot.slotName
+			if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+			local id = 1000000 + #moves + 1
+			while itemsTab.items[id] do id = id + 1 end
+			r.item.id = id
+			itemsTab.items[id] = r.item
+			temp_items[id] = true
+			slot.selItemId = id
+			record("rare", string.format("A rare %s in %s", r.item.baseName, name),
+				{ kind = "add_item", source = "text", item = r.item:BuildRaw(), wear = true, slot = name }, r.out)
+			moves[#moves].rare = rare_facts(r)
+			done[name] = true
+			improved = true
+		end
+		return improved
+	end
+
 	-- The passive tree: points spent where they gain most per point.
 	local respecing = false
 	local function spend(points, depth_cap)
@@ -4086,13 +4366,14 @@ function ops.optimize(req)
 			if time_up() then break end
 			local g = gem_phase()
 			local i = item_phase()
+			local x = rare_phase()
 			local j = jewel_phase()
 			local f = flask_phase()
 			local a = anoint_phase()
 			local r = socket_phase()
 			local p = passive_phase()
 			changed_tree = changed_tree or p
-			if not (g or i or j or f or a or r or p) then break end
+			if not (g or i or x or j or f or a or r or p) then break end
 		end
 	end)
 	-- Where the search ended up, by PoB's numbers, against the build.
