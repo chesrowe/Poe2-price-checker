@@ -1558,8 +1558,13 @@ impl Harness {
                     }
                     // The click's widget, by its id at the press or now.
                     let now = find(&self.widgets, &target).map(|w| w.node);
+                    // An id no widget has now is one of a pass egui threw
+                    // away (its ids are by layout, which moved): taken as
+                    // the target's, the one aimed at; only a click another
+                    // widget shown took is elsewhere.
                     let clicked = self.clicked.map(|id| match now {
                         Some(now) if id == now => self.aim,
+                        _ if !self.widgets.iter().any(|w| w.node == id) => self.aim,
                         _ => id,
                     });
                     match check_click(clicked, self.aim, self.tries) {
