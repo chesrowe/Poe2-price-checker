@@ -132,6 +132,8 @@ const SCORE_TIMEOUT: Duration = Duration::from_secs(180);
 const PASSIVES_TIMEOUT: Duration = Duration::from_secs(240);
 /// A calculation for each support gem in each place (several hundred).
 const GEMS_TIMEOUT: Duration = Duration::from_secs(300);
+/// The longest the optimizer may go without a word (a step of its search).
+const OPTIMIZE_STEP_TIMEOUT: Duration = Duration::from_secs(1800);
 /// PoB's answer to an import.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Imported {
@@ -706,6 +708,54 @@ impl Calc {
         serde_json::from_value(v).context("PoB's support gems answer")
     }
 
+    /// The goals and passive points the build has, for the optimizer,
+    /// for the skill `main`.
+    pub fn optimize_facts(
+        &mut self,
+        main: Option<SkillAt>,
+    ) -> Result<pricer_core::optimize::OptimizeInfo> {
+        let mut request = json!({ "op": "optimize", "dry": true });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's optimizer answer")
+    }
+
+    /// The build optimizer's search for the skill `main`, each best so far
+    /// given to `progress` as it comes. It runs until nothing gains, its
+    /// time is up, or [`stop_file`] is made. Nothing is kept in the build.
+    pub fn optimize(
+        &mut self,
+        ask: &pricer_core::optimize::OptimizeRequest,
+        main: Option<SkillAt>,
+        progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
+    ) -> Result<pricer_core::optimize::OptimizeInfo> {
+        let _ = std::fs::remove_file(stop_file(&self.calc_dir));
+        let mut request = serde_json::to_value(ask).context("the optimizer's request")?;
+        request["op"] = json!("optimize");
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let mut line = request.to_string();
+        line.push('\n');
+        self.stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| self.stdin.flush())
+            .context("the helper isn't listening")?;
+        loop {
+            let v = self.answer(OPTIMIZE_STEP_TIMEOUT)?;
+            let info: pricer_core::optimize::OptimizeInfo =
+                serde_json::from_value(v.clone()).context("PoB's optimizer answer")?;
+            if v["progress"].as_bool() == Some(true) {
+                progress(info);
+            } else {
+                let _ = std::fs::remove_file(stop_file(&self.calc_dir));
+                return Ok(info);
+            }
+        }
+    }
+
     /// PoB's "Import Item": the build at `path` with `item` (PoB's text)
     /// added and worn in `slot`. The build's new text, for the caller to
     /// save; the build loaded is then PoB's in-memory copy.
@@ -1128,6 +1178,9 @@ fn run_trader(
         TraderAsk::Redo => c.redo(main).map(TraderAnswer::Edited),
         TraderAsk::Save { anyway } => c.save(*anyway).map(|backup| TraderAnswer::Saved { backup }),
         TraderAsk::DropPlan => c.drop_plan().cloned().map(TraderAnswer::Dropped),
+        TraderAsk::OptimizeFacts => c
+            .optimize_facts(main)
+            .map(|i| TraderAnswer::Optimized(Box::new(i))),
     };
     if answer.is_err() && !c.alive() {
         *calc = None;
@@ -1152,6 +1205,71 @@ fn equip(c: &mut Calc, build: &Path, calc_dir: &Path, slot: &str, item: &str) ->
     let backup = files::keep_backup(&calc_dir.join("backups"), build, &before)?;
     files::write_replacing(build, &xml)?;
     Ok(backup)
+}
+
+/// Where the app asks a running optimizer to stop (in PoB's settings
+/// folder, the only place the helper may look).
+pub fn stop_file(calc_dir: &Path) -> PathBuf {
+    calc_dir.join("optimize.stop")
+}
+
+/// What a running optimizer tells the app.
+#[derive(Debug)]
+pub enum OptimizeEvent {
+    /// The best so far.
+    Progress(pricer_core::optimize::OptimizeInfo),
+    Done(Result<pricer_core::optimize::OptimizeInfo, String>),
+}
+
+/// The build optimizer, running on a helper of its own (the app's other
+/// Path of Building windows keep theirs), on a thread of its own: it goes
+/// on with its window closed, until it's done or stopped.
+pub struct OptimizeRun {
+    pub events: Receiver<OptimizeEvent>,
+    calc_dir: PathBuf,
+}
+
+impl OptimizeRun {
+    /// Starts the search on the build at `build` (its plan included), for
+    /// the skill named `skill` (empty: the build's own main skill).
+    pub fn start(
+        pob_dir: String,
+        calc_dir: PathBuf,
+        build: PathBuf,
+        skill: String,
+        ask: pricer_core::optimize::OptimizeRequest,
+        wake: impl Fn() + Send + 'static,
+    ) -> OptimizeRun {
+        let (tx, events) = channel();
+        let dir = calc_dir.clone();
+        let _ = std::fs::remove_file(stop_file(&calc_dir));
+        std::thread::Builder::new()
+            .name("pob-optimize".into())
+            .spawn(move || {
+                let cache = dir.parent().unwrap_or(&dir).to_owned();
+                let result = (|| -> Result<pricer_core::optimize::OptimizeInfo> {
+                    let pob = resolve(&pob_dir, &cache)?;
+                    let mut calc = Calc::start(&pob, &dir)?;
+                    let loaded = calc.load(&build)?.clone();
+                    let main = loaded.skill_named(&skill);
+                    calc.optimize(&ask, main, &mut |info| {
+                        let _ = tx.send(OptimizeEvent::Progress(info));
+                        wake();
+                    })
+                })();
+                let _ = tx.send(OptimizeEvent::Done(result.map_err(|e| format!("{e:#}"))));
+                wake();
+            })
+            .expect("starting the pob-optimize thread");
+        OptimizeRun { events, calc_dir }
+    }
+
+    /// Asks the search to stop: it answers with its best so far.
+    pub fn stop(&self) {
+        if let Err(e) = files::write_replacing(&stop_file(&self.calc_dir), "stop") {
+            tracing::warn!(error = format!("{e:#}"), "asking the optimizer to stop");
+        }
+    }
 }
 
 /// What the Trader asks the helper.
@@ -1242,6 +1360,8 @@ pub enum TraderAsk {
     },
     /// The plan dropped: the build as its file has it.
     DropPlan,
+    /// The goals and passive points the build has, for the optimizer.
+    OptimizeFacts,
 }
 
 impl TraderAsk {
@@ -1254,6 +1374,7 @@ impl TraderAsk {
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Config | TraderAsk::SetConfig(_) => "Configuration",
             TraderAsk::Skills => "Skills",
+            TraderAsk::OptimizeFacts => "Optimizer",
             TraderAsk::Items
             | TraderAsk::ItemTooltip { .. }
             | TraderAsk::ItemDb { .. }
@@ -1311,6 +1432,7 @@ pub enum TraderAnswer {
     },
     /// The plan dropped: the build's facts as its file has them.
     Dropped(CalcBuild),
+    Optimized(Box<pricer_core::optimize::OptimizeInfo>),
 }
 
 /// Starts the helper if needed and loads the job's build: its facts.
@@ -1718,6 +1840,72 @@ mod tests {
     /// PoB's own source (a clone of its repository, `POE2_PRICER_POB_DIR`)
     /// run by the built-in LuaJIT, on any system: run by hand (`cargo
     /// build`, then `--ignored`).
+    /// The optimizer on a clone of PoB's source: it finds changes, they
+    /// make the same numbers when put in as edits, and the build it ran
+    /// on is left as it was; a run asked to stop stops, keeping its best.
+    #[test]
+    #[ignore]
+    fn the_optimizer_on_a_copy_of_pobs_source() {
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let calc_dir = cache.path().join("pob-calc");
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &calc_dir).unwrap();
+        let before = calc.load(&build).unwrap().clone();
+        let facts = calc.optimize_facts(None).unwrap();
+        assert!(facts.goals.iter().any(|g| g.stat == "PoisonDPS"));
+        let ask = OptimizeRequest {
+            points: 3,
+            ..OptimizeRequest::default()
+        };
+        let mut seen = 0;
+        let info = calc.optimize(&ask, None, &mut |_| seen += 1).unwrap();
+        println!("{:#?}", info.moves);
+        assert!(!info.moves.is_empty() && seen > 0);
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        // Left as it was.
+        assert_eq!(calc.optimize_facts(None).unwrap().build.dps, before.dps);
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, None).unwrap());
+        }
+        let planned = last.unwrap().build.dps.unwrap();
+        assert!((planned - after).abs() < 1e-6 * after, "{planned} vs {after}");
+        drop(calc);
+        // In the background, stopped at its first word.
+        let (wake_tx, wake_rx) = channel();
+        let run = OptimizeRun::start(
+            pob.to_string_lossy().into_owned(),
+            calc_dir,
+            build,
+            String::new(),
+            OptimizeRequest {
+                points: 20,
+                respec: 10,
+                ..OptimizeRequest::default()
+            },
+            move || {
+                let _ = wake_tx.send(());
+            },
+        );
+        let mut stopped = false;
+        let done = loop {
+            wake_rx.recv_timeout(Duration::from_secs(600)).unwrap();
+            match run.events.try_recv() {
+                Ok(OptimizeEvent::Progress(_)) if !stopped => {
+                    run.stop();
+                    stopped = true;
+                }
+                Ok(OptimizeEvent::Done(r)) => break r.unwrap(),
+                _ => {}
+            }
+        };
+        assert!(stopped && done.stopped, "{:?}", done.notes);
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_answers_on_any_system() {

@@ -108,6 +108,7 @@ crates/
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
     pob_copy.rs                        the app's own PoB copy: PoB's manifest.xml, files kept,
                                        an update's plan, State (in use, previous, held back)
+    optimize.rs                        the build optimizer: what's asked, its answer, its numbers
     trader.rs                          PoB's "Trade for these items": listings as PoB text,
                                        the weighted search's least weight, sort orders
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
@@ -161,6 +162,7 @@ crates/
                                        (stand-ins for PoB's zlib and lua-utf8), Service;
                                        the Trader's ops (PoB's TradeQueryGenerator)
     trader.rs                          `trader`: the Trader from the command line
+    optimize.rs                        `optimize`: the build optimizer from the command line
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market window; sheet.rs: the Character window
@@ -169,6 +171,8 @@ crates/
                                        window (gems.rs: its support gems); items.rs: the Items window; tree.rs:
                                        the passive tree window (a painted canvas); build.rs:
                                        the Build window (notes, build code, share);
+                                       optimizer.rs: the build optimizer (its search on
+                                       a helper of its own: pob_calc::OptimizeRun);
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; craft.rs:

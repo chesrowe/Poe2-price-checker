@@ -27,6 +27,7 @@ pub mod market;
 pub mod matching;
 pub mod ninja;
 pub mod numbers;
+pub mod optimize;
 pub mod parse;
 pub mod passives;
 pub mod pob;

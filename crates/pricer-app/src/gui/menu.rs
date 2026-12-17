@@ -53,6 +53,7 @@ pub enum Entry {
     Items,
     Tree,
     Build,
+    Optimizer,
     Trader,
     Craft,
     Settings,
@@ -60,7 +61,7 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 12] = [
+    pub const ALL: [Entry; 13] = [
         Entry::Market,
         Entry::Campaign,
         Entry::Sheet,
@@ -70,6 +71,7 @@ impl Entry {
         Entry::Items,
         Entry::Tree,
         Entry::Build,
+        Entry::Optimizer,
         Entry::Trader,
         Entry::Craft,
         Entry::Settings,
@@ -86,6 +88,7 @@ impl Entry {
             Entry::Items => "Items (PoB)",
             Entry::Tree => "Passive tree and next passives (PoB)",
             Entry::Build => "Build (PoB)",
+            Entry::Optimizer => "Build optimizer (PoB)",
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
             Entry::Settings => "Settings",
@@ -102,6 +105,10 @@ impl Entry {
             Entry::Items => {
                 "Path of Building's Items tab for the character you're playing: \
                  try other items in each slot, as a plan"
+            }
+            Entry::Optimizer => {
+                "Let Path of Building search support gems, uniques and passives for the \
+                 most damage, defence or any of its stats; it runs in the background"
             }
             Entry::Build => {
                 "The build's notes, Path of Building's build code, and a pobb.in or \

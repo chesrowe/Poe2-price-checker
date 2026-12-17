@@ -395,7 +395,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Configuration (PoB), Skills and support gems (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Trade for items (PoB),
+windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Configuration (PoB), Skills and support gems (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
 Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -840,6 +840,28 @@ that code to pobb.in or poe.ninja, as PoB's own Share does, and gives the
 link: the build is public there, and nothing is sent until you press it.
 Optional hotkey: `build_hotkey`.
 
+**Build optimizer:** "Build optimizer (PoB)" in the menu button's list or
+the tray lets Path of Building search your character's build for the
+changes that give the most of what you pick: the skill's damage, defence
+(EHP), both, or any stat PoB counts (Poison DPS, Bleed DPS, Armour...;
+poison and the like are offered even before the build has any). Tick what
+may change: the skill's support gems (each support's place tried with
+every support gem that can support it), uniques (every unique in PoB's
+database for each slot, a weapon only of the kind you hold) and passives
+(points to spend, PoB's count of your unspent ones to start with, and
+passives it may refund to spend elsewhere). Each step takes the change
+that gains most by PoB's own calculation; attribute requirements stay
+met, resistances may not drop (untick to allow it), and for a damage goal
+it keeps at least 90% of your EHP (the slider; the other way round for a
+defence goal). Gems and uniques above your level are left out unless
+ticked. Press Start: the search runs on a Path of Building of its own, so
+the app's other windows keep working, and it goes on with the window
+closed for as long as it takes (or until "Stop after" minutes). Its best
+so far shows as it goes; Stop keeps that. "Put in plan" makes every change
+in the build's plan, to look at in the other PoB windows and save or drop.
+It never buys or crafts anything: the uniques it names are PoB's, not
+priced. Optional hotkey: `optimizer_hotkey`.
+
 **Next passives (where to put your passive points):** beside the passive
 tree (untick "Next passives" to hide it), the passives your Path of Building build's tree can reach within a
 few points (5 by default), ranked by what Path of Building's own
@@ -1036,6 +1058,7 @@ poe2-pricer passives                    # where to spend the next passive points
 poe2-pricer gems                        # the skill gem planner: supports ranked by PoB's numbers
 poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
 poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
+poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques and passives
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
@@ -1090,6 +1113,7 @@ key (`alert_move_pct: invalid type …`).
 | `items_window_x`, `items_window_y`, `items_window_width`, `items_window_height` | `740`, `100`, `0`, `0` | The same for the Items window |
 | `pob_tree_window_x`, `pob_tree_window_y`, `pob_tree_window_width`, `pob_tree_window_height` | `760`, `80`, `0`, `0` | The same for the passive tree window |
 | `build_window_x`, `build_window_y`, `build_window_width`, `build_window_height` | `780`, `120`, `0`, `0` | The same for the Build window |
+| `optimizer_window_x`, `optimizer_window_y`, `optimizer_window_width`, `optimizer_window_height` | `800`, `140`, `0`, `0` | The same for the build optimizer |
 | `panel_x`, `panel_y` | `1300`, `120` | Where the price panel opens (its top left, in pixels; kept on the nearest screen); dragging its title sets them. (`overlay_timeout_secs`, from before the panel closed only by its x, is read and dropped.) |
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
@@ -1098,7 +1122,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one playing (each into their own build, made when missing), else the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `gems_rank` | `""` | What the Skills window's support gems rank by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
