@@ -46,6 +46,8 @@ pub struct PobConfig {
     pub picked_skill: Option<String>,
     /// A patch ticked on or off here, for the app to keep (`pob_patches_off`).
     pub patch_toggled: Option<(String, bool)>,
+    /// A patch was in use when the list was last drawn.
+    patches_used: bool,
     pub whose: Option<String>,
     pub mismatch: Option<String>,
     /// Only options whose label holds this (PoB's search box).
@@ -76,6 +78,7 @@ impl PobConfig {
             skill: None,
             picked_skill: None,
             patch_toggled: None,
+            patches_used: false,
             whose: None,
             mismatch: None,
             find: String::new(),
@@ -459,7 +462,7 @@ fn custom_mods(
 /// (Ambushing, Darkness, Shades), each with a tick box and the build's
 /// lines it reads now. A patch steps aside by itself where PoB reads a
 /// line on its own. Gives a patch ticked on or off.
-fn patches(ui: &mut Ui, info: &ConfigInfo) -> Option<(String, bool)> {
+fn patches(ui: &mut Ui, info: &ConfigInfo, was_used: &mut bool) -> Option<(String, bool)> {
     if info.patches.is_empty() {
         return None;
     }
@@ -475,10 +478,11 @@ fn patches(ui: &mut Ui, info: &ConfigInfo) -> Option<(String, bool)> {
         "The app's patches to Path of Building".to_owned()
     };
     egui::CollapsingHeader::new(RichText::new(title).strong())
-        // Its own id once a patch is in use, so it opens then (egui keeps
-        // a header's first open state by its id).
-        .id_salt(("pob-config-patches", used > 0))
+        .id_salt("pob-config-patches")
         .default_open(used > 0)
+        // Opened once a patch comes into use (egui keeps a header's state
+        // by its id, from when it was first drawn); then left as it is.
+        .open((used > 0 && !*was_used).then_some(true))
         .show(ui, |ui| {
             ui.label(
                 RichText::new(
@@ -528,6 +532,7 @@ fn patches(ui: &mut Ui, info: &ConfigInfo) -> Option<(String, bool)> {
                 ui.add_space(4.0);
             }
         });
+    *was_used = used > 0;
     toggled
 }
 
@@ -646,7 +651,7 @@ pub fn contents(ui: &mut Ui, c: &mut PobConfig, height: f32) {
                 sets.push(change);
             }
             if (find.is_empty() || "patches".contains(&find))
-                && let Some(t) = patches(ui, info)
+                && let Some(t) = patches(ui, info, &mut c.patches_used)
             {
                 c.patch_toggled = Some(t);
             }
