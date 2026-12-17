@@ -76,6 +76,8 @@ pub enum Content {
     Gems,
     /// The Character window, for a harness run.
     Sheet,
+    /// The Calcs window, for a harness run.
+    Calcs,
     /// The Settings in the panel (only the harness does this).
     Settings,
     /// A word from the app (it was updated), with a link; closes by itself
@@ -425,7 +427,8 @@ pub fn draw(
         | Content::Menu
         | Content::Passives
         | Content::Gems
-        | Content::Sheet => None,
+        | Content::Sheet
+        | Content::Calcs => None,
         Content::Notice {
             text, url, notes, ..
         } => {

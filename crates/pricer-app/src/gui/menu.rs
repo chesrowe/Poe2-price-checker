@@ -47,6 +47,7 @@ pub enum Entry {
     Market,
     Campaign,
     Sheet,
+    Calcs,
     Trader,
     Craft,
     Passives,
@@ -56,10 +57,11 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 8] = [
+    pub const ALL: [Entry; 9] = [
         Entry::Market,
         Entry::Campaign,
         Entry::Sheet,
+        Entry::Calcs,
         Entry::Trader,
         Entry::Craft,
         Entry::Passives,
@@ -72,6 +74,7 @@ impl Entry {
             Entry::Market => "Market at a glance",
             Entry::Campaign => "Campaign tracker",
             Entry::Sheet => "Character (PoB)",
+            Entry::Calcs => "Calcs (PoB)",
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
             Entry::Passives => "Next passives",
@@ -84,6 +87,9 @@ impl Entry {
         match self {
             Entry::Market => "poe.ninja's prices by category, your favourites and recent checks",
             Entry::Campaign => "The campaign's rewards you can miss, and its quest items",
+            Entry::Calcs => {
+                "Path of Building's Calcs tab for the character you're playing, every number broken down"
+            }
             Entry::Sheet => {
                 "Path of Building's stats for the character you're playing, as its sidebar lists them"
             }

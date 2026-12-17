@@ -30,7 +30,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use pricer_core::gems::GemsInfo;
 use pricer_core::passives::PassivesInfo;
 use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, SkillAt};
-use pricer_core::sheet::{Breakdown, SheetInfo};
+use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
 use serde_json::{Value, json};
 
@@ -506,6 +506,26 @@ impl Calc {
         serde_json::from_value(v).context("PoB's breakdown answer")
     }
 
+    /// PoB's Calcs tab for the skill `main` (plan included).
+    pub fn calcs(&mut self, main: Option<SkillAt>) -> Result<CalcsInfo> {
+        let mut request = json!({ "op": "calcs" });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's Calcs answer")
+    }
+
+    /// PoB's breakdown of the Calcs tab's cell `at` (as `calcs` names it).
+    pub fn calc_breakdown(&mut self, at: [u32; 4], main: Option<SkillAt>) -> Result<Breakdown> {
+        let mut request = json!({ "op": "calc_breakdown", "at": at });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's breakdown answer")
+    }
+
     /// The skill gem planner's numbers: the skill `main`'s supports, what
     /// each adds, and every support gem that can support it, tried in
     /// each support's place and in a new socket. Nothing is kept.
@@ -902,6 +922,8 @@ fn run_trader(
         TraderAsk::Passives { depth } => c.passives(*depth, main).map(TraderAnswer::Passives),
         TraderAsk::Gems => c.gems(main).map(TraderAnswer::Gems),
         TraderAsk::Sheet => c.sheet(main).map(TraderAnswer::Sheet),
+        TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
+        TraderAsk::CalcBreakdown { at } => c.calc_breakdown(*at, main).map(TraderAnswer::Breakdown),
         TraderAsk::Breakdown { key, actor } => c
             .breakdown(key, actor.as_deref(), main)
             .map(TraderAnswer::Breakdown),
@@ -968,6 +990,12 @@ pub enum TraderAsk {
     Gems,
     /// PoB's sidebar (the Character window's).
     Sheet,
+    /// PoB's Calcs tab (the Calcs window's).
+    Calcs,
+    /// PoB's breakdown of a Calcs tab cell, by where it sits.
+    CalcBreakdown {
+        at: [u32; 4],
+    },
     /// PoB's breakdown of a sidebar stat (by its key), for an actor.
     Breakdown {
         key: String,
@@ -993,6 +1021,7 @@ impl TraderAsk {
             TraderAsk::Passives { .. } => "Next passives",
             TraderAsk::Gems => "Support gems",
             TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
+            TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Edit(_)
             | TraderAsk::Undo
             | TraderAsk::Redo
@@ -1012,6 +1041,7 @@ pub enum TraderAnswer {
     Gems(GemsInfo),
     Sheet(SheetInfo),
     Breakdown(Breakdown),
+    Calcs(CalcsInfo),
     /// Saved; the build's old text kept here.
     Equipped {
         backup: PathBuf,
@@ -1484,6 +1514,18 @@ mod tests {
             "{lines:?}"
         );
         assert!(calc.breakdown("NoSuchStat", None, None).is_err());
+        // The Calcs tab: its Life box, and a cell's breakdown.
+        let calcs = calc.calcs(None).unwrap();
+        let life_box = calcs.sections.iter().find(|s| s.id == "Life").unwrap();
+        let total_base = life_box.subsections[0]
+            .rows
+            .iter()
+            .find(|r| r.label.as_deref() == Some("Total Base"))
+            .unwrap();
+        let at = total_base.cells[0].at.unwrap();
+        let lines = calc.calc_breakdown(at, None).unwrap().plain_lines();
+        assert!(lines.iter().any(|l| l.contains("Strength")), "{lines:?}");
+        assert!(calc.calc_breakdown([999, 1, 1, 1], None).is_err());
         // A stat the sidebar names no breakdown for: the Calcs tab's, by
         // the main hand's numbers.
         let average = sheet
