@@ -1564,7 +1564,10 @@ function ops.skills(req)
 		for _, gem in ipairs(group.gemList or {}) do
 			local ge = gem.grantedEffect or (gem.gemData and gem.gemData.grantedEffect)
 			gems[#gems + 1] = {
-				name = StripEscapes(tostring(gem.nameSpec or "")),
+				-- A skill a passive or an item gives may have no name of
+				-- its own in the build: its skill's name then.
+				name = (gem.nameSpec and gem.nameSpec ~= "") and StripEscapes(gem.nameSpec)
+					or (ge and ge.name) or tostring(gem.skillId or ""),
 				level = tonumber(gem.level) or 1,
 				quality = tonumber(gem.quality) or 0,
 				enabled = gem.enabled ~= false,
