@@ -1471,6 +1471,12 @@ impl Harness {
                     if self.frames <= AFTER_INPUT_FRAMES {
                         return;
                     }
+                    // A widget with an automatic id (by its place in the
+                    // layout) gets another when something above it changes,
+                    // though it stays put: aim at the one it is now.
+                    if let Some(w) = find(&self.widgets, &target) {
+                        self.aim = w.node;
+                    }
                     let aim = self.aim;
                     let over = ctx.interaction_snapshot(|s| {
                         s.hovered.iter().any(|id| id.accesskit_id().0 == aim)
@@ -1497,12 +1503,36 @@ impl Harness {
                             return;
                         }
                         if self.frames > AFTER_INPUT_FRAMES * 4 {
+                            // What egui has there instead, to tell a cover
+                            // (a tooltip, a popup) from a widget that moved.
+                            let hovered: Vec<String> = ctx.interaction_snapshot(|s| {
+                                s.hovered
+                                    .iter()
+                                    .map(|id| {
+                                        let node = id.accesskit_id().0;
+                                        self.widgets.iter().find(|w| w.node == node).map_or_else(
+                                            || format!("#{node:x}"),
+                                            |w| {
+                                                format!(
+                                                    "{} {:?}",
+                                                    w.role,
+                                                    w.label.as_deref().unwrap_or("")
+                                                )
+                                            },
+                                        )
+                                    })
+                                    .collect()
+                            });
+                            let now = find(&self.widgets, &target).and_then(|w| w.bounds);
                             let why = format!(
                                 "{} isn't under the pointer at {:.0},{:.0} (scrolled out of \
-                                 view, or covered): scroll it into view first",
+                                 view, or covered): scroll it into view first [egui hovers \
+                                 {hovered:?}; its bounds now {now:?}; \
+                                 window {:?}]",
                                 target.label(),
                                 self.pointer.x,
-                                self.pointer.y
+                                self.pointer.y,
+                                ctx.viewport_rect(),
                             );
                             self.fail(app, ctx, why);
                         }
@@ -1526,7 +1556,13 @@ impl Harness {
                     if self.frames <= AFTER_INPUT_FRAMES {
                         return;
                     }
-                    match check_click(self.clicked, self.aim, self.tries) {
+                    // The click's widget, by its id at the press or now.
+                    let now = find(&self.widgets, &target).map(|w| w.node);
+                    let clicked = self.clicked.map(|id| match now {
+                        Some(now) if id == now => self.aim,
+                        _ => id,
+                    });
+                    match check_click(clicked, self.aim, self.tries) {
                         Click::Took => {}
                         Click::Elsewhere(other) => {
                             let what = self

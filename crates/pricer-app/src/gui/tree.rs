@@ -674,6 +674,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         }
     }
     let labels = view.zoom > 0.12;
+    let mut named: Vec<(&TreeNode, Pos2, f32)> = Vec::new();
     for n in &layout.nodes {
         let p = screen(n.x, n.y);
         if !visible.contains(p) {
@@ -700,14 +701,26 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             );
         }
         if labels && matches!(n.kind.as_str(), "Notable" | "Keystone") && !n.name.is_empty() {
-            painter.text(
-                p + Vec2::new(0.0, r + 2.0),
-                egui::Align2::CENTER_TOP,
-                &n.name,
-                egui::FontId::proportional(11.0),
-                Color32::from_gray(190),
-            );
+            named.push((n, p, r));
         }
+    }
+    // Names under notables and keystones (keystones first), each only
+    // where it overlaps none drawn before.
+    named.sort_by_key(|(n, _, _)| n.kind != "Keystone");
+    let mut taken: Vec<Rect> = Vec::new();
+    for (n, p, r) in named {
+        let galley = painter.layout_no_wrap(
+            n.name.clone(),
+            egui::FontId::proportional(11.0),
+            Color32::from_gray(190),
+        );
+        let at = p + Vec2::new(-galley.size().x / 2.0, r + 2.0);
+        let rect = Rect::from_min_size(at, galley.size());
+        if taken.iter().any(|t| t.intersects(rect)) {
+            continue;
+        }
+        taken.push(rect);
+        painter.galley(at, galley, Color32::from_gray(190));
     }
     if let Some(n) = hovered {
         let p = screen(n.x, n.y);
