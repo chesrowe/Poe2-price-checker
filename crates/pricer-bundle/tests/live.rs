@@ -112,5 +112,24 @@ fn the_data_tables_read_with_their_layouts() {
     assert_eq!(
         art("Ambrosia I"),
         Some("Art/2DItems/Gems/New/NewSupport/AmbrosiaSupportGem.dds")
-    );
+    ); // Every other item's picture: what EE2's list lacks too.
+    println!("{} items' pictures", data.item_art.len());
+    let item = |name: &str| {
+        data.item_art
+            .iter()
+            .find(|g| g.name == name)
+            .map(|g| g.art.as_str())
+    };
+    for name in [
+        "Engraved Knife",
+        "Iron Rune",
+        "Colossal Life Flask",
+        "Topaz Ring",
+    ] {
+        println!("{name}: {:?}", item(name));
+        assert!(
+            item(name).is_some_and(|a| a.starts_with("Art/2DItems/")),
+            "{name}"
+        );
+    }
 }
