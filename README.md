@@ -870,7 +870,9 @@ database for each slot, a weapon only of the kind you hold) and passives
 passives it may refund to spend elsewhere). Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
-it), and for a damage goal
+it), nor may your mana run out sooner while attacking nonstop with the
+skill (its cost against regeneration, leech and gains on hit; the summary
+says how long it lasts, before and after), and for a damage goal
 it keeps at least 90% of your EHP (the slider; the other way round for a
 defence goal). Gems and uniques above your level are left out unless
 ticked. Press Start: the search runs on a Path of Building of its own, so

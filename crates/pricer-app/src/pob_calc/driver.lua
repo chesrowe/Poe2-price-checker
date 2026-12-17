@@ -2927,6 +2927,20 @@ function ops.optimize(req)
 		return math.max(0, (tonumber(output["Req" .. attr]) or 0) - (tonumber(output[attr]) or 0))
 	end
 	local keep_speed = req.keep_speed ~= false
+	-- Mana while attacking nonstop: what comes back each second (regen,
+	-- leech, on hit) less what the skill costs; and how long the pool
+	-- lasts when that's short (nil: it keeps up).
+	local keep_mana = req.keep_mana ~= false
+	local function mana_net(output)
+		local regen = tonumber(output.NetManaRegen) or tonumber(output.ManaRegenRecovery) or 0
+		return regen + (tonumber(output.ManaLeechGainRate) or 0) - (tonumber(output.ManaPerSecondCost) or 0)
+	end
+	local function mana_seconds(output)
+		local net = mana_net(output)
+		if net >= 0 then return nil end
+		return math.max(0, tonumber(output.ManaUnreserved) or tonumber(output.Mana) or 0) / -net
+	end
+	local mana_net0, mana_seconds0 = mana_net(calcBase), mana_seconds(calcBase)
 	local speed0 = tonumber(calcBase.EffectiveMovementSpeedMod)
 	local short0, resist0 = {}, {}
 	for _, a in ipairs(OPT_ATTRS) do short0[a] = short(calcBase, a) end
@@ -2942,6 +2956,16 @@ function ops.optimize(req)
 		end
 		if keep_speed and speed0 and (tonumber(output.EffectiveMovementSpeedMod) or speed0) < speed0 - 1e-6 then
 			return false, "movement speed"
+		end
+		if keep_mana then
+			-- Kept up: it must still keep up. Short: the pool may not run
+			-- dry sooner.
+			local secs = mana_seconds(output)
+			if mana_seconds0 == nil then
+				if secs ~= nil then return false, "mana" end
+			elseif secs ~= nil and secs < mana_seconds0 - 0.05 then
+				return false, "mana"
+			end
 		end
 		if keep > 0 then
 			if goal == "defence" then
@@ -3017,6 +3041,8 @@ function ops.optimize(req)
 			life = output.Life, energy_shield = output.EnergyShield, ehp = output.TotalEHP,
 		}
 		for _, r in ipairs(OPT_RESISTS) do o[r] = output[r] end
+		o.mana_net = mana_net(output)
+		o.mana_seconds = mana_seconds(output)
 		return o
 	end
 	local before = numbers(calcBase)

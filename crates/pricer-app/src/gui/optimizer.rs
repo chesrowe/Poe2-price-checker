@@ -525,6 +525,12 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
         }
         ui.checkbox(&mut o.ask.keep_resists, "Resistances may not drop");
         ui.checkbox(&mut o.ask.keep_speed, "Movement speed may not drop");
+        ui.checkbox(&mut o.ask.keep_mana, "Mana may not run out sooner")
+            .on_hover_text(
+                "Attacking nonstop with the skill (its cost against mana regeneration, \
+                 leech and gains on hit): if your mana keeps up it must still, and if \
+                 not it may not run dry sooner",
+            );
         ui.checkbox(
             &mut o.ask.higher_level,
             "Try gems and uniques above the character's level",

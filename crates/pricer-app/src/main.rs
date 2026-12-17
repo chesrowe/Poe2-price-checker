@@ -410,6 +410,9 @@ enum Command {
         /// Let movement speed drop.
         #[arg(long)]
         any_speed: bool,
+        /// Let mana run out sooner while attacking nonstop.
+        #[arg(long)]
+        any_mana: bool,
         /// Try gems and uniques above the character's level too.
         #[arg(long)]
         higher_level: bool,
@@ -821,6 +824,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             keep,
             any_resists,
             any_speed,
+            any_mana,
             higher_level,
             seconds,
             budget,
@@ -845,6 +849,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 keep: f64::from(keep) / 100.0,
                 keep_resists: !any_resists,
                 keep_speed: !any_speed,
+                keep_mana: !any_mana,
                 higher_level,
                 seconds,
                 budget: budget.unwrap_or(0.0),
