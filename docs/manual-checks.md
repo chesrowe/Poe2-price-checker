@@ -972,6 +972,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       alt-tabbing away closes it; clicking in the window leaves the game
       with the keyboard (P still closes the tree).
 
+### Character window (PoB's sidebar)
+
+- [ ] (Harness, `sheet`) On the fixture build the window shows Level 90
+      Ranger, Total Life 1,331 and PoB's requirement warnings; a level-1
+      plan shows at once, and Drop plan in the window takes it back.
+      Needs PoB.
+- [ ] In game, on your own character: the window's stats and colours match
+      PoB's sidebar for the same build and skill (open the build in PoB),
+      and switching characters switches the window to theirs.
+
 ### Support gems (the skill gem planner)
 
 - [ ] In game: the Support gems and Next passives windows move by their

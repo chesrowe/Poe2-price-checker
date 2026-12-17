@@ -74,6 +74,8 @@ pub enum Content {
     Passives,
     /// The Support gems window, for a harness run.
     Gems,
+    /// The Character window, for a harness run.
+    Sheet,
     /// The Settings in the panel (only the harness does this).
     Settings,
     /// A word from the app (it was updated), with a link; closes by itself
@@ -422,7 +424,8 @@ pub fn draw(
         | Content::Trader
         | Content::Menu
         | Content::Passives
-        | Content::Gems => None,
+        | Content::Gems
+        | Content::Sheet => None,
         Content::Notice {
             text, url, notes, ..
         } => {

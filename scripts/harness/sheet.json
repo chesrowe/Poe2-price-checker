@@ -1,0 +1,27 @@
+{
+  "about": "The Character window on the fixture build: PoB's sidebar stats in its order, its warnings and the class line; a plan's level shows in it at once, and Drop plan in the window takes it back.",
+  "needs": ["pob"],
+  "steps": [
+    "sheet",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "sheet"}},
+    {"expect_state": {"path": "/sheet/error", "exists": false}},
+    {"expect_state": {"path": "/sheet/title", "equals": "Level 90 Ranger"}},
+    {"expect_state": {"path": "/sheet/stats/Total Life", "equals": "1,331"}},
+    {"expect_state": {"path": "/sheet/planned", "equals": false}},
+    {"expect_state": {"path": "/sheet/warnings/0", "contains": "Strength requirement"}},
+    {"expect_text": "Total Life:"},
+    {"shot": "sheet.png"},
+    {"pob_plan": {"kind": "level", "level": 1}},
+    {"expect_log": "the build's plan changed"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/sheet/planned", "equals": true}},
+    {"expect_state": {"path": "/sheet/title", "equals": "Level 1 Ranger"}},
+    {"expect_text": "Planned changes not saved"},
+    {"click": "Drop plan"},
+    {"expect_log": "the build's plan dropped"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/sheet/planned", "equals": false}},
+    {"expect_state": {"path": "/sheet/title", "equals": "Level 90 Ranger"}}
+  ]
+}

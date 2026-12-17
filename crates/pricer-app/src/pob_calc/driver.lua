@@ -1107,6 +1107,46 @@ function ops.save(req)
 	return build_facts(b, { ok = true, xml = xml, edits = edit_state() })
 end
 
+-- PoB's sidebar: the stats it lists under the build (BuildDisplayStats,
+-- as Build.lua's RefreshStatList draws them), with its colour codes left
+-- in for the app, and its warnings. Each line names the breakdown behind
+-- it (the Calcs tab's), if any.
+function ops.stats(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	b:RefreshStatList()
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, row in ipairs(b.controls.statBox.list or {}) do
+		if row[1] then
+			lines[#lines + 1] = {
+				label = tostring(row[1]),
+				value = row[2] and tostring(row[2]) or nil,
+				centred = row.align == "CENTER_X" or nil,
+				breakdown = type(row.breakdown) == "string" and row.breakdown or nil,
+				actor = row.actorName,
+			}
+		elseif #lines > 0 and not lines[#lines].gap then
+			lines[#lines + 1] = { gap = true }
+		end
+	end
+	local warnings = setmetatable({}, { __jsontype = "array" })
+	for _, line in ipairs(b.controls.warnings.lines or {}) do
+		warnings[#warnings + 1] = tostring(line)
+	end
+	local points = b.controls.pointDisplay or {}
+	return build_facts(b, {
+		ok = true,
+		lines = lines,
+		warnings = warnings,
+		level = tonumber(b.characterLevel),
+		class = b.spec and b.spec.curClassName,
+		ascendancy = b.spec and b.spec.curAscendClassName,
+		points = points.str and tostring(points.str) or nil,
+		progress = points.req and tostring(points.req) or nil,
+		edits = edit_state(),
+	})
+end
+
 -- The next passive points: each passive the tree can reach within a few
 -- points, with what allocating it and the passives on the way gives, by
 -- PoB's own calculation (its tree's "Allocating this node and all nodes

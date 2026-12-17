@@ -24,6 +24,7 @@ mod passives;
 mod preview;
 pub(crate) mod session;
 mod settings;
+mod sheet;
 mod textures;
 mod title_bar;
 mod trader;
@@ -205,6 +206,7 @@ struct MenuIds {
     trader: MenuId,
     passives: MenuId,
     gems: MenuId,
+    sheet: MenuId,
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
@@ -284,6 +286,12 @@ struct App {
     gems_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     gems_window: Placed,
     passives_window: Placed,
+    /// The Character window: PoB's sidebar for the character playing.
+    sheet: sheet::Sheet,
+    sheet_iconed: bool,
+    /// The build its stats are of: its file and when it was saved.
+    sheet_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    sheet_window: Placed,
     /// The tree's state last followed: the window opens and closes only
     /// when it changes, so it can still be opened and closed by hand.
     tree_was_open: bool,
@@ -411,6 +419,7 @@ impl App {
                 trader: none(),
                 passives: none(),
                 gems: none(),
+                sheet: none(),
                 settings: none(),
                 reload: none(),
                 logs: none(),
@@ -479,6 +488,10 @@ impl App {
             gems_build: None,
             gems_window: Placed::default(),
             passives_window: Placed::default(),
+            sheet: sheet::Sheet::new(),
+            sheet_iconed: false,
+            sheet_build: None,
+            sheet_window: Placed::default(),
             tree_was_open: false,
             checked_items: CheckedItems::default(),
             session,
@@ -1014,6 +1027,8 @@ impl App {
             self.passives.open = !self.passives.open;
         } else if *id == self.menu.gems {
             self.gems.open = !self.gems.open;
+        } else if *id == self.menu.sheet {
+            self.sheet.open = !self.sheet.open;
         }
     }
 
@@ -1324,6 +1339,16 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Sheet) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(sheet::WINDOW_TITLE).strong().size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            sheet::contents(ui, &mut self.sheet, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Gems) {
@@ -1961,6 +1986,8 @@ impl eframe::App for App {
                     Ok(_) => {}
                     Err(e) => tracing::warn!(error = %e, "the build's plan"),
                 }
+                // The Character window shows the build as it now is.
+                self.sheet.build_changed();
                 // Done: the open panel compares again.
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id & !PLAN) {
                     match answer {
@@ -1975,7 +2002,9 @@ impl eframe::App for App {
                 }
                 continue;
             }
-            if id & gems::GEMS != 0 {
+            if id & sheet::SHEET != 0 {
+                self.sheet.answered(id, answer);
+            } else if id & gems::GEMS != 0 {
                 self.gems.answered(id, answer);
             } else if id & passives::PASSIVES != 0 {
                 self.passives.answered(id, answer);
@@ -2067,6 +2096,7 @@ impl eframe::App for App {
                     Content::Menu => true,
                     Content::Passives => self.passives.settled(),
                     Content::Gems => self.gems.settled(),
+                    Content::Sheet => self.sheet.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -2094,6 +2124,7 @@ impl eframe::App for App {
         self.show_trader(&ctx);
         self.show_passives(&ctx);
         self.show_gems(&ctx);
+        self.show_sheet(&ctx);
 
         self.show_settings(&ctx);
     }
@@ -2243,6 +2274,110 @@ impl App {
             _ => None,
         };
         (whose, mismatch)
+    }
+
+    /// The Character window, while open (in the panel for a harness run):
+    /// asked again when the build is saved, switched or planned on.
+    fn show_sheet(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        self.sheet.configure(&config);
+        if let Some(skill) = self.sheet.picked_skill.take() {
+            self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+        }
+        if let Some(ask) = self.sheet.take_plan()
+            && !self.ask_plan(sheet::SHEET, ask)
+        {
+            tracing::warn!("no PoB build for the plan");
+        }
+        if !self.sheet.open {
+            self.sheet_iconed = false;
+        } else {
+            let build = self.pob.current(&config.pob_build);
+            match (build, self.pob.path().map(std::path::Path::to_owned)) {
+                (Some(b), Some(path)) => {
+                    self.sheet.problem = None;
+                    let (whose, mismatch) = self.whose_build(&b, &path);
+                    self.sheet.whose = Some(whose);
+                    self.sheet.mismatch = mismatch;
+                    let now = Some((path, self.pob.saved()));
+                    if self.sheet_build != now {
+                        let first = self.sheet_build.is_none();
+                        self.sheet_build = now;
+                        if !first {
+                            self.sheet.build_changed();
+                        }
+                    }
+                    if self.sheet.wants_info() {
+                        self.sheet.refresh();
+                    }
+                }
+                _ => {
+                    self.sheet.problem = Some(format!(
+                        "{}: play a character the app can import, save a build in Path of \
+                         Building, or name one in Settings (pob_build).",
+                        self.pob
+                            .problem
+                            .clone()
+                            .unwrap_or_else(|| "No Path of Building build".into())
+                    ));
+                }
+            }
+        }
+        let asks = self.sheet.take_asks();
+        if !asks.is_empty() {
+            match self.sheet_build.clone() {
+                Some((build, _)) => {
+                    for (id, ask) in asks {
+                        self.calc.ask(crate::pob_calc::Job {
+                            id,
+                            pob_dir: config.pob_dir.clone(),
+                            calc_dir: self.paths.cache_dir.join("pob-calc"),
+                            build: build.clone(),
+                            item: None,
+                            skill: config.pob_skill.clone(),
+                            trader: Some(ask),
+                        });
+                    }
+                }
+                None => {
+                    for (id, _) in asks {
+                        self.sheet
+                            .answered(id, Err("no Path of Building build".into()));
+                    }
+                }
+            }
+        }
+        // A preview or harness run shows it in the panel.
+        if !self.sheet.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let hold = sheet::window(ctx, &mut self.sheet);
+        let saved = [
+            config.sheet_window_x,
+            config.sheet_window_y,
+            config.sheet_window_width,
+            config.sheet_window_height,
+        ];
+        let min = points_to_pixels(ctx, sheet::MIN_SIZE);
+        if let Some([x, y, w, h]) =
+            self.sheet_window
+                .keep(self.sheet.open, sheet::WINDOW_TITLE, saved, hold, min)
+        {
+            self.change_config("where the Character window is", |c| {
+                (c.sheet_window_x, c.sheet_window_y) = (x, y);
+                (c.sheet_window_width, c.sheet_window_height) = (w, h);
+            });
+        }
+        if self.sheet_window.grabbed() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(sheet::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard.
+            win::set_styles(window, true);
+            if !self.sheet_iconed {
+                self.sheet_iconed = win::use_exe_icon(window);
+            }
+        }
     }
 
     /// The Support gems window, while open (in the panel for a harness
@@ -2821,6 +2956,7 @@ impl App {
                 let (open, enabled, news) = match entry {
                     menu::Entry::Market => (self.market.open, true, self.market_news()),
                     menu::Entry::Campaign => (self.campaign.open, true, 0),
+                    menu::Entry::Sheet => (self.sheet.open, true, 0),
                     menu::Entry::Trader => (self.trader.open, true, 0),
                     menu::Entry::Craft => (self.craft.open, self.craft.has_item(), 0),
                     menu::Entry::Passives => (self.passives.open, true, 0),
@@ -2869,6 +3005,10 @@ impl App {
                     self.gems.open = true;
                     Content::Gems
                 }
+                menu::Entry::Sheet => {
+                    self.sheet.open = true;
+                    Content::Sheet
+                }
                 menu::Entry::Settings => {
                     self.open_settings();
                     Content::Settings
@@ -2886,6 +3026,7 @@ impl App {
             menu::Entry::Craft => self.craft.open = !self.craft.open,
             menu::Entry::Passives => self.passives.open = !self.passives.open,
             menu::Entry::Gems => self.gems.open = !self.gems.open,
+            menu::Entry::Sheet => self.sheet.open = !self.sheet.open,
             menu::Entry::Settings => self.open_settings(),
         }
     }
@@ -3515,6 +3656,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
     let passives = MenuItem::new("Next passives (PoB)", true, None);
     let gems = MenuItem::new("Support gems (PoB)", true, None);
+    let sheet = MenuItem::new("Character (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
@@ -3526,6 +3668,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &price_clipboard,
         &market,
         &campaign,
+        &sheet,
         &trader,
         &passives,
         &gems,
@@ -3545,6 +3688,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         trader: trader.id().clone(),
         passives: passives.id().clone(),
         gems: gems.id().clone(),
+        sheet: sheet.id().clone(),
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),

@@ -1,0 +1,260 @@
+//! The Character window: Path of Building's sidebar for the build in use
+//! (the character being played). PoB's own code lists the stats
+//! (`BuildDisplayStats`, as its `RefreshStatList` draws them) in the
+//! `pob-calc` helper; this reads its answer, and PoB's colour codes in
+//! the text (`^7`, `^xE05030`), for the window to draw.
+
+use serde::{Deserialize, Serialize};
+
+use crate::pob::{CalcBuild, Edits};
+
+/// The helper's answer to `stats`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SheetInfo {
+    #[serde(flatten)]
+    pub build: CalcBuild,
+    /// The sidebar's lines, in PoB's order.
+    #[serde(default)]
+    pub lines: Vec<SheetLine>,
+    /// PoB's warnings under the stats (requirements not met...).
+    #[serde(default)]
+    pub warnings: Vec<String>,
+    #[serde(default)]
+    pub level: Option<u32>,
+    #[serde(default)]
+    pub class: Option<String>,
+    /// `None` (PoB's word) when the build has none.
+    #[serde(default)]
+    pub ascendancy: Option<String>,
+    /// PoB's points line: passives, each weapon set's, ascendancy's (with
+    /// its colour codes).
+    #[serde(default)]
+    pub points: Option<String>,
+    /// PoB's "Required Level: 52\nEstimated Progress:\nAct: ...".
+    #[serde(default)]
+    pub progress: Option<String>,
+    #[serde(default)]
+    pub edits: Edits,
+}
+
+/// A line of the sidebar: a stat (`label`, `value`), a line of its own
+/// (`label` alone, centred: a skill's note), or a gap between groups.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SheetLine {
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default)]
+    pub centred: bool,
+    /// The breakdown behind the stat (PoB's Calcs tab), by its key.
+    #[serde(default)]
+    pub breakdown: Option<String>,
+    /// `player` or `minion`.
+    #[serde(default)]
+    pub actor: Option<String>,
+    #[serde(default)]
+    pub gap: bool,
+}
+
+impl SheetInfo {
+    /// `Level 36 Shadow (Assassin)`.
+    pub fn title(&self) -> String {
+        let mut s = String::new();
+        if let Some(level) = self.level {
+            s.push_str(&format!("Level {level} "));
+        }
+        s.push_str(self.class.as_deref().unwrap_or("character"));
+        if let Some(asc) = self
+            .ascendancy
+            .as_deref()
+            .filter(|a| *a != "None" && !a.is_empty())
+        {
+            s.push_str(&format!(" ({asc})"));
+        }
+        s
+    }
+
+    /// PoB's points line, read: `Passives 63 / 123, Weapon set 1 0 / 24,
+    /// Ascendancy 4 / 8` (`None` when PoB gave none or it can't be read).
+    pub fn points_text(&self) -> Option<String> {
+        let plain = plain(self.points.as_deref()?);
+        let pairs: Vec<(u32, u32)> = plain
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(3)
+            .filter(|w| w[1] == "/")
+            .filter_map(|w| Some((w[0].parse().ok()?, w[2].parse().ok()?)))
+            .collect();
+        let (first, rest) = pairs.split_first()?;
+        let (asc, sets) = if rest.is_empty() {
+            (None, rest)
+        } else {
+            (rest.last(), &rest[..rest.len() - 1])
+        };
+        let mut parts = vec![format!("Passives {} / {}", first.0, first.1)];
+        for (i, (used, max)) in sets.iter().enumerate() {
+            parts.push(format!("Weapon set {} {used} / {max}", i + 1));
+        }
+        if let Some((used, max)) = asc {
+            parts.push(format!("Ascendancy {used} / {max}"));
+        }
+        Some(parts.join(", "))
+    }
+}
+
+/// A run of text in one colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    /// `None`: the text's own colour (PoB's `^7`, white).
+    pub colour: Option<[u8; 3]>,
+}
+
+/// PoB's numbered colours (SimpleGraphic's `^0` to `^9`); `^7` is the
+/// ordinary text colour.
+fn numbered(n: u8) -> Option<[u8; 3]> {
+    match n {
+        0 => Some([0, 0, 0]),
+        1 => Some([234, 0, 0]),
+        2 => Some([0, 255, 0]),
+        3 => Some([0, 0, 255]),
+        4 => Some([255, 255, 0]),
+        5 => Some([255, 0, 255]),
+        6 => Some([0, 255, 255]),
+        8 => Some([179, 179, 179]),
+        9 => Some([102, 102, 102]),
+        _ => None,
+    }
+}
+
+/// The text cut into runs by PoB's colour codes (`^7`, `^xRRGGBB`). Empty
+/// runs are left out; text that isn't a code (a lone `^`) is kept.
+pub fn spans(text: &str) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::new();
+    let mut colour = None;
+    let mut run = String::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut start = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'^' {
+            let code = if bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+                Some((2, numbered(bytes[i + 1] - b'0')))
+            } else if bytes.get(i + 1).is_some_and(|b| *b == b'x' || *b == b'X')
+                && text
+                    .get(i + 2..i + 8)
+                    .is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                let h = &text[i + 2..i + 8];
+                let byte = |k: usize| u8::from_str_radix(&h[k..k + 2], 16).unwrap_or(0);
+                Some((8, Some([byte(0), byte(2), byte(4)])))
+            } else {
+                None
+            };
+            if let Some((len, c)) = code {
+                run.push_str(&text[start..i]);
+                if !run.is_empty() {
+                    out.push(Span {
+                        text: std::mem::take(&mut run),
+                        colour,
+                    });
+                }
+                colour = c;
+                i += len;
+                start = i;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    run.push_str(&text[start..]);
+    if !run.is_empty() {
+        out.push(Span { text: run, colour });
+    }
+    out
+}
+
+/// The text without PoB's colour codes.
+pub fn plain(text: &str) -> String {
+    spans(text).into_iter().map(|s| s.text).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colour_codes_cut_the_text_into_runs() {
+        assert_eq!(
+            spans("^xE05030Total Life:"),
+            vec![Span {
+                text: "Total Life:".into(),
+                colour: Some([0xE0, 0x50, 0x30])
+            }]
+        );
+        assert_eq!(
+            spans("^71,331^x808080 (+20%)"),
+            vec![
+                Span {
+                    text: "1,331".into(),
+                    colour: None
+                },
+                Span {
+                    text: " (+20%)".into(),
+                    colour: Some([0x80, 0x80, 0x80])
+                },
+            ]
+        );
+        assert_eq!(plain("^xDD0022-5%"), "-5%");
+        // Not a code: kept.
+        assert_eq!(plain("2^3 and ^x12"), "2 and ^x12");
+        assert_eq!(plain("no codes"), "no codes");
+        assert_eq!(spans("^7"), vec![]);
+    }
+
+    #[test]
+    fn the_title_and_points_read_as_words() {
+        let info = SheetInfo {
+            level: Some(36),
+            class: Some("Shadow".into()),
+            ascendancy: Some("Assassin".into()),
+            points: Some("^7 63 / 123 ^xDD0022 0 / 24 ^x33FF77 2 / 24   ^74 / 8".into()),
+            ..SheetInfo::default()
+        };
+        assert_eq!(info.title(), "Level 36 Shadow (Assassin)");
+        assert_eq!(
+            info.points_text().as_deref(),
+            Some("Passives 63 / 123, Weapon set 1 0 / 24, Weapon set 2 2 / 24, Ascendancy 4 / 8")
+        );
+        let none = SheetInfo {
+            class: Some("Ranger".into()),
+            ascendancy: Some("None".into()),
+            ..SheetInfo::default()
+        };
+        assert_eq!(none.title(), "Ranger");
+        assert_eq!(none.points_text(), None);
+    }
+
+    #[test]
+    fn the_helpers_answer_is_read() {
+        let v = serde_json::json!({
+            "ok": true, "skill": "Viper Strike", "life": 556,
+            "lines": [
+                {"actor": "player", "breakdown": "Life", "label": "^xE05030Total Life:", "value": "^71,331"},
+                {"gap": true},
+                {"label": "^xFFFF77Poison note", "centred": true}
+            ],
+            "warnings": ["You do not meet the Strength requirement of Storm Core"],
+            "level": 36, "class": "Shadow", "ascendancy": "Assassin",
+            "edits": {"undo": 1, "redo": 0, "unsaved": true}
+        });
+        let info: SheetInfo = serde_json::from_value(v).unwrap();
+        assert_eq!(info.build.skill.as_deref(), Some("Viper Strike"));
+        assert_eq!(info.lines.len(), 3);
+        assert_eq!(info.lines[0].breakdown.as_deref(), Some("Life"));
+        assert!(info.lines[1].gap);
+        assert!(info.lines[2].centred);
+        assert!(info.edits.unsaved);
+    }
+}

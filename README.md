@@ -645,6 +645,18 @@ keyboard from the game. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
 Building installed and a saved build.
 
+**Character (PoB's sidebar):** "Character (PoB)" in the menu button's
+list or the tray opens a window with Path of Building's stats for the
+character you're playing, as PoB's own sidebar lists them and in its
+colours: level, class and ascendancy, passive points used (hover for the
+level and act PoB estimates), DPS, attributes, EHP and max hits, life,
+mana, spirit, defences, resistances, and PoB's warnings (requirements not
+met...). The numbers are for the skill picked on the price panel (or the
+build's main skill) and include the build's plan, with **Save plan** and
+**Drop plan** there too. It follows the build in use: when you switch
+characters, save in PoB, import or change the plan, it's worked out again.
+Optional hotkey: `sheet_hotkey`.
+
 **Support gems (the skill gem planner):** "Support gems" in the menu
 button's list, or the tray's "Support gems (PoB)", opens a window showing how each
 support gem would change your skill, by Path of Building's own
@@ -898,7 +910,7 @@ an import) isn't written over unless `--anyway`. Changes not saved are the
 build's **plan**: kept (in the cache's `pob-calc\plans`) until saved or
 dropped (`--drop`), through a switch to another character's build and back,
 and through a restart. PoB's numbers everywhere in the app (the price
-panel, Next passives, Support gems, the Trader) include the plan, and the
+panel, the Character window, Next passives, Support gems, the Trader) include the plan, and the
 price panel says so under the build's gear, with **Save plan** and **Drop
 plan**. While a build has a plan, the automatic import leaves it alone
 ("Import now" still imports into the file; saving the plan after that is
@@ -912,7 +924,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Campaign tracker, Trade for items (PoB),
+windows: Market at a glance, Campaign tracker, Character (PoB), Trade for items (PoB),
 Crafting simulator (once an item was opened in it from a price check), Next
 passives, Support gems and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
@@ -1002,6 +1014,7 @@ key (`alert_move_pct: invalid type …`).
 | `market_window_width`, `market_window_height` | `0`, `0` | Its size in pixels (0: its own size); resizing the window sets them |
 | `gems_window_x`, `gems_window_y`, `gems_window_width`, `gems_window_height` | `460`, `140`, `0`, `0` | Where the Support gems window opens and its size (pixels; a size of 0: its own); moving or resizing it sets them |
 | `passives_window_x`, `passives_window_y`, `passives_window_width`, `passives_window_height` | `520`, `160`, `0`, `0` | The same for Next passives |
+| `sheet_window_x`, `sheet_window_y`, `sheet_window_width`, `sheet_window_height` | `580`, `120`, `0`, `0` | The same for the Character window |
 | `panel_x`, `panel_y` | `1300`, `120` | Where the price panel opens (its top left, in pixels; kept on the nearest screen); dragging its title sets them. (`overlay_timeout_secs`, from before the panel closed only by its x, is read and dropped.) |
 | `market_favourites` | `[]` | Starred rows in Market at a glance (`Category:id`); click a star to change |
 | `alert_move_pct` | `15` | Flag a favourite that moved this many percent since you last looked; `0` turns alerts off |
@@ -1010,7 +1023,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one playing (each into their own build, made when missing), else the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `campaign_hotkey`, `trader_hotkey`, `craft_hotkey`, `passives_hotkey`, `gems_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `trader_hotkey`, `craft_hotkey`, `passives_hotkey`, `gems_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the Next passives window too (a letter, a digit or F1 to F24; picked in its window); empty = off |
 | `passives_rank` | `""` | What Next passives ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `gems_rank` | `""` | What Support gems ranks by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
