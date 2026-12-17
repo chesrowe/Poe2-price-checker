@@ -1,5 +1,5 @@
 //! The game's data tables the overlay uses (areas, the Currency
-//! Exchange's categories), read from the install once and kept in the cache
+//! Exchange's categories, gems' pictures), read from the install once and kept in the cache
 //! folder as `game/data.json`; read again when the game's index changes (a
 //! patch), as the icons are.
 
@@ -16,7 +16,7 @@ const FILE: &str = "data.json";
 
 /// Bumped when the way a table is read changes: the cache is read again
 /// from the game's files then, not only after a patch.
-const LAYOUT: &str = "1";
+const LAYOUT: &str = "3";
 
 /// What `data.json` holds: the tables, and which install and index they
 /// came from.
@@ -76,6 +76,10 @@ pub fn load(game_dir: &str, cache_dir: &Path) -> Result<Loaded> {
 /// Puts the tables to use: stackables are routed by the exchange's
 /// categories. Says which categories have no poe.ninja type yet.
 pub fn apply(data: &GameData) {
+    if let Some(e) = &data.gem_art_error {
+        tracing::warn!(error = %e, "no gems' pictures from the game's tables: EE2's are used");
+    }
+    pricer_core::items::use_gem_art(&data.gem_art);
     let unknown = pricer_core::route::use_exchange(&data.exchange);
     if !unknown.is_empty() {
         tracing::warn!(
@@ -94,6 +98,7 @@ pub fn load_and_apply(game_dir: &str, cache_dir: &Path) -> Option<GameData> {
                 tracing::info!(
                     areas = loaded.data.areas.len(),
                     exchange = loaded.data.exchange.len(),
+                    gem_pictures = loaded.data.gem_art.len(),
                     game = %loaded.game_dir.display(),
                     "read the game's data tables"
                 );

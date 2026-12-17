@@ -794,7 +794,17 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 .show(ui, |ui| {
                     for m in &best.moves {
                         ui.label(RichText::new(m.kind_label()).color(MUTED));
-                        ui.label(&m.text);
+                        match &m.change {
+                            pricer_core::pob::Change::AddGem { name, .. } => {
+                                ui.horizontal(|ui| {
+                                    super::gem_icons::show(ui, name, super::skills::ICON);
+                                    ui.label(&m.text);
+                                });
+                            }
+                            _ => {
+                                ui.label(&m.text);
+                            }
+                        }
                         let colour = if m.gain.starts_with('-') { BAD } else { RISING };
                         ui.label(RichText::new(&m.gain).color(colour));
                         match (&priced, m.kind.as_str(), m.price) {

@@ -16,6 +16,7 @@ mod campaign;
 mod capture;
 mod clip;
 mod craft;
+mod gem_icons;
 mod gems;
 mod harness;
 mod items;
@@ -482,6 +483,7 @@ impl App {
             tray(&ctx)
         };
         let icons = textures::Icons::new(paths.cache_dir.clone());
+        gem_icons::set_cache_dir(paths.cache_dir.clone());
         // A preview never holds the real session (`preview --live` makes
         // one up), so no preview path can send it to a stand-in.
         let session = if scripted {
@@ -925,7 +927,10 @@ impl App {
                     .map(|c| craft::Price::of(&c))
                     .map_err(|e| e.to_string()),
             ),
-            ToUi::IconsReady => self.icons.forget(),
+            ToUi::IconsReady => {
+                self.icons.forget();
+                gem_icons::forget();
+            }
             ToUi::GameUiReady => {
                 self.look_stale = true;
                 self.look_frames = Some(0);
@@ -2342,6 +2347,11 @@ impl eframe::App for App {
         self.show_optimizer(&ctx);
 
         self.show_settings(&ctx);
+        // Gems' pictures the windows showed and the cache lacks.
+        let wanted = gem_icons::take_wanted();
+        if !wanted.is_empty() {
+            self.worker.pictures(wanted);
+        }
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

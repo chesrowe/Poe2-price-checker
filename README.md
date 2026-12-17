@@ -835,8 +835,10 @@ remove a group. Each change is a plan: every PoB number in the app
 (price checks, Character, Calcs, support gems...) shows it at once, until
 you "Save plan" into the build or "Drop plan"; Undo and Redo step
 through it. Groups an item gives can't be changed, as in PoB. Beside the
-groups are the support gems for the group picked (below). Optional
-hotkey: `skills_hotkey`.
+groups are the support gems for the group picked (below). Each gem shows
+its picture from the game's files (taken once into the cache, as the
+item pictures are); the support list and the optimizer's results show
+them too. Optional hotkey: `skills_hotkey`.
 
 **Items (PoB's Items tab):** "Items (PoB)" in the menu button's list or
 the tray opens Path of Building's Items tab for the character you're

@@ -2333,6 +2333,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "rotation": app.rotation.state(),
         "pob_config": app.pob_config.state(),
         "skills": app.skills.state(),
+        "gem_icons": super::gem_icons::state(),
         "items": app.items.state(),
         "pob_tree": app.pob_tree.state(),
         "build_window": app.build_win.state(),

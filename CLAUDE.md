@@ -104,7 +104,8 @@ crates/
     versus.rs                          each listing's rolls against the item's
     client_log.rs                      Client.txt lines -> events; Session
     campaign.rs                        the campaign's missable rewards and quest items; Tracker
-    game_data.rs                       what's read from the game's tables (areas, exchange)
+    game_data.rs                       what's read from the game's tables (areas, exchange,
+                                       gems' pictures)
     pob.rs                             Path of Building builds: gear worn; "vs your <slot>"
     pob_copy.rs                        the app's own PoB copy: PoB's manifest.xml, files kept,
                                        an update's plan, State (in use, previous, held back)
@@ -175,7 +176,8 @@ crates/
                                        the Market window; sheet.rs: the Character window
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
-                                       window (gems.rs: its support gems); items.rs: the Items window; tree.rs:
+                                       window (gems.rs: its support gems; gem_icons.rs: gems'
+                                       pictures, from the game's tables); items.rs: the Items window; tree.rs:
                                        the passive tree window (a painted canvas); build.rs:
                                        the Build window (notes, build code, share);
                                        optimizer.rs: the build optimizer (its search on

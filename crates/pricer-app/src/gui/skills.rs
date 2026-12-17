@@ -291,7 +291,10 @@ fn group_list(ui: &mut Ui, groups: &[SkillGroup], selected: usize) -> Option<usi
     picked
 }
 
-/// One gem's row: its name (in its colour), level and quality (- and +),
+/// A gem's picture beside its name, in points.
+pub(super) const ICON: f32 = 20.0;
+
+/// One gem's row: its picture, its name (in its colour), level and quality (- and +),
 /// on or off, and Remove. The change made, if any.
 fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Option<Change> {
     let mut change = None;
@@ -302,7 +305,13 @@ fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Op
     if g.support {
         name = name.italics();
     }
-    let r = ui.label(name);
+    // One cell of the grid: the picture and the name.
+    let r = ui
+        .horizontal(|ui| {
+            super::gem_icons::show(ui, &g.name, ICON);
+            ui.label(name)
+        })
+        .inner;
     if let Some(e) = &g.error {
         r.on_hover_text(e);
     }
