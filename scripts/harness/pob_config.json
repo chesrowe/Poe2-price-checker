@@ -31,7 +31,7 @@
     {"wait_ms": 300},
     {"click": "Custom Modifiers"},
     {"wait_ms": 300},
-    {"click": {"role": "TextInput", "nth": 2}},
+    {"click": {"role": "MultilineTextInput"}},
     {"type": "+100 to maximum Life"},
     {"click": {"role": "TextInput", "nth": 0}},
     {"expect_log": "the build's configuration changed"},
