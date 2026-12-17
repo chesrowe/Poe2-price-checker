@@ -1,5 +1,5 @@
 {
-  "about": "Anointing in the item editor: the fixture's gloves retyped as an amulet; the game's recipes (read from its files) list the notables, each with its three emotions; picking Flamekeeper writes PoB's 'Allocates' enchant into the text, Take off removes it; Save plans it, Drop plan takes it back (the fixture is never saved).",
+  "about": "Anointing in the item editor: the fixture's gloves retyped as an amulet; the game's recipes (read from its files) list the notables, each with its three emotions; picking Flamekeeper writes PoB's 'Allocates' enchant into the text, Remove anoint takes it off; Save plans it, Drop plan takes it back (the fixture is never saved).",
   "needs": [
     "pob",
     "game"
@@ -26,7 +26,7 @@
     {"wait": "ready"},
     {"expect_state": {"path": "/items/editor/text", "contains": "Allocates Flamekeeper"}},
     {"expect_state": {"path": "/items/editor/anointed/0", "equals": "Flamekeeper"}},
-    {"click": "Take off"},
+    {"click": "Remove anoint"},
     {"wait": "ready"},
     {"expect_state": {"path": "/items/editor/anointed/0", "exists": false}},
     {"click": {"label": "Flamekeeper", "role": "Button"}},

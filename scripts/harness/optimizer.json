@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer on the fixture build: its goals and PoB's count of unspent points; a search started (passives only, so its best has passives early and Stop lands mid-search), its best so far shown while it runs and still running while another window shows, stopped with that kept; shown on the passive tree (the build's own tree back after); its changes put in the plan (the fixture is never saved), then the plan dropped.",
+  "about": "The build optimizer on the fixture build: its goals and PoB's count of unspent points; a search started (passives only, Stop pressed while its best so far shows), its best so far shown while it runs and still running while another window shows, stopped with that kept; shown on the passive tree (the build's own tree back after); its changes put in the plan (the fixture is never saved), then the plan dropped.",
   "needs": [
     "pob"
   ],
@@ -120,7 +120,7 @@
       "click": "Start"
     },
     {
-      "wait_for": "Show on tree"
+      "wait_for": "Searching; best so far"
     },
     {
       "expect_state": {
@@ -152,7 +152,7 @@
     },
     "optimizer",
     {
-      "wait_for": "Show on tree"
+      "wait_for": "Searching; best so far"
     },
     {
       "expect_state": {
@@ -193,6 +193,9 @@
     },
     {
       "shot": "optimizer-stopped.png"
+    },
+    {
+      "wait_for": "Show on tree"
     },
     {
       "click": "Show on tree"

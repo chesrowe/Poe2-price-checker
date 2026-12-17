@@ -1291,7 +1291,7 @@ fn anoint_picker(ui: &mut Ui, ed: &mut Editor) -> Option<Option<String>> {
         } else {
             ui.label(RichText::new(current.join(", ")).strong());
             if ui
-                .button("Take off")
+                .button("Remove anoint")
                 .on_hover_text("Take the anoint off")
                 .clicked()
             {

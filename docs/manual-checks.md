@@ -1108,8 +1108,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       plans it, Drop plan takes it back. Needs PoB.
 - [ ] (Harness, `items_anoint`) On the fixture build: gloves can't be
       anointed; retyped as a Crimson Amulet they can, with the game's
-      recipes; Flamekeeper picked writes "Allocates Flamekeeper", Take off
-      removes it; Save plans it, Drop plan takes it back. Needs PoB and
+      recipes; Flamekeeper picked writes "Allocates Flamekeeper", Remove anoint
+      takes it off; Save plans it, Drop plan takes it back. Needs PoB and
       the game.
 - [ ] On your own character: the optimizer with only Jewels ticked
       tries unique jewels in your sockets; with only Socketables ticked it

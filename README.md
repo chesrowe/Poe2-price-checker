@@ -871,7 +871,7 @@ desecrated and rune-influenced mods for the item, found by words; Add puts
 one into the text. A unique with variants gets PoB's variant list, and the item's
 sockets (as many as its base can have, + and -) each pick a rune, soul
 core or idol from PoB's list for that item. An amulet gets "Anoint": what
-it's anointed with ("Take off" removes it), and every notable an anoint
+it's anointed with ("Remove anoint" takes it off), and every notable an anoint
 can give, with its three Distilled Emotions, found by words in its name,
 lines or emotions; pick one to write PoB's "Allocates" line in. PoB's 1.0
 data has no anoint recipes, so the app reads the game's own from its
