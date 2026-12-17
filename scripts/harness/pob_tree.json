@@ -1,5 +1,5 @@
 {
-  "about": "The passive tree window on the fixture build: PoB's tree laid out, nothing allocated; a passive found by name and shown is under the canvas's middle, where hovering it gives PoB's own tooltip and the path to it; a click plans it and the way to it (the fixture is never saved), and dropping the plan takes it all back.",
+  "about": "The passive tree window on the fixture build: PoB's tree laid out, nothing allocated; a passive found by name and shown is under the canvas's middle, where hovering it gives PoB's own tooltip and the path to it; a click plans it and the way to it (the fixture is never saved), and dropping the plan takes it all back. Node power: Power set to DPS colours the passives within a few points that add DPS.",
   "needs": ["pob"],
   "steps": [
     "pob_tree",
@@ -37,6 +37,13 @@
     {"expect_log": "the build's plan dropped"},
     {"wait": "ready"},
     {"expect_state": {"path": "/pob_tree/planned", "equals": false}},
-    {"expect_state": {"path": "/pob_tree/alloc", "equals": 0}}
+    {"expect_state": {"path": "/pob_tree/alloc", "equals": 0}},
+    {"click": {"role": "ComboBox", "label": "Off"}},
+    {"click": {"label": "DPS", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/pob_tree/power", "equals": "DPS"}},
+    {"expect_state": {"path": "/pob_tree/power_error", "exists": false}},
+    {"expect_state": {"path": "/pob_tree/power_nodes", "exists": true}},
+    {"shot": "pob-tree-power.png"}
   ]
 }

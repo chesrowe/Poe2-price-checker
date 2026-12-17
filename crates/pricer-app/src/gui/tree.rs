@@ -15,6 +15,7 @@
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use pricer_core::passives::PassivesInfo;
 use pricer_core::pob::Change;
 use pricer_core::pob_tree::{NodeTip, TreeAlloc, TreeLayout, TreeNode, arc_points};
 use serde_json::{Value, json};
@@ -30,6 +31,26 @@ pub const TREE: u64 = 1 << 53;
 
 /// What attribute passives give, as PoB's hotkeys pick it.
 const ATTRIBUTES: [&str; 3] = ["Strength", "Dexterity", "Intelligence"];
+
+/// PoB's node power on the tree: each passive within a few points
+/// coloured by what it adds per point spent (the passive and the way to
+/// it), as the Next passives window ranks them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Power {
+    Off,
+    Dps,
+    Ehp,
+}
+
+impl Power {
+    fn label(self) -> &'static str {
+        match self {
+            Power::Off => "Off",
+            Power::Dps => "DPS",
+            Power::Ehp => "Effective HP",
+        }
+    }
+}
 
 /// Where the tree is looked at: the tree point at the canvas's middle,
 /// and screen points per tree unit.
@@ -69,6 +90,10 @@ pub struct Tree {
     find: String,
     attribute: usize,
     view: Option<View>,
+    /// Node power: shown for what, PoB's numbers, being worked out.
+    power: Power,
+    power_info: Option<Result<PassivesInfo, String>>,
+    asking_power: Option<u64>,
     /// The passive found that "Show" centres on next.
     shown: usize,
     /// The passive under the pointer.
@@ -105,6 +130,9 @@ impl Tree {
             attribute: 0,
             view: None,
             shown: 0,
+            power: Power::Off,
+            power_info: None,
+            asking_power: None,
             hovered: None,
             typing: false,
             keyboard: false,
@@ -126,8 +154,14 @@ impl Tree {
         id
     }
 
-    /// What the build allocates is asked (and the layout, until known).
+    /// What the build allocates is asked (and the layout, until known;
+    /// node power, while shown).
     pub fn refresh(&mut self) {
+        if self.power != Power::Off && self.power_info.is_none() && self.asking_power.is_none() {
+            self.asking_power = Some(self.ask(TraderAsk::Passives {
+                depth: pricer_core::passives::DEFAULT_DEPTH,
+            }));
+        }
         if self.layout.is_none() && self.asking_layout.is_none() {
             self.asking_layout = Some(self.ask(TraderAsk::Tree));
         }
@@ -146,6 +180,9 @@ impl Tree {
     pub fn build_changed(&mut self) {
         self.stale = self.asking.is_some();
         self.tips.clear();
+        // Node power is the old build's; an ask under way is dropped.
+        self.power_info = None;
+        self.asking_power = None;
         if self.open {
             self.refresh();
         } else {
@@ -197,6 +234,15 @@ impl Tree {
             self.tips.insert(node, tip);
             return;
         }
+        if self.asking_power == Some(id) {
+            self.asking_power = None;
+            self.power_info = Some(match answer {
+                Ok(TraderAnswer::Passives(info)) => Ok(info),
+                Ok(other) => Err(format!("unexpected answer {other:?}")),
+                Err(e) => Err(e),
+            });
+            return;
+        }
         if self.asking_layout == Some(id) {
             self.asking_layout = None;
             self.layout = Some(match answer {
@@ -238,6 +284,7 @@ impl Tree {
     pub fn settled(&self) -> bool {
         self.asking.is_none()
             && self.asking_layout.is_none()
+            && self.asking_power.is_none()
             && self.asking_tip.is_none()
             && self.wanted.is_none_or(|n| self.tips.contains_key(&n))
             && self.asks.is_empty()
@@ -262,7 +309,15 @@ impl Tree {
             "find": self.find,
             "attribute": ATTRIBUTES[self.attribute],
             "hovered": self.hovered,
+            "power": self.power.label(),
         });
+        match &self.power_info {
+            Some(Ok(info)) => {
+                v["power_nodes"] = json!(power_of(info, self.power).len());
+            }
+            Some(Err(e)) => v["power_error"] = json!(e),
+            None => {}
+        }
         match &self.layout {
             Some(Ok(layout)) => {
                 v["nodes"] = json!(layout.nodes.len());
@@ -522,6 +577,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         ui.colored_label(BAD, format!("Not done: {e}"));
     }
     let found = layout.find(&t.find);
+    let mut want_power = false;
     ui.horizontal(|ui| {
         ui.label("Find");
         if ui
@@ -563,6 +619,24 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             })
             .response
             .on_hover_text("What attribute passives you plan (and those on the way) give");
+        ui.label("Power");
+        let before = t.power;
+        egui::ComboBox::from_id_salt("pob-tree-power")
+            .selected_text(t.power.label())
+            .show_ui(ui, |ui| {
+                for p in [Power::Off, Power::Dps, Power::Ehp] {
+                    ui.selectable_value(&mut t.power, p, p.label());
+                }
+            })
+            .response
+            .on_hover_text(
+                "Colours each passive within a few points by what it adds per point \
+                 spent (it and the way to it), by Path of Building's numbers",
+            );
+        want_power = t.power != before && t.power != Power::Off;
+        if t.asking_power.is_some() {
+            ui.spinner();
+        }
         if ui
             .small_button("Fit")
             .on_hover_text("The whole tree in view")
@@ -673,6 +747,11 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             }
         }
     }
+    let power = match &t.power_info {
+        Some(Ok(info)) => power_of(info, t.power),
+        _ => HashMap::new(),
+    };
+    let most = power.values().map(|p| p.per_point).fold(0.0_f64, f64::max);
     let labels = view.zoom > 0.12;
     let mut named: Vec<(&TreeNode, Pos2, f32)> = Vec::new();
     for n in &layout.nodes {
@@ -682,7 +761,12 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         }
         let r = (radius(n) * view.zoom).max(1.5);
         let on = is_alloc(n);
-        painter.circle_filled(p, r, if on { ALLOCATED } else { fill(n) });
+        let colour = match power.get(&n.id) {
+            Some(pw) if !on && most > 0.0 => heat(pw.per_point / most, t.power),
+            _ if on => ALLOCATED,
+            _ => fill(n),
+        };
+        painter.circle_filled(p, r, colour);
         if lit.contains(&n.id) && !on || dropping && lit.contains(&n.id) {
             painter.circle_stroke(p, r + 1.5, Stroke::new(2.0, lit_colour));
         }
@@ -730,7 +814,24 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         let tip_now = t.tips.get(&n.id);
         let clicked = response.clicked();
         let right = response.secondary_clicked();
-        response.on_hover_ui_at_pointer(|ui| tip(ui, n, tip_now, chosen));
+        let gain = power.get(&n.id).copied();
+        let what = t.power;
+        response.on_hover_ui_at_pointer(|ui| {
+            if let Some(g) = gain {
+                ui.label(
+                    RichText::new(format!(
+                        "Power: {:+.1} {} per point ({:+.1} over {} point{})",
+                        g.per_point,
+                        what.label(),
+                        g.total,
+                        g.points,
+                        if g.points == 1 { "" } else { "s" }
+                    ))
+                    .color(PATH),
+                );
+            }
+            tip(ui, n, tip_now, chosen)
+        });
         if clicked {
             let attribute = Some(ATTRIBUTES[t.attribute].to_owned());
             edits.push(TraderAsk::Edit(if allocated.contains(&n.id) {
@@ -759,6 +860,59 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     if !edits.is_empty() {
         t.failed = None;
         t.edits.extend(edits);
+    }
+    if want_power {
+        t.refresh();
+    }
+}
+
+/// What a passive adds, by node power.
+#[derive(Debug, Clone, Copy)]
+struct Gain {
+    per_point: f64,
+    total: f64,
+    points: u32,
+}
+
+/// Each passive's gain (more than nothing) in what `power` shows.
+fn power_of(info: &PassivesInfo, power: Power) -> HashMap<u32, Gain> {
+    let base = match power {
+        Power::Off => return HashMap::new(),
+        Power::Dps => info.build.dps,
+        Power::Ehp => info.build.ehp,
+    };
+    let Some(base) = base else {
+        return HashMap::new();
+    };
+    info.nodes
+        .iter()
+        .filter_map(|n| {
+            let after = match power {
+                Power::Dps => n.dps_after,
+                _ => n.ehp_after,
+            }?;
+            let id = u32::try_from(n.id?).ok()?;
+            let total = after - base;
+            let points = n.points.max(1);
+            (total > 1e-9).then_some((
+                id,
+                Gain {
+                    per_point: total / f64::from(points),
+                    total,
+                    points,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// A passive's colour by its share of the best gain (0 to 1).
+fn heat(share: f64, power: Power) -> Color32 {
+    let k = share.clamp(0.0, 1.0) as f32;
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * k) as u8;
+    match power {
+        Power::Ehp => Color32::from_rgb(mix(40, 90), mix(60, 170), mix(90, 255)),
+        _ => Color32::from_rgb(mix(90, 255), mix(50, 90), mix(30, 40)),
     }
 }
 
