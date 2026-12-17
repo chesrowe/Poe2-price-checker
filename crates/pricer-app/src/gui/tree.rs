@@ -463,7 +463,11 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             ui.label(RichText::new(format!("Path of Building's tree for {whose}.")).color(MUTED));
         }
         if let Some(points) = &alloc.points {
-            let r = ui.label(super::sheet::coloured(ui, points.trim()));
+            // One piece: PoB's figures read wrong split across lines.
+            let r = ui.add(
+                egui::Label::new(super::sheet::coloured(ui, points.trim()))
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            );
             r.on_hover_text(format!(
                 "Passives used of those you have, each weapon set's, the ascendancy's.\n{}",
                 alloc.required.as_deref().unwrap_or("")
@@ -574,7 +578,10 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     // The canvas.
     let size = Vec2::new(
         ui.available_width(),
-        ui.available_height().min(height).max(200.0),
+        ui.available_height()
+            .min(height)
+            .min(ui.available_width() * 1.1)
+            .max(200.0),
     );
     let (response, painter) = ui.allocate_painter(size, Sense::click_and_drag());
     let rect = response.rect;
