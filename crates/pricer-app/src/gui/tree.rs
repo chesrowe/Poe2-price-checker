@@ -348,6 +348,21 @@ impl Tree {
                     .map(|(id, c)| (id.to_string(), json!(c)))
                     .collect();
                 v["chosen"] = Value::Object(chosen);
+                // Each allocated socket, in order: its jewel's name ("" empty).
+                let sockets: Vec<String> = a
+                    .sockets
+                    .values()
+                    .map(|s| match s.jewel {
+                        Some(id) => a
+                            .jewels
+                            .iter()
+                            .find(|j| j.id == id)
+                            .map_or_else(|| id.to_string(), |j| j.name.clone()),
+                        None => String::new(),
+                    })
+                    .collect();
+                v["sockets"] = json!(sockets);
+                v["jewels"] = json!(a.jewels.iter().map(|j| &j.name).collect::<Vec<_>>());
             }
             Some(Err(e)) => v["error"] = json!(e),
             None => {}
@@ -648,6 +663,67 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     if let Some(skill) = super::panel::skill_picker(ui, &alloc.build) {
         t.picked_skill = Some(skill);
     }
+    // The allocated jewel sockets: what's in each, picked from the build's
+    // jewels (PoB's Items tab's socket slots).
+    if !alloc.sockets.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Jewels").on_hover_text(
+                "The jewel in each socket you've allocated (from the build's jewels); \
+                 a change is part of the plan",
+            );
+            for (number, (node, socket)) in alloc.sockets.iter().enumerate() {
+                let name_of = |id: u32| {
+                    alloc
+                        .jewels
+                        .iter()
+                        .find(|j| j.id == id)
+                        .map_or_else(|| format!("item {id}"), |j| j.name.clone())
+                };
+                let worn = socket.jewel.map_or_else(|| "Empty".to_owned(), name_of);
+                let label = format!("Socket {}", number + 1);
+                let r = ui.small_button(&label).on_hover_text("Show it on the tree");
+                if r.clicked()
+                    && let Some(n) = layout.nodes.iter().find(|n| n.id == *node)
+                {
+                    let zoom = t.view.map_or(SHOW_ZOOM, |v| v.zoom.max(SHOW_ZOOM));
+                    t.view = Some(View {
+                        centre: [n.x, n.y],
+                        zoom,
+                    });
+                }
+                egui::ComboBox::from_id_salt(("pob-tree-socket", *node))
+                    .selected_text(worn)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(socket.jewel.is_none(), "Empty")
+                            .clicked()
+                            && socket.jewel.is_some()
+                        {
+                            edits.push(TraderAsk::Edit(Change::Unequip {
+                                slot: socket.slot.clone(),
+                            }));
+                        }
+                        for id in &socket.fits {
+                            let on = socket.jewel == Some(*id);
+                            if ui.selectable_label(on, name_of(*id)).clicked() && !on {
+                                edits.push(TraderAsk::Edit(Change::Wear {
+                                    slot: socket.slot.clone(),
+                                    id: *id,
+                                }));
+                            }
+                        }
+                    })
+                    .response
+                    .widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::ComboBox,
+                            true,
+                            format!("Jewel in socket {}", number + 1),
+                        )
+                    });
+            }
+        });
+    }
 
     // The canvas.
     let size = Vec2::new(
@@ -767,6 +843,23 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             _ => fill(n),
         };
         painter.circle_filled(p, r, colour);
+        if let Some(socket) = alloc.sockets.get(&n.id)
+            && let Some(id) = socket.jewel
+        {
+            let rarity = alloc.jewels.iter().find(|j| j.id == id);
+            let gem = super::items::rarity_colour(rarity.and_then(|j| j.rarity.as_deref()));
+            // A dark ring around it: a rare's yellow on the gold of an
+            // allocated socket reads as one otherwise.
+            painter.circle_filled(p, r * 0.7, Color32::from_rgb(20, 20, 24));
+            painter.circle_filled(p, r * 0.5, gem);
+            if let Some([inner, outer]) = socket.ring {
+                let ring = Stroke::new(1.5, gem.gamma_multiply(0.6));
+                painter.circle_stroke(p, outer * view.zoom, ring);
+                if inner > 0.0 {
+                    painter.circle_stroke(p, inner * view.zoom, ring);
+                }
+            }
+        }
         if lit.contains(&n.id) && !on || dropping && lit.contains(&n.id) {
             painter.circle_stroke(p, r + 1.5, Stroke::new(2.0, lit_colour));
         }

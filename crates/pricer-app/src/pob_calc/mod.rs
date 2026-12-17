@@ -2023,6 +2023,42 @@ mod tests {
             a.chosen.get(&attr).map(String::as_str),
             Some("Intelligence")
         );
+
+        // A jewel socket: allocated, a jewel put in it, its radius ring.
+        assert!(a.sockets.is_empty(), "{:?}", a.sockets);
+        let socket = 60735;
+        calc.edit(
+            &Change::Alloc {
+                node: socket,
+                attribute: None,
+            },
+            None,
+        )
+        .unwrap();
+        let slot = format!("Jewel {socket}");
+        let jewel = "Item Class: Jewels\nRarity: Rare\nGloom Spark\nTime-Lost Ruby\n\
+                     --------\nRadius: Small\nItem Level: 80\n--------\n\
+                     +12% to Fire Resistance\n8% increased maximum Life\n";
+        calc.edit(
+            &Change::Equip {
+                slot: slot.clone(),
+                item: jewel.into(),
+            },
+            None,
+        )
+        .unwrap();
+        let a = calc.tree_alloc(None).unwrap();
+        let s = &a.sockets[&socket];
+        assert_eq!(s.slot, slot);
+        let id = s.jewel.expect("the jewel is in the socket");
+        assert_eq!(s.fits, [id]);
+        assert!(s.ring.is_some_and(|[_, outer]| outer > 0.0), "{s:?}");
+        assert_eq!(a.jewels[0].name, "Gloom Spark, Time-Lost Ruby");
+        // PoB's tooltip for the socket is its jewel's.
+        let tip = calc.node_tooltip(socket, None).unwrap();
+        assert_eq!(pricer_core::sheet::plain(&tip.lines[0]), "Gloom Spark");
+        calc.edit(&Change::Unequip { slot }, None).unwrap();
+        assert_eq!(calc.tree_alloc(None).unwrap().sockets[&socket].jewel, None);
     }
 
     #[test]
