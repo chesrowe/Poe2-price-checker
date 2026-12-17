@@ -407,6 +407,9 @@ enum Command {
         /// Let resistances drop.
         #[arg(long)]
         any_resists: bool,
+        /// Let movement speed drop.
+        #[arg(long)]
+        any_speed: bool,
         /// Try gems and uniques above the character's level too.
         #[arg(long)]
         higher_level: bool,
@@ -798,6 +801,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             respec,
             keep,
             any_resists,
+            any_speed,
             higher_level,
             seconds,
             json,
@@ -816,6 +820,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 respec,
                 keep: f64::from(keep) / 100.0,
                 keep_resists: !any_resists,
+                keep_speed: !any_speed,
                 higher_level,
                 seconds,
             };

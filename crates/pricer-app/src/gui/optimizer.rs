@@ -374,6 +374,7 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
             });
         }
         ui.checkbox(&mut o.ask.keep_resists, "Resistances may not drop");
+        ui.checkbox(&mut o.ask.keep_speed, "Movement speed may not drop");
         ui.checkbox(
             &mut o.ask.higher_level,
             "Try gems and uniques above the character's level",
@@ -501,7 +502,9 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 ui.label(RichText::new("All together, by Path of Building:").strong());
                 for line in &best.lines {
                     let colour = if line.good { RISING } else { BAD };
-                    ui.label(RichText::new(&line.text).color(colour));
+                    ui.label(
+                        RichText::new(pricer_core::optimize::tidy_line(&line.text)).color(colour),
+                    );
                 }
             }
         });

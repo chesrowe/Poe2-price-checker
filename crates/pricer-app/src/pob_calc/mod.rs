@@ -1873,7 +1873,10 @@ mod tests {
             last = Some(calc.edit(&change, None).unwrap());
         }
         let planned = last.unwrap().build.dps.unwrap();
-        assert!((planned - after).abs() < 1e-6 * after, "{planned} vs {after}");
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
         drop(calc);
         // In the background, stopped at its first word.
         let (wake_tx, wake_rx) = channel();

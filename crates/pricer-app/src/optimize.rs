@@ -50,7 +50,11 @@ pub fn run(req: Request) -> Result<()> {
         "build: {}; {} for {}; {} passive points to spend, {} to refund",
         path.display(),
         facts.goal_label(&ask.goal),
-        build.main_name().unwrap_or("the main skill"),
+        facts
+            .build
+            .main_name()
+            .or(build.main_name())
+            .unwrap_or("the main skill"),
         if ask.passives { ask.points } else { 0 },
         if ask.passives { ask.respec } else { 0 },
     );
@@ -92,6 +96,6 @@ fn print(info: &OptimizeInfo) {
         println!("{line}");
     }
     for line in &info.lines {
-        println!("  {}", line.text);
+        println!("  {}", pricer_core::optimize::tidy_line(&line.text));
     }
 }

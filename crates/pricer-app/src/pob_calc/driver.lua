@@ -2642,6 +2642,8 @@ function ops.optimize(req)
 	local function short(output, attr)
 		return math.max(0, (tonumber(output["Req" .. attr]) or 0) - (tonumber(output[attr]) or 0))
 	end
+	local keep_speed = req.keep_speed ~= false
+	local speed0 = tonumber(calcBase.EffectiveMovementSpeedMod)
 	local short0, resist0 = {}, {}
 	for _, a in ipairs(OPT_ATTRS) do short0[a] = short(calcBase, a) end
 	for _, r in ipairs(OPT_RESISTS) do resist0[r] = tonumber(calcBase[r]) or 0 end
@@ -2653,6 +2655,9 @@ function ops.optimize(req)
 			for _, r in ipairs(OPT_RESISTS) do
 				if (tonumber(output[r]) or 0) < resist0[r] - 0.5 then return false, "resistances" end
 			end
+		end
+		if keep_speed and speed0 and (tonumber(output.EffectiveMovementSpeedMod) or speed0) < speed0 - 1e-6 then
+			return false, "movement speed"
 		end
 		if keep > 0 then
 			if goal == "defence" then
@@ -2709,9 +2714,14 @@ function ops.optimize(req)
 		end
 		if entry then
 			local b, a = raw(before_out), raw(after_out)
-			if math.abs(a - b) <= 1e-9 * math.max(1, math.abs(b)) and dps0 > 0 then
-				-- Nothing toward the stat yet: what it did for damage.
-				return pct_text(dps_of(before_out), dps_of(after_out)) .. " damage"
+			if math.abs(a - b) <= 1e-9 * math.max(1, math.abs(b)) then
+				-- Nothing toward the stat: what it did for damage, if
+				-- anything (the stat may be nothing yet).
+				local db, da = dps_of(before_out), dps_of(after_out)
+				if db > 0 and math.abs(da / db - 1) >= 0.0005 then
+					return pct_text(db, da) .. " damage"
+				end
+				return "±0"
 			end
 			return pct_text(b, a)
 		end
@@ -2734,7 +2744,7 @@ function ops.optimize(req)
 			moves = moves, tried = tried, seconds = os.clock() - started,
 		})
 	end
-	local function record(kind, text, change, output, quiet)
+	local function record(kind, text, change, output, quiet, back)
 		local s = score(output)
 		-- A gem's place or a slot filled again: the earlier change is
 		-- superseded (the later one's gain counts from where it stood).
@@ -2744,6 +2754,12 @@ function ops.optimize(req)
 				or (c.kind == "add_item" and c.slot == change.slot)) then
 				table.remove(moves, i)
 			end
+		end
+		-- Put back as it was at the start: no change to make.
+		if back then
+			current, current_score = output, s
+			if not quiet then committed() end
+			return
 		end
 		moves[#moves + 1] = {
 			kind = kind, text = text, change = change,
@@ -2761,6 +2777,10 @@ function ops.optimize(req)
 	local gemList = group and group.gemList or nil
 	local gems_saved = {}
 	if gemList then for i, g in ipairs(gemList) do gems_saved[i] = g end end
+	-- Each place's gem at the start: what a change there takes out.
+	local function gem_name(g)
+		return g and ((g.gemData and g.gemData.name) or g.nameSpec) or "a gem"
+	end
 	local itemsTab = b.itemsTab
 	local slots_saved = {}
 	local temp_items = {}
@@ -2873,11 +2893,11 @@ function ops.optimize(req)
 				for i = 1, math.min(#ranked, 30) do shortlist[i] = ranked[i].c end
 			end
 			if not best then break end
-			local old = gemList[best.t]
-			local was = old.gemData and old.gemData.name or old.nameSpec or "a gem"
+			local was = gem_name(gems_saved[best.t])
 			gemList[best.t] = new_gem(best.c)
 			record("gem", string.format("%s in place of %s", best.c.data.name, was),
-				{ kind = "add_gem", group = at.group, name = best.c.data.name, replace = best.t }, best_out)
+				{ kind = "add_gem", group = at.group, name = best.c.data.name, replace = best.t }, best_out,
+				nil, best.c.data.name == was)
 			improved = true
 		end
 		return improved

@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer on the fixture build: its goals and PoB's count of unspent points; a search started, its best so far shown while it runs, stopped with that kept; its changes put in the plan (the fixture is never saved), then the plan dropped.",
+  "about": "The build optimizer on the fixture build: its goals and PoB's count of unspent points; a search started, its best so far shown while it runs and still running while another window shows, stopped with that kept; its changes put in the plan (the fixture is never saved), then the plan dropped.",
   "needs": ["pob"],
   "steps": [
     "optimizer",
@@ -15,6 +15,11 @@
     {"expect_state": {"path": "/optimizer/running", "equals": true}},
     {"expect_state": {"path": "/optimizer/moves/0/kind", "exists": true}},
     {"shot": "optimizer-running.png"},
+    "calcs",
+    {"wait": "ready"},
+    {"wait_ms": 3000},
+    {"expect_state": {"path": "/optimizer/running", "equals": true}},
+    "optimizer",
     {"click": "Stop"},
     {"wait": "ready"},
     {"expect_state": {"path": "/optimizer/running", "equals": false}},

@@ -33,6 +33,9 @@ pub struct OptimizeRequest {
     pub keep: f64,
     /// Elemental and chaos resistances may not drop.
     pub keep_resists: bool,
+    /// Movement speed may not drop.
+    #[serde(default = "yes")]
+    pub keep_speed: bool,
     /// Gems and uniques above the character's level are tried too.
     pub higher_level: bool,
     /// Stop after this long, in seconds (0: when nothing gains, or when
@@ -51,6 +54,7 @@ impl Default for OptimizeRequest {
             respec: 0,
             keep: 0.9,
             keep_resists: true,
+            keep_speed: true,
             higher_level: false,
             seconds: 0,
         }
@@ -72,6 +76,23 @@ impl OptimizeRequest {
             _ => Some("defence (EHP)"),
         }
     }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// PoB's comparison line without a percentage from next to nothing
+/// (`+361.7 Total DoT DPS (+123740566.4%)` reads `+361.7 Total DoT DPS`).
+pub fn tidy_line(text: &str) -> String {
+    if let Some(open) = text.rfind(" (")
+        && let Some(inner) = text[open + 2..].strip_suffix("%)")
+        && let Ok(pct) = inner.trim_start_matches('+').parse::<f64>()
+        && pct.abs() >= 10_000.0
+    {
+        return text[..open].to_owned();
+    }
+    text.to_owned()
 }
 
 /// The helper's answer: the goals the build can be searched for, the
@@ -195,7 +216,7 @@ impl OptimizeInfo {
         Some((a.score / b.score - 1.0) * 100.0)
     }
 
-    /// `Poison DPS 1,234 → 2,345 (+90.0%)`: the goal's numbers. For
+    /// `Poison DPS 1,234 to 2,345 (+90.0%)`: the goal's numbers. For
     /// `both`, damage and EHP each.
     pub fn summary(&self) -> Vec<String> {
         let (Some(goal), Some(b), Some(a)) = (&self.goal, &self.before, &self.after) else {
@@ -212,7 +233,7 @@ impl OptimizeInfo {
         let ehp = |n: &Numbers| n.ehp.unwrap_or(0.0);
         let dps_line = || {
             format!(
-                "Damage {} → {}{}",
+                "Damage {} to {}{}",
                 dps_number(dps(b)),
                 dps_number(dps(a)),
                 pct(dps(b), dps(a))
@@ -220,7 +241,7 @@ impl OptimizeInfo {
         };
         let ehp_line = || {
             format!(
-                "EHP {} → {}{}",
+                "EHP {} to {}{}",
                 thousands(ehp(b)),
                 thousands(ehp(a)),
                 pct(ehp(b), ehp(a))
@@ -232,7 +253,7 @@ impl OptimizeInfo {
             "both" => vec![dps_line(), ehp_line()],
             _ => vec![
                 format!(
-                    "{} {} → {}{}",
+                    "{} {} to {}{}",
                     self.goal_label(goal),
                     dps_number(b.score),
                     dps_number(a.score),
@@ -318,10 +339,26 @@ mod tests {
         assert_eq!(
             info.summary(),
             vec![
-                "Poison DPS 100 → 150 (+50.0%)",
-                "Damage 50.0 → 60.0 (+20.0%)",
-                "EHP 2,000 → 1,900 (-5.0%)",
+                "Poison DPS 100 to 150 (+50.0%)",
+                "Damage 50.0 to 60.0 (+20.0%)",
+                "EHP 2,000 to 1,900 (-5.0%)",
             ]
+        );
+    }
+
+    #[test]
+    fn a_percentage_from_next_to_nothing_is_dropped() {
+        assert_eq!(
+            tidy_line("+361.7 Total DoT DPS (+123740566.4%)"),
+            "+361.7 Total DoT DPS"
+        );
+        assert_eq!(
+            tidy_line("+162 Total Life (+29.1%)"),
+            "+162 Total Life (+29.1%)"
+        );
+        assert_eq!(
+            tidy_line("-14.5% Movement Speed Modifier"),
+            "-14.5% Movement Speed Modifier"
         );
     }
 
