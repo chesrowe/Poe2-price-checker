@@ -1,0 +1,242 @@
+//! The build optimizer's items laid out as the game's inventory
+//! (`pricer_core::inventory`): each equipment slot where the game puts it,
+//! with the item's picture and its sockets' runes and soul cores, the
+//! game's own art. A slot the search would change is lit green and shows
+//! the new item, with what it gains; hovering any slot tells what's there.
+
+use eframe::egui::{self, Color32, Rect, RichText, Stroke, StrokeKind, Ui, pos2, vec2};
+use pricer_core::inventory::{POTIONS, Shown, Slot, size};
+use pricer_core::item::Rarity;
+use pricer_core::optimize::{Move, UniquePrices};
+
+use super::panel::{BAD, MUTED, RISING};
+
+/// The most the panel is drawn at, of its 4K pixels (about 520 points
+/// across); less when the window is narrower.
+pub const SCALE: f32 = 0.4;
+
+const PANEL_FILL: Color32 = Color32::from_rgb(24, 22, 20);
+const SLOT_FILL: Color32 = Color32::from_rgb(12, 11, 10);
+const SLOT_EDGE: Color32 = Color32::from_rgb(110, 90, 55);
+const NEW_TINT: Color32 = Color32::from_rgba_premultiplied(20, 60, 20, 90);
+const NEW_EDGE: Color32 = Color32::from_rgb(90, 200, 90);
+
+fn rarity(r: Option<&str>) -> Rarity {
+    match r {
+        Some("UNIQUE" | "RELIC") => Rarity::Unique,
+        Some("RARE") => Rarity::Rare,
+        Some("MAGIC") => Rarity::Magic,
+        _ => Rarity::Normal,
+    }
+}
+
+const FULL: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+
+/// Draws the inventory on the game's equipment panel (plain frames
+/// without the game's art), at most [`SCALE`].
+pub fn show(ui: &mut Ui, slots: &[Slot], moves: &[Move], priced: Option<&UniquePrices>) {
+    let (w, h) = size();
+    let scale = (ui.available_width() / w).min(SCALE);
+    let (area, _) = ui.allocate_exact_size(vec2(w * scale, h * scale), egui::Sense::hover());
+    let at = |x: f32, y: f32, pw: f32, ph: f32| {
+        Rect::from_min_size(
+            area.min + vec2(x * scale, y * scale),
+            vec2(pw * scale, ph * scale),
+        )
+    };
+    let [panel, potions, _] = super::look::inventory_art(ui.ctx());
+    let art = panel.is_some();
+    {
+        let painter = ui.painter();
+        match &panel {
+            Some(t) => {
+                painter.image(t.id(), area, FULL, Color32::WHITE);
+            }
+            None => {
+                painter.rect_filled(area, 4.0, PANEL_FILL);
+            }
+        }
+        // The flasks' and charms' openings are see-through in the frame.
+        let (px, py, pw, ph) = POTIONS;
+        let frame = at(px, py, pw, ph);
+        for s in slots.iter().filter(|s| is_potion(s.place.slot)) {
+            let p = s.place;
+            let opening = at(p.x, py + 12.0, p.w, 204.0);
+            painter.rect_filled(opening, 0.0, SLOT_FILL);
+        }
+        if let Some(t) = &potions {
+            painter.image(t.id(), frame, FULL, Color32::WHITE);
+        }
+    }
+    for (i, slot) in slots.iter().enumerate() {
+        let p = slot.place;
+        let rect = at(p.x, p.y, p.w, p.h);
+        let id = ui.scope_id().with(("inventory-slot", i));
+        let response = ui.interact(rect, id, egui::Sense::hover());
+        // The panel's art has the slots' frames; plain, they're drawn.
+        let framed = art && !is_potion(p.slot) || potions.is_some() && is_potion(p.slot);
+        paint_slot(ui, slot, moves, rect, response.hovered(), framed);
+        response.on_hover_ui(|ui| tooltip(ui, slot, moves, priced));
+    }
+}
+
+fn is_potion(slot: &str) -> bool {
+    slot.starts_with("Flask") || slot.starts_with("Charm")
+}
+
+fn paint_slot(ui: &Ui, slot: &Slot, moves: &[Move], rect: Rect, hovered: bool, framed: bool) {
+    let painter = ui.painter();
+    let item = slot.shown();
+    // An item covers the slot's outline, as in the game.
+    if item.is_some() || !framed {
+        painter.rect_filled(rect, 0.0, SLOT_FILL);
+    }
+    if slot.new.is_some() {
+        painter.rect_filled(rect, 0.0, NEW_TINT);
+    }
+    if hovered {
+        painter.rect_filled(rect, 0.0, Color32::from_white_alpha(14));
+    }
+    if slot.new.is_some() {
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.5, NEW_EDGE), StrokeKind::Inside);
+    } else if !framed {
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, SLOT_EDGE), StrokeKind::Inside);
+    }
+    let Some(item) = item else {
+        if !framed {
+            // An empty slot names itself, dimly.
+            let label = slot.place.slot.trim_end_matches(char::is_numeric).trim();
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(10.0),
+                Color32::from_gray(70),
+            );
+        }
+        return;
+    };
+    let inner = rect.shrink(2.0);
+    match item
+        .art
+        .as_deref()
+        .and_then(|a| super::gem_icons::art_texture(ui.ctx(), a))
+    {
+        Some(t) => {
+            let size = t.resolution_vec2();
+            let fit = (inner.width() / size.x).min(inner.height() / size.y);
+            let at = Rect::from_center_size(inner.center(), size * fit);
+            painter.image(t.id(), at, FULL, Color32::WHITE);
+        }
+        None => {
+            // No picture (yet): the name, in its rarity's colour.
+            let colour = super::look::dress(&rarity(item.rarity.as_deref())).colour;
+            let galley = painter.layout(
+                item.name.clone(),
+                egui::FontId::proportional(10.0),
+                colour,
+                inner.width(),
+            );
+            let at = inner.center() - galley.size() / 2.0;
+            painter.galley(at, galley, colour);
+        }
+    }
+    paint_sockets(ui, item, rect);
+    if let Some(m) = slot.move_at.and_then(|at| moves.get(at)) {
+        let colour = if m.gain.starts_with('-') { BAD } else { RISING };
+        let galley =
+            painter.layout_no_wrap(m.gain.clone(), egui::FontId::proportional(10.0), colour);
+        let at = rect.right_bottom() - galley.size() - vec2(2.0, 1.0);
+        painter.rect_filled(
+            Rect::from_min_size(at - vec2(1.0, 0.0), galley.size() + vec2(2.0, 0.0)),
+            1.0,
+            Color32::from_black_alpha(190),
+        );
+        painter.galley(at, galley, colour);
+    }
+}
+
+/// The item's sockets down its middle, as the game shows them: the
+/// game's socket, with the rune or soul core in it.
+fn paint_sockets(ui: &Ui, item: &Shown, rect: Rect) {
+    let n = item.sockets.len();
+    if n == 0 {
+        return;
+    }
+    let painter = ui.painter();
+    let side = (rect.width() * 0.4).min(rect.height() * 0.9 / n as f32);
+    let gap = side * 0.08;
+    let total = n as f32 * side + (n - 1) as f32 * gap;
+    let top = rect.center().y - total / 2.0;
+    let [_, _, socket] = super::look::inventory_art(ui.ctx());
+    let full = FULL;
+    for (i, s) in item.sockets.iter().enumerate() {
+        let centre = pos2(rect.center().x, top + side / 2.0 + i as f32 * (side + gap));
+        let at = Rect::from_center_size(centre, vec2(side, side));
+        match &socket {
+            Some(t) => {
+                painter.image(t.id(), at, full, Color32::WHITE);
+            }
+            None => {
+                painter.circle_filled(centre, side / 2.0, Color32::from_rgb(20, 18, 16));
+                painter.circle_stroke(
+                    centre,
+                    side / 2.0 - 0.5,
+                    Stroke::new(1.5, Color32::from_rgb(120, 110, 95)),
+                );
+            }
+        }
+        if let Some(t) = s
+            .art
+            .as_deref()
+            .and_then(|a| super::gem_icons::art_texture(ui.ctx(), a))
+        {
+            let inner = Rect::from_center_size(centre, vec2(side, side) * 0.78);
+            painter.image(t.id(), inner, full, Color32::WHITE);
+        }
+    }
+}
+
+fn tooltip(ui: &mut Ui, slot: &Slot, moves: &[Move], priced: Option<&UniquePrices>) {
+    ui.label(RichText::new(slot.place.slot).color(MUTED).small());
+    let Some(item) = slot.shown() else {
+        ui.label("Nothing worn.");
+        return;
+    };
+    describe(ui, item);
+    if let Some(m) = slot.move_at.and_then(|at| moves.get(at)) {
+        let colour = if m.gain.starts_with('-') { BAD } else { RISING };
+        ui.label(RichText::new(format!("The search puts it on: {}", m.gain)).color(colour));
+        if let (Some(p), Some(v)) = (priced, m.price) {
+            ui.label(format!("About {}", p.show(v)));
+        } else if priced.is_some() && m.kind == "item" {
+            ui.label(RichText::new("No price").color(MUTED));
+        }
+        match &slot.worn {
+            Some(worn) => {
+                ui.add_space(4.0);
+                ui.label(RichText::new("Instead of:").color(MUTED));
+                describe(ui, worn);
+            }
+            None => {
+                ui.label(RichText::new("The slot is empty now.").color(MUTED));
+            }
+        }
+    }
+}
+
+fn describe(ui: &mut Ui, item: &Shown) {
+    let colour = super::look::dress(&rarity(item.rarity.as_deref())).colour;
+    ui.label(RichText::new(&item.name).color(colour).strong());
+    if let Some(base) = item.base.as_deref().filter(|b| *b != item.name) {
+        ui.label(RichText::new(base).color(colour));
+    }
+    for s in &item.sockets {
+        let text = s.name.as_deref().unwrap_or("Empty socket");
+        ui.label(
+            RichText::new(format!("Socket: {text}"))
+                .color(MUTED)
+                .small(),
+        );
+    }
+}

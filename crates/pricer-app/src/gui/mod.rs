@@ -19,6 +19,7 @@ mod craft;
 mod gem_icons;
 mod gems;
 mod harness;
+mod inventory;
 mod items;
 mod look;
 mod market;

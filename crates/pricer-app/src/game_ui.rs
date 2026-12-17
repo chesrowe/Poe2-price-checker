@@ -15,6 +15,9 @@
 //!   Settings).
 //! - `ui/slot.png`: a square slot with gold corners (the cosmetics list's),
 //!   that the crafting simulator's orbs, omens and essences sit in.
+//! - `ui/inventory-<panel|potions|socket>.png`: the inventory's equipment
+//!   panel (its slots' frames painted in), the frame the flasks and charms
+//!   sit in, and an empty socket, for the build optimizer's inventory.
 //!
 //! Like the icons they are read from the install, never shipped, and are
 //! extracted again when the game's index changes (`ui/source.txt`).
@@ -29,7 +32,7 @@ use crate::icons::{install, stamp, write_atomically};
 const DIR: &str = "ui";
 const STAMP: &str = "source.txt";
 /// Bumped when what is extracted changes, so it is extracted again.
-const VERSION: &str = "menu";
+const VERSION: &str = "inventory";
 const FONTS_IN_GAME: &str = "art/2dart/fonts/";
 const ART_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/4k/";
 const HUD_IN_GAME: &str = "art/textures/interface/2d/2dart/uiimages/ingame/hud/4k/";
@@ -127,6 +130,30 @@ pub fn slot_file(cache_dir: &Path) -> PathBuf {
     dir(cache_dir).join("slot.png")
 }
 
+/// The inventory's art, for the build optimizer's inventory: the cache's
+/// name for each, and its file in the game. Trimming takes only their
+/// right and bottom edges, so the slots measured in the panel
+/// (`pricer_core::inventory::LAYOUT`) stay where they are.
+pub const INVENTORY_ART: [(&str, &str); 3] = [
+    (
+        "panel",
+        "art/textures/interface/2d/2dart/uiimages/ingame/inventorypanel/4k/inventorypanelupperbackground.dds",
+    ),
+    (
+        "potions",
+        "art/textures/interface/2d/2dart/uiimages/ingame/inventorypanel/4k/potionsareaframe.dds",
+    ),
+    (
+        "socket",
+        "art/textures/interface/2d/2dart/uiimages/ingame/4k/soulcoressocketempty.dds",
+    ),
+];
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn inventory_file(cache_dir: &Path, name: &str) -> PathBuf {
+    dir(cache_dir).join(format!("inventory-{name}.png"))
+}
+
 /// Every file taken: its path in the game, and the file it becomes.
 fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
     let fonts = FONTS
@@ -164,12 +191,16 @@ fn wanted(cache_dir: &Path) -> Vec<(String, PathBuf)> {
             options_file(cache_dir, state),
         )
     });
+    let inventory = INVENTORY_ART
+        .iter()
+        .map(|(name, path)| ((*path).to_owned(), inventory_file(cache_dir, name)));
     fonts
         .chain(headers)
         .chain(separators)
         .chain(close)
         .chain(menu)
         .chain(options)
+        .chain(inventory)
         .chain([
             (SLOT_IN_GAME.to_owned(), slot_file(cache_dir)),
             (HUD_LEFT_FRONT.to_owned(), menu_surround_file(cache_dir)),
@@ -350,7 +381,7 @@ mod tests {
     fn every_piece_has_its_own_file_in_the_ui_folder() {
         let cache = Path::new("cache");
         let wanted = wanted(cache);
-        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3 + 3 + 3 + 2);
+        assert_eq!(wanted.len(), 1 + 8 * 3 + 6 + 3 + 3 + 3 + 3 + 2);
         assert!(wanted.iter().all(|(_, f)| f.parent() == Some(&*dir(cache))));
         let mut files: Vec<_> = wanted.iter().map(|(_, f)| f).collect();
         files.dedup();
@@ -370,6 +401,10 @@ mod tests {
         assert!(wanted.contains(&(
             "art/textures/interface/2d/2dart/uiimages/ingame/hud/4k/menupressed.dds".into(),
             cache.join("ui").join("menu-down.png"),
+        )));
+        assert!(wanted.contains(&(
+            "art/textures/interface/2d/2dart/uiimages/ingame/4k/soulcoressocketempty.dds".into(),
+            cache.join("ui").join("inventory-socket.png"),
         )));
         assert!(wanted.contains(&(
             HUD_LEFT_FRONT.into(),

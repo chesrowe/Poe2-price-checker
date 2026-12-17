@@ -1,0 +1,379 @@
+//! The game's inventory, as the build optimizer lays out its items: each
+//! equipment slot where the game's inventory puts it (in the pixels of the
+//! game's own equipment panel art, which the overlay draws them on), what's
+//! worn there and what the search would wear instead,
+//! with the item's picture and its sockets' socketables.
+
+use crate::items::{Namespace, index};
+use crate::optimize::Move;
+use crate::pob::{Change, NewItem};
+use crate::pob_items::{ItemsInfo, sockets};
+
+/// An equipment slot's place in the inventory, in pixels of the game's 4K
+/// equipment panel (`inventorypanelupperbackground`, 1310x1018 trimmed):
+/// the inside of the slot's frame painted in it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    /// PoB's name for the slot.
+    pub slot: &'static str,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+const fn place(slot: &'static str, x: f32, y: f32, w: f32, h: f32) -> Place {
+    Place { slot, x, y, w, h }
+}
+
+/// The game's 4K equipment panel's size, in its pixels.
+pub const PANEL: (f32, f32) = (1310.0, 1018.0);
+
+/// Where the frame the flasks and charms sit in (`potionsareaframe`, 608x226
+/// in 4K) goes on the panel: centred under the belt, as in the game.
+pub const POTIONS: (f32, f32, f32, f32) = (351.0, 782.0, 608.0, 226.0);
+
+/// The frame's five openings, from its left edge: x and width (each runs
+/// y 12 to 215): a life flask, three charms, a mana flask.
+const OPENINGS: [(f32, f32); 5] = [
+    (44.0, 98.0),
+    (150.0, 97.0),
+    (255.0, 97.0),
+    (360.0, 97.0),
+    (465.0, 95.0),
+];
+
+const fn flask(slot: &'static str, i: usize) -> Place {
+    place(
+        slot,
+        POTIONS.0 + OPENINGS[i].0,
+        POTIONS.1 + 12.0,
+        OPENINGS[i].1,
+        204.0,
+    )
+}
+
+/// A charm takes one cell, in the middle of its opening.
+const fn charm(slot: &'static str, i: usize) -> Place {
+    place(
+        slot,
+        POTIONS.0 + OPENINGS[i].0,
+        POTIONS.1 + 12.0 + (204.0 - 97.0) / 2.0,
+        OPENINGS[i].1,
+        97.0,
+    )
+}
+
+/// Every slot the game's equipment panel shows, where its frame is (the
+/// insides of the frames, measured on the 4K art).
+pub const LAYOUT: [Place; 15] = [
+    place("Weapon 1", 137.0, 106.0, 210.0, 420.0),
+    place("Helmet", 550.0, 80.0, 210.0, 210.0),
+    place("Amulet", 809.0, 291.0, 105.0, 104.0),
+    place("Weapon 2", 963.0, 106.0, 210.0, 420.0),
+    place("Ring 1", 396.0, 422.0, 105.0, 104.0),
+    place("Body Armour", 550.0, 316.0, 210.0, 316.0),
+    place("Ring 2", 809.0, 422.0, 105.0, 104.0),
+    place("Gloves", 290.0, 553.0, 211.0, 210.0),
+    place("Boots", 809.0, 553.0, 210.0, 210.0),
+    place("Belt", 550.0, 658.0, 210.0, 105.0),
+    flask("Flask 1", 0),
+    charm("Charm 1", 1),
+    charm("Charm 2", 2),
+    charm("Charm 3", 3),
+    flask("Flask 2", 4),
+];
+
+/// The layout's size, in the panel's pixels.
+pub fn size() -> (f32, f32) {
+    PANEL
+}
+
+/// An item as the inventory shows it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shown {
+    /// Its name (a unique's own, without its base).
+    pub name: String,
+    pub base: Option<String>,
+    /// `NORMAL`, `MAGIC`, `RARE`, `UNIQUE`, `RELIC`.
+    pub rarity: Option<String>,
+    /// Its picture in the game's files (`Art/2DItems/...dds`).
+    pub art: Option<String>,
+    /// Each socket's socketable ("None": empty), as PoB writes them.
+    pub sockets: Vec<Socket>,
+}
+
+/// A socket, and what's in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Socket {
+    /// The rune, soul core... (`None`: empty).
+    pub name: Option<String>,
+    /// Its picture.
+    pub art: Option<String>,
+}
+
+/// A slot of the inventory: where it is, what's worn, and what the search
+/// would wear instead (with the move that does it).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot {
+    pub place: Place,
+    pub worn: Option<Shown>,
+    pub new: Option<Shown>,
+    /// The move (in the search's list) that puts `new` there.
+    pub move_at: Option<usize>,
+}
+
+impl Slot {
+    /// What the slot shows: the new item, else the one worn.
+    pub fn shown(&self) -> Option<&Shown> {
+        self.new.as_ref().or(self.worn.as_ref())
+    }
+}
+
+/// The inventory: every slot of [`LAYOUT`] the build shows (all of them
+/// when the build's slots aren't known), what's worn there, and the
+/// search's moves' items in theirs. A later move in a slot wins.
+pub fn slots(gear: Option<&ItemsInfo>, moves: &[Move]) -> Vec<Slot> {
+    let mut out: Vec<Slot> = LAYOUT
+        .iter()
+        .filter(|p| {
+            gear.is_none_or(|g| g.slots.is_empty() || g.slots.iter().any(|s| s.slot == p.slot))
+        })
+        .map(|&place| {
+            let worn = gear
+                .and_then(|g| g.slots.iter().find(|s| s.slot == place.slot))
+                .and_then(|s| s.item.as_ref())
+                .map(|i| shown(&i.name, i.base.as_deref(), i.rarity.as_deref(), &i.raw));
+            Slot {
+                place,
+                worn,
+                new: None,
+                move_at: None,
+            }
+        })
+        .collect();
+    for (at, m) in moves.iter().enumerate() {
+        let (slot, new) = match &m.change {
+            Change::AddItem {
+                item,
+                slot: Some(slot),
+                ..
+            } => (slot, new_item(item)),
+            Change::Equip { slot, item } => (slot, shown_text(item)),
+            _ => continue,
+        };
+        if let Some(s) = out.iter_mut().find(|s| s.place.slot == slot) {
+            s.new = Some(new);
+            s.move_at = Some(at);
+        }
+    }
+    out
+}
+
+/// An item the search adds.
+fn new_item(item: &NewItem) -> Shown {
+    match item {
+        // PoB's name for a unique is "Title, Base".
+        NewItem::Unique { name } => {
+            let (title, base) = match name.split_once(", ") {
+                Some((t, b)) => (t, Some(b)),
+                None => (name.as_str(), None),
+            };
+            shown(title, base, Some("UNIQUE"), "")
+        }
+        NewItem::Base { name } => shown(name, Some(name), Some("NORMAL"), ""),
+        NewItem::Text { item } => shown_text(item),
+    }
+}
+
+/// An item from its text (PoB's or the game's): its rarity, name and base
+/// from the first lines.
+fn shown_text(text: &str) -> Shown {
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("Item Class:"));
+    let mut rarity = None;
+    let mut first = lines.next().unwrap_or_default();
+    if let Some(r) = first.strip_prefix("Rarity: ") {
+        rarity = Some(r.trim().to_uppercase());
+        first = lines.next().unwrap_or_default();
+    }
+    let second = lines.next().filter(|l| !l.contains(':'));
+    let base = match rarity.as_deref() {
+        Some("RARE" | "UNIQUE" | "RELIC") => second.or(Some(first)),
+        _ => Some(first),
+    };
+    shown(first, base, rarity.as_deref(), text)
+}
+
+fn shown(name: &str, base: Option<&str>, rarity: Option<&str>, raw: &str) -> Shown {
+    Shown {
+        name: name.to_owned(),
+        base: base.map(str::to_owned),
+        rarity: rarity.map(str::to_owned),
+        art: art(name, base, rarity),
+        sockets: sockets(raw)
+            .into_iter()
+            .map(|s| {
+                let name = (s != "None").then_some(s);
+                let art = name.as_deref().and_then(any_art);
+                Socket { name, art }
+            })
+            .collect(),
+    }
+}
+
+/// An item's picture: a unique's (or relic's) own, else its base's.
+pub fn art(name: &str, base: Option<&str>, rarity: Option<&str>) -> Option<String> {
+    let idx = index();
+    let unique = matches!(rarity, Some("UNIQUE" | "RELIC"))
+        .then(|| {
+            idx.find(name)
+                .filter(|i| i.namespace == Namespace::Unique)
+                .find_map(|i| i.art.clone())
+        })
+        .flatten();
+    unique.or_else(|| {
+        let base = base?;
+        let plain = ["Runemastered ", "Runeforged "]
+            .iter()
+            .find_map(|p| base.strip_prefix(p))
+            .unwrap_or(base);
+        idx.base(base)
+            .or_else(|| idx.base(plain))
+            .and_then(|i| i.art.clone())
+    })
+}
+
+/// The picture of anything the list names (a rune, a soul core...).
+fn any_art(name: &str) -> Option<String> {
+    index().find(name).find_map(|i| i.art.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pob_items::{BuildItem, SlotWorn};
+
+    fn worn(slot: &str, name: &str, base: &str, rarity: &str, raw: &str) -> SlotWorn {
+        SlotWorn {
+            slot: slot.into(),
+            item: Some(BuildItem {
+                id: 1,
+                name: name.into(),
+                rarity: Some(rarity.into()),
+                base: Some(base.into()),
+                raw: raw.into(),
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn add_unique(name: &str, slot: &str) -> Move {
+        Move {
+            kind: "item".into(),
+            text: format!("{name} in {slot}"),
+            change: Change::AddItem {
+                item: NewItem::Unique { name: name.into() },
+                wear: true,
+                slot: Some(slot.into()),
+            },
+            gain: "+5%".into(),
+            score_after: 0.0,
+            price: None,
+            wanted: false,
+        }
+    }
+
+    #[test]
+    fn the_layout_has_no_slots_on_top_of_each_other() {
+        for (i, a) in LAYOUT.iter().enumerate() {
+            for b in &LAYOUT[i + 1..] {
+                let apart =
+                    a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+                assert!(apart, "{} overlaps {}", a.slot, b.slot);
+            }
+        }
+        for p in &LAYOUT {
+            assert!(p.x >= 0.0 && p.y >= 0.0, "{}", p.slot);
+            assert!(p.x + p.w <= PANEL.0 && p.y + p.h <= PANEL.1, "{}", p.slot);
+        }
+        // The flasks' frame clears the gloves, belt and boots above it.
+        assert!(POTIONS.1 > 766.0 && POTIONS.1 + POTIONS.3 <= PANEL.1);
+    }
+
+    #[test]
+    fn worn_items_and_the_searchs_uniques_go_in_their_slots() {
+        let gear = ItemsInfo {
+            slots: vec![
+                worn(
+                    "Helmet",
+                    "Doom Crown",
+                    "Hunter Hood",
+                    "RARE",
+                    "Rarity: RARE\nDoom Crown\nHunter Hood\nSockets: S S\nRune: Iron Rune\n",
+                ),
+                worn("Ring 1", "Some Ring", "Sapphire Ring", "RARE", ""),
+                SlotWorn {
+                    slot: "Boots".into(),
+                    item: None,
+                },
+            ],
+            ..Default::default()
+        };
+        let moves = vec![
+            add_unique("Andvarius, Gold Ring", "Ring 1"),
+            add_unique("Nothing Like It, Gold Ring", "Amulet"),
+        ];
+        let slots = slots(Some(&gear), &moves);
+        let names: Vec<&str> = slots.iter().map(|s| s.place.slot).collect();
+        // Only the slots the build shows.
+        assert_eq!(names, ["Helmet", "Ring 1", "Boots"]);
+
+        let helmet = &slots[0];
+        assert!(helmet.new.is_none());
+        let worn = helmet.worn.as_ref().unwrap();
+        assert!(worn.art.as_deref().unwrap().starts_with("Art/2DItems/"));
+        assert_eq!(worn.sockets.len(), 2);
+        assert_eq!(worn.sockets[0].name.as_deref(), Some("Iron Rune"));
+        assert!(worn.sockets[0].art.as_deref().unwrap().contains("Rune"));
+        assert_eq!(
+            worn.sockets[1],
+            Socket {
+                name: None,
+                art: None
+            }
+        );
+
+        let ring = &slots[1];
+        assert_eq!(ring.move_at, Some(0));
+        let new = ring.new.as_ref().unwrap();
+        assert_eq!(new.name, "Andvarius");
+        assert_eq!(new.base.as_deref(), Some("Gold Ring"));
+        assert!(new.art.as_deref().unwrap().starts_with("Art/2DItems/"));
+        assert_eq!(ring.shown().unwrap().name, "Andvarius");
+        assert_eq!(ring.worn.as_ref().unwrap().name, "Some Ring");
+
+        assert!(slots[2].shown().is_none());
+    }
+
+    #[test]
+    fn without_the_builds_slots_every_slot_is_shown() {
+        let slots = slots(None, &[add_unique("Andvarius, Gold Ring", "Ring 2")]);
+        assert_eq!(slots.len(), LAYOUT.len());
+        let ring = slots.iter().find(|s| s.place.slot == "Ring 2").unwrap();
+        assert_eq!(ring.move_at, Some(0));
+    }
+
+    #[test]
+    fn an_items_text_gives_its_name_base_and_sockets() {
+        let s = shown_text(
+            "Item Class: Gloves\nRarity: Rare\nGrim Grip\nVaal Mitts\nSockets: S\nRune: Desert Rune\n",
+        );
+        assert_eq!(s.name, "Grim Grip");
+        assert_eq!(s.base.as_deref(), Some("Vaal Mitts"));
+        assert_eq!(s.rarity.as_deref(), Some("RARE"));
+        assert_eq!(s.sockets.len(), 1);
+    }
+}
