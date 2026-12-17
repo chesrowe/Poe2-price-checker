@@ -978,7 +978,10 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(o.session.can_undo(), egui::Button::new("Undo"))
+            .push_id("craft-undo", |ui| {
+                ui.add_enabled(o.session.can_undo(), egui::Button::new("Undo"))
+            })
+            .inner
             .on_hover_text("Takes back the last orb")
             .clicked()
         {
@@ -1529,10 +1532,15 @@ fn essence_buttons<'k>(
                 let refused = s.essence_mods(e, &kit.coe, &kit.data).err();
                 let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
                 let enabled = refused.is_none();
-                let response = match &texture {
-                    Some(t) => look::slot_button(ui, t, OMEN_ICON, enabled, false),
-                    None => ui.add_enabled(enabled, egui::Button::new(def.name.as_str()).small()),
-                };
+                // A stable id: an automatic one changes when what's above it does.
+                let response = ui
+                    .push_id(def.name.as_str(), |ui| match &texture {
+                        Some(t) => look::slot_button(ui, t, OMEN_ICON, enabled, false),
+                        None => {
+                            ui.add_enabled(enabled, egui::Button::new(def.name.as_str()).small())
+                        }
+                    })
+                    .inner;
                 response.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::Button, enabled, &def.name)
                 });
@@ -1588,14 +1596,17 @@ fn omen_buttons(ui: &mut Ui, s: &mut Session, kit: &Kit, icons: &mut Icons) {
             };
             let active = s.omens.contains(&kind);
             let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
-            let response = match &texture {
-                Some(t) => look::slot_button(ui, t, OMEN_ICON, true, active),
-                None => ui.add(
-                    egui::Button::new(def.name.trim_start_matches("Omen of "))
-                        .small()
-                        .selected(active),
-                ),
-            };
+            // A stable id: an automatic one changes when what's above it does.
+            let response = ui
+                .push_id(def.name.as_str(), |ui| match &texture {
+                    Some(t) => look::slot_button(ui, t, OMEN_ICON, true, active),
+                    None => ui.add(
+                        egui::Button::new(def.name.trim_start_matches("Omen of "))
+                            .small()
+                            .selected(active),
+                    ),
+                })
+                .inner;
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::Button, true, active, &def.name)
             });
@@ -1746,10 +1757,13 @@ fn orb_button(
     }
     let texture = orb_art(orb).and_then(|art| icons.item(ui.ctx(), art));
     let enabled = refused.is_none();
-    let response = match &texture {
-        Some(t) => look::slot_button(ui, t, ORB_ICON, enabled, false),
-        None => ui.add_enabled(enabled, egui::Button::new(name.as_str()).small()),
-    };
+    // A stable id: an automatic one changes when what's above it does.
+    let response = ui
+        .push_id(name.as_str(), |ui| match &texture {
+            Some(t) => look::slot_button(ui, t, ORB_ICON, enabled, false),
+            None => ui.add_enabled(enabled, egui::Button::new(name.as_str()).small()),
+        })
+        .inner;
     // A picture has no text: the name is its label for screen readers and
     // the harness.
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &name));
@@ -2393,10 +2407,13 @@ fn currency_button(
 ) -> bool {
     let texture = item_art(&def.name).and_then(|art| icons.item(ui.ctx(), art));
     let enabled = refused.is_none();
-    let response = match &texture {
-        Some(t) => look::slot_button(ui, t, OMEN_ICON, enabled, false),
-        None => ui.add_enabled(enabled, egui::Button::new(def.name.as_str()).small()),
-    };
+    // A stable id: an automatic one changes when what's above it does.
+    let response = ui
+        .push_id(def.name.as_str(), |ui| match &texture {
+            Some(t) => look::slot_button(ui, t, OMEN_ICON, enabled, false),
+            None => ui.add_enabled(enabled, egui::Button::new(def.name.as_str()).small()),
+        })
+        .inner;
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &def.name));
     let tooltip = |ui: &mut Ui| {
         ui.label(RichText::new(&def.name).strong());
