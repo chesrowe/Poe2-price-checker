@@ -88,6 +88,12 @@ pub struct Art {
     options: Option<Close>,
     /// The square slot the crafting simulator's pictures sit in.
     slot: Option<egui::TextureHandle>,
+    /// The inventory's equipment panel (its slots' frames painted in), the
+    /// frame its flasks and charms sit in, and an empty socket: the build
+    /// optimizer's inventory.
+    inventory: Option<egui::TextureHandle>,
+    potions: Option<egui::TextureHandle>,
+    socket: Option<egui::TextureHandle>,
     /// The skill menu's pieces that were taken ([`game_ui::SKILL_PIECES`]).
     skill: HashMap<&'static str, egui::TextureHandle>,
 }
@@ -153,6 +159,12 @@ pub fn load(ctx: &egui::Context, cache_dir: &Path, on: bool) -> Option<Arc<Art>>
     });
     let options = states(normal, hover, down);
     let slot = texture("slot".to_owned(), game_ui::slot_file(cache_dir));
+    let [inventory, potions, socket] = game_ui::INVENTORY_ART.map(|(name, _)| {
+        texture(
+            format!("inventory-{name}"),
+            game_ui::inventory_file(cache_dir, name),
+        )
+    });
     let skill = game_ui::SKILL_PIECES
         .iter()
         .filter_map(|&piece| {
@@ -168,6 +180,9 @@ pub fn load(ctx: &egui::Context, cache_dir: &Path, on: bool) -> Option<Arc<Art>>
         menu_surround,
         options,
         slot,
+        inventory,
+        potions,
+        socket,
         skill,
     }))
 }
@@ -467,6 +482,19 @@ pub fn paint_menu_button(ui: &Ui, rect: Rect, down: bool, lit: bool) -> bool {
         }
     }
     true
+}
+
+/// The game's inventory art: the equipment panel, the flasks' and charms'
+/// frame, an empty socket (each `None` without the game's look).
+pub fn inventory_art(ctx: &egui::Context) -> [Option<egui::TextureHandle>; 3] {
+    match frame(ctx) {
+        Some(f) => [
+            f.art.inventory.clone(),
+            f.art.potions.clone(),
+            f.art.socket.clone(),
+        ],
+        None => [None, None, None],
+    }
 }
 
 /// A picture button (an orb, omen or essence): `texture` `icon` points

@@ -1,7 +1,9 @@
 //! Gems' pictures beside their names in the PoB windows (Skills, its
 //! support list, the optimizer's results): the game's own art
 //! (`pricer_core::items::gem_art`), extracted into the cache by the
-//! worker the first time a window shows the gem.
+//! worker the first time a window shows the gem. Other items' pictures
+//! (the optimizer's inventory: gear, runes) come the same way
+//! ([`art_texture`]).
 //!
 //! Every window draws through [`show`]; the app hands what was asked for
 //! to the worker ([`take_wanted`]) once a frame. Pictures are kept as
@@ -122,7 +124,14 @@ pub fn paint(ui: &Ui, name: &str, rect: egui::Rect, tint: egui::Color32) {
 }
 
 fn texture(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
-    let art = pricer_core::items::gem_art(name)?;
+    art_texture(ctx, &pricer_core::items::gem_art(name)?)
+}
+
+/// Any item picture from the game's files (`Art/2DItems/...dds`: an item,
+/// a rune...), once the worker has extracted it; asked for the first time
+/// it's wanted.
+pub fn art_texture(ctx: &egui::Context, art: &str) -> Option<egui::TextureHandle> {
+    let art = art.to_owned();
     let cache = CACHE_DIR.get()?;
     let mut guard = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     let state = guard.get_or_insert_with(State::default);

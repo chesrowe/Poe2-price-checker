@@ -1189,6 +1189,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       rings the passives to take in green and to refund in red, matching
       the moves listed; clicking a passive there changes nothing. Put it
       beside the game's tree and copy it.
+- [ ] (Harness, `optimizer_inventory`) A search of uniques alone shows the
+      fixture build's gear in the game's inventory panel, the picked
+      unique lit green in its slot. Needs PoB and the game.
+- [ ] On your own character: the inventory matches the game's (same
+      slots, same pictures), sockets show the runes and soul cores you
+      have in them, and hovering a lit slot names the unique, its price
+      and what it replaces.
 
 ### Support gems (the skill gem planner)
 

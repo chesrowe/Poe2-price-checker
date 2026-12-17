@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, Ui};
 use pricer_core::optimize::{OptimizeInfo, OptimizeRequest, UniquePrices};
+use pricer_core::pob_items::ItemsInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -128,6 +129,13 @@ pub struct Optimizer {
     find: String,
     /// The search's tree, for the tree window to show.
     show_tree: Option<super::tree::Preview>,
+    /// What the build wears (PoB's Items tab), for the inventory; asked
+    /// with the goals.
+    gear: Option<ItemsInfo>,
+    asking_gear: Option<u64>,
+    gear_stale: bool,
+    /// What it wore when the last search started.
+    run_gear: Option<ItemsInfo>,
 }
 
 impl Optimizer {
@@ -166,6 +174,10 @@ impl Optimizer {
             kept: Kept::default(),
             find: String::new(),
             show_tree: None,
+            gear: None,
+            asking_gear: None,
+            gear_stale: false,
+            run_gear: None,
         }
     }
 
@@ -257,6 +269,12 @@ impl Optimizer {
     }
 
     pub fn refresh(&mut self) {
+        if self.asking_gear.is_none() {
+            self.next += 1;
+            let id = crate::pob_calc::TRADER | OPTIMIZER | self.next;
+            self.asking_gear = Some(id);
+            self.asks.push((id, TraderAsk::Items));
+        }
         if self.asking.is_some() {
             return;
         }
@@ -275,6 +293,7 @@ impl Optimizer {
     /// as it was when it started.
     pub fn build_changed(&mut self) {
         self.stale = self.asking.is_some();
+        self.gear_stale = self.asking_gear.is_some();
         if self.open {
             self.refresh();
         } else {
@@ -306,6 +325,21 @@ impl Optimizer {
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if self.asking_gear == Some(id) {
+            self.asking_gear = None;
+            if std::mem::take(&mut self.gear_stale) {
+                if self.open {
+                    self.refresh();
+                }
+            } else {
+                match answer {
+                    Ok(TraderAnswer::Items(info)) => self.gear = Some(info),
+                    // The inventory shows the search's items alone.
+                    Ok(_) | Err(_) => self.gear = None,
+                }
+            }
+            return;
+        }
         if self.asking != Some(id) {
             return;
         }
@@ -354,8 +388,16 @@ impl Optimizer {
         });
         self.run_build = Some(build);
         self.run_whose = whose;
+        self.run_gear = self.gear.clone();
         self.put_in = false;
         self.failed = None;
+    }
+
+    /// The inventory for a search's result: what the build wore when it
+    /// started (else what it wears now), and the search's items.
+    fn inventory(&self, best: &OptimizeInfo) -> Vec<pricer_core::inventory::Slot> {
+        let gear = self.run_gear.as_ref().or(self.gear.as_ref());
+        pricer_core::inventory::slots(gear, &best.moves)
     }
 
     /// The search's best: what's shown, and what's put in.
@@ -369,6 +411,7 @@ impl Optimizer {
 
     pub fn settled(&self) -> bool {
         self.asking.is_none()
+            && self.asking_gear.is_none()
             && self.asks.is_empty()
             && self.start.is_none()
             && self.edits.is_empty()
@@ -418,6 +461,22 @@ impl Optimizer {
             v["gain_pct"] = json!(best.gain_pct());
             v["stopped"] = json!(best.stopped);
             v["summary"] = json!(best.summary());
+            v["inventory"] = json!(
+                self.inventory(best)
+                    .iter()
+                    .map(|s| {
+                        json!({
+                            "slot": s.place.slot,
+                            "worn": s.worn.as_ref().map(|i| &i.name),
+                            "new": s.new.as_ref().map(|i| &i.name),
+                            "art": s.shown().and_then(|i| i.art.as_ref()),
+                            "sockets": s.shown().map(|i| {
+                                i.sockets.iter().map(|k| &k.name).collect::<Vec<_>>()
+                            }),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            );
         }
         v
     }
@@ -781,18 +840,30 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
         ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
     }
     super::look::separator(ui);
+    let inventory = o.inventory(&best);
+    let items_moved = inventory.iter().any(|s| s.move_at.is_some());
     egui::ScrollArea::vertical()
         .id_salt("optimizer-moves")
         .max_height(height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             let priced = o.priced_ok().cloned();
+            if items_moved {
+                ui.vertical_centered(|ui| {
+                    super::inventory::show(ui, &inventory, &best.moves, priced.as_ref());
+                });
+                ui.add_space(6.0);
+            }
             egui::Grid::new("optimizer-grid")
                 .num_columns(4)
                 .spacing([10.0, 2.0])
                 .striped(true)
                 .show(ui, |ui| {
-                    for m in &best.moves {
+                    for (at, m) in best.moves.iter().enumerate() {
+                        // Items in the inventory above are not listed again.
+                        if inventory.iter().any(|s| s.move_at == Some(at)) {
+                            continue;
+                        }
                         ui.label(RichText::new(m.kind_label()).color(MUTED));
                         match &m.change {
                             pricer_core::pob::Change::AddGem { name, .. } => {
