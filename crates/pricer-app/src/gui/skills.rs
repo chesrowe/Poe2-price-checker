@@ -284,7 +284,7 @@ pub fn window(
 /// A group's row, as the game's skill menu lays a skill out: in the
 /// game's own row art when it was taken ([`art_row`]), else plainly
 /// ([`plain_row`]). Whether it was clicked.
-fn group_row(ui: &mut Ui, g: &SkillGroup, selected: bool, open: bool) -> bool {
+fn group_row(ui: &mut Ui, g: &SkillGroup, selected: bool, open: bool, text_size: f32) -> bool {
     let piece = |name: &str| super::look::skill_piece(ui.ctx(), name);
     let kind = if g.source.is_some() { "item" } else { "gem" };
     let state = if open { "expand" } else { "collapse" };
@@ -294,7 +294,7 @@ fn group_row(ui: &mut Ui, g: &SkillGroup, selected: bool, open: bool) -> bool {
         piece(&format!("{state}{kind}"))
     };
     let r = match row {
-        Some(row) => art_row(ui, g, &row, open),
+        Some(row) => art_row(ui, g, &row, open, text_size),
         None => plain_row(ui, g, selected, open),
     };
     let title = g.title();
@@ -342,36 +342,45 @@ fn plain_row(ui: &mut Ui, g: &SkillGroup, selected: bool, open: bool) -> egui::R
         .union(inner.response.interact(egui::Sense::click()))
 }
 
-/// The title laid out to fit `area` (a row's name box): on one line at
-/// the largest size that fits, else on two lines, smaller as needed; at
-/// the smallest, what still doesn't fit is cut.
-fn fit_title(
+/// A title laid out `size` points high, wrapped at `width`, each line
+/// centred.
+fn title_galley(
     ui: &Ui,
     title: &str,
-    area: egui::Rect,
+    size: f32,
+    width: f32,
     colour: Color32,
 ) -> std::sync::Arc<egui::Galley> {
-    let font = |size: f32| egui::FontId::new(size, super::look::small_caps());
+    let mut job = egui::text::LayoutJob::simple(
+        title.to_owned(),
+        egui::FontId::new(size, super::look::small_caps()),
+        colour,
+        width,
+    );
+    job.halign = egui::Align::Center;
+    ui.painter().layout_job(job)
+}
+
+/// The largest size (at most the usual 15 points) at which `title` fits a
+/// row's name box on one line or two.
+fn title_size(ui: &Ui, title: &str, area: egui::Vec2) -> f32 {
     let mut size = 15.0_f32;
-    while size > 9.0 {
-        let one = ui
-            .painter()
-            .layout_no_wrap(title.to_owned(), font(size), colour);
-        if one.size().x <= area.width() && one.size().y <= area.height() {
-            return one;
+    while size > 8.0 {
+        let galley = title_galley(ui, title, size, area.x, Color32::WHITE);
+        if galley.rows.len() <= 2 && galley.size().y <= area.y && galley.size().x <= area.x {
+            break;
         }
         size -= 0.5;
     }
-    let mut size = 13.0_f32;
-    loop {
-        let two = ui
-            .painter()
-            .layout(title.to_owned(), font(size), colour, area.width());
-        if (two.size().y <= area.height() && two.rows.len() <= 2) || size <= 8.0 {
-            return two;
-        }
-        size -= 0.5;
-    }
+    size
+}
+
+/// A row's name box, inside its border, in points, for a row `width`
+/// points across.
+fn name_area(width: f32) -> egui::Vec2 {
+    let scale = width / ROW_ART[0];
+    let [x0, y0, x1, y1] = ROW_NAME;
+    egui::vec2((x1 - x0) * scale - 10.0, (y1 - y0) * scale - 4.0)
 }
 
 /// The game's skill row art: 848 pixels across; collapsed 88 high, opened
@@ -393,7 +402,13 @@ const ROW_WIDTH: f32 = 560.0;
 /// A group's row in the game's art: the skill gem's picture in its square
 /// and socket, its supports in the five sockets beside (or, opened, in the
 /// strip below), its title in the name box. Dimmed when the group is off.
-fn art_row(ui: &mut Ui, g: &SkillGroup, row: &egui::TextureHandle, open: bool) -> egui::Response {
+fn art_row(
+    ui: &mut Ui,
+    g: &SkillGroup,
+    row: &egui::TextureHandle,
+    open: bool,
+    text_size: f32,
+) -> egui::Response {
     let width = ui.available_width().min(ROW_WIDTH);
     let scale = width / ROW_ART[0];
     let high = if open { ROW_OPEN_HIGH } else { ROW_ART[1] };
@@ -433,13 +448,9 @@ fn art_row(ui: &mut Ui, g: &SkillGroup, row: &egui::TextureHandle, open: bool) -
     } else {
         MUTED
     };
-    let galley = fit_title(
-        ui,
-        &row_title(g),
-        name_box.shrink2(egui::vec2(5.0, 2.0)),
-        colour,
-    );
-    let pos = name_box.center() - galley.size() / 2.0;
+    let galley = title_galley(ui, &row_title(g), text_size, name_area(width).x, colour);
+    // Centred lines are laid out about x = 0: centre the block itself.
+    let pos = name_box.center() - galley.rect.center().to_vec2();
     ui.painter()
         .with_clip_rect(name_box)
         .galley(pos, galley, colour);
@@ -738,10 +749,18 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: 
                     None => {}
                 }
                 s.shown_open.clear();
+                // One size for every row's title: the largest at which
+                // all fit their name boxes (on two lines if need be).
+                let area = name_area(ui.available_width().min(ROW_WIDTH));
+                let text_size = info
+                    .groups
+                    .iter()
+                    .map(|g| title_size(ui, &row_title(g), area))
+                    .fold(15.0_f32, f32::min);
                 s.row_art = super::look::skill_piece(ui.ctx(), "collapsegem").is_some();
                 for (i, g) in info.groups.iter().enumerate() {
                     let open = s.opened.contains(&i);
-                    if group_row(ui, g, i == s.selected, open) {
+                    if group_row(ui, g, i == s.selected, open, text_size) {
                         // As the game's menu: a click opens a skill (and
                         // the supports beside are for it); a click on the
                         // one open and shown closes it.
