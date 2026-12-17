@@ -780,14 +780,18 @@ they expire, and "can't inflict a second non-Necrotic poison". It shows
 the DPS once ailments have built up, the first cycle's, each step's hit
 and ailment DPS and uses per cycle, and each skill used alone for
 comparison. A step can be used several times in a row, or marked
-"Triggered" (Virulent Burst: it takes no time). Single target; a skill
-part PoB doesn't model (Pestilent Volley's gas cloud) counts only what PoB
-has. Each build's rotation is kept (`<cache>/pob-calc/rotations.json`).
+"Triggered" (Virulent Burst: it takes no time). "Enemies in the pack"
+(1 to 50) adds a pack: each step says how many enemies it reaches (one,
+some or the whole pack) and how many it spreads poison to (Pestilent
+Volley's gas: the main target's strongest poison lands on the others as
+Necrotic, the whole pack by default), and the pack's DPS shows beside the
+main target's. PoB's numbers are for one target; a skill part PoB doesn't
+model (Pestilent Volley's own poison) counts only what PoB has. Each build's rotation is kept (`<cache>/pob-calc/rotations.json`).
 From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
-`+then=conditionEnemyHindered/4` (`/next`, `/after4`)...;
-`--filler <skill>` or `--wait` for cooldowns). Optional hotkey:
+`+then=conditionEnemyHindered/4` (`/next`, `/after4`), `+targets=all`,
+`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns; `--pack 5`). Optional hotkey:
 `rotation_hotkey`.
 
 **Configuration (PoB's Configuration tab):** "Configuration (PoB)" in the

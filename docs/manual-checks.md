@@ -1008,13 +1008,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 - [ ] (Harness, `rotation`) On the fixture build: steps added from the
       build's skills, the rotation worked out (a cycle, rows per step),
-      "+" uses a step twice in a row, Remove drops it. Needs PoB.
+      "+" uses a step twice in a row, a condition left for the next step,
+      a pack of 3 with a step reaching the whole pack, Remove drops a
+      step. Needs PoB.
 - [ ] On your own character (Shroud, Viper Strike, Pestilent Volley,
       Viper's Bite): Viper Strike after Shroud is ticked Ambushing, Viper's
       Bite turns poison Necrotic; a step's hit per use matches PoB's
       Average Damage for that skill with the same settings.
 - [ ] Not yet checked against the game: the cycle's length (attack times,
-      Shroud's cooldown), Necrotic stacks and re-inflicted poisons.
+      Shroud's cooldown), Necrotic stacks and re-inflicted poisons, and
+      how many enemies Pestilent Volley's gas spreads poison to (and for
+      how long).
 
 ### Configuration window (PoB's Configuration tab)
 

@@ -48,6 +48,8 @@ pub struct Request {
     pub filler: Option<String>,
     /// Wait out cooldowns instead.
     pub wait: bool,
+    /// Enemies in the pack (none: as kept, else one).
+    pub pack: Option<u32>,
     /// Keep the steps given as the build's rotation.
     pub save: bool,
     pub json: bool,
@@ -78,6 +80,12 @@ pub fn run(req: Request) -> Result<()> {
     if req.wait {
         rotation.wait = true;
     }
+    if let Some(n) = req.pack {
+        if !(1..=pricer_core::rotation::PACK_MAX).contains(&n) {
+            anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
+        }
+        rotation.pack = n;
+    }
     if let Some(name) = &rotation.filler
         && !rotation.steps.iter().any(|s| s.skill == *name)
     {
@@ -96,7 +104,7 @@ pub fn run(req: Request) -> Result<()> {
     }
     let main = build.skill_named(&req.config.pob_skill);
     let worked = calc.work_rotation(&build, &rotation, main)?;
-    let changed = !req.steps.is_empty() || req.filler.is_some() || req.wait;
+    let changed = !req.steps.is_empty() || req.filler.is_some() || req.wait || req.pack.is_some();
     if req.save && changed {
         kept.builds.insert(key, rotation.clone());
         write_kept(&store, &kept)?;
@@ -141,6 +149,15 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             String::new()
         }
     );
+    if r.pack > 1 {
+        let _ = writeln!(
+            out,
+            "  {} DPS to a pack of {} (the main target's {} counted in)",
+            dps_number(r.pack_dps),
+            r.pack,
+            dps_number(r.dps)
+        );
+    }
     let mut parts = vec![format!("hits {}", dps_number(r.hit_dps))];
     for (kind, dps) in &r.ailment_dps {
         if *dps >= 0.05 {
@@ -155,9 +172,10 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
         .max()
         .unwrap_or(4)
         .max(4);
+    let pack_head = if r.pack > 1 { "  pack DPS" } else { "" };
     let _ = writeln!(
         out,
-        "  {:<w$} {:>6} {:>9} {:>10} {:>9} {:>12}  under",
+        "  {:<w$} {:>6} {:>9} {:>10} {:>9} {:>12}{pack_head}  under",
         "step", "uses", "time", "hit/use", "hit DPS", "ailment DPS"
     );
     for s in &r.steps {
@@ -166,9 +184,14 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             (t, _) if t > 0.0 => format!("{t:.2}s"),
             _ => "trig.".into(),
         };
+        let pack = if r.pack > 1 {
+            format!(" {:>9}", dps_number(s.pack_dps))
+        } else {
+            String::new()
+        };
         let _ = writeln!(
             out,
-            "  {:<w$} {:>6.1} {:>9} {:>10} {:>9} {:>12}  {}",
+            "  {:<w$} {:>6.1} {:>9} {:>10} {:>9} {:>12}{pack}  {}",
             s.label,
             s.uses_per_cycle,
             time,
@@ -182,7 +205,13 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
         let each: Vec<String> = worked
             .alone
             .iter()
-            .map(|(name, dps)| format!("{name} {}", dps_number(*dps)))
+            .map(|(name, dps, pack)| {
+                if r.pack > 1 {
+                    format!("{name} {} (pack {})", dps_number(*dps), dps_number(*pack))
+                } else {
+                    format!("{name} {}", dps_number(*dps))
+                }
+            })
             .collect();
         let _ = writeln!(out, "  each used alone: {}", each.join(" · "));
     }

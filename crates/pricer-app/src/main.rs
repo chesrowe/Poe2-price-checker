@@ -455,8 +455,12 @@ enum Command {
         file: Option<PathBuf>,
         /// A step, in order (repeat for each): the skill's name, then `+`
         /// and any of ambush, no-ambush, poisoned, not-poisoned, necrotic,
-        /// no-necrotic, triggered, x<N> (times in a row), part<N>. A step
-        /// after Shroud Ambushes; Viper's Bite turns poisons Necrotic.
+        /// no-necrotic, triggered, x<N> (times in a row), part<N>,
+        /// then=<setting>/<next|N|afterN>, no-effects, targets=<N|all>
+        /// (enemies of the pack it reaches), spread=<N|all|none> (enemies
+        /// it spreads the main target's strongest poison to, as Necrotic).
+        /// A step after Shroud Ambushes; Viper's Bite turns poisons
+        /// Necrotic; Pestilent Volley spreads to the whole pack.
         /// None: the build's kept rotation.
         #[arg(long, value_name = "STEP")]
         step: Vec<String>,
@@ -467,6 +471,11 @@ enum Command {
         /// Wait out cooldowns, using nothing meanwhile.
         #[arg(long, conflicts_with = "filler")]
         wait: bool,
+        /// Enemies in the pack (1 to 50): each step reaches as many as
+        /// its targets= says, and the pack's DPS shows beside the main
+        /// target's.
+        #[arg(long, value_name = "N")]
+        pack: Option<u32>,
         /// Keep these steps as the build's rotation (the Skill rotation
         /// window shows them).
         #[arg(long)]
@@ -906,6 +915,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             step,
             filler,
             wait,
+            pack,
             save,
             json,
         }) => {
@@ -917,6 +927,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 steps: step,
                 filler,
                 wait,
+                pack,
                 save,
                 json,
             })?;

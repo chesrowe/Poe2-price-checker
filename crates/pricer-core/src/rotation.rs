@@ -13,7 +13,13 @@
 //! poisons are re-inflicted as Necrotic when they expire. The damage per
 //! second is over whole cycles once the ailments have built up.
 //!
-//! Single target, as PoB's numbers are. Pure: no I/O.
+//! PoB's numbers are for one target. With a pack of enemies
+//! ([`Rotation::pack`]), each step reaches some of them ([`Step::targets`]):
+//! its hit and ailments land on each, Viper's Bite turns their poisons
+//! Necrotic, and Pestilent Volley's gas spreads the main target's
+//! strongest poison to the others as Necrotic ([`Step::spread`]). The
+//! main target's damage is the single-target number; the pack's is beside
+//! it. Pure: no I/O.
 
 use std::collections::BTreeMap;
 
@@ -123,6 +129,12 @@ pub fn default_effects(skill: &str) -> Vec<Effect> {
 /// gem text: "all regular Poison on the target is transformed into
 /// Necrotic Poison and its duration is refreshed").
 pub const TURNS_NECROTIC: &[&str] = &["Viper's Bite"];
+/// Skills whose use spreads the main target's strongest poison to the
+/// other enemies as Necrotic: Pestilent Volley's gas cloud (set to reach
+/// the whole pack at first; the window can change it).
+pub const SPREADS_NECROTIC: &[&str] = &["Pestilent Volley"];
+/// The most enemies a pack can have.
+pub const PACK_MAX: u32 = 50;
 /// Skills that put you in Stealth: the next attack after one Ambushes
 /// ([`default_effects`]).
 pub const STEALTH_SKILLS: &[&str] = &["Shroud"];
@@ -156,6 +168,14 @@ pub struct Step {
     pub necrotic: bool,
     /// Triggered by another skill (Virulent Burst): takes no time of its own.
     pub free: bool,
+    /// How many enemies of the pack its hit and ailments reach, the main
+    /// target first (0: the whole pack).
+    #[serde(skip_serializing_if = "is_one")]
+    pub targets: u32,
+    /// Spreads the main target's strongest poison, as Necrotic, to this
+    /// many other enemies (0: the rest of the pack).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spread: Option<u32>,
     /// Other PoB settings for this step, by PoB's name for them.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub settings: Settings,
@@ -174,9 +194,24 @@ impl Default for Step {
             poisoned: Poisoned::Auto,
             necrotic: false,
             free: false,
+            targets: 1,
+            spread: None,
             settings: BTreeMap::new(),
             effects: Vec::new(),
         }
+    }
+}
+
+fn is_one(n: &u32) -> bool {
+    *n == 1
+}
+
+/// "the whole pack" for 0, else the count.
+fn enemies(n: u32, whole: &str) -> String {
+    match n {
+        0 => whole.to_owned(),
+        1 => "1 enemy".to_owned(),
+        n => format!("{n} enemies"),
     }
 }
 
@@ -188,6 +223,7 @@ impl Step {
         Step {
             skill: skill.to_owned(),
             necrotic: TURNS_NECROTIC.contains(&skill),
+            spread: SPREADS_NECROTIC.contains(&skill).then_some(0),
             effects: default_effects(skill),
             ..Step::default()
         }
@@ -254,6 +290,15 @@ impl Step {
         if self.free {
             notes.push("triggered".into());
         }
+        if self.targets != 1 {
+            notes.push(format!(
+                "reaches {}",
+                enemies(self.targets, "the whole pack")
+            ));
+        }
+        if let Some(n) = self.spread {
+            notes.push(format!("spreads poison to {}", enemies(n, "the pack")));
+        }
         if !self.effects.is_empty() && self.effects != default_effects(&self.skill) {
             let then: Vec<String> = self.effects.iter().map(Effect::label).collect();
             notes.push(format!("then {}", then.join(", ")));
@@ -274,7 +319,9 @@ impl Step {
     /// `necrotic`, `no-necrotic`, `triggered`, `x<N>` (times in a row),
     /// `part<N>`, `then=<setting>/<next|N|afterN>` (a condition it leaves:
     /// until the next attack, N seconds, N seconds after the next
-    /// attack), `no-effects`. "Viper Strike+x2".
+    /// attack), `no-effects`, `targets=<N|all>` (enemies of the pack it
+    /// reaches), `spread=<N|all|none>` (enemies it spreads the main
+    /// target's strongest poison to, as Necrotic). "Viper Strike+x2".
     pub fn parse(spec: &str) -> Result<Step, String> {
         let mut words = spec.split('+').map(str::trim);
         let skill = words.next().unwrap_or("");
@@ -293,6 +340,16 @@ impl Step {
                 "no-necrotic" => step.necrotic = false,
                 "triggered" | "free" => step.free = true,
                 "no-effects" => step.effects.clear(),
+                _ if lower.starts_with("targets=") => {
+                    step.targets =
+                        count(&lower[8..]).ok_or_else(|| format!("{w:?}: targets=<N|all>"))?;
+                }
+                _ if lower.starts_with("spread=") => {
+                    step.spread = match &lower[7..] {
+                        "none" | "no" => None,
+                        n => Some(count(n).ok_or_else(|| format!("{w:?}: spread=<N|all|none>"))?),
+                    };
+                }
                 _ if lower.starts_with("then=") => {
                     let (setting, lasts) = w[5..].split_once('/').unwrap_or((&w[5..], "next"));
                     let lasts = match lasts.trim() {
@@ -326,7 +383,7 @@ impl Step {
                         step.part = Some(n);
                     } else {
                         return Err(format!(
-                            "{w:?} isn't one of ambush, no-ambush, poisoned, not-poisoned, necrotic, no-necrotic, triggered, x<N>, part<N>, then=<setting>/<next|N|afterN>, no-effects"
+                            "{w:?} isn't one of ambush, no-ambush, poisoned, not-poisoned, necrotic, no-necrotic, triggered, x<N>, part<N>, then=<setting>/<next|N|afterN>, no-effects, targets=<N|all>, spread=<N|all|none>"
                         ));
                     }
                 }
@@ -336,6 +393,14 @@ impl Step {
             return Err(format!("{spec:?}: x0 uses it no times"));
         }
         Ok(step)
+    }
+}
+
+/// A count of enemies: a number, or `all` (0).
+fn count(s: &str) -> Option<u32> {
+    match s.trim() {
+        "all" | "pack" => Some(0),
+        n => n.parse().ok().filter(|n| *n <= PACK_MAX),
     }
 }
 
@@ -357,6 +422,13 @@ pub struct Rotation {
     pub filler: Option<String>,
     /// Wait out cooldowns, using nothing meanwhile.
     pub wait: bool,
+    /// Enemies in the pack (0 or 1: one target).
+    #[serde(skip_serializing_if = "is_le_one")]
+    pub pack: u32,
+}
+
+fn is_le_one(n: &u32) -> bool {
+    *n <= 1
 }
 
 /// What the helper is sent for one step: where the skill is and the
@@ -371,6 +443,11 @@ pub struct StepAsk {
 }
 
 impl Rotation {
+    /// Enemies in the pack, at least 1.
+    pub fn pack(&self) -> u32 {
+        self.pack.clamp(1, PACK_MAX)
+    }
+
     /// The step used while another waits for its cooldown, as its own
     /// step: the named step's skill (none: the last step's), used once at
     /// a time, never Ambushing. None if told to wait.
@@ -386,6 +463,7 @@ impl Rotation {
             times: 1,
             ambush: false,
             free: false,
+            spread: None,
             effects: Vec::new(),
             ..self.steps[at].clone()
         })
@@ -559,8 +637,9 @@ pub struct RotationWorked {
     pub build: CalcBuild,
     pub result: Option<RotationResult>,
     pub problem: Option<String>,
-    /// Each step's skill used alone, by the same timeline.
-    pub alone: Vec<(String, f64)>,
+    /// Each step's skill used alone, by the same timeline: on the main
+    /// target, and on the pack.
+    pub alone: Vec<(String, f64, f64)>,
     pub unknown_settings: Vec<String>,
     pub skill_parts: Vec<SkillParts>,
 }
@@ -591,10 +670,16 @@ impl RotationWorked {
         let mut worked = RotationWorked::without(last.build, None);
         worked.unknown_settings = unknown_settings;
         worked.skill_parts = last.skill_parts;
-        match simulate(&played, known, rotation.steps.len(), filler) {
+        match simulate(
+            &played,
+            known,
+            rotation.steps.len(),
+            filler,
+            rotation.pack(),
+        ) {
             Ok(r) => {
                 worked.result = Some(r);
-                worked.alone = alone(&played, known);
+                worked.alone = alone(&played, known, rotation.pack());
             }
             Err(e) => worked.problem = Some(e),
         }
@@ -631,6 +716,8 @@ pub struct StepResult {
     pub poisoned_share: f64,
     /// Uses a cycle (fillers counted).
     pub uses_per_cycle: f64,
+    /// Damage per second it deals to the whole pack (hits and ailments).
+    pub pack_dps: f64,
     /// The conditions it was used under most (what earlier steps left,
     /// its own, the enemy Poisoned), by their names.
     pub conditions: Vec<String>,
@@ -639,8 +726,12 @@ pub struct StepResult {
 /// The rotation's outcome.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RotationResult {
-    /// Damage per second once ailments have built up.
+    /// Damage per second once ailments have built up, on the main target.
     pub dps: f64,
+    /// Enemies in the pack.
+    pub pack: u32,
+    /// Damage per second to the whole pack (as `dps` with one enemy).
+    pub pack_dps: f64,
     /// Over the first cycle alone (the ramp up).
     pub first_cycle_dps: f64,
     pub cycle_seconds: f64,
@@ -671,6 +762,8 @@ struct Instance {
     /// The step that inflicted it.
     source: usize,
     reinflict: Option<Reinflict>,
+    /// Spread by a gas cloud (one at a time on a target).
+    gas: bool,
 }
 
 /// The target: its ailments, and the limit on each kind.
@@ -815,6 +908,7 @@ impl Target {
                     necrotic,
                     source,
                     reinflict: numbers.reinflict,
+                    gas: false,
                 });
             }
         }
@@ -834,6 +928,8 @@ impl Target {
 /// The running totals at a cycle's end.
 struct Mark {
     hits: Vec<f64>,
+    pack_hits: Vec<f64>,
+    pack_ailments: Vec<f64>,
     ailments: Vec<f64>,
     kinds: BTreeMap<String, f64>,
     uses: Vec<u32>,
@@ -867,8 +963,11 @@ struct Left {
 struct Play<'a> {
     steps: &'a [Step],
     numbers: &'a [StepAnswer],
-    target: Target,
+    /// The pack: the main target first.
+    enemies: Vec<Target>,
+    /// Hit damage on the main target, and on the whole pack.
     hits: Vec<f64>,
+    pack_hits: Vec<f64>,
     uses: Vec<u32>,
     poisoned_uses: Vec<u32>,
     /// When each skill's cooldown is up.
@@ -935,9 +1034,23 @@ impl Play<'_> {
             .unwrap_or(0.0)
     }
 
+    fn pass(&mut self, from: f64, until: f64) {
+        for e in &mut self.enemies {
+            e.pass(from, until);
+        }
+    }
+
+    /// How many enemies `n` (0: the whole pack) comes to.
+    fn reach(&self, n: u32) -> usize {
+        match n as usize {
+            0 => self.enemies.len(),
+            n => n.min(self.enemies.len()),
+        }
+    }
+
     fn wait_until(&mut self, at: f64) {
         if at > self.now {
-            self.target.pass(self.now, at);
+            self.pass(self.now, at);
             self.waited += at - self.now;
             self.now = at;
         }
@@ -948,7 +1061,7 @@ impl Play<'_> {
         let (step, answer) = (&self.steps[i], &self.numbers[i]);
         let now = self.now;
         self.uses_made += 1;
-        let poisoned = self.target.poisoned(now);
+        let poisoned = self.enemies[0].poisoned(now);
         let settings = step.settings_with(&self.active(), poisoned);
         let n = match answer.under(&settings) {
             Some(n) => n,
@@ -969,17 +1082,26 @@ impl Play<'_> {
             self.poisoned_uses[i] += 1;
         }
         self.uses[i] += 1;
-        self.hits[i] += n.hit.unwrap_or(0.0).max(0.0);
-        self.target.inflict(n, i, now);
-        if step.necrotic {
-            self.target.turn_necrotic(now);
+        let reach = self.reach(step.targets);
+        let hit = n.hit.unwrap_or(0.0).max(0.0);
+        self.hits[i] += hit;
+        self.pack_hits[i] += hit * reach as f64;
+        // The gas spreads what the main target has before this use's own.
+        if let Some(to) = step.spread {
+            self.spread(i, to, now);
+        }
+        for e in &mut self.enemies[..reach] {
+            e.inflict(n, i, now);
+            if step.necrotic {
+                e.turn_necrotic(now);
+            }
         }
         if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
             self.ready.insert(step_key(step), now + cd);
         }
         let t = use_time(n, step);
         self.after_use(step, now);
-        self.target.pass(now, now + t);
+        self.pass(now, now + t);
         self.now += t;
     }
 
@@ -1004,11 +1126,55 @@ impl Play<'_> {
         self.wait_until(at);
     }
 
+    /// The main target's strongest regular poison spreads to `to` other
+    /// enemies (0: the rest of the pack) as a Necrotic Poison of its own,
+    /// at full duration; counted to step `source`. As the game's text has
+    /// it: a Necrotic Poison doesn't spread, and a target has one Necrotic
+    /// Poison from gas clouds at a time (a new one replaces it).
+    fn spread(&mut self, source: usize, to: u32, now: f64) {
+        self.enemies[0].expire(now);
+        let Some(strongest) = self.enemies[0]
+            .on
+            .iter()
+            .filter(|i| i.kind == "Poison" && !i.necrotic && i.weight > 1e-9)
+            .max_by(|a, b| a.each_dps.total_cmp(&b.each_dps))
+            .cloned()
+        else {
+            return;
+        };
+        let others = self.enemies.len() - 1;
+        let to = match to as usize {
+            0 => others,
+            n => n.min(others),
+        };
+        for e in &mut self.enemies[1..=to] {
+            e.expire(now);
+            e.on.retain(|i| !i.gas);
+            e.on.push(Instance {
+                weight: strongest.weight.min(1.0),
+                ends: now + strongest.duration,
+                necrotic: true,
+                source,
+                reinflict: None,
+                gas: true,
+                ..strongest.clone()
+            });
+        }
+    }
+
     fn mark(&self) -> Mark {
+        let mut pack_ailments = vec![0.0; self.steps.len()];
+        for e in &self.enemies {
+            for (t, d) in pack_ailments.iter_mut().zip(&e.by_step) {
+                *t += d;
+            }
+        }
         Mark {
             hits: self.hits.clone(),
-            ailments: self.target.by_step.clone(),
-            kinds: self.target.by_kind.clone(),
+            pack_hits: self.pack_hits.clone(),
+            pack_ailments,
+            ailments: self.enemies[0].by_step.clone(),
+            kinds: self.enemies[0].by_kind.clone(),
             uses: self.uses.clone(),
             poisoned: self.poisoned_uses.clone(),
             waited: self.waited,
@@ -1020,13 +1186,16 @@ impl Play<'_> {
 /// (one variant, or with `Poisoned::Auto` the enemy not Poisoned then
 /// Poisoned). The cycle is the first `cycle` steps; while one waits for
 /// its cooldown, step `filler` (one of the cycle, or one after it) is
-/// used over and over (none: the time waits).
+/// used over and over (none: the time waits). `pack` enemies stand in
+/// reach (at least 1).
 pub fn simulate(
     steps: &[Step],
     numbers: &[StepAnswer],
     cycle: usize,
     filler: Option<usize>,
+    pack: u32,
 ) -> Result<RotationResult, String> {
+    let pack = pack.clamp(1, PACK_MAX) as usize;
     let cycle = cycle.min(steps.len());
     if cycle == 0 {
         return Err("the rotation has no steps".into());
@@ -1059,11 +1228,14 @@ pub fn simulate(
     let mut play = Play {
         steps,
         numbers,
-        target: Target {
-            by_step: vec![0.0; steps.len()],
-            ..Target::default()
-        },
+        enemies: (0..pack)
+            .map(|_| Target {
+                by_step: vec![0.0; steps.len()],
+                ..Target::default()
+            })
+            .collect(),
         hits: vec![0.0; steps.len()],
+        pack_hits: vec![0.0; steps.len()],
         uses: vec![0; steps.len()],
         poisoned_uses: vec![0; steps.len()],
         ready: BTreeMap::new(),
@@ -1095,20 +1267,19 @@ pub fn simulate(
         marks.push(play.mark());
         if cycles == 1 {
             first_cycle_damage =
-                play.hits.iter().sum::<f64>() + play.target.by_step.iter().sum::<f64>();
+                play.hits.iter().sum::<f64>() + play.enemies[0].by_step.iter().sum::<f64>();
         }
-        end_poisons =
-            play.target
-                .on
-                .iter()
-                .filter(|i| i.kind == "Poison")
-                .fold((0.0, 0.0), |(r, n), i| {
-                    if i.necrotic {
-                        (r, n + i.weight)
-                    } else {
-                        (r + i.weight, n)
-                    }
-                });
+        end_poisons = play.enemies[0]
+            .on
+            .iter()
+            .filter(|i| i.kind == "Poison")
+            .fold((0.0, 0.0), |(r, n), i| {
+                if i.necrotic {
+                    (r, n + i.weight)
+                } else {
+                    (r + i.weight, n)
+                }
+            });
     }
     let from = cycles / 2;
     let span = cycle_starts[cycles] - cycle_starts[from];
@@ -1117,6 +1288,8 @@ pub fn simulate(
     }
     let Mark {
         hits: h1,
+        pack_hits: ph1,
+        pack_ailments: pa1,
         ailments: a1,
         kinds: k1,
         uses: u1,
@@ -1125,6 +1298,8 @@ pub fn simulate(
     } = &marks[cycles];
     let Mark {
         hits: h0,
+        pack_hits: ph0,
+        pack_ailments: pa0,
         ailments: a0,
         kinds: k0,
         uses: u0,
@@ -1133,6 +1308,7 @@ pub fn simulate(
     } = &marks[from];
     let measured = (cycles - from) as f64;
     let mut result = RotationResult {
+        pack: pack as u32,
         cycle_seconds: span / measured,
         waiting: (w1 - w0) / measured,
         first_cycle_dps: first_cycle_damage / cycle_starts[1].max(1e-9),
@@ -1176,9 +1352,11 @@ pub fn simulate(
             ailment_dps: (a1[i] - a0[i]) / span,
             poisoned_share: share,
             uses_per_cycle: (u1[i] - u0[i]) as f64 / measured,
+            pack_dps: (ph1[i] - ph0[i] + pa1[i] - pa0[i]) / span,
             conditions,
         };
         result.hit_dps += r.hit_dps;
+        result.pack_dps += r.pack_dps;
         result.steps.push(r);
     }
     result.dps = result.hit_dps + result.ailment_dps.values().sum::<f64>();
@@ -1188,6 +1366,9 @@ pub fn simulate(
             "Each cycle waits {:.1} s for a cooldown: a step to use meanwhile would add damage.",
             result.waiting
         ));
+    }
+    if pack == 1 {
+        result.pack_dps = result.dps;
     }
     for (step, answer) in steps.iter().zip(numbers) {
         let n = &answer.variants[0];
@@ -1212,10 +1393,10 @@ fn step_key(step: &Step) -> String {
 
 /// Each step's skill used alone, over and over: its damage per second as
 /// the same timeline has it, to set beside the rotation's.
-pub fn alone(steps: &[Step], numbers: &[StepAnswer]) -> Vec<(String, f64)> {
-    let mut out: Vec<(String, f64)> = Vec::new();
+pub fn alone(steps: &[Step], numbers: &[StepAnswer], pack: u32) -> Vec<(String, f64, f64)> {
+    let mut out: Vec<(String, f64, f64)> = Vec::new();
     for (step, answer) in steps.iter().zip(numbers) {
-        if step.free || out.iter().any(|(s, _)| *s == step.skill) {
+        if step.free || out.iter().any(|(s, _, _)| *s == step.skill) {
             continue;
         }
         // Not every use can Ambush: alone, it's used out of Stealth, and
@@ -1233,8 +1414,9 @@ pub fn alone(steps: &[Step], numbers: &[StepAnswer]) -> Vec<(String, f64)> {
             std::slice::from_ref(answer),
             1,
             None,
+            pack,
         ) {
-            out.push((step.skill.clone(), r.dps));
+            out.push((step.skill.clone(), r.dps, r.pack_dps));
         }
     }
     out
@@ -1273,7 +1455,7 @@ mod tests {
         numbers: &[StepAnswer],
         filler: Option<usize>,
     ) -> Result<RotationResult, String> {
-        simulate(steps, numbers, steps.len(), filler)
+        simulate(steps, numbers, steps.len(), filler, 1)
     }
 
     fn one(n: StepNumbers) -> StepAnswer {
@@ -1293,6 +1475,120 @@ mod tests {
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() <= 1e-6 * b.abs().max(1.0)
+    }
+
+    #[test]
+    fn one_target_steps_leave_the_pack_alone() {
+        let steps = [step("A")];
+        let n = [one(numbers(1.0, 100.0, vec![poison(1.0, 50.0, 2.0, None)]))];
+        let single = simulate(&steps, &n, 1, None, 1).unwrap();
+        let pack = simulate(&steps, &n, 1, None, 5).unwrap();
+        assert!(close(pack.dps, single.dps));
+        assert!(close(pack.pack_dps, single.dps));
+        assert_eq!(pack.pack, 5);
+        assert!(close(single.pack_dps, single.dps));
+    }
+
+    #[test]
+    fn a_step_reaching_the_pack_deals_its_damage_to_each() {
+        let steps = [Step {
+            targets: 0,
+            ..step("A")
+        }];
+        let n = [one(numbers(1.0, 100.0, vec![poison(1.0, 50.0, 2.0, None)]))];
+        let r = simulate(&steps, &n, 1, None, 4).unwrap();
+        // 100 hit + 2 stacks of 50 (no limit) a second, on each of 4.
+        assert!(close(r.dps, 200.0), "{}", r.dps);
+        assert!(close(r.pack_dps, 800.0), "{}", r.pack_dps);
+        let three = simulate(
+            &[Step {
+                targets: 3,
+                ..step("A")
+            }],
+            &n,
+            1,
+            None,
+            4,
+        )
+        .unwrap();
+        assert!(close(three.pack_dps, 600.0), "{}", three.pack_dps);
+    }
+
+    #[test]
+    fn a_spread_puts_the_strongest_poison_on_the_others_as_necrotic() {
+        // A poisons the main target (1 s, 10 s poison of 30/s); B spreads it.
+        let steps = [
+            step("A"),
+            Step {
+                spread: Some(0),
+                ..step("B")
+            },
+        ];
+        let n = [
+            one(numbers(1.0, 0.0, vec![poison(1.0, 30.0, 10.0, Some(1.0))])),
+            one(numbers(1.0, 0.0, vec![])),
+        ];
+        let r = simulate(&steps, &n, 2, None, 3).unwrap();
+        // Main target: one poison held at the limit (30/s). The other two:
+        // one Necrotic copy from the gas at a time, 30/s each.
+        assert!(close(r.dps, 30.0), "{}", r.dps);
+        assert!(close(r.pack_dps, 90.0), "{}", r.pack_dps);
+        // Counted to the step that spread it.
+        assert!(close(r.steps[1].pack_dps, 60.0), "{}", r.steps[1].pack_dps);
+        let two = simulate(
+            &[
+                steps[0].clone(),
+                Step {
+                    spread: Some(1),
+                    ..step("B")
+                },
+            ],
+            &n,
+            2,
+            None,
+            3,
+        )
+        .unwrap();
+        assert!(close(two.pack_dps, 60.0), "{}", two.pack_dps);
+        // A Necrotic poison doesn't spread: after a step turns it, nothing.
+        let turned = simulate(
+            &[
+                steps[0].clone(),
+                Step {
+                    necrotic: true,
+                    ..step("C")
+                },
+                steps[1].clone(),
+            ],
+            &[n[0].clone(), one(numbers(1.0, 0.0, vec![])), n[1].clone()],
+            3,
+            None,
+            3,
+        )
+        .unwrap();
+        assert!(
+            close(turned.steps[2].pack_dps, 0.0),
+            "{}",
+            turned.steps[2].pack_dps
+        );
+    }
+
+    #[test]
+    fn pack_settings_read_from_the_command_line() {
+        let s = Step::parse("Pestilent Volley+targets=all+spread=2").unwrap();
+        assert_eq!((s.targets, s.spread), (0, Some(2)));
+        assert_eq!(
+            s.label(),
+            "Pestilent Volley (reaches the whole pack, spreads poison to 2 enemies)"
+        );
+        assert_eq!(Step::parse("Pestilent Volley").unwrap().spread, Some(0));
+        assert_eq!(
+            Step::parse("Pestilent Volley+spread=none").unwrap().spread,
+            None
+        );
+        assert!(Step::parse("A+targets=many").is_err());
+        let r = Rotation::default();
+        assert_eq!(r.pack(), 1);
     }
 
     #[test]
@@ -1362,7 +1658,7 @@ mod tests {
             one(numbers(0.5, 10.0, vec![])),
             one(numbers(0.5, 4.0, vec![])),
         ];
-        let r = simulate(&steps, &answers, 2, Some(2)).unwrap();
+        let r = simulate(&steps, &answers, 2, Some(2), 1).unwrap();
         assert_eq!(r.steps.len(), 3);
         assert!(r.steps[2].label.ends_with("while a cooldown runs"));
         assert!(
@@ -1638,7 +1934,7 @@ mod tests {
             one(numbers(0.5, 10.0, vec![])),
             one(numbers(1.0, 30.0, vec![])),
         ];
-        let a = alone(&steps, &answers);
+        let a = alone(&steps, &answers, 1);
         assert_eq!(a.len(), 2);
         assert!(close(a[0].1, 20.0) && close(a[1].1, 30.0));
     }

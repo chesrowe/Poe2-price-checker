@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, RichText, Ui};
 use pricer_core::pob::dps_number;
 use pricer_core::rotation::{
-    EFFECT_CHOICES, Effect, Kept, Lasts, Poisoned, Rotation, RotationWorked, Step, setting_label,
+    EFFECT_CHOICES, Effect, Kept, Lasts, PACK_MAX, Poisoned, Rotation, RotationWorked, Step,
+    setting_label,
 };
 use serde_json::{Value, json};
 
@@ -174,6 +175,7 @@ impl RotationWindow {
             "steps": self.rotation.steps.iter().map(Step::label).collect::<Vec<_>>(),
             "filler": self.rotation.filler,
             "wait": self.rotation.wait,
+            "pack": self.rotation.pack(),
         });
         match &self.info {
             Some(Ok(w)) => {
@@ -181,6 +183,7 @@ impl RotationWindow {
                 v["worked_problem"] = json!(w.problem);
                 if let Some(r) = &w.result {
                     v["dps"] = json!(r.dps);
+                    v["pack_dps"] = json!(r.pack_dps);
                     v["first_cycle_dps"] = json!(r.first_cycle_dps);
                     v["cycle_seconds"] = json!(r.cycle_seconds);
                     v["waiting"] = json!(r.waiting);
@@ -193,6 +196,7 @@ impl RotationWindow {
                                 "hit": s.hit,
                                 "hit_dps": s.hit_dps,
                                 "ailment_dps": s.ailment_dps,
+                                "pack_dps": s.pack_dps,
                             "conditions": s.conditions,
                             }))
                             .collect::<Vec<_>>()
@@ -259,6 +263,7 @@ fn step_row(
     step: &mut Step,
     skills: &[String],
     parts: &[String],
+    pack: u32,
 ) -> Option<RowChange> {
     let mut change = None;
     stable(ui, ("rotation-step", i), |ui| {
@@ -358,11 +363,71 @@ fn step_row(
                 change = Some(RowChange::Edited);
             }
         });
+        if pack > 1 && pack_row(ui, i, step, pack) {
+            change = Some(RowChange::Edited);
+        }
         if effects_row(ui, i, step) {
             change = Some(RowChange::Edited);
         }
     });
     change
+}
+
+/// "the whole pack" for 0, else the count.
+fn enemies_label(n: u32, whole: &str) -> String {
+    match n {
+        0 => whole.to_owned(),
+        1 => "1 enemy".to_owned(),
+        n => format!("{n} enemies"),
+    }
+}
+
+/// With a pack: how many enemies the step reaches, and spreads poison to.
+fn pack_row(ui: &mut Ui, i: usize, step: &mut Step, pack: u32) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_space(18.0);
+        ui.label("Reaches")
+            .on_hover_text("How many enemies of the pack its hit and ailments land on");
+        egui::ComboBox::from_id_salt(("rotation-targets", i))
+            .selected_text(enemies_label(step.targets, "the whole pack"))
+            .show_ui(ui, |ui| {
+                for n in (1..pack).chain([0]) {
+                    let label = enemies_label(n, "the whole pack");
+                    if ui.selectable_label(step.targets == n, label).clicked() {
+                        step.targets = n;
+                        changed = true;
+                    }
+                }
+            });
+        ui.label("Spreads poison to").on_hover_text(
+            "As Pestilent Volley's gas: the main target's strongest poison lands on \
+             other enemies as Necrotic Poison",
+        );
+        let now = match step.spread {
+            None => "nobody".to_owned(),
+            Some(n) => enemies_label(n, "the rest of the pack"),
+        };
+        egui::ComboBox::from_id_salt(("rotation-spread", i))
+            .selected_text(now)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(step.spread.is_none(), "nobody")
+                    .clicked()
+                {
+                    step.spread = None;
+                    changed = true;
+                }
+                for n in (1..pack.saturating_sub(1)).chain([0]) {
+                    let label = enemies_label(n, "the rest of the pack");
+                    if ui.selectable_label(step.spread == Some(n), label).clicked() {
+                        step.spread = Some(n);
+                        changed = true;
+                    }
+                }
+            });
+    });
+    changed
 }
 
 /// How long a condition lasts, as the window offers it.
@@ -491,7 +556,16 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
             let mut change = None;
             for i in 0..count {
                 let parts = worked.parts_of(&r.rotation.steps[i].skill).to_vec();
-                if let Some(c) = step_row(ui, i, count, &mut r.rotation.steps[i], &skills, &parts) {
+                let pack = r.rotation.pack();
+                if let Some(c) = step_row(
+                    ui,
+                    i,
+                    count,
+                    &mut r.rotation.steps[i],
+                    &skills,
+                    &parts,
+                    pack,
+                ) {
                     change = Some(c);
                 }
                 ui.add_space(2.0);
@@ -574,6 +648,22 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                             }
                         });
                 });
+                ui.horizontal(|ui| {
+                    let n = r.rotation.pack();
+                    ui.label("Enemies in the pack:").on_hover_text(
+                        "1: a single target. More: each step reaches as many as it says, \
+                         and the pack's damage shows beside the main target's",
+                    );
+                    if ui.small_button("Fewer").clicked() && n > 1 {
+                        r.rotation.pack = n - 1;
+                        edited = true;
+                    }
+                    ui.label(n.to_string());
+                    if ui.small_button("More").clicked() && n < PACK_MAX {
+                        r.rotation.pack = n + 1;
+                        edited = true;
+                    }
+                });
             }
             super::look::separator(ui);
             outcome(ui, &worked, r.rotation.steps.is_empty());
@@ -614,13 +704,27 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
             .color(MUTED),
         );
     });
+    if r.pack > 1 {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{} DPS", dps_number(r.pack_dps)))
+                    .size(16.0)
+                    .strong()
+                    .color(RISING),
+            );
+            ui.label(
+                RichText::new(format!("to the pack of {} (all of it summed)", r.pack)).color(MUTED),
+            );
+        });
+    }
     let mut parts = vec![format!("Hits {}", dps_number(r.hit_dps))];
     for (kind, dps) in &r.ailment_dps {
         if *dps >= 0.05 {
             parts.push(format!("{kind} {}", dps_number(*dps)));
         }
     }
-    ui.label(parts.join(" · "));
+    let main = if r.pack > 1 { "Main target: " } else { "" };
+    ui.label(format!("{main}{}", parts.join(" · ")));
     if r.poisons_at_end.0 + r.poisons_at_end.1 > 0.0 {
         ui.label(
             RichText::new(format!(
@@ -632,8 +736,9 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
         );
     }
     ui.add_space(4.0);
+    let pack = r.pack > 1;
     egui::Grid::new("rotation-outcome")
-        .num_columns(7)
+        .num_columns(if pack { 8 } else { 7 })
         .spacing([10.0, 2.0])
         .striped(true)
         .show(ui, |ui| {
@@ -644,8 +749,12 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
                 "Hit per use",
                 "Hit DPS",
                 "Ailment DPS",
+                "Pack DPS",
                 "Under",
             ] {
+                if h == "Pack DPS" && !pack {
+                    continue;
+                }
                 ui.label(RichText::new(h).strong());
             }
             ui.end_row();
@@ -661,6 +770,9 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
                 ui.label(dps_number(s.hit));
                 ui.label(dps_number(s.hit_dps));
                 ui.label(dps_number(s.ailment_dps));
+                if pack {
+                    ui.label(dps_number(s.pack_dps));
+                }
                 ui.label(RichText::new(s.conditions.join(", ")).small().color(MUTED));
                 ui.end_row();
             }
@@ -669,7 +781,17 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
         let each: Vec<String> = w
             .alone
             .iter()
-            .map(|(name, dps)| format!("{name} {}", dps_number(*dps)))
+            .map(|(name, dps, on_pack)| {
+                if pack {
+                    format!(
+                        "{name} {} (pack {})",
+                        dps_number(*dps),
+                        dps_number(*on_pack)
+                    )
+                } else {
+                    format!("{name} {}", dps_number(*dps))
+                }
+            })
             .collect();
         ui.label(
             RichText::new(format!(
@@ -694,9 +816,10 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
     }
     ui.label(
         RichText::new(
-            "Single target. Each step uses Path of Building's numbers for that skill; a \
-             skill PoB doesn't model fully (Pestilent Volley's gas cloud) counts only what \
-             PoB has.",
+            "Path of Building's numbers are for one target: with a pack, each enemy a step \
+             reaches takes the same hit and ailments, and a spread copies the main \
+             target's strongest poison as Necrotic. A skill PoB doesn't model fully \
+             (Pestilent Volley's own poison) counts only what PoB has.",
         )
         .small()
         .color(MUTED),
