@@ -36,7 +36,7 @@ pub fn run(req: Request) -> Result<()> {
         );
     }
     let started = std::time::Instant::now();
-    let info = calc.gems(main)?;
+    let info = calc.gems(main, None)?;
     let tries: usize = info.candidates.iter().map(|c| c.tries.len()).sum();
     eprintln!(
         "PoB tried {} support gems ({tries} places) in {:.1}s",

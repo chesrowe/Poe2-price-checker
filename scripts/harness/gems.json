@@ -1,63 +1,28 @@
 {
-  "about": "Support gems on the fixture build: PoB tries each support gem on the main skill and the window lists them best first; Losses too lists every gem tried, and a new socket as the place re-sorts without asking PoB again.",
-  "needs": [
-    "pob"
-  ],
+  "about": "Support gems beside the Skills window's groups, on the fixture build: PoB tries each support gem on the selected group's skill and lists them best first; Losses too lists every gem tried; Put in adds the first one to the group as a plan (the fixture is never saved: the plan is dropped).",
+  "needs": ["pob"],
   "steps": [
     "gems",
-    {
-      "wait": "ready"
-    },
-    {
-      "expect_state": {
-        "path": "/panel/content/kind",
-        "equals": "gems"
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/gems/error",
-        "exists": false
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/gems/considered",
-        "exists": true
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/gems/by",
-        "equals": "damage"
-      }
-    },
-    {
-      "click": "Losses too"
-    },
-    {
-      "wait": "ready"
-    },
-    {
-      "expect_state": {
-        "path": "/gems/losses",
-        "equals": true
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/gems/listed/0/name",
-        "exists": true
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/gems/asking",
-        "equals": false
-      }
-    },
-    {
-      "shot": "gems.png"
-    }
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "skills"}},
+    {"expect_state": {"path": "/gems/error", "exists": false}},
+    {"expect_state": {"path": "/gems/group", "exists": true}},
+    {"expect_state": {"path": "/gems/considered", "exists": true}},
+    {"expect_state": {"path": "/gems/by", "equals": "damage"}},
+    {"click": "Losses too"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/gems/losses", "equals": true}},
+    {"expect_state": {"path": "/gems/listed/0/name", "exists": true}},
+    {"expect_state": {"path": "/gems/asking", "equals": false}},
+    {"shot": "gems.png"},
+    {"expect_state": {"path": "/skills/planned", "equals": false}},
+    {"click": "Put in "},
+    {"expect_log": "the build's plan changed"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/skills/planned", "equals": true}},
+    {"expect_state": {"path": "/gems/asking", "equals": false}},
+    {"shot": "gems-put.png"},
+    {"pob_plan": "drop"},
+    {"wait": "ready"}
   ]
 }

@@ -27,8 +27,8 @@
 //!   "trader",                         // the Trader (PoB's "Trade for these items"), in the panel
 //!   "menu",                           // the menu button's list, in the panel (a row
 //!                                     // clicked draws its window there)
-//!   "passives",                       // the Next passives window, in the panel
-//!   "gems",                           // the Support gems window, in the panel
+//!   "passives",                       // the passive tree (Next passives beside it), in the panel
+//!   "gems",                           // the Skills window (its support gems), in the panel
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
 //!   "pob_config",                     // the Configuration window, in the panel
@@ -36,6 +36,7 @@
 //!   "items",                          // the Items window, in the panel
 //!   "pob_tree",                       // the passive tree window, in the panel
 //!   "build_window",                   // the Build window (notes, code, share), in the panel
+//!   "crafting",                       // the crafting simulator (no item yet), in the panel
 //!   {"client_log": ["Hero (Ranger) is now level 2"]},
 //!   {"pob_plan": {"kind": "level", "level": 1}},  // or "undo", "redo", "save", "drop"
 //!                                     // lines added to the game's log the app follows
@@ -235,6 +236,9 @@ pub enum Step {
     PobTree,
     /// The Build window, drawn in the panel.
     BuildWindow,
+    /// The crafting simulator with no item (to start from a base), drawn
+    /// in the panel.
+    Crafting,
     /// Appends lines to the game's log the campaign tracker follows (the
     /// file `POE2_PRICER_CLIENT_LOG` names, as `harness_mock.py` sets it;
     /// refused without it). A line without a date gets the game's prefix:
@@ -1263,9 +1267,11 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            // The support gems are beside the Skills window's groups.
             Step::Gems => {
+                app.skills.open = true;
                 app.gems.open = true;
-                app.open = Some(Open::new(0, None, Content::Gems, self.anchor()));
+                app.open = Some(Open::new(0, None, Content::Skills, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
@@ -1299,6 +1305,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Crafting => {
+                app.craft.open = true;
+                app.open = Some(Open::new(0, None, Content::Craft, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::BuildWindow => {
                 app.build_win.open = true;
                 app.open = Some(Open::new(0, None, Content::Build, self.anchor()));
@@ -1316,9 +1328,10 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            // Next passives are beside the passive tree.
             Step::Passives => {
-                app.passives.open = true;
-                app.open = Some(Open::new(0, None, Content::Passives, self.anchor()));
+                app.pob_tree.open = true;
+                app.open = Some(Open::new(0, None, Content::Tree, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
@@ -2098,12 +2111,10 @@ fn ready(app: &App) -> bool {
         Content::Campaign => app.campaign.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
-        Content::Passives => app.passives.settled(),
-        Content::Gems => app.gems.settled(),
         Content::Sheet => app.sheet.settled(),
         Content::Calcs => app.calcs.settled(),
         Content::PobConfig => app.pob_config.settled(),
-        Content::Skills => app.skills.settled(),
+        Content::Skills => app.skills.settled() && app.gems.settled(),
         Content::Items => app.items.settled(),
         Content::Tree => app.pob_tree.settled(),
         Content::Build => app.build_win.settled(),
@@ -2173,8 +2184,6 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Campaign => json!({ "kind": "campaign" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
-            Content::Passives => json!({ "kind": "passives" }),
-            Content::Gems => json!({ "kind": "gems" }),
             Content::Sheet => json!({ "kind": "sheet" }),
             Content::Calcs => json!({ "kind": "calcs" }),
             Content::PobConfig => json!({ "kind": "pob_config" }),
@@ -2295,7 +2304,6 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "news": r.news,
             "hotkey": r.keys,
         })).collect::<Vec<_>>(),
-        "passives": app.passives.state(),
         "gems": app.gems.state(),
         "sheet": app.sheet.state(),
         "calcs": app.calcs.state(),

@@ -166,7 +166,7 @@ crates/
                                        the Market window; sheet.rs: the Character window
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
-                                       window; items.rs: the Items window; tree.rs:
+                                       window (gems.rs: its support gems); items.rs: the Items window; tree.rs:
                                        the passive tree window (a painted canvas); build.rs:
                                        the Build window (notes, build code, share);
                                        menu.rs: the floating

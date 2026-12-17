@@ -188,7 +188,21 @@ pub struct Craft {
     next_price: u64,
     /// What Path of Building says the crafted item does to the build.
     pub pob: CraftPob,
+    /// Starting from a base: the picker shown, its find box, the item
+    /// level the new item gets.
+    base_picker: bool,
+    base_find: String,
+    base_level: u32,
+    /// "Put in build": the plan's changes for the app to send, how many
+    /// are out, and PoB's last answer (the item worn, or why not).
+    edits: Vec<crate::pob_calc::TraderAsk>,
+    pub editing: usize,
+    put: Option<Result<String, String>>,
 }
+
+/// The bit set in the id of the crafting window's plan changes (with
+/// the app's plan bits), so their answers come back here.
+pub const CRAFT_PLAN: u64 = 1 << 51;
 
 /// Path of Building's answer for the item as crafted: asked again after
 /// each orb (the newest only, when they come faster than PoB answers).
@@ -269,6 +283,48 @@ impl Craft {
             changed_at: Instant::now(),
             next_price: 1,
             pob: CraftPob::default(),
+            base_picker: false,
+            base_find: String::new(),
+            base_level: 82,
+            edits: Vec::new(),
+            editing: 0,
+            put: None,
+        }
+    }
+
+    /// The plan's changes ("Put in build"), for the app to send.
+    pub fn take_edits(&mut self) -> Vec<crate::pob_calc::TraderAsk> {
+        std::mem::take(&mut self.edits)
+    }
+
+    /// PoB's answer to "Put in build".
+    pub fn edit_answered(&mut self, answer: &Result<crate::pob_calc::TraderAnswer, String>) {
+        self.editing = self.editing.saturating_sub(1);
+        self.put = Some(match answer {
+            Ok(_) => Ok("Put in the build's plan: save or drop it in the Items window".to_owned()),
+            Err(e) => Err(e.clone()),
+        });
+    }
+
+    /// No build to put an item in.
+    pub fn put_refused(&mut self, why: &str) {
+        self.put = Some(Err(why.to_owned()));
+    }
+
+    /// Opens a Normal item of `base` (by name), of item level `level`,
+    /// as a price check of one would.
+    fn open_base(&mut self, base: &pricer_core::craft::BaseDef, level: u32) {
+        let text = format!(
+            "Item Class: {}\nRarity: Normal\n{}\n--------\nItem Level: {level}\n",
+            base.class, base.name
+        );
+        match pricer_core::parse::parse(&text) {
+            Ok(mut item) => {
+                item.copied = text;
+                self.base_picker = false;
+                self.open_item(item, None);
+            }
+            Err(e) => self.problem = Some(format!("{} couldn't be made: {e}", base.name)),
         }
     }
 
@@ -302,12 +358,6 @@ impl Craft {
     /// Path of Building's answer for the job `id`, kept if it's the newest.
     pub fn pob_answered(&mut self, id: u64, answer: PobCalc) {
         self.pob.answered(id, answer);
-    }
-
-    /// Whether an item was opened in it (from a price check), so the menu
-    /// can open it again.
-    pub fn has_item(&self) -> bool {
-        self.opened.is_some() || self.waiting.is_some()
     }
 
     /// Opens the window on `item` (once the data is in), with the price
@@ -454,7 +504,9 @@ impl Craft {
         (!matches!(self.load, Load::Loading | Load::NotAsked)
             && !asking
             && !matches!(self.pob.answer, Some(PobCalc::Asking))
-            && self.pob_due().is_none())
+            && self.pob_due().is_none()
+            && self.edits.is_empty()
+            && self.editing == 0)
             || !self.open
     }
 
@@ -629,6 +681,13 @@ impl Craft {
             "pob_stale": self.pob.shown().is_some_and(|(_, stale)| stale),
             "pob_item": self.pob.asked.as_ref().map(|(_, text)| text),
             "pob_no_build": self.pob.no_build,
+            "base_picker": self.base_picker,
+            "put": match &self.put {
+                None => serde_json::Value::Null,
+                Some(Ok(_)) => serde_json::json!("done"),
+                Some(Err(e)) => serde_json::json!({ "failed": e }),
+            },
+            "editing": self.editing,
         })
     }
 }
@@ -858,10 +917,28 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
         ui.colored_label(BAD, why);
     }
     if c.opened.is_none() {
-        ui.label("Price check an item, then press Craft on its panel to bring it here.");
+        ui.label(
+            "Price check an item, then press Craft on its panel to bring it here, \
+             or start from a base:",
+        );
+        c.base_picker = true;
+        base_picker(ui, c, &loaded);
         credits(ui, &loaded, None);
         return;
     };
+    ui.horizontal(|ui| {
+        if ui
+            .selectable_label(c.base_picker, "New from a base...")
+            .on_hover_text("Start again on a Normal item of any base")
+            .clicked()
+        {
+            c.base_picker = !c.base_picker;
+        }
+    });
+    if c.base_picker {
+        base_picker(ui, c, &loaded);
+        ui.separator();
+    }
     let now = c.now();
     // Not asked yet: it will be once the item rests.
     if c.price_coming() {
@@ -882,6 +959,41 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
         // Asked again, for that skill.
         c.pob.picked_skill = Some(skill);
         c.pob.asked = None;
+    }
+    if o.slotted && !o.session.item.destroyed && !unknown_unique(&o.session) {
+        ui.horizontal_wrapped(|ui| {
+            let ready = o.session.ask() == Ask::Orb && c.editing == 0;
+            if stable(ui, "craft-put-in-build", |ui| {
+                ui.add_enabled(ready, egui::Button::new("Put in build").small())
+            })
+            .on_hover_text(
+                "Into your Path of Building build, worn in its slot, as a plan \
+                 (every PoB number in the app shows it until you save or drop it)",
+            )
+            .clicked()
+            {
+                c.edits.push(crate::pob_calc::TraderAsk::Edit(
+                    pricer_core::pob::Change::AddItem {
+                        item: pricer_core::pob::NewItem::Text { item: item_copy(o) },
+                        wear: true,
+                        slot: None,
+                    },
+                ));
+                c.put = None;
+            }
+            if c.editing > 0 {
+                ui.spinner();
+            }
+            match &c.put {
+                Some(Ok(note)) => {
+                    ui.label(RichText::new(note).small().color(MUTED));
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(BAD, format!("Not put in: {e}"));
+                }
+                None => {}
+            }
+        });
     }
     ui.add_space(4.0);
     price_box(ui, icons, found_price.as_ref(), &now);
@@ -1112,6 +1224,64 @@ fn item_box(ui: &mut Ui, o: &mut Opened, kit: &Kit, entries: &[pool::Entry]) -> 
             })
             .inner
     })
+}
+
+/// The base picker: the game's bases found by name (or class), and the
+/// item level the new item gets; a click opens a Normal item of it.
+fn base_picker(ui: &mut Ui, c: &mut Craft, loaded: &Loaded) {
+    ui.horizontal_wrapped(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut c.base_find)
+                .hint_text("Find a base: name or class")
+                .desired_width(200.0),
+        );
+        ui.label("Item level");
+        ui.add(egui::DragValue::new(&mut c.base_level).range(1..=100));
+    });
+    let find = c.base_find.trim().to_lowercase();
+    if find.is_empty() {
+        return;
+    }
+    let mut found: Vec<&pricer_core::craft::BaseDef> = loaded
+        .kit
+        .data
+        .bases
+        .iter()
+        .filter(|b| b.name.to_lowercase().contains(&find) || b.class.to_lowercase().contains(&find))
+        .collect();
+    found.sort_by(|a, b| (a.drop_level, &a.name).cmp(&(b.drop_level, &b.name)));
+    found.dedup_by(|a, b| a.name == b.name);
+    let count = found.len();
+    let mut picked = None;
+    egui::ScrollArea::vertical()
+        .id_salt("craft-base-list")
+        .max_height(180.0)
+        .show(ui, |ui| {
+            for b in found.iter().take(60) {
+                let r = stable(ui, ("craft-base", b.name.as_str()), |ui| {
+                    ui.selectable_label(
+                        false,
+                        format!("{} ({}, level {})", b.name, b.class, b.drop_level),
+                    )
+                });
+                if r.clicked() {
+                    picked = Some((*b).clone());
+                }
+            }
+        });
+    if count > 60 {
+        ui.label(
+            RichText::new(format!("{count} found; the first 60 shown"))
+                .small()
+                .color(MUTED),
+        );
+    } else if count == 0 {
+        ui.label(RichText::new("No base found").small().color(MUTED));
+    }
+    if let Some(base) = picked {
+        let level = c.base_level;
+        c.open_base(&base, level);
+    }
 }
 
 /// The crafted item as the game would copy it.
@@ -2431,7 +2601,7 @@ fn currency_button(
 /// Shows `add` in a scope whose id is `key` alone, so the widgets in it keep
 /// their ids however the layout around them changes (`push_id` mixes in
 /// the parent's automatic ids, which move). `key` must be unique in a frame.
-fn stable<R>(
+pub(super) fn stable<R>(
     ui: &mut Ui,
     key: impl std::hash::Hash + std::fmt::Debug,
     add: impl FnOnce(&mut Ui) -> R,

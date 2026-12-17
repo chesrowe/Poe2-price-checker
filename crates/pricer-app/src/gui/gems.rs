@@ -1,22 +1,23 @@
-//! The Support gems window, the skill gem planner: how each support gem
-//! would change the main skill's numbers. Path of Building (in the
-//! `pob-calc` helper) tries every support gem that can support the skill
-//! in each support's place and in a socket of its own, and works out what
-//! each support there now adds (`pricer_core::gems`). It reads the PoB
-//! build only, and changes nothing in it.
+//! Support gems, the skill gem planner, beside the Skills window's groups:
+//! how each support gem would change the selected group's skill. Path of
+//! Building (in the `pob-calc` helper) tries every support gem that can
+//! support the skill in each support's place and in a socket of its own,
+//! and works out what each support there now adds (`pricer_core::gems`).
+//! Trying changes nothing; "Put in" makes the change as a plan edit
+//! (`Change::AddGem`, in a support's place or a new socket), which the
+//! Skills window sends.
 //!
-//! The window asks; the app does: [`Gems::take_asks`] are the helper's
+//! The list asks; the app does: [`Gems::take_asks`] are the helper's
 //! jobs, and their answers come back through [`Gems::answered`].
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::gems::{self, Filter, GemsInfo, Place};
 use pricer_core::passives::RankBy;
+use pricer_core::pob::Change;
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED, RISING};
 use crate::pob_calc::{TraderAnswer, TraderAsk};
-
-pub const WINDOW_TITLE: &str = "Support gems";
 
 /// The bit set in the id of this window's helper jobs (with
 /// [`crate::pob_calc::TRADER`], so none replaces another's).
@@ -29,7 +30,11 @@ const LINEAGE: Color32 = Color32::from_rgb(200, 120, 60);
 const SHOWN: usize = 60;
 
 pub struct Gems {
+    /// Shown (the Skills window is open).
     pub open: bool,
+    /// The group (from 1) whose skill is tried: the Skills window's
+    /// selected one; `None`, the main skill.
+    group: Option<u32>,
     /// PoB's answer; why not, if it couldn't.
     info: Option<Result<GemsInfo, String>>,
     /// The job being worked out.
@@ -50,18 +55,13 @@ pub struct Gems {
     stale: bool,
     /// The skill PoB's numbers are for, as configured (`pob_skill`).
     skill: Option<String>,
-    /// A skill picked in the window, for the app to keep (`pob_skill`).
-    pub picked_skill: Option<String>,
-    /// Whose build it is (`Hero's build "Poison Shadow"`), from the app.
-    pub whose: Option<String>,
-    /// The character playing has no build of their own, from the app.
-    pub mismatch: Option<String>,
 }
 
 impl Gems {
     pub fn new() -> Gems {
         Gems {
             open: false,
+            group: None,
             info: None,
             asking: None,
             by: RankBy::Damage,
@@ -74,9 +74,6 @@ impl Gems {
             problem: None,
             stale: false,
             skill: None,
-            picked_skill: None,
-            whose: None,
-            mismatch: None,
         }
     }
 
@@ -107,7 +104,20 @@ impl Gems {
         self.next += 1;
         let id = crate::pob_calc::TRADER | GEMS | self.next;
         self.asking = Some(id);
-        self.asks.push((id, TraderAsk::Gems));
+        self.asks.push((id, TraderAsk::Gems { group: self.group }));
+    }
+
+    /// The group whose skill is tried (the Skills window's selection).
+    pub fn set_group(&mut self, group: Option<u32>) {
+        if self.group != group {
+            self.group = group;
+            self.place = Place::Best;
+            self.info = None;
+            self.stale = self.asking.is_some();
+            if self.open {
+                self.refresh();
+            }
+        }
     }
 
     /// Whether PoB's answer is wanted and not yet asked for.
@@ -115,13 +125,16 @@ impl Gems {
         self.info.is_none() && self.asking.is_none() && self.problem.is_none()
     }
 
+    /// The build was saved, switched, or its plan changed. The old list
+    /// stays shown (greyed, nothing put in from it) until the new one comes.
     pub fn build_changed(&mut self) {
-        self.info = None;
         self.stale = self.asking.is_some();
         // The supports' places are the old build's.
         self.place = Place::Best;
         if self.open {
             self.refresh();
+        } else {
+            self.info = None;
         }
     }
 
@@ -170,6 +183,7 @@ impl Gems {
         };
         let mut v = json!({
             "open": self.open,
+            "group": self.group,
             "asking": self.asking.is_some(),
             "by": self.by.word(),
             "place": place,
@@ -178,8 +192,6 @@ impl Gems {
             "retired": self.filter.retired,
             "losses": self.filter.losses,
             "problem": self.problem,
-            "whose": self.whose,
-            "mismatch": self.mismatch,
         });
         match &self.info {
             Some(Ok(info)) => {
@@ -230,86 +242,47 @@ fn rank_from(word: &str) -> RankBy {
     }
 }
 
-/// The window's least size, in points.
-pub const MIN_SIZE: [f32; 2] = [420.0, 300.0];
-
-/// Draws the window; a drag begun on its bar or an edge, for the app to
-/// follow (it never takes the keyboard, so Windows won't move it).
-pub fn window(ctx: &egui::Context, g: &mut Gems) -> Option<super::title_bar::Hold> {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
-        .with_title(WINDOW_TITLE)
-        .with_always_on_top()
-        // The game keeps the keyboard.
-        .with_active(false)
-        .with_inner_size([620.0, 720.0])
-        .with_min_inner_size(MIN_SIZE);
-    let ((), hold) = super::title_bar::app_moved(ctx, || {
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("gems"),
-            builder,
-            |ui, _class| {
-                if super::title_bar::show(ui, WINDOW_TITLE)
-                    || ui.ctx().input(|i| i.viewport().close_requested())
-                {
-                    g.open = false;
-                    return;
-                }
-                egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, g, f32::INFINITY))
-                });
-                super::title_bar::resize_edges(ui);
-            },
-        )
-    });
-    hold
-}
-
 fn signed_pct(v: f64) -> String {
     format!("{}{:.1}%", if v >= 0.0 { "+" } else { "-" }, v.abs())
 }
 
-/// The window's contents: in its window, or in the panel for a harness
-/// run. The list is at most `height` tall.
-pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32) {
-    if let Some(problem) = &g.problem {
-        ui.colored_label(BAD, problem);
-        return;
+/// The support gems for the Skills window's selected group, beside it.
+/// The list is at most `height` tall. `editable`: the group can take a
+/// gem (not an item's). A gem put in, as the change to make.
+pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, editable: bool) -> Option<Change> {
+    if g.problem.is_some() {
+        return None;
     }
     let working = g.asking.is_some();
     let info = match &g.info {
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Path of Building is trying each support gem on your skill...");
+                ui.label("Path of Building is trying each support gem on this skill...");
             });
-            return;
+            return None;
         }
         Some(Err(e)) => {
-            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            ui.label(RichText::new(format!("No support gems: {e}.")).color(MUTED));
             if ui.button("Try again").clicked() {
                 g.info = None;
                 g.refresh();
             }
-            return;
+            return None;
         }
         Some(Ok(info)) => info,
     };
-    let skill = info.build.main_name().unwrap_or("the build's main skill");
+    let mut put = None;
+    let skill = info.build.main_name().unwrap_or("the skill");
     let minion = if info.build.minion { "'s minion" } else { "" };
-    let build = g.whose.as_deref().unwrap_or("your PoB build");
+    ui.label(RichText::new("Support gems").strong());
     ui.label(
         RichText::new(format!(
-            "How each support gem would change {skill}{minion}, by Path of Building's \
-             numbers for {build}."
+            "How each support gem would change {skill}{minion}, by Path of Building's numbers."
         ))
+        .small()
         .color(MUTED),
     );
-    if let Some(m) = &g.mismatch {
-        ui.colored_label(BAD, m);
-    }
-    if let Some(skill) = super::panel::skill_picker(ui, &info.build) {
-        g.picked_skill = Some(skill);
-    }
     let mut ask_again = false;
     ui.horizontal_wrapped(|ui| {
         ui.label("Rank by");
@@ -453,6 +426,31 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32) {
                     ui.visuals().text_color()
                 };
                 let row = ui.horizontal_wrapped(|ui| {
+                    let can = editable && !working;
+                    let r = super::craft::stable(ui, ("gems-put", &c.name), |ui| {
+                        ui.add_enabled(can, egui::Button::new("Put in").small())
+                    });
+                    let r = r.on_hover_text(if t.target == info.new_socket.unwrap_or(0) {
+                        format!("Add {} to the group, as a plan", c.name)
+                    } else {
+                        format!("{}: {}, as a plan", c.name, info.place_text(t.target))
+                    });
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            can,
+                            format!("Put in {}", c.name),
+                        )
+                    });
+                    if r.clicked()
+                        && let Some(group) = info.group
+                    {
+                        put = Some(Change::AddGem {
+                            group,
+                            name: c.name.clone(),
+                            replace: (Some(t.target) != info.new_socket).then_some(t.target),
+                        });
+                    }
                     ui.label(RichText::new(format!("{}.", i + 1)).color(MUTED));
                     ui.label(RichText::new(&c.name).color(colour).strong());
                     if g.place == Place::Best {
@@ -532,4 +530,5 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32) {
     if ask_again {
         g.refresh();
     }
+    put
 }

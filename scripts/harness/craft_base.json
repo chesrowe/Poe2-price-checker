@@ -1,0 +1,27 @@
+{
+  "about": "The crafting simulator opened with no item starts from a base: the game's bases found by name, a click opens a Normal item of it at the item level picked; Put in build puts the crafted item in the PoB build's plan, worn in its slot (the fixture is never saved: the plan is dropped).",
+  "needs": ["game", "pob"],
+  "steps": [
+    "crafting",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "craft"}},
+    {"expect_state": {"path": "/craft/load", "equals": "ready"}},
+    {"expect_state": {"path": "/craft/base_picker", "equals": true}},
+    {"click": {"role": "TextInput"}},
+    {"type": "iron ring"},
+    {"wait_ms": 300},
+    {"shot": "craft-base-picker.png"},
+    {"click": "Iron Ring ("},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/craft/session/base", "equals": "Iron Ring"}},
+    {"expect_state": {"path": "/craft/session/rarity", "equals": "Normal"}},
+    {"expect_state": {"path": "/craft/base_picker", "equals": false}},
+    {"shot": "craft-base-opened.png"},
+    {"click": "Put in build"},
+    {"expect_log": "the build's plan changed"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/craft/put", "equals": "done"}},
+    {"pob_plan": "drop"},
+    {"wait": "ready"}
+  ]
+}

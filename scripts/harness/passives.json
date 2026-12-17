@@ -1,69 +1,25 @@
 {
-  "about": "Next passives on the fixture build: PoB works out each passive within reach of its tree and the window lists them best per point; ticking Small passives lists the small ones too, and Rank by Damage re-sorts without asking PoB again.",
-  "needs": [
-    "pob"
-  ],
+  "about": "Next passives beside the passive tree, on the fixture build: PoB works out each passive within reach and the list shows them best per point; Small passives lists the small ones too; a row's name centres the tree on it; Plan allocates it as a plan (the fixture is never saved: the plan is dropped).",
+  "needs": ["pob"],
   "steps": [
     "passives",
-    {
-      "wait": "ready"
-    },
-    {
-      "expect_state": {
-        "path": "/panel/content/kind",
-        "equals": "passives"
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/passives/error",
-        "exists": false
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/passives/listed",
-        "exists": true
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/passives/considered",
-        "exists": true
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/passives/tree_key",
-        "equals": "P"
-      }
-    },
-    {
-      "click": "Small passives"
-    },
-    {
-      "wait": "ready"
-    },
-    {
-      "expect_state": {
-        "path": "/passives/small",
-        "equals": true
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/passives/listed/0/name",
-        "exists": true
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/passives/asking",
-        "equals": false
-      }
-    },
-    {
-      "shot": "passives.png"
-    }
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "pob_tree"}},
+    {"expect_state": {"path": "/pob_tree/next/shown", "equals": true}},
+    {"expect_state": {"path": "/pob_tree/power_error", "exists": false}},
+    {"expect_state": {"path": "/pob_tree/next/considered", "exists": true}},
+    {"expect_state": {"path": "/pob_tree/next/listed/0/name", "exists": true}},
+    {"click": "Small passives"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/pob_tree/next/small", "equals": true}},
+    {"expect_state": {"path": "/pob_tree/next/listed/0/name", "exists": true}},
+    {"shot": "passives.png"},
+    {"click": {"role": "Button", "label": "Plan "}},
+    {"expect_log": "the build's plan changed"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/pob_tree/planned", "equals": true}},
+    {"shot": "passives-planned.png"},
+    {"pob_plan": "drop"},
+    {"wait": "ready"}
   ]
 }

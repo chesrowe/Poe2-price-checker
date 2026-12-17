@@ -1,7 +1,7 @@
 //! The floating menu button over the game (drag it anywhere), and the list
 //! it opens: one row for each of the app's windows (Market at a glance, the
-//! campaign tracker, the Trader, the crafting simulator, Next passives,
-//! Support gems, the Settings). A
+//! campaign tracker, the Path of Building windows, the Trader, the
+//! crafting simulator, the Settings). A
 //! row opens its window, or closes it when open (it is lit then).
 //!
 //! The button and the list are small always-on-top windows of their own
@@ -55,14 +55,12 @@ pub enum Entry {
     Build,
     Trader,
     Craft,
-    Passives,
-    Gems,
     Settings,
 }
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 14] = [
+    pub const ALL: [Entry; 12] = [
         Entry::Market,
         Entry::Campaign,
         Entry::Sheet,
@@ -74,8 +72,6 @@ impl Entry {
         Entry::Build,
         Entry::Trader,
         Entry::Craft,
-        Entry::Passives,
-        Entry::Gems,
         Entry::Settings,
     ];
 
@@ -86,14 +82,12 @@ impl Entry {
             Entry::Sheet => "Character (PoB)",
             Entry::Calcs => "Calcs (PoB)",
             Entry::PobConfig => "Configuration (PoB)",
-            Entry::Skills => "Skills (PoB)",
+            Entry::Skills => "Skills and support gems (PoB)",
             Entry::Items => "Items (PoB)",
-            Entry::Tree => "Passive tree (PoB)",
+            Entry::Tree => "Passive tree and next passives (PoB)",
             Entry::Build => "Build (PoB)",
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
-            Entry::Passives => "Next passives",
-            Entry::Gems => "Support gems",
             Entry::Settings => "Settings",
         }
     }
@@ -115,11 +109,13 @@ impl Entry {
             }
             Entry::Tree => {
                 "Path of Building's passive tree for the character you're playing: \
-                 plan passives and see what each would change"
+                 plan passives, see what each would change, and the best next ones \
+                 (it also opens with the game's passive tree)"
             }
             Entry::Skills => {
                 "Path of Building's Skills tab for the character you're playing: \
-                 add, level and turn off gems, as a plan"
+                 add, level and turn off gems, as a plan, and how each support gem \
+                 would change the skill"
             }
             Entry::PobConfig => {
                 "Path of Building's Configuration for the character you're playing: \
@@ -129,13 +125,8 @@ impl Entry {
                 "Path of Building's stats for the character you're playing, as its sidebar lists them"
             }
             Entry::Trader => "Path of Building's \"Trade for these items\": upgrades for each slot",
-            Entry::Craft => "The crafting simulator, on the item last opened in it",
-            Entry::Passives => {
-                "Where to spend passive points, by Path of Building's numbers \
-                 (it also opens with the game's passive tree)"
-            }
-            Entry::Gems => {
-                "How each support gem would change your skill's DPS, by Path of Building's numbers"
+            Entry::Craft => {
+                "The crafting simulator: the item last opened in it, or one from any base"
             }
             Entry::Settings => "The app's settings",
         }

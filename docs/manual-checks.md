@@ -797,6 +797,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "no socketable adds this". Needs a person (or copies of real items).
 
 ### The crafting simulator
+
+- [ ] (Harness, `craft_base`) The window opened with no item finds Iron
+      Ring and starts a Normal one; Put in build plans it in the fixture
+      build. Needs the game and PoB.
+- [ ] On your own character: an item crafted from a base and put in the
+      build shows in the Items window, worn in its slot, and the Character
+      window's numbers change as the simulator's PoB line said.
 - [ ] (Harness, `craft_sockets`) Artificer's Orb adds a socket up to the
       class's limit; a socketable picked for a socket adds its line, one
       over it replaces it; Undo takes it back.
@@ -961,16 +968,19 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Next passives
 
-- [ ] (Harness, `passives`) The window lists the fixture build's
-      reachable passives, small ones once ticked. Needs PoB.
+- [ ] (Harness, `passives`) Beside the passive tree, the list shows the
+      fixture build's reachable passives, small ones once ticked; Plan
+      makes the plan. Needs PoB.
+- [ ] Passive tree window on your own build, wide enough: the list sits
+      to the right of the tree; clicking a row's name centres the tree on
+      that passive; Plan lights it and the way to it, and the list is
+      worked out again.
 - [ ] `poe2-pricer passives` on your own build: the top passives read
       like PoB's own tree tooltips ("Allocating this node and all nodes
       leading to it") for the same build and skill, and the time printed
       is bearable.
-- [ ] In game, with the overlay running: P opens the Next passives window
-      with the tree and P or Esc closes it; typing a P in chat doesn't;
-      alt-tabbing away closes it; clicking in the window leaves the game
-      with the keyboard (P still closes the tree).
+- [ ] In game, with the overlay running: P opens the game's tree and no
+      window of the app.
 
 ### Character window (PoB's sidebar)
 
@@ -1076,13 +1086,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Support gems (the skill gem planner)
 
-- [ ] In game: the Support gems and Next passives windows move by their
-      title bar and resize by their edges and corners, while the game
-      keeps the keyboard; each opens again where it was left, at that size,
-      after closing it and after a restart.
-- [ ] (Harness, `gems`) The window lists support gems for the fixture
-      build's main skill, every one tried once Losses too is ticked.
-      Needs PoB.
+- [ ] (Harness, `gems`) The Skills window lists support gems for the
+      fixture build's selected group, every one tried once Losses too is
+      ticked; "Put in" makes the build's plan. Needs PoB.
+- [ ] In game, Skills and support gems: click another group; the support
+      gems list is worked out again for that group's skill. "Put in" on a
+      gem shown "in place of" a support swaps it (the support is gone from
+      the group), one shown "in a new socket" adds it; the DPS beside the
+      skill moves as the row said; Undo takes it back.
 - [ ] (By hand, `the_installed_pob_plans_support_gems`) PoB says what the
       fixture skill's Brutality I adds, tries Brutality's family only in
       its place, and keeps nothing.

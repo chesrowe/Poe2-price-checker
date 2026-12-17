@@ -23,7 +23,6 @@ mod look;
 mod market;
 mod menu;
 mod panel;
-mod passives;
 mod pob_config;
 mod preview;
 pub(crate) mod session;
@@ -146,9 +145,6 @@ struct Shared {
     /// The game (or one of our windows) is the foreground window: the
     /// menu button shows only then.
     game_in_front: AtomicBool,
-    /// The game's passive tree is open, as its key tells
-    /// (`passive_tree_key`): the Next passives window follows it.
-    tree_open: AtomicBool,
     /// A hotkey copy is under way: the clipboard changes it makes (the
     /// game's copy, then what was there put back) aren't the game's own.
     capturing: AtomicBool,
@@ -210,8 +206,6 @@ struct MenuIds {
     market: MenuId,
     campaign: MenuId,
     trader: MenuId,
-    passives: MenuId,
-    gems: MenuId,
     sheet: MenuId,
     calcs: MenuId,
     pob_config: MenuId,
@@ -285,19 +279,11 @@ struct App {
     trader_iconed: bool,
     /// The build the Trader's rows are of: its file and when it was saved.
     trader_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
-    /// The Next passives window: PoB's gain for each passive within reach.
-    passives: passives::Passives,
-    passives_iconed: bool,
-    /// The build its list is of: its file and when it was saved.
-    passives_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
-    /// The Support gems window (the skill gem planner): PoB's numbers
-    /// for each support gem on the main skill.
+    /// The support gems beside the Skills window's groups (the skill gem
+    /// planner): PoB's numbers for each support gem on the group's skill.
     gems: gems::Gems,
-    gems_iconed: bool,
     /// The build its list is of: its file and when it was saved.
     gems_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
-    gems_window: Placed,
-    passives_window: Placed,
     /// The Character window: PoB's sidebar for the character playing.
     sheet: sheet::Sheet,
     sheet_iconed: bool,
@@ -339,9 +325,6 @@ struct App {
     build_win_iconed: bool,
     build_win_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     build_win_window: Placed,
-    /// The tree's state last followed: the window opens and closes only
-    /// when it changes, so it can still be opened and closed by hand.
-    tree_was_open: bool,
     /// The latest checks' items by check id, newest last: an answer is
     /// recorded in Recent checks even when its panel has closed.
     checked_items: CheckedItems,
@@ -449,7 +432,6 @@ impl App {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
             game_in_front: AtomicBool::new(false),
-            tree_open: AtomicBool::new(false),
             capturing: AtomicBool::new(false),
             clip_seen: AtomicU32::new(capture::clipboard_sequence()),
             window_keys: Mutex::new(Vec::new()),
@@ -464,8 +446,6 @@ impl App {
                 market: none(),
                 campaign: none(),
                 trader: none(),
-                passives: none(),
-                gems: none(),
                 sheet: none(),
                 calcs: none(),
                 pob_config: none(),
@@ -533,14 +513,8 @@ impl App {
             trader: trader::Trader::new(),
             trader_iconed: false,
             trader_build: None,
-            passives: passives::Passives::new(),
-            passives_iconed: false,
-            passives_build: None,
             gems: gems::Gems::new(),
-            gems_iconed: false,
             gems_build: None,
-            gems_window: Placed::default(),
-            passives_window: Placed::default(),
             sheet: sheet::Sheet::new(),
             sheet_iconed: false,
             sheet_build: None,
@@ -569,7 +543,6 @@ impl App {
             build_win_iconed: false,
             build_win_build: None,
             build_win_window: Placed::default(),
-            tree_was_open: false,
             checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
@@ -684,7 +657,6 @@ impl App {
             app.updated(&config.contact_email, from, pricer_net::VERSION);
         }
         spawn_front_thread(Arc::clone(&shared), ctx.clone());
-        spawn_tree_thread(Arc::clone(&shared), ctx.clone());
         spawn_clipboard_thread(Arc::clone(&shared), Arc::clone(&worker));
         spawn_hotkey_thread(shared, worker, ctx.clone());
         if config.contact().is_none() {
@@ -816,7 +788,7 @@ impl App {
         }
         let pressed = std::mem::take(&mut *self.shared.window_pressed.lock().unwrap());
         for entry in pressed {
-            if entry != menu::Entry::Craft || self.craft.has_item() {
+            {
                 tracing::debug!(window = entry.label(), "window hotkey");
                 self.menu_pick(entry);
             }
@@ -1101,10 +1073,6 @@ impl App {
             self.campaign.open = !self.campaign.open;
         } else if *id == self.menu.trader {
             self.trader.open = !self.trader.open;
-        } else if *id == self.menu.passives {
-            self.passives.open = !self.passives.open;
-        } else if *id == self.menu.gems {
-            self.gems.open = !self.gems.open;
         } else if *id == self.menu.sheet {
             self.sheet.open = !self.sheet.open;
         } else if *id == self.menu.calcs {
@@ -1470,7 +1438,12 @@ impl App {
                             );
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
-                            skills::contents(ui, &mut self.skills, CRAFT_PANEL_HEIGHT);
+                            skills::contents(
+                                ui,
+                                &mut self.skills,
+                                &mut self.gems,
+                                CRAFT_PANEL_HEIGHT,
+                            );
                             return None;
                         }
                         if matches!(open.content, Content::PobConfig) {
@@ -1503,28 +1476,6 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             sheet::contents(ui, &mut self.sheet, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Gems) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(gems::WINDOW_TITLE).strong().size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            gems::contents(ui, &mut self.gems, CRAFT_PANEL_HEIGHT);
-                            return None;
-                        }
-                        if matches!(open.content, Content::Passives) {
-                            panel::drag_title(
-                                ui,
-                                egui::RichText::new(passives::WINDOW_TITLE)
-                                    .strong()
-                                    .size(15.0),
-                            );
-                            look::set_dress(ui.ctx(), None);
-                            look::separator(ui);
-                            passives::contents(ui, &mut self.passives, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Campaign) {
@@ -2157,6 +2108,9 @@ impl eframe::App for App {
                 if id & tree::TREE != 0 {
                     self.pob_tree.edit_answered(&answer);
                 }
+                if id & craft::CRAFT_PLAN != 0 {
+                    self.craft.edit_answered(&answer);
+                }
                 if id & build::BUILD != 0 {
                     self.build_win.set_answered(&answer);
                 }
@@ -2165,6 +2119,7 @@ impl eframe::App for App {
                 self.calcs.build_changed();
                 self.pob_config.build_changed();
                 self.skills.build_changed();
+                self.gems.build_changed();
                 self.items.build_changed();
                 self.pob_tree.build_changed();
                 self.build_win.build_changed();
@@ -2198,8 +2153,6 @@ impl eframe::App for App {
                 self.sheet.answered(id, answer);
             } else if id & gems::GEMS != 0 {
                 self.gems.answered(id, answer);
-            } else if id & passives::PASSIVES != 0 {
-                self.passives.answered(id, answer);
             } else {
                 self.trader.answered(id, answer);
             }
@@ -2286,12 +2239,10 @@ impl eframe::App for App {
                     Content::Campaign => self.campaign.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
-                    Content::Passives => self.passives.settled(),
-                    Content::Gems => self.gems.settled(),
                     Content::Sheet => self.sheet.settled(),
                     Content::Calcs => self.calcs.settled(),
                     Content::PobConfig => self.pob_config.settled(),
-                    Content::Skills => self.skills.settled(),
+                    Content::Skills => self.skills.settled() && self.gems.settled(),
                     Content::Items => self.items.settled(),
                     Content::Tree => self.pob_tree.settled(),
                     Content::Build => self.build_win.settled(),
@@ -2320,8 +2271,7 @@ impl eframe::App for App {
         self.show_craft(&ctx);
         self.show_campaign(&ctx);
         self.show_trader(&ctx);
-        self.show_passives(&ctx);
-        self.show_gems(&ctx);
+        self.show_gems();
         self.show_sheet(&ctx);
         self.show_calcs(&ctx);
         self.show_pob_config(&ctx);
@@ -2908,7 +2858,7 @@ impl App {
         if !self.skills.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = skills::window(ctx, &mut self.skills);
+        let hold = skills::window(ctx, &mut self.skills, &mut self.gems);
         let saved = [
             config.skills_window_x,
             config.skills_window_y,
@@ -2946,6 +2896,13 @@ impl App {
         self.items.configure(&config);
         if let Some(skill) = self.items.picked_skill.take() {
             self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+        }
+        for ask in self.craft.take_edits() {
+            if self.ask_plan(craft::CRAFT_PLAN, ask) {
+                self.craft.editing += 1;
+            } else {
+                self.craft.put_refused("no Path of Building build");
+            }
         }
         for ask in self.items.take_edits() {
             if self.ask_plan(items::ITEMS, ask) {
@@ -3182,6 +3139,11 @@ impl App {
         if let Some(skill) = self.pob_tree.picked_skill.take() {
             self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
         }
+        if let Some(rank) = self.pob_tree.take_keep_rank() {
+            self.change_config("what Next passives ranks by", |c| {
+                c.passives_rank = rank.clone();
+            });
+        }
         for ask in self.pob_tree.take_edits() {
             if self.ask_plan(tree::TREE, ask) {
                 self.pob_tree.editing += 1;
@@ -3288,29 +3250,23 @@ impl App {
         }
     }
 
-    /// The Support gems window, while open (in the panel for a harness
-    /// run): asked again when the build is saved.
-    fn show_gems(&mut self, ctx: &egui::Context) {
+    /// The support gems beside the Skills window's groups, while it is
+    /// open: asked again when the build is saved. Drawn by the Skills
+    /// window.
+    fn show_gems(&mut self) {
         let config = self.config();
         self.gems.configure(&config);
-        if let Some(skill) = self.gems.picked_skill.take() {
-            self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
-        }
         if let Some(rank) = self.gems.take_keep() {
             self.change_config("what Support gems ranks by", |c| {
                 c.gems_rank = rank.clone();
             });
         }
-        if !self.gems.open {
-            self.gems_iconed = false;
-        } else {
+        self.gems.open = self.skills.open;
+        if self.gems.open {
             let build = self.pob.current(&config.pob_build);
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
+                (Some(_), Some(path)) => {
                     self.gems.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.gems.whose = Some(whose);
-                    self.gems.mismatch = mismatch;
                     let now = Some((path, self.pob.saved()));
                     if self.gems_build != now {
                         let first = self.gems_build.is_none();
@@ -3323,15 +3279,8 @@ impl App {
                         self.gems.refresh();
                     }
                 }
-                _ => {
-                    self.gems.problem = Some(format!(
-                        "{}: save a build in Path of Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
-                }
+                // The Skills window says why.
+                _ => self.gems.problem = Some("no Path of Building build".into()),
             }
         }
         let asks = self.gems.take_asks();
@@ -3356,150 +3305,6 @@ impl App {
                             .answered(id, Err("no Path of Building build".into()));
                     }
                 }
-            }
-        }
-        // A preview or harness run shows it in the panel.
-        if !self.gems.open || self.preview.is_some() || self.harness.is_some() {
-            return;
-        }
-        let hold = gems::window(ctx, &mut self.gems);
-        let saved = [
-            config.gems_window_x,
-            config.gems_window_y,
-            config.gems_window_width,
-            config.gems_window_height,
-        ];
-        let min = points_to_pixels(ctx, gems::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.gems_window
-                .keep(self.gems.open, gems::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where Support gems is", |c| {
-                (c.gems_window_x, c.gems_window_y) = (x, y);
-                (c.gems_window_width, c.gems_window_height) = (w, h);
-            });
-        }
-        if self.gems_window.grabbed() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(gems::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
-            if !self.gems_iconed {
-                self.gems_iconed = win::use_exe_icon(window);
-            }
-        }
-    }
-
-    /// The Next passives window, while open (in the panel for a harness
-    /// run): asked again when the build is saved.
-    fn show_passives(&mut self, ctx: &egui::Context) {
-        let config = self.config();
-        self.passives.configure(&config);
-        if let Some(skill) = self.passives.picked_skill.take() {
-            self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
-        }
-        if let Some(key) = self.passives.take_keep_key() {
-            self.change_config("the passive tree key", |c| {
-                c.passive_tree_key = key.clone();
-            });
-        }
-        if let Some(rank) = self.passives.take_keep() {
-            self.change_config("what Next passives ranks by", |c| {
-                c.passives_rank = rank.clone();
-            });
-        }
-        let tree = self.shared.tree_open.load(Ordering::Relaxed);
-        if tree != self.tree_was_open {
-            self.tree_was_open = tree;
-            self.passives.open = tree;
-        }
-        if !self.passives.open {
-            self.passives_iconed = false;
-        } else {
-            let build = self.pob.current(&config.pob_build);
-            match (build, self.pob.path().map(std::path::Path::to_owned)) {
-                (Some(b), Some(path)) => {
-                    self.passives.problem = None;
-                    let (whose, mismatch) = self.whose_build(&b, &path);
-                    self.passives.whose = Some(whose);
-                    self.passives.mismatch = mismatch;
-                    let now = Some((path, self.pob.saved()));
-                    if self.passives_build != now {
-                        let first = self.passives_build.is_none();
-                        self.passives_build = now;
-                        if !first {
-                            self.passives.build_changed();
-                        }
-                    }
-                    if self.passives.wants_info() {
-                        self.passives.refresh();
-                    }
-                }
-                _ => {
-                    self.passives.problem = Some(format!(
-                        "{}: save a build in Path of Building, or name one in Settings (pob_build).",
-                        self.pob
-                            .problem
-                            .clone()
-                            .unwrap_or_else(|| "No Path of Building build".into())
-                    ));
-                }
-            }
-        }
-        let asks = self.passives.take_asks();
-        if !asks.is_empty() {
-            match self.passives_build.clone() {
-                Some((build, _)) => {
-                    for (id, ask) in asks {
-                        self.calc.ask(crate::pob_calc::Job {
-                            id,
-                            pob_dir: config.pob_dir.clone(),
-                            calc_dir: self.paths.cache_dir.join("pob-calc"),
-                            build: build.clone(),
-                            item: None,
-                            skill: config.pob_skill.clone(),
-                            trader: Some(ask),
-                        });
-                    }
-                }
-                None => {
-                    for (id, _) in asks {
-                        self.passives
-                            .answered(id, Err("no Path of Building build".into()));
-                    }
-                }
-            }
-        }
-        // A preview or harness run shows it in the panel.
-        if !self.passives.open || self.preview.is_some() || self.harness.is_some() {
-            return;
-        }
-        let hold = passives::window(ctx, &mut self.passives);
-        let saved = [
-            config.passives_window_x,
-            config.passives_window_y,
-            config.passives_window_width,
-            config.passives_window_height,
-        ];
-        let min = points_to_pixels(ctx, passives::MIN_SIZE);
-        if let Some([x, y, w, h]) =
-            self.passives_window
-                .keep(self.passives.open, passives::WINDOW_TITLE, saved, hold, min)
-        {
-            self.change_config("where Next passives is", |c| {
-                (c.passives_window_x, c.passives_window_y) = (x, y);
-                (c.passives_window_width, c.passives_window_height) = (w, h);
-            });
-        }
-        if self.passives_window.grabbed() {
-            ctx.request_repaint();
-        }
-        if let Some(window) = win::find(passives::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
-            if !self.passives_iconed {
-                self.passives_iconed = win::use_exe_icon(window);
             }
         }
     }
@@ -3872,9 +3677,7 @@ impl App {
                     menu::Entry::Tree => (self.pob_tree.open, true, 0),
                     menu::Entry::Build => (self.build_win.open, true, 0),
                     menu::Entry::Trader => (self.trader.open, true, 0),
-                    menu::Entry::Craft => (self.craft.open, self.craft.has_item(), 0),
-                    menu::Entry::Passives => (self.passives.open, true, 0),
-                    menu::Entry::Gems => (self.gems.open, true, 0),
+                    menu::Entry::Craft => (self.craft.open, true, 0),
                     menu::Entry::Settings => (self.settings.is_some(), true, 0),
                 };
                 menu::Row {
@@ -3910,14 +3713,6 @@ impl App {
                 menu::Entry::Craft => {
                     self.craft.open = true;
                     Content::Craft
-                }
-                menu::Entry::Passives => {
-                    self.passives.open = true;
-                    Content::Passives
-                }
-                menu::Entry::Gems => {
-                    self.gems.open = true;
-                    Content::Gems
                 }
                 menu::Entry::Sheet => {
                     self.sheet.open = true;
@@ -3962,8 +3757,6 @@ impl App {
             menu::Entry::Campaign => self.campaign.open = !self.campaign.open,
             menu::Entry::Trader => self.trader.open = !self.trader.open,
             menu::Entry::Craft => self.craft.open = !self.craft.open,
-            menu::Entry::Passives => self.passives.open = !self.passives.open,
-            menu::Entry::Gems => self.gems.open = !self.gems.open,
             menu::Entry::Sheet => self.sheet.open = !self.sheet.open,
             menu::Entry::Calcs => self.calcs.open = !self.calcs.open,
             menu::Entry::PobConfig => self.pob_config.open = !self.pob_config.open,
@@ -4417,54 +4210,6 @@ fn spawn_front_thread(shared: Arc<Shared>, ctx: egui::Context) {
     }
 }
 
-/// How often the passive tree's key is looked at: often enough to see
-/// every press (a tap lasts about 50 ms).
-const TREE_EVERY: Duration = Duration::from_millis(20);
-
-/// Follows the game's passive tree from its key (`passive_tree_key`), for
-/// the Next passives window: the key's state is only looked at
-/// (`GetAsyncKeyState`), never taken from the game, and nothing is sent.
-fn spawn_tree_thread(shared: Arc<Shared>, ctx: egui::Context) {
-    let spawned = std::thread::Builder::new()
-        .name("tree".into())
-        .spawn(move || {
-            let mut watch = pricer_core::passives::TreeWatch::default();
-            loop {
-                let (key, title) = {
-                    let c = shared.config.lock().unwrap();
-                    (
-                        pricer_core::passives::key_code(&c.passive_tree_key),
-                        c.window_title.clone(),
-                    )
-                };
-                let Some(key) = key else {
-                    watch = Default::default();
-                    if shared.tree_open.swap(false, Ordering::Relaxed) {
-                        ctx.request_repaint();
-                    }
-                    std::thread::sleep(FRONT_EVERY);
-                    continue;
-                };
-                let game = win::foreground().is_some_and(|(_, t)| t == title);
-                let keys = pricer_core::passives::Keys {
-                    game_in_front: game,
-                    ours_in_front: !game && win::game_or_ours_in_front(&title),
-                    key: game && win::key_down(key),
-                    esc: game && win::key_down(win::VK_ESC),
-                    enter: game && win::key_down(win::VK_ENTER),
-                };
-                let open = watch.step(keys);
-                if shared.tree_open.swap(open, Ordering::Relaxed) != open {
-                    ctx.request_repaint();
-                }
-                std::thread::sleep(if game { TREE_EVERY } else { FRONT_EVERY });
-            }
-        });
-    if let Err(e) = spawned {
-        tracing::error!(error = %e, "could not follow the passive tree's key");
-    }
-}
-
 const CLIPBOARD_EVERY: Duration = Duration::from_millis(150);
 
 /// Prices item text the game puts on the clipboard by itself (the trade
@@ -4598,14 +4343,12 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let market = MenuItem::new("Market at a glance", true, None);
     let campaign = MenuItem::new("Campaign tracker", true, None);
     let trader = MenuItem::new("Trade for items (PoB)", true, None);
-    let passives = MenuItem::new("Next passives (PoB)", true, None);
-    let gems = MenuItem::new("Support gems (PoB)", true, None);
     let sheet = MenuItem::new("Character (PoB)", true, None);
     let calcs = MenuItem::new("Calcs (PoB)", true, None);
     let pob_config = MenuItem::new("Configuration (PoB)", true, None);
-    let skills = MenuItem::new("Skills (PoB)", true, None);
+    let skills = MenuItem::new("Skills and support gems (PoB)", true, None);
     let items = MenuItem::new("Items (PoB)", true, None);
-    let pob_tree = MenuItem::new("Passive tree (PoB)", true, None);
+    let pob_tree = MenuItem::new("Passive tree and next passives (PoB)", true, None);
     let build_win = MenuItem::new("Build: notes, code, share (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
@@ -4626,8 +4369,6 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &pob_tree,
         &build_win,
         &trader,
-        &passives,
-        &gems,
         &settings,
         &reload,
         &logs,
@@ -4642,8 +4383,6 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         market: market.id().clone(),
         campaign: campaign.id().clone(),
         trader: trader.id().clone(),
-        passives: passives.id().clone(),
-        gems: gems.id().clone(),
         sheet: sheet.id().clone(),
         calcs: calcs.id().clone(),
         pob_config: pob_config.id().clone(),
@@ -4984,6 +4723,8 @@ impl Placed {
             } else {
                 win::window_size(window).unwrap_or((540, 620))
             };
+            // A size saved before the window's least size grew.
+            size = (size.0.max(min.0), size.1.max(min.1));
             let area = win::work_area_at(x, y).or_else(|| win::work_area_of(window));
             let at = match area {
                 Some(area) => {

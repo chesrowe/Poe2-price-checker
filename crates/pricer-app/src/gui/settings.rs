@@ -665,20 +665,21 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
         egui::Grid::new("window hotkeys")
             .num_columns(2)
             .show(ui, |ui| {
-                let boxes: [(&str, &mut String); 14] = [
+                let boxes: [(&str, &mut String); 12] = [
                     ("Market at a glance", &mut c.market_hotkey),
                     ("Campaign tracker", &mut c.campaign_hotkey),
                     ("Character (PoB)", &mut c.sheet_hotkey),
                     ("Calcs (PoB)", &mut c.calcs_hotkey),
                     ("Configuration (PoB)", &mut c.pob_config_hotkey),
-                    ("Skills (PoB)", &mut c.skills_hotkey),
+                    ("Skills and support gems (PoB)", &mut c.skills_hotkey),
                     ("Items (PoB)", &mut c.items_hotkey),
-                    ("Passive tree (PoB)", &mut c.pob_tree_hotkey),
+                    (
+                        "Passive tree and next passives (PoB)",
+                        &mut c.pob_tree_hotkey,
+                    ),
                     ("Build (PoB)", &mut c.build_hotkey),
                     ("Trade for items (PoB)", &mut c.trader_hotkey),
                     ("Crafting simulator", &mut c.craft_hotkey),
-                    ("Next passives", &mut c.passives_hotkey),
-                    ("Support gems", &mut c.gems_hotkey),
                     ("Settings", &mut c.settings_hotkey),
                 ];
                 for (name, keys) in boxes {
@@ -687,12 +688,6 @@ fn window_hotkeys(ui: &mut egui::Ui, c: &mut Config) {
                     ui.end_row();
                 }
             });
-        ui.label(
-            RichText::new(
-                "Next passives also follows the game's passive tree key, set in its window.",
-            )
-            .small(),
-        );
     });
 }
 
