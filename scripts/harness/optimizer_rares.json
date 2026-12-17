@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer's rares: a search of rares alone on the fixture build, stopped at its first; the rare listed with its mods and lit in its slot, and its Price check sends the panel's search for one like it.",
+  "about": "The build optimizer's rares: a search of rares alone on the fixture build, stopped at its first; the rare listed with its mods and lit in its slot, and its Price check opens the panel's search for one like it (Search pressed, as a rare waits for it by default).",
   "needs": [
     "pob"
   ],
@@ -27,6 +27,8 @@
     {"expect_text": "Rare"},
     {"shot": "optimizer-rares.png"},
     {"click": {"label": "Price check", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"click": "Search"},
     {"wait": "ready"},
     {"expect_requests": {"method": "POST", "path": "/search", "min": 1}},
     {"shot": "optimizer-rare-priced.png"}
