@@ -765,7 +765,8 @@ number for PoB's breakdown of it. Optional hotkey: `calcs_hotkey`.
 **Skill rotation:** "Skill rotation (PoB)" in the menu button's list or
 the tray: list the skills you use in order (say Shroud, Viper Strike, Pestilent Volley,
 Viper's Bite) and get the damage per second of the whole rotation, with
-what each step adds. Conditions carry from step to step: Shroud leaves
+what each step adds. Conditions carry from step to step: Shroud (and the
+Assassin's Bloodstalker) leaves
 Stealth until your next attack, so that attack is Ambushing and breaks
 it (Stealth broken recently, 4 s); any step can leave more ("Then:":
 enemy Hindered, Blinded, Maimed, Opening Blow... until the next attack,
