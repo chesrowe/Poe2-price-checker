@@ -10,6 +10,8 @@
     {"expect_state": {"path": "/pob_tree/class", "equals": "Ranger"}},
     {"expect_state": {"path": "/pob_tree/alloc", "equals": 0}},
     {"expect_state": {"path": "/pob_tree/planned", "equals": false}},
+    {"expect_state": {"path": "/pob_tree/art/ready", "equals": true}},
+    {"expect_state": {"path": "/pob_tree/art/failed", "exists": false}},
     {"shot": "pob-tree.png"},
     {"click": {"role": "TextInput"}},
     {"type": "fast acting toxins"},

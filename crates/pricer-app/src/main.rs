@@ -24,6 +24,7 @@ mod pob_import;
 mod screen;
 mod self_update;
 mod trader;
+mod tree_art;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

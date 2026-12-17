@@ -1885,10 +1885,47 @@ function ops.tree(req)
 			end
 		end
 	end
+	-- The tree's art, as PoB's tree view draws it: each node's icon, its
+	-- frame by state, its glow when allocated, their half sizes (tree
+	-- units); the sprites by name (sheet in the version's folder, place).
+	local where = {}
+	for file, names in pairs(tree.spriteCoords or {}) do
+		for name, c in pairs(names) do where[name] = { file, c.x, c.y, c.w, c.h } end
+	end
+	local sprites = setmetatable({}, { __jsontype = "object" })
+	local function use(name)
+		if name and where[name] then
+			sprites[name] = where[name]
+			return name
+		end
+	end
+	for _, n in ipairs(nodes) do
+		local node = keep[n.id]
+		local size = node.targetSize or {}
+		local frame = size.overlay or size
+		local a = {}
+		if node.type == "AscendClassStart" then
+			local middle = use("AscendancyMiddle")
+			a.frames = { unalloc = middle, path = middle, alloc = middle }
+		elseif node.type ~= "ClassStart" then
+			local over = node.overlay or {}
+			a.frames = { unalloc = use(over.unalloc), path = use(over.path), alloc = use(over.alloc) }
+			if node.type ~= "Socket" and not node.containJewelSocket then
+				a.icon = use(node.icon)
+				a.effect = use(node.activeEffectImage)
+			end
+		end
+		a.size = size.width
+		a.frame_size = frame.width
+		a.effect_size = size.effect and size.effect.width or nil
+		n.art = a
+	end
 	local out = tree_alloc_facts(b)
 	out.ok = true
 	out.nodes = nodes
 	out.links = links
+	out.art_dir = "TreeData/" .. tostring(spec.treeVersion)
+	out.sprites = sprites
 	out.edits = edit_state()
 	return out
 end
