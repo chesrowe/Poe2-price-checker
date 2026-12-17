@@ -2522,6 +2522,606 @@ function ops.gems(req)
 	})
 end
 
+-- The build optimizer: a search over the main skill's support gems,
+-- PoB's uniques in each slot and the passive tree (points to spend, and
+-- passives to refund and spend again), for the most of one goal (the
+-- skill's damage, defence, both, or one of PoB's power stats), by PoB's
+-- own calculation, with what must not get worse kept (attribute
+-- requirements, resistances, a share of the other side). Each step takes
+-- the change that gains the most, as PoB's own comparisons work it out,
+-- until none gains or the time is up. The build is put back as it was:
+-- the answer is the changes, in order, as the edits that make them.
+local parsed_uniques = nil
+local function optimizer_uniques()
+	if parsed_uniques then return parsed_uniques end
+	local list = {}
+	for name, db in pairs(unique_db()) do
+		local ok, item = pcall(function()
+			local it = new("Item"):Item(db.raw)
+			it:NormaliseQuality()
+			return it
+		end)
+		if ok and item and item.base then list[#list + 1] = { name = name, item = item } end
+	end
+	table.sort(list, function(x, y) return x.name < y.name end)
+	parsed_uniques = list
+	return list
+end
+
+-- Passive points the character has to spend, by PoB's own count: points
+-- for its level and every quest that gives them, less those allocated.
+local function spare_points(b)
+	local used = b.spec:CountAllocNodes()
+	local acts = b.acts or {}
+	local quest = (acts[b.maxActs or #acts] or {}).questPoints or 0
+	local extra = (b.calcsTab.mainOutput or {}).ExtraPoints or 0
+	local level = tonumber(b.characterLevel) or 1
+	return math.max(0, level - 1 + quest + extra - (used or 0)), used
+end
+
+local OPT_RESISTS = { "FireResist", "ColdResist", "LightningResist", "ChaosResist" }
+local OPT_ATTRS = { "Str", "Dex", "Int" }
+local OPT_SKIP_SLOTS = { Flask = true, Charm = true }
+local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, TotalDot = true }
+
+function ops.optimize(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local minion = is_minion(b)
+	local calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
+	local base_stat = headline(calcBase, minion)
+	-- The goals offered: PoB's power stats the build has some of.
+	local goals = setmetatable({}, { __jsontype = "array" })
+	local power_of = {}
+	for _, entry in ipairs(data.powerStatList) do
+		if entry.stat and not entry.combinedOffDef then
+			local ok, v = pcall(data.powerStatList.GetFromOutput, calcBase, entry)
+			if ok and type(v) == "number" and v == v and v ~= math.huge then
+				power_of[entry.stat] = entry
+				-- Damage over time is offered from nothing: a build may
+				-- have none yet (no chance to poison) and be searched for it.
+				if v ~= 0 or OPT_FROM_NOTHING[entry.stat] then
+					goals[#goals + 1] = { stat = entry.stat, label = entry.label }
+				end
+			end
+		end
+	end
+	local spare, used = spare_points(b)
+	local facts = build_facts(b, {
+		ok = true, goals = goals, spare_points = spare, used_points = used,
+		level = b.characterLevel, edits = edit_state(),
+	})
+	if req.dry then return facts end
+
+	local goal = tostring(req.goal or "damage")
+	local entry = power_of[goal]
+	if goal ~= "damage" and goal ~= "defence" and goal ~= "both" and not entry then
+		error("Path of Building shows no " .. goal .. " for this build", 0)
+	end
+	if (goal == "damage" or goal == "both") and not base_stat then
+		error("Path of Building shows no damage for this skill", 0)
+	end
+	local function dps_of(output)
+		local out = minion and output.Minion or output
+		return out and base_stat and tonumber(out[base_stat]) or 0
+	end
+	local function ehp_of(output)
+		return tonumber(output.TotalEHP) or ((tonumber(output.Life) or 0) + (tonumber(output.EnergyShield) or 0))
+	end
+	local dps0, ehp0 = dps_of(calcBase), ehp_of(calcBase)
+	-- The goal's own value; the score adds a tie-break (below).
+	local function raw(output)
+		if entry then
+			local ok, v = pcall(data.powerStatList.GetFromOutput, output, entry)
+			if ok and type(v) == "number" and v == v and v ~= math.huge then return v end
+			return 0
+		end
+		return nil
+	end
+	local function score(output)
+		if goal == "damage" then return dps_of(output) end
+		if goal == "defence" then return ehp_of(output) end
+		if goal == "both" then
+			local s = 0
+			if dps0 > 0 then s = s + dps_of(output) / dps0 end
+			if ehp0 > 0 then s = s + ehp_of(output) / ehp0 end
+			return s
+		end
+		local ok, v = pcall(data.powerStatList.GetFromOutput, output, entry)
+		if ok and type(v) == "number" and v == v and v ~= math.huge then
+			-- Damage breaks ties, by a hair: a stat that is nothing yet
+			-- (poison before any chance to poison) has a way to grow.
+			if dps0 > 0 then v = v + 1e-6 * dps_of(output) / dps0 end
+			return v
+		end
+		return -math.huge
+	end
+	-- What mustn't get worse.
+	local keep = tonumber(req.keep) or 0
+	local keep_resists = req.keep_resists ~= false
+	local function short(output, attr)
+		return math.max(0, (tonumber(output["Req" .. attr]) or 0) - (tonumber(output[attr]) or 0))
+	end
+	local keep_speed = req.keep_speed ~= false
+	local speed0 = tonumber(calcBase.EffectiveMovementSpeedMod)
+	local short0, resist0 = {}, {}
+	for _, a in ipairs(OPT_ATTRS) do short0[a] = short(calcBase, a) end
+	for _, r in ipairs(OPT_RESISTS) do resist0[r] = tonumber(calcBase[r]) or 0 end
+	local function allowed(output)
+		for _, a in ipairs(OPT_ATTRS) do
+			if short(output, a) > short0[a] + 1e-9 then return false, "attributes" end
+		end
+		if keep_resists then
+			for _, r in ipairs(OPT_RESISTS) do
+				if (tonumber(output[r]) or 0) < resist0[r] - 0.5 then return false, "resistances" end
+			end
+		end
+		if keep_speed and speed0 and (tonumber(output.EffectiveMovementSpeedMod) or speed0) < speed0 - 1e-6 then
+			return false, "movement speed"
+		end
+		if keep > 0 then
+			if goal == "defence" then
+				if dps0 > 0 and dps_of(output) < dps0 * keep then return false, "damage" end
+			elseif goal ~= "both" then
+				if ehp0 > 0 and ehp_of(output) < ehp0 * keep then return false, "defence" end
+			end
+		end
+		return true
+	end
+
+	-- It runs until nothing gains, its time (if given) is up, or the app
+	-- asks it to stop (a file in our folder), the best so far kept.
+	local seconds = tonumber(req.seconds) or 0
+	local started = os.clock()
+	local out_of_time, stopped = false, false
+	local stop_file = SANDBOX .. "/optimize.stop"
+	local looked = started
+	local function time_up()
+		if out_of_time or stopped then return true end
+		local now = os.clock()
+		if seconds > 0 and now - started > seconds then out_of_time = true end
+		if now - looked > 0.5 then
+			looked = now
+			local f = raw_open(stop_file, "rb")
+			if f then f:close() stopped = true end
+		end
+		return out_of_time or stopped
+	end
+	local tried = 0
+	local at = main_of(b)
+	local group = (b.skillsTab.socketGroupList or {})[at.group]
+	local useFull = base_stat == "FullDPS"
+	local function calc(override)
+		local display = group and group.displayGemList
+		tried = tried + 1
+		local ok, output = pcall(calcFunc, override, useFull)
+		if group then group.displayGemList = display end
+		if ok and type(output) == "table" then return output end
+		return nil
+	end
+	-- Where the search stands: its output and score.
+	local current = calcBase
+	local current_score = score(calcBase)
+	local start_score = current_score
+	local moves = setmetatable({}, { __jsontype = "array" })
+	local function pct_text(before, after)
+		if before > 0 then return string.format("%+.1f%%", (after / before - 1) * 100) end
+		return string.format("%+.4g", after - before)
+	end
+	local function gain_text(before_out, after_out)
+		if goal == "both" then
+			return string.format("%+.1f%%", (score(after_out) - score(before_out)) * 100 / 2)
+		end
+		if entry then
+			local b, a = raw(before_out), raw(after_out)
+			if math.abs(a - b) <= 1e-9 * math.max(1, math.abs(b)) then
+				-- Nothing toward the stat: what it did for damage, if
+				-- anything (the stat may be nothing yet).
+				local db, da = dps_of(before_out), dps_of(after_out)
+				if db > 0 and math.abs(da / db - 1) >= 0.0005 then
+					return pct_text(db, da) .. " damage"
+				end
+				return "±0"
+			end
+			return pct_text(b, a)
+		end
+		return pct_text(score(before_out), score(after_out))
+	end
+	local function numbers(output)
+		local o = {
+			score = raw(output) or score(output), dps = base_stat and dps_of(output) or nil,
+			life = output.Life, energy_shield = output.EnergyShield, ehp = output.TotalEHP,
+		}
+		for _, r in ipairs(OPT_RESISTS) do o[r] = output[r] end
+		return o
+	end
+	local before = numbers(calcBase)
+	-- The search's best so far, for the app to show while it runs: only
+	-- when it stands (not while refunded points are out).
+	local function committed()
+		reply({
+			ok = true, progress = true, goal = goal, before = before, after = numbers(current),
+			moves = moves, tried = tried, seconds = os.clock() - started,
+		})
+	end
+	local function record(kind, text, change, output, quiet, back)
+		local s = score(output)
+		-- A gem's place or a slot filled again: the earlier change is
+		-- superseded (the later one's gain counts from where it stood).
+		for i = #moves, 1, -1 do
+			local c = moves[i].change
+			if c.kind == change.kind and ((c.kind == "add_gem" and c.replace == change.replace)
+				or (c.kind == "add_item" and c.slot == change.slot)) then
+				table.remove(moves, i)
+			end
+		end
+		-- Put back as it was at the start: no change to make.
+		if back then
+			current, current_score = output, s
+			if not quiet then committed() end
+			return
+		end
+		moves[#moves + 1] = {
+			kind = kind, text = text, change = change,
+			gain = gain_text(current, output),
+			score_after = s,
+		}
+		current, current_score = output, s
+		if not quiet then committed() end
+	end
+	local function better(s)
+		return s > current_score + 1e-9 * math.max(1, math.abs(current_score))
+	end
+
+	-- Things the search changes, to put back after.
+	local gemList = group and group.gemList or nil
+	local gems_saved = {}
+	if gemList then for i, g in ipairs(gemList) do gems_saved[i] = g end end
+	-- Each place's gem at the start: what a change there takes out.
+	local function gem_name(g)
+		return g and ((g.gemData and g.gemData.name) or g.nameSpec) or "a gem"
+	end
+	local itemsTab = b.itemsTab
+	local slots_saved = {}
+	local temp_items = {}
+	local spec = b.spec
+	local tree_saved = spec:CreateUndoState()
+	local tree_changed = false
+	local function restore()
+		if gemList then
+			for i = #gemList, 1, -1 do gemList[i] = nil end
+			for i, g in ipairs(gems_saved) do gemList[i] = g end
+		end
+		for name, id in pairs(slots_saved) do itemsTab.slots[name].selItemId = id end
+		for id in pairs(temp_items) do itemsTab.items[id] = nil end
+		if tree_changed then
+			spec:RestoreUndoState(tree_saved)
+			spec:BuildAllDependsAndPaths()
+		end
+	end
+	local notes = setmetatable({}, { __jsontype = "array" })
+	local character = tonumber(b.characterLevel) or 100
+	local allow_higher = req.higher_level and true or false
+
+	-- Support gems: each enabled support's place in the main skill's group.
+	local function gem_phase()
+		if not req.gems or not gemList or group.noSupports or group.source then return false end
+		local actives = group.displaySkillList or {}
+		if not actives[1] then return false end
+		local elsewhere = {}
+		for g, other in ipairs(b.skillsTab.socketGroupList or {}) do
+			if g ~= at.group and other.enabled ~= false then
+				for _, gem in ipairs(other.gemList or {}) do
+					local gd = gem.gemData
+					if gem.enabled and gd and gd.grantedEffect and gd.grantedEffect.isLineage then
+						elsewhere[gd.name] = true
+					end
+				end
+			end
+		end
+		local candidates = {}
+		for _, gemData in pairs((b.data or data).gems) do
+			local ge = gemData.grantedEffect
+			if ge and ge.support and not ge.fromItem and not ge.fromTree and not ge.legacy and not ge.hidden
+				and not (tonumber(gemData.Tier) == 0 and not ge.isLineage) and not elsewhere[gemData.name] then
+				local fits = false
+				for _, active in ipairs(actives) do
+					local ok, yes = pcall(calcLib.canGrantedEffectSupportActiveSkill, ge, active)
+					if ok and yes then fits = true break end
+				end
+				if fits then
+					local ok, level = pcall(b.skillsTab.ProcessGemLevel, b.skillsTab, gemData)
+					level = (ok and tonumber(level)) or gemData.naturalMaxLevel or 1
+					local lv = ge.levels and (ge.levels[level] or ge.levels[1])
+					local needs = lv and lv.levelRequirement or 0
+					if allow_higher or needs <= character then
+						candidates[#candidates + 1] = { data = gemData, level = level }
+					end
+				end
+			end
+		end
+		table.sort(candidates, function(x, y) return x.data.name < y.data.name end)
+		local function family(gd) return gd.gemFamily or gd.name end
+		local function new_gem(c)
+			return {
+				level = c.level, quality = 0, count = 1, enabled = true,
+				enableGlobal1 = true, enableGlobal2 = true,
+				gemId = c.data.id, nameSpec = c.data.name,
+				skillId = c.data.grantedEffectId, gemData = c.data,
+			}
+		end
+		local improved = false
+		local shortlist = nil
+		for _ = 1, 12 do
+			if time_up() then break end
+			local places, families = {}, {}
+			for i, gem in ipairs(gemList) do
+				local gd = gem.gemData
+				if gd and gd.grantedEffect and gd.grantedEffect.support then
+					families[family(gd)] = i
+					if gem.enabled then places[#places + 1] = i end
+				end
+			end
+			local best, best_out, best_score
+			local gains = {}
+			for _, c in ipairs(shortlist or candidates) do
+				if time_up() then break end
+				local own = families[family(c.data)]
+				local where = own and { own } or places
+				for _, t in ipairs(where) do
+					if gemList[t].gemData ~= c.data then
+						local old = gemList[t]
+						gemList[t] = new_gem(c)
+						local output = calc()
+						gemList[t] = old
+						if output and allowed(output) then
+							local s = score(output)
+							if not gains[c] or s > gains[c] then gains[c] = s end
+							if better(s) and (not best_score or s > best_score) then
+								best, best_out, best_score = { c = c, t = t }, output, s
+							end
+						end
+					end
+				end
+			end
+			if not shortlist then
+				-- Later rounds try only the gems that did best on their own.
+				local ranked = {}
+				for c, s in pairs(gains) do ranked[#ranked + 1] = { c = c, s = s } end
+				table.sort(ranked, function(x, y) return x.s > y.s end)
+				shortlist = {}
+				for i = 1, math.min(#ranked, 30) do shortlist[i] = ranked[i].c end
+			end
+			if not best then break end
+			local was = gem_name(gems_saved[best.t])
+			gemList[best.t] = new_gem(best.c)
+			record("gem", string.format("%s in place of %s", best.c.data.name, was),
+				{ kind = "add_gem", group = at.group, name = best.c.data.name, replace = best.t }, best_out,
+				nil, best.c.data.name == was)
+			improved = true
+		end
+		return improved
+	end
+
+	-- PoB's uniques in each slot (a weapon only of the kind worn).
+	local function item_phase()
+		if not req.items then return false end
+		local uniques = optimizer_uniques()
+		local slots = {}
+		local weaponSet = itemsTab.activeItemSet and itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			local visible = not slot.inactive and (not slot.shown or slot.shown())
+			local kind = name:match("^(%a+)")
+			if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
+				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
+				slots[#slots + 1] = slot
+			end
+		end
+		local improved = false
+		local shortlist = nil
+		for _ = 1, 12 do
+			if time_up() then break end
+			local best, best_out, best_score
+			local per_slot = {}
+			for _, slot in ipairs(slots) do
+				local name = slot.slotName
+				local worn = itemsTab.items[slot.selItemId]
+				local list = shortlist and shortlist[name] or uniques
+				for _, u in ipairs(list) do
+					if time_up() then break end
+					local item = u.item
+					local level = item.requirements and item.requirements.level or 0
+					local weapon_ok = not name:match("^Weapon") or not worn
+						or (worn.base and item.base and worn.base.type == item.base.type)
+					if weapon_ok and (allow_higher or level <= character)
+						and (not worn or worn.name ~= item.name)
+						and itemsTab:IsItemValidForSlot(item, name) then
+						local output = calc({ repSlotName = name, repItem = item })
+						if output and allowed(output) then
+							local s = score(output)
+							per_slot[name] = per_slot[name] or {}
+							table.insert(per_slot[name], { u = u, s = s })
+							if better(s) and (not best_score or s > best_score) then
+								best, best_out, best_score = { u = u, slot = slot }, output, s
+							end
+						end
+					end
+				end
+			end
+			if not shortlist then
+				shortlist = {}
+				for name, list in pairs(per_slot) do
+					table.sort(list, function(x, y) return x.s > y.s end)
+					shortlist[name] = {}
+					for i = 1, math.min(#list, 8) do shortlist[name][i] = list[i].u end
+				end
+			end
+			if not best then break end
+			local slot = best.slot
+			local name = slot.slotName
+			if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+			local id = 1000000 + #moves + 1
+			while itemsTab.items[id] do id = id + 1 end
+			local item = best.u.item
+			item.id = id
+			itemsTab.items[id] = item
+			temp_items[id] = true
+			slot.selItemId = id
+			local worn = slots_saved[name] and itemsTab.items[slots_saved[name]]
+			record("item", string.format("%s in %s", best.u.name, name),
+				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name }, best_out)
+			if shortlist[name] then
+				for i, u in ipairs(shortlist[name]) do
+					if u == best.u then table.remove(shortlist[name], i) break end
+				end
+			end
+			improved = true
+		end
+		return improved
+	end
+
+	-- The passive tree: points spent where they gain most per point.
+	local respecing = false
+	local function spend(points, depth_cap)
+		local spent = 0
+		while spent < points and not time_up() do
+			local left = points - spent
+			local depth = math.min(left, depth_cap)
+			local best, best_out, best_gain, best_cost
+			for id, node in pairs(spec.nodes) do
+				if time_up() then break end
+				local path = node.path
+				if not node.alloc and PASSIVE_KINDS[node.type] and not node.ascendancyName
+					and not node.isAttribute and node.modKey and node.modKey ~= "" and type(path) == "table"
+					and #path > 0 and #path <= depth then
+					local set, cost = {}, 0
+					for _, p in ipairs(path) do
+						if not p.alloc then set[p] = true cost = cost + 1 end
+					end
+					if cost > 0 and cost <= left then
+						local output = calc({ addNodes = set })
+						if output and allowed(output) then
+							local gain = (score(output) - current_score) / cost
+							if gain > 1e-9 * math.max(1, math.abs(current_score))
+								and (not best_gain or gain > best_gain) then
+								best, best_out, best_gain, best_cost = node, output, gain, cost
+							end
+						end
+					end
+				end
+			end
+			if not best then break end
+			spec:AllocNode(best)
+			if not best.alloc then break end
+			tree_changed = true
+			local via = best_cost > 1 and string.format(" (+%d on the way)", best_cost - 1) or ""
+			record("passive", string.format("Allocate %s%s", best.dn or "?", via),
+				{ kind = "alloc", node = tonumber(best.id) or best.id }, best_out, respecing)
+			spent = spent + best_cost
+		end
+		return spent
+	end
+	local start_alloc = {}
+	for id in pairs(spec.allocNodes) do start_alloc[id] = true end
+	-- The allocated passive that gives least, of those with nothing
+	-- hanging from them (a refund takes only it).
+	local function cheapest_leaf()
+		local best, best_out, best_score
+		for id, node in pairs(spec.allocNodes) do
+			if time_up() then break end
+			if start_alloc[id] and node.type ~= "ClassStart" and node.type ~= "AscendClassStart"
+				and node.type ~= "Socket" and not node.ascendancyName and node.isFreeAllocate == nil
+				and node.depends and #node.depends == 1 then
+				local output = calc({ removeNodes = { [node] = true } })
+				if output and allowed(output) then
+					local s = score(output)
+					if not best_score or s > best_score then best, best_out, best_score = node, output, s end
+				end
+			end
+		end
+		return best, best_out
+	end
+	local function passive_phase()
+		if not req.passives then return false end
+		local improved = false
+		local points = math.max(0, math.floor(tonumber(req.points) or 0))
+		local depth_cap = math.max(1, math.min(tonumber(req.depth) or 6, 10))
+		if points > 0 and spend(points, depth_cap) > 0 then improved = true end
+		local respec = math.max(0, math.floor(tonumber(req.respec) or 0))
+		-- Refund the passives that give least, spend the points again, and
+		-- keep it only if the build comes out ahead; fewer if not.
+		local n = respec
+		while n > 0 and not time_up() do
+			local snapshot = spec:CreateUndoState()
+			local before_score, before_out, before_moves = current_score, current, #moves
+			local refunded = 0
+			for _ = 1, n do
+				local node, output = cheapest_leaf()
+				if not node then break end
+				spec:DeallocNode(node)
+				tree_changed = true
+				-- The search's standing while points are out.
+				moves[#moves + 1] = {
+					kind = "respec", text = "Refund " .. (node.dn or "?"),
+					change = { kind = "dealloc", node = tonumber(node.id) or node.id },
+					gain = gain_text(current, output), score_after = score(output),
+				}
+				current, current_score = output, score(output)
+				refunded = refunded + 1
+			end
+			if refunded == 0 then break end
+			respecing = true
+			spend(refunded, depth_cap)
+			respecing = false
+			if current_score > before_score + 1e-9 * math.max(1, math.abs(before_score)) then
+				improved = true
+				committed()
+				break
+			end
+			spec:RestoreUndoState(snapshot)
+			spec:BuildAllDependsAndPaths()
+			for i = #moves, before_moves + 1, -1 do moves[i] = nil end
+			current, current_score = before_out, before_score
+			n = math.floor(n / 2)
+		end
+		return improved
+	end
+
+	local ok, err = pcall(function()
+		local changed_tree = false
+		for round = 1, 3 do
+			if time_up() then break end
+			local g = gem_phase()
+			local i = item_phase()
+			local p = false
+			if round == 1 then p = passive_phase() changed_tree = p end
+			if not (g or i or p) then break end
+			if round > 1 and not (g or i) then break end
+		end
+	end)
+	-- Where the search ended up, by PoB's numbers, against the build.
+	local final = current
+	restore()
+	if not ok then error(err, 0) end
+	if stopped then
+		notes[#notes + 1] = "Stopped; this is the best found so far."
+	elseif out_of_time then
+		notes[#notes + 1] = "The time ran out; this is the best found so far."
+	end
+	facts.goal = goal
+	facts.before = before
+	facts.after = numbers(final)
+	facts.moves = moves
+	facts.lines = compare_lines(b, calcBase, final)
+	facts.tried = tried
+	facts.seconds = os.clock() - started
+	facts.out_of_time = out_of_time
+	facts.stopped = stopped
+	facts.notes = notes
+	return facts
+end
+
 reply({ ok = true, ready = true })
 for line in io.lines() do
 	local req = json.decode(line)

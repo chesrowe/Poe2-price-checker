@@ -22,6 +22,7 @@ mod items;
 mod look;
 mod market;
 mod menu;
+mod optimizer;
 mod panel;
 mod pob_config;
 mod preview;
@@ -213,6 +214,7 @@ struct MenuIds {
     items: MenuId,
     pob_tree: MenuId,
     build_win: MenuId,
+    optimizer: MenuId,
     settings: MenuId,
     reload: MenuId,
     logs: MenuId,
@@ -325,6 +327,13 @@ struct App {
     build_win_iconed: bool,
     build_win_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
     build_win_window: Placed,
+    /// The build optimizer's window, and its search (on a PoB helper of
+    /// its own, running with the window closed too).
+    optimizer: optimizer::Optimizer,
+    optimizer_run: Option<crate::pob_calc::OptimizeRun>,
+    optimizer_iconed: bool,
+    optimizer_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
+    optimizer_window: Placed,
     /// The latest checks' items by check id, newest last: an answer is
     /// recorded in Recent checks even when its panel has closed.
     checked_items: CheckedItems,
@@ -453,6 +462,7 @@ impl App {
                 items: none(),
                 pob_tree: none(),
                 build_win: none(),
+                optimizer: none(),
                 settings: none(),
                 reload: none(),
                 logs: none(),
@@ -543,6 +553,11 @@ impl App {
             build_win_iconed: false,
             build_win_build: None,
             build_win_window: Placed::default(),
+            optimizer: optimizer::Optimizer::new(),
+            optimizer_run: None,
+            optimizer_iconed: false,
+            optimizer_build: None,
+            optimizer_window: Placed::default(),
             checked_items: CheckedItems::default(),
             session,
             next_alert: 1,
@@ -1087,6 +1102,8 @@ impl App {
             self.pob_tree.open = !self.pob_tree.open;
         } else if *id == self.menu.build_win {
             self.build_win.open = !self.build_win.open;
+        } else if *id == self.menu.optimizer {
+            self.optimizer.open = !self.optimizer.open;
         }
     }
 
@@ -1397,6 +1414,18 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             trader::contents(ui, &mut self.trader, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
+                        if matches!(open.content, Content::Optimizer) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(optimizer::WINDOW_TITLE)
+                                    .strong()
+                                    .size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            optimizer::contents(ui, &mut self.optimizer, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::Build) {
@@ -2114,6 +2143,9 @@ impl eframe::App for App {
                 if id & build::BUILD != 0 {
                     self.build_win.set_answered(&answer);
                 }
+                if id & optimizer::OPTIMIZER != 0 {
+                    self.optimizer.edit_answered(&answer);
+                }
                 // The Character window shows the build as it now is.
                 self.sheet.build_changed();
                 self.calcs.build_changed();
@@ -2123,6 +2155,7 @@ impl eframe::App for App {
                 self.items.build_changed();
                 self.pob_tree.build_changed();
                 self.build_win.build_changed();
+                self.optimizer.build_changed();
                 // Done: the open panel compares again.
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id & !PLAN) {
                     match answer {
@@ -2139,6 +2172,8 @@ impl eframe::App for App {
             }
             if id & build::BUILD != 0 {
                 self.build_win.answered(id, answer);
+            } else if id & optimizer::OPTIMIZER != 0 {
+                self.optimizer.answered(id, answer);
             } else if id & tree::TREE != 0 {
                 self.pob_tree.answered(id, answer);
             } else if id & items::ITEMS != 0 {
@@ -2246,6 +2281,7 @@ impl eframe::App for App {
                     Content::Items => self.items.settled(),
                     Content::Tree => self.pob_tree.settled(),
                     Content::Build => self.build_win.settled(),
+                    Content::Optimizer => self.optimizer.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -2279,6 +2315,7 @@ impl eframe::App for App {
         self.show_items(&ctx);
         self.show_pob_tree(&ctx);
         self.show_build(&ctx);
+        self.show_optimizer(&ctx);
 
         self.show_settings(&ctx);
     }
@@ -3011,6 +3048,158 @@ impl App {
     /// The Build window, while open (in the panel for a harness run):
     /// asked again when the build is saved, switched or planned on; its
     /// changes go to the build's plan.
+    /// The build optimizer: its window while open (in the panel for a
+    /// harness run), and its search, which goes on with the window
+    /// closed: started, stopped, and its best so far taken in.
+    fn show_optimizer(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        self.optimizer.configure(&config);
+        if let Some(skill) = self.optimizer.picked_skill.take() {
+            self.change_config("the PoB skill", |c| c.pob_skill = skill.clone());
+        }
+        // What the search said.
+        if let Some(run) = &self.optimizer_run {
+            let mut done = false;
+            while let Ok(event) = run.events.try_recv() {
+                done |= matches!(event, crate::pob_calc::OptimizeEvent::Done(_));
+                if let crate::pob_calc::OptimizeEvent::Done(Err(e)) = &event {
+                    tracing::warn!(error = %e, "the build optimizer");
+                }
+                self.optimizer.event(event);
+            }
+            if done {
+                self.optimizer_run = None;
+            }
+        }
+        if self.optimizer.take_stop()
+            && let Some(run) = &self.optimizer_run
+        {
+            run.stop();
+        }
+        if let Some(ask) = self.optimizer.take_start() {
+            match (
+                self.pob.path().map(std::path::Path::to_owned),
+                &self.optimizer_run,
+            ) {
+                (Some(path), None) => {
+                    let waker = ctx.clone();
+                    let whose = self.optimizer.whose.clone();
+                    self.optimizer_run = Some(crate::pob_calc::OptimizeRun::start(
+                        config.pob_dir.clone(),
+                        self.paths.cache_dir.join("pob-calc"),
+                        path.clone(),
+                        config.pob_skill.clone(),
+                        ask,
+                        move || waker.request_repaint(),
+                    ));
+                    self.optimizer.started(path, whose);
+                }
+                (None, _) => self.optimizer.failed = Some("no Path of Building build".into()),
+                (_, Some(_)) => {}
+            }
+        }
+        for ask in self.optimizer.take_edits() {
+            if self.ask_plan(optimizer::OPTIMIZER, ask) {
+                self.optimizer.editing += 1;
+            } else {
+                self.optimizer.failed = Some("no Path of Building build".into());
+            }
+        }
+        self.optimizer.build_now = self.pob.path().map(std::path::Path::to_owned);
+        if !self.optimizer.open {
+            self.optimizer_iconed = false;
+        } else {
+            let build = self.pob.current(&config.pob_build);
+            match (build, self.pob.path().map(std::path::Path::to_owned)) {
+                (Some(b), Some(path)) => {
+                    self.optimizer.problem = None;
+                    let (whose, mismatch) = self.whose_build(&b, &path);
+                    self.optimizer.whose = Some(whose);
+                    self.optimizer.mismatch = mismatch;
+                    let now = Some((path, self.pob.saved()));
+                    if self.optimizer_build != now {
+                        let first = self.optimizer_build.is_none();
+                        self.optimizer_build = now;
+                        if !first {
+                            self.optimizer.build_changed();
+                        }
+                    }
+                    if self.optimizer.wants_info() {
+                        self.optimizer.refresh();
+                    }
+                }
+                _ => {
+                    self.optimizer.problem = Some(format!(
+                        "{}: play a character the app can import, save a build in Path of \
+                         Building, or name one in Settings (pob_build).",
+                        self.pob
+                            .problem
+                            .clone()
+                            .unwrap_or_else(|| "No Path of Building build".into())
+                    ));
+                }
+            }
+        }
+        let asks = self.optimizer.take_asks();
+        if !asks.is_empty() {
+            match self.optimizer_build.clone() {
+                Some((build, _)) => {
+                    for (id, ask) in asks {
+                        self.calc.ask(crate::pob_calc::Job {
+                            id,
+                            pob_dir: config.pob_dir.clone(),
+                            calc_dir: self.paths.cache_dir.join("pob-calc"),
+                            build: build.clone(),
+                            item: None,
+                            skill: config.pob_skill.clone(),
+                            trader: Some(ask),
+                        });
+                    }
+                }
+                None => {
+                    for (id, _) in asks {
+                        self.optimizer
+                            .answered(id, Err("no Path of Building build".into()));
+                    }
+                }
+            }
+        }
+        // A preview or harness run shows it in the panel.
+        if !self.optimizer.open || self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        let hold = optimizer::window(ctx, &mut self.optimizer);
+        let saved = [
+            config.optimizer_window_x,
+            config.optimizer_window_y,
+            config.optimizer_window_width,
+            config.optimizer_window_height,
+        ];
+        let min = points_to_pixels(ctx, optimizer::MIN_SIZE);
+        if let Some([x, y, w, h]) = self.optimizer_window.keep(
+            self.optimizer.open,
+            optimizer::WINDOW_TITLE,
+            saved,
+            hold,
+            min,
+        ) {
+            self.change_config("where the build optimizer is", |c| {
+                (c.optimizer_window_x, c.optimizer_window_y) = (x, y);
+                (c.optimizer_window_width, c.optimizer_window_height) = (w, h);
+            });
+        }
+        if self.optimizer_window.grabbed() {
+            ctx.request_repaint();
+        }
+        if let Some(window) = win::find(optimizer::WINDOW_TITLE) {
+            // A click in it leaves the game in front, with the keyboard.
+            win::set_styles(window, true);
+            if !self.optimizer_iconed {
+                self.optimizer_iconed = win::use_exe_icon(window);
+            }
+        }
+    }
+
     fn show_build(&mut self, ctx: &egui::Context) {
         let config = self.config();
         for change in self.build_win.take_sets() {
@@ -3676,6 +3865,7 @@ impl App {
                     menu::Entry::Items => (self.items.open, true, 0),
                     menu::Entry::Tree => (self.pob_tree.open, true, 0),
                     menu::Entry::Build => (self.build_win.open, true, 0),
+                    menu::Entry::Optimizer => (self.optimizer.open, true, 0),
                     menu::Entry::Trader => (self.trader.open, true, 0),
                     menu::Entry::Craft => (self.craft.open, true, 0),
                     menu::Entry::Settings => (self.settings.is_some(), true, 0),
@@ -3742,6 +3932,10 @@ impl App {
                     self.build_win.open = true;
                     Content::Build
                 }
+                menu::Entry::Optimizer => {
+                    self.optimizer.open = true;
+                    Content::Optimizer
+                }
                 menu::Entry::Settings => {
                     self.open_settings();
                     Content::Settings
@@ -3764,6 +3958,7 @@ impl App {
             menu::Entry::Items => self.items.open = !self.items.open,
             menu::Entry::Tree => self.pob_tree.open = !self.pob_tree.open,
             menu::Entry::Build => self.build_win.open = !self.build_win.open,
+            menu::Entry::Optimizer => self.optimizer.open = !self.optimizer.open,
             menu::Entry::Settings => self.open_settings(),
         }
     }
@@ -4350,6 +4545,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let items = MenuItem::new("Items (PoB)", true, None);
     let pob_tree = MenuItem::new("Passive tree and next passives (PoB)", true, None);
     let build_win = MenuItem::new("Build: notes, code, share (PoB)", true, None);
+    let optimizer = MenuItem::new("Build optimizer (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
@@ -4368,6 +4564,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         &items,
         &pob_tree,
         &build_win,
+        &optimizer,
         &trader,
         &settings,
         &reload,
@@ -4390,6 +4587,7 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
         items: items.id().clone(),
         pob_tree: pob_tree.id().clone(),
         build_win: build_win.id().clone(),
+        optimizer: optimizer.id().clone(),
         settings: settings.id().clone(),
         reload: reload.id().clone(),
         logs: logs.id().clone(),

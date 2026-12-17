@@ -103,6 +103,11 @@ pub struct Config {
     pub build_window_y: i32,
     pub build_window_width: i32,
     pub build_window_height: i32,
+    /// Where the build optimizer's window opens, and its size.
+    pub optimizer_window_x: i32,
+    pub optimizer_window_y: i32,
+    pub optimizer_window_width: i32,
+    pub optimizer_window_height: i32,
     /// Market at a glance's favourites: `Category:id` (`Ritual:omen-of-light`).
     pub market_favourites: Vec<String>,
     /// Flag a favourite whose price moved this many percent since last
@@ -149,6 +154,7 @@ pub struct Config {
     pub items_hotkey: String,
     pub pob_tree_hotkey: String,
     pub build_hotkey: String,
+    pub optimizer_hotkey: String,
     pub trader_hotkey: String,
     pub craft_hotkey: String,
     pub settings_hotkey: String,
@@ -231,6 +237,10 @@ impl Default for Config {
             build_window_y: 120,
             build_window_width: 0,
             build_window_height: 0,
+            optimizer_window_x: 800,
+            optimizer_window_y: 140,
+            optimizer_window_width: 0,
+            optimizer_window_height: 0,
             good_base_min: 10,
             market_favourites: Vec::new(),
             alert_move_pct: 15,
@@ -248,6 +258,7 @@ impl Default for Config {
             items_hotkey: String::new(),
             pob_tree_hotkey: String::new(),
             build_hotkey: String::new(),
+            optimizer_hotkey: String::new(),
             trader_hotkey: String::new(),
             craft_hotkey: String::new(),
             settings_hotkey: String::new(),
@@ -439,6 +450,16 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("build_window_height", ""),
     (
+        "optimizer_window_x",
+        "where the build optimizer's window opens (pixels); move it to change",
+    ),
+    ("optimizer_window_y", ""),
+    (
+        "optimizer_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("optimizer_window_height", ""),
+    (
         "market_favourites",
         "starred in Market at a glance (click a star there)",
     ),
@@ -482,6 +503,7 @@ const KEYS: &[(&str, &str)] = &[
     ("items_hotkey", "the Items window (PoB)"),
     ("pob_tree_hotkey", "the passive tree window (PoB)"),
     ("build_hotkey", "the Build window (PoB: notes, code, share)"),
+    ("optimizer_hotkey", "the build optimizer (PoB)"),
     ("trader_hotkey", "Trade for items (PoB)"),
     ("craft_hotkey", "the crafting simulator"),
     ("settings_hotkey", "the Settings"),
@@ -728,7 +750,7 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 12] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 13] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
@@ -739,6 +761,7 @@ impl Config {
             ("items_hotkey", &self.items_hotkey),
             ("pob_tree_hotkey", &self.pob_tree_hotkey),
             ("build_hotkey", &self.build_hotkey),
+            ("optimizer_hotkey", &self.optimizer_hotkey),
             ("trader_hotkey", &self.trader_hotkey),
             ("craft_hotkey", &self.craft_hotkey),
             ("settings_hotkey", &self.settings_hotkey),
@@ -912,6 +935,10 @@ mod tests {
             build_window_y: 140,
             build_window_width: 520,
             build_window_height: 560,
+            optimizer_window_x: 140,
+            optimizer_window_y: 150,
+            optimizer_window_width: 520,
+            optimizer_window_height: 700,
             good_base_min: 25,
             market_favourites: vec!["Ritual:omen-of-light".into()],
             alert_move_pct: 0,
@@ -929,6 +956,7 @@ mod tests {
             items_hotkey: "F2".into(),
             pob_tree_hotkey: "F1".into(),
             build_hotkey: "Ctrl+F1".into(),
+            optimizer_hotkey: "Ctrl+F2".into(),
             trader_hotkey: "F8".into(),
             craft_hotkey: "F9".into(),
             settings_hotkey: "Ctrl+Shift+S".into(),

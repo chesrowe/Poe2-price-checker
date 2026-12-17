@@ -36,6 +36,7 @@
 //!   "items",                          // the Items window, in the panel
 //!   "pob_tree",                       // the passive tree window, in the panel
 //!   "build_window",                   // the Build window (notes, code, share), in the panel
+//!   "optimizer",                      // the build optimizer's window, in the panel
 //!   "crafting",                       // the crafting simulator (no item yet), in the panel
 //!   {"client_log": ["Hero (Ranger) is now level 2"]},
 //!   {"pob_plan": {"kind": "level", "level": 1}},  // or "undo", "redo", "save", "drop"
@@ -236,6 +237,8 @@ pub enum Step {
     PobTree,
     /// The Build window, drawn in the panel.
     BuildWindow,
+    /// The build optimizer's window, drawn in the panel.
+    Optimizer,
     /// The crafting simulator with no item (to start from a base), drawn
     /// in the panel.
     Crafting,
@@ -1317,6 +1320,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Optimizer => {
+                app.optimizer.open = true;
+                app.open = Some(Open::new(0, None, Content::Optimizer, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::PobTree => {
                 app.pob_tree.open = true;
                 app.open = Some(Open::new(0, None, Content::Tree, self.anchor()));
@@ -2118,6 +2127,7 @@ fn ready(app: &App) -> bool {
         Content::Items => app.items.settled(),
         Content::Tree => app.pob_tree.settled(),
         Content::Build => app.build_win.settled(),
+        Content::Optimizer => app.optimizer.settled(),
         Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }
@@ -2191,6 +2201,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Items => json!({ "kind": "items" }),
             Content::Tree => json!({ "kind": "pob_tree" }),
             Content::Build => json!({ "kind": "build_window" }),
+            Content::Optimizer => json!({ "kind": "optimizer" }),
             Content::Settings => json!({ "kind": "settings" }),
             Content::Notice {
                 text, url, notes, ..
@@ -2312,6 +2323,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "items": app.items.state(),
         "pob_tree": app.pob_tree.state(),
         "build_window": app.build_win.state(),
+        "optimizer": app.optimizer.state(),
         // Whether the game's tooltip art is drawn (game_look, extracted).
         "game_look": { "art": app.look.is_some() },
         // The UI scale in place (1.0 = 100%).

@@ -1084,6 +1084,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       on poe.ninja each give a link that opens the build there; notes
       saved show in PoB's Notes tab.
 
+### Build optimizer
+
+- [ ] (Harness, `optimizer`) On the fixture build: goals and PoB's count
+      of unspent points; Start shows a best so far while it runs, Stop
+      keeps it, "Put in plan" makes the plan. Needs PoB.
+- [ ] On your own character: pick Poison DPS, Start, close the window, play
+      on; reopen it later and the search is still going (or done). Stop
+      keeps the best so far. "Put in plan", then the Character window shows
+      the same Poison DPS the optimizer said. The game stays smooth while
+      it runs (it uses one core).
+
 ### Support gems (the skill gem planner)
 
 - [ ] (Harness, `gems`) The Skills window lists support gems for the
