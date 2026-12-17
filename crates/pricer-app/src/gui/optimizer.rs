@@ -126,6 +126,8 @@ pub struct Optimizer {
     kept: Kept,
     /// The passive search's words.
     find: String,
+    /// The search's tree, for the tree window to show.
+    show_tree: Option<super::tree::Preview>,
 }
 
 impl Optimizer {
@@ -163,7 +165,13 @@ impl Optimizer {
             store: None,
             kept: Kept::default(),
             find: String::new(),
+            show_tree: None,
         }
+    }
+
+    /// The search's tree, to show in the passive tree window.
+    pub fn take_show_tree(&mut self) -> Option<super::tree::Preview> {
+        self.show_tree.take()
     }
 
     /// Where the window's settings are kept: read the first time.
@@ -517,6 +525,12 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
         }
         ui.checkbox(&mut o.ask.keep_resists, "Resistances may not drop");
         ui.checkbox(&mut o.ask.keep_speed, "Movement speed may not drop");
+        ui.checkbox(&mut o.ask.keep_mana, "Mana may not run out sooner")
+            .on_hover_text(
+                "Attacking nonstop with the skill (its cost against mana regeneration, \
+                 leech and gains on hit): if your mana keeps up it must still, and if \
+                 not it may not run dry sooner",
+            );
         ui.checkbox(
             &mut o.ask.higher_level,
             "Try gems and uniques above the character's level",
@@ -732,6 +746,24 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 .extend(best.changes().into_iter().map(TraderAsk::Edit));
             o.put_in = true;
             o.failed = None;
+        }
+        if !best.tree_alloc.is_empty()
+            && ui
+                .button("Show on tree")
+                .on_hover_text(
+                    "Open the passive tree with this search's passives (what to take in \
+                     green, to refund in red), to copy in game; your build stays as it is",
+                )
+                .clicked()
+        {
+            o.show_tree = Some(super::tree::Preview {
+                alloc: best.tree_alloc.iter().copied().collect(),
+                what: format!(
+                    "the optimizer's tree ({})",
+                    best.goal_label(best.goal.as_deref().unwrap_or("damage"))
+                ),
+                fitted: false,
+            });
         }
         if o.editing > 0 {
             ui.spinner();

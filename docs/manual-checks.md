@@ -1118,6 +1118,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       dearer is picked. Add the stealth movement speed passives: a search
       with refunds never refunds them. Close and reopen the app: the list
       and the budget are still there.
+- [ ] On your own character: the summary's "Mana attacking nonstop" line
+      is about how long you can keep attacking in game; with "Mana may not
+      run out sooner" ticked the after is no shorter than the before.
+- [ ] (Harness, `optimizer`) "Show on tree" shows the search's tree in the
+      passive tree window; "Back to your build" shows the build's again.
+- [ ] On your own character: after a search with refunds, "Show on tree"
+      rings the passives to take in green and to refund in red, matching
+      the moves listed; clicking a passive there changes nothing. Put it
+      beside the game's tree and copy it.
 
 ### Support gems (the skill gem planner)
 

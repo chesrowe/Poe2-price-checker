@@ -40,6 +40,10 @@ pub struct OptimizeRequest {
     /// Movement speed may not drop.
     #[serde(default = "yes")]
     pub keep_speed: bool,
+    /// Mana while attacking nonstop: if it keeps up it must still, and
+    /// if not the pool may not run dry sooner.
+    #[serde(default = "yes")]
+    pub keep_mana: bool,
     /// Gems and uniques above the character's level are tried too.
     pub higher_level: bool,
     /// Stop after this long, in seconds (0: when nothing gains, or when
@@ -72,6 +76,7 @@ impl Default for OptimizeRequest {
             keep: 0.9,
             keep_resists: true,
             keep_speed: true,
+            keep_mana: true,
             higher_level: false,
             seconds: 0,
             prices: BTreeMap::new(),
@@ -173,6 +178,10 @@ pub struct OptimizeInfo {
     /// ones the build must always have.
     #[serde(default)]
     pub passives: Vec<PassiveChoice>,
+    /// The passives allocated at the end of the search (none for the
+    /// facts, or while it runs), as the tree window shows a build's.
+    #[serde(default)]
+    pub tree_alloc: Vec<u32>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -305,6 +314,24 @@ pub struct Numbers {
     pub lightning: Option<f64>,
     #[serde(default, rename = "ChaosResist")]
     pub chaos: Option<f64>,
+    /// Mana per second while attacking nonstop: regeneration, leech and
+    /// gains on hit, less the skill's cost.
+    #[serde(default)]
+    pub mana_net: Option<f64>,
+    /// How long the mana lasts attacking nonstop (none: it keeps up).
+    #[serde(default)]
+    pub mana_seconds: Option<f64>,
+}
+
+impl Numbers {
+    /// `keeps up (+2.1/s)`, `lasts 14s (-3.5/s)`.
+    pub fn mana_text(&self) -> Option<String> {
+        let net = self.mana_net?;
+        Some(match self.mana_seconds {
+            Some(s) => format!("lasts {s:.0}s ({net:+.1}/s)"),
+            None => format!("keeps up ({net:+.1}/s)"),
+        })
+    }
 }
 
 /// One change the search made.
@@ -396,7 +423,7 @@ impl OptimizeInfo {
                 pct(ehp(b), ehp(a))
             )
         };
-        match goal.as_str() {
+        let mut lines = match goal.as_str() {
             "damage" => vec![dps_line(), ehp_line()],
             "defence" => vec![ehp_line(), dps_line()],
             "both" => vec![dps_line(), ehp_line()],
@@ -411,7 +438,11 @@ impl OptimizeInfo {
                 dps_line(),
                 ehp_line(),
             ],
+        };
+        if let (Some(mb), Some(ma)) = (b.mana_text(), a.mana_text()) {
+            lines.push(format!("Mana attacking nonstop: {mb}, then {ma}"));
         }
+        lines
     }
 
     /// What the uniques picked cost, added (those with a price), and how
@@ -521,6 +552,20 @@ mod tests {
         assert_eq!(t("+0.0 Ignite DPS (+2611.5%)"), None);
         assert_eq!(t("-0.0 Ignite DPS"), None);
         assert_eq!(t("+1,234 Armour").as_deref(), Some("+1,234 Armour"));
+    }
+
+    #[test]
+    fn the_mana_while_attacking_reads_plainly() {
+        let mut info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
+        let b = info.before.as_mut().unwrap();
+        b.mana_net = Some(2.14);
+        let a = info.after.as_mut().unwrap();
+        a.mana_net = Some(-3.5);
+        a.mana_seconds = Some(14.2);
+        assert_eq!(
+            info.summary().last().unwrap(),
+            "Mana attacking nonstop: keeps up (+2.1/s), then lasts 14s (-3.5/s)"
+        );
     }
 
     #[test]

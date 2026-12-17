@@ -3115,6 +3115,10 @@ impl App {
                 (_, Some(_)) => {}
             }
         }
+        if let Some(preview) = self.optimizer.take_show_tree() {
+            self.pob_tree.preview = Some(preview);
+            self.pob_tree.open = true;
+        }
         if self.optimizer.take_prices_ask() {
             self.worker.unique_prices();
         }

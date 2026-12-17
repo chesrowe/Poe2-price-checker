@@ -870,7 +870,9 @@ database for each slot, a weapon only of the kind you hold) and passives
 passives it may refund to spend elsewhere). Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
-it), and for a damage goal
+it), nor may your mana run out sooner while attacking nonstop with the
+skill (its cost against regeneration, leech and gains on hit; the summary
+says how long it lasts, before and after), and for a damage goal
 it keeps at least 90% of your EHP (the slider; the other way round for a
 defence goal). Gems and uniques above your level are left out unless
 ticked. Press Start: the search runs on a Path of Building of its own, so
@@ -885,7 +887,12 @@ to" and set a price to try only uniques poe.ninja prices at that or less
 find a passive by words in its name or text ("movement speed stealth") and
 add it; the search never refunds it, and takes it first (with the way to
 it) if it isn't allocated yet, whatever it adds. The list is kept for each
-build, and the budget too (`<cache>/pob-calc/optimizer.json`). Optional
+build, and the budget too (`<cache>/pob-calc/optimizer.json`). "Show on
+tree" opens the passive tree window with the search's tree in place of
+your build's: passives to take ringed in green, to refund in red, and
+listed by name above it, to copy in game with the window beside the game's
+tree. Nothing is planned or saved; "Back to your build" shows your own
+tree again. Optional
 hotkey: `optimizer_hotkey`.
 
 The command line does the same without the overlay, on any system (a
