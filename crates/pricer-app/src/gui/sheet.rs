@@ -279,7 +279,7 @@ pub fn window(ctx: &egui::Context, s: &mut Sheet) -> Option<super::title_bar::Ho
 
 /// PoB's coloured text, as one label (`^7`, white in PoB, is the
 /// ordinary text colour here).
-fn coloured(ui: &Ui, text: &str) -> egui::text::LayoutJob {
+pub(super) fn coloured(ui: &Ui, text: &str) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     let normal = ui.visuals().text_color();
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -298,7 +298,7 @@ fn coloured(ui: &Ui, text: &str) -> egui::text::LayoutJob {
 
 /// PoB's breakdown of a stat, as its own hover shows it: the formula's
 /// lines, then each table (modifiers and where each comes from).
-fn breakdown_tip(ui: &mut Ui, b: Option<&Result<Breakdown, String>>) {
+pub(super) fn breakdown_tip(ui: &mut Ui, b: Option<&Result<Breakdown, String>>) {
     let b = match b {
         None => {
             ui.horizontal(|ui| {

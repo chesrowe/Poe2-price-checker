@@ -173,6 +173,79 @@ impl Breakdown {
     }
 }
 
+/// PoB's Calcs tab: the helper's answer to `calcs`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CalcsInfo {
+    #[serde(flatten)]
+    pub build: CalcBuild,
+    /// The sections that apply to the skill, in PoB's order.
+    #[serde(default)]
+    pub sections: Vec<CalcSection>,
+    #[serde(default)]
+    pub edits: Edits,
+}
+
+/// A box of the Calcs tab (Skill Hit Damage, Life, Resists...).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CalcSection {
+    #[serde(default)]
+    pub id: String,
+    /// PoB's column: 1 offence, 2 pools and attributes, 3 defences.
+    #[serde(default)]
+    pub group: u32,
+    /// Its border's colour (a PoB colour code).
+    #[serde(default)]
+    pub colour: Option<String>,
+    #[serde(default)]
+    pub subsections: Vec<CalcSub>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CalcSub {
+    #[serde(default)]
+    pub label: String,
+    /// The headline beside the label (`93.7 DPS`).
+    #[serde(default)]
+    pub extra: Option<String>,
+    /// PoB shows it folded at first.
+    #[serde(default)]
+    pub collapsed: bool,
+    #[serde(default)]
+    pub rows: Vec<CalcRow>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CalcRow {
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub colour: Option<String>,
+    #[serde(default)]
+    pub cells: Vec<CalcCell>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CalcCell {
+    #[serde(default)]
+    pub text: String,
+    /// Where it sits (section, subsection, row, cell), to ask for its
+    /// breakdown; `None` for an empty cell.
+    #[serde(default)]
+    pub at: Option<[u32; 4]>,
+    /// PoB has a breakdown for it.
+    #[serde(default)]
+    pub breakdown: bool,
+}
+
+impl CalcSection {
+    /// `Skill Hit Damage`: its first subsection's label.
+    pub fn title(&self) -> &str {
+        self.subsections
+            .first()
+            .map_or(self.id.as_str(), |s| s.label.as_str())
+    }
+}
+
 /// A run of text in one colour.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
@@ -331,6 +404,25 @@ mod tests {
                 "60 | Item | Grim Grasp, Cultist Gauntlets"
             ]
         );
+    }
+
+    #[test]
+    fn the_calcs_tab_is_read() {
+        let v = serde_json::json!({
+            "ok": true, "skill": "Crossbow Shot",
+            "sections": [{"id": "Life", "group": 2, "colour": "^xE05030", "subsections": [
+                {"label": "Life", "extra": "1,331/1,331", "rows": [
+                    {"label": "Total Base", "cells": [{"text": "1,268", "at": [19, 1, 3, 1], "breakdown": true}]},
+                    {"label": "Added", "cells": [{"text": ""}]}
+                ]}
+            ]}]
+        });
+        let info: CalcsInfo = serde_json::from_value(v).unwrap();
+        let s = &info.sections[0];
+        assert_eq!(s.title(), "Life");
+        assert_eq!(s.subsections[0].rows[0].cells[0].at, Some([19, 1, 3, 1]));
+        assert!(s.subsections[0].rows[0].cells[0].breakdown);
+        assert_eq!(s.subsections[0].rows[1].cells[0].at, None);
     }
 
     #[test]

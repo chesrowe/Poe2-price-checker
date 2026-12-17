@@ -1195,26 +1195,9 @@ function ops.stats(req)
 	})
 end
 
--- PoB's breakdown of one sidebar stat (what hovering it in PoB shows,
--- from its Calcs tab): text lines (formulas) and tables (the modifiers
--- and their sources, gear slots, damage types), as PoB's
--- CalcBreakdownControl lays them out. Colour codes are left in.
-function ops.breakdown(req)
-	local b = build()
-	pick_main(b, main_asked(req))
-	local actor = req.actor or "player"
-	local line
-	for _, r in ipairs(sidebar_rows(b)) do
-		if r.key == req.key and r.actor == actor then
-			line = r.row
-			break
-		end
-	end
-	if not line then error("PoB's sidebar has no " .. tostring(req.key), 0) end
-	local data = b:GetSidebarBreakdown(req.key, line.modNames, line.ignoredSections, actor)
-	local control = b.controls.breakdown
-	control.sourceData = nil
-	control:SetBreakdownData(data, true, actor)
+-- A breakdown control's sections, as PoB lays them out: text lines, and
+-- tables with the columns some row has text in.
+local function breakdown_sections(control)
 	local sections = setmetatable({}, { __jsontype = "array" })
 	for _, section in ipairs(control.shown and control.sectionList or {}) do
 		if section.type == "TEXT" then
@@ -1252,6 +1235,30 @@ function ops.breakdown(req)
 			}
 		end
 	end
+	return sections
+end
+
+-- PoB's breakdown of one sidebar stat (what hovering it in PoB shows,
+-- from its Calcs tab): text lines (formulas) and tables (the modifiers
+-- and their sources, gear slots, damage types), as PoB's
+-- CalcBreakdownControl lays them out. Colour codes are left in.
+function ops.breakdown(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local actor = req.actor or "player"
+	local line
+	for _, r in ipairs(sidebar_rows(b)) do
+		if r.key == req.key and r.actor == actor then
+			line = r.row
+			break
+		end
+	end
+	if not line then error("PoB's sidebar has no " .. tostring(req.key), 0) end
+	local data = b:GetSidebarBreakdown(req.key, line.modNames, line.ignoredSections, actor)
+	local control = b.controls.breakdown
+	control.sourceData = nil
+	control:SetBreakdownData(data, true, actor)
+	local sections = breakdown_sections(control)
 	control:SetBreakdownData()
 	return {
 		ok = true,
@@ -1261,6 +1268,105 @@ function ops.breakdown(req)
 		value = line[2] and tostring(line[2]) or nil,
 		sections = sections,
 	}
+end
+
+-- The Calcs tab works out the skill it shows (its own pick, apart from
+-- the sidebar's): made the main skill's, as the app has one skill.
+local function calcs_follow_main(b)
+	local tab = b.calcsTab
+	local group = (b.skillsTab.socketGroupList or {})[tonumber(b.mainSocketGroup) or 1]
+	local changed = false
+	if tab.input.skill_number ~= b.mainSocketGroup then
+		tab.input.skill_number = b.mainSocketGroup
+		changed = true
+	end
+	if group and group.mainActiveSkillCalcs ~= group.mainActiveSkill then
+		group.mainActiveSkillCalcs = group.mainActiveSkill
+		changed = true
+	end
+	if changed then
+		b.buildFlag = true
+		runCallback("OnFrame")
+	end
+end
+
+-- PoB's Calcs tab: each section (Skill Hit Damage, Life, Resists...)
+-- with its rows and cells as PoB formats them (formatCalcStr), the
+-- sections and rows that don't apply to the skill left out as PoB does
+-- (CheckFlag). A cell with a breakdown is named by where it sits, for
+-- `calc_breakdown`. Colour codes are left in.
+function ops.calcs(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	calcs_follow_main(b)
+	local tab = b.calcsTab
+	local actor = tab.input.showMinion and tab.calcsEnv.minion or tab.calcsEnv.player
+	local sections = setmetatable({}, { __jsontype = "array" })
+	for si, section in ipairs(tab.sectionList) do
+		if not section.hasControls and tab:CheckFlag(section) then
+			local subs = setmetatable({}, { __jsontype = "array" })
+			for ssi, sub in ipairs(section.subSection) do
+				local rows = setmetatable({}, { __jsontype = "array" })
+				for ri, row in ipairs(sub.data) do
+					if tab:CheckFlag(row) then
+						local cells = setmetatable({}, { __jsontype = "array" })
+						for ci, col in ipairs(row) do
+							if col.format and tab:CheckFlag(col) then
+								local ok, text = pcall(formatCalcStr, col.format, actor, col)
+								cells[#cells + 1] = {
+									text = ok and tostring(text) or "?",
+									at = { si, ssi, ri, ci },
+									breakdown = (col[1] ~= nil) or nil,
+								}
+							else
+								cells[#cells + 1] = { text = "" }
+							end
+						end
+						rows[#rows + 1] = { label = row.label, colour = row.color, cells = cells }
+					end
+				end
+				local extra
+				if sub.data.extra then
+					local ok, text = pcall(formatCalcStr, sub.data.extra, actor)
+					extra = ok and tostring(text) or nil
+				end
+				if #rows > 0 then
+					subs[#subs + 1] = {
+						label = sub.label, extra = extra,
+						collapsed = sub.defaultCollapsed or nil, rows = rows,
+					}
+				end
+			end
+			if #subs > 0 then
+				sections[#sections + 1] = {
+					id = section.id, group = section.group,
+					colour = type(section.colour) == "string" and section.colour or nil,
+					subsections = subs,
+				}
+			end
+		end
+	end
+	return build_facts(b, { ok = true, sections = sections, edits = edit_state() })
+end
+
+-- PoB's breakdown of a Calcs tab cell (by where it sits: section,
+-- subsection, row, cell, as `calcs` names it): what hovering it shows.
+function ops.calc_breakdown(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	calcs_follow_main(b)
+	local at = req.at or {}
+	local section = b.calcsTab.sectionList[tonumber(at[1]) or 0]
+	local sub = section and section.subSection[tonumber(at[2]) or 0]
+	local row = sub and sub.data[tonumber(at[3]) or 0]
+	local col = row and row[tonumber(at[4]) or 0]
+	if not col or not col.format then error("the Calcs tab has no such cell", 0) end
+	local control = b.calcsTab.controls.breakdown
+	control.sourceData = nil
+	control:SetBreakdownData(col, true)
+	local sections = breakdown_sections(control)
+	control:SetBreakdownData()
+	return { ok = true, label = row.label, sections = sections }
 end
 
 -- The next passive points: each passive the tree can reach within a few
