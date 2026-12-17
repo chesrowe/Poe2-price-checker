@@ -16,7 +16,7 @@ const FILE: &str = "data.json";
 
 /// Bumped when the way a table is read changes: the cache is read again
 /// from the game's files then, not only after a patch.
-const LAYOUT: &str = "3";
+const LAYOUT: &str = "4";
 
 /// What `data.json` holds: the tables, and which install and index they
 /// came from.
@@ -89,11 +89,46 @@ pub fn apply(data: &GameData) {
     }
 }
 
+/// Where Path of Building's helper finds the anoints (its settings folder,
+/// `<cache>/pob-calc`): the game's recipes, as PoB's 1.0 tree has none.
+pub fn anoints_file(calc_dir: &Path) -> PathBuf {
+    calc_dir.join("anoints.json")
+}
+
+/// Puts the anoints where PoB's helper reads them: each notable's id (its
+/// `stringId` in PoB's tree) and its three emotions, the first recipe for
+/// a notable kept. Written only when they changed.
+fn keep_anoints(data: &GameData, cache_dir: &Path) -> Result<()> {
+    if let Some(e) = &data.anoint_error {
+        tracing::warn!(error = %e, "no anoints from the game's tables");
+    }
+    if data.anoints.is_empty() {
+        return Ok(());
+    }
+    let mut by_node = serde_json::Map::new();
+    for a in &data.anoints {
+        by_node
+            .entry(a.node.clone())
+            .or_insert_with(|| serde_json::json!(a.emotions));
+    }
+    let bytes = serde_json::to_vec(&by_node)?;
+    let dir = cache_dir.join("pob-calc");
+    let path = anoints_file(&dir);
+    if std::fs::read(&path).ok().as_deref() == Some(bytes.as_slice()) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    icons::write_atomically(&path, &bytes)
+}
+
 /// Loads and applies the tables, or says why not: without them, routing
 /// goes by item names as before and the log shows area ids.
 pub fn load_and_apply(game_dir: &str, cache_dir: &Path) -> Option<GameData> {
     match load(game_dir, cache_dir) {
         Ok(loaded) => {
+            if let Err(e) = keep_anoints(&loaded.data, cache_dir) {
+                tracing::warn!(error = %e, "the anoints aren't kept for Path of Building");
+            }
             if loaded.extracted {
                 tracing::info!(
                     areas = loaded.data.areas.len(),

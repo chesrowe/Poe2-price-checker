@@ -83,6 +83,23 @@ fn the_data_tables_read_with_their_layouts() {
         .find(|i| i.name == "Crimson Iron")
         .unwrap();
     println!("Crimson Iron: {} / {}", iron.category, iron.subcategory);
+    // Anoints: three emotions to a notable.
+    assert_eq!(data.anoint_error, None);
+    println!("{} anoints", data.anoints.len());
+    for a in data.anoints.iter().take(5) {
+        println!("  {}: {:?}", a.node, a.emotions);
+    }
+    let mut emotions: Vec<&str> = data
+        .anoints
+        .iter()
+        .flat_map(|a| a.emotions.iter().map(String::as_str))
+        .collect();
+    emotions.sort_unstable();
+    emotions.dedup();
+    println!("emotions: {emotions:?}");
+    if let Some(a) = data.anoints.iter().find(|a| a.node == "ailments38") {
+        println!("ailments38 (Fast Acting Toxins in PoB): {:?}", a.emotions);
+    }
     // Gems' pictures: the same as EE2's where it has one.
     let gems = pricer_bundle::tables::gem_art(
         &dat(&files, pricer_bundle::tables::BASE_ITEMS),

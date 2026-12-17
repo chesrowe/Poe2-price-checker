@@ -870,7 +870,12 @@ Path of Building's list" offers PoB's prefixes, suffixes, essences,
 desecrated and rune-influenced mods for the item, found by words; Add puts
 one into the text. A unique with variants gets PoB's variant list, and the item's
 sockets (as many as its base can have, + and -) each pick a rune, soul
-core or idol from PoB's list for that item. Each
+core or idol from PoB's list for that item. An amulet gets "Anoint": what
+it's anointed with ("Take off" removes it), and every notable an anoint
+can give, with its three Distilled Emotions, found by words in its name,
+lines or emotions; pick one to write PoB's "Allocates" line in. PoB's 1.0
+data has no anoint recipes, so the app reads the game's own from its
+files (the game must be installed). Each
 change is a plan, as in the Skills window: every PoB number in the app
 shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 
@@ -913,7 +918,9 @@ changes that give the most of what you pick: the skill's damage, defence
 poison and the like are offered even before the build has any). Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
-database for each slot, a weapon only of the kind you hold) and passives
+database for each slot, a weapon only of the kind you hold), anoints
+(every notable the game's recipes give, on your amulet; the step names
+the three emotions) and passives
 (points to spend, PoB's count of your unspent ones to start with, and
 passives it may refund to spend elsewhere). Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay

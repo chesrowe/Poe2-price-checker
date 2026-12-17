@@ -1106,6 +1106,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `items_sockets`) On the fixture build: PoB gives the
       gloves' socket limit; + adds an empty socket, - takes it away; Save
       plans it, Drop plan takes it back. Needs PoB.
+- [ ] (Harness, `items_anoint`) On the fixture build: gloves can't be
+      anointed; retyped as a Crimson Amulet they can, with the game's
+      recipes; Flamekeeper picked writes "Allocates Flamekeeper", Take off
+      removes it; Save plans it, Drop plan takes it back. Needs PoB and
+      the game.
+- [ ] On your own character: your amulet's anoint shows in the editor; a
+      notable's three emotions match the game's anointing window; the
+      optimizer with only Anoints ticked names an anoint and Put in plan
+      gives the DPS it said.
 - [ ] On your own character: a worn item's runes show in its sockets; a
       rune picked changes Save's tooltip as PoB's Items tab does; a
       unique's variant picked changes its lines.

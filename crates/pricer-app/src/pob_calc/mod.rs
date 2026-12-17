@@ -33,7 +33,7 @@ use pricer_core::pob::{
     CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, NewItem, NotesInfo, SkillAt,
 };
 use pricer_core::pob_config::ConfigInfo;
-use pricer_core::pob_items::{ItemDb, ItemMods, ItemRunes, ItemsInfo};
+use pricer_core::pob_items::{ItemAnoints, ItemDb, ItemMods, ItemRunes, ItemsInfo};
 use pricer_core::pob_skills::SkillsInfo;
 use pricer_core::pob_tree::{NodeTip, TreeAlloc, TreeLayout};
 use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
@@ -154,6 +154,7 @@ pub fn host(dir: &Path) -> Result<()> {
     let lua = unsafe { mlua::Lua::unsafe_new_with(libs, mlua::LuaOptions::new()) };
     native::install(&lua).map_err(|e| anyhow!("the native helpers: {e}"))?;
     install_patches(&lua).map_err(|e| anyhow!("the patches: {e}"))?;
+    install_anoints(&lua).map_err(|e| anyhow!("the anoints: {e}"))?;
     lua.load(DRIVER)
         .set_name("=poe2-pricer-driver")
         .exec()
@@ -173,6 +174,21 @@ fn install_patches(lua: &mlua::Lua) -> mlua::Result<()> {
     lua.globals().set("POE2_PRICER_PATCHES", list)?;
     let off = std::env::var(PATCHES_OFF_VAR).unwrap_or_default();
     lua.globals().set("POE2_PRICER_PATCHES_OFF", off)
+}
+
+/// `POE2_PRICER_ANOINTS_JSON()`: the game's anoints as the app keeps them
+/// (`{"ailments38": ["Paranoia", "Greed", "Isolation"], ...}`), read when
+/// the driver first asks (the app may write them after the helper
+/// started); `nil` while there are none.
+fn install_anoints(lua: &mlua::Lua) -> mlua::Result<()> {
+    let read = lua.create_function(|_, ()| {
+        let Some(dir) = std::env::var_os("POE2_PRICER_CALC_DIR") else {
+            return Ok(None);
+        };
+        let path = crate::game_data::anoints_file(Path::new(&dir));
+        Ok(std::fs::read_to_string(path).ok())
+    })?;
+    lua.globals().set("POE2_PRICER_ANOINTS_JSON", read)
 }
 
 /// The helper's environment variable naming the patches turned off.
@@ -710,6 +726,26 @@ impl Calc {
     pub fn item_runes(&mut self, item: &str) -> Result<ItemRunes> {
         let v = self.ask(json!({ "op": "item_runes", "item": item }), COMPARE_TIMEOUT)?;
         serde_json::from_value(v).context("PoB's runes for the item")
+    }
+
+    /// What the item can be anointed with (the game's recipes on PoB's
+    /// tree), and what it's anointed with now.
+    pub fn item_anoints(&mut self, item: &str) -> Result<ItemAnoints> {
+        let v = self.ask(
+            json!({ "op": "item_anoints", "item": item }),
+            COMPARE_TIMEOUT,
+        )?;
+        serde_json::from_value(v).context("the anoints for the item")
+    }
+
+    /// The item's text anointed with a notable, as PoB's "Anoint..." makes
+    /// it (its first enchant replaced); `None` takes the anoint off.
+    pub fn item_anoint(&mut self, item: &str, notable: Option<&str>) -> Result<String> {
+        let v = self.ask(
+            json!({ "op": "item_anoint", "item": item, "notable": notable }),
+            COMPARE_TIMEOUT,
+        )?;
+        serde_json::from_value(v["text"].clone()).context("the item's text")
     }
 
     /// The item's text with one of those mods added (by source and id), as
@@ -1332,6 +1368,10 @@ fn run_trader(
         TraderAsk::ItemMods { item } => c.item_mods(item).map(TraderAnswer::ItemMods),
         TraderAsk::ItemRunes { item } => c.item_runes(item).map(TraderAnswer::ItemRunes),
         TraderAsk::RewriteItem { item } => c.item_text(item).map(TraderAnswer::ItemText),
+        TraderAsk::ItemAnoints { item } => c.item_anoints(item).map(TraderAnswer::ItemAnoints),
+        TraderAsk::AnointItem { item, notable } => c
+            .item_anoint(item, notable.as_deref())
+            .map(TraderAnswer::ItemText),
         TraderAsk::AddItemMod { item, source, id } => {
             c.item_add_mod(item, source, id).map(TraderAnswer::ItemText)
         }
@@ -1518,6 +1558,15 @@ pub enum TraderAsk {
     RewriteItem {
         item: String,
     },
+    /// What the item can be anointed with.
+    ItemAnoints {
+        item: String,
+    },
+    /// The item's text anointed with a notable (`None`: the anoint off).
+    AnointItem {
+        item: String,
+        notable: Option<String>,
+    },
     /// The item's text with one of those mods added.
     AddItemMod {
         item: String,
@@ -1581,6 +1630,8 @@ impl TraderAsk {
             | TraderAsk::ItemMods { .. }
             | TraderAsk::ItemRunes { .. }
             | TraderAsk::RewriteItem { .. }
+            | TraderAsk::ItemAnoints { .. }
+            | TraderAsk::AnointItem { .. }
             | TraderAsk::AddItemMod { .. } => "Items",
             TraderAsk::Notes | TraderAsk::BuildCode => "Build",
             TraderAsk::Tree | TraderAsk::TreeAlloc | TraderAsk::NodeTooltip { .. } => {
@@ -1615,6 +1666,7 @@ pub enum TraderAnswer {
     NewItemTooltip(Vec<String>),
     ItemMods(ItemMods),
     ItemRunes(ItemRunes),
+    ItemAnoints(ItemAnoints),
     /// An item's text, as PoB writes it.
     ItemText(String),
     Notes(NotesInfo),
@@ -2120,6 +2172,90 @@ mod tests {
             }
         };
         assert!(stopped && done.stopped, "{:?}", done.notes);
+    }
+
+    /// The optimizer's anoints on PoB's own source: with recipes for every
+    /// notable, it anoints the amulet worn, and the edit it gives makes the
+    /// same numbers in the plan.
+    #[test]
+    #[ignore]
+    fn the_optimizer_anoints_the_amulet() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let calc_dir = cache.path().join("pob-calc");
+        std::fs::create_dir_all(&calc_dir).unwrap();
+        // A recipe for every node of PoB's tree (only notables are offered).
+        let tree =
+            std::fs::read_to_string(Path::new(&dir).join("src/TreeData/1_0/tree.lua")).unwrap();
+        let recipes: serde_json::Map<String, Value> = tree
+            .split("stringId=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split_once('"').map(|(id, _)| id.to_owned()))
+            .map(|id| (id, json!(["Ire", "Guilt", "Greed"])))
+            .collect();
+        assert!(recipes.len() > 1000, "{}", recipes.len());
+        std::fs::write(
+            crate::game_data::anoints_file(&calc_dir),
+            serde_json::to_vec(&recipes).unwrap(),
+        )
+        .unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &calc_dir).unwrap();
+        calc.load(&build).unwrap();
+        let amulet = "Rarity: RARE\nDoom Charm\nCrimson Amulet\n--------\nItem Level: 80\n--------\n+50 to maximum Life\n";
+        let worn = calc
+            .edit(
+                &Change::AddItem {
+                    item: NewItem::Text {
+                        item: amulet.into(),
+                    },
+                    wear: true,
+                    slot: Some("Amulet".into()),
+                },
+                None,
+            )
+            .unwrap();
+        let before = worn.build.dps.unwrap();
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            passives: false,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        assert_eq!(info.moves.len(), 1, "{:?}", info.moves);
+        let m = &info.moves[0];
+        assert_eq!(m.kind, "anoint");
+        assert_eq!(m.kind_label(), "Anoint");
+        assert!(
+            m.text
+                .starts_with("Anoint Doom Charm, Crimson Amulet with "),
+            "{}",
+            m.text
+        );
+        let Change::EditItem { item, .. } = &m.change else {
+            panic!("{:?}", m.change)
+        };
+        assert!(item.contains("Allocates "), "{item}");
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        assert!(after > before, "{after} vs {before}");
+        let planned = calc.edit(&m.change, None).unwrap().build.dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+        // Anointed now: the same notable isn't tried again.
+        let again = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        assert!(
+            again.moves.iter().all(|n| n.text != m.text),
+            "{:?}",
+            again.moves
+        );
     }
 
     /// The optimizer on PoB's own source: a unique over the budget (or
@@ -2921,6 +3057,83 @@ mod tests {
         let items = calc.items(None).unwrap();
         assert!(!items.items.iter().any(|i| i.id == 11));
         assert_eq!(items.worn_in(11), None);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_anoints_with_the_games_recipes() {
+        use pricer_core::pob::NewItem;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let a = builds.path().join("A.xml");
+        std::fs::copy(&fixture, &a).unwrap();
+        let amulet = "Rarity: RARE\nDoom Charm\nCrimson Amulet\n--------\nItem Level: 80\n--------\n+50 to maximum Life\n";
+
+        // No recipes yet: nothing to anoint with, and it says so.
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&a).unwrap();
+        let none = calc.item_anoints(amulet).unwrap();
+        assert!(
+            none.anointable && !none.recipes && none.notables.is_empty(),
+            "{none:?}"
+        );
+        // The game's recipes, as the app keeps them: read when first asked,
+        // even after the helper started.
+        std::fs::write(
+            crate::game_data::anoints_file(cache.path()),
+            r#"{"ailments38": ["Paranoia", "Greed", "Isolation"], "no_such_node": ["Ire", "Ire", "Ire"]}"#,
+        )
+        .unwrap();
+        drop(calc);
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&a).unwrap();
+        let info = calc.item_anoints(amulet).unwrap();
+        assert!(info.recipes, "{info:?}");
+        assert_eq!(info.notables.len(), 1, "{info:?}");
+        let toxins = &info.notables[0];
+        assert_eq!(toxins.name, "Fast Acting Toxins");
+        assert_eq!(toxins.emotions, ["Paranoia", "Greed", "Isolation"]);
+        assert!(toxins.matches("ailments faster"), "{toxins:?}");
+        assert!(info.current.is_empty());
+
+        // Anointed: PoB's line, which its calculation reads as the passive.
+        let anointed = calc
+            .item_anoint(amulet, Some("Fast Acting Toxins"))
+            .unwrap();
+        assert!(
+            anointed.contains("Allocates Fast Acting Toxins"),
+            "{anointed}"
+        );
+        assert_eq!(
+            calc.item_anoints(&anointed).unwrap().current,
+            ["Fast Acting Toxins"]
+        );
+        let tip = calc
+            .new_item_tooltip(
+                &NewItem::Text {
+                    item: anointed.clone(),
+                },
+                None,
+            )
+            .unwrap();
+        let plain: Vec<String> = tip.iter().map(|l| pricer_core::sheet::plain(l)).collect();
+        assert!(
+            plain.iter().any(|l| l == "Allocates Fast Acting Toxins"),
+            "{plain:?}"
+        );
+        // Taken off again; an unknown notable is refused; a ring can't be.
+        let off = calc.item_anoint(&anointed, None).unwrap();
+        assert!(!off.contains("Allocates"), "{off}");
+        assert!(
+            calc.item_anoint(amulet, Some("Heart of the Warrior"))
+                .is_err()
+        );
+        let ring = "Rarity: NORMAL\nGold Ring\n";
+        assert!(!calc.item_anoints(ring).unwrap().anointable);
     }
 
     #[test]

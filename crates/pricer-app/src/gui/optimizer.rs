@@ -388,6 +388,7 @@ impl Optimizer {
             "respec": self.ask.respec,
             "gems": self.ask.gems,
             "items": self.ask.items,
+            "anoints": self.ask.anoints,
             "passives": self.ask.passives,
             "running": self.running(),
             "put_in": self.put_in,
@@ -494,6 +495,8 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
             ui.label("Change:");
             ui.checkbox(&mut o.ask.gems, "Support gems");
             ui.checkbox(&mut o.ask.items, "Uniques");
+            ui.checkbox(&mut o.ask.anoints, "Anoints")
+                .on_hover_text("The notables the game's anoint recipes give, on your amulet");
             ui.checkbox(&mut o.ask.passives, "Passives");
         });
         if o.ask.passives {

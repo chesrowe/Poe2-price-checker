@@ -2650,6 +2650,114 @@ function ops.item_text(req)
 	return { ok = true, text = item:BuildRaw() }
 end
 
+-- Anoints. PoB's 1.0 tree has no recipes (its 0.4 and 0.5 trees had them
+-- on each notable as `recipe`), so the game's are put on its nodes, by
+-- `stringId`, where a node has none: PoB's own anoint code then works.
+local anoint_recipes = nil
+local function anoints_known()
+	if anoint_recipes then return anoint_recipes end
+	local text = POE2_PRICER_ANOINTS_JSON and POE2_PRICER_ANOINTS_JSON()
+	if not text then return nil end
+	local ok, t = pcall(json.decode, text)
+	if ok and type(t) == "table" and next(t) then anoint_recipes = t end
+	return anoint_recipes
+end
+
+local function give_recipes(tree)
+	if not tree or tree.poe2pricerRecipes then return end
+	local known = anoints_known()
+	if not known then return end
+	for _, node in pairs(tree.nodes or {}) do
+		local recipe = node.stringId and known[node.stringId]
+		if recipe and not node.recipe then
+			node.recipe = {}
+			for i, emotion in ipairs(recipe) do node.recipe[i] = emotion end
+		end
+	end
+	tree.poe2pricerRecipes = true
+end
+
+local function is_anointable(item)
+	return item.canBeAnointed or (item.base and item.base.type == "Amulet") or false
+end
+
+-- The notables an anoint can give (PoB's tree for the build, the recipes
+-- the game's), each with its emotions and lines, and whether the build
+-- has it already; and what the item is anointed with now.
+local function anointable_notables(b)
+	give_recipes(b.spec.tree)
+	local list = {}
+	for _, node in pairs(b.spec.tree.nodes) do
+		if node.recipe and #node.recipe >= 1 and node.isNotable and not node.ascendancyName and node.dn then
+			list[#list + 1] = node
+		end
+	end
+	table.sort(list, function(x, y)
+		if x.dn ~= y.dn then return x.dn < y.dn end
+		return x.id < y.id
+	end)
+	return list
+end
+
+function ops.item_anoints(req)
+	local b = build()
+	local item = item_from_text(req.item)
+	local notables = setmetatable({}, { __jsontype = "array" })
+	local seen = {}
+	for _, node in ipairs(anointable_notables(b)) do
+		if not seen[node.dn] then
+			seen[node.dn] = true
+			local lines = setmetatable({}, { __jsontype = "array" })
+			for _, line in ipairs(node.sd or {}) do lines[#lines + 1] = StripEscapes(line) end
+			local emotions = setmetatable({}, { __jsontype = "array" })
+			for _, e in ipairs(node.recipe) do emotions[#emotions + 1] = e end
+			notables[#notables + 1] = {
+				name = node.dn,
+				emotions = emotions,
+				lines = lines,
+				allocated = b.spec.allocNodes[node.id] and true or false,
+			}
+		end
+	end
+	local current = setmetatable({}, { __jsontype = "array" })
+	for _, name in ipairs(b.itemsTab:getAnoint(item)) do current[#current + 1] = name end
+	return {
+		ok = true,
+		anointable = is_anointable(item),
+		recipes = anoints_known() ~= nil,
+		current = current,
+		notables = notables,
+	}
+end
+
+-- The item's text anointed with a notable (by name), as PoB's "Anoint..."
+-- makes it: the first enchant replaced. No name takes the anoint off.
+local function anointed(item, name)
+	local new_item = new("Item"):Item(item:BuildRaw())
+	new_item.id = item.id
+	if #new_item.enchantModLines >= 1 then table.remove(new_item.enchantModLines, 1) end
+	if name and name ~= "" then
+		table.insert(new_item.enchantModLines, 1, { enchant = true, line = "Allocates " .. name })
+	end
+	new_item:BuildAndParseRaw()
+	return new_item
+end
+
+function ops.item_anoint(req)
+	local b = build()
+	local item = item_from_text(req.item)
+	if not is_anointable(item) then error("Path of Building says this item can't be anointed", 0) end
+	local name = req.notable and tostring(req.notable) or nil
+	if name then
+		local found = false
+		for _, node in ipairs(anointable_notables(b)) do
+			if node.dn == name then found = true break end
+		end
+		if not found then error("no anoint gives " .. name, 0) end
+	end
+	return { ok = true, text = anointed(item, name):BuildRaw() }
+end
+
 -- The item's text with one of those mods added, as PoB's popup's Add
 -- makes it (a desecrated mod marked so).
 function ops.item_add_mod(req)
@@ -3324,8 +3432,9 @@ function ops.optimize(req)
 		-- superseded (the later one's gain counts from where it stood).
 		for i = #moves, 1, -1 do
 			local c = moves[i].change
-			if c.kind == change.kind and ((c.kind == "add_gem" and c.replace == change.replace)
-				or (c.kind == "add_item" and c.slot == change.slot)) then
+			if (c.kind == change.kind and ((c.kind == "add_gem" and c.replace == change.replace)
+				or (c.kind == "add_item" and c.slot == change.slot)))
+				or (c.kind == "edit_item" and change.kind == "add_item" and c.slot == change.slot) then
 				table.remove(moves, i)
 			end
 		end
@@ -3567,6 +3676,86 @@ function ops.optimize(req)
 		return improved
 	end
 
+	-- Changes to an item the build wears (an anoint, socketables): tried
+	-- as a copy in its slot; the edit is of the build's own item, its whole
+	-- text each time (so later edits of it carry the earlier ones). An
+	-- item the search put in (a unique) isn't edited.
+	local edit_origin = {}
+	local function own_item(slot)
+		local id = slot.selItemId
+		if not id or id == 0 then return nil end
+		if temp_items[id] then return edit_origin[id] end
+		return id
+	end
+	local function wear_edited(slot, item, kind, text, output)
+		local name = slot.slotName
+		local origin = own_item(slot)
+		if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+		local id = 1000000 + #moves + 1
+		while itemsTab.items[id] do id = id + 1 end
+		item.id = id
+		itemsTab.items[id] = item
+		temp_items[id] = true
+		edit_origin[id] = origin
+		slot.selItemId = id
+		record(kind, text, { kind = "edit_item", id = origin, item = item:BuildRaw(), slot = name }, output)
+	end
+	-- The slots worn with an item of the build's own, for `edit`.
+	local function own_slots(fits)
+		local list = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			local visible = not slot.inactive and (not slot.shown or slot.shown())
+			local worn = itemsTab.items[slot.selItemId or 0]
+			if visible and worn and not name:match("Swap") and own_item(slot) and fits(worn, slot) then
+				list[#list + 1] = slot
+			end
+		end
+		return list
+	end
+
+	-- Anoints: each notable the game's recipes give, on each item that
+	-- can be anointed (an amulet), the best one kept.
+	local function anoint_phase()
+		if not req.anoints then return false end
+		local notables = anointable_notables(b)
+		if #notables == 0 then
+			if not anoints_known() then
+				notes[#notes + 1] = "Anoints weren't tried: the game's recipes weren't found (the game's files are read for them)."
+			end
+			return false
+		end
+		local improved = false
+		for _, slot in ipairs(own_slots(function(worn) return is_anointable(worn) end)) do
+			if time_up() then break end
+			local worn = itemsTab.items[slot.selItemId]
+			local now = {}
+			for _, n in ipairs(itemsTab:getAnoint(worn)) do now[n] = true end
+			local best, best_out, best_score
+			for _, node in ipairs(notables) do
+				if time_up() then break end
+				if not spec.allocNodes[node.id] and not now[node.dn] then
+					local item = anointed(worn, node.dn)
+					local output = calc({ repSlotName = slot.slotName, repItem = item })
+					if output and allowed(output) then
+						local s = score(output)
+						if better(s) and (not best_score or s > best_score) then
+							best, best_out, best_score = { node = node, item = item }, output, s
+						end
+					end
+				end
+			end
+			if best then
+				wear_edited(slot, best.item, "anoint",
+					string.format("Anoint %s with %s (%s)", worn.name or slot.slotName, best.node.dn,
+						table.concat(best.node.recipe, ", ")),
+					best_out)
+				improved = true
+			end
+		end
+		return improved
+	end
+
 	-- The passive tree: points spent where they gain most per point.
 	local respecing = false
 	local function spend(points, depth_cap)
@@ -3766,10 +3955,11 @@ function ops.optimize(req)
 			if time_up() then break end
 			local g = gem_phase()
 			local i = item_phase()
+			local a = anoint_phase()
 			local p = false
 			if round == 1 then p = passive_phase() changed_tree = p end
-			if not (g or i or p) then break end
-			if round > 1 and not (g or i) then break end
+			if not (g or i or a or p) then break end
+			if round > 1 and not (g or i or a) then break end
 		end
 	end)
 	-- Where the search ended up, by PoB's numbers, against the build.

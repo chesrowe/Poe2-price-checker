@@ -35,6 +35,16 @@ pub struct GemArt {
     pub art: String,
 }
 
+/// An anoint (`BlightCraftingRecipes` -> `BlightCraftingResults` ->
+/// `PassiveSkills`): the notable whose id is `node` (Path of Building's
+/// `stringId`, "ailments38") is anointed with these three Distilled
+/// Emotions, by their short names ("Paranoia", "Greed", "Isolation").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Anoint {
+    pub node: String,
+    pub emotions: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameData {
     #[serde(default)]
@@ -47,6 +57,12 @@ pub struct GameData {
     /// Why the gems' pictures weren't read (the rest still was).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gem_art_error: Option<String>,
+    /// Every notable an anoint gives, with its emotions.
+    #[serde(default)]
+    pub anoints: Vec<Anoint>,
+    /// Why the anoints weren't read (the rest still was).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anoint_error: Option<String>,
 }
 
 impl GameData {
@@ -74,6 +90,8 @@ mod tests {
             exchange: Vec::new(),
             gem_art: Vec::new(),
             gem_art_error: None,
+            anoints: Vec::new(),
+            anoint_error: None,
         };
         assert_eq!(
             data.area("G1_4").map(|a| a.name.as_str()),

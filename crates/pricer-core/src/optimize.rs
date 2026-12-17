@@ -27,6 +27,9 @@ pub struct OptimizeRequest {
     pub goal: String,
     pub gems: bool,
     pub items: bool,
+    /// Anoints on the build's amulet (the game's recipes).
+    #[serde(default = "yes")]
+    pub anoints: bool,
     pub passives: bool,
     /// Passive points to spend.
     pub points: u32,
@@ -70,6 +73,7 @@ impl Default for OptimizeRequest {
             goal: "damage".into(),
             gems: true,
             items: true,
+            anoints: true,
             passives: true,
             points: 0,
             respec: 0,
@@ -89,7 +93,10 @@ impl Default for OptimizeRequest {
 impl OptimizeRequest {
     /// Whether anything is to be searched.
     pub fn searches_anything(&self) -> bool {
-        self.gems || self.items || (self.passives && (self.points > 0 || self.respec > 0))
+        self.gems
+            || self.items
+            || self.anoints
+            || (self.passives && (self.points > 0 || self.respec > 0))
     }
 
     /// What `keep` guards for this goal: `EHP`, `DPS`, or none (`both`
@@ -337,7 +344,7 @@ impl Numbers {
 /// One change the search made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Move {
-    /// `gem`, `item`, `passive` or `respec`.
+    /// `gem`, `item`, `anoint`, `passive` or `respec`.
     pub kind: String,
     pub text: String,
     /// The edit that makes it.
@@ -361,6 +368,7 @@ impl Move {
         match self.kind.as_str() {
             "gem" => "Support gem",
             "item" => "Unique",
+            "anoint" => "Anoint",
             "respec" => "Refund",
             _ => "Passive",
         }
@@ -589,6 +597,8 @@ mod tests {
         assert_eq!(r.keep_guards(), None);
         r.gems = false;
         r.items = false;
+        assert!(r.searches_anything(), "anoints are still searched");
+        r.anoints = false;
         assert!(!r.searches_anything());
         r.respec = 2;
         assert!(r.searches_anything());
