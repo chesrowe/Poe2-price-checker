@@ -175,6 +175,7 @@ impl RotationWindow {
             "steps": self.rotation.steps.iter().map(Step::label).collect::<Vec<_>>(),
             "filler": self.rotation.filler,
             "wait": self.rotation.wait,
+            "no_triggers": self.rotation.no_triggers,
             "pack": self.rotation.pack(),
         });
         match &self.info {
@@ -664,6 +665,19 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                         edited = true;
                     }
                 });
+                let mut on = !r.rotation.no_triggers;
+                if ui
+                    .checkbox(&mut on, "Count skills the steps trigger by themselves")
+                    .on_hover_text(
+                        "Virulent Burst on the 3 melee attacks after an Ambushing Viper Strike, \
+                         Impaling Blade on its strike's hits when its cooldown is up, Cloud of \
+                         Vipers biting in Pestilent Volley's gas cloud on a Poisoned target",
+                    )
+                    .changed()
+                {
+                    r.rotation.no_triggers = !on;
+                    edited = true;
+                }
             }
             super::look::separator(ui);
             outcome(ui, &worked, r.rotation.steps.is_empty());

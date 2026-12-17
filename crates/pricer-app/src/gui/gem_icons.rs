@@ -35,11 +35,7 @@ pub fn set_cache_dir(dir: PathBuf) {
 /// extract.
 pub fn take_wanted() -> Vec<String> {
     let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
-    state
-        .get_or_insert_with(State::default)
-        .wanted
-        .drain(..)
-        .collect()
+    std::mem::take(&mut state.get_or_insert_with(State::default).wanted)
 }
 
 /// The pictures drawn so far, for the harness: each one's art path, and

@@ -35,6 +35,12 @@ pub const AMBUSHING: &str = "conditionAmbushing";
 pub const ENEMY_POISONED: &str = "conditionEnemyPoisoned";
 pub const IN_STEALTH: &str = "conditionInStealth";
 pub const STEALTH_BROKEN: &str = "conditionStealthBrokenRecently";
+/// You've inflicted a Damaging Ailment in the past 8 seconds (the app's
+/// `ailment_recently` patch: the Shadow's Weak Points): set by the
+/// rotation whenever an ailment landed in the last 8 seconds.
+pub const AILMENT_RECENTLY: &str = "conditionInflictedDamagingAilmentPast8Sec";
+/// How long [`AILMENT_RECENTLY`] lasts.
+pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;
 
 /// "Recently", in the game: the last 4 seconds.
 pub const RECENTLY: f64 = 4.0;
@@ -65,6 +71,9 @@ pub const EFFECT_CHOICES: &[(&str, &str)] = &[
 pub fn setting_label(setting: &str) -> String {
     if setting == ENEMY_POISONED {
         return "enemy Poisoned".into();
+    }
+    if setting == AILMENT_RECENTLY {
+        return "ailment inflicted in the past 8 s".into();
     }
     EFFECT_CHOICES
         .iter()
@@ -139,6 +148,79 @@ pub const PACK_MAX: u32 = 50;
 /// (Bloodstalker: the Assassin's First Blood)
 /// ([`default_effects`]).
 pub const STEALTH_SKILLS: &[&str] = &["Shroud", "Bloodstalker"];
+
+/// How a skill that a gem or support grants is used by itself, by the
+/// skills of its own socket group (`by`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum TriggerKind {
+    /// An Ambushing use of `by` Empowers the next `attacks` melee attacks
+    /// to trigger it on hit (Viper Strike's Virulent Burst: "Ambushing an
+    /// enemy Empowers your next 3 Melee Attacks to Trigger Virulent Burst
+    /// on Hit").
+    AfterAmbush { attacks: u32 },
+    /// A hit of `by` triggers it whenever its cooldown is up (Impaling
+    /// Blade: "a gigantic sword periodically erupts on Hitting a target").
+    OnHit,
+    /// A use of `by` on a Poisoned target leaves a gas cloud that it acts
+    /// in once every use time, for `seconds` (Cloud of Vipers: vipers
+    /// bite in Pestilent Volley's gas cloud, which lasts 8 s).
+    InCloud { seconds: f64 },
+}
+
+impl TriggerKind {
+    fn label(&self, by: &[String]) -> String {
+        let by = by.join(" or ");
+        match self {
+            TriggerKind::AfterAmbush { attacks } => {
+                format!("triggered by the {attacks} melee attacks after an Ambushing {by}")
+            }
+            TriggerKind::OnHit => format!("triggered by {by}'s hits"),
+            TriggerKind::InCloud { seconds } => {
+                format!("triggered in {by}'s gas cloud, {seconds} s")
+            }
+        }
+    }
+}
+
+/// Pestilent Volley's Gas Cloud lasts 8 s (the gem's
+/// `base_skill_effect_duration`, 8000 ms).
+pub const GAS_CLOUD_SECONDS: f64 = 8.0;
+/// Viper Strike's "Ambushing an enemy Empowers your next 3 Melee Attacks"
+/// (3 at every gem level).
+pub const EMPOWERED_ATTACKS: u32 = 3;
+
+/// The skills a rotation uses by themselves, by their name in PoB's list.
+pub fn trigger_of(skill: &str) -> Option<TriggerKind> {
+    match skill {
+        "Virulent Burst" => Some(TriggerKind::AfterAmbush {
+            attacks: EMPOWERED_ATTACKS,
+        }),
+        "Impaling Blade" => Some(TriggerKind::OnHit),
+        s if s.starts_with("Cloud of Vipers") => Some(TriggerKind::InCloud {
+            seconds: GAS_CLOUD_SECONDS,
+        }),
+        _ => None,
+    }
+}
+
+/// A step the rotation uses by itself, and what uses it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Triggered {
+    /// Its place among the played steps.
+    pub step: usize,
+    /// The skills that trigger it (its socket group's).
+    pub by: Vec<String>,
+    pub kind: TriggerKind,
+}
+
+/// The steps PoB works out and the play-out uses: the rotation's, the
+/// filler's (its place, if any), then those triggered by them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Played {
+    pub steps: Vec<Step>,
+    pub filler: Option<usize>,
+    pub triggered: Vec<Triggered>,
+}
 
 /// Whether the enemy counts as Poisoned for a step.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,13 +342,17 @@ impl Step {
     /// variant: with `Poisoned::Auto`, the enemy not Poisoned and then
     /// Poisoned. (Conditions earlier steps leave are asked for once the
     /// rotation has been played out and shows them: [`RotationResult::missing`].)
+    /// A Poisoned enemy was mostly poisoned lately: that variant has an
+    /// ailment inflicted in the past 8 seconds too ([`AILMENT_RECENTLY`]).
     pub fn variants(&self) -> Vec<Settings> {
+        let recent = [AILMENT_RECENTLY];
         match self.poisoned {
             Poisoned::Auto => vec![
                 self.settings_with(&[], false),
-                self.settings_with(&[], true),
+                self.settings_with(&recent, true),
             ],
-            _ => vec![self.settings_with(&[], false)],
+            Poisoned::Yes => vec![self.settings_with(&recent, true)],
+            Poisoned::No => vec![self.settings_with(&[], false)],
         }
     }
 
@@ -452,6 +538,10 @@ pub struct Rotation {
     /// Enemies in the pack (0 or 1: one target).
     #[serde(skip_serializing_if = "is_le_one")]
     pub pack: u32,
+    /// Leave out the skills the steps trigger by themselves (Virulent
+    /// Burst, Impaling Blade, Cloud of Vipers: [`trigger_of`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_triggers: bool,
 }
 
 fn is_le_one(n: &u32) -> bool {
@@ -507,6 +597,55 @@ impl Rotation {
         (steps, filler)
     }
 
+    /// [`Rotation::played`], then the skills of the build that the steps
+    /// trigger by themselves ([`trigger_of`]): each one whose socket
+    /// group has a step's skill, unless a step uses it already (or the
+    /// rotation leaves them out).
+    pub fn played_with(&self, build: &CalcBuild) -> Played {
+        let (mut steps, filler) = self.played();
+        let mut triggered = Vec::new();
+        if !self.no_triggers {
+            for s in &build.skills {
+                let Some(kind) = trigger_of(&s.name) else {
+                    continue;
+                };
+                if self.steps.iter().any(|x| x.skill == s.name) {
+                    continue;
+                }
+                let by: Vec<String> = build
+                    .skills
+                    .iter()
+                    .filter(|o| o.at.group == s.at.group && o.at != s.at)
+                    .filter(|o| trigger_of(&o.name).is_none())
+                    .filter(|o| self.steps.iter().any(|x| x.skill == o.name))
+                    .map(|o| o.name.clone())
+                    .collect();
+                if by.is_empty()
+                    || triggered
+                        .iter()
+                        .any(|t: &Triggered| steps[t.step].skill == s.name)
+                {
+                    continue;
+                }
+                steps.push(Step {
+                    skill: s.name.clone(),
+                    free: true,
+                    ..Step::default()
+                });
+                triggered.push(Triggered {
+                    step: steps.len() - 1,
+                    by,
+                    kind,
+                });
+            }
+        }
+        Played {
+            steps,
+            filler,
+            triggered,
+        }
+    }
+
     /// The helper's request for each step, the skills found by name in
     /// the build; an error names a skill the build doesn't have.
     pub fn asks(&self, build: &CalcBuild) -> Result<Vec<StepAsk>, String> {
@@ -534,8 +673,8 @@ impl Rotation {
         build: &CalcBuild,
         variants: impl Fn(usize, &Step) -> Vec<Settings>,
     ) -> Result<Vec<StepAsk>, String> {
-        self.played()
-            .0
+        self.played_with(build)
+            .steps
             .iter()
             .enumerate()
             .map(|(i, step)| {
@@ -598,6 +737,8 @@ pub struct StepNumbers {
     /// "Cannot inflict non-Necrotic Poison on targets already inflicted
     /// with non-Necrotic Poison".
     pub one_regular_poison: bool,
+    /// A melee skill (it can be Empowered: [`TriggerKind::AfterAmbush`]).
+    pub melee: bool,
 }
 
 /// PoB's answer for one step: its numbers for each variant asked.
@@ -693,20 +834,21 @@ impl RotationWorked {
         last: RotationAnswer,
         unknown_settings: Vec<String>,
     ) -> RotationWorked {
-        let (played, filler) = rotation.played();
+        let played = rotation.played_with(&last.build);
         let mut worked = RotationWorked::without(last.build, None);
         worked.unknown_settings = unknown_settings;
         worked.skill_parts = last.skill_parts;
-        match simulate(
-            &played,
+        match simulate_with(
+            &played.steps,
             known,
             rotation.steps.len(),
-            filler,
+            played.filler,
             rotation.pack(),
+            &played.triggered,
         ) {
             Ok(r) => {
                 worked.result = Some(r);
-                worked.alone = alone(&played, known, rotation.pack());
+                worked.alone = alone(&played.steps, known, rotation.pack());
             }
             Err(e) => worked.problem = Some(e),
         }
@@ -906,9 +1048,11 @@ impl Target {
         }
     }
 
-    /// A use's ailments land on the target at `now`.
-    fn inflict(&mut self, numbers: &StepNumbers, source: usize, now: f64) {
+    /// A use's ailments land on the target at `now`: whether one surely
+    /// did (an average of at least half of one).
+    fn inflict(&mut self, numbers: &StepNumbers, source: usize, now: f64) -> bool {
         self.expire(now);
+        let mut landed = false;
         for a in &numbers.ailments {
             if a.per_use <= 0.0 || a.each_dps <= 0.0 || a.duration <= 0.0 {
                 continue;
@@ -925,6 +1069,7 @@ impl Target {
                     weight = weight.min(1.0) * (1.0 - self.regular_poison().min(1.0));
                 }
             }
+            landed |= weight >= 0.5;
             if weight > 1e-9 {
                 self.on.push(Instance {
                     kind: a.kind.clone(),
@@ -939,6 +1084,7 @@ impl Target {
                 });
             }
         }
+        landed
     }
 
     /// The target's regular poisons become Necrotic, refreshed.
@@ -1008,6 +1154,12 @@ struct Play<'a> {
     missing: Vec<(usize, Settings)>,
     /// Each step's uses by their settings.
     used_under: Vec<BTreeMap<String, (u32, Settings)>>,
+    /// The steps used by themselves, and for each, the Empowered attacks
+    /// left ([`TriggerKind::AfterAmbush`]).
+    triggered: &'a [Triggered],
+    empowered: Vec<u32>,
+    /// When an ailment last landed on the main target.
+    last_ailment: f64,
 }
 
 impl Play<'_> {
@@ -1089,7 +1241,12 @@ impl Play<'_> {
         let now = self.now;
         self.uses_made += 1;
         let poisoned = self.enemies[0].poisoned(now);
-        let settings = step.settings_with(&self.active(), poisoned);
+        let mut active = self.active();
+        if now - self.last_ailment <= AILMENT_RECENTLY_SECONDS {
+            active.push(AILMENT_RECENTLY);
+        }
+        let settings = step.settings_with(&active, poisoned);
+        let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
         let n = match answer.under(&settings) {
             Some(n) => n,
             None => {
@@ -1117,8 +1274,10 @@ impl Play<'_> {
         if let Some(to) = step.spread {
             self.spread(i, to, now);
         }
-        for e in &mut self.enemies[..reach] {
-            e.inflict(n, i, now);
+        for (k, e) in self.enemies[..reach].iter_mut().enumerate() {
+            if e.inflict(n, i, now) && k == 0 {
+                self.last_ailment = now;
+            }
             if step.necrotic {
                 e.turn_necrotic(now);
             }
@@ -1128,8 +1287,55 @@ impl Play<'_> {
         }
         let t = use_time(n, step);
         self.after_use(step, now);
+        self.trigger(i, n, ambushing, poisoned);
         self.pass(now, now + t);
         self.now += t;
+    }
+
+    /// What a use of step `i` triggers, used at once: Empowered attacks
+    /// after an Ambush, hits when a cooldown is up, a gas cloud's uses.
+    fn trigger(&mut self, i: usize, n: &StepNumbers, ambushing: bool, poisoned: bool) {
+        let triggered = self.triggered;
+        if triggered.iter().any(|t| t.step == i) {
+            return;
+        }
+        let skill = &self.steps[i].skill;
+        let hits = n.hit.unwrap_or(0.0) > 0.0;
+        let mut fire = Vec::new();
+        for (k, t) in triggered.iter().enumerate() {
+            let by = t.by.contains(skill);
+            match &t.kind {
+                TriggerKind::AfterAmbush { attacks } => {
+                    if n.melee && !self.steps[i].free && self.empowered[k] > 0 {
+                        self.empowered[k] -= 1;
+                        fire.push((t.step, 1));
+                    }
+                    if by && ambushing {
+                        self.empowered[k] = *attacks;
+                    }
+                }
+                TriggerKind::OnHit => {
+                    if by && hits && self.ready_at(t.step) <= self.now + 1e-12 {
+                        fire.push((t.step, 1));
+                    }
+                }
+                TriggerKind::InCloud { seconds } => {
+                    let every = self.numbers[t.step]
+                        .variants
+                        .first()
+                        .and_then(|v| v.use_time)
+                        .filter(|u| u.is_finite() && *u > 0.0);
+                    if let (true, true, Some(every)) = (by, poisoned, every) {
+                        fire.push((t.step, (seconds / every).round() as u32));
+                    }
+                }
+            }
+        }
+        for (step, times) in fire {
+            for _ in 0..times {
+                self.use_step(step);
+            }
+        }
     }
 
     /// Step `i` comes next: while its cooldown runs, the filler step is
@@ -1222,6 +1428,25 @@ pub fn simulate(
     filler: Option<usize>,
     pack: u32,
 ) -> Result<RotationResult, String> {
+    simulate_with(steps, numbers, cycle, filler, pack, &[])
+}
+
+/// [`simulate`], with the steps `triggered` used by themselves (each one
+/// of `steps`, after the cycle and the filler).
+pub fn simulate_with(
+    steps: &[Step],
+    numbers: &[StepAnswer],
+    cycle: usize,
+    filler: Option<usize>,
+    pack: u32,
+    triggered: &[Triggered],
+) -> Result<RotationResult, String> {
+    let triggered: Vec<Triggered> = triggered
+        .iter()
+        .filter(|t| t.step >= cycle && t.step < steps.len())
+        .cloned()
+        .collect();
+    let triggered = triggered.as_slice();
     let pack = pack.clamp(1, PACK_MAX) as usize;
     let cycle = cycle.min(steps.len());
     if cycle == 0 {
@@ -1272,6 +1497,9 @@ pub fn simulate(
         uses_made: 0,
         missing: Vec::new(),
         used_under: vec![BTreeMap::new(); steps.len()],
+        triggered,
+        empowered: vec![0; triggered.len()],
+        last_ailment: f64::NEG_INFINITY,
     };
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
@@ -1365,11 +1593,12 @@ pub fn simulate(
         if i >= cycle && u1[i] == u0[i] {
             continue;
         }
+        let by_itself = triggered.iter().find(|t| t.step == i);
         let r = StepResult {
-            label: if i >= cycle {
-                format!("{}, while a cooldown runs", step.label())
-            } else {
-                step.label()
+            label: match by_itself {
+                Some(t) => format!("{} ({})", step.skill, t.kind.label(&t.by)),
+                None if i >= cycle => format!("{}, while a cooldown runs", step.label()),
+                None => step.label(),
             },
             name: most.name.clone().unwrap_or_else(|| step.skill.clone()),
             use_time: use_time(most, step),
@@ -1463,6 +1692,7 @@ mod tests {
             ailments,
             reinflict: None,
             one_regular_poison: false,
+            melee: false,
         }
     }
 
@@ -1982,5 +2212,221 @@ mod tests {
         let a = alone(&steps, &answers, 1);
         assert_eq!(a.len(), 2);
         assert!(close(a[0].1, 20.0) && close(a[1].1, 30.0));
+    }
+
+    fn melee(use_time: f64, hit: f64, ailments: Vec<AilmentNumbers>) -> StepNumbers {
+        StepNumbers {
+            melee: true,
+            ..numbers(use_time, hit, ailments)
+        }
+    }
+
+    fn triggered(skill: &str) -> Step {
+        Step {
+            free: true,
+            ..step(skill)
+        }
+    }
+
+    fn calc_build(skills: &[(&str, u32, u32)]) -> CalcBuild {
+        CalcBuild {
+            skills: skills
+                .iter()
+                .map(|(name, group, active)| crate::pob::CalcSkill {
+                    name: (*name).into(),
+                    at: SkillAt {
+                        group: *group,
+                        active: *active,
+                    },
+                })
+                .collect(),
+            ..CalcBuild::default()
+        }
+    }
+
+    #[test]
+    fn an_ambush_empowers_the_next_melee_attacks_to_trigger_virulent_burst() {
+        // Shroud, an Ambushing Viper Strike, Viper's Bite twice: the three
+        // melee attacks after the ambush (Bite, Bite, the next cycle's
+        // Viper Strike) each trigger Virulent Burst.
+        let steps = [
+            Step::new("Shroud"),
+            step("Viper Strike"),
+            step("Viper's Bite"),
+            step("Viper's Bite"),
+            triggered("Virulent Burst"),
+        ];
+        let answers = [
+            one(numbers(1.0, 0.0, vec![])),
+            one(melee(1.0, 10.0, vec![])),
+            one(melee(1.0, 10.0, vec![])),
+            one(melee(1.0, 10.0, vec![])),
+            one(numbers(0.5, 6.0, vec![])),
+        ];
+        let by = vec!["Viper Strike".to_owned()];
+        let trig = [Triggered {
+            step: 4,
+            by,
+            kind: TriggerKind::AfterAmbush { attacks: 3 },
+        }];
+        let r = simulate_with(&steps, &answers, 4, None, 1, &trig).unwrap();
+        let burst = r.steps.iter().find(|s| s.name == "Virulent Burst").unwrap();
+        assert!(close(burst.uses_per_cycle, 3.0), "{}", burst.uses_per_cycle);
+        assert!(burst.label.contains("triggered"), "{}", burst.label);
+        // 4 s a cycle: 30 from the three attacks, 18 from the bursts.
+        assert!(close(r.dps, 48.0 / 4.0), "{}", r.dps);
+        // Without an ambush, nothing is empowered.
+        let r = simulate_with(
+            &steps[1..],
+            &answers[1..],
+            3,
+            None,
+            1,
+            &[Triggered {
+                step: 3,
+                by: vec!["Viper Strike".into()],
+                kind: TriggerKind::AfterAmbush { attacks: 3 },
+            }],
+        )
+        .unwrap();
+        assert!(r.steps.iter().all(|s| s.name != "Virulent Burst"));
+    }
+
+    #[test]
+    fn a_hit_triggers_a_skill_whenever_its_cooldown_is_up() {
+        // Viper's Bite every second; Impaling Blade (5 s cooldown) on its hits.
+        let mut blade = numbers(0.6, 50.0, vec![]);
+        blade.cooldown = Some(5.0);
+        let steps = [step("Viper's Bite"), triggered("Impaling Blade")];
+        let answers = [one(melee(1.0, 10.0, vec![])), one(blade)];
+        let trig = [Triggered {
+            step: 1,
+            by: vec!["Viper's Bite".into()],
+            kind: TriggerKind::OnHit,
+        }];
+        let r = simulate_with(&steps, &answers, 1, None, 1, &trig).unwrap();
+        assert!(close(r.dps, 10.0 + 50.0 / 5.0), "{}", r.dps);
+    }
+
+    #[test]
+    fn a_cloud_on_a_poisoned_target_lets_its_vipers_bite_while_it_lasts() {
+        // A poisons (10 s), then the Volley makes a cloud of 8 s; its
+        // vipers bite every 0.5 s for 4 each: 64 a 2 s cycle.
+        let steps = [
+            step("A"),
+            Step {
+                poisoned: Poisoned::Auto,
+                ..step("Pestilent Volley")
+            },
+            triggered("Cloud of Vipers (Attack)"),
+        ];
+        let answers = [
+            one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 10.0, Some(1.0))])),
+            one(numbers(1.0, 0.0, vec![])),
+            one(numbers(0.5, 4.0, vec![])),
+        ];
+        let trig = [Triggered {
+            step: 2,
+            by: vec!["Pestilent Volley".into()],
+            kind: TriggerKind::InCloud { seconds: 8.0 },
+        }];
+        let r = simulate_with(&steps, &answers, 2, None, 1, &trig).unwrap();
+        let vipers = r
+            .steps
+            .iter()
+            .find(|s| s.name.starts_with("Cloud"))
+            .unwrap();
+        assert!(close(vipers.hit_dps, 64.0 / 2.0), "{}", vipers.hit_dps);
+        // No poison, no cloud.
+        let r = simulate_with(
+            &steps[1..],
+            &answers[1..],
+            1,
+            None,
+            1,
+            &[Triggered {
+                step: 1,
+                by: vec!["Pestilent Volley".into()],
+                kind: TriggerKind::InCloud { seconds: 8.0 },
+            }],
+        )
+        .unwrap();
+        assert!(r.steps.iter().all(|s| !s.name.starts_with("Cloud")));
+    }
+
+    #[test]
+    fn the_skills_a_rotation_triggers_come_from_the_build() {
+        let build = calc_build(&[
+            ("Viper's Bite", 2, 1),
+            ("Impaling Blade", 2, 2),
+            ("Pestilent Volley", 3, 1),
+            ("Cloud of Vipers (Attack)", 3, 2),
+            ("Viper Strike", 5, 1),
+            ("Virulent Burst", 5, 2),
+            ("Shroud", 6, 1),
+        ]);
+        let rot = Rotation {
+            steps: vec![
+                Step::new("Shroud"),
+                Step::new("Viper Strike"),
+                Step::new("Viper's Bite"),
+            ],
+            ..Rotation::default()
+        };
+        let p = rot.played_with(&build);
+        // The filler (Viper's Bite), then what the steps trigger; the
+        // Volley isn't in the rotation, so its vipers aren't either.
+        let names: Vec<&str> = p.steps.iter().map(|s| s.skill.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Shroud",
+                "Viper Strike",
+                "Viper's Bite",
+                "Viper's Bite",
+                "Impaling Blade",
+                "Virulent Burst"
+            ]
+        );
+        assert!(p.steps[4].free && p.steps[5].free);
+        assert_eq!(p.triggered.len(), 2);
+        assert_eq!(p.triggered[0].by, ["Viper's Bite"]);
+        assert_eq!(p.triggered[1].kind, TriggerKind::AfterAmbush { attacks: 3 });
+        // A triggered skill the user made a step of isn't added again.
+        let mut own = rot.clone();
+        own.steps.push(Step {
+            free: true,
+            ..Step::new("Virulent Burst")
+        });
+        assert_eq!(own.played_with(&build).triggered.len(), 1);
+        // Turned off: none.
+        let off = Rotation {
+            no_triggers: true,
+            ..rot
+        };
+        assert!(off.played_with(&build).triggered.is_empty());
+        // The helper is asked about each.
+        assert_eq!(off.asks(&build).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn hits_after_an_ailment_count_as_inflicted_in_the_past_8_seconds() {
+        // A poisons (1 s, 3 s poison); B then hits under the condition.
+        let steps = [step("A"), step("B")];
+        let answers = [
+            one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 3.0, Some(1.0))])),
+            one(numbers(1.0, 5.0, vec![])),
+        ];
+        let r = sim(&steps, &answers, None).unwrap();
+        assert!(
+            r.steps[1].conditions.iter().any(|c| c.contains("past 8")),
+            "{:?}",
+            r.steps[1].conditions
+        );
+        assert!(
+            r.missing
+                .iter()
+                .any(|(at, s)| *at == 1 && s.contains_key(AILMENT_RECENTLY))
+        );
     }
 }

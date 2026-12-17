@@ -476,6 +476,10 @@ enum Command {
         /// target's.
         #[arg(long, value_name = "N")]
         pack: Option<u32>,
+        /// Leave out the skills the steps trigger by themselves (Virulent
+        /// Burst after an Ambush, Impaling Blade, Cloud of Vipers).
+        #[arg(long)]
+        no_triggers: bool,
         /// Keep these steps as the build's rotation (the Skill rotation
         /// window shows them).
         #[arg(long)]
@@ -916,6 +920,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             filler,
             wait,
             pack,
+            no_triggers,
             save,
             json,
         }) => {
@@ -928,6 +933,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 filler,
                 wait,
                 pack,
+                no_triggers,
                 save,
                 json,
             })?;
