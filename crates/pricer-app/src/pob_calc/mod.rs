@@ -788,6 +788,71 @@ impl Calc {
     /// each support's place and in a new socket. Nothing is kept.
     /// `group` (from 1), if given, is the group whose skill is tried
     /// (its own main skill), in place of `main`.
+    /// When `rotation` has a step whose skill `info`'s group has, the most
+    /// promising tries (`GemsInfo::rotation_shortlist`) and each current
+    /// support turned off, worked out again over the whole rotation: their
+    /// Skill rotation DPS joins the stats the list can be ranked by
+    /// (`gems::ROTATION_DPS`). A place PoB can't work out is left without
+    /// a number; nothing here fails the list.
+    pub fn rotate_gems(
+        &mut self,
+        info: &mut GemsInfo,
+        main: Option<SkillAt>,
+        build: &CalcBuild,
+        rotation: &pricer_core::rotation::Rotation,
+    ) {
+        use pricer_core::gems::{GemPlace, ROTATION_SHORTLIST};
+        let Some(at) = info.group else {
+            return;
+        };
+        let uses_group = rotation.steps.iter().any(|s| {
+            build
+                .skills
+                .iter()
+                .any(|k| k.name == s.skill && k.at.group == at)
+        });
+        if !uses_group {
+            return;
+        }
+        let dps = |calc: &mut Calc, with: Option<&GemPlace>| {
+            calc.work_rotation_with(build, rotation, main, with)
+                .ok()
+                .and_then(|w| w.result.map(|r| r.dps))
+        };
+        let Some(base) = dps(self, None) else {
+            return;
+        };
+        let mut found = Vec::new();
+        for (c, t) in info.rotation_shortlist(ROTATION_SHORTLIST) {
+            let place = GemPlace {
+                group: at,
+                target: info.candidates[c].tries[t].target,
+                gem: info.candidates[c].name.clone(),
+            };
+            if let Some(d) = dps(self, Some(&place)) {
+                found.push((c, t, d));
+            }
+        }
+        let mut without = Vec::new();
+        let on: Vec<u32> = info
+            .supports
+            .iter()
+            .filter(|s| s.enabled && s.without.is_some())
+            .map(|s| s.index)
+            .collect();
+        for index in on {
+            let place = GemPlace {
+                group: at,
+                target: index,
+                gem: String::new(),
+            };
+            if let Some(d) = dps(self, Some(&place)) {
+                without.push((index, d));
+            }
+        }
+        info.add_rotation(base, &found, &without);
+    }
+
     pub fn gems(&mut self, main: Option<SkillAt>, group: Option<u32>) -> Result<GemsInfo> {
         let mut request = json!({ "op": "gems" });
         if let Some(at) = main {
@@ -807,10 +872,14 @@ impl Calc {
         &mut self,
         steps: &[pricer_core::rotation::StepAsk],
         main: Option<SkillAt>,
+        with: Option<&pricer_core::gems::GemPlace>,
     ) -> Result<pricer_core::rotation::RotationAnswer> {
         let mut request = json!({ "op": "rotation", "steps": steps });
         if let Some(at) = main {
             request["main"] = json!(at);
+        }
+        if let Some(w) = with {
+            request["with"] = json!(w);
         }
         let v = self.ask(request, GEMS_TIMEOUT)?;
         serde_json::from_value(v).context("PoB's rotation answer")
@@ -824,6 +893,18 @@ impl Calc {
         build: &CalcBuild,
         rotation: &pricer_core::rotation::Rotation,
         main: Option<SkillAt>,
+    ) -> Result<pricer_core::rotation::RotationWorked> {
+        self.work_rotation_with(build, rotation, main, None)
+    }
+
+    /// `work_rotation` with a support gem put in a place for it (`with`),
+    /// taken back after.
+    pub fn work_rotation_with(
+        &mut self,
+        build: &CalcBuild,
+        rotation: &pricer_core::rotation::Rotation,
+        main: Option<SkillAt>,
+        with: Option<&pricer_core::gems::GemPlace>,
     ) -> Result<pricer_core::rotation::RotationWorked> {
         use pricer_core::rotation::{RotationWorked, learn, simulate_with};
         if rotation.steps.is_empty() {
@@ -842,7 +923,7 @@ impl Calc {
         let mut last;
         let mut round = 0;
         loop {
-            let mut answer = self.rotation(&asks, main)?;
+            let mut answer = self.rotation(&asks, main, with)?;
             learn(&mut known, &asks, std::mem::take(&mut answer.steps));
             for u in std::mem::take(&mut answer.unknown_settings) {
                 if !unknown.contains(&u) {
@@ -1316,6 +1397,19 @@ fn run_trader(
             .map(TraderAnswer::Scores),
         TraderAsk::Passives { depth } => c.passives(*depth, main).map(TraderAnswer::Passives),
         TraderAsk::Gems { group } => c.gems(main, *group).map(TraderAnswer::Gems),
+        TraderAsk::GemsRotation(info) => {
+            // The build's kept skill rotation (the Skill rotation window's).
+            let kept = crate::rotation::read_kept(&crate::rotation::store(job.cache_dir()));
+            let mut info = (**info).clone();
+            if let Some(rotation) = kept
+                .builds
+                .get(&crate::rotation::build_key(&job.build))
+                .filter(|r| !r.steps.is_empty())
+            {
+                c.rotate_gems(&mut info, main, &build, rotation);
+            }
+            Ok(TraderAnswer::Gems(info))
+        }
         TraderAsk::Sheet => c.sheet(main).map(TraderAnswer::Sheet),
         TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
         TraderAsk::Rotation(rotation) => c
@@ -1489,6 +1583,9 @@ pub enum TraderAsk {
     Gems {
         group: Option<u32>,
     },
+    /// The skill gem planner's answer, its gems worked out again over the
+    /// build's kept skill rotation (`Calc::rotate_gems`).
+    GemsRotation(Box<GemsInfo>),
     /// PoB's sidebar (the Character window's).
     Sheet,
     /// PoB's Calcs tab (the Calcs window's).
@@ -1575,7 +1672,7 @@ impl TraderAsk {
     pub fn what(&self) -> &'static str {
         match self {
             TraderAsk::Passives { .. } => "Next passives",
-            TraderAsk::Gems { .. } => "Support gems",
+            TraderAsk::Gems { .. } | TraderAsk::GemsRotation(_) => "Support gems",
             TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Rotation(_) => "Skill rotation",

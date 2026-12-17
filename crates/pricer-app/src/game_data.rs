@@ -16,7 +16,7 @@ const FILE: &str = "data.json";
 
 /// Bumped when the way a table is read changes: the cache is read again
 /// from the game's files then, not only after a patch.
-const LAYOUT: &str = "3";
+const LAYOUT: &str = "4";
 
 /// What `data.json` holds: the tables, and which install and index they
 /// came from.
@@ -80,6 +80,7 @@ pub fn apply(data: &GameData) {
         tracing::warn!(error = %e, "no gems' pictures from the game's tables: EE2's are used");
     }
     pricer_core::items::use_gem_art(&data.gem_art);
+    pricer_core::items::use_item_art(&data.item_art);
     let unknown = pricer_core::route::use_exchange(&data.exchange);
     if !unknown.is_empty() {
         tracing::warn!(
@@ -99,6 +100,7 @@ pub fn load_and_apply(game_dir: &str, cache_dir: &Path) -> Option<GameData> {
                     areas = loaded.data.areas.len(),
                     exchange = loaded.data.exchange.len(),
                     gem_pictures = loaded.data.gem_art.len(),
+                    item_pictures = loaded.data.item_art.len(),
                     game = %loaded.game_dir.display(),
                     "read the game's data tables"
                 );

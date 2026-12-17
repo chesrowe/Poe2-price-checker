@@ -850,7 +850,12 @@ through it. Groups an item gives can't be changed, as in PoB. Beside the
 groups are the support gems for the group picked (below). Each gem shows
 its picture from the game's files (taken once into the cache, as the
 item pictures are); the support list and the optimizer's results show
-them too. Optional hotkey: `skills_hotkey`.
+them too. When your Skill rotation uses the skill picked, "Rank by" also
+offers "Skill rotation DPS": the 12 gems that add most to the skill itself
+are each worked out again over the whole rotation (your supports now
+too, turned off one at a time), so a gem is judged by what it does for
+the rotation (`poe2-pricer gems --by RotationDPS`). Optional hotkey:
+`skills_hotkey`.
 
 **Items (PoB's Items tab):** "Items (PoB)" in the menu button's list or
 the tray opens Path of Building's Items tab for the character you're
@@ -945,7 +950,12 @@ tree" opens the passive tree window with the search's tree in place of
 your build's: passives to take ringed in green, to refund in red, and
 listed by name above it, to copy in game with the window beside the game's
 tree. Nothing is planned or saved; "Back to your build" shows your own
-tree again. Optional
+tree again. When the search picks uniques, the results show your gear as
+the game's inventory does, on the game's own equipment panel: each item's
+picture in its slot, its sockets with their runes and soul cores, and the
+slots the search would change lit green with the new unique and what it
+gains (hover a slot for the item, its price and what it replaces).
+Optional
 hotkey: `optimizer_hotkey`.
 
 The command line does the same without the overlay, on any system (a

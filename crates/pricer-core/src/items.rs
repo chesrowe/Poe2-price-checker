@@ -57,6 +57,29 @@ pub fn use_gem_art(gems: &[crate::game_data::GemArt]) {
     *GEM_ART.write().unwrap_or_else(|e| e.into_inner()) = Some(map);
 }
 
+/// Other items' pictures from the game's tables (`use_item_art`), by name.
+static ITEM_ART: RwLock<Option<HashMap<String, String>>> = RwLock::new(None);
+
+/// Takes items' pictures (gear, flasks, runes...) from the game's tables
+/// from now on, where EE2's list has none.
+pub fn use_item_art(items: &[crate::game_data::GemArt]) {
+    let map = items
+        .iter()
+        .map(|g| (g.name.clone(), g.art.clone()))
+        .collect();
+    *ITEM_ART.write().unwrap_or_else(|e| e.into_inner()) = Some(map);
+}
+
+/// A base type's (or rune's, soul core's...) picture from the game's
+/// tables, once they're read.
+pub fn item_art(name: &str) -> Option<String> {
+    ITEM_ART
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(name).cloned())
+}
+
 /// How many gems' pictures the game's tables gave (0: EE2's list only).
 pub fn gem_art_from_game() -> usize {
     GEM_ART
