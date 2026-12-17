@@ -1084,6 +1084,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] On your own character: a unique found and worn changes the
       Character window's numbers as PoB's tooltip said; a base added shows
       in PoB's Items tab as a Normal item once the plan is saved.
+- [ ] (Harness, `items_edit`) On the fixture build: Edit on the gloves
+      fills the editor with PoB's text; the edited text's tooltip shows on
+      Save's hover; Save keeps them worn as "Harness Grip"; Remove from
+      build takes them off; Drop plan puts them back. Needs PoB.
+- [ ] On your own character: an item edited (a mod's roll changed) and
+      saved changes the Character window as PoB's tooltip said; typing in
+      the editor doesn't reach the game.
 
 ### Passive tree window (PoB's tree)
 

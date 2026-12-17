@@ -860,6 +860,11 @@ pub enum Change {
     Unequip { slot: String },
     /// An item the build has (by PoB's id) worn in a slot.
     Wear { slot: String, id: u32 },
+    /// An item the build has (by PoB's id) rewritten from its text, as
+    /// PoB's "Edit..." saves it: kept worn wherever it was.
+    EditItem { id: u32, item: String },
+    /// An item taken out of the build, and off wherever it was worn.
+    RemoveItem { id: u32 },
     /// The character's level.
     Level { level: u32 },
     /// The Configuration tab's Custom Modifiers: every group, in order.

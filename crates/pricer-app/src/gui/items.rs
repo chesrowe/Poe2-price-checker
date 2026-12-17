@@ -4,7 +4,9 @@
 //! shows PoB's own tooltip for it (what wearing it changes, too). An item
 //! worn, taken off, or copied from the game and put on is a change PoB
 //! makes as its own tab does, kept as the build's plan until saved or
-//! dropped, so every PoB number in the app shows it first.
+//! dropped, so every PoB number in the app shows it first. An item's text
+//! can be edited as PoB's "Edit..." does (its tooltip on the edited text
+//! shown before it's saved), or the item taken out of the build.
 //!
 //! The window asks; the app does: [`Items::take_asks`] are the helper's
 //! jobs, [`Items::take_edits`] the plan's changes, and the answers come
@@ -55,6 +57,20 @@ impl DbKind {
 /// A search of the item finder: where, the words, the type.
 type DbQuery = (DbKind, String, Option<String>);
 
+/// An item of the build's being edited: its id, name, and its text as
+/// edited so far.
+#[derive(Debug, Clone)]
+struct Editor {
+    id: u32,
+    name: String,
+    text: String,
+}
+
+/// The key of PoB's tooltip for an edited item's text (in `new_tips`).
+fn text_key(text: &str) -> String {
+    format!("text/{text}")
+}
+
 pub struct Items {
     pub open: bool,
     info: Option<Result<ItemsInfo, String>>,
@@ -98,6 +114,8 @@ pub struct Items {
     /// while one is typed in), and whether it was given it.
     pub typing: bool,
     pub keyboard: bool,
+    /// The item being edited, if one is.
+    editor: Option<Editor>,
 }
 
 impl Items {
@@ -133,6 +151,7 @@ impl Items {
             wanted_new: None,
             typing: false,
             keyboard: false,
+            editor: None,
         }
     }
 
@@ -208,7 +227,7 @@ impl Items {
     /// The finder's search, when it's shown and its answer isn't for the
     /// search as it is now; and a found item's tooltip last hovered.
     fn ask_db(&mut self) {
-        if !self.db_shown || self.asking.is_some() {
+        if self.asking.is_some() {
             return;
         }
         let query: DbQuery = (
@@ -217,7 +236,7 @@ impl Items {
             self.db_type.clone(),
         );
         let answered = self.db.as_ref().is_some_and(|(q, _)| *q == query);
-        if !answered && self.asking_db.is_none() {
+        if self.db_shown && !answered && self.asking_db.is_none() {
             self.next += 1;
             let id = crate::pob_calc::TRADER | ITEMS | self.next;
             self.asks.push((
@@ -405,6 +424,10 @@ impl Items {
             })
             .collect();
         v["new_tips"] = Value::Object(new_tips);
+        v["editor"] = match &self.editor {
+            Some(e) => json!({ "id": e.id, "name": e.name, "text": e.text }),
+            None => json!(null),
+        };
         v
     }
 }
@@ -606,21 +629,38 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                                 .response
                                 .on_hover_text("Wear another of the build's items here");
                         });
-                        if s.item.is_some()
-                            && ui
-                                .small_button("Take off")
-                                .on_hover_text("Nothing worn here")
-                                .clicked()
-                        {
-                            edits.push(TraderAsk::Edit(Change::Unequip {
-                                slot: s.slot.clone(),
-                            }));
-                        } else if s.item.is_none() {
-                            ui.label("");
+                        match &s.item {
+                            Some(item) => {
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .small_button("Take off")
+                                        .on_hover_text("Nothing worn here")
+                                        .clicked()
+                                    {
+                                        edits.push(TraderAsk::Edit(Change::Unequip {
+                                            slot: s.slot.clone(),
+                                        }));
+                                    }
+                                    if ui
+                                        .small_button("Edit")
+                                        .on_hover_text(
+                                            "Change the item's text, as PoB's Edit... does",
+                                        )
+                                        .clicked()
+                                    {
+                                        it.editor = editor_for(&info, item.id);
+                                    }
+                                });
+                            }
+                            None => {
+                                ui.label("");
+                            }
                         }
                         ui.end_row();
                     }
                 });
+            super::look::separator(ui);
+            editor(ui, it, &info, &mut edits);
             super::look::separator(ui);
             ui.label(RichText::new("Put on an item copied from the game").strong());
             ui.label(
@@ -859,5 +899,112 @@ fn entry_name(e: &DbEntry) -> String {
     match (&e.title, &e.base) {
         (Some(title), Some(base)) => format!("{title} ({base})"),
         _ => e.name.clone(),
+    }
+}
+
+/// The editor opened on one of the build's items, with its text as PoB
+/// writes it.
+fn editor_for(info: &ItemsInfo, id: u32) -> Option<Editor> {
+    let item = info.items.iter().find(|i| i.id == id)?;
+    Some(Editor {
+        id,
+        name: item.name.clone(),
+        text: item.raw.trim_end().to_owned(),
+    })
+}
+
+/// "Edit an item": pick one of the build's items, change its text (PoB's
+/// tooltip for the edited text on Save's hover), save it in the plan, or
+/// take it out of the build.
+fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderAsk>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Edit an item").strong());
+        let picked = it.editor.as_ref().map(|e| e.id);
+        egui::ComboBox::from_id_salt("pob-items-edit-pick")
+            .selected_text(
+                it.editor
+                    .as_ref()
+                    .map_or("Pick one of the build's items", |e| e.name.as_str()),
+            )
+            .height(320.0)
+            .show_ui(ui, |ui| {
+                for item in &info.items {
+                    let text =
+                        RichText::new(&item.name).color(rarity_colour(item.rarity.as_deref()));
+                    if ui.selectable_label(picked == Some(item.id), text).clicked() {
+                        it.editor = editor_for(info, item.id);
+                    }
+                }
+            });
+    });
+    // The item may be gone (undone, dropped, removed).
+    if it
+        .editor
+        .as_ref()
+        .is_some_and(|e| !info.items.iter().any(|i| i.id == e.id))
+    {
+        it.editor = None;
+    }
+    let Some(ed) = it.editor.as_mut() else {
+        ui.label(
+            RichText::new("Or press Edit beside a worn item.")
+                .small()
+                .color(MUTED),
+        );
+        return;
+    };
+    ui.label(
+        RichText::new(
+            "One line each: rarity, name, base, then its mods, as Path of Building writes them. \
+             Lines PoB can't read show red in the tooltip on Save.",
+        )
+        .small()
+        .color(MUTED),
+    );
+    ui.add(
+        egui::TextEdit::multiline(&mut ed.text)
+            .font(egui::TextStyle::Monospace)
+            .desired_rows(12)
+            .desired_width(f32::INFINITY),
+    );
+    let key = text_key(ed.text.trim());
+    let mut close = false;
+    let mut hovered = false;
+    ui.horizontal(|ui| {
+        let save = ui.add_enabled(!ed.text.trim().is_empty(), egui::Button::new("Save"));
+        hovered = save.hovered();
+        if save
+            .on_hover_ui(|ui| tip(ui, it.new_tips.get(&key)))
+            .clicked()
+        {
+            edits.push(TraderAsk::Edit(Change::EditItem {
+                id: ed.id,
+                item: ed.text.trim().to_owned(),
+            }));
+            close = true;
+        }
+        if ui.button("Cancel").clicked() {
+            close = true;
+        }
+        if ui
+            .button("Remove from build")
+            .on_hover_text("Take it out of the build's items, and off wherever it's worn")
+            .clicked()
+        {
+            edits.push(TraderAsk::Edit(Change::RemoveItem { id: ed.id }));
+            close = true;
+        }
+    });
+    if hovered && !it.new_tips.contains_key(&key) {
+        it.wanted_new = Some((
+            key,
+            NewItem::Text {
+                item: ed.text.trim().to_owned(),
+            },
+        ));
+        ui.ctx().request_repaint();
+    }
+    if close {
+        it.editor = None;
     }
 }

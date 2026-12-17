@@ -1505,6 +1505,33 @@ function changes.equip(b, c)
 	return "items"
 end
 
+-- An item of the build's rewritten from its text, as PoB's "Edit..."
+-- saves it: the same id, so it stays worn wherever it was.
+function changes.edit_item(b, c)
+	local itemsTab = b.itemsTab
+	local id = tonumber(c.id) or 0
+	if not itemsTab.items[id] then error("the build has no item " .. tostring(c.id), 0) end
+	local item = new("Item"):Item(tostring(c.item or ""))
+	if not item.base then
+		error("Path of Building couldn't read the item: check its name and base lines", 0)
+	end
+	item.id = id
+	itemsTab:AddItem(item, true)
+	itemsTab:PopulateSlots()
+	itemsTab:AddUndoState()
+	return "items"
+end
+
+-- An item taken out of the build (and off wherever it was worn), as
+-- PoB's Delete does.
+function changes.remove_item(b, c)
+	local itemsTab = b.itemsTab
+	local item = itemsTab.items[tonumber(c.id) or 0]
+	if not item then error("the build has no item " .. tostring(c.id), 0) end
+	itemsTab:DeleteItem(item)
+	return "items"
+end
+
 -- An item the build has (by PoB's id) worn in a slot.
 function changes.wear(b, c)
 	local itemsTab = b.itemsTab
@@ -2300,6 +2327,8 @@ function ops.items(req)
 				if itemsTab:IsItemValidForSlot(item, name) then fits[#fits + 1] = name end
 			end
 			facts.slots = fits
+			-- Its text, as PoB's "Edit..." shows it.
+			facts.raw = item:BuildRaw()
 			items[#items + 1] = facts
 		end
 	end
