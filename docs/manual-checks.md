@@ -1026,6 +1026,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Shroud's cooldown), Necrotic stacks and re-inflicted poisons, and
       how many enemies Pestilent Volley's gas spreads poison to (and for
       how long).
+- [ ] On your own character with a rotation kept: the Skills window's
+      support list offers "Skill rotation DPS" under "Rank by" for a skill
+      the rotation uses, and its order matches `poe2-pricer gems --by
+      RotationDPS`.
 
 ### Configuration window (PoB's Configuration tab)
 

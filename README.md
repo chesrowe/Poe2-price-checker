@@ -850,7 +850,12 @@ through it. Groups an item gives can't be changed, as in PoB. Beside the
 groups are the support gems for the group picked (below). Each gem shows
 its picture from the game's files (taken once into the cache, as the
 item pictures are); the support list and the optimizer's results show
-them too. Optional hotkey: `skills_hotkey`.
+them too. When your Skill rotation uses the skill picked, "Rank by" also
+offers "Skill rotation DPS": the 12 gems that add most to the skill itself
+are each worked out again over the whole rotation (your supports now
+too, turned off one at a time), so a gem is judged by what it does for
+the rotation (`poe2-pricer gems --by RotationDPS`). Optional hotkey:
+`skills_hotkey`.
 
 **Items (PoB's Items tab):** "Items (PoB)" in the menu button's list or
 the tray opens Path of Building's Items tab for the character you're

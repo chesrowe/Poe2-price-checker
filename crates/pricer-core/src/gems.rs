@@ -125,6 +125,25 @@ pub struct Outcome {
     pub lines: Vec<CalcLine>,
 }
 
+/// The id the Skill rotation's damage per second goes by among the
+/// stats the list can be ranked by (`GemsInfo::stat_list`).
+pub const ROTATION_DPS: &str = "RotationDPS";
+
+/// How many of the most promising gems are worked out again over the
+/// whole rotation (each takes PoB a second or so).
+pub const ROTATION_SHORTLIST: usize = 12;
+
+/// A support gem put in a place of a skill group, for PoB to work out
+/// something with it there (`ops.rotation`'s `with`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GemPlace {
+    pub group: u32,
+    /// The place in the group's gem list (a support's, or a new socket).
+    pub target: u32,
+    /// The gem put there; empty: the gem there now turned off.
+    pub gem: String,
+}
+
 /// Where the list's gems go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Place {
@@ -144,6 +163,83 @@ fn pct(before: Option<f64>, after: Option<f64>) -> Option<f64> {
 }
 
 impl GemsInfo {
+    /// A try's promise for damage: the most it raises the skill's damage
+    /// or any of PoB's damage-per-second stats (Poison DPS...), in percent.
+    fn damage_promise(&self, o: &Outcome) -> f64 {
+        let mut best = self.dps_pct(o).unwrap_or(f64::NEG_INFINITY);
+        for stat in o.stats_after.keys() {
+            if stat.contains("DPS") || stat.contains("Dot") {
+                best = best.max(self.stat_change(o, stat));
+            }
+        }
+        best
+    }
+
+    /// The tries to work out over the whole rotation: each gem's most
+    /// promising try (`damage_promise`), the `n` gems that promise most
+    /// (by candidate and try index). Retired gems and Lineage gems another
+    /// skill has are left out.
+    pub fn rotation_shortlist(&self, n: usize) -> Vec<(usize, usize)> {
+        let mut best: Vec<(usize, usize, f64)> = self
+            .candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.retired && c.used_by.is_none())
+            .filter_map(|(ci, c)| {
+                c.tries
+                    .iter()
+                    .enumerate()
+                    .map(|(ti, t)| (ci, ti, self.damage_promise(&t.outcome)))
+                    .filter(|(_, _, p)| p.is_finite())
+                    .max_by(|a, b| a.2.total_cmp(&b.2))
+            })
+            .collect();
+        best.sort_by(|a, b| b.2.total_cmp(&a.2));
+        best.into_iter().take(n).map(|(c, t, _)| (c, t)).collect()
+    }
+
+    /// The rotation's damage per second now (`base`) and with each try
+    /// worked out (`found`: candidate, try, rotation DPS): a stat the list
+    /// can be ranked by, "Skill rotation DPS". Tries not worked out have
+    /// none, so rank below any that gain.
+    /// `without`: each current support's place and the rotation's DPS
+    /// with it turned off.
+    pub fn add_rotation(
+        &mut self,
+        base: f64,
+        found: &[(usize, usize, f64)],
+        without: &[(u32, f64)],
+    ) {
+        if found.is_empty() && without.is_empty() {
+            return;
+        }
+        for &(index, dps) in without {
+            if let Some(o) = self
+                .supports
+                .iter_mut()
+                .find(|s| s.index == index)
+                .and_then(|s| s.without.as_mut())
+            {
+                o.stats_after.insert(ROTATION_DPS.to_owned(), dps);
+            }
+        }
+        self.stat_base.insert(ROTATION_DPS.to_owned(), base);
+        if !self.stat_list.iter().any(|s| s.stat == ROTATION_DPS) {
+            self.stat_list.insert(
+                0,
+                crate::trader::StatChoice {
+                    stat: ROTATION_DPS.to_owned(),
+                    label: "Skill rotation DPS".to_owned(),
+                },
+            );
+        }
+        for &(c, t, dps) in found {
+            if let Some(tr) = self.candidates.get_mut(c).and_then(|c| c.tries.get_mut(t)) {
+                tr.outcome.stats_after.insert(ROTATION_DPS.to_owned(), dps);
+            }
+        }
+    }
+
     /// A stat's label (`Poison DPS`), or its id when PoB gave none.
     pub fn stat_label<'a>(&'a self, stat: &'a str) -> &'a str {
         self.stat_list
@@ -405,6 +501,36 @@ mod tests {
             "stat_base": {"PoisonDPS": 0.0}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn the_rotation_shortlist_takes_each_gems_best_try_most_promising_first() {
+        let i = info();
+        // Pure Brutality 1200, Brutality II 1100, Pierce's best 1060,
+        // Worse 900; retired and used-elsewhere gems left out.
+        assert_eq!(
+            i.rotation_shortlist(10),
+            vec![(2, 0), (0, 0), (1, 2), (5, 0)]
+        );
+        assert_eq!(i.rotation_shortlist(2), vec![(2, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn rotation_dps_becomes_a_stat_to_rank_by() {
+        let mut i = info();
+        i.add_rotation(400.0, &[(0, 0, 500.0), (1, 2, 380.0)], &[(3, 300.0)]);
+        assert_eq!(i.stat_list[0].stat, ROTATION_DPS);
+        assert_eq!(i.stat_label(ROTATION_DPS), "Skill rotation DPS");
+        let by = RankBy::Stat(ROTATION_DPS.to_owned());
+        assert!((i.gain(&i.candidates[0].tries[0].outcome, &by) - 25.0).abs() < 1e-9);
+        assert!((i.gain(&i.candidates[1].tries[2].outcome, &by) + 5.0).abs() < 1e-9);
+        // Brutality I adds 400/300 - 1 to the rotation.
+        let worth = i.worth(&i.supports[1], &by).unwrap();
+        assert!((worth - 100.0 / 3.0).abs() < 1e-9, "{worth}");
+        // Nothing worked out: no new stat.
+        let mut none = info();
+        none.add_rotation(400.0, &[], &[]);
+        assert!(none.stat_list.iter().all(|s| s.stat != ROTATION_DPS));
     }
 
     #[test]
