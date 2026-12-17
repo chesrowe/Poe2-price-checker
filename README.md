@@ -771,6 +771,9 @@ checks, Character, Calcs, Next passives, Support gems, the Trader)
 follows it. While a plan is open, the change joins the plan instead and
 goes with it when you save or drop it. Options set away from PoB's
 default show in blue with a Reset button; "Find" narrows the list.
+Custom Modifiers, as in PoB: groups of mod lines (one per line, as on an
+item, e.g. "+100 to maximum Life") added to your character while their
+group is ticked; lines PoB can't read are listed under their group.
 Optional hotkey: `pob_config_hotkey`.
 
 **Next passives (where to put your passive points):** "Next passives" in

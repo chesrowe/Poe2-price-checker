@@ -998,7 +998,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 - [ ] (Harness, `pob_config`) On the fixture build with a plan open:
       "Find" with "blind" shows "Is the enemy Blinded?"; ticking it joins
-      the plan, shows "Effect of Blind", and dropping the plan unticks it.
+      the plan, shows "Effect of Blind"; "+100 to maximum Life" in Custom
+      Modifiers joins the plan too and PoB reads it; dropping the plan
+      takes both back off.
       Needs PoB.
 - [ ] On your own character: the sections and options match PoB's
       Configuration tab for the same skill; ticking "Is the enemy

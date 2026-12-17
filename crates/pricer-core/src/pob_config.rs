@@ -15,8 +15,51 @@ pub struct ConfigInfo {
     pub build: CalcBuild,
     #[serde(default)]
     pub sections: Vec<ConfigSection>,
+    /// The Custom Modifiers box's groups.
+    #[serde(default)]
+    pub custom_mods: Vec<CustomMods>,
     #[serde(default)]
     pub edits: Edits,
+}
+
+/// A group of Custom Modifiers as the build holds it, with each line and
+/// whether PoB reads it (a line it can't read does nothing).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CustomMods {
+    pub title: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub lines: Vec<CustomLine>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CustomLine {
+    pub text: String,
+    #[serde(default)]
+    pub ok: bool,
+}
+
+impl CustomMods {
+    /// The group as a change sends it.
+    pub fn group(&self) -> crate::pob::CustomModGroup {
+        crate::pob::CustomModGroup {
+            title: self.title.clone(),
+            enabled: self.enabled,
+            text: self.text.clone(),
+        }
+    }
+
+    /// The lines PoB can't read.
+    pub fn unread(&self) -> impl Iterator<Item = &str> {
+        self.lines.iter().filter(|l| !l.ok).map(|l| l.text.as_str())
+    }
 }
 
 /// A box of the tab (General, When In Combat, For Effective DPS, Enemy
