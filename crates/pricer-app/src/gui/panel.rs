@@ -180,6 +180,10 @@ pub enum Action {
     /// Import the character into the PoB build now (signed in), or open
     /// the Settings to sign in.
     ImportPob,
+    /// Write the build's plan (edits not saved) to its file.
+    SavePlan,
+    /// Drop the build's plan: back to the build as its file has it.
+    DropPlan,
     /// Tell PoB's numbers by this skill of the build (empty: the build's
     /// own main skill), kept in the config.
     PobSkill(String),
@@ -195,6 +199,54 @@ pub struct PobImport {
     pub busy: bool,
     /// Why the last import failed.
     pub failed: Option<String>,
+    /// The build has a plan (edits not saved): PoB's numbers include it.
+    pub plan: bool,
+    /// Why the last save or drop of the plan failed.
+    pub plan_failed: Option<String>,
+}
+
+/// The build's plan, beside its note: Save or Drop, when clicked.
+fn plan_line(ui: &mut Ui, import: &PobImport) -> Option<Action> {
+    if !import.plan {
+        return None;
+    }
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new("This build has planned changes not saved; the numbers include them.")
+                .small()
+                .color(egui::Color32::from_rgb(232, 196, 104)),
+        )
+        .on_hover_text(
+            "Changes made in the app and kept as a plan: the build's file doesn't have them \
+             yet, and the import waits while they're open.",
+        );
+        if ui
+            .small_button("Save plan")
+            .on_hover_text("Write them to the build's file (the old one is kept in the cache)")
+            .clicked()
+        {
+            action = Some(Action::SavePlan);
+        }
+        if ui
+            .small_button("Drop plan")
+            .on_hover_text("Forget them: back to the build as its file has it")
+            .clicked()
+        {
+            action = Some(Action::DropPlan);
+        }
+    });
+    if let Some(why) = &import.plan_failed {
+        ui.add(
+            egui::Label::new(
+                RichText::new(why)
+                    .small()
+                    .color(egui::Color32::from_rgb(232, 196, 104)),
+            )
+            .wrap(),
+        );
+    }
+    action
 }
 
 /// "Import from game" beside the build's note: true when clicked.
@@ -339,6 +391,9 @@ pub fn draw(
                     )
                     .wrap(),
                 );
+            }
+            if let Some(a) = plan_line(ui, &import) {
+                action = action.take().or(Some(a));
             }
         }
         if let Some(pob) = pob

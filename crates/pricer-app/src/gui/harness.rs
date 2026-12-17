@@ -30,6 +30,7 @@
 //!   "passives",                       // the Next passives window, in the panel
 //!   "gems",                           // the Support gems window, in the panel
 //!   {"client_log": ["Hero (Ranger) is now level 2"]},
+//!   {"pob_plan": {"kind": "level", "level": 1}},  // or "undo", "redo", "save", "drop"
 //!                                     // lines added to the game's log the app follows
 //!                                     // (POE2_PRICER_CLIENT_LOG; undated lines get a date)
 //!   {"wait": "ready"},                // until the panel has its answer
@@ -272,6 +273,28 @@ pub enum Step {
     /// A made-up POESESSID for this run, in memory only (a `"live": true`
     /// script against the stand-in sites only).
     Session(String),
+    /// Changes the plan on the PoB build in use, as the editing windows
+    /// will: a change (`{"kind": "level", "level": 1}`, see
+    /// `pricer_core::pob::Change`), or `"undo"`, `"redo"`, `"save"`,
+    /// `"drop"`. Needs PoB; the open panel compares again after it.
+    PobPlan(serde_json::Value),
+}
+
+/// What a `pob_plan` step asks the PoB helper.
+fn plan_ask(v: &serde_json::Value) -> Result<crate::pob_calc::TraderAsk, String> {
+    use crate::pob_calc::TraderAsk;
+    match v.as_str() {
+        Some("undo") => Ok(TraderAsk::Undo),
+        Some("redo") => Ok(TraderAsk::Redo),
+        Some("save") => Ok(TraderAsk::Save { anyway: false }),
+        Some("drop") => Ok(TraderAsk::DropPlan),
+        Some(other) => Err(format!(
+            "pob_plan: {other:?} isn't undo, redo, save or drop"
+        )),
+        None => serde_json::from_value(v.clone())
+            .map(TraderAsk::Edit)
+            .map_err(|e| format!("pob_plan: {e}")),
+    }
 }
 
 /// An update the `updated` step plays: from this version (none: not known)
@@ -693,6 +716,11 @@ pub fn parse_script_live(text: &str) -> Result<(Vec<Step>, bool)> {
             && keys.is_empty()
         {
             bail!("step {i}: the edit names no key");
+        }
+        if let Step::PobPlan(v) = step
+            && let Err(e) = plan_ask(v)
+        {
+            bail!("step {i}: {e}");
         }
         if let Step::Mock(change) = step
             && change.is_empty()
@@ -1233,6 +1261,17 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::PobPlan(v) => match plan_ask(&v) {
+                Ok(ask) => {
+                    let id = app.open.as_ref().map_or(0, |o| o.id);
+                    if app.ask_plan(id, ask) {
+                        self.next("");
+                    } else {
+                        self.fail(app, ctx, "pob_plan: no PoB build in use".to_owned());
+                    }
+                }
+                Err(e) => self.fail(app, ctx, e),
+            },
             Step::ClientLog(lines) => match client_log_append(&lines) {
                 Ok(path) => self.next(&format!("{} lines -> {path}", lines.len())),
                 Err(e) => self.fail(app, ctx, e),
@@ -2032,6 +2071,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "triage": o.triage,
             "sockets": o.sockets.as_ref().map(super::panel::Sockets::json),
             "pob_saved": o.pob_saved,
+            "pob_plan": o.pob_plan,
+            "pob_plan_failed": o.pob_plan_failed,
             "pob": o.pob.as_ref().map(super::panel::PobCalc::json),
             "window": o.placed,
             "focused": o.focused,
@@ -2267,6 +2308,13 @@ mod tests {
         let wrapped = parse_script(r#"{"steps": [{"wait_ms": 5}]}"#).unwrap();
         assert!(matches!(wrapped[0], Step::WaitMs(5)));
         assert!(parse_script(r#"[{"fly": 1}]"#).is_err());
+        // A plan's step: a change PoB's driver takes, or a word it knows.
+        assert!(
+            parse_script(r#"[{"pob_plan": {"kind": "level", "level": 1}}, {"pob_plan": "drop"}]"#)
+                .is_ok()
+        );
+        assert!(parse_script(r#"[{"pob_plan": "undo_everything"}]"#).is_err());
+        assert!(parse_script(r#"[{"pob_plan": {"kind": "fly"}}]"#).is_err());
         // A target that would match anything is refused.
         assert!(parse_script(r#"[{"click": {"lable": "Search"}}]"#).is_err());
         assert!(parse_script(r#"[{"expect": {}}]"#).is_err());

@@ -1021,6 +1021,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       build beside it.
 - [ ] With `pob_character` set, no switching: that character is imported.
 
+### A plan on the PoB build
+
+- [ ] `pob-edit --file <build> '{"kind":"level","level":1}'` (no --save):
+      price a ring in the overlay: the panel says "planned changes not
+      saved" and PoB's numbers are the level-1 ones. The file is unchanged.
+- [ ] Restart the overlay: still there. Drop plan: the numbers go back.
+- [ ] With a plan open, the 15-minute import doesn't run (the log says
+      nothing about importing); Save plan writes it (a backup in
+      `pob-calc\backups`) and the import runs again at its time.
+
 ### Editing the PoB build (`pob-edit`)
 
 - [ ] On a copy of a real build (`--file`): `pob-edit '{"kind":"level","level":1}'

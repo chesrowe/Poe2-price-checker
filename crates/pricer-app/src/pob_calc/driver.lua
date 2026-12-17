@@ -395,6 +395,10 @@ local function reset_history()
 	history.undo, history.redo, history.unsaved = {}, {}, false
 end
 
+local function edit_state()
+	return { undo = #history.undo, redo = #history.redo, unsaved = history.unsaved }
+end
+
 -- Makes `want` ({group, active}) the main skill and works the build out
 -- again, if it isn't already.
 local function pick_main(b, want)
@@ -456,7 +460,9 @@ function ops.load(req)
 	local b = build()
 	own_main = main_of(b)
 	reset_history()
-	return build_facts(b, { ok = true })
+	-- A plan kept from before: not saved, though nothing is to undo.
+	if req.planned then history.unsaved = true end
+	return build_facts(b, { ok = true, edits = edit_state() })
 end
 
 -- A tooltip that keeps PoB's comparison lines.
@@ -875,9 +881,6 @@ end
 -- across them all (PoB keeps one per tab: each entry here names the tab
 -- whose undo to call). Nothing is written: `save` gives the build's text
 -- for the app to write.
-local function edit_state()
-	return { undo = #history.undo, redo = #history.redo, unsaved = history.unsaved }
-end
 
 -- The tab whose undo list holds an edit of `kind`.
 local function undo_handler(b, tab)
@@ -1099,7 +1102,8 @@ function ops.save(req)
 	pick_main(b, own_main)
 	local xml = b:SaveDB(req.name or "save")
 	if not xml then error("Path of Building couldn't write the build", 0) end
-	history.unsaved = false
+	-- A plan kept aside isn't a save.
+	if not req.plan then history.unsaved = false end
 	return build_facts(b, { ok = true, xml = xml, edits = edit_state() })
 end
 
