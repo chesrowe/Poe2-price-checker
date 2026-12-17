@@ -484,10 +484,12 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                     .desired_rows(4)
                     .desired_width(f32::INFINITY),
             );
+            // The slot picked, else one the pasted item's class goes in.
             let slot = it
                 .paste_slot
                 .clone()
                 .filter(|s| info.slots.iter().any(|x| x.slot == *s))
+                .or_else(|| info.slot_for_text(&it.pasted).map(str::to_owned))
                 .unwrap_or_else(|| {
                     info.slots
                         .first()
@@ -514,6 +516,7 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                         item: it.pasted.trim().to_owned(),
                     }));
                     it.pasted.clear();
+                    it.paste_slot = None;
                 }
             });
         });

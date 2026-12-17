@@ -793,7 +793,8 @@ playing: what each slot wears, in its rarity's colour. Hover an item for
 PoB's own tooltip, with what taking it off would change. "Wear..." puts
 another of the build's items in a slot (PoB's tooltip says what it would
 change), "Take off" empties one, and an item copied from the game
-(Ctrl+Alt+C) and pasted into the box goes on in the slot picked. Each
+(Ctrl+Alt+C) and pasted into the box goes on in a slot of its kind (the
+first empty one), or the slot picked. Each
 change is a plan, as in the Skills window: every PoB number in the app
 shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 

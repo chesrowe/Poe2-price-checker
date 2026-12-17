@@ -70,9 +70,72 @@ impl ItemsInfo {
     }
 }
 
+/// The kind of slot an item's class (the game's "Item Class:" line) goes
+/// in, as PoB names its slots without their number.
+fn slot_kind(class: &str) -> &'static str {
+    let class = class.trim().to_lowercase();
+    match class.as_str() {
+        "rings" => "Ring",
+        "amulets" => "Amulet",
+        "belts" => "Belt",
+        "helmets" => "Helmet",
+        "body armours" => "Body Armour",
+        "gloves" => "Gloves",
+        "boots" => "Boots",
+        "charms" => "Charm",
+        c if c.ends_with("flasks") => "Flask",
+        "shields" | "bucklers" | "foci" | "quivers" => "Weapon 2",
+        _ => "Weapon 1",
+    }
+}
+
+impl ItemsInfo {
+    /// The slot an item copied from the game most likely goes in, by its
+    /// "Item Class:" line: the first empty one of its kind, or the first
+    /// of its kind. `None` when the text names no class.
+    pub fn slot_for_text(&self, text: &str) -> Option<&str> {
+        let class = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("Item Class:"))?;
+        let kind = slot_kind(class);
+        let of_kind = |s: &&SlotWorn| {
+            s.slot == kind
+                || s.slot
+                    .strip_prefix(kind)
+                    .is_some_and(|n| n.trim().parse::<u32>().is_ok())
+        };
+        self.slots
+            .iter()
+            .filter(of_kind)
+            .find(|s| s.item.is_none())
+            .or_else(|| self.slots.iter().find(of_kind))
+            .map(|s| s.slot.as_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copied_item_goes_in_a_slot_of_its_class() {
+        let info: ItemsInfo = serde_json::from_str(
+            r#"{"slots":[{"slot":"Weapon 1","item":{"id":1}},{"slot":"Weapon 2"},
+                {"slot":"Ring 1","item":{"id":2}},{"slot":"Ring 2"},{"slot":"Ring 3"},
+                {"slot":"Body Armour","item":{"id":3}},{"slot":"Flask 1","item":{"id":4}},
+                {"slot":"Flask 2","item":{"id":5}}]}"#,
+        )
+        .unwrap();
+        let slot =
+            |class: &str| info.slot_for_text(&format!("Item Class: {class}\nRarity: Rare\n"));
+        assert_eq!(slot("Rings"), Some("Ring 2"));
+        assert_eq!(slot("Body Armours"), Some("Body Armour"));
+        assert_eq!(slot("Life Flasks"), Some("Flask 1"));
+        assert_eq!(slot("Quivers"), Some("Weapon 2"));
+        assert_eq!(slot("Crossbows"), Some("Weapon 1"));
+        assert_eq!(slot("Amulets"), None);
+        assert_eq!(info.slot_for_text("Rarity: Rare"), None);
+    }
 
     #[test]
     fn items_for_a_slot_are_the_ones_that_fit_but_the_one_worn() {
