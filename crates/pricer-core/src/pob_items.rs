@@ -160,3 +160,83 @@ mod tests {
         );
     }
 }
+
+/// PoB's unique database or base lists, as found: up to the asked number
+/// of entries, how many matched, and every type there is.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ItemDb {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub items: Vec<DbEntry>,
+    #[serde(default)]
+    pub count: usize,
+    #[serde(default)]
+    pub types: Vec<String>,
+}
+
+/// A unique (its name in PoB's database, its title) or a base (PoB's
+/// label), its base, type, the slot it goes in and the level it needs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DbEntry {
+    pub name: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub base: Option<String>,
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub slot: Option<String>,
+    #[serde(default)]
+    pub level: Option<u32>,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+#[cfg(test)]
+mod db_tests {
+    use super::*;
+    use crate::pob::{Change, NewItem};
+
+    #[test]
+    fn the_item_database_reads_as_pob_gives_it() {
+        let db: ItemDb = serde_json::from_str(
+            r#"{"kind":"unique","count":68,"types":["Ring"],"items":[{"name":"Andvarius, Gold Ring",
+               "title":"Andvarius","base":"Gold Ring","type":"Ring","slot":"Ring 1","level":40}]}"#,
+        )
+        .unwrap();
+        assert_eq!(db.items[0].title.as_deref(), Some("Andvarius"));
+        assert_eq!(db.items[0].level, Some(40));
+    }
+
+    #[test]
+    fn a_new_item_is_asked_for_as_pob_reads_it() {
+        let c = Change::AddItem {
+            item: NewItem::Unique {
+                name: "Andvarius, Gold Ring".into(),
+            },
+            wear: true,
+            slot: None,
+        };
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"kind":"add_item","source":"unique",
+                "name":"Andvarius, Gold Ring","wear":true})
+        );
+        assert_eq!(serde_json::from_value::<Change>(v).unwrap(), c);
+        let t: Change = serde_json::from_str(
+            r#"{"kind":"add_item","source":"text","item":"Rarity: Normal\nGold Ring"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            t,
+            Change::AddItem {
+                item: NewItem::Text { .. },
+                wear: false,
+                ..
+            }
+        ));
+    }
+}

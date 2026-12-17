@@ -935,7 +935,7 @@ local changes = {}
 local CHANGE_TAB = {
 	alloc = "tree", dealloc = "tree", config = "config", custom_mods = "config", gem = "skills", group = "skills",
 	add_gem = "skills", remove_gem = "skills", remove_group = "skills", wear = "items",
-	equip = "items", unequip = "items", level = "level",
+	equip = "items", unequip = "items", add_item = "items", level = "level",
 }
 
 -- PoB's index of attribute `name` among an attribute passive's options
@@ -1130,6 +1130,121 @@ function changes.remove_group(b, c)
 	if calcs and calcs > g then b.calcsTab.input.skill_number = calcs - 1 end
 	b.skillsTab:AddUndoState()
 	return "skills"
+end
+
+-- PoB's unique database (Main's uniqueDB), loaded as its frames would.
+local function unique_db()
+	local db = main.uniqueDB
+	local frames = 0
+	while db.loading and frames < 2000 do
+		runCallback("OnFrame")
+		frames = frames + 1
+	end
+	if db.loading then error("Path of Building's uniques didn't load", 0) end
+	return db.list
+end
+
+-- A base from PoB's base lists, by its label (its name, with PoB's
+-- distinction where several share one).
+local function base_named(name)
+	for _, list in pairs(data.itemBaseLists) do
+		for _, entry in ipairs(list) do
+			if entry.label == name or entry.name == name then return entry end
+		end
+	end
+end
+
+-- A new item, as PoB's Items tab makes one: a unique from its database
+-- (as a Ctrl+click adds it), a Normal item of a base (as its Craft item
+-- does, adapted), or an item's text (as its paste does).
+local function new_item(b, c)
+	if c.source == "unique" then
+		local db = unique_db()[tostring(c.name)]
+		if not db then error("Path of Building has no unique " .. tostring(c.name), 0) end
+		local item = new("Item"):Item(db.raw)
+		item:NormaliseQuality()
+		return item
+	elseif c.source == "base" then
+		local entry = base_named(tostring(c.name))
+		if not entry then error("Path of Building has no base " .. tostring(c.name), 0) end
+		local base = entry.base
+		local item = new("Item"):Item()
+		item.name = entry.name
+		item.base = base
+		item.baseName = entry.name
+		item.charmLimit = base.charmLimit
+		item.spiritValue = base.spiritValue
+		item.buffModLines = {}
+		item.enchantModLines = {}
+		item.runeModLines = {}
+		item.classRequirementModLines = {}
+		item.implicitModLines = {}
+		item.explicitModLines = {}
+		item.sockets = {}
+		item.runes = {}
+		item.quality = base.quality and 0 or nil
+		if base.socketLimit and (base.weapon or base.armour or base.tags.wand or base.tags.staff or base.tags.sceptre) then
+			for _ = 1, base.socketLimit do item.sockets[#item.sockets + 1] = { group = 0 } end
+			item.itemSocketCount = #item.sockets
+		end
+		item.rarity = "NORMAL"
+		if base.implicit then
+			local at = 1
+			for line in base.implicit:gmatch("[^\n]+") do
+				local modList, extra = modLib.parseMod(line)
+				item.implicitModLines[#item.implicitModLines + 1] = {
+					line = line, extra = extra, modList = modList or {},
+					modTags = base.implicitModTypes and base.implicitModTypes[at] or {},
+				}
+				at = at + 1
+			end
+		end
+		if base.variantList then
+			item.variantList = copyTable(base.variantList, true)
+			item.variant = 1
+			item.baseLines = {}
+		end
+		if base.type == "Jewel" and base.subType == "Radius" then item.jewelRadiusLabel = "Small" end
+		item:NormaliseQuality()
+		item:BuildAndParseRaw()
+		return item
+	else
+		local item = new("Item"):Item(tostring(c.item or ""))
+		if not item.base then error("Path of Building couldn't read the item", 0) end
+		return item
+	end
+end
+
+-- Where PoB's Ctrl+click wears a new item: its primary slot (in the
+-- weapon set in use), if it goes there.
+local function wear_slot(b, item)
+	local itemsTab = b.itemsTab
+	local name = item:GetPrimarySlot()
+	local slot = name and itemsTab.slots[name]
+	if slot and slot.weaponSet then
+		name = weaponSetSlotName(name, itemsTab.activeItemSet.weaponSet)
+		slot = itemsTab.slots[name]
+	end
+	if slot and itemsTab:IsItemValidForSlot(item, name) then return slot end
+end
+
+-- A new item into the build (a unique, a base or a text), worn in its
+-- slot when asked and it goes there.
+function changes.add_item(b, c)
+	local itemsTab = b.itemsTab
+	local item = new_item(b, c)
+	itemsTab:AddItem(item, true)
+	if c.wear then
+		local slot = c.slot and slot_named(b, c.slot) or wear_slot(b, item)
+		if not slot then error((item.name or "it") .. " has no slot to go in", 0) end
+		if not itemsTab:IsItemValidForSlot(item, slot.slotName) then
+			error((item.name or "it") .. " doesn't go in " .. slot.slotName, 0)
+		end
+		slot:SetSelItemId(item.id)
+	end
+	itemsTab:PopulateSlots()
+	itemsTab:AddUndoState()
+	return "items"
 end
 
 function changes.equip(b, c)
@@ -1899,6 +2014,91 @@ function ops.item_tooltip(req)
 	local lines = setmetatable({}, { __jsontype = "array" })
 	for _, line in ipairs(tip.lines) do
 		-- PoB's tip on its own key for stat differences isn't the app's.
+		if not StripEscapes(line):match("^Tip: ") then lines[#lines + 1] = line end
+	end
+	while lines[#lines] == "" do lines[#lines] = nil end
+	return { ok = true, lines = lines }
+end
+
+-- PoB's unique database or base lists, found by name, base or a line:
+-- each entry's name, base, type, the slot it goes in and level needed.
+function ops.item_db(req)
+	local find = tostring(req.find or ""):lower()
+	local kind = req.kind == "base" and "base" or "unique"
+	local want = req.type and tostring(req.type) or nil
+	local limit = tonumber(req.limit) or 100
+	local found = {}
+	local types = {}
+	local function matches(...)
+		if find == "" then return true end
+		for i = 1, select("#", ...) do
+			local text = select(i, ...)
+			if text and tostring(text):lower():find(find, 1, true) then return true end
+		end
+		return false
+	end
+	if kind == "unique" then
+		for name, item in pairs(unique_db()) do
+			types[item.type or "?"] = true
+			if (not want or item.type == want) then
+				local lines = {}
+				for _, l in ipairs(item.explicitModLines or {}) do lines[#lines + 1] = l.line end
+				if matches(name, item.baseName, table.concat(lines, "\n")) then
+					found[#found + 1] = {
+						name = name,
+						title = item.title,
+						base = item.baseName,
+						type = item.type,
+						slot = item:GetPrimarySlot(),
+						level = item.requirements and item.requirements.level or nil,
+						source = item.source,
+					}
+				end
+			end
+		end
+	else
+		for type, list in pairs(data.itemBaseLists) do
+			types[type] = true
+			if not want or type == want then
+				for _, entry in ipairs(list) do
+					if matches(entry.label, type) then
+						found[#found + 1] = {
+							name = entry.label,
+							base = entry.name,
+							type = type,
+							level = entry.base.req and entry.base.req.level or nil,
+						}
+					end
+				end
+			end
+		end
+	end
+	table.sort(found, function(x, y) return x.name < y.name end)
+	local out = setmetatable({}, { __jsontype = "array" })
+	for i = 1, math.min(#found, limit) do out[i] = found[i] end
+	local names = setmetatable({}, { __jsontype = "array" })
+	for t in pairs(types) do names[#names + 1] = t end
+	table.sort(names)
+	return { ok = true, kind = kind, items = out, count = #found, types = names }
+end
+
+-- PoB's tooltip for an item not in the build (a unique, a base, a text),
+-- as its item database shows it: the item, then what wearing it would do.
+function ops.new_item_tooltip(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local item = new_item(b, req)
+	local tip = setmetatable({ lines = {}, childTooltips = {} }, {
+		__index = function(_, k)
+			if type(k) == "string" and k:match("^%u") then return function() end end
+		end,
+	})
+	function tip:AddLine(_, text) self.lines[#self.lines + 1] = tostring(text) end
+	function tip:AddSeparator() self.lines[#self.lines + 1] = "" end
+	function tip:CheckForUpdate() return true end
+	b.itemsTab:AddItemTooltip(tip, item, nil, true)
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, line in ipairs(tip.lines) do
 		if not StripEscapes(line):match("^Tip: ") then lines[#lines + 1] = line end
 	end
 	while lines[#lines] == "" do lines[#lines] = nil end

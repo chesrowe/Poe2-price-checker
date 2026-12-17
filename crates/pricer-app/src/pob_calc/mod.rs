@@ -30,10 +30,10 @@ use anyhow::{Context, Result, anyhow, bail};
 use pricer_core::gems::GemsInfo;
 use pricer_core::passives::PassivesInfo;
 use pricer_core::pob::{
-    CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, NotesInfo, SkillAt,
+    CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, NewItem, NotesInfo, SkillAt,
 };
 use pricer_core::pob_config::ConfigInfo;
-use pricer_core::pob_items::ItemsInfo;
+use pricer_core::pob_items::{ItemDb, ItemsInfo};
 use pricer_core::pob_skills::SkillsInfo;
 use pricer_core::pob_tree::{NodeTip, TreeAlloc, TreeLayout};
 use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
@@ -610,6 +610,34 @@ impl Calc {
         serde_json::from_value(v["lines"].clone()).context("PoB's item tooltip")
     }
 
+    /// PoB's unique database (`kind` "unique") or base lists ("base"),
+    /// found by `find` (a name, base or line; empty = all) and of `kind_of`
+    /// type: at most 200 entries.
+    pub fn item_db(&mut self, kind: &str, find: &str, kind_of: Option<&str>) -> Result<ItemDb> {
+        let mut request = json!({ "op": "item_db", "kind": kind, "find": find, "limit": 200 });
+        if let Some(t) = kind_of {
+            request["type"] = json!(t);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's item database")
+    }
+
+    /// PoB's tooltip for an item not in the build, as its item database
+    /// shows it: the item, then what wearing it would change.
+    pub fn new_item_tooltip(
+        &mut self,
+        item: &NewItem,
+        main: Option<SkillAt>,
+    ) -> Result<Vec<String>> {
+        let mut request = serde_json::to_value(item)?;
+        request["op"] = json!("new_item_tooltip");
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v["lines"].clone()).context("PoB's item tooltip")
+    }
+
     /// A Configuration option set, kept for good: saved to the build at
     /// once (its old text backed up), unless a plan is open, which it
     /// then joins (saved with it). The edit's answer, and the backup when
@@ -1058,6 +1086,16 @@ fn run_trader(
         TraderAsk::ItemTooltip { id, slot } => c
             .item_tooltip(*id, slot.as_deref(), main)
             .map(TraderAnswer::ItemTooltip),
+        TraderAsk::ItemDb {
+            kind,
+            find,
+            kind_of,
+        } => c
+            .item_db(kind, find, kind_of.as_deref())
+            .map(TraderAnswer::ItemDb),
+        TraderAsk::NewItemTooltip(item) => c
+            .new_item_tooltip(item, main)
+            .map(TraderAnswer::NewItemTooltip),
         TraderAsk::Notes => c.notes().map(TraderAnswer::Notes),
         TraderAsk::BuildCode => c.build_code().map(TraderAnswer::BuildCode),
         TraderAsk::Tree => c.tree().map(|t| TraderAnswer::Tree(Box::new(t))),
@@ -1148,6 +1186,14 @@ pub enum TraderAsk {
         id: u32,
         slot: Option<String>,
     },
+    /// PoB's unique database or base lists, found (`Calc::item_db`).
+    ItemDb {
+        kind: String,
+        find: String,
+        kind_of: Option<String>,
+    },
+    /// PoB's tooltip for an item not in the build.
+    NewItemTooltip(NewItem),
     /// PoB's Notes tab.
     Notes,
     /// PoB's build code for the build (plan included).
@@ -1194,7 +1240,10 @@ impl TraderAsk {
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Config | TraderAsk::SetConfig(_) => "Configuration",
             TraderAsk::Skills => "Skills",
-            TraderAsk::Items | TraderAsk::ItemTooltip { .. } => "Items",
+            TraderAsk::Items
+            | TraderAsk::ItemTooltip { .. }
+            | TraderAsk::ItemDb { .. }
+            | TraderAsk::NewItemTooltip(_) => "Items",
             TraderAsk::Notes | TraderAsk::BuildCode => "Build",
             TraderAsk::Tree | TraderAsk::TreeAlloc | TraderAsk::NodeTooltip { .. } => {
                 "Passive tree"
@@ -1223,6 +1272,8 @@ pub enum TraderAnswer {
     Skills(SkillsInfo),
     Items(ItemsInfo),
     ItemTooltip(Vec<String>),
+    ItemDb(ItemDb),
+    NewItemTooltip(Vec<String>),
     Notes(NotesInfo),
     BuildCode(String),
     Tree(Box<TreeLayout>),
@@ -1927,6 +1978,63 @@ mod tests {
         )
         .unwrap();
         assert_eq!(calc.items(None).unwrap().worn_in(11), None);
+
+        // PoB's item database: a unique found, its tooltip, added and worn.
+        use pricer_core::pob::NewItem;
+        let db = calc.item_db("unique", "andvarius", None).unwrap();
+        let andvarius = &db.items[0];
+        assert_eq!(andvarius.name, "Andvarius, Gold Ring");
+        assert_eq!(andvarius.slot.as_deref(), Some("Ring 1"));
+        assert!(db.types.iter().any(|t| t == "Ring"), "{:?}", db.types);
+        let unique = NewItem::Unique {
+            name: andvarius.name.clone(),
+        };
+        let tip = calc.new_item_tooltip(&unique, None).unwrap();
+        assert_eq!(pricer_core::sheet::plain(&tip[0]), "Andvarius");
+        assert!(
+            tip.iter()
+                .any(|l| l.contains("Equipping this item in Ring")),
+            "{tip:?}"
+        );
+        calc.edit(
+            &Change::AddItem {
+                item: unique,
+                wear: true,
+                slot: Some("Ring 2".into()),
+            },
+            None,
+        )
+        .unwrap();
+        let items = calc.items(None).unwrap();
+        let id = items
+            .items
+            .iter()
+            .find(|i| i.name == "Andvarius, Gold Ring")
+            .unwrap()
+            .id;
+        assert_eq!(items.worn_in(id), Some("Ring 2"));
+        // A base: a Normal item of it, kept in the build, not worn.
+        let bases = calc.item_db("base", "emerald ring", None).unwrap();
+        assert_eq!(bases.items[0].name, "Emerald Ring");
+        calc.edit(
+            &Change::AddItem {
+                item: NewItem::Base {
+                    name: "Emerald Ring".into(),
+                },
+                wear: false,
+                slot: None,
+            },
+            None,
+        )
+        .unwrap();
+        let items = calc.items(None).unwrap();
+        let ring = items
+            .items
+            .iter()
+            .find(|i| i.name == "Emerald Ring")
+            .unwrap();
+        assert_eq!(ring.rarity.as_deref(), Some("NORMAL"));
+        assert_eq!(items.worn_in(ring.id), None);
     }
 
     #[test]

@@ -88,7 +88,7 @@ crates/
                                        its Calcs tab, breakdowns, its colour codes
     pob_config.rs                      the Configuration window: PoB's options as it shows them
     pob_skills.rs                      the Skills window: socket groups, gems, gems PoB knows
-    pob_items.rs                       the Items window: slots, the build's items
+    pob_items.rs                       the Items window: slots, the build's items, PoB's uniques and bases found
     pob_tree.rs                        the passive tree window: PoB's layout, what's allocated
     price.rs                           currency Rates, listing Summary
     estimate.rs                        the sell-price estimate and its confidence

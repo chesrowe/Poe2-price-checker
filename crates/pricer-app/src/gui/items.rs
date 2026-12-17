@@ -13,8 +13,8 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, RichText, Ui};
-use pricer_core::pob::Change;
-use pricer_core::pob_items::{BuildItem, ItemsInfo};
+use pricer_core::pob::{Change, NewItem};
+use pricer_core::pob_items::{BuildItem, DbEntry, ItemDb, ItemsInfo};
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
@@ -28,6 +28,32 @@ pub const ITEMS: u64 = 1 << 54;
 
 /// An item's tooltip: its id and the slot it's shown for.
 type TipKey = (u32, String);
+
+/// What the item finder looks in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DbKind {
+    Uniques,
+    Bases,
+}
+
+impl DbKind {
+    fn op(self) -> &'static str {
+        match self {
+            DbKind::Uniques => "unique",
+            DbKind::Bases => "base",
+        }
+    }
+
+    fn new_item(self, name: &str) -> NewItem {
+        match self {
+            DbKind::Uniques => NewItem::Unique { name: name.into() },
+            DbKind::Bases => NewItem::Base { name: name.into() },
+        }
+    }
+}
+
+/// A search of the item finder: where, the words, the type.
+type DbQuery = (DbKind, String, Option<String>);
 
 pub struct Items {
     pub open: bool,
@@ -56,6 +82,18 @@ pub struct Items {
     /// put it on.
     pasted: String,
     paste_slot: Option<String>,
+    /// The item finder (PoB's uniques and bases): shown, what's searched,
+    /// the answer and the search it's for, the one being worked out.
+    db_shown: bool,
+    db_kind: DbKind,
+    db_find: String,
+    db_type: Option<String>,
+    db: Option<(DbQuery, Result<ItemDb, String>)>,
+    asking_db: Option<(u64, DbQuery)>,
+    /// PoB's tooltips for found items (by unique or base), as `tips`.
+    new_tips: HashMap<String, Result<Vec<String>, String>>,
+    asking_new_tip: Option<(u64, String)>,
+    wanted_new: Option<(String, NewItem)>,
     /// A text box has the keyboard (the window takes it from the game
     /// while one is typed in), and whether it was given it.
     pub typing: bool,
@@ -84,6 +122,15 @@ impl Items {
             mismatch: None,
             pasted: String::new(),
             paste_slot: None,
+            db_shown: false,
+            db_kind: DbKind::Uniques,
+            db_find: String::new(),
+            db_type: None,
+            db: None,
+            asking_db: None,
+            new_tips: HashMap::new(),
+            asking_new_tip: None,
+            wanted_new: None,
             typing: false,
             keyboard: false,
         }
@@ -116,6 +163,7 @@ impl Items {
     pub fn build_changed(&mut self) {
         self.stale = self.asking.is_some();
         self.tips.clear();
+        self.new_tips.clear();
         if self.open {
             self.refresh();
         } else {
@@ -135,6 +183,7 @@ impl Items {
     /// The tooltip last hovered is asked for, if it isn't known or being
     /// worked out (one at a time).
     fn ask_tip(&mut self) {
+        self.ask_db();
         if self.asking_tip.is_some() || self.asking.is_some() {
             return;
         }
@@ -156,6 +205,46 @@ impl Items {
         self.asking_tip = Some((id, key));
     }
 
+    /// The finder's search, when it's shown and its answer isn't for the
+    /// search as it is now; and a found item's tooltip last hovered.
+    fn ask_db(&mut self) {
+        if !self.db_shown || self.asking.is_some() {
+            return;
+        }
+        let query: DbQuery = (
+            self.db_kind,
+            self.db_find.trim().to_owned(),
+            self.db_type.clone(),
+        );
+        let answered = self.db.as_ref().is_some_and(|(q, _)| *q == query);
+        if !answered && self.asking_db.is_none() {
+            self.next += 1;
+            let id = crate::pob_calc::TRADER | ITEMS | self.next;
+            self.asks.push((
+                id,
+                TraderAsk::ItemDb {
+                    kind: query.0.op().to_owned(),
+                    find: query.1.clone(),
+                    kind_of: query.2.clone(),
+                },
+            ));
+            self.asking_db = Some((id, query));
+        }
+        if self.asking_new_tip.is_some() {
+            return;
+        }
+        let Some((key, item)) = self.wanted_new.take() else {
+            return;
+        };
+        if self.new_tips.contains_key(&key) {
+            return;
+        }
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | ITEMS | self.next;
+        self.asks.push((id, TraderAsk::NewItemTooltip(item)));
+        self.asking_new_tip = Some((id, key));
+    }
+
     /// A change to the plan was made (or refused).
     pub fn edit_answered(&mut self, answer: &Result<TraderAnswer, String>) {
         self.editing = self.editing.saturating_sub(1);
@@ -163,6 +252,30 @@ impl Items {
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if let Some((asked, query)) = self.asking_db.take() {
+            if asked == id {
+                let db = match answer {
+                    Ok(TraderAnswer::ItemDb(db)) => Ok(db),
+                    Ok(other) => Err(format!("unexpected answer {other:?}")),
+                    Err(e) => Err(e),
+                };
+                self.db = Some((query, db));
+                return;
+            }
+            self.asking_db = Some((asked, query));
+        }
+        if let Some((asked, key)) = self.asking_new_tip.take() {
+            if asked == id {
+                let tip = match answer {
+                    Ok(TraderAnswer::NewItemTooltip(lines)) => Ok(lines),
+                    Ok(other) => Err(format!("unexpected answer {other:?}")),
+                    Err(e) => Err(e),
+                };
+                self.new_tips.insert(key, tip);
+                return;
+            }
+            self.asking_new_tip = Some((asked, key));
+        }
         if let Some((asked, key)) = self.asking_tip.take() {
             if asked == id {
                 let tip = match answer {
@@ -193,8 +306,20 @@ impl Items {
     }
 
     pub fn settled(&self) -> bool {
+        let query: DbQuery = (
+            self.db_kind,
+            self.db_find.trim().to_owned(),
+            self.db_type.clone(),
+        );
         self.asking.is_none()
             && self.asking_tip.is_none()
+            && self.asking_db.is_none()
+            && self.asking_new_tip.is_none()
+            && !(self.db_shown && self.db.as_ref().is_none_or(|(q, _)| *q != query))
+            && self
+                .wanted_new
+                .as_ref()
+                .is_none_or(|(k, _)| self.new_tips.contains_key(k))
             && self
                 .wanted
                 .as_ref()
@@ -253,6 +378,33 @@ impl Items {
             })
             .collect();
         v["tips"] = Value::Object(tips);
+        // The finder: what it found (names), how many matched, its tooltips.
+        v["finder"] = match &self.db {
+            Some((_, Ok(db))) => json!({
+                "kind": db.kind,
+                "count": db.count,
+                "found": db.items.iter().map(|e| &e.name).collect::<Vec<_>>(),
+            }),
+            Some((_, Err(e))) => json!({ "error": e }),
+            None => json!(null),
+        };
+        let new_tips: serde_json::Map<String, Value> = self
+            .new_tips
+            .iter()
+            .map(|(key, tip)| {
+                let lines = match tip {
+                    Ok(lines) => json!(
+                        lines
+                            .iter()
+                            .map(|l| pricer_core::sheet::plain(l))
+                            .collect::<Vec<_>>()
+                    ),
+                    Err(e) => json!({ "error": e }),
+                };
+                (key.clone(), lines)
+            })
+            .collect();
+        v["new_tips"] = Value::Object(new_tips);
         v
     }
 }
@@ -349,7 +501,7 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
             }
             return;
         }
-        Some(Ok(info)) => info,
+        Some(Ok(info)) => info.clone(),
     };
     let mut edits: Vec<TraderAsk> = Vec::new();
     ui.horizontal_wrapped(|ui| {
@@ -440,7 +592,7 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                                 .show_ui(ui, |ui| {
                                     for other in others {
                                         let key = (other.id, s.slot.clone());
-                                        let row = wear_row(ui, other, &s.slot, info, |ui| {
+                                        let row = wear_row(ui, other, &s.slot, &info, |ui| {
                                             tip(ui, it.tips.get(&key))
                                         });
                                         if row.hovered {
@@ -519,6 +671,13 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                     it.paste_slot = None;
                 }
             });
+            super::look::separator(ui);
+            let header = egui::CollapsingHeader::new(
+                RichText::new("Add a unique or a base from Path of Building").strong(),
+            )
+            .id_salt("pob-items-finder")
+            .show(ui, |ui| finder(ui, it, &info, &mut edits));
+            it.db_shown = header.body_returned.is_some();
         });
     if let Some(key) = hovered
         && !it.tips.contains_key(&key)
@@ -566,5 +725,139 @@ fn wear_row(
             slot: slot.to_owned(),
             id: item.id,
         }),
+    }
+}
+
+/// The item finder: PoB's uniques or bases, found by name, base or line
+/// and type; each with PoB's tooltip (what wearing it would change), "Add"
+/// (into the build) and "Wear" (in its slot) as plan changes.
+fn finder(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderAsk>) {
+    ui.horizontal_wrapped(|ui| {
+        let before = it.db_kind;
+        ui.selectable_value(&mut it.db_kind, DbKind::Uniques, "Uniques");
+        ui.selectable_value(&mut it.db_kind, DbKind::Bases, "Bases");
+        if it.db_kind != before {
+            it.db_type = None;
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut it.db_find)
+                .hint_text("Find: a name, base or line")
+                .desired_width(180.0),
+        );
+        let types = match &it.db {
+            Some((q, Ok(db))) if q.0 == it.db_kind => db.types.clone(),
+            _ => Vec::new(),
+        };
+        egui::ComboBox::from_id_salt("pob-items-finder-type")
+            .selected_text(it.db_type.as_deref().unwrap_or("Any type"))
+            .height(320.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut it.db_type, None, "Any type");
+                for t in types {
+                    let on = it.db_type.as_deref() == Some(t.as_str());
+                    if ui.selectable_label(on, &t).clicked() {
+                        it.db_type = Some(t);
+                    }
+                }
+            });
+        if it.asking_db.is_some() {
+            ui.spinner();
+        }
+    });
+    let db = match &it.db {
+        None => return,
+        Some((_, Err(e))) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            return;
+        }
+        Some((_, Ok(db))) => db.clone(),
+    };
+    let shown = db.items.len();
+    ui.label(
+        RichText::new(if db.count > shown {
+            format!("{} found; the first {shown} shown", db.count)
+        } else {
+            format!("{} found", db.count)
+        })
+        .small()
+        .color(MUTED),
+    );
+    let kind = it.db_kind;
+    let mut hovered: Option<(String, NewItem)> = None;
+    egui::Grid::new("pob-items-finder-found")
+        .num_columns(4)
+        .spacing([8.0, 2.0])
+        .striped(true)
+        .show(ui, |ui| {
+            for e in &db.items {
+                let key = format!("{}/{}", kind.op(), e.name);
+                let colour = match kind {
+                    DbKind::Uniques => rarity_colour(Some("UNIQUE")),
+                    DbKind::Bases => rarity_colour(None),
+                };
+                let r = ui.label(RichText::new(entry_name(e)).color(colour));
+                if r.hovered() {
+                    hovered = Some((key.clone(), kind.new_item(&e.name)));
+                }
+                r.on_hover_ui(|ui| tip(ui, it.new_tips.get(&key)));
+                ui.label(
+                    RichText::new(match (&e.kind, e.level) {
+                        (Some(t), Some(l)) if l > 0 => format!("{t}, level {l}"),
+                        (Some(t), _) => t.clone(),
+                        _ => String::new(),
+                    })
+                    .small()
+                    .color(MUTED),
+                );
+                // A stable id per entry: rows above change as the search does.
+                ui.push_id(("pob-items-finder-row", &key), |ui| {
+                    if ui
+                        .small_button("Add")
+                        .on_hover_text("Into the build's items, not worn")
+                        .clicked()
+                    {
+                        edits.push(TraderAsk::Edit(Change::AddItem {
+                            item: kind.new_item(&e.name),
+                            wear: false,
+                            slot: None,
+                        }));
+                    }
+                });
+                let slot = e
+                    .slot
+                    .as_deref()
+                    .filter(|s| info.slots.iter().any(|x| x.slot == *s));
+                ui.push_id(("pob-items-finder-wear", &key), |ui| {
+                    if ui
+                        .add_enabled(slot.is_some(), egui::Button::new("Wear").small())
+                        .on_hover_text(match slot {
+                            Some(s) => format!("Into the build's items and worn in {s}"),
+                            None => "No slot of the build's for it".to_owned(),
+                        })
+                        .clicked()
+                    {
+                        edits.push(TraderAsk::Edit(Change::AddItem {
+                            item: kind.new_item(&e.name),
+                            wear: true,
+                            slot: None,
+                        }));
+                    }
+                });
+                ui.end_row();
+            }
+        });
+    if let Some((key, item)) = hovered
+        && !it.new_tips.contains_key(&key)
+    {
+        it.wanted_new = Some((key, item));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// A found entry's name as shown: a unique's title and base, a base's label.
+fn entry_name(e: &DbEntry) -> String {
+    match (&e.title, &e.base) {
+        (Some(title), Some(base)) => format!("{title} ({base})"),
+        _ => e.name.clone(),
     }
 }

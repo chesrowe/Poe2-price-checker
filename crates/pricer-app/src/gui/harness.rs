@@ -1577,6 +1577,17 @@ impl Harness {
                         }
                         _ => Some(id),
                     });
+                    // A click a widget that does nothing on one took (a
+                    // label the layout moved under the pointer between the
+                    // aim and the press) is as if nothing took it.
+                    let clicked = clicked.filter(|id| {
+                        *id == self.aim
+                            || self
+                                .widgets
+                                .iter()
+                                .find(|w| w.node == *id)
+                                .is_none_or(|w| w.clickable)
+                    });
                     match check_click(clicked, self.aim, self.tries) {
                         Click::Took => {}
                         Click::Elsewhere(other) => {

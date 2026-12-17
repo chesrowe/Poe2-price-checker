@@ -1032,6 +1032,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       copied in game and pasted (Ctrl+V works while the box is typed in)
       goes on in the slot picked, and the Character window shows the
       change; hovering a "Wear..." item shows what it would change.
+- [ ] (Harness, `items_finder`) On the fixture build: the finder finds
+      Andvarius, hovering it gives PoB's tooltip ("Equipping this item in
+      Ring..."), Wear plans it in Ring 1, dropping the plan takes it back;
+      Bases switches lists. Needs PoB.
+- [ ] On your own character: a unique found and worn changes the
+      Character window's numbers as PoB's tooltip said; a base added shows
+      in PoB's Items tab as a Normal item once the plan is saved.
 
 ### Passive tree window (PoB's tree)
 
