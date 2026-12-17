@@ -327,7 +327,9 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
                     let mut shown = code.as_str();
                     ui.horizontal(|ui| {
                         ui.add(
+                            // Monospace: the game's small caps hide the code's case.
                             egui::TextEdit::singleline(&mut shown)
+                                .font(egui::TextStyle::Monospace)
                                 .desired_width(ui.available_width() - 60.0),
                         );
                         if ui.small_button("Copy").clicked() {
