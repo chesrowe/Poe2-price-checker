@@ -4011,15 +4011,20 @@ function ops.optimize(req)
 		if not req.passives then return false end
 		local improved = false
 		local depth_cap = math.max(1, math.min(tonumber(req.depth) or 6, 10))
-		if points > 0 and spend(points, depth_cap) > 0 then improved = true end
+		-- Points and refunds are a budget for the whole search (this runs
+		-- again each round, after gems and items change what's worth most).
+		if points > 0 then
+			local spent = spend(points, depth_cap)
+			points = points - spent
+			if spent > 0 then improved = true end
+		end
 		-- Refund the passives that give least, spend the points again, and
 		-- keep it only if the build comes out ahead; fewer if not.
 		-- Swaps keep coming while they gain (each batch as big as the last
 		-- that worked), up to `respec` passives refunded in all.
 		local n = respec
-		local swapped = 0
-		while n > 0 and swapped < respec and not time_up() do
-			n = math.min(n, respec - swapped)
+		while n > 0 and respec > 0 and not time_up() do
+			n = math.min(n, respec)
 			local snapshot = spec:CreateUndoState()
 			local before_score, before_out, before_moves = current_score, current, #moves
 			local refunded = 0
@@ -4059,7 +4064,7 @@ function ops.optimize(req)
 					if drop[i] then table.remove(moves, i) end
 				end
 				improved = true
-				swapped = swapped + refunded
+				respec = respec - refunded
 				committed()
 			else
 				spec:RestoreUndoState(snapshot)
@@ -4075,7 +4080,9 @@ function ops.optimize(req)
 	local ok, err = pcall(function()
 		local changed_tree = false
 		if #wanted_list > 0 then take_wanted() end
-		for round = 1, 3 do
+		-- Round after round, every kind of change again (what's worth
+		-- most moves as the rest changes), until a round gains nothing.
+		for _ = 1, 12 do
 			if time_up() then break end
 			local g = gem_phase()
 			local i = item_phase()
@@ -4083,10 +4090,9 @@ function ops.optimize(req)
 			local f = flask_phase()
 			local a = anoint_phase()
 			local r = socket_phase()
-			local p = false
-			if round == 1 then p = passive_phase() changed_tree = p end
+			local p = passive_phase()
+			changed_tree = changed_tree or p
 			if not (g or i or j or f or a or r or p) then break end
-			if round > 1 and not (g or i or j or f or a or r) then break end
 		end
 	end)
 	-- Where the search ended up, by PoB's numbers, against the build.
