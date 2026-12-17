@@ -173,8 +173,8 @@ pub struct Step {
     #[serde(skip_serializing_if = "is_one")]
     pub targets: u32,
     /// Spreads the main target's strongest poison, as Necrotic, to this
-    /// many other enemies (0: the rest of the pack).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// many other enemies (0: the rest of the pack). Always written, so a
+    /// step kept before it existed can be told apart ([`Kept::read`]).
     pub spread: Option<u32>,
     /// Other PoB settings for this step, by PoB's name for them.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -409,6 +409,32 @@ fn count(s: &str) -> Option<u32> {
 #[serde(default)]
 pub struct Kept {
     pub builds: BTreeMap<String, Rotation>,
+}
+
+impl Kept {
+    /// Kept rotations from their JSON. A step kept before steps could
+    /// spread poison gets its skill's default (Pestilent Volley spreads to
+    /// the pack); one kept since says for itself, `null` for none.
+    pub fn read(text: &str) -> Option<Kept> {
+        let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
+        if let Some(builds) = v.get_mut("builds").and_then(|b| b.as_object_mut()) {
+            for rotation in builds.values_mut() {
+                let Some(steps) = rotation.get_mut("steps").and_then(|s| s.as_array_mut()) else {
+                    continue;
+                };
+                for step in steps.iter_mut().filter_map(|s| s.as_object_mut()) {
+                    let spreads = step
+                        .get("skill")
+                        .and_then(|s| s.as_str())
+                        .is_some_and(|s| SPREADS_NECROTIC.contains(&s));
+                    if spreads && !step.contains_key("spread") {
+                        step.insert("spread".into(), 0.into());
+                    }
+                }
+            }
+        }
+        serde_json::from_value(v).ok()
+    }
 }
 
 /// A rotation: its steps, in order, repeated.
@@ -1589,6 +1615,23 @@ mod tests {
         assert!(Step::parse("A+targets=many").is_err());
         let r = Rotation::default();
         assert_eq!(r.pack(), 1);
+    }
+
+    #[test]
+    fn rotations_kept_before_the_pack_spread_as_their_skill_does() {
+        let old =
+            r#"{"builds":{"b":{"steps":[{"skill":"Pestilent Volley"},{"skill":"Viper Strike"}]}}}"#;
+        let kept = Kept::read(old).unwrap();
+        let steps = &kept.builds["b"].steps;
+        assert_eq!((steps[0].spread, steps[1].spread), (Some(0), None));
+        // Kept since: none stays none.
+        let mut r = kept.builds["b"].clone();
+        r.steps[0].spread = None;
+        let text = serde_json::to_string(&Kept {
+            builds: [("b".to_owned(), r)].into(),
+        })
+        .unwrap();
+        assert_eq!(Kept::read(&text).unwrap().builds["b"].steps[0].spread, None);
     }
 
     #[test]

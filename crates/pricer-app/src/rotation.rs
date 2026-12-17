@@ -20,7 +20,7 @@ pub fn store(cache_dir: &Path) -> PathBuf {
 pub fn read_kept(path: &Path) -> Kept {
     std::fs::read_to_string(path)
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|t| Kept::read(&t))
         .unwrap_or_default()
 }
 
