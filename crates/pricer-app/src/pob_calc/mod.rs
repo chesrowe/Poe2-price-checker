@@ -2215,6 +2215,7 @@ mod tests {
                     },
                     wear: true,
                     slot: Some("Amulet".into()),
+                    active: false,
                 },
                 None,
             )
@@ -2226,6 +2227,7 @@ mod tests {
             passives: false,
             jewels: false,
             socketables: false,
+            flasks: false,
             ..OptimizeRequest::default()
         };
         let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
@@ -2282,6 +2284,7 @@ mod tests {
             passives: false,
             jewels: false,
             socketables: false,
+            flasks: false,
             ..OptimizeRequest::default()
         };
         // No socket allocated: no jewel tried.
@@ -2329,6 +2332,55 @@ mod tests {
         }
         let after = info.after.as_ref().unwrap().dps.unwrap();
         let planned = last.unwrap().build.dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+
+        // Unique flasks and charms, counted as kept up; the plan the same.
+        // A belt with charm slots first (the fixture has none); none adds
+        // to this build's damage, so its defence is asked.
+        calc.edit(
+            &Change::AddItem {
+                item: pricer_core::pob::NewItem::Text {
+                    item: "Rarity: RARE\nTest Cord\nRawhide Belt\nImplicits: 2\n\
+                           Has 3 Charm Slot\n30% increased Life Recovery from Flasks\n"
+                        .into(),
+                },
+                wear: true,
+                slot: Some("Belt".into()),
+                active: false,
+            },
+            None,
+        )
+        .unwrap();
+        let info = calc
+            .optimize(
+                &OptimizeRequest {
+                    flasks: true,
+                    goal: "defence".into(),
+                    ..only.clone()
+                },
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        let m = info.moves.first().expect("a flask or charm");
+        assert_eq!(m.kind, "flask");
+        assert!(m.text.ends_with("(counted as kept up)"), "{}", m.text);
+        assert!(
+            matches!(&m.change, Change::AddItem { active: true, slot: Some(s), .. }
+                if s.starts_with("Flask") || s.starts_with("Charm")),
+            "{:?}",
+            m.change
+        );
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, None).unwrap());
+        }
+        let after = info.after.as_ref().unwrap().ehp.unwrap();
+        let planned = last.unwrap().build.ehp.unwrap();
         assert!(
             (planned - after).abs() < 1e-6 * after,
             "{planned} vs {after}"
@@ -2418,6 +2470,7 @@ mod tests {
             anoints: false,
             jewels: false,
             socketables: false,
+            flasks: false,
             ..OptimizeRequest::default()
         };
         let free = calc.optimize(&uniques_only, None, &mut |_| {}).unwrap();
@@ -2461,6 +2514,7 @@ mod tests {
             items: false,
             jewels: false,
             socketables: false,
+            flasks: false,
             points: 60,
             respec: 5,
             always,
@@ -3056,6 +3110,7 @@ mod tests {
                 item: unique,
                 wear: true,
                 slot: Some("Ring 2".into()),
+                active: false,
             },
             None,
         )
@@ -3078,6 +3133,7 @@ mod tests {
                 },
                 wear: false,
                 slot: None,
+                active: false,
             },
             None,
         )

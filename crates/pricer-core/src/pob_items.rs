@@ -646,6 +646,7 @@ mod db_tests {
             },
             wear: true,
             slot: None,
+            active: false,
         };
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(

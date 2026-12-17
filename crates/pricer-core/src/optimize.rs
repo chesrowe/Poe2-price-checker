@@ -36,6 +36,9 @@ pub struct OptimizeRequest {
     /// Runes, soul cores and idols in the sockets of the build's items.
     #[serde(default = "yes")]
     pub socketables: bool,
+    /// PoB's unique flasks and charms in their slots, counted as kept up.
+    #[serde(default = "yes")]
+    pub flasks: bool,
     pub passives: bool,
     /// Passive points to spend.
     pub points: u32,
@@ -82,6 +85,7 @@ impl Default for OptimizeRequest {
             anoints: true,
             jewels: true,
             socketables: true,
+            flasks: true,
             passives: true,
             points: 0,
             respec: 0,
@@ -352,7 +356,8 @@ impl Numbers {
 /// One change the search made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Move {
-    /// `gem`, `item`, `jewel`, `anoint`, `socket`, `passive` or `respec`.
+    /// `gem`, `item`, `jewel`, `flask`, `anoint`, `socket`, `passive` or
+    /// `respec`.
     pub kind: String,
     pub text: String,
     /// The edit that makes it.
@@ -379,6 +384,7 @@ impl Move {
             "anoint" => "Anoint",
             "jewel" => "Jewel",
             "socket" => "Socketable",
+            "flask" => "Flask or charm",
             "respec" => "Refund",
             _ => "Passive",
         }
@@ -527,6 +533,7 @@ mod tests {
                     },
                     wear: true,
                     slot: Some("Gloves".into()),
+                    active: false
                 },
                 Change::Dealloc { node: 7 },
                 Change::Alloc {
@@ -611,6 +618,7 @@ mod tests {
         r.anoints = false;
         r.jewels = false;
         r.socketables = false;
+        r.flasks = false;
         assert!(!r.searches_anything());
         r.respec = 2;
         assert!(r.searches_anything());

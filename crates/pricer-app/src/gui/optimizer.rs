@@ -391,6 +391,7 @@ impl Optimizer {
             "anoints": self.ask.anoints,
             "jewels": self.ask.jewels,
             "socketables": self.ask.socketables,
+            "flasks": self.ask.flasks,
             "passives": self.ask.passives,
             "running": self.running(),
             "put_in": self.put_in,

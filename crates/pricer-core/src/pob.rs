@@ -915,6 +915,10 @@ pub enum Change {
         wear: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slot: Option<String>,
+        /// A flask or charm worn counted as kept up (its slot ticked
+        /// active, as in PoB).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        active: bool,
     },
 }
 

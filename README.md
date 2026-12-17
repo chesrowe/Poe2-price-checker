@@ -922,7 +922,10 @@ database for each slot, a weapon only of the kind you hold), anoints
 (every notable the game's recipes give, on your amulet; the step names
 the three emotions), jewels (PoB's unique jewels, radius ones too, in your
 tree's allocated jewel sockets), socketables (every rune, soul core and
-idol PoB allows, in the sockets your gear has) and passives
+idol PoB allows, in the sockets your gear has), flasks and charms (PoB's
+unique ones in their slots, as many charms as your belt allows, each counted
+as kept up: its slot ticked active, as PoB's own tick does, since PoB
+has no uptime) and passives
 (points to spend, PoB's count of your unspent ones to start with, and
 passives it may refund to spend elsewhere). Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay

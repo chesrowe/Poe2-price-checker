@@ -74,6 +74,13 @@
       }
     },
     {
+      "click": {
+        "label": "Flasks and charms",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
       "expect_state": {
         "path": "/optimizer/gems",
         "equals": false
@@ -100,6 +107,12 @@
     {
       "expect_state": {
         "path": "/optimizer/socketables",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/flasks",
         "equals": false
       }
     },

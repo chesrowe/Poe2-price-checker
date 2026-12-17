@@ -1115,7 +1115,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       tries unique jewels in your sockets; with only Socketables ticked it
       changes runes or soul cores in your gear, and Put in plan gives the
       DPS it said. A radius jewel's reached passives are ringed on the
-      tree in the jewel's colour.
+      tree in the jewel's colour. With only Flasks and charms ticked, a
+      unique charm it picks is ticked active in the plan.
 - [ ] On your own character: your amulet's anoint shows in the editor; a
       notable's three emotions match the game's anointing window; the
       optimizer with only Anoints ticked names an anoint and Put in plan

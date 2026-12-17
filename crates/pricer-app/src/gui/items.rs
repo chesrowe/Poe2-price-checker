@@ -1087,6 +1087,7 @@ fn finder(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
                             item: kind.new_item(&e.name),
                             wear: false,
                             slot: None,
+                            active: false,
                         }));
                     }
                 });
@@ -1107,6 +1108,7 @@ fn finder(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
                             item: kind.new_item(&e.name),
                             wear: true,
                             slot: None,
+                            active: false,
                         }));
                     }
                 });

@@ -1548,6 +1548,11 @@ function changes.add_item(b, c)
 			error((item.name or "it") .. " doesn't go in " .. slot.slotName, 0)
 		end
 		slot:SetSelItemId(item.id)
+		-- A flask or charm counted as kept up, as ticking its slot does.
+		if c.active then
+			slot.active = true
+			itemsTab.activeItemSet[slot.slotName].active = true
+		end
 	end
 	itemsTab:PopulateSlots()
 	itemsTab:AddUndoState()
@@ -3466,6 +3471,7 @@ function ops.optimize(req)
 	end
 	local itemsTab = b.itemsTab
 	local slots_saved = {}
+	local actives_saved = {}
 	local temp_items = {}
 	local spec = b.spec
 	local tree_saved = spec:CreateUndoState()
@@ -3476,6 +3482,7 @@ function ops.optimize(req)
 			for i, g in ipairs(gems_saved) do gemList[i] = g end
 		end
 		for name, id in pairs(slots_saved) do itemsTab.slots[name].selItemId = id end
+		for name, active in pairs(actives_saved) do itemsTab.slots[name].active = active end
 		for id in pairs(temp_items) do itemsTab.items[id] = nil end
 		if tree_changed then
 			spec:RestoreUndoState(tree_saved)
@@ -3599,7 +3606,7 @@ function ops.optimize(req)
 
 	-- PoB's uniques in each slot (a weapon only of the kind worn).
 	-- PoB's uniques in these slots, `kind` naming the moves (item, jewel).
-	local function unique_phase(slots, move_kind, labels)
+	local function unique_phase(slots, move_kind, labels, kept_up)
 		local uniques = optimizer_uniques()
 		local improved = false
 		local shortlist = nil
@@ -3620,7 +3627,10 @@ function ops.optimize(req)
 					if weapon_ok and (allow_higher or level <= character) and affordable(u)
 						and (not worn or worn.name ~= item.name)
 						and itemsTab:IsItemValidForSlot(item, name) then
+						local was_active = slot.active
+						if kept_up then slot.active = true end
 						local output = calc({ repSlotName = name, repItem = item })
+						slot.active = was_active
 						if output and allowed(output) then
 							local s = score(output)
 							per_slot[name] = per_slot[name] or {}
@@ -3651,9 +3661,15 @@ function ops.optimize(req)
 			itemsTab.items[id] = item
 			temp_items[id] = true
 			slot.selItemId = id
+			if kept_up then
+				if actives_saved[name] == nil then actives_saved[name] = slot.active or false end
+				slot.active = true
+			end
 			local worn = slots_saved[name] and itemsTab.items[slots_saved[name]]
-			record(move_kind, string.format("%s in %s", unique_title(best.u), labels and labels[name] or name),
-				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name }, best_out)
+			record(move_kind, string.format("%s in %s%s", unique_title(best.u), labels and labels[name] or name,
+				kept_up and " (counted as kept up)" or ""),
+				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name,
+					active = kept_up or nil }, best_out)
 			moves[#moves].price = tonumber(prices[unique_title(best.u)])
 			if shortlist[name] then
 				for i, u in ipairs(shortlist[name]) do
@@ -3678,6 +3694,24 @@ function ops.optimize(req)
 			end
 		end
 		return unique_phase(slots, "item")
+	end
+
+	-- PoB's unique flasks and charms in their slots, each counted as kept
+	-- up while tried (its slot ticked active, as PoB's own tick does: PoB
+	-- has no uptime), and so when put in the plan.
+	local function flask_phase()
+		if not req.flasks then return false end
+		local slots = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			local visible = not slot.inactive and (not slot.shown or slot.shown())
+			local kind = name:match("^(%a+)")
+			if visible and OPT_SKIP_SLOTS[kind] and not slot.parentSlot and not name:match("Swap") then
+				slots[#slots + 1] = slot
+			end
+		end
+		if #slots == 0 then return false end
+		return unique_phase(slots, "flask", nil, true)
 	end
 
 	-- PoB's unique jewels (radius ones too: PoB works out what they do to
@@ -4041,12 +4075,13 @@ function ops.optimize(req)
 			local g = gem_phase()
 			local i = item_phase()
 			local j = jewel_phase()
+			local f = flask_phase()
 			local a = anoint_phase()
 			local r = socket_phase()
 			local p = false
 			if round == 1 then p = passive_phase() changed_tree = p end
-			if not (g or i or j or a or r or p) then break end
-			if round > 1 and not (g or i or j or a or r) then break end
+			if not (g or i or j or f or a or r or p) then break end
+			if round > 1 and not (g or i or j or f or a or r) then break end
 		end
 	end)
 	-- Where the search ended up, by PoB's numbers, against the build.
