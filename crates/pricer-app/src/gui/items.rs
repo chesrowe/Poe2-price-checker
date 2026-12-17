@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::pob::{Change, NewItem};
-use pricer_core::pob_items::{BuildItem, DbEntry, ItemDb, ItemsInfo};
+use pricer_core::pob_items::{BuildItem, DbEntry, ItemDb, ItemMods, ItemsInfo};
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
@@ -64,6 +64,12 @@ struct Editor {
     id: u32,
     name: String,
     text: String,
+    /// PoB's "Add modifier..." list for the item: asked once the section
+    /// is opened; the source and words picked.
+    mods: Option<Result<ItemMods, String>>,
+    mods_shown: bool,
+    source: String,
+    find: String,
 }
 
 /// The key of PoB's tooltip for an edited item's text (in `new_tips`).
@@ -114,8 +120,11 @@ pub struct Items {
     /// while one is typed in), and whether it was given it.
     pub typing: bool,
     pub keyboard: bool,
-    /// The item being edited, if one is.
+    /// The item being edited, if one is; its mods' list and an added
+    /// mod being worked out (by the job's id).
     editor: Option<Editor>,
+    asking_mods: Option<(u64, u32)>,
+    asking_add: Option<(u64, u32)>,
 }
 
 impl Items {
@@ -152,6 +161,8 @@ impl Items {
             typing: false,
             keyboard: false,
             editor: None,
+            asking_mods: None,
+            asking_add: None,
         }
     }
 
@@ -230,6 +241,21 @@ impl Items {
         if self.asking.is_some() {
             return;
         }
+        if let Some(ed) = &self.editor
+            && ed.mods_shown
+            && ed.mods.is_none()
+            && self.asking_mods.is_none()
+        {
+            self.next += 1;
+            let id = crate::pob_calc::TRADER | ITEMS | self.next;
+            self.asks.push((
+                id,
+                TraderAsk::ItemMods {
+                    item: ed.text.trim().to_owned(),
+                },
+            ));
+            self.asking_mods = Some((id, ed.id));
+        }
         let query: DbQuery = (
             self.db_kind,
             self.db_find.trim().to_owned(),
@@ -270,7 +296,51 @@ impl Items {
         self.failed = answer.as_ref().err().cloned();
     }
 
+    /// A mod to add to the edited item, worked out by PoB.
+    fn add_mod(&mut self, source: &str, mod_id: &str) {
+        let Some(ed) = &self.editor else { return };
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | ITEMS | self.next;
+        self.asks.push((
+            id,
+            TraderAsk::AddItemMod {
+                item: ed.text.trim().to_owned(),
+                source: source.to_owned(),
+                id: mod_id.to_owned(),
+            },
+        ));
+        self.asking_add = Some((id, ed.id));
+    }
+
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if let Some((asked, item)) = self.asking_mods
+            && asked == id
+        {
+            self.asking_mods = None;
+            if let Some(ed) = self.editor.as_mut().filter(|e| e.id == item) {
+                ed.mods = Some(match answer {
+                    Ok(TraderAnswer::ItemMods(mods)) => Ok(mods),
+                    Ok(other) => Err(format!("unexpected answer {other:?}")),
+                    Err(e) => Err(e),
+                });
+            }
+            return;
+        }
+        if let Some((asked, item)) = self.asking_add
+            && asked == id
+        {
+            self.asking_add = None;
+            match answer {
+                Ok(TraderAnswer::ItemText(text)) => {
+                    if let Some(ed) = self.editor.as_mut().filter(|e| e.id == item) {
+                        ed.text = text.trim_end().to_owned();
+                    }
+                }
+                Ok(other) => self.failed = Some(format!("unexpected answer {other:?}")),
+                Err(e) => self.failed = Some(e),
+            }
+            return;
+        }
         if let Some((asked, query)) = self.asking_db.take() {
             if asked == id {
                 let db = match answer {
@@ -331,6 +401,12 @@ impl Items {
             self.db_type.clone(),
         );
         self.asking.is_none()
+            && self.asking_mods.is_none()
+            && self.asking_add.is_none()
+            && !self
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.mods_shown && e.mods.is_none())
             && self.asking_tip.is_none()
             && self.asking_db.is_none()
             && self.asking_new_tip.is_none()
@@ -425,7 +501,23 @@ impl Items {
             .collect();
         v["new_tips"] = Value::Object(new_tips);
         v["editor"] = match &self.editor {
-            Some(e) => json!({ "id": e.id, "name": e.name, "text": e.text }),
+            Some(e) => json!({
+                "id": e.id,
+                "name": e.name,
+                "text": e.text,
+                "rolls": pricer_core::pob_items::ranged_lines(&e.text)
+                    .iter()
+                    .map(|r| json!({ "text": r.text, "range": r.range }))
+                    .collect::<Vec<_>>(),
+                "mods": match &e.mods {
+                    Some(Ok(m)) => json!(m.sources.iter().map(|s| json!({
+                        "id": s.id,
+                        "count": s.mods.len(),
+                    })).collect::<Vec<_>>()),
+                    Some(Err(err)) => json!({ "error": err }),
+                    None => json!(null),
+                },
+            }),
             None => json!(null),
         };
         v
@@ -910,6 +1002,10 @@ fn editor_for(info: &ItemsInfo, id: u32) -> Option<Editor> {
         id,
         name: item.name.clone(),
         text: item.raw.trim_end().to_owned(),
+        mods: None,
+        mods_shown: false,
+        source: String::new(),
+        find: String::new(),
     })
 }
 
@@ -967,6 +1063,13 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
             .desired_rows(12)
             .desired_width(f32::INFINITY),
     );
+    rolls(ui, ed);
+    let header = egui::CollapsingHeader::new("Add a modifier from Path of Building's list")
+        .id_salt("pob-items-edit-mods")
+        .show(ui, |ui| mod_picker(ui, ed));
+    ed.mods_shown = header.body_returned.is_some();
+    let picked = header.body_returned.flatten();
+    let ed = it.editor.as_mut().expect("still editing");
     let key = text_key(ed.text.trim());
     let mut close = false;
     let mut hovered = false;
@@ -1007,4 +1110,128 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
     if close {
         it.editor = None;
     }
+    if let Some((source, id)) = picked {
+        it.failed = None;
+        it.add_mod(&source, &id);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// A slider per line with a roll range (PoB's range sliders): where in its
+/// range it rolled, written into the text as PoB does.
+fn rolls(ui: &mut Ui, ed: &mut Editor) {
+    let ranged = pricer_core::pob_items::ranged_lines(&ed.text);
+    if ranged.is_empty() {
+        return;
+    }
+    ui.label(
+        RichText::new(
+            "Rolls (where in its range each line rolled; Save's tooltip has the numbers)",
+        )
+        .small()
+        .color(MUTED),
+    );
+    egui::Grid::new("pob-items-edit-rolls")
+        .num_columns(2)
+        .spacing([8.0, 2.0])
+        .show(ui, |ui| {
+            for r in ranged {
+                let mut range = r.range;
+                ui.label(RichText::new(&r.text).small());
+                let slider = egui::Slider::new(&mut range, 0.0..=1.0)
+                    .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
+                    .custom_parser(|t| {
+                        t.trim()
+                            .trim_end_matches('%')
+                            .trim()
+                            .parse::<f64>()
+                            .ok()
+                            .map(|v| v / 100.0)
+                    });
+                if super::craft::stable(ui, ("pob-items-roll", r.line), |ui| ui.add(slider))
+                    .changed()
+                {
+                    ed.text = pricer_core::pob_items::set_range(&ed.text, r.line, range);
+                }
+                ui.end_row();
+            }
+        });
+}
+
+/// PoB's "Add modifier...": its sources (Prefix, Suffix, Essence...), found
+/// by words; the mod picked (source and id), for PoB to add.
+fn mod_picker(ui: &mut Ui, ed: &mut Editor) -> Option<(String, String)> {
+    let mods = match &ed.mods {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Path of Building is listing the mods...");
+            });
+            return None;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            return None;
+        }
+        Some(Ok(m)) => m.clone(),
+    };
+    if !mods.sources.iter().any(|s| s.id == ed.source) {
+        ed.source = mods
+            .sources
+            .first()
+            .map(|s| s.id.clone())
+            .unwrap_or_default();
+    }
+    ui.horizontal_wrapped(|ui| {
+        for s in &mods.sources {
+            ui.selectable_value(&mut ed.source, s.id.clone(), &s.label);
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut ed.find)
+                .hint_text("Find: words in a mod")
+                .desired_width(160.0),
+        );
+    });
+    let source = mods.sources.iter().find(|s| s.id == ed.source)?;
+    let found: Vec<_> = source.mods.iter().filter(|m| m.matches(&ed.find)).collect();
+    const SHOWN: usize = 150;
+    ui.label(
+        RichText::new(if found.len() > SHOWN {
+            format!("{} found; the first {SHOWN} shown", found.len())
+        } else {
+            format!("{} found", found.len())
+        })
+        .small()
+        .color(MUTED),
+    );
+    let mut picked = None;
+    egui::ScrollArea::vertical()
+        .id_salt("pob-items-edit-mods-list")
+        .max_height(240.0)
+        .show(ui, |ui| {
+            egui::Grid::new("pob-items-edit-mods-grid")
+                .num_columns(2)
+                .spacing([8.0, 2.0])
+                .striped(true)
+                .show(ui, |ui| {
+                    for m in found.into_iter().take(SHOWN) {
+                        let level = m.level.map(|l| format!(" (level {l})")).unwrap_or_default();
+                        ui.label(format!("{}{level}", m.label)).on_hover_ui(|ui| {
+                            for line in &m.lines {
+                                ui.label(line);
+                            }
+                        });
+                        let key = ("pob-items-edit-mod", &source.id, &m.id);
+                        if super::craft::stable(ui, key, |ui| {
+                            ui.small_button("Add")
+                                .on_hover_text("Add its lines to the item's text")
+                                .clicked()
+                        }) {
+                            picked = Some((source.id.clone(), m.id.clone()));
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    picked
 }

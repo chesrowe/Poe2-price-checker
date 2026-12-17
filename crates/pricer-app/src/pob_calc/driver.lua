@@ -2449,6 +2449,136 @@ function ops.new_item_tooltip(req)
 	return { ok = true, lines = lines }
 end
 
+-- The mods PoB's "Add modifier..." offers for an item (from its text),
+-- by source as its popup lists them: Prefix, Suffix (not on a crafted
+-- item), Essence, Desecrated, Rune-Influenced. Each with its id within
+-- its source, PoB's label, its lines, and its level.
+local function item_mod_sources(b, item)
+	local sources = {}
+	local function mod_entry(id, mod, label)
+		local lines = setmetatable({}, { __jsontype = "array" })
+		for _, line in ipairs(mod) do lines[#lines + 1] = line end
+		return { id = tostring(id), label = StripEscapes(label), lines = lines, type = mod.type, level = mod.level, mod = mod }
+	end
+	local function by_order(a, b2)
+		local ma, mb = a.mod, b2.mod
+		for i = 1, math.max(#(ma.statOrder or {}), #(mb.statOrder or {})) do
+			local sa, sb = ma.statOrder and ma.statOrder[i], mb.statOrder and mb.statOrder[i]
+			if not sa then return true elseif not sb then return false elseif sa ~= sb then return sa < sb end
+		end
+		if (ma.level or 0) ~= (mb.level or 0) then return (ma.level or 0) > (mb.level or 0) end
+		return a.id < b2.id
+	end
+	local function add(id, label, list)
+		table.sort(list, by_order)
+		for _, e in ipairs(list) do e.mod = nil end
+		if #list > 0 then
+			sources[#sources + 1] = { id = id, label = label, mods = setmetatable(list, { __jsontype = "array" }) }
+		end
+	end
+	local affixes = item.affixes or {}
+	if not item.crafted then
+		for _, kind in ipairs({ "Prefix", "Suffix" }) do
+			local list = {}
+			for id, mod in pairs(affixes) do
+				if mod.type == kind and item:GetModSpawnWeight(mod) > 0 then
+					list[#list + 1] = mod_entry(id, mod, mod.affix .. "   [" .. table.concat(mod, "/") .. "]")
+				end
+			end
+			add(kind:upper(), kind, list)
+		end
+	end
+	do
+		local list = {}
+		local itemType = (item.type == "Staff" and item.base.subType) or item.type
+		for name, essence in pairs((b.data or data).essences or {}) do
+			local modId = essence.mods and essence.mods[itemType]
+			local mod = modId and (affixes[modId] or data.itemMods.Exclusive[modId])
+			if mod then
+				list[#list + 1] = mod_entry(name, mod, essence.name .. "   [" .. table.concat(mod, "/") .. "] (" .. (mod.type or "Suffix") .. ")")
+			end
+		end
+		add("ESSENCE", "Essence", list)
+	end
+	do
+		local list = {}
+		local desecrated = { ulaman_mod = true, amanamu_mod = true, kurgal_mod = true, unveiled_mod = true }
+		for id, mod in pairs((b.data or data).itemMods.Desecrated or {}) do
+			local special = false
+			for _, tag in ipairs(mod.modTags or {}) do
+				if desecrated[tag] then special = true end
+			end
+			if special and item:GetModSpawnWeight(mod) > 0 then
+				list[#list + 1] = mod_entry(id, mod, mod.affix .. "   [" .. table.concat(mod, "/") .. "] (" .. (mod.type or "Suffix") .. ")")
+			end
+		end
+		add("DESECRATED", "Desecrated", list)
+	end
+	if item.GetSocketedAugmentTypes then
+		local list, seen = {}, {}
+		local baseType, specificType = item:GetSocketedAugmentTypes()
+		local tags = data.runeInfluences and (data.runeInfluences[specificType] or data.runeInfluences[baseType]) or {}
+		for _, tag in ipairs(tags) do
+			for id, mod in pairs(affixes) do
+				local tagged = false
+				for i, key in ipairs(mod.weightKey or {}) do
+					if key == tag and (mod.weightVal[i] or 0) > 0 then tagged = true end
+				end
+				if tagged and not seen[id] and item:GetModSpawnWeight(mod, { [tag] = true }) > 0 then
+					seen[id] = true
+					list[#list + 1] = mod_entry(id, mod, mod.affix .. "   [" .. table.concat(mod, "/") .. "]")
+				end
+			end
+		end
+		add("RUNEINFLUENCED", "Rune-Influenced", list)
+	end
+	return sources
+end
+
+local function item_from_text(text)
+	local item = new("Item"):Item(tostring(text or ""))
+	if not item.base then
+		error("Path of Building couldn't read the item: check its name and base lines", 0)
+	end
+	return item
+end
+
+function ops.item_mods(req)
+	local b = build()
+	local item = item_from_text(req.item)
+	return { ok = true, sources = setmetatable(item_mod_sources(b, item), { __jsontype = "array" }) }
+end
+
+-- The item's text with one of those mods added, as PoB's popup's Add
+-- makes it (a desecrated mod marked so).
+function ops.item_add_mod(req)
+	local b = build()
+	local item = item_from_text(req.item)
+	local source = tostring(req.source or "")
+	local mod
+	if source == "PREFIX" or source == "SUFFIX" or source == "RUNEINFLUENCED" then
+		mod = (item.affixes or {})[tostring(req.id)]
+	elseif source == "ESSENCE" then
+		local essence = ((b.data or data).essences or {})[tostring(req.id)]
+		local itemType = (item.type == "Staff" and item.base.subType) or item.type
+		local modId = essence and essence.mods and essence.mods[itemType]
+		mod = modId and ((item.affixes or {})[modId] or data.itemMods.Exclusive[modId])
+	elseif source == "DESECRATED" then
+		mod = ((b.data or data).itemMods.Desecrated or {})[tostring(req.id)]
+	end
+	if not mod then error("Path of Building has no such mod for the item", 0) end
+	for _, line in ipairs(mod) do
+		local entry = { line = line, modTags = mod.modTags }
+		if source == "DESECRATED" then
+			entry.desecrated = true
+			entry.custom = true
+		end
+		table.insert(item.explicitModLines, entry)
+	end
+	item:BuildAndParseRaw()
+	return { ok = true, text = item:BuildRaw() }
+end
+
 -- PoB's Skills tab: each socket group (label, slot, on, in Full DPS,
 -- whether it's an item's), its gems (level, quality, on, colour, PoB's
 -- error), and its active skills; and every gem PoB knows, for adding.
