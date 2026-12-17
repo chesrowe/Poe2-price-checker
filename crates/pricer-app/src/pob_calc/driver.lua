@@ -3844,6 +3844,11 @@ local function rotation_numbers(b)
 	facts.mana_cost = num(out.ManaCost)
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
+	-- A projectile attack's hits count for "Hit with a Projectile Attack
+	-- Recently" (Pursuit) on the steps after it.
+	if skill.skillTypes and skill.skillTypes[SkillType.Projectile] and skill.skillTypes[SkillType.Attack] then
+		facts.projectile = true
+	end
 	local cfg = skill.skillCfg
 	local mods = skill.skillModList
 	local necrotic = false
