@@ -1909,6 +1909,87 @@ mod tests {
         assert!(stopped && done.stopped, "{:?}", done.notes);
     }
 
+    /// The optimizer on PoB's own source: a unique over the budget (or
+    /// with no price) isn't picked; a passive asked for is taken first,
+    /// and one allocated is never refunded.
+    #[test]
+    #[ignore]
+    fn the_optimizers_budget_and_passives_always_had() {
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&build).unwrap();
+        let facts = calc.optimize_facts(None).unwrap();
+        assert!(facts.passives.len() > 100, "{}", facts.passives.len());
+        let uniques_only = OptimizeRequest {
+            gems: false,
+            passives: false,
+            ..OptimizeRequest::default()
+        };
+        let free = calc.optimize(&uniques_only, None, &mut |_| {}).unwrap();
+        let picked: Vec<String> = free
+            .moves
+            .iter()
+            .map(|m| m.text.split(" in ").next().unwrap().to_owned())
+            .collect();
+        assert!(!picked.is_empty());
+        // The first pick too dear, the rest cheap: never the first.
+        let mut prices = std::collections::BTreeMap::new();
+        prices.insert(picked[0].clone(), 500.0);
+        for name in &picked[1..] {
+            prices.insert(name.clone(), 5.0);
+        }
+        let budgeted = OptimizeRequest {
+            prices,
+            budget: 10.0,
+            ..uniques_only.clone()
+        };
+        let cheap = calc.optimize(&budgeted, None, &mut |_| {}).unwrap();
+        println!("{:#?}", cheap.moves);
+        assert!(cheap.moves.iter().all(|m| !m.text.starts_with(&picked[0])));
+        assert!(cheap.moves.iter().all(|m| m.price == Some(5.0)));
+        // A notable not had, and every allocated one kept.
+        let want = facts
+            .passives
+            .iter()
+            .find(|p| !p.alloc && p.kind == "Notable")
+            .unwrap();
+        let had: Vec<u32> = facts
+            .passives
+            .iter()
+            .filter(|p| p.alloc)
+            .map(|p| p.id)
+            .collect();
+        let mut always = had.clone();
+        always.push(want.id);
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            points: 60,
+            respec: 5,
+            always,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        let first = &info.moves[0];
+        assert!(first.wanted, "{first:?}");
+        let alloc_want = pricer_core::pob::Change::Alloc {
+            node: want.id,
+            attribute: None,
+        };
+        assert_eq!(first.change, alloc_want);
+        for m in &info.moves {
+            if let pricer_core::pob::Change::Dealloc { node } = m.change {
+                assert!(!had.contains(&node), "{} refunded", m.text);
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_answers_on_any_system() {

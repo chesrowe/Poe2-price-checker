@@ -500,6 +500,26 @@ impl Pricer {
         out
     }
 
+    /// poe.ninja's price of every unique that can be worn (weapons,
+    /// armour, jewellery), in the display currency, for the build
+    /// optimizer: four overviews at most (each kept an hour).
+    pub async fn unique_prices(&self) -> Result<pricer_core::optimize::UniquePrices, NetError> {
+        let league = self.league().await?;
+        let Some(ninja_league) = self.ninja_league(&league).await? else {
+            return Ok(pricer_core::optimize::UniquePrices::default());
+        };
+        let rates = self.rates_for(&ninja_league).await;
+        let mut overviews = Vec::new();
+        for kind in ["UniqueWeapons", "UniqueArmours", "UniqueAccessories"] {
+            overviews.push(self.ninja.uniques(&ninja_league, kind).await?.value);
+        }
+        Ok(pricer_core::optimize::UniquePrices::from_overviews(
+            &overviews,
+            rates.as_ref(),
+            &self.config.display_currency,
+        ))
+    }
+
     /// The trade search an item would get, every filter as `build` sets it
     /// (for the overlay to change: "Search exact rolls" on a unique).
     pub async fn plan(&self, item: &ParsedItem) -> QueryPlan {

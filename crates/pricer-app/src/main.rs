@@ -416,6 +416,25 @@ enum Command {
         /// Stop after this many seconds (0: when nothing more gains).
         #[arg(long, default_value_t = 0)]
         seconds: u32,
+        /// The most a unique may cost, in the display currency (uniques
+        /// poe.ninja has no price for aren't tried then).
+        #[arg(long)]
+        budget: Option<f64>,
+        /// poe.ninja's unique prices from a file (as `--save-prices`
+        /// writes), instead of asking poe.ninja.
+        #[arg(long, value_name = "PATH")]
+        prices: Option<PathBuf>,
+        /// Write the unique prices used to this file.
+        #[arg(long, value_name = "PATH")]
+        save_prices: Option<PathBuf>,
+        /// A passive the build must have, by name or node id (repeat for
+        /// more): kept from refunds, taken first when not allocated.
+        #[arg(long, value_name = "PASSIVE")]
+        always: Vec<String>,
+        /// List the tree's passives whose name or text has these words
+        /// (for --always), and stop.
+        #[arg(long, value_name = "WORDS")]
+        find_passive: Option<String>,
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
@@ -804,6 +823,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             any_speed,
             higher_level,
             seconds,
+            budget,
+            prices,
+            save_prices,
+            always,
+            find_passive,
             json,
         }) => {
             let mut config = load_config(&config_path)?.config;
@@ -823,12 +847,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 keep_speed: !any_speed,
                 higher_level,
                 seconds,
+                budget: budget.unwrap_or(0.0),
+                ..Default::default()
             };
             optimize::run(optimize::Request {
                 config,
                 cache_dir: paths.cache_dir.clone(),
                 file,
                 ask,
+                prices,
+                save_prices,
+                always,
+                find_passive,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)

@@ -1,0 +1,30 @@
+{
+  "about": "The build optimizer's passives always had and unique prices on the fixture build: a notable found by its words and put on the list (kept for the build), taken first by the search whatever it adds, then taken off the list; poe.ninja's (stand-in) unique prices asked for.",
+  "needs": ["pob"],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/always/0", "exists": false}},
+    {"expect_text": "Passives to always have"},
+    {"click": {"role": "TextInput"}},
+    {"type": "Behemoth"},
+    {"wait_ms": 300},
+    {"click": "+ Behemoth"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/always/0", "equals": 5642}},
+    {"expect_state": {"path": "/optimizer/priced", "exists": true}},
+    {"click": "Support gems"},
+    {"click": "Uniques"},
+    {"shot": "optimizer-always.png"},
+    {"click": "Start"},
+    {"wait_ms": 6000},
+    "optimizer",
+    {"click": "Stop"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/moves/0/wanted", "equals": true}},
+    {"expect_state": {"path": "/optimizer/moves/0/text", "contains": "Behemoth"}},
+    {"click": "Behemoth ×"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/always/0", "exists": false}}
+  ]
+}

@@ -1094,6 +1094,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       keeps the best so far. "Put in plan", then the Character window shows
       the same Poison DPS the optimizer said. The game stays smooth while
       it runs (it uses one core).
+- [ ] (Harness, `optimizer_always`) A notable found by its words goes on
+      "Passives to always have", the search takes it first, and × takes it
+      off. Needs PoB.
+- [ ] On your own character: each unique picked shows a poe.ninja price
+      close to what the trade site asks; with "Uniques up to" 50 ex, none
+      dearer is picked. Add the stealth movement speed passives: a search
+      with refunds never refunds them. Close and reopen the app: the list
+      and the budget are still there.
 
 ### Support gems (the skill gem planner)
 
