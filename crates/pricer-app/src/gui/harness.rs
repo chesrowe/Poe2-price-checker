@@ -1471,6 +1471,12 @@ impl Harness {
                     if self.frames <= AFTER_INPUT_FRAMES {
                         return;
                     }
+                    // A widget with an automatic id (by its place in the
+                    // layout) gets another when something above it changes,
+                    // though it stays put: aim at the one it is now.
+                    if let Some(w) = find(&self.widgets, &target) {
+                        self.aim = w.node;
+                    }
                     let aim = self.aim;
                     let over = ctx.interaction_snapshot(|s| {
                         s.hovered.iter().any(|id| id.accesskit_id().0 == aim)
@@ -1550,7 +1556,13 @@ impl Harness {
                     if self.frames <= AFTER_INPUT_FRAMES {
                         return;
                     }
-                    match check_click(self.clicked, self.aim, self.tries) {
+                    // The click's widget, by its id at the press or now.
+                    let now = find(&self.widgets, &target).map(|w| w.node);
+                    let clicked = self.clicked.map(|id| match now {
+                        Some(now) if id == now => self.aim,
+                        _ => id,
+                    });
+                    match check_click(clicked, self.aim, self.tries) {
                         Click::Took => {}
                         Click::Elsewhere(other) => {
                             let what = self
