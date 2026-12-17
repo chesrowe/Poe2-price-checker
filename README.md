@@ -1,27 +1,76 @@
 # poe2-pricer
 
-A small Windows app that prices a Path of Exile 2 item when you press a hotkey
-over it, in an always-on-top overlay. It copies the item's text with the game's
-own shortcut, parses it, and prices it from poe.ninja (currency, uniques) or the
-official trade site (everything else). Personal use only.
+A Windows overlay for Path of Exile 2, in Rust. It started as a price
+checker (press a hotkey over an item and see what it's worth) and has grown
+into a companion for the whole game: the market, crafting, your character's
+Path of Building numbers and the campaign, each in a window drawn over the
+game in the game's own look. A command line runs the same code on any OS.
+Personal use only.
 
 This product isn't affiliated with or endorsed by Grinding Gear Games in any
 way.
 
-The full design is [`docs/spec.md`](docs/spec.md).
+The original design is [`docs/spec.md`](docs/spec.md); what needs checking by
+hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
+
+## What it does
+
+- **[Price checks](#the-price-panel).** Hover an item and press the hotkey
+  (Ctrl+D), or use the copy button in the game's trade market. Currency,
+  stackables and uniques are priced from poe.ninja at once; everything else
+  from the official trade site, with editable search filters as Exiled
+  Exchange 2 builds them. The panel gives
+  [an estimate of what it would sell for](#how-a-price-is-worked-out), not
+  just the cheapest asking price: bait and price fixing are left out, a
+  better item on sale caps it, and a confidence meter says how much to
+  trust it. It also marks filler mods, rates rares and bases before any
+  search, names the mods that move the price, works out socketed runes and
+  soul cores, flags waystone mods to avoid, compares each listing's rolls
+  with yours, and keeps your recent checks.
+- **[Market at a glance](#market-at-a-glance).** Every poe.ninja exchange
+  category in tabs, with weekly charts, a search over all of them,
+  favourites, a currency converter and alerts when a favourite's price
+  moves.
+- **[Crafting simulator](#crafting-simulator).** Open any normal, magic or
+  rare item from its price check and craft on it: orbs of every tier,
+  omens, essences, corruption, sockets and desecration, with the game's own
+  modifier tiers and levels and Craft of Exile's weights. Pick each outcome
+  or roll it, undo, and see what the result would sell for.
+- **[Path of Building, built in](#path-of-building).** The app runs PoB's
+  own calculations from its own kept-updated copy (no install needed) on
+  the character you're playing, imported from your GGG account and
+  switched automatically when you change character. That gives every
+  price check "what it does to your DPS and life in each slot", plus
+  windows for your character sheet (PoB's sidebar) and its Calcs tab
+  (every number broken down), where to spend your
+  next passive points, which support gems to use, and PoB's "Trade for
+  these items" (weighted searches for upgrades, put into your build).
+  Planned changes are kept as a plan until you save or drop them.
+- **[Campaign tracker](#campaign-tracker-and-the-games-log).** Every
+  missable permanent reward and quest item, act by act, ticked by itself
+  from the game's log.
+- **Looks like the game.** Fonts, tooltip frames, item pictures and
+  currency icons are read from your game install (read-only), and every
+  window has a [menu button](#the-menu-button-and-window-hotkeys) and
+  optional hotkey of its own.
+- **Updates itself** from GitHub releases, and shows what changed.
+
+What it never does: it sends the game nothing but one Ctrl+Alt+C per
+hotkey press, never reads the game's memory or hooks it, waits out the
+trade site's rate limits as the site states them, and asks for no
+password. The full rules are in [`CLAUDE.md`](CLAUDE.md) and the spec.
 
 ## Status
 
-| Milestone | What | State |
-| --- | --- | --- |
-| M0 | Workspace, CI, vendored data, config | done |
-| M1 | Item parser, `parse` command | done |
-| M2 | Stat index, query builder, `query` command | done |
-| M3 | Rate limiter, trade and poe.ninja clients, disk cache | done |
-| M4 | Router, price summary, `check` command | done |
-| M5 | Hotkey and capture in game | done |
-| M6 | Overlay panel, tray, settings, currency icons | works in game; some checks left |
-| M7 | Polish, release build | |
+The original milestones (parser, queries, rate limiter, poe.ninja and
+trade clients, hotkey, overlay panel) are all done and in daily use in the
+game; everything listed above works today. Live search alerts are built
+but [hidden](#live-search-alerts) while the trade site refuses live search
+connections. The Path of Building work is ongoing: the aim is to bring
+essentially all of PoB into the app, in its own windows, on the character
+being played. Next up are a full Calcs window and editing the build from
+the app's own windows (for now `poe2-pricer pob-edit` does it from the
+command line).
 
 ## Installing
 
@@ -60,62 +109,11 @@ or major version, bump `version` in `Cargo.toml` in a pull request (that
 version is released as it is), or use "Run workflow" on the Actions tab
 and pick the part to raise.
 
-## Building
-
-Rust 1.88 or newer.
-
-```sh
-cargo build --release
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-```
-
-Everything but the overlay builds and runs on any OS.
-
-`cargo run -p pricer-core --example match_fixtures` lists how every fixture's
-mod lines match trade stats, and which match none.
-
-The parser's and query builder's snapshot tests use [insta](https://insta.rs): after an intended
-change to the parsed output, run `INSTA_UPDATE=always cargo test -p pricer-core`
-(or `cargo insta review`) and check the changed `.snap` files.
-
-Network tests run against a local mock server (wiremock); none reaches the
-real sites. The live checks are ignored tests, run by hand:
-
-```sh
-POE2_PRICER_CONTACT=you@example.com cargo test -p pricer-net --test live -- --ignored --nocapture
-POE2_GAME_DIR="C:/path/to/Path of Exile 2" cargo test -p pricer-bundle --test live -- --ignored --nocapture
-```
-
-`probe_search_paths` among them says which of the two trade search paths the
-site takes (`pricer_net::trade::SEARCH_PATH` should be the one that works).
-Most of the trade site's responses in `fixtures/http/trade/` are written by
-hand (the site refused the build machine; its README says which are recorded);
-poe.ninja's in `fixtures/http/ninja/` are recorded.
-
 ## Using it
 
-```sh
-poe2-pricer config                      # show the settings, writing the defaults on first run
-poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` reads stdin)
-poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
-poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
-poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
-poe2-pricer icons                       # extract the currency icons, fonts and tooltip art from the game's files
-poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
-poe2-pricer campaign                    # the campaign's rewards you can miss, and which your character has
-poe2-pricer pob --item item.txt         # your Path of Building gear, and how an item compares
-poe2-pricer pob --item item.txt --dps   # and Path of Building's own DPS numbers for it (Windows)
-poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
-poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
-poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
-poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
-poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
-poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
-poe2-pricer                             # the overlay (Windows)
-```
+### The price panel
 
-The overlay: run the game in Windowed Fullscreen (nothing can be drawn over
+Run the game in Windowed Fullscreen (nothing can be drawn over
 exclusive fullscreen), hover an item and press the hotkey. The panel opens at
 its place (drag its title row, the item's picture or name, to move it; the
 place is kept) without taking the keyboard from the game. It stays until
@@ -134,6 +132,30 @@ button, so a glance at one costs no trade requests. Uniques, unidentified
 items, charms and normal bases are searched at once, and poe.ninja's prices (currency,
 stackables, most uniques) show at once as before. `wait_for_search = false`
 searches everything at once; the `check` command always searches.
+
+The filters sit in a "Search filters" section, closed for each item checked
+(open it to change them; it stays open while you search that item again).
+Above the stats, the section has the item's own filters: its base (off: the
+whole item class), item level, quality, rune sockets, gem level and
+corruption, each with a checkbox and a minimum. Below them are the listing
+status (instant buyout, instant or in person, seller online, any), how
+recently it was listed, and the currency of the price. Change any and press
+Search. Rares and other gear search pseudo totals where they have them, in
+place of the mods they add up, which are listed unticked below them. As in
+EE2, total elemental and chaos resistance and total life start ticked; total
+mana and the attribute totals are listed unticked (their mods stay ticked),
+and so is chaos resistance from a rune alone. "+# total to all Attributes"
+adds up "to all Attributes" mods; as in EE2, an item with all three single
+attribute totals keeps it only when the three are equal (then the three go). A poe.ninja price shows its change over the last
+7 days, with a small chart. For currency, runes and other stackables,
+"Bulk offers" asks the trade site's bulk exchange (one request, only when
+pressed): what sellers ask in exalted, divine and chaos, cheapest per item
+first, with the size of one trade, their stock and whether they are online.
+"min stock" under them (EE2's stack-size filter) keeps to sellers with at
+least that many; "Ask again" asks with it (`check --bulk --min-stock N`). The tray icon's menu has "Price the clipboard", the app's windows
+(all but the crafting simulator), Settings, Reload data, the logs folder,
+Check for updates and Quit; Settings also has a box to price pasted item text without the
+game.
 
 Filler mods are marked "filler" in the panel and start off in the search:
 light radius, attribute requirements, low life or mana per enemy killed
@@ -196,92 +218,87 @@ said so and stays a search term. `check` prints the same as `sockets:` and
 `socketed:` lines. The list of socketables and their effects is EE2's
 (`data/en/items.ndjson`).
 
-The filters sit in a "Search filters" section, closed for each item checked
-(open it to change them; it stays open while you search that item again).
-Above the stats, the section has the item's own filters: its base (off: the
-whole item class), item level, quality, rune sockets, gem level and
-corruption, each with a checkbox and a minimum. Below them are the listing
-status (instant buyout, instant or in person, seller online, any), how
-recently it was listed, and the currency of the price. Change any and press
-Search. Rares and other gear search pseudo totals where they have them, in
-place of the mods they add up, which are listed unticked below them. As in
-EE2, total elemental and chaos resistance and total life start ticked; total
-mana and the attribute totals are listed unticked (their mods stay ticked),
-and so is chaos resistance from a rune alone. "+# total to all Attributes"
-adds up "to all Attributes" mods; as in EE2, an item with all three single
-attribute totals keeps it only when the three are equal (then the three go). A poe.ninja price shows its change over the last
-7 days, with a small chart. For currency, runes and other stackables,
-"Bulk offers" asks the trade site's bulk exchange (one request, only when
-pressed): what sellers ask in exalted, divine and chaos, cheapest per item
-first, with the size of one trade, their stock and whether they are online.
-"min stock" under them (EE2's stack-size filter) keeps to sellers with at
-least that many; "Ask again" asks with it (`check --bulk --min-stock N`). The tray icon's menu has Settings, Reload data, the logs
-folder and Quit; Settings also has a box to price pasted item text without the
-game.
+**First look at rares:** before any trade request, a rare piece of gear
+(weapon, armour, jewellery) gets a verdict from its mod tiers alone: "Worth
+a search" (green) or "Probably trash" (red), and why ("T1 life, T3 fire
+res", "only T2 life is sought after"). It is worth a search with one
+sought-after mod in its top tier, two in their top three, resistances
+adding up to 80% or more (counted as one), +3 skill levels, or boots with
+30% movement speed; boots under 25% movement speed are trash unless three
+other good mods carry them. Sought after: life, energy shield and the
+base's defences, resistances, spirit, movement speed, rarity, skill
+levels, and a weapon's damage, speed and crit (`pricer_core::triage`).
+It needs the advanced copy the hotkey makes (tiers); once searched it
+stays, small, beside the price. `check` prints it as `first look:`.
 
-`preview` runs the overlay's own code without the game, the hotkey or a
-mouse: it prices the item text, opens the panel, saves the panel's rendered
-frame as a PNG and quits. `--hover N` shows listing N's tooltip (0 is the
-first), `--bulk` presses "Bulk offers" for a stackable, `--at X Y` puts the
-panel by that point on the screen. It sends the
-same requests a check does, and needs no tray or hotkey, so it can run
-beside the overlay.
+**Good bases:** a normal item is priced at once as a base: its base type at
+your item level or more, with no mods, among normal listings only (a magic
+or rare one on that base asks more for its mods). The panel says "Good base: worth
+about 39 ex to crafters" (green) when that is `good_base_min` exalted or
+more, "Ordinary base (about 3 ex): fine to vendor" when less, and "Nobody
+lists this base at this item level" when no one does. A magic item gets a
+"Price as a base" button that runs the same search, mods off.
 
-`preview` and `harness` keep out of your way: their panel shows on a
-monitor other than your main one, or off every screen if you have just one,
-and never takes the keyboard. `--screen main` puts it on the main monitor
-to watch it (`--screen off` hides it even with a second monitor); `--at`
-and a saved panel place are read as if on the main monitor either way. The
-mock scripts below take `--screen` too.
+**Unidentified uniques:** an unidentified unique lists the uniques it could
+be (every unique on its base, from EE2's item list) with poe.ninja's price
+for each, dearest first ("not on poe.ninja" when it has none), above the
+usual search, which now looks for unidentified ones: what it sells for as
+it is. `check` prints them as `could be:` lines.
 
-`scripts/preview_mock.py` takes pictures without sending anything to GGG or
-poe.ninja: it runs stand-ins for both sites (`scripts/mock_sites.py`, with
-made-up listings: repeated sellers, every seller state, mixed currencies, or
-price fixing) and runs `preview` for each item file against them. See its
-docstring.
+**What moves the price:** after a trade search, the panel names up to four
+mods the dearer listings have and the cheaper ones don't, with how much
+more those listings ask ("Listings with it ask 3.1x as much (4 of 10)").
+It compares the median asking price of the listings with each mod against
+those without, over the listings already fetched (no extra request), and
+needs at least six. A mod your item has but the search left out is marked
+"yours", with "Search with it" to turn its filter on and search again; one
+it lacks ("not on yours") explains why some listings cost more. It's a
+lead, not proof: a mod can ride along with what really sets the price.
+`check` prints them as `driver:` lines.
 
-`harness` drives the overlay from a script, for testing it without the
-game, a mouse or a keyboard. The script is a JSON list of steps: price an
-item, open the Market or Settings, wait for the answer, hover, click, scroll
-and type (widgets are named by their text, or by role for text boxes), take
-pictures, dump every widget with its place, dump the app's state as JSON,
-and check what shows (`expect`, `expect_text`, `expect_gone`,
-`expect_no_text`, `expect_opened`) and what the app holds (`expect_state`,
-a JSON pointer into the state dump: equals, contains or exists) and logs
-(`expect_log`, `expect_no_log`). A `config` step changes settings in the
-running app (checked like the config file, not saved). Run against the
-stand-in sites, a `mock` step makes them answer as told from then on (a 429
-with Retry-After, a 403 challenge page, a server error, a slow answer, no
-results, after letting some requests through) and `expect_requests` checks
-what the app sent (method, path, body; a count, a minimum, a maximum): the
-suite uses them to check the trade rules (no request during a rate-limit
-wait, at most three searches a check, a failed fetch keeping what was
-found). The steps are listed at the top of
-`crates/pricer-app/src/gui/harness.rs`. Input goes to the app alone: the
-Windows cursor doesn't move and the window never takes the keyboard. A
-hover or click acts only on a widget egui has under the pointer: one
-scrolled out of view fails the step until a `scroll` brings it in. Links
-are noted, not opened; a session is never saved or forgotten. Each step's
-result goes to `transcript.jsonl`; a failing step saves `failed.png`, the
-widgets and the state, and the command exits non-zero. Run on its own,
-`harness` uses your real config and cache, so a script that clicks Save in
-the Settings or changes the Market's favourites changes them for real; give
-`--config` and `--cache-dir` to keep a run apart.
-`scripts/harness_mock.py` runs a script against the stand-in sites with a
-scratch config and cache. `scripts/harness_suite.py --out-dir <dir>
---lists <dir>` runs every script in `scripts/harness/` that way and checks
-each ended as it says: passed, failed at the step it names (a check that
-must catch something), or refused before running. `scripts/fake_client_log.py` appends lines in the
-game's log format (a short session, or lines of your own) for `log --follow`
-to read.
+**Thin markets:** a poe.ninja price that stands on little trading gets a
+warning under it: a unique with fewer than 5 listings ("Only 4 listings on
+poe.ninja: the price may be off"), or a stackable traded less than half a
+unit in poe.ninja's window (its volume divided by its price; "Rarely traded
+lately"). Hover it for the button that checks what sellers ask now: "Search
+exact rolls" for a unique, "Bulk offers" for a stackable. In Market at a
+glance, such rows' prices are grey.
 
-Pass `--config <path>` to any command to use another config file, and
-`--cache-dir <path>` to keep downloaded data elsewhere. The cache folder must
-be writable: the trade site's rate limits and poe.ninja's hourly budget are
-kept there for the next run, so if they can't be, nothing is sent and the
-error says so. `POE2_PRICER_LOG=debug` shows what the program does (even at
-`trace`, the WebSocket library's own trace lines, which would hold the live
-search's session cookie, are left out).
+**Waystone check:** a waystone's panel starts with its mods, marked "avoid"
+(red) or "want" (green) from two lists in the config, and a summary ("2
+mods to avoid"). Which mods are dangerous depends on your build, so the
+lists are yours: click a mod's mark to move it (none, avoid, want), and the
+change is saved. A hybrid is marked as one mod. The starting lists,
+checked against current guides (Maxroll, Exiled Bench, ExpCarry and the
+official forum), avoid less recovery of life and energy shield, -max
+player resistances, Temporal Chains, elemental penetration and more
+monster crit chance, and want more rare monsters. In the config they're `waystone_avoid` and
+`waystone_want`: each mod line with its numbers as `#`.
+
+**Links out:** the panel's title row links the item to poe2db (mods, tiers
+and weights) and the Path of Exile 2 wiki: a unique's own page, gear's base,
+a currency's or gem's own. Each link lights up under the pointer.
+
+**Recent checks:** the last 50 items you priced, newest first, are kept
+(in `history.json` in the cache folder, so they last between runs) and
+listed in Market at a glance's last tab, "Recent checks": when, what, and
+the price found (the estimate and its fair price, poe.ninja's price, or the
+lowest listing). "Check again" prices one anew; "Clear" forgets them all.
+Checking an item again replaces its old entry. A price that comes after its
+panel closed is still kept. "Price as a base" on a magic item isn't kept
+as the item's price (it is the base's); an item with no mods to search by,
+such as an unidentified one, is kept at its base's price.
+
+**UI scale:** "UI scale" in Settings (`ui_scale_pct`, 50 to 300 percent)
+draws the panel, the Settings, Market at a glance, the menu button, and the
+crafting simulator bigger or smaller, text, buttons and pictures alike, on
+top of Windows' own display scaling. It applies when you press Save. The
+menu button stays where you put it; a window already open keeps its size
+until you resize it. What is wider than its window then scrolls across (a
+scroll bar along the bottom, or Shift and the wheel), and the panel is never
+wider than the screen it is on.
+
+### How a price is worked out
 
 How `check` prices an item: currency, stackables, uncut gems and lineage
 supports come from poe.ninja's exchange overviews, and uniques from its unique
@@ -371,70 +388,116 @@ above the filters, which stay as you left them (with the listings found
 before, or poe.ninja's price after "Search exact rolls"), so Search can be
 pressed again once the wait is over.
 
-Currency icons come from the game's own files: the Steam install's
-`Bundles2` folder is read (never written), each icon the trade site's list of
-stackables names (currency, omens, soul cores, runes and the rest, about 650)
-is decoded and kept as a PNG in the cache's `icons` folder, and
-they are extracted again when a patch changes the game's index. The overlay
-does this by itself when it starts; without an install it shows currency
-names instead. The install is found by itself: Steam's own folder (from
-the registry, or the usual places) and every library it lists, then a
-`SteamLibrary`, `Steam` or `Games\Steam` folder on each drive; with
-several, the one played last. Settings shows the folder found in the empty
-Game folder field; type a folder there to use another. The standalone
-client (`Content.ggpk`) isn't read.
+### The menu button and window hotkeys
 
-The item being priced shows its picture in the panel's title, from the same
-files: EE2's item list names each base's, unique's and gem's art (a
-Runemastered or Runeforged base uses the plain one), and for an item the list
-lacks, a trade listing of the same base or unique does. Each picture is
-extracted the first time it is needed (the game's index takes about half a
-second to open, once; a picture about 10 ms) and kept in the cache's
-`icons/items` folder until a patch.
+While the game is in front (or one of the overlay's
+own windows is), the overlay shows one small button on top of the game, the
+game's own menu button (three bars); it hides when you switch to another
+program. Drag it anywhere (where it is left is saved in the config). It
+doesn't take the keyboard from the game. A click opens a list of the app's
+windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Trade for items (PoB),
+Crafting simulator (once an item was opened in it from a price check), Next
+passives, Support gems and Settings. A row opens its window, or closes it when it is open (the row is
+lit then); a click anywhere else closes the list. Untick "Show the menu
+button" in Settings (`menu_button`) to hide it. Each window can also have
+its own hotkey (Settings, "Window hotkeys", e.g. Ctrl+M for the Market):
+it opens and closes that window, and shows on its row. The app takes these
+keys only while the game or one of its windows is in front, so they don't
+reach the game then but work as usual in other programs; one that is the
+price hotkey's or another window's is refused. The tray's menu opens the
+same windows except the simulator.
 
-The panel also looks like the game's own tooltips, from the same files: the
-item's name sits in its rarity's header bar (a unique's or a rare's name over
-its base type) in Fontin SmallCaps and the rarity's colour, sections are
-parted by the rarity's separator line, and all text is Fontin SmallCaps, as
-the game's labels and buttons are. The panel closes with the game's own
-round close button (brighter under the pointer, darker when pressed), and
-so do the Settings, Market at a glance and the crafting simulator, which
-have the app's own title bar instead of Windows' frame: drag it to move
-the window, double-click it to maximize, drag an edge or corner to resize.
-The menu button is the game's own HUD menu button (three bars in its
-ornate gold frame), and the crafting simulator's orbs, omens and essences sit in the game's square
-gold-cornered slots. Market at a glance and the Settings are
-dressed as currency: the Market's header bar names the open tab, the
-Settings' bars name its sections. The font and the 4K tooltip art are extracted into the cache's `ui` folder when the
-overlay starts (about a second, once a patch) and never shipped. Untick
-"Use the game's fonts and tooltip frames" in Settings (`game_look`) for the
-plain look; without an install the panel looks plain anyway.
+### Market at a glance
 
-**UI scale:** "UI scale" in Settings (`ui_scale_pct`, 50 to 300 percent)
-draws the panel, the Settings, Market at a glance, the menu button, and the
-crafting simulator bigger or smaller, text, buttons and pictures alike, on
-top of Windows' own display scaling. It applies when you press Save. The
-menu button stays where you put it; a window already open keeps its size
-until you resize it. What is wider than its window then scrolls across (a
-scroll bar along the bottom, or Shift and the wheel), and the panel is never
-wider than the screen it is on.
+"Market at a glance" in the menu button's list (or
+the tray's) opens a window with the rates between divine, exalted
+and chaos, and a tab for each poe.ninja exchange category: Currency, Omens,
+Soul Cores, Runes, Essences, Abyss, Forgemarks (Forgemarks & Bloodmarks),
+Breach, Delirium, Expedition, Fragments, Idols, Uncut Gems and Verisium. Each lists what one of an item is worth,
+dearest first, with its icon, its change over the week and a small chart of
+it, and a box filters by name. A tab asks poe.ninja once when first shown and
+again when its answer is an hour old (answers are kept on disk, as for
+prices). The tray's "Market at a glance" opens it too. The gear in the window's title bar (the game's own options icon)
+opens the Settings, so they are a click away without leaving the game.
 
-**Waystone check:** a waystone's panel starts with its mods, marked "avoid"
-(red) or "want" (green) from two lists in the config, and a summary ("2
-mods to avoid"). Which mods are dangerous depends on your build, so the
-lists are yours: click a mod's mark to move it (none, avoid, want), and the
-change is saved. A hybrid is marked as one mod. The starting lists,
-checked against current guides (Maxroll, Exiled Bench, ExpCarry and the
-official forum), avoid less recovery of life and energy shield, -max
-player resistances, Temporal Chains, elemental penetration and more
-monster crit chance, and want more rare monsters. In the config they're `waystone_avoid` and
-`waystone_want`: each mod line with its numbers as `#`.
+**Favourites and the converter:** every row in Market at a glance has a
+star; starred rows (from any tab) are listed together in the first tab,
+"Favourites", and kept in the config (`market_favourites`). Under the key
+rates, a converter turns an amount of one thing into another: any two of
+the main currencies and the rows of the tabs loaded so far ("3 Omen of
+Light = 384 exalted"), with "swap". It uses the prices already fetched, so
+it costs no request.
 
-**Links out:** the panel's title row links the item to poe2db (mods, tiers
-and weights) and the Path of Exile 2 wiki: a unique's own page, gear's base,
-a currency's or gem's own. Each link lights up under the pointer.
+**Uncut gems by kind:** the Uncut Gems tab lists spirit, skill and support
+gems apart, each under its heading and dearest first within it.
 
-**Crafting simulator:** a Normal, Magic or Rare item's panel has "Craft"
+**Search:** the box under the tabs searches every tab at once: type part of
+a name ("omen", "rune") and the rows of every tab that hold it are listed,
+each with the tab it is on, then any recent checks that match. Tabs not
+loaded yet are asked of poe.ninja one at a time while you search (each at
+most hourly, as when you open it). Clicking a tab, or emptying the box,
+goes back to that tab.
+
+A Market at a glance tab keeps its last prices while it is refreshed
+("refreshing...") and when a refresh fails (it says so, and asks again
+later), so favourites and their price moves don't blink out.
+
+**Price-move alerts:** the overlay keeps each favourite's price as of when
+you last looked (`alerts.json` in the cache folder) and, while it runs,
+looks at your favourites' tabs again every hour (one poe.ninja request a
+tab an hour, the same answers the window uses). A favourite that moved
+`alert_move_pct` percent or more either way (default 15; 0 turns alerts
+and the hourly look off) is listed at the top of Market at a glance,
+"Price moves since you last looked", and the menu button (and its Market
+row) shows how many in a red dot. "Seen" clears them: today's prices become the new mark. A
+newly starred row starts from its price then. Prices are measured in your
+display currency, so the divine's own moves don't flag every favourite, and
+a new league starts every mark again (so does the first run of this
+version: marks saved before it had no currency).
+
+### Live search alerts
+
+They are hidden for now: on 2026-12-15 the trade site's
+live search refused every connection, the browser's too. They come back
+when `LIVE_ALERTS` in `crates/pricer-app/src/gui/mod.rs` is set to `true`;
+what follows is how they work then.
+
+After a trade search, "Live alert" in the panel
+watches it for new listings, which appear in Market at a glance's "Live"
+tab (newest first: price, item, seller; the menu button's dot counts
+them). The trade site only does this for a logged-in account, so it needs
+your **POESESSID** (the session cookie of pathofexile.com, from your
+browser): paste it in Settings' "Live search alerts", whose "How to get
+your POESESSID" walks through finding it (log in, F12, the cookie's value;
+Chrome, Edge and Firefox) and opens the login page. Anyone with it can
+act as you on pathofexile.com, and GGG's terms don't allow giving it to
+tools; it's your account and your call. It is stored encrypted for your
+Windows account (DPAPI, `session.dat` beside the cache folder), never in
+the config or the logs, and sent only to the trade site's live search (the
+socket, and the fetch of each listing it announces, which the site refuses
+without the session that received it);
+"Forget" deletes it and stops the alerts opened with it (so does saving a
+different session; "Reopen" uses the new one). "Live alert" again on a
+search being watched just shows it (on an ended one, it reopens it). At
+most 5 alerts run at once. Listings an alert couldn't fetch (rate limited,
+say) are counted on it, with the reason. While `POE2_PRICER_TRADE_URL`
+points the app at a stand-in trade site, live alerts are refused: searches
+then aren't on pathofexile.com. A socket that closes or fails isn't
+reopened by itself: "Reopen" does. The socket connects as searches do (the site's IPv6
+and IPv4 addresses tried together, so a PC with a broken IPv6 route still
+connects); each stage, reaching the site, securing the connection and the
+site accepting the search, has its own time limit and says which one failed.
+The log has a line when an alert opens, is accepted and ends (with why),
+never the session. A POESESSID can be pasted as the cookie
+(`POESESSID=...`) or in quotes; one saved on another PC or Windows account
+can't be opened here (DPAPI), and Settings says so. If the site answers with a browser
+check (Cloudflare), the alert says so; the app doesn't pretend to be a
+browser. New listings are fetched like a search's, under the same rate
+limits.
+
+### Crafting simulator
+
+A Normal, Magic or Rare item's panel has "Craft"
 in its title row. It opens the item in a window of its own, drawn like
 the game's item tooltip (its name in the rarity's header bar, the mods
 centred under the advanced copy's `{ Prefix Modifier "..." (Tier: N) }`
@@ -557,267 +620,7 @@ using orbs for a couple of seconds (never halfway through an orb), and
 each state of it only once: Undo, or rolling the same thing again, shows
 the price it had without asking the trade site again.
 
-**Campaign tracker:** "Campaign tracker" in the menu button's list, or in
-the tray's menu, opens a window for the campaign. "Rewards" lists, act
-by act, every permanent bonus the campaign gives that you could walk past
-(spirit, resistances, life, charm slots, the reward choices) and the
-Books of Specialisation with their weapon set passive points, each with
-where to find it, read from the game's own files. They tick themselves:
-the books when the game's log says you got the points, and the bonuses
-(choices too, showing which one you took) from your character on GGG's
-site, asked when the app starts, after each change of zone (at most
-every 90 seconds), every 5 minutes in the same zone, and when you open
-the window, when you've signed in for the Path of Building import; the
-game's log no longer says when you receive one. The log doesn't name
-your character when you log in either (only at its next level-up), so
-GGG's list of your characters says which one you're playing: asked at
-start and once you're in a zone after logging in. "(you are here)" marks the ones in the
-zone you're in. `poe2-pricer campaign --ask` asks GGG once from the
-command line.
-"Quest items" lists each act's quest items: where to find them, what to
-do with them and what they lead to; the log doesn't say when one is
-picked up, so tick those yourself (tick or untick anything: the log's
-own record comes back if you change your mind). It shows only the
-character you're playing: party members never count (the log tells
-their level-ups too), and once you've signed in for the Path of Building
-import, only your account's characters can be the one playing. Each of
-your characters keeps its own ticks. "Hide done" leaves only what's left, and stays ticked next time. Kept in `campaign.json` in the cache.
-
-**Trade for items (Path of Building's Trader):** "Trade for items (PoB)"
-in the menu button's list or the tray's menu opens a window
-like Path of Building's "Trade for these items": a row for each gear slot
-of your PoB build, with what you wear there. "Find best" has Path of
-Building weigh every mod the slot can roll by what it adds to your build
-(its own code, one calculation a mod), searches the trade site for the
-items whose mods weigh the most, then has PoB score each listing against
-your build: the row's list shows each with its price and its change for
-the build ("+68.5%": the weighted change in Full DPS and Effective Hit
-Pool, PoB's default weights). Hover a listing for the change in each
-stat, PoB's own comparison lines and the item. "Sort by" orders them by
-most gain, gain for the price, cheapest, or the search's own weight;
-"Search weights..." changes what counts (any of PoB's stats, 0 to 1,
-kept as `trader_weights`; "Add a stat" has a search box), whether your
-item's runes and anoint are put on each listing before it's scored (PoB's
-default), corruption mods, mirrored items and the most to pay. "Highest
-level" starts at your character's level in the build (change it, or
-empty it for any). "Must have..." adds mods every search must have, each
-with a least value if you like ("at least 10 Dexterity"): search the
-trade site's mods by name, kept as `trader_required`. "Clear all" empties
-every slot's results. "Open" by the picked listing shows that listing
-on the trade site (the site has no page for one listing, so the app
-sends one search, anonymously, for that seller's item of that base, item
-level and price, and opens its page); "Open search" shows the whole
-search; "Put in build" does PoB's Import Item: the
-picked listing is added to your build, worn in that slot, and the build
-saved (the old file is kept in the cache's `pob-calc/backups`). The
-picked listings' prices add up at the bottom. Each "Find best" sends at
-most three searches (a second one with a lower least weight when too few
-match, as PoB does, or a higher one when too many; fewer mods if the
-site says the search is too complex) and fetches `trader_listings` (20)
-listings, ten at a time, under the same rate limits as a price check.
-The trade site takes these weighted searches only signed in, so they go
-with your GGG sign-in from Settings > Path of Building import, as PoB's
-own Trader's do (nothing else is sent signed in). A sign-in made before
-the Trader came can't trade: sign out and in again once. Needs Path of
-Building installed, a saved build and that sign-in. `poe2-pricer trader` does the same from the command line
-(`--slot Helmet` prints PoB's search; `--search` sends it and lists what
-it finds, scored).
-
-**Next passives (where to put your passive points):** "Next passives" in
-the menu button's list, or the tray's "Next passives (PoB)", opens a window
-listing the passives your Path of Building build's tree can reach within a
-few points (5 by default), ranked by what Path of Building's own
-calculation says each adds per point spent, counting the passives on the
-way: damage and effective hit pool together, damage only, defence only,
-or any stat PoB counts that a passive changes (Poison DPS, Bleed DPS,
-Armour...; kept in `passives_rank`).
-Each row shows the DPS, EHP, life and energy shield change; hover it for
-the passive's lines, the passives on the way and PoB's full comparison.
-Small passives are left out unless ticked. It reads the PoB build only,
-never the game: keep the build in step with "Import from game". With
-the tree key set (`P`, the game's own key, by default; "Opens with the
-tree" in the window, or `passive_tree_key`), pressing it
-while the game is in front opens and closes the window with the tree; Esc
-or leaving the game closes it, and typing in the chat box doesn't count.
-The key is only watched, never taken from the game, and a tree closed by
-its X button is missed until the next press. The window never takes the
-keyboard from the game. `poe2-pricer passives` lists the same from the
-command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
-Building installed and a saved build.
-
-**Character (PoB's sidebar):** "Character (PoB)" in the menu button's
-list or the tray opens a window with Path of Building's stats for the
-character you're playing, as PoB's own sidebar lists them and in its
-colours: level, class and ascendancy, passive points used (hover for the
-level and act PoB estimates), DPS, attributes, EHP and max hits, life,
-mana, spirit, defences, resistances, and PoB's warnings (requirements not
-met...). Hover a stat for PoB's own breakdown of it, as hovering it in
-PoB shows (its Calcs tab): the formula (base, increased, more, total) and
-a table of every modifier with where it comes from (which item, passive,
-quest, gem). The numbers are for the skill picked on the price panel (or the
-build's main skill) and include the build's plan, with **Save plan** and
-**Drop plan** there too. It follows the build in use: when you switch
-characters, save in PoB, import or change the plan, it's worked out again.
-Optional hotkey: `sheet_hotkey`.
-
-**Calcs (PoB's Calcs tab):** "Calcs (PoB)" in the menu button's list or
-the tray opens Path of Building's Calcs tab for the character you're
-playing: every box PoB shows for your skill (Skill Hit Damage, attack
-rate, crits, accuracy, ailments, attributes, life, mana, spirit, energy
-shield, resistances, armour, evasion, block, flasks...), in its three
-columns (Offence, Attributes and pools, Defences), with PoB's own numbers
-for the skill picked on the price panel and the build's plan. Hover a
-number for PoB's breakdown of it. Optional hotkey: `calcs_hotkey`.
-
-**Support gems (the skill gem planner):** "Support gems" in the menu
-button's list, or the tray's "Support gems (PoB)", opens a window showing how each
-support gem would change your skill, by Path of Building's own
-calculation on your PoB build. It lists your skill's supports with what
-each adds now (the least one marked: the first to swap out), then every
-support gem that can support the skill, best first, each tried in place
-of each of your supports and in a socket of its own: put "where each does
-best" or pick a support to replace (or a new socket). A gem of the same
-family as one of yours (Brutality I and II) is only tried in its place.
-Rank by damage (the default), damage and EHP, defence, or any stat PoB
-counts that some gem changes (Poison DPS, Bleed DPS...; kept in
-`gems_rank`). Gems above your level, Lineage supports another of your
-skills has (a Lineage support goes in one skill only; other supports can
-be in several), retired gems no longer obtainable in 1.0 (Bleed I to IV,
-Poison I to III...; Path of Building still knows them) and gems that only
-lose are hidden unless ticked. Hover a row for its tags, where else it was tried, and
-PoB's full comparison. The skill is the one picked on the price panel (or
-the build's main skill); nothing in the build is changed.
-`poe2-pricer gems` lists the same from the command line (`--by PoisonDPS`,
-`--all`). Needs Path of Building installed and a saved build.
-
-**Thin markets:** a poe.ninja price that stands on little trading gets a
-warning under it: a unique with fewer than 5 listings ("Only 4 listings on
-poe.ninja: the price may be off"), or a stackable traded less than half a
-unit in poe.ninja's window (its volume divided by its price; "Rarely traded
-lately"). Hover it for the button that checks what sellers ask now: "Search
-exact rolls" for a unique, "Bulk offers" for a stackable. In Market at a
-glance, such rows' prices are grey.
-
-**Unidentified uniques:** an unidentified unique lists the uniques it could
-be (every unique on its base, from EE2's item list) with poe.ninja's price
-for each, dearest first ("not on poe.ninja" when it has none), above the
-usual search, which now looks for unidentified ones: what it sells for as
-it is. `check` prints them as `could be:` lines.
-
-**First look at rares:** before any trade request, a rare piece of gear
-(weapon, armour, jewellery) gets a verdict from its mod tiers alone: "Worth
-a search" (green) or "Probably trash" (red), and why ("T1 life, T3 fire
-res", "only T2 life is sought after"). It is worth a search with one
-sought-after mod in its top tier, two in their top three, resistances
-adding up to 80% or more (counted as one), +3 skill levels, or boots with
-30% movement speed; boots under 25% movement speed are trash unless three
-other good mods carry them. Sought after: life, energy shield and the
-base's defences, resistances, spirit, movement speed, rarity, skill
-levels, and a weapon's damage, speed and crit (`pricer_core::triage`).
-It needs the advanced copy the hotkey makes (tiers); once searched it
-stays, small, beside the price. `check` prints it as `first look:`.
-
-**Good bases:** a normal item is priced at once as a base: its base type at
-your item level or more, with no mods, among normal listings only (a magic
-or rare one on that base asks more for its mods). The panel says "Good base: worth
-about 39 ex to crafters" (green) when that is `good_base_min` exalted or
-more, "Ordinary base (about 3 ex): fine to vendor" when less, and "Nobody
-lists this base at this item level" when no one does. A magic item gets a
-"Price as a base" button that runs the same search, mods off.
-
-**What moves the price:** after a trade search, the panel names up to four
-mods the dearer listings have and the cheaper ones don't, with how much
-more those listings ask ("Listings with it ask 3.1x as much (4 of 10)").
-It compares the median asking price of the listings with each mod against
-those without, over the listings already fetched (no extra request), and
-needs at least six. A mod your item has but the search left out is marked
-"yours", with "Search with it" to turn its filter on and search again; one
-it lacks ("not on yours") explains why some listings cost more. It's a
-lead, not proof: a mod can ride along with what really sets the price.
-`check` prints them as `driver:` lines.
-
-**Favourites and the converter:** every row in Market at a glance has a
-star; starred rows (from any tab) are listed together in the first tab,
-"Favourites", and kept in the config (`market_favourites`). Under the key
-rates, a converter turns an amount of one thing into another: any two of
-the main currencies and the rows of the tabs loaded so far ("3 Omen of
-Light = 384 exalted"), with "swap". It uses the prices already fetched, so
-it costs no request.
-
-**Uncut gems by kind:** the Uncut Gems tab lists spirit, skill and support
-gems apart, each under its heading and dearest first within it.
-
-**Search:** the box under the tabs searches every tab at once: type part of
-a name ("omen", "rune") and the rows of every tab that hold it are listed,
-each with the tab it is on, then any recent checks that match. Tabs not
-loaded yet are asked of poe.ninja one at a time while you search (each at
-most hourly, as when you open it). Clicking a tab, or emptying the box,
-goes back to that tab.
-
-**Live search alerts** are hidden for now: on 2026-12-15 the trade site's
-live search refused every connection, the browser's too. They come back
-when `LIVE_ALERTS` in `crates/pricer-app/src/gui/mod.rs` is set to `true`;
-what follows is how they work then.
-
-**Live search alerts:** after a trade search, "Live alert" in the panel
-watches it for new listings, which appear in Market at a glance's "Live"
-tab (newest first: price, item, seller; the menu button's dot counts
-them). The trade site only does this for a logged-in account, so it needs
-your **POESESSID** (the session cookie of pathofexile.com, from your
-browser): paste it in Settings' "Live search alerts", whose "How to get
-your POESESSID" walks through finding it (log in, F12, the cookie's value;
-Chrome, Edge and Firefox) and opens the login page. Anyone with it can
-act as you on pathofexile.com, and GGG's terms don't allow giving it to
-tools; it's your account and your call. It is stored encrypted for your
-Windows account (DPAPI, `session.dat` beside the cache folder), never in
-the config or the logs, and sent only to the trade site's live search (the
-socket, and the fetch of each listing it announces, which the site refuses
-without the session that received it);
-"Forget" deletes it and stops the alerts opened with it (so does saving a
-different session; "Reopen" uses the new one). "Live alert" again on a
-search being watched just shows it (on an ended one, it reopens it). At
-most 5 alerts run at once. Listings an alert couldn't fetch (rate limited,
-say) are counted on it, with the reason. While `POE2_PRICER_TRADE_URL`
-points the app at a stand-in trade site, live alerts are refused: searches
-then aren't on pathofexile.com. A socket that closes or fails isn't
-reopened by itself: "Reopen" does. The socket connects as searches do (the site's IPv6
-and IPv4 addresses tried together, so a PC with a broken IPv6 route still
-connects); each stage, reaching the site, securing the connection and the
-site accepting the search, has its own time limit and says which one failed.
-The log has a line when an alert opens, is accepted and ends (with why),
-never the session. A POESESSID can be pasted as the cookie
-(`POESESSID=...`) or in quotes; one saved on another PC or Windows account
-can't be opened here (DPAPI), and Settings says so. If the site answers with a browser
-check (Cloudflare), the alert says so; the app doesn't pretend to be a
-browser. New listings are fetched like a search's, under the same rate
-limits.
-
-A Market at a glance tab keeps its last prices while it is refreshed
-("refreshing...") and when a refresh fails (it says so, and asks again
-later), so favourites and their price moves don't blink out.
-
-**Price-move alerts:** the overlay keeps each favourite's price as of when
-you last looked (`alerts.json` in the cache folder) and, while it runs,
-looks at your favourites' tabs again every hour (one poe.ninja request a
-tab an hour, the same answers the window uses). A favourite that moved
-`alert_move_pct` percent or more either way (default 15; 0 turns alerts
-and the hourly look off) is listed at the top of Market at a glance,
-"Price moves since you last looked", and the menu button (and its Market
-row) shows how many in a red dot. "Seen" clears them: today's prices become the new mark. A
-newly starred row starts from its price then. Prices are measured in your
-display currency, so the divine's own moves don't flag every favourite, and
-a new league starts every mark again (so does the first run of this
-version: marks saved before it had no currency).
-
-**Recent checks:** the last 50 items you priced, newest first, are kept
-(in `history.json` in the cache folder, so they last between runs) and
-listed in Market at a glance's last tab, "Recent checks": when, what, and
-the price found (the estimate and its fair price, poe.ninja's price, or the
-lowest listing). "Check again" prices one anew; "Clear" forgets them all.
-Checking an item again replaces its old entry. A price that comes after its
-panel closed is still kept. "Price as a base" on a magic item isn't kept
-as the item's price (it is the base's); an item with no mods to search by,
-such as an unidentified one, is kept at its base's price.
+### Path of Building
 
 **Your gear, from Path of Building:** the panel compares the item with what
 your Path of Building build wears in its slot (both rings for a ring):
@@ -931,33 +734,140 @@ saved or dropped. The app's own windows for making changes come later.
 `poe2-pricer pob --item item.txt --dps` prints the same in the terminal
 (`--skill "<name>"` for another of the build's skills).
 
-**The menu button:** while the game is in front (or one of the overlay's
-own windows is), the overlay shows one small button on top of the game, the
-game's own menu button (three bars); it hides when you switch to another
-program. Drag it anywhere (where it is left is saved in the config). It
-doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Trade for items (PoB),
-Crafting simulator (once an item was opened in it from a price check), Next
-passives, Support gems and Settings. A row opens its window, or closes it when it is open (the row is
-lit then); a click anywhere else closes the list. Untick "Show the menu
-button" in Settings (`menu_button`) to hide it. Each window can also have
-its own hotkey (Settings, "Window hotkeys", e.g. Ctrl+M for the Market):
-it opens and closes that window, and shows on its row. The app takes these
-keys only while the game or one of its windows is in front, so they don't
-reach the game then but work as usual in other programs; one that is the
-price hotkey's or another window's is refused. The tray's menu opens the
-same windows except the simulator.
+**Character (PoB's sidebar):** "Character (PoB)" in the menu button's
+list or the tray opens a window with Path of Building's stats for the
+character you're playing, as PoB's own sidebar lists them and in its
+colours: level, class and ascendancy, passive points used (hover for the
+level and act PoB estimates), DPS, attributes, EHP and max hits, life,
+mana, spirit, defences, resistances, and PoB's warnings (requirements not
+met...). Hover a stat for PoB's own breakdown of it, as hovering it in
+PoB shows (its Calcs tab): the formula (base, increased, more, total) and
+a table of every modifier with where it comes from (which item, passive,
+quest, gem). The numbers are for the skill picked on the price panel (or the
+build's main skill) and include the build's plan, with **Save plan** and
+**Drop plan** there too. It follows the build in use: when you switch
+characters, save in PoB, import or change the plan, it's worked out again.
+Optional hotkey: `sheet_hotkey`.
 
-**Market at a glance:** "Market at a glance" in the menu button's list (or
-the tray's) opens a window with the rates between divine, exalted
-and chaos, and a tab for each poe.ninja exchange category: Currency, Omens,
-Soul Cores, Runes, Essences, Abyss, Forgemarks (Forgemarks & Bloodmarks),
-Breach, Delirium, Expedition, Fragments, Idols, Uncut Gems and Verisium. Each lists what one of an item is worth,
-dearest first, with its icon, its change over the week and a small chart of
-it, and a box filters by name. A tab asks poe.ninja once when first shown and
-again when its answer is an hour old (answers are kept on disk, as for
-prices). The tray's "Market at a glance" opens it too. The gear in the window's title bar (the game's own options icon)
-opens the Settings, so they are a click away without leaving the game.
+**Calcs (PoB's Calcs tab):** "Calcs (PoB)" in the menu button's list or
+the tray opens Path of Building's Calcs tab for the character you're
+playing: every box PoB shows for your skill (Skill Hit Damage, attack
+rate, crits, accuracy, ailments, attributes, life, mana, spirit, energy
+shield, resistances, armour, evasion, block, flasks...), in its three
+columns (Offence, Attributes and pools, Defences), with PoB's own numbers
+for the skill picked on the price panel and the build's plan. Hover a
+number for PoB's breakdown of it. Optional hotkey: `calcs_hotkey`.
+
+**Next passives (where to put your passive points):** "Next passives" in
+the menu button's list, or the tray's "Next passives (PoB)", opens a window
+listing the passives your Path of Building build's tree can reach within a
+few points (5 by default), ranked by what Path of Building's own
+calculation says each adds per point spent, counting the passives on the
+way: damage and effective hit pool together, damage only, defence only,
+or any stat PoB counts that a passive changes (Poison DPS, Bleed DPS,
+Armour...; kept in `passives_rank`).
+Each row shows the DPS, EHP, life and energy shield change; hover it for
+the passive's lines, the passives on the way and PoB's full comparison.
+Small passives are left out unless ticked. It reads the PoB build only,
+never the game: keep the build in step with "Import from game". With
+the tree key set (`P`, the game's own key, by default; "Opens with the
+tree" in the window, or `passive_tree_key`), pressing it
+while the game is in front opens and closes the window with the tree; Esc
+or leaving the game closes it, and typing in the chat box doesn't count.
+The key is only watched, never taken from the game, and a tree closed by
+its X button is missed until the next press. The window never takes the
+keyboard from the game. `poe2-pricer passives` lists the same from the
+command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
+Building installed and a saved build.
+
+**Support gems (the skill gem planner):** "Support gems" in the menu
+button's list, or the tray's "Support gems (PoB)", opens a window showing how each
+support gem would change your skill, by Path of Building's own
+calculation on your PoB build. It lists your skill's supports with what
+each adds now (the least one marked: the first to swap out), then every
+support gem that can support the skill, best first, each tried in place
+of each of your supports and in a socket of its own: put "where each does
+best" or pick a support to replace (or a new socket). A gem of the same
+family as one of yours (Brutality I and II) is only tried in its place.
+Rank by damage (the default), damage and EHP, defence, or any stat PoB
+counts that some gem changes (Poison DPS, Bleed DPS...; kept in
+`gems_rank`). Gems above your level, Lineage supports another of your
+skills has (a Lineage support goes in one skill only; other supports can
+be in several), retired gems no longer obtainable in 1.0 (Bleed I to IV,
+Poison I to III...; Path of Building still knows them) and gems that only
+lose are hidden unless ticked. Hover a row for its tags, where else it was tried, and
+PoB's full comparison. The skill is the one picked on the price panel (or
+the build's main skill); nothing in the build is changed.
+`poe2-pricer gems` lists the same from the command line (`--by PoisonDPS`,
+`--all`). Needs Path of Building installed and a saved build.
+
+**Trade for items (Path of Building's Trader):** "Trade for items (PoB)"
+in the menu button's list or the tray's menu opens a window
+like Path of Building's "Trade for these items": a row for each gear slot
+of your PoB build, with what you wear there. "Find best" has Path of
+Building weigh every mod the slot can roll by what it adds to your build
+(its own code, one calculation a mod), searches the trade site for the
+items whose mods weigh the most, then has PoB score each listing against
+your build: the row's list shows each with its price and its change for
+the build ("+68.5%": the weighted change in Full DPS and Effective Hit
+Pool, PoB's default weights). Hover a listing for the change in each
+stat, PoB's own comparison lines and the item. "Sort by" orders them by
+most gain, gain for the price, cheapest, or the search's own weight;
+"Search weights..." changes what counts (any of PoB's stats, 0 to 1,
+kept as `trader_weights`; "Add a stat" has a search box), whether your
+item's runes and anoint are put on each listing before it's scored (PoB's
+default), corruption mods, mirrored items and the most to pay. "Highest
+level" starts at your character's level in the build (change it, or
+empty it for any). "Must have..." adds mods every search must have, each
+with a least value if you like ("at least 10 Dexterity"): search the
+trade site's mods by name, kept as `trader_required`. "Clear all" empties
+every slot's results. "Open" by the picked listing shows that listing
+on the trade site (the site has no page for one listing, so the app
+sends one search, anonymously, for that seller's item of that base, item
+level and price, and opens its page); "Open search" shows the whole
+search; "Put in build" does PoB's Import Item: the
+picked listing is added to your build, worn in that slot, and the build
+saved (the old file is kept in the cache's `pob-calc/backups`). The
+picked listings' prices add up at the bottom. Each "Find best" sends at
+most three searches (a second one with a lower least weight when too few
+match, as PoB does, or a higher one when too many; fewer mods if the
+site says the search is too complex) and fetches `trader_listings` (20)
+listings, ten at a time, under the same rate limits as a price check.
+The trade site takes these weighted searches only signed in, so they go
+with your GGG sign-in from Settings > Path of Building import, as PoB's
+own Trader's do (nothing else is sent signed in). A sign-in made before
+the Trader came can't trade: sign out and in again once. Needs Path of
+Building installed, a saved build and that sign-in. `poe2-pricer trader` does the same from the command line
+(`--slot Helmet` prints PoB's search; `--search` sends it and lists what
+it finds, scored).
+
+### Campaign tracker and the game's log
+
+"Campaign tracker" in the menu button's list, or in
+the tray's menu, opens a window for the campaign. "Rewards" lists, act
+by act, every permanent bonus the campaign gives that you could walk past
+(spirit, resistances, life, charm slots, the reward choices) and the
+Books of Specialisation with their weapon set passive points, each with
+where to find it, read from the game's own files. They tick themselves:
+the books when the game's log says you got the points, and the bonuses
+(choices too, showing which one you took) from your character on GGG's
+site, asked when the app starts, after each change of zone (at most
+every 90 seconds), every 5 minutes in the same zone, and when you open
+the window, when you've signed in for the Path of Building import; the
+game's log no longer says when you receive one. The log doesn't name
+your character when you log in either (only at its next level-up), so
+GGG's list of your characters says which one you're playing: asked at
+start and once you're in a zone after logging in. "(you are here)" marks the ones in the
+zone you're in. `poe2-pricer campaign --ask` asks GGG once from the
+command line.
+"Quest items" lists each act's quest items: where to find them, what to
+do with them and what they lead to; the log doesn't say when one is
+picked up, so tick those yourself (tick or untick anything: the log's
+own record comes back if you change your mind). It shows only the
+character you're playing: party members never count (the log tells
+their level-ups too), and once you've signed in for the Path of Building
+import, only your account's characters can be the one playing. Each of
+your characters keeps its own ticks. "Hide done" leaves only what's left, and stays ticked next time. Kept in `campaign.json` in the cache.
 
 **The game's log:** `poe2-pricer log` reads the game's own log,
 `logs/Client.txt` in the install (the configured `game_dir`'s, else the most
@@ -969,9 +879,9 @@ boss lines, then where you are now (area, act). `--follow` keeps showing new
 events as the game writes them, `--chat` adds public chat, `--json` prints
 JSON lines. GGG allows overlays to read the log; the app only shows what it
 reads, never sends anything to the game because of it, and doesn't write
-chat or other players' names to its own log. This is the groundwork for an
-act checklist, a buyer panel and a map tracker; the overlay doesn't use it
-yet.
+chat or other players' names to its own log. The overlay follows it for
+the campaign tracker's ticks and to notice when you switch character, so
+the Path of Building numbers follow the character you play.
 
 **The game's data tables:** the app reads a few of the game's own tables
 from the Steam install, once after each patch (about a second), and keeps
@@ -989,10 +899,84 @@ are known (`G1_town` is act 1's town, Clearfell Encampment; the Orb of
 Augmentation is Currency). When a patch moves a column, the app says so in
 its log and carries on as before: routing by name, area ids in the log.
 
-What needs checking by hand, on Windows and in game, is listed in
-[docs/manual-checks.md](docs/manual-checks.md).
+### The game's look, icons and pictures
 
-### Config
+Currency icons come from the game's own files: the Steam install's
+`Bundles2` folder is read (never written), each icon the trade site's list of
+stackables names (currency, omens, soul cores, runes and the rest, about 650)
+is decoded and kept as a PNG in the cache's `icons` folder, and
+they are extracted again when a patch changes the game's index. The overlay
+does this by itself when it starts; without an install it shows currency
+names instead. The install is found by itself: Steam's own folder (from
+the registry, or the usual places) and every library it lists, then a
+`SteamLibrary`, `Steam` or `Games\Steam` folder on each drive; with
+several, the one played last. Settings shows the folder found in the empty
+Game folder field; type a folder there to use another. The standalone
+client (`Content.ggpk`) isn't read.
+
+The item being priced shows its picture in the panel's title, from the same
+files: EE2's item list names each base's, unique's and gem's art (a
+Runemastered or Runeforged base uses the plain one), and for an item the list
+lacks, a trade listing of the same base or unique does. Each picture is
+extracted the first time it is needed (the game's index takes about half a
+second to open, once; a picture about 10 ms) and kept in the cache's
+`icons/items` folder until a patch.
+
+The panel also looks like the game's own tooltips, from the same files: the
+item's name sits in its rarity's header bar (a unique's or a rare's name over
+its base type) in Fontin SmallCaps and the rarity's colour, sections are
+parted by the rarity's separator line, and all text is Fontin SmallCaps, as
+the game's labels and buttons are. The panel closes with the game's own
+round close button (brighter under the pointer, darker when pressed), and
+so do the Settings, Market at a glance and the crafting simulator, which
+have the app's own title bar instead of Windows' frame: drag it to move
+the window, double-click it to maximize, drag an edge or corner to resize.
+The menu button is the game's own HUD menu button (three bars in its
+ornate gold frame), and the crafting simulator's orbs, omens and essences sit in the game's square
+gold-cornered slots. Market at a glance and the Settings are
+dressed as currency: the Market's header bar names the open tab, the
+Settings' bars name its sections. The font and the 4K tooltip art are extracted into the cache's `ui` folder when the
+overlay starts (about a second, once a patch) and never shipped. Untick
+"Use the game's fonts and tooltip frames" in Settings (`game_look`) for the
+plain look; without an install the panel looks plain anyway.
+
+## Command line
+
+Everything the overlay does has a command behind it, and all but the
+overlay, `preview`, `harness`, `trader` and `pob-import` run on any OS.
+
+```sh
+poe2-pricer                             # the overlay (Windows)
+poe2-pricer config                      # show the settings, writing the defaults on first run
+poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` reads stdin)
+poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
+poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
+poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
+poe2-pricer icons                       # extract the currency icons, fonts and tooltip art from the game's files
+poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
+poe2-pricer campaign                    # the campaign's rewards you can miss, and which your character has
+poe2-pricer pob --item item.txt         # your Path of Building gear, and how an item compares
+poe2-pricer pob --item item.txt --dps   # and Path of Building's own DPS numbers for it
+poe2-pricer passives                    # where to spend the next passive points, by PoB's numbers
+poe2-pricer gems                        # the skill gem planner: supports ranked by PoB's numbers
+poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
+poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
+poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
+poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
+poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
+poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
+poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
+```
+
+Pass `--config <path>` to any command to use another config file, and
+`--cache-dir <path>` to keep downloaded data elsewhere. The cache folder must
+be writable: the trade site's rate limits and poe.ninja's hourly budget are
+kept there for the next run, so if they can't be, nothing is sent and the
+error says so. `POE2_PRICER_LOG=debug` shows what the program does (even at
+`trace`, the WebSocket library's own trace lines, which would hold the live
+search's session cookie, are left out).
+
+## Config
 
 `%APPDATA%\poe2-pricer\config.toml` on Windows (`~/.config/poe2-pricer/` elsewhere),
 written with the defaults on first run. Set `contact_email` before using trade
@@ -1047,6 +1031,100 @@ key (`alert_move_pct: invalid type …`).
 | `pob_build` | `""` | The Path of Building build to compare gear with: a build file, or a folder (its newest build with gear); empty = the newest in PoB's folder |
 | `waystone_avoid`, `waystone_want` | a starter list each | Waystone mods marked red / green (mod lines with numbers as `#`); click a mark in the panel to change them |
 
+## Building and testing
+
+Rust 1.88 or newer.
+
+```sh
+cargo build --release
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+Everything but the overlay builds and runs on any OS.
+
+`cargo run -p pricer-core --example match_fixtures` lists how every fixture's
+mod lines match trade stats, and which match none.
+
+The parser's and query builder's snapshot tests use [insta](https://insta.rs): after an intended
+change to the parsed output, run `INSTA_UPDATE=always cargo test -p pricer-core`
+(or `cargo insta review`) and check the changed `.snap` files.
+
+Network tests run against a local mock server (wiremock); none reaches the
+real sites. The live checks are ignored tests, run by hand:
+
+```sh
+POE2_PRICER_CONTACT=you@example.com cargo test -p pricer-net --test live -- --ignored --nocapture
+POE2_GAME_DIR="C:/path/to/Path of Exile 2" cargo test -p pricer-bundle --test live -- --ignored --nocapture
+```
+
+`probe_search_paths` among them says which of the two trade search paths the
+site takes (`pricer_net::trade::SEARCH_PATH` should be the one that works).
+Most of the trade site's responses in `fixtures/http/trade/` are written by
+hand (the site refused the build machine; its README says which are recorded);
+poe.ninja's in `fixtures/http/ninja/` are recorded.
+
+### Looking at and driving the overlay without the game
+
+`preview` runs the overlay's own code without the game, the hotkey or a
+mouse: it prices the item text, opens the panel, saves the panel's rendered
+frame as a PNG and quits. `--hover N` shows listing N's tooltip (0 is the
+first), `--bulk` presses "Bulk offers" for a stackable, `--at X Y` puts the
+panel by that point on the screen. It sends the
+same requests a check does, and needs no tray or hotkey, so it can run
+beside the overlay.
+
+`preview` and `harness` keep out of your way: their panel shows on a
+monitor other than your main one, or off every screen if you have just one,
+and never takes the keyboard. `--screen main` puts it on the main monitor
+to watch it (`--screen off` hides it even with a second monitor); `--at`
+and a saved panel place are read as if on the main monitor either way. The
+mock scripts below take `--screen` too.
+
+`scripts/preview_mock.py` takes pictures without sending anything to GGG or
+poe.ninja: it runs stand-ins for both sites (`scripts/mock_sites.py`, with
+made-up listings: repeated sellers, every seller state, mixed currencies, or
+price fixing) and runs `preview` for each item file against them. See its
+docstring.
+
+`harness` drives the overlay from a script, for testing it without the
+game, a mouse or a keyboard. The script is a JSON list of steps: price an
+item, open the Market or Settings, wait for the answer, hover, click, scroll
+and type (widgets are named by their text, or by role for text boxes), take
+pictures, dump every widget with its place, dump the app's state as JSON,
+and check what shows (`expect`, `expect_text`, `expect_gone`,
+`expect_no_text`, `expect_opened`) and what the app holds (`expect_state`,
+a JSON pointer into the state dump: equals, contains or exists) and logs
+(`expect_log`, `expect_no_log`). A `config` step changes settings in the
+running app (checked like the config file, not saved). Run against the
+stand-in sites, a `mock` step makes them answer as told from then on (a 429
+with Retry-After, a 403 challenge page, a server error, a slow answer, no
+results, after letting some requests through) and `expect_requests` checks
+what the app sent (method, path, body; a count, a minimum, a maximum): the
+suite uses them to check the trade rules (no request during a rate-limit
+wait, at most three searches a check, a failed fetch keeping what was
+found). The steps are listed at the top of
+`crates/pricer-app/src/gui/harness.rs`. Input goes to the app alone: the
+Windows cursor doesn't move and the window never takes the keyboard. A
+hover or click acts only on a widget egui has under the pointer: one
+scrolled out of view fails the step until a `scroll` brings it in. Links
+are noted, not opened; a session is never saved or forgotten. Each step's
+result goes to `transcript.jsonl`; a failing step saves `failed.png`, the
+widgets and the state, and the command exits non-zero. Run on its own,
+`harness` uses your real config and cache, so a script that clicks Save in
+the Settings or changes the Market's favourites changes them for real; give
+`--config` and `--cache-dir` to keep a run apart.
+`scripts/harness_mock.py` runs a script against the stand-in sites with a
+scratch config and cache. `scripts/harness_suite.py --out-dir <dir>
+--lists <dir>` runs every script in `scripts/harness/` that way and checks
+each ended as it says: passed, failed at the step it names (a check that
+must catch something), or refused before running. `scripts/fake_client_log.py` appends lines in the
+game's log format (a short session, or lines of your own) for `log --follow`
+to read.
+
+What needs checking by hand, on Windows and in game, is listed in
+[docs/manual-checks.md](docs/manual-checks.md).
+
 ## Credits
 
 The stat and item data in `data/en/` come from
@@ -1067,6 +1145,7 @@ texture decoding [texture2ddecoder](https://github.com/UniversalGameExtraction/t
 (MIT or Apache-2.0).
 
 The DPS numbers are [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)'s
-own calculation, run from the user's installed copy; the driver that runs
+own calculation, run from the app's own copy of PoB (fetched from PoB's
+GitHub at run time, never part of this repository) or an installed one; the driver that runs
 it without a window (`crates/pricer-app/src/pob_calc/driver.lua`) is adapted
 from PoB's `HeadlessWrapper.lua` and `_SimpleGraphic.def.lua` (MIT).
