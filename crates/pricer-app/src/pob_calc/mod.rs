@@ -46,6 +46,41 @@ mod native;
 /// The driver run with LuaJIT.
 pub const DRIVER: &str = include_str!("driver.lua");
 
+/// The app's patches to PoB (`patches/*.lua`): mod lines and options PoB
+/// doesn't have yet, each used only where PoB's own reading fails. Name,
+/// what it is (for the Configuration window), source.
+pub const PATCHES: &[(&str, &str)] = &[
+    ("ambush", include_str!("patches/ambush.lua")),
+    ("darkness", include_str!("patches/darkness.lua")),
+    ("shade", include_str!("patches/shade.lua")),
+];
+
+/// The patches turned off (`pob_patches_off`), as the app has them now:
+/// a helper started with others gives way to a new one.
+static PATCHES_OFF: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Sets the patches turned off (the config's `pob_patches_off`), for
+/// helpers asked for from now on: one running with others restarts.
+pub fn set_patches_off(names: &[String]) {
+    *PATCHES_OFF.lock().unwrap() = normal_patches_off(&names.join(","));
+}
+
+fn patches_off() -> String {
+    PATCHES_OFF.lock().unwrap().clone()
+}
+
+/// Names sorted, without blanks or repeats: one spelling per set.
+fn normal_patches_off(names: &str) -> String {
+    let mut v: Vec<&str> = names
+        .split(',')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v.join(",")
+}
+
 /// The usual install folder: `%APPDATA%\Path of Building Community (PoE2)`.
 pub fn default_dir() -> Option<PathBuf> {
     let roaming = directories::BaseDirs::new()?.config_dir().to_owned();
@@ -113,11 +148,30 @@ pub fn host(dir: &Path) -> Result<()> {
     // traceback and getinfo before any of PoB's code runs.
     let lua = unsafe { mlua::Lua::unsafe_new_with(libs, mlua::LuaOptions::new()) };
     native::install(&lua).map_err(|e| anyhow!("the native helpers: {e}"))?;
+    install_patches(&lua).map_err(|e| anyhow!("the patches: {e}"))?;
     lua.load(DRIVER)
         .set_name("=poe2-pricer-driver")
         .exec()
         .map_err(|e| anyhow!("the driver stopped: {e}"))
 }
+
+/// The patches, and the names of those turned off (from the environment
+/// the app started the helper with), as the driver's globals.
+fn install_patches(lua: &mlua::Lua) -> mlua::Result<()> {
+    let list = lua.create_table()?;
+    for (i, (name, source)) in PATCHES.iter().enumerate() {
+        let p = lua.create_table()?;
+        p.set("name", *name)?;
+        p.set("source", *source)?;
+        list.set(i + 1, p)?;
+    }
+    lua.globals().set("POE2_PRICER_PATCHES", list)?;
+    let off = std::env::var(PATCHES_OFF_VAR).unwrap_or_default();
+    lua.globals().set("POE2_PRICER_PATCHES_OFF", off)
+}
+
+/// The helper's environment variable naming the patches turned off.
+const PATCHES_OFF_VAR: &str = "POE2_PRICER_PATCHES_OFF";
 
 /// How long PoB may take to start (it loads all its data), to read a
 /// build, and to answer for an item.
@@ -174,6 +228,8 @@ pub struct Calc {
     pob_dir: PathBuf,
     /// The edits held in PoB's copy of the loaded build.
     edits: Edits,
+    /// The patches turned off when it started.
+    patches_off: String,
 }
 
 impl Calc {
@@ -184,6 +240,7 @@ impl Calc {
             .with_context(|| format!("creating {}", calc_dir.display()))?;
         let calc_dir = std::fs::canonicalize(calc_dir).unwrap_or_else(|_| calc_dir.to_owned());
         let exe = helper_exe()?;
+        let patches_off = patches_off();
         let mut command = Command::new(exe);
         command
             .arg("pob-calc")
@@ -191,6 +248,7 @@ impl Calc {
             .arg(pob_dir)
             .current_dir(pob_dir)
             .env("POE2_PRICER_CALC_DIR", plain(&calc_dir))
+            .env(PATCHES_OFF_VAR, &patches_off)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -241,6 +299,7 @@ impl Calc {
             calc_dir: calc_dir.clone(),
             pob_dir: std::fs::canonicalize(pob_dir).unwrap_or_else(|_| pob_dir.to_owned()),
             edits: Edits::default(),
+            patches_off: patches_off.clone(),
         };
         calc.answer(START_TIMEOUT)
             .context("Path of Building didn't start")?;
@@ -1332,8 +1391,12 @@ fn prepare(
         return Err(e.clone());
     }
     let failed = &mut memo.failed_start;
-    // The install setting changed: the old helper gives way.
-    if calc.as_ref().is_some_and(|c| c.install != install) {
+    // The install setting, or the patches turned off, changed: the old
+    // helper gives way.
+    if calc
+        .as_ref()
+        .is_some_and(|c| c.install != install || c.patches_off != patches_off())
+    {
         *calc = None;
     }
     if !calc.as_mut().is_some_and(Calc::alive) {
@@ -1625,6 +1688,7 @@ mod tests {
             calc_dir: install.to_owned(),
             pob_dir: install.to_owned(),
             edits: Edits::default(),
+            patches_off: String::new(),
         }
     }
 
@@ -1843,6 +1907,81 @@ mod tests {
     /// tests above.
     /// The Configuration tab: an option set is saved to the build at once
     /// (kept for good), unless a plan is open, which it then joins.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_reads_ambush_lines_with_the_patches() {
+        use pricer_core::pob::{Change, CustomModGroup};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let lines = "50% increased Damage with Ambushing Skills\n+5 to Maximum Darkness";
+        let ambush = |off: &[&str]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            let base = calc.load(&build).unwrap().dps.unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Ambush".into(),
+                        enabled: true,
+                        text: lines.into(),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let info = calc.config(None).unwrap();
+            let set = calc.edit(
+                &Change::Config {
+                    var: "conditionAmbushing".into(),
+                    value: Some(json!(true)),
+                },
+                None,
+            );
+            // With the ambush patch off, PoB has no such option.
+            let dps = match set {
+                Ok(e) => e.build.dps.unwrap(),
+                Err(e) if off.contains(&"ambush") => {
+                    assert!(e.to_string().contains("no setting"), "{e}");
+                    info.build.dps.unwrap()
+                }
+                Err(e) => panic!("{e}"),
+            };
+            (base, dps, info)
+        };
+        // On: both lines read, an Ambushing hit gets 50% increased and
+        // Darkness's 2% more per 35 expended (70% more); the enemy's
+        // armour stops less of a bigger hit, so it's more than 2.55x.
+        let (base, hit, info) = ambush(&[]);
+        let unread: Vec<&str> = info.custom_mods[0].unread().collect();
+        assert!(unread.is_empty(), "{unread:?}");
+        let used = |name: &str| {
+            info.patches
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| p.lines.clone())
+                .unwrap()
+        };
+        assert_eq!(
+            used("ambush"),
+            ["50% increased Damage with Ambushing Skills"]
+        );
+        assert_eq!(used("darkness"), ["+5 to Maximum Darkness"]);
+        assert!(hit > base * 2.55, "{base} -> {hit}");
+        // Darkness off: its line isn't read, its more damage gone.
+        let (_, no_dark, info) = ambush(&["darkness"]);
+        assert!(no_dark < hit / 1.5 && no_dark > base * 1.5, "{no_dark}");
+        let unread: Vec<&str> = info.custom_mods[0].unread().collect();
+        assert_eq!(unread, ["+5 to Maximum Darkness"]);
+        // Both off: PoB as it is, the ambush line unread.
+        let (_, plain, info) = ambush(&["ambush", "darkness"]);
+        assert!(info.custom_mods[0].unread().count() == 2);
+        set_patches_off(&[]);
+        assert!((plain - base).abs() < 0.01, "{base} {plain}");
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_edits_skills_as_its_tab_does() {

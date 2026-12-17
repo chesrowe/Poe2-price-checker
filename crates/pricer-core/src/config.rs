@@ -130,6 +130,10 @@ pub struct Config {
     /// The skill Path of Building's numbers are for (picked on the price
     /// panel); empty = the build's own main skill.
     pub pob_skill: String,
+    /// The app's patches to Path of Building (for lines PoB doesn't read
+    /// yet: `ambush`, `darkness`, `shade`) turned off; ticked in the
+    /// Configuration window.
+    pub pob_patches_off: Vec<String>,
     /// What Next passives (beside the passive tree) ranks by: `both`,
     /// `damage`, `defence` or one of Path of Building's stats
     /// (`PoisonDPS`); picked there.
@@ -239,6 +243,7 @@ impl Default for Config {
             pob_import_minutes: 15,
             pob_character: String::new(),
             pob_skill: String::new(),
+            pob_patches_off: Vec::new(),
             market_hotkey: String::new(),
             campaign_hotkey: String::new(),
             sheet_hotkey: String::new(),
@@ -469,6 +474,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "pob_skill",
         "skill PoB's DPS is for (pick it on the panel); empty = the build's",
+    ),
+    (
+        "pob_patches_off",
+        "the app's PoB patches turned off (tick them in the Configuration window)",
     ),
     (
         "market_hotkey",
@@ -920,6 +929,7 @@ mod tests {
             pob_import_minutes: 0,
             pob_character: "Poison Shadow".into(),
             pob_skill: "Fragmentation Rounds".into(),
+            pob_patches_off: vec!["shade".into()],
             market_hotkey: "Ctrl+M".into(),
             campaign_hotkey: "Ctrl+Shift+C".into(),
             sheet_hotkey: "F6".into(),

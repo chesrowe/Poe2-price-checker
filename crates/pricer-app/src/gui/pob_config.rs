@@ -44,6 +44,8 @@ pub struct PobConfig {
     stale: bool,
     skill: Option<String>,
     pub picked_skill: Option<String>,
+    /// A patch ticked on or off here, for the app to keep (`pob_patches_off`).
+    pub patch_toggled: Option<(String, bool)>,
     pub whose: Option<String>,
     pub mismatch: Option<String>,
     /// Only options whose label holds this (PoB's search box).
@@ -73,6 +75,7 @@ impl PobConfig {
             stale: false,
             skill: None,
             picked_skill: None,
+            patch_toggled: None,
             whose: None,
             mismatch: None,
             find: String::new(),
@@ -197,6 +200,7 @@ impl PobConfig {
                 v["sections"] = Value::Object(sections);
                 v["changed"] = json!(changed);
                 v["custom_mods"] = json!(info.custom_mods);
+                v["patches"] = json!(info.patches);
             }
             Some(Err(e)) => v["error"] = json!(e),
             None => {}
@@ -451,6 +455,79 @@ fn custom_mods(
     })
 }
 
+/// The app's patches to Path of Building: lines PoB doesn't read yet
+/// (Ambushing, Darkness, Shades), each with a tick box and the build's
+/// lines it reads now. A patch steps aside by itself where PoB reads a
+/// line on its own. Gives a patch ticked on or off.
+fn patches(ui: &mut Ui, info: &ConfigInfo) -> Option<(String, bool)> {
+    if info.patches.is_empty() {
+        return None;
+    }
+    let mut toggled = None;
+    let used = info
+        .patches
+        .iter()
+        .filter(|p| p.on && !p.aside && !p.lines.is_empty())
+        .count();
+    let title = if used > 0 {
+        format!("The app's patches to Path of Building ({used} in use)")
+    } else {
+        "The app's patches to Path of Building".to_owned()
+    };
+    egui::CollapsingHeader::new(RichText::new(title).strong())
+        .id_salt("pob-config-patches")
+        .default_open(used > 0)
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(
+                    "Lines Path of Building doesn't read yet, read by the app until it does.                      A patch steps aside by itself once Path of Building handles its lines.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            for p in &info.patches {
+                ui.push_id(("pob-config-patch", &p.name), |ui| {
+                    let mut on = p.on;
+                    let r = ui.checkbox(&mut on, RichText::new(&p.label).strong());
+                    r.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::Role::CheckBox,
+                            true,
+                            on,
+                            format!("Patch {}", p.label),
+                        )
+                    });
+                    if r.changed() {
+                        toggled = Some((p.name.clone(), on));
+                    }
+                    if !p.about.is_empty() {
+                        ui.label(RichText::new(&p.about).small().color(MUTED));
+                    }
+                    if p.aside {
+                        ui.label(
+                            RichText::new("Path of Building handles this now: not used.")
+                                .small()
+                                .color(MUTED),
+                        );
+                    } else if p.on {
+                        if p.lines.is_empty() {
+                            ui.label(
+                                RichText::new("None of your build's lines.")
+                                    .small()
+                                    .color(MUTED),
+                            );
+                        }
+                        for line in &p.lines {
+                            ui.label(RichText::new(format!("Reads: {line}")).small());
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            }
+        });
+    toggled
+}
+
 pub fn contents(ui: &mut Ui, c: &mut PobConfig, height: f32) {
     if let Some(problem) = &c.problem {
         ui.colored_label(BAD, problem);
@@ -564,6 +641,11 @@ pub fn contents(ui: &mut Ui, c: &mut PobConfig, height: f32) {
                 && let Some(change) = custom_mods(ui, &mut c.custom, &c.custom_held, info)
             {
                 sets.push(change);
+            }
+            if (find.is_empty() || "patches".contains(&find))
+                && let Some(t) = patches(ui, info)
+            {
+                c.patch_toggled = Some(t);
             }
         });
     if !sets.is_empty() {

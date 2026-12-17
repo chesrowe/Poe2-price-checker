@@ -226,11 +226,153 @@ function GetWorkDir() return "" end
 function LaunchSubScript() end
 function AbortSubScript() end
 function IsSubScriptRunning() return false end
+
+-- The app's patches to PoB: mod lines and Configuration options PoB
+-- doesn't have yet (patches/*.lua, given by the program as
+-- POE2_PRICER_PATCHES, those turned off named in POE2_PRICER_PATCHES_OFF).
+-- A patch's line rule is tried only on a line PoB's own parser can't read
+-- whole, so the day PoB reads a line, its reading wins. Mods a patch made
+-- carry `poe2Patch` (its name) and `poe2Line`, for the patches op.
+local patches = {}
+local patch_off = {}
+for name in tostring(POE2_PRICER_PATCHES_OFF or ""):gmatch("[^,%s]+") do patch_off[name] = true end
+-- What a patch file is given (its `...`): ways to write a rule.
+local P = {}
+function P.mod(name, kind, value, ...)
+	return modLib.createMod(name, kind, value, ...)
+end
+function P.title(word)
+	return (word:gsub("^%l", string.upper))
+end
+local function lower_trim(line)
+	return line:lower():gsub("^%s+", ""):gsub("%s+$", "")
+end
+-- A rule for "<a line PoB reads><suffix>": PoB's reading of the part
+-- before the suffix, each mod given `tags` too.
+function P.suffix(suffix, ...)
+	local tags = { ... }
+	return function(line, parse)
+		local low = lower_trim(line)
+		if #low <= #suffix or low:sub(-#suffix) ~= suffix then return nil end
+		local head = line:gsub("^%s+", ""):sub(1, #low - #suffix)
+		local list, extra = parse(head)
+		if not list or extra or not list[1] then return nil end
+		for _, m in ipairs(list) do
+			for _, t in ipairs(tags) do m[#m + 1] = copyTable(t) end
+		end
+		return list
+	end
+end
+-- A rule for a whole line matching `pattern` (Lua, on the line in lower
+-- case, anchored at both ends): `make(captures...)` gives its mods.
+function P.exact(pattern, make)
+	return function(line)
+		local caps = { lower_trim(line):match("^" .. pattern .. "$") }
+		if caps[1] == nil then return nil end
+		return make(unpack(caps))
+	end
+end
+local function load_patches()
+	for _, p in ipairs(POE2_PRICER_PATCHES or {}) do
+		local chunk, err = loadstring(p.source, "=patch " .. p.name)
+		local ok, patch = false, err
+		if chunk then ok, patch = pcall(chunk, P) end
+		if ok and type(patch) == "table" then
+			patch.on = not patch_off[patch.name]
+			patches[#patches + 1] = patch
+		else
+			stderr:write("patch ", tostring(p.name), " not loaded: ", tostring(patch), "\n")
+		end
+	end
+end
+-- PoB's own parser, before the patches.
+local pob_parse
+-- Whether a patch is in use: on, and not standing aside. A patch names a
+-- line of its own (`pob_reads`); the day PoB reads that line itself, PoB
+-- has its own handling, and the whole patch (its options and every-build
+-- mods too, not only its lines) stands aside.
+local function active(patch)
+	if not patch.on then return false end
+	if patch.aside == nil then
+		patch.aside = false
+		if pob_parse and type(patch.pob_reads) == "string" then
+			local ok, list, extra = pcall(pob_parse, patch.pob_reads)
+			patch.aside = ok and list ~= nil and list[1] ~= nil and not extra
+		end
+	end
+	return not patch.aside
+end
+-- modLib.parseMod with the patches' rules after PoB's own.
+local function patched_parser(parse)
+	pob_parse = parse
+	return function(line, isComb)
+		local list, extra = parse(line, isComb)
+		if (list and not extra) or isComb or type(line) ~= "string" then return list, extra end
+		for _, patch in ipairs(patches) do
+			if active(patch) then
+				for _, rule in ipairs(patch.lines or {}) do
+					local ok, out = pcall(rule, line, parse)
+					if ok and out and out[1] then
+						for _, m in ipairs(out) do
+							m.poe2Patch = patch.name
+							m.poe2Line = line
+						end
+						return out, nil
+					end
+				end
+			end
+		end
+		return list, extra
+	end
+end
+-- The patches' Configuration options, each after the option it names.
+local function add_config_options(varList)
+	for _, patch in ipairs(patches) do
+		if active(patch) then
+			for _, opt in ipairs(patch.config or {}) do
+				local at = #varList + 1
+				for i, v in ipairs(varList) do
+					if v.var == opt.after then at = i + 1 break end
+				end
+				local copy = copyTable(opt, true)
+				copy.after = nil
+				copy.poe2Patch = patch.name
+				table.insert(varList, at, copy)
+			end
+		end
+	end
+end
+-- Mods every build gets from the patches (with the Configuration's).
+local function patch_ConfigTab(class)
+	local build_mod_list = class.BuildModList
+	class.BuildModList = function(self, ...)
+		local r = { build_mod_list(self, ...) }
+		for _, patch in ipairs(patches) do
+			if patch.base and active(patch) then
+				for _, m in ipairs(patch.base()) do
+					m.source = "Config"
+					m.poe2Patch = patch.name
+					self.modList:AddMod(m)
+				end
+			end
+		end
+		return unpack(r)
+	end
+end
+
 function LoadModule(name, ...)
 	if not name:match("%.lua") then name = name .. ".lua" end
 	local func, err = loadfile(name)
-	if func then return func(...) end
-	error("LoadModule() error loading '" .. name .. "': " .. err)
+	if not func then error("LoadModule() error loading '" .. name .. "': " .. err) end
+	local r = { func(...) }
+	-- The patches go on as PoB's parser and Configuration tab load.
+	if name == "Modules/ModTools.lua" and modLib and modLib.parseMod then
+		load_patches()
+		modLib.parseMod = patched_parser(modLib.parseMod)
+	elseif name == "Classes/ConfigTab.lua" and common.classes.ConfigTab then
+		patch_ConfigTab(common.classes.ConfigTab)
+	end
+	return unpack(r)
 end
 function PCall(func, ...)
 	local ret = { pcall(func, ...) }
@@ -271,7 +413,13 @@ function require(name)
 	if name == "ffi" or name == "socket" or name:match("^socket%.") then
 		error("poe2-pricer: module " .. name .. " is refused")
 	end
-	return l_require(name)
+	local loaded = package.loaded[name]
+	local r = l_require(name)
+	-- PoB's Configuration options, once: the patches' among them.
+	if name == "Modules.ConfigOptions" and not loaded and type(r) == "table" then
+		add_config_options(r)
+	end
+	return r
 end
 
 local json = require("dkjson")
@@ -1671,6 +1819,42 @@ end
 -- and any set away from its default even where PoB would hide it (PoB
 -- shows those in red). Each option: its var, kind, label, value, default,
 -- choices (a list's), and PoB's tooltip.
+-- The app's patches: each one's name, what it does, whether it's on, and
+-- the build's lines it reads now (from the build's gear, tree, skills and
+-- Custom Modifiers, as the last calculation took them).
+local function patch_report(b)
+	local used = {}
+	local function walk(db)
+		while db do
+			for _, list in pairs(db.mods or {}) do
+				for _, m in ipairs(list) do
+					if m.poe2Patch and m.poe2Line then
+						local seen = used[m.poe2Patch] or {}
+						used[m.poe2Patch] = seen
+						seen[m.poe2Line] = true
+					end
+				end
+			end
+			db = db.parent
+		end
+	end
+	local env = b.calcsTab.mainEnv
+	if env then
+		walk(env.player and env.player.modDB)
+		walk(env.enemy and env.enemy.modDB)
+		local skill = env.player and env.player.mainSkill
+		walk(skill and skill.skillModList)
+	end
+	local out = setmetatable({}, { __jsontype = "array" })
+	for _, patch in ipairs(patches) do
+		local lines = setmetatable({}, { __jsontype = "array" })
+		for line in pairs(used[patch.name] or {}) do lines[#lines + 1] = line end
+		table.sort(lines)
+		out[#out + 1] = { name = patch.name, label = patch.label or patch.name, about = patch.about, on = patch.on, aside = active(patch) == false and patch.on or nil, lines = lines }
+	end
+	return out
+end
+
 function ops.config(req)
 	local b = build()
 	pick_main(b, main_asked(req))
@@ -1750,7 +1934,7 @@ function ops.config(req)
 			lines = lines,
 		}
 	end
-	return build_facts(b, { ok = true, sections = kept, custom_mods = groups, edits = edit_state() })
+	return build_facts(b, { ok = true, sections = kept, custom_mods = groups, patches = patch_report(b), edits = edit_state() })
 end
 
 -- The passive tree, as PoB lays it out: every node (where, what kind,

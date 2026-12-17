@@ -779,6 +779,19 @@ item, e.g. "+100 to maximum Life") added to your character while their
 group is ticked; lines PoB can't read are listed under their group.
 Optional hotkey: `pob_config_hotkey`.
 
+**The app's patches to PoB:** some PoE2 lines Path of Building doesn't
+read yet, the app reads itself until PoB does: "with Ambushing Skills"
+damage and critical hit lines and Lucky Ambushing Hits (with an "Is the
+hit Ambushing?" option among PoB's), Darkness (an Ambushing Attack's 2%
+more damage per Darkness expended, "+N to Maximum Darkness", "per
+Darkness spent in the last 8 seconds"), and lines "per Shade you have"
+(with a Shades count). The Configuration window lists them at the
+bottom ("The app's patches to Path of Building"), each with a tick box
+to turn it off (`pob_patches_off`) and the lines of your build it reads
+now. A patch never changes PoB's files, and it steps aside by itself: a
+line PoB reads is PoB's, and once PoB reads a patch's lines itself the
+whole patch stops.
+
 **Skills (PoB's Skills tab):** "Skills and support gems (PoB)" in the menu button's list
 or the tray opens Path of Building's Skills tab for the character you're
 playing: the socket groups (the main skill's starred), and the gems of

@@ -2247,6 +2247,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "ui_scale_pct": c.ui_scale_pct,
             "campaign_hide_done": c.campaign_hide_done,
             "pob_skill": c.pob_skill,
+            "pob_patches_off": c.pob_patches_off,
         });
         for (key, value) in c.window_hotkeys() {
             keys[key] = json!(value);

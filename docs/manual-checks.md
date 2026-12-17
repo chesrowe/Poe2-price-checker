@@ -1020,6 +1020,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In game: typing in the Configuration window's Find or Custom
       Modifiers box types there (the window takes the keyboard), and a
       click on a tick after gives the keyboard back to the game.
+- [ ] (Harness, `pob_patches`) On the fixture build with a plan open: a
+      Custom Modifiers line "50% increased Damage with Ambushing Skills"
+      is read and listed under the ambush patch; "Is the hit Ambushing?"
+      can be ticked; turning the patch off is kept in `pob_patches_off`
+      and leaves the line unread; on again, read again. Needs PoB.
+- [ ] On your own character (an ambush Shadow): ticking "Is the hit
+      Ambushing?" raises the DPS by the build's ambush lines and the
+      Darkness expended (2% more each, 30 plus Maximum Darkness), and the
+      patches list shows the tree's and gear's "with Ambushing Skills"
+      and "Maximum Darkness" lines. An open plan survives turning a patch
+      off and on.
 
 ### Skills window (PoB's Skills tab)
 
