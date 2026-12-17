@@ -43,13 +43,23 @@ pub fn run(req: Request) -> Result<()> {
         .builds
         .get(&crate::rotation::build_key(&path))
         .filter(|r| !r.steps.is_empty());
-    let info = calc.gems_with_rotation(main, None, &build, rotation)?;
+    let mut info = calc.gems(main, None)?;
     let tries: usize = info.candidates.iter().map(|c| c.tries.len()).sum();
     eprintln!(
         "PoB tried {} support gems ({tries} places) in {:.1}s",
         info.candidates.len(),
         started.elapsed().as_secs_f64()
     );
+    if let Some(rotation) = rotation {
+        let started = std::time::Instant::now();
+        calc.rotate_gems(&mut info, main, &build, rotation);
+        if info.stat_base.contains_key(pricer_core::gems::ROTATION_DPS) {
+            eprintln!(
+                "and the skill rotation with the most promising in {:.1}s",
+                started.elapsed().as_secs_f64()
+            );
+        }
+    }
     let filter = if req.all {
         Filter {
             above_level: true,

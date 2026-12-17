@@ -131,7 +131,7 @@ pub const ROTATION_DPS: &str = "RotationDPS";
 
 /// How many of the most promising gems are worked out again over the
 /// whole rotation (each takes PoB a second or so).
-pub const ROTATION_SHORTLIST: usize = 20;
+pub const ROTATION_SHORTLIST: usize = 12;
 
 /// A support gem put in a place of a skill group, for PoB to work out
 /// something with it there (`ops.rotation`'s `with`).

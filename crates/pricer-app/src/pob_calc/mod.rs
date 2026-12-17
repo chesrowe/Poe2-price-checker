@@ -788,21 +788,6 @@ impl Calc {
     /// each support's place and in a new socket. Nothing is kept.
     /// `group` (from 1), if given, is the group whose skill is tried
     /// (its own main skill), in place of `main`.
-    /// `gems`, then `rotate_gems`.
-    pub fn gems_with_rotation(
-        &mut self,
-        main: Option<SkillAt>,
-        group: Option<u32>,
-        build: &CalcBuild,
-        rotation: Option<&pricer_core::rotation::Rotation>,
-    ) -> Result<GemsInfo> {
-        let mut info = self.gems(main, group)?;
-        if let Some(rotation) = rotation {
-            self.rotate_gems(&mut info, main, build, rotation);
-        }
-        Ok(info)
-    }
-
     /// When `rotation` has a step whose skill `info`'s group has, the most
     /// promising tries (`GemsInfo::rotation_shortlist`) and each current
     /// support turned off, worked out again over the whole rotation: their

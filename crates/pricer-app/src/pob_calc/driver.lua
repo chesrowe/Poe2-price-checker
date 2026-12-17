@@ -3837,6 +3837,12 @@ function ops.rotation(req)
 	end
 	local answers = setmetatable({}, { __jsontype = "array" })
 	local unknown = {}
+	-- Each group's own main skill, put back after (picking a step's skill
+	-- sets it: Viper Strike's group would be left on Virulent Burst).
+	local actives_were = {}
+	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		actives_were[g] = group.mainActiveSkill
+	end
 	-- A support gem tried in a place (the support gem list's rotation
 	-- ranking): put there for the whole rotation, then taken back. With no
 	-- gem named, the gem in that place is turned off instead.
@@ -3927,6 +3933,9 @@ function ops.rotation(req)
 	quiet_hooks.extra_ailments = nil
 	if with_list then with_list[with_at] = with_old end
 	if with_off then with_off.enabled = with_old end
+	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		if actives_were[g] ~= nil then group.mainActiveSkill = actives_were[g] end
+	end
 	tab:BuildModList()
 	b.buildFlag = true
 	local main = before_main
