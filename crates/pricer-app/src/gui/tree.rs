@@ -900,10 +900,10 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                 };
                 // The icon greyed until allocated (as PoB), in the power's
                 // colour where it has some.
-                let icon_tint = match gain {
-                    Some(_) => colour,
-                    None if on || hovered.is_some_and(|h| h.id == n.id) => Color32::WHITE,
-                    None => Color32::from_gray(128),
+                let icon_tint = if on || hovered.is_some_and(|h| h.id == n.id) {
+                    Color32::WHITE
+                } else {
+                    Color32::from_gray(95)
                 };
                 let mut drawn = false;
                 if let (Some(icon), Some(size)) = (&a.icon, a.size) {
@@ -923,6 +923,13 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                         Color32::WHITE
                     };
                     drawn |= art.draw(&painter, &layout.sprites, frame, p, size * view.zoom, tint);
+                }
+                // Node power over the art: a ring in its heat's colour,
+                // thicker the more it adds.
+                if let Some(pw) = gain {
+                    let share = (pw.per_point / most) as f32;
+                    let half = a.frame_size.or(a.size).unwrap_or(30.0) * view.zoom;
+                    painter.circle_stroke(p, half * 0.9, Stroke::new(2.0 + 3.0 * share, colour));
                 }
                 drawn
             }
