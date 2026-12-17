@@ -933,7 +933,7 @@ end
 -- Each change: what it does to the build, and the tab it's undone by.
 local changes = {}
 local CHANGE_TAB = {
-	alloc = "tree", dealloc = "tree", config = "config", gem = "skills", group = "skills",
+	alloc = "tree", dealloc = "tree", config = "config", custom_mods = "config", gem = "skills", group = "skills",
 	equip = "items", unequip = "items", level = "level",
 }
 
@@ -975,6 +975,27 @@ function changes.config(b, c)
 	end
 	local tab = b.configTab
 	tab.configSets[tab.activeConfigSetId].input[var.var] = value
+	tab:AddUndoState()
+	tab:BuildModList()
+	return "config"
+end
+
+-- The Configuration tab's Custom Modifiers: every group at once (title,
+-- on or off, its lines), as PoB's boxes hold them.
+function changes.custom_mods(b, c)
+	if type(c.groups) ~= "table" then error("custom modifiers are a list of groups", 0) end
+	local list = {}
+	for i, g in ipairs(c.groups) do
+		if type(g) ~= "table" then error("a group of custom modifiers is a table", 0) end
+		list[#list + 1] = {
+			title = (type(g.title) == "string" and g.title ~= "") and g.title or ("Group " .. i),
+			enabled = g.enabled ~= false,
+			text = type(g.text) == "string" and g.text:gsub("\r", "") or "",
+		}
+	end
+	if #list == 0 then list[1] = { title = "Default", enabled = true, text = "" } end
+	local tab = b.configTab
+	tab.configSets[tab.activeConfigSetId].customModsList = list
 	tab:AddUndoState()
 	tab:BuildModList()
 	return "config"
@@ -1435,7 +1456,26 @@ function ops.config(req)
 	for _, section in ipairs(sections) do
 		if #section.options > 0 then kept[#kept + 1] = section end
 	end
-	return build_facts(b, { ok = true, sections = kept, edits = edit_state() })
+	-- Custom Modifiers: each group's lines, and whether PoB reads each
+	-- (as its box colours them: a line it can't read does nothing).
+	local groups = setmetatable({}, { __jsontype = "array" })
+	for _, g in ipairs(tab.configSets[tab.activeConfigSetId].customModsList or {}) do
+		local lines = setmetatable({}, { __jsontype = "array" })
+		for line in (g.text or ""):gmatch("([^\n]*)\n?") do
+			local plain = StripEscapes(line):match("^%s*(.-)%s*$")
+			if plain ~= "" then
+				local mods, extra = modLib.parseMod(plain)
+				lines[#lines + 1] = { text = plain, ok = (mods ~= nil and not extra) }
+			end
+		end
+		groups[#groups + 1] = {
+			title = g.title or "Default",
+			enabled = g.enabled ~= false,
+			text = g.text or "",
+			lines = lines,
+		}
+	end
+	return build_facts(b, { ok = true, sections = kept, custom_mods = groups, edits = edit_state() })
 end
 
 -- The next passive points: each passive the tree can reach within a few

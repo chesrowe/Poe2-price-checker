@@ -12,7 +12,7 @@
 //! answers come back through [`PobConfig::answered`].
 
 use eframe::egui::{self, Color32, RichText, Ui};
-use pricer_core::pob::Change;
+use pricer_core::pob::{Change, CustomModGroup};
 use pricer_core::pob_config::{ConfigInfo, ConfigOption};
 use serde_json::{Value, json};
 
@@ -48,6 +48,10 @@ pub struct PobConfig {
     pub mismatch: Option<String>,
     /// Only options whose label holds this (PoB's search box).
     find: String,
+    /// The Custom Modifiers as edited here (sent when a box is left), and
+    /// as the build last held them.
+    custom: Vec<CustomModGroup>,
+    custom_held: Vec<CustomModGroup>,
 }
 
 impl PobConfig {
@@ -68,6 +72,8 @@ impl PobConfig {
             whose: None,
             mismatch: None,
             find: String::new(),
+            custom: Vec::new(),
+            custom_held: Vec::new(),
         }
     }
 
@@ -130,7 +136,16 @@ impl PobConfig {
             return;
         }
         self.info = Some(match answer {
-            Ok(TraderAnswer::Config(info)) => Ok(info),
+            Ok(TraderAnswer::Config(info)) => {
+                let held: Vec<CustomModGroup> =
+                    info.custom_mods.iter().map(|g| g.group()).collect();
+                // Edits not yet sent stay; otherwise the build's own.
+                if self.custom == self.custom_held {
+                    self.custom = held.clone();
+                }
+                self.custom_held = held;
+                Ok(info)
+            }
             Ok(other) => Err(format!("unexpected answer {other:?}")),
             Err(e) => Err(e),
         });
@@ -175,6 +190,7 @@ impl PobConfig {
                 v["planned"] = json!(info.edits.unsaved);
                 v["sections"] = Value::Object(sections);
                 v["changed"] = json!(changed);
+                v["custom_mods"] = json!(info.custom_mods);
             }
             Some(Err(e)) => v["error"] = json!(e),
             None => {}
@@ -320,6 +336,114 @@ fn option_row(ui: &mut Ui, o: &ConfigOption) -> Option<Option<Value>> {
     set
 }
 
+/// PoB's Custom Modifiers box: groups of mod lines (one per line, as on
+/// an item) added to the character while their group is on. A title or
+/// lines are sent once their box is left; a tick, a new or removed group
+/// at once. Lines PoB can't read are listed under their group.
+fn custom_mods(
+    ui: &mut Ui,
+    groups: &mut Vec<CustomModGroup>,
+    held: &[CustomModGroup],
+    info: &ConfigInfo,
+) -> Option<Change> {
+    let mut send = false;
+    let mut remove = None;
+    let on = groups
+        .iter()
+        .filter(|g| g.enabled && !g.text.trim().is_empty())
+        .count();
+    let title = if on > 0 {
+        format!("Custom Modifiers ({on} on)")
+    } else {
+        "Custom Modifiers".to_owned()
+    };
+    egui::CollapsingHeader::new(RichText::new(title).strong())
+        .id_salt("pob-config-custom")
+        .default_open(on > 0)
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(
+                    "Mods Path of Building adds to your character, one per line, as an \
+                     item's (e.g. +100 to maximum Life).",
+                )
+                .small()
+                .color(MUTED),
+            );
+            let only = groups.len() == 1;
+            for (i, g) in groups.iter_mut().enumerate() {
+                ui.push_id(("pob-config-custom", i), |ui| {
+                    ui.horizontal(|ui| {
+                        let r = ui.checkbox(&mut g.enabled, "");
+                        r.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::CheckBox,
+                                true,
+                                g.enabled,
+                                format!("{} on", g.title),
+                            )
+                        });
+                        if r.changed() {
+                            send = true;
+                        }
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut g.title)
+                                .hint_text("Group name")
+                                .desired_width(180.0),
+                        );
+                        if r.lost_focus() {
+                            send = true;
+                        }
+                        if !(only && g.text.is_empty())
+                            && ui
+                                .small_button("Remove")
+                                .on_hover_text("Remove this group and its mods")
+                                .clicked()
+                        {
+                            remove = Some(i);
+                        }
+                    });
+                    let r = ui.add(
+                        egui::TextEdit::multiline(&mut g.text)
+                            .hint_text("+100 to maximum Life")
+                            .desired_rows(3)
+                            .desired_width(f32::INFINITY),
+                    );
+                    if r.lost_focus() {
+                        send = true;
+                    }
+                    // What PoB made of the lines last sent.
+                    if let Some(read) = info.custom_mods.get(i)
+                        && held.get(i).is_some_and(|h| h.text == g.text)
+                    {
+                        for line in read.unread() {
+                            ui.colored_label(
+                                BAD,
+                                RichText::new(format!("Path of Building can't read: {line}"))
+                                    .small(),
+                            );
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            if ui.button("Add a group").clicked() {
+                groups.push(CustomModGroup {
+                    title: format!("Group {}", groups.len() + 1),
+                    enabled: true,
+                    text: String::new(),
+                });
+                send = true;
+            }
+        });
+    if let Some(i) = remove {
+        groups.remove(i);
+        send = true;
+    }
+    (send && groups.as_slice() != held).then(|| Change::CustomMods {
+        groups: groups.clone(),
+    })
+}
+
 pub fn contents(ui: &mut Ui, c: &mut PobConfig, height: f32) {
     if let Some(problem) = &c.problem {
         ui.colored_label(BAD, problem);
@@ -428,6 +552,11 @@ pub fn contents(ui: &mut Ui, c: &mut PobConfig, height: f32) {
                                 }
                             });
                     });
+            }
+            if (find.is_empty() || "custom modifiers".contains(&find))
+                && let Some(change) = custom_mods(ui, &mut c.custom, &c.custom_held, info)
+            {
+                sets.push(change);
             }
         });
     if !sets.is_empty() {

@@ -527,7 +527,7 @@ impl Calc {
         change: &Change,
         main: Option<SkillAt>,
     ) -> Result<(Edited, Option<PathBuf>)> {
-        if !matches!(change, Change::Config { .. }) {
+        if !matches!(change, Change::Config { .. } | Change::CustomMods { .. }) {
             bail!("not a Configuration option");
         }
         let planned = self.edits.unsaved;
@@ -1683,6 +1683,39 @@ mod tests {
                 .unwrap()
                 .on()
         );
+
+        // Custom Modifiers: PoB reads each line; an on group adds to the
+        // character, and is saved with the build.
+        let life = calc.config(None).unwrap().build.life.unwrap();
+        let groups = vec![pricer_core::pob::CustomModGroup {
+            title: "Tests".into(),
+            enabled: true,
+            text: "+100 to maximum Life\nnot a mod at all".into(),
+        }];
+        let (edited, backup) = calc
+            .set_config(&Change::CustomMods { groups }, None)
+            .unwrap();
+        assert!(backup.is_some() && !edited.edits.unsaved);
+        let info = calc.config(None).unwrap();
+        assert!(
+            info.build.life.unwrap() > life,
+            "{life} -> {:?}",
+            info.build.life
+        );
+        let group = &info.custom_mods[0];
+        assert_eq!(group.title, "Tests");
+        assert!(group.lines[0].ok && !group.lines[1].ok, "{:?}", group.lines);
+        assert_eq!(group.unread().collect::<Vec<_>>(), ["not a mod at all"]);
+        assert!(
+            std::fs::read_to_string(&a)
+                .unwrap()
+                .contains("+100 to maximum Life")
+        );
+        let mut off = group.group();
+        off.enabled = false;
+        calc.set_config(&Change::CustomMods { groups: vec![off] }, None)
+            .unwrap();
+        assert_eq!(calc.config(None).unwrap().build.life.unwrap(), life);
 
         // With a plan open, the option joins it, nothing is written.
         calc.edit(&Change::Level { level: 1 }, None).unwrap();

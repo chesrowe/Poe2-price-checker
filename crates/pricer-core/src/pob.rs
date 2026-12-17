@@ -829,6 +829,18 @@ pub enum Change {
     Unequip { slot: String },
     /// The character's level.
     Level { level: u32 },
+    /// The Configuration tab's Custom Modifiers: every group, in order.
+    CustomMods { groups: Vec<CustomModGroup> },
+}
+
+/// A group of PoB's Custom Modifiers: lines of mod text PoB adds to the
+/// character while it's on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomModGroup {
+    pub title: String,
+    pub enabled: bool,
+    /// One mod per line, as PoB reads an item's.
+    pub text: String,
 }
 
 /// The edits held in PoB's copy of the build.

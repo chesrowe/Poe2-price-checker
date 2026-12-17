@@ -1,5 +1,5 @@
 {
-  "about": "The Configuration window on the fixture build: PoB's options by section as it shows them, found by PoB's search; ticking 'Is the enemy Blinded?' while a plan is open joins the plan (the fixture is never saved), and dropping the plan takes it back off.",
+  "about": "The Configuration window on the fixture build: PoB's options by section as it shows them, found by PoB's search; ticking 'Is the enemy Blinded?' while a plan is open joins the plan (the fixture is never saved), a Custom Modifiers line joins the plan too (PoB reads it), and dropping the plan takes them back off.",
   "needs": ["pob"],
   "steps": [
     "pob_config",
@@ -25,10 +25,25 @@
     {"expect_state": {"path": "/pob_config/changed/0", "equals": "conditionEnemyBlinded"}},
     {"expect_text": "Effect of Blind (if not maximum)"},
     {"shot": "pob-config-blinded.png"},
+    {"click": {"role": "TextInput", "nth": 0}},
+    {"key": "ctrl+a"},
+    {"type": "custom"},
+    {"wait_ms": 300},
+    {"click": "Custom Modifiers"},
+    {"wait_ms": 300},
+    {"click": {"role": "MultilineTextInput"}},
+    {"type": "+100 to maximum Life"},
+    {"click": {"role": "TextInput", "nth": 0}},
+    {"expect_log": "the build's configuration changed"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/pob_config/custom_mods/0/lines/0/ok", "equals": true}},
+    {"expect_text": "Custom Modifiers (1 on)"},
+    {"shot": "pob-config-custom.png"},
     {"pob_plan": "drop"},
     {"expect_log": "the build's plan dropped"},
     {"wait": "ready"},
     {"expect_state": {"path": "/pob_config/planned", "equals": false}},
-    {"expect_state": {"path": "/pob_config/sections/For Effective DPS/conditionEnemyBlinded", "equals": "off"}}
+    {"expect_state": {"path": "/pob_config/sections/For Effective DPS/conditionEnemyBlinded", "equals": "off"}},
+    {"expect_state": {"path": "/pob_config/custom_mods/0/text", "equals": ""}}
   ]
 }
