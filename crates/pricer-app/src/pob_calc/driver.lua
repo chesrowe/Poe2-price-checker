@@ -934,7 +934,7 @@ end
 local changes = {}
 local CHANGE_TAB = {
 	alloc = "tree", dealloc = "tree", config = "config", custom_mods = "config", gem = "skills", group = "skills",
-	add_gem = "skills", remove_gem = "skills", remove_group = "skills",
+	add_gem = "skills", remove_gem = "skills", remove_group = "skills", wear = "items",
 	equip = "items", unequip = "items", level = "level",
 }
 
@@ -1100,6 +1100,22 @@ function changes.equip(b, c)
 		error("it doesn't go in " .. slot.slotName, 0)
 	end
 	itemsTab:AddDisplayItem(true)
+	slot:SetSelItemId(item.id)
+	itemsTab:PopulateSlots()
+	itemsTab:AddUndoState()
+	return "items"
+end
+
+-- An item the build has (by PoB's id) worn in a slot.
+function changes.wear(b, c)
+	local itemsTab = b.itemsTab
+	local slot = slot_named(b, c.slot)
+	local item = itemsTab.items[tonumber(c.id) or 0]
+	if not item then error("the build has no item " .. tostring(c.id), 0) end
+	if not itemsTab:IsItemValidForSlot(item, slot.slotName) then
+		error((item.name or "it") .. " doesn't go in " .. slot.slotName, 0)
+	end
+	if slot.selItemId == item.id then error((item.name or "it") .. " is already worn there", 0) end
 	slot:SetSelItemId(item.id)
 	itemsTab:PopulateSlots()
 	itemsTab:AddUndoState()
@@ -1547,6 +1563,81 @@ function ops.config(req)
 		}
 	end
 	return build_facts(b, { ok = true, sections = kept, custom_mods = groups, edits = edit_state() })
+end
+
+-- PoB's Items tab: each slot shown (what's worn), and every item the
+-- build has, with the slots it can go in.
+local function item_facts(item)
+	return {
+		id = item.id,
+		name = StripEscapes(tostring(item.name or "?")),
+		rarity = item.rarity,
+		base = item.baseName,
+		type = item.type,
+	}
+end
+function ops.items(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local itemsTab = b.itemsTab
+	local slots = setmetatable({}, { __jsontype = "array" })
+	local shown = {}
+	for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+		local name = slot.slotName
+		local visible = not slot.inactive and (not slot.shown or slot.shown())
+		-- Jewel sockets and abyssal sockets are for the tree's window.
+		if visible and not name:match("^Jewel") and not slot.parentSlot then
+			shown[#shown + 1] = name
+			local worn = itemsTab.items[slot.selItemId]
+			slots[#slots + 1] = {
+				slot = name,
+				item = worn and item_facts(worn) or nil,
+			}
+		end
+	end
+	local items = setmetatable({}, { __jsontype = "array" })
+	for _, id in ipairs(itemsTab.itemOrderList or {}) do
+		local item = itemsTab.items[id]
+		if item then
+			local facts = item_facts(item)
+			local fits = setmetatable({}, { __jsontype = "array" })
+			for _, name in ipairs(shown) do
+				if itemsTab:IsItemValidForSlot(item, name) then fits[#fits + 1] = name end
+			end
+			facts.slots = fits
+			items[#items + 1] = facts
+		end
+	end
+	return build_facts(b, { ok = true, slots = slots, items = items, edits = edit_state() })
+end
+
+-- PoB's tooltip for an item (by id), as its Items tab shows it: the item,
+-- then what wearing it in `slot` (or where it's worn) would change.
+function ops.item_tooltip(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local itemsTab = b.itemsTab
+	local item = itemsTab.items[tonumber(req.id) or 0]
+	if not item then error("the build has no item " .. tostring(req.id), 0) end
+	local slot = req.slot and itemsTab.slots[tostring(req.slot)] or nil
+	-- PoB's methods it doesn't need here (they start with a capital) do
+	-- nothing; its child tooltips (a granted skill's) aren't shown.
+	local tip = setmetatable({ lines = {}, childTooltips = {} }, {
+		__index = function(_, k)
+			if type(k) == "string" and k:match("^%u") then return function() end end
+		end,
+	})
+	function tip:AddLine(_, text) self.lines[#self.lines + 1] = tostring(text) end
+	function tip:AddSeparator() self.lines[#self.lines + 1] = "" end
+	function tip:CheckForUpdate() return true end
+	itemsTab:AddItemTooltip(tip, item, slot)
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, line in ipairs(tip.lines) do
+		-- PoB's tip on its own key for stat differences isn't the app's.
+		if not StripEscapes(line):match("^Tip: ") then lines[#lines + 1] = line end
+	end
+	while lines[#lines] == "" do lines[#lines] = nil end
+	return { ok = true, lines = lines }
 end
 
 -- PoB's Skills tab: each socket group (label, slot, on, in Full DPS,

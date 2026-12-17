@@ -31,6 +31,7 @@ use pricer_core::gems::GemsInfo;
 use pricer_core::passives::PassivesInfo;
 use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, SkillAt};
 use pricer_core::pob_config::ConfigInfo;
+use pricer_core::pob_items::ItemsInfo;
 use pricer_core::pob_skills::SkillsInfo;
 use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
@@ -530,6 +531,37 @@ impl Calc {
         serde_json::from_value(v).context("PoB's Skills answer")
     }
 
+    /// PoB's Items tab for the build (plan included): what each slot
+    /// wears, and every item the build has.
+    pub fn items(&mut self, main: Option<SkillAt>) -> Result<ItemsInfo> {
+        let mut request = json!({ "op": "items" });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's Items answer")
+    }
+
+    /// PoB's tooltip for the build's item `id` (its colour codes kept):
+    /// the item, then what wearing it in `slot` (or where it's worn)
+    /// would change.
+    pub fn item_tooltip(
+        &mut self,
+        id: u32,
+        slot: Option<&str>,
+        main: Option<SkillAt>,
+    ) -> Result<Vec<String>> {
+        let mut request = json!({ "op": "item_tooltip", "id": id });
+        if let Some(slot) = slot {
+            request["slot"] = json!(slot);
+        }
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v["lines"].clone()).context("PoB's item tooltip")
+    }
+
     /// A Configuration option set, kept for good: saved to the build at
     /// once (its old text backed up), unless a plan is open, which it
     /// then joins (saved with it). The edit's answer, and the backup when
@@ -971,6 +1003,10 @@ fn run_trader(
         TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
         TraderAsk::Config => c.config(main).map(TraderAnswer::Config),
         TraderAsk::Skills => c.skills(main).map(TraderAnswer::Skills),
+        TraderAsk::Items => c.items(main).map(TraderAnswer::Items),
+        TraderAsk::ItemTooltip { id, slot } => c
+            .item_tooltip(*id, slot.as_deref(), main)
+            .map(TraderAnswer::ItemTooltip),
         TraderAsk::SetConfig(change) => c
             .set_config(change, main)
             .map(|(edited, backup)| TraderAnswer::Configured { edited, backup }),
@@ -1047,6 +1083,13 @@ pub enum TraderAsk {
     Config,
     /// PoB's Skills tab: socket groups, gems, every gem it knows.
     Skills,
+    /// PoB's Items tab: slots, the build's items.
+    Items,
+    /// PoB's tooltip for one of the build's items (worn in `slot`).
+    ItemTooltip {
+        id: u32,
+        slot: Option<String>,
+    },
     /// A Configuration option set and kept (saved, or in the open plan).
     SetConfig(pricer_core::pob::Change),
     /// PoB's breakdown of a Calcs tab cell, by where it sits.
@@ -1081,6 +1124,7 @@ impl TraderAsk {
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Config | TraderAsk::SetConfig(_) => "Configuration",
             TraderAsk::Skills => "Skills",
+            TraderAsk::Items | TraderAsk::ItemTooltip { .. } => "Items",
             TraderAsk::Edit(_)
             | TraderAsk::Undo
             | TraderAsk::Redo
@@ -1103,6 +1147,8 @@ pub enum TraderAnswer {
     Calcs(CalcsInfo),
     Config(ConfigInfo),
     Skills(SkillsInfo),
+    Items(ItemsInfo),
+    ItemTooltip(Vec<String>),
     /// A Configuration option set: the build after it; the backup when
     /// it was saved (not when it joined an open plan).
     Configured {
@@ -1737,6 +1783,71 @@ mod tests {
         // Undo brings it back.
         calc.undo(None).unwrap();
         assert_eq!(calc.skills(None).unwrap().groups.len(), n + 1);
+    }
+
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_wears_the_builds_items_as_its_tab_does() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let a = builds.path().join("A.xml");
+        std::fs::copy(&fixture, &a).unwrap();
+
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&a).unwrap();
+        let info = calc.items(None).unwrap();
+        assert_eq!(info.slots[0].slot, "Weapon 1");
+        assert_eq!(info.worn_in(13), Some("Weapon 1"));
+        let ring = info.for_slot("Ring 1");
+        assert!(ring.iter().any(|i| i.id == 5), "{ring:?}");
+
+        // PoB's tooltip: the item, then what wearing it would change.
+        let tip = calc.item_tooltip(5, Some("Ring 1"), None).unwrap();
+        let plain: Vec<String> = tip.iter().map(|l| pricer_core::sheet::plain(l)).collect();
+        assert_eq!(plain[0], "Sapphire Ring of the Penguin");
+        assert!(
+            plain
+                .iter()
+                .any(|l| l.starts_with("Equipping this item in Ring 1")),
+            "{plain:?}"
+        );
+        assert!(!plain.iter().any(|l| l.starts_with("Tip: ")));
+
+        let life = info.build.life.unwrap();
+        let e = calc
+            .edit(
+                &Change::Wear {
+                    slot: "Ring 1".into(),
+                    id: 5,
+                },
+                None,
+            )
+            .unwrap();
+        assert!(e.edits.unsaved && e.build.life.unwrap() < life);
+        assert_eq!(calc.items(None).unwrap().worn_in(5), Some("Ring 1"));
+        assert!(
+            calc.edit(
+                &Change::Wear {
+                    slot: "Helmet".into(),
+                    id: 5
+                },
+                None
+            )
+            .is_err()
+        );
+        calc.edit(
+            &Change::Unequip {
+                slot: "Gloves".into(),
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(calc.items(None).unwrap().worn_in(11), None);
     }
 
     #[test]

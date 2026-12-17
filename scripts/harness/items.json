@@ -1,0 +1,31 @@
+{
+  "about": "The Items window on the fixture build: what each slot wears; hovering a worn item shows PoB's own tooltip (what taking it off would change); taking the gloves off joins a plan (the fixture is never saved), and dropping the plan puts them back.",
+  "needs": ["pob"],
+  "steps": [
+    "items",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "items"}},
+    {"expect_state": {"path": "/items/error", "exists": false}},
+    {"expect_state": {"path": "/items/planned", "equals": false}},
+    {"expect_state": {"path": "/items/slots/Weapon 1", "equals": "Storm Core, Elegant Crossbow"}},
+    {"expect_state": {"path": "/items/slots/Gloves", "equals": "Grim Grasp, Cultist Gauntlets"}},
+    {"expect_state": {"path": "/items/slots/Helmet", "equals": ""}},
+    {"shot": "items.png"},
+    {"hover": "Doom Loop, Breach Ring"},
+    {"wait": "ready"},
+    {"wait_ms": 300},
+    {"expect_state": {"path": "/items/tips/22~1Ring 1/0", "equals": "Doom Loop"}},
+    {"expect_text": "Removing this item from Ring 1 will give you:"},
+    {"shot": "items-tooltip.png"},
+    {"click": {"label": "Take off", "role": "Button", "nth": 1}},
+    {"expect_log": "the build's plan changed"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/items/planned", "equals": true}},
+    {"expect_state": {"path": "/items/slots/Gloves", "equals": ""}},
+    {"click": "Drop plan"},
+    {"expect_log": "the build's plan dropped"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/items/planned", "equals": false}},
+    {"expect_state": {"path": "/items/slots/Gloves", "equals": "Grim Grasp, Cultist Gauntlets"}}
+  ]
+}
