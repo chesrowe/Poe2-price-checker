@@ -160,7 +160,10 @@ crates/
                                        on the built-in LuaJIT (mlua, vendored), driver.lua
                                        (adapted from PoB, MIT), native.rs and lua_utf8.lua
                                        (stand-ins for PoB's zlib and lua-utf8), Service;
-                                       the Trader's ops (PoB's TradeQueryGenerator)
+                                       the Trader's ops (PoB's TradeQueryGenerator);
+                                       patches/*.lua: lines PoB doesn't read yet
+                                       (ambush, Darkness, Shades, Necrotic Poison), each stepping aside
+                                       once PoB reads them (`pob_patches_off`)
     trader.rs                          `trader`: the Trader from the command line
     optimize.rs                        `optimize`: the build optimizer from the command line
     paths.rs, config_file.rs           where files live; config load/save

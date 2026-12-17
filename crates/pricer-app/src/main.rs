@@ -996,6 +996,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
 /// Loads the config, telling the user what they need to know about it.
 fn load_config(path: &std::path::Path) -> Result<config_file::Loaded> {
     let loaded = config_file::load_or_create(path)?;
+    pob_calc::set_patches_off(&loaded.config.pob_patches_off);
     if loaded.created {
         eprintln!("wrote the default config to {}", path.display());
     }
