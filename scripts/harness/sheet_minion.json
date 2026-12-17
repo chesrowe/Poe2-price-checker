@@ -1,0 +1,83 @@
+{
+  "about": "Minion choices in the Character window: Raise Zombie planned into the fixture build (never saved) and picked as the skill; the window lists PoB's minion and its skill under the skill picker, and the sidebar shows PoB's Minion lines; dropping the plan takes it away.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "sheet",
+    {
+      "wait": "ready"
+    },
+    {
+      "pob_plan": {
+        "kind": "add_gem",
+        "group": 0,
+        "name": "Raise Zombie"
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "config": {
+        "pob_skill": "Raise Zombie"
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "wait_ms": 500
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/sheet/skill",
+        "equals": "Raise Zombie"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/sheet/minions/minions/0/id",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/sheet/minions/skills/0",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/sheet/minions/skill",
+        "equals": 1
+      }
+    },
+    {
+      "expect_text": "Minion:"
+    },
+    {
+      "shot": "sheet-minion.png"
+    },
+    {
+      "pob_plan": "drop"
+    },
+    {
+      "config": {
+        "pob_skill": ""
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/sheet/planned",
+        "equals": false
+      }
+    }
+  ]
+}

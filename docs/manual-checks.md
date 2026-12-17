@@ -996,6 +996,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       PoB's sidebar for the same build and skill (open the build in PoB),
       and switching characters switches the window to theirs.
 
+- [ ] (Harness, `sheet_minion`) On the fixture build with Raise Zombie
+      planned and picked: the window names the minion and its skill and
+      shows PoB's Minion lines; dropping the plan takes them away. Needs PoB.
+- [ ] On a summoner character: the minion and minion-skill lists match
+      PoB's sidebar, and picking another minion skill changes the
+      window's minion DPS as PoB does.
+
 ### Calcs window (PoB's Calcs tab)
 
 - [ ] (Harness, `calcs`) On the fixture build: Skill Hit Damage in

@@ -971,6 +971,11 @@ impl Calc {
         let v = self.ask(request.take(), COMPARE_TIMEOUT)?;
         let edited: Edited = serde_json::from_value(v).context("PoB's edit answer")?;
         self.edits = edited.edits;
+        // The skills as the plan has them: a skill the plan added (or took
+        // away) is found by name when a window picks it.
+        if let Some(build) = self.build.as_mut() {
+            build.skills = edited.build.skills.clone();
+        }
         // Kept on disk at each step: the plan outlives the helper and the
         // app until it's saved or dropped.
         if self.edits.unsaved
@@ -2654,6 +2659,62 @@ mod tests {
         // Undo brings it back.
         calc.undo(None).unwrap();
         assert_eq!(calc.skills(None).unwrap().groups.len(), n + 1);
+        // A minion skill as the main skill: PoB's minion choices for it, and
+        // the minion's skill picked as its sidebar does.
+        assert!(
+            info.build.minions.is_none(),
+            "not for a skill without minions"
+        );
+        calc.edit(
+            &Change::AddGem {
+                group: 0,
+                name: "Raise Zombie".into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+        let info = calc.skills(None).unwrap();
+        let at = info
+            .groups
+            .iter()
+            .position(|g| g.gems.first().is_some_and(|x| x.name == "Raise Zombie"))
+            .unwrap() as u32
+            + 1;
+        let main = Some(pricer_core::pob::SkillAt {
+            group: at,
+            active: 1,
+        });
+        // A skill only the plan has is found by name, as the windows pick it.
+        assert_eq!(
+            calc.build.as_ref().unwrap().skill_named("Raise Zombie"),
+            main
+        );
+        let build = calc.skills(main).unwrap().build;
+        let minions = build.minions.expect("Raise Zombie's minion choices");
+        assert_eq!(minions.minions.len(), 1, "{minions:?}");
+        assert!(!minions.skills.is_empty(), "{minions:?}");
+        assert_eq!(minions.skill, Some(1));
+        let e = calc
+            .edit(
+                &Change::Minion {
+                    minion: None,
+                    skill: Some(1),
+                },
+                main,
+            )
+            .unwrap();
+        assert!(e.build.minion, "the numbers are the minion's");
+        assert!(
+            calc.edit(
+                &Change::Minion {
+                    minion: Some("No Such Minion".into()),
+                    skill: None,
+                },
+                main,
+            )
+            .is_err()
+        );
     }
 
     #[test]

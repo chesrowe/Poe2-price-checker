@@ -10,6 +10,7 @@
 use eframe::egui::{self, Color32, RichText, Ui};
 use std::collections::HashMap;
 
+use pricer_core::pob::Change;
 use pricer_core::sheet::{Breakdown, Section, SheetInfo, plain, spans};
 use serde_json::{Value, json};
 
@@ -219,6 +220,7 @@ impl Sheet {
                 v["title"] = json!(info.title());
                 v["points"] = json!(info.points_text());
                 v["skill"] = json!(info.build.main_name());
+                v["minions"] = json!(info.build.minions);
                 v["planned"] = json!(info.edits.unsaved);
                 v["stats"] = Value::Object(stats);
                 v["warnings"] = json!(info.warnings);
@@ -436,6 +438,9 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
     if let Some(skill) = super::panel::skill_picker(ui, &info.build) {
         s.picked_skill = Some(skill);
     }
+    if let Some(change) = minion_picker(ui, &info.build) {
+        plan = Some(TraderAsk::Edit(change));
+    }
     super::look::separator(ui);
     ui.label(
         RichText::new("Hover a stat for Path of Building's breakdown of it.")
@@ -526,4 +531,72 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
     if plan.is_some() {
         s.plan = plan;
     }
+}
+
+/// The main skill's minion and the minion's skill, as PoB's sidebar picks
+/// them (a plan change: kept in the skill's gem when saved).
+fn minion_picker(ui: &mut Ui, build: &pricer_core::pob::CalcBuild) -> Option<Change> {
+    let choices = build.minions.as_ref()?;
+    let mut change = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if choices.minions.len() > 1 {
+            ui.label(RichText::new("Minion").small().color(MUTED));
+            let current = choices
+                .minions
+                .iter()
+                .find(|m| Some(&m.id) == choices.minion.as_ref())
+                .map_or("?", |m| m.label.as_str());
+            egui::ComboBox::from_id_salt("pob minion")
+                .selected_text(RichText::new(current).small())
+                .show_ui(ui, |ui| {
+                    for m in &choices.minions {
+                        let on = Some(&m.id) == choices.minion.as_ref();
+                        if ui
+                            .selectable_label(on, RichText::new(&m.label).small())
+                            .clicked()
+                            && !on
+                        {
+                            change = Some(Change::Minion {
+                                minion: Some(m.id.clone()),
+                                skill: None,
+                            });
+                        }
+                    }
+                });
+        } else if let Some(m) = choices.minions.first() {
+            ui.label(
+                RichText::new(format!("Minion: {}", m.label))
+                    .small()
+                    .color(MUTED),
+            );
+        }
+        if choices.skills.len() > 1 {
+            ui.label(RichText::new("its skill").small().color(MUTED));
+            let at = choices.skill.unwrap_or(1) as usize;
+            let current = choices.skills.get(at - 1).map_or("?", String::as_str);
+            egui::ComboBox::from_id_salt("pob minion skill")
+                .selected_text(RichText::new(current).small())
+                .show_ui(ui, |ui| {
+                    for (i, name) in choices.skills.iter().enumerate() {
+                        let on = i + 1 == at;
+                        if ui
+                            .selectable_label(on, RichText::new(name).small())
+                            .clicked()
+                            && !on
+                        {
+                            change = Some(Change::Minion {
+                                minion: None,
+                                skill: Some(i as u32 + 1),
+                            });
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("The minion's skill Path of Building works the numbers out for");
+        } else if let Some(name) = choices.skills.first() {
+            ui.label(RichText::new(format!("using {name}")).small().color(MUTED));
+        }
+    });
+    change
 }

@@ -493,6 +493,31 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: 
                     let at = s.selected as u32 + 1;
                     let editable = g.editable();
                     ui.label(RichText::new(g.title()).strong().size(15.0));
+                    // The group looked at isn't always the skill the numbers
+                    // are for (the starred one): say so, and offer to switch.
+                    if !g.main
+                        && let Some(skill) = g.skills.first()
+                    {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Path of Building's numbers are for {}, not this group.",
+                                    info.build.main_name().unwrap_or("the starred skill")
+                                ))
+                                .small()
+                                .color(MUTED),
+                            );
+                            if ui
+                                .small_button(format!("Use {skill}"))
+                                .on_hover_text(
+                                    "Work the numbers out for this group's skill instead",
+                                )
+                                .clicked()
+                            {
+                                s.picked_skill = Some(skill.clone());
+                            }
+                        });
+                    }
                     if let Some(source) = &g.source {
                         ui.label(
                             RichText::new(format!(
