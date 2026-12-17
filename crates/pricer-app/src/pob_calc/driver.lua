@@ -2440,7 +2440,9 @@ function ops.new_item_tooltip(req)
 	function tip:AddLine(_, text) self.lines[#self.lines + 1] = tostring(text) end
 	function tip:AddSeparator() self.lines[#self.lines + 1] = "" end
 	function tip:CheckForUpdate() return true end
-	b.itemsTab:AddItemTooltip(tip, item, nil, true)
+	-- PoB's database view shows a unique's or base's ranges; an item's
+	-- own text (the editor's) shows its rolls, as its Items tab does.
+	b.itemsTab:AddItemTooltip(tip, item, nil, req.source ~= "text")
 	local lines = setmetatable({}, { __jsontype = "array" })
 	for _, line in ipairs(tip.lines) do
 		if not StripEscapes(line):match("^Tip: ") then lines[#lines + 1] = line end

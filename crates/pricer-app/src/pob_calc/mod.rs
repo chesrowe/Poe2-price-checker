@@ -2717,6 +2717,26 @@ mod tests {
             2,
             "{added}"
         );
+        // Its tooltip shows the roll, not the range (PoB's database view does).
+        let rolled = pricer_core::pob_items::set_range(
+            &added,
+            pricer_core::pob_items::ranged_lines(&added)
+                .iter()
+                .find(|r| r.text.contains("maximum Life"))
+                .unwrap()
+                .line,
+            1.0,
+        );
+        let tip = calc
+            .new_item_tooltip(&NewItem::Text { item: rolled }, None)
+            .unwrap();
+        let plain: Vec<String> = tip.iter().map(|l| pricer_core::sheet::plain(l)).collect();
+        assert!(
+            !plain
+                .iter()
+                .any(|l| l.contains("to maximum Life") && l.contains('(')),
+            "{plain:?}"
+        );
         // Taken out of the build, and off.
         calc.edit(&Change::RemoveItem { id: 11 }, None).unwrap();
         let items = calc.items(None).unwrap();
