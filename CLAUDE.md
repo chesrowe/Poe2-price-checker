@@ -84,6 +84,7 @@ crates/
     base.rs                            good-base detection for normal/magic items
     trade.rs, ninja.rs                 the two sites' JSON, read leniently
     route.rs                           poe.ninja exchange / unique / trade search
+    sheet.rs                           the Character window: PoB's sidebar lines, its colour codes
     price.rs                           currency Rates, listing Summary
     estimate.rs                        the sell-price estimate and its confidence
     drivers.rs                         mods the dearer listings have
@@ -156,7 +157,8 @@ crates/
     trader.rs                          `trader`: the Trader from the command line
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
-                                       the Market window; menu.rs: the floating
+                                       the Market window; sheet.rs: the Character window
+                                       (PoB's sidebar); menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; craft.rs:
                                        the crafting simulator's window; campaign.rs:

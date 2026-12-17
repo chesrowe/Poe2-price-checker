@@ -30,6 +30,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use pricer_core::gems::GemsInfo;
 use pricer_core::passives::PassivesInfo;
 use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, SkillAt};
+use pricer_core::sheet::{Breakdown, SheetInfo};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
 use serde_json::{Value, json};
 
@@ -478,6 +479,33 @@ impl Calc {
         serde_json::from_value(v).context("PoB's passives answer")
     }
 
+    /// PoB's sidebar for the loaded build (plan included), for the skill
+    /// `main`: the Character window's.
+    pub fn sheet(&mut self, main: Option<SkillAt>) -> Result<SheetInfo> {
+        let mut request = json!({ "op": "stats" });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's sidebar answer")
+    }
+
+    /// PoB's breakdown of the sidebar stat `key` (its Calcs tab's, as
+    /// hovering the stat shows it), for `actor` (`player`, `minion`).
+    pub fn breakdown(
+        &mut self,
+        key: &str,
+        actor: Option<&str>,
+        main: Option<SkillAt>,
+    ) -> Result<Breakdown> {
+        let mut request = json!({ "op": "breakdown", "key": key, "actor": actor });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's breakdown answer")
+    }
+
     /// The skill gem planner's numbers: the skill `main`'s supports, what
     /// each adds, and every support gem that can support it, tried in
     /// each support's place and in a new socket. Nothing is kept.
@@ -873,6 +901,10 @@ fn run_trader(
             .map(TraderAnswer::Scores),
         TraderAsk::Passives { depth } => c.passives(*depth, main).map(TraderAnswer::Passives),
         TraderAsk::Gems => c.gems(main).map(TraderAnswer::Gems),
+        TraderAsk::Sheet => c.sheet(main).map(TraderAnswer::Sheet),
+        TraderAsk::Breakdown { key, actor } => c
+            .breakdown(key, actor.as_deref(), main)
+            .map(TraderAnswer::Breakdown),
         TraderAsk::Equip { slot, item } => equip(c, &job.build, &job.calc_dir, slot, item)
             .map(|backup| TraderAnswer::Equipped { backup }),
         TraderAsk::Edit(change) => c.edit(change, main).map(TraderAnswer::Edited),
@@ -934,6 +966,13 @@ pub enum TraderAsk {
     },
     /// The skill gem planner's numbers (the Support gems window's).
     Gems,
+    /// PoB's sidebar (the Character window's).
+    Sheet,
+    /// PoB's breakdown of a sidebar stat (by its key), for an actor.
+    Breakdown {
+        key: String,
+        actor: Option<String>,
+    },
     /// One change to the build in memory (a plan, until saved).
     Edit(pricer_core::pob::Change),
     Undo,
@@ -953,6 +992,7 @@ impl TraderAsk {
         match self {
             TraderAsk::Passives { .. } => "Next passives",
             TraderAsk::Gems => "Support gems",
+            TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
             TraderAsk::Edit(_)
             | TraderAsk::Undo
             | TraderAsk::Redo
@@ -970,6 +1010,8 @@ pub enum TraderAnswer {
     Scores(Vec<Score>),
     Passives(PassivesInfo),
     Gems(GemsInfo),
+    Sheet(SheetInfo),
+    Breakdown(Breakdown),
     /// Saved; the build's old text kept here.
     Equipped {
         backup: PathBuf,
@@ -1410,6 +1452,55 @@ mod tests {
         assert!(!passives.nodes.is_empty());
         let gems = calc.gems(None).unwrap();
         assert!(!gems.candidates.is_empty());
+        // PoB's sidebar: its life line says what the build's facts do.
+        let sheet = calc.sheet(None).unwrap();
+        let plain = pricer_core::sheet::plain;
+        let life = sheet
+            .lines
+            .iter()
+            .find(|l| plain(&l.label) == "Total Life:")
+            .and_then(|l| l.value.as_deref())
+            .map(|v| plain(v).replace(',', ""));
+        assert_eq!(life, Some(format!("{}", b.life.unwrap())));
+        assert_eq!(
+            sheet
+                .lines
+                .iter()
+                .find(|l| plain(&l.label) == "Total Life:")
+                .unwrap()
+                .breakdown
+                .as_deref(),
+            Some("Life")
+        );
+        assert_eq!(sheet.title(), "Level 90 Ranger");
+        assert!(!sheet.warnings.is_empty());
+        // Its breakdown, as hovering it in PoB shows: base, increased, total.
+        let life_breakdown = calc.breakdown("Life", Some("player"), None).unwrap();
+        let lines = life_breakdown.plain_lines();
+        println!("{lines:#?}");
+        assert!(lines.iter().any(|l| l.ends_with("(base)")), "{lines:?}");
+        assert!(
+            lines.contains(&format!("= {}", b.life.unwrap())),
+            "{lines:?}"
+        );
+        assert!(calc.breakdown("NoSuchStat", None, None).is_err());
+        // A stat the sidebar names no breakdown for: the Calcs tab's, by
+        // the main hand's numbers.
+        let average = sheet
+            .lines
+            .iter()
+            .find(|l| plain(&l.label) == "Average Damage:")
+            .unwrap();
+        assert_eq!(average.breakdown.as_deref(), Some("MainHand.AverageDamage"));
+        let lines = calc
+            .breakdown("MainHand.AverageDamage", Some("player"), None)
+            .unwrap()
+            .plain_lines();
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("= 140.1"),
+            "{lines:?}"
+        );
         // Nothing of PoB's is written but under the cache folder.
         assert!(calc.alive());
     }

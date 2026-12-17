@@ -29,6 +29,7 @@
 //!                                     // clicked draws its window there)
 //!   "passives",                       // the Next passives window, in the panel
 //!   "gems",                           // the Support gems window, in the panel
+//!   "sheet",                          // the Character window, in the panel
 //!   {"client_log": ["Hero (Ranger) is now level 2"]},
 //!   {"pob_plan": {"kind": "level", "level": 1}},  // or "undo", "redo", "save", "drop"
 //!                                     // lines added to the game's log the app follows
@@ -214,6 +215,8 @@ pub enum Step {
     Passives,
     /// The Support gems window, drawn in the panel.
     Gems,
+    /// The Character window, drawn in the panel.
+    Sheet,
     /// Appends lines to the game's log the campaign tracker follows (the
     /// file `POE2_PRICER_CLIENT_LOG` names, as `harness_mock.py` sets it;
     /// refused without it). A line without a date gets the game's prefix:
@@ -1244,6 +1247,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Sheet => {
+                app.sheet.open = true;
+                app.open = Some(Open::new(0, None, Content::Sheet, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::Menu => {
                 app.open = Some(Open::new(0, None, Content::Menu, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
@@ -1975,6 +1984,7 @@ fn ready(app: &App) -> bool {
         Content::Menu => true,
         Content::Passives => app.passives.settled(),
         Content::Gems => app.gems.settled(),
+        Content::Sheet => app.sheet.settled(),
         Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }
@@ -2043,6 +2053,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Menu => json!({ "kind": "menu" }),
             Content::Passives => json!({ "kind": "passives" }),
             Content::Gems => json!({ "kind": "gems" }),
+            Content::Sheet => json!({ "kind": "sheet" }),
             Content::Settings => json!({ "kind": "settings" }),
             Content::Notice {
                 text, url, notes, ..
@@ -2158,6 +2169,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         })).collect::<Vec<_>>(),
         "passives": app.passives.state(),
         "gems": app.gems.state(),
+        "sheet": app.sheet.state(),
         // Whether the game's tooltip art is drawn (game_look, extracted).
         "game_look": { "art": app.look.is_some() },
         // The UI scale in place (1.0 = 100%).

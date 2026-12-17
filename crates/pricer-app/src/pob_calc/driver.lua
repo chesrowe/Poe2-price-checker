@@ -1107,6 +1107,162 @@ function ops.save(req)
 	return build_facts(b, { ok = true, xml = xml, edits = edit_state() })
 end
 
+-- Whether PoB has a breakdown to show for `key` in an actor's breakdowns
+-- (as Build.lua's GetStatBreakdownKey decides: something to draw).
+local function has_breakdown(breakdown, key)
+	if not breakdown then return false end
+	local ns, name = key:match("^(%a+)%.(%a+)$")
+	local data = ns and breakdown[ns] and breakdown[ns][name] or breakdown[key]
+	return type(data) == "table" and (#data > 0
+		or data.radius
+		or data.rowList and #data.rowList > 0
+		or data.reservations and #data.reservations > 0
+		or data.damageTypes and #data.damageTypes > 0
+		or data.slots and #data.slots > 0
+		or data.modList and #data.modList > 0) and true or false
+end
+
+-- The sidebar's rows, each with the breakdown behind it: the sidebar's
+-- own, or for a stat the sidebar names none for (the offence lines of
+-- many skills), the Calcs tab's for it, by the stat's name or the main
+-- hand's (PoB keeps attack numbers per hand).
+local function sidebar_rows(b)
+	b:RefreshStatList()
+	local stats = {}
+	for actor, list in pairs({ player = b.displayStats, minion = b.minionDisplayStats }) do
+		for _, data in ipairs(list or {}) do
+			if data.label and data.stat then
+				stats[actor .. "|" .. data.label .. ":"] = data.stat
+			end
+		end
+	end
+	local rows = {}
+	for _, row in ipairs(b.controls.statBox.list or {}) do
+		local key = type(row.breakdown) == "string" and row.breakdown or nil
+		local actor = row.actorName or "player"
+		if not key and row[2] and row.actorName then
+			local stat = stats[actor .. "|" .. StripEscapes(tostring(row[1]))]
+			local env = b.calcsTab.calcsEnv and b.calcsTab.calcsEnv[actor]
+			local breakdown = env and env.breakdown
+			if stat and has_breakdown(breakdown, stat) then
+				key = stat
+			elseif stat and has_breakdown(breakdown, "MainHand." .. stat) then
+				key = "MainHand." .. stat
+			end
+		end
+		rows[#rows + 1] = { row = row, key = key, actor = actor }
+	end
+	return rows
+end
+
+-- PoB's sidebar: the stats it lists under the build (BuildDisplayStats,
+-- as Build.lua's RefreshStatList draws them), with its colour codes left
+-- in for the app, and its warnings. Each line names the breakdown behind
+-- it (the Calcs tab's), if any.
+function ops.stats(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, r in ipairs(sidebar_rows(b)) do
+		local row = r.row
+		if row[1] then
+			lines[#lines + 1] = {
+				label = tostring(row[1]),
+				value = row[2] and tostring(row[2]) or nil,
+				centred = row.align == "CENTER_X" or nil,
+				breakdown = r.key,
+				actor = row.actorName,
+			}
+		elseif #lines > 0 and not lines[#lines].gap then
+			lines[#lines + 1] = { gap = true }
+		end
+	end
+	local warnings = setmetatable({}, { __jsontype = "array" })
+	for _, line in ipairs(b.controls.warnings.lines or {}) do
+		warnings[#warnings + 1] = tostring(line)
+	end
+	local points = b.controls.pointDisplay or {}
+	return build_facts(b, {
+		ok = true,
+		lines = lines,
+		warnings = warnings,
+		level = tonumber(b.characterLevel),
+		class = b.spec and b.spec.curClassName,
+		ascendancy = b.spec and b.spec.curAscendClassName,
+		points = points.str and tostring(points.str) or nil,
+		progress = points.req and tostring(points.req) or nil,
+		edits = edit_state(),
+	})
+end
+
+-- PoB's breakdown of one sidebar stat (what hovering it in PoB shows,
+-- from its Calcs tab): text lines (formulas) and tables (the modifiers
+-- and their sources, gear slots, damage types), as PoB's
+-- CalcBreakdownControl lays them out. Colour codes are left in.
+function ops.breakdown(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local actor = req.actor or "player"
+	local line
+	for _, r in ipairs(sidebar_rows(b)) do
+		if r.key == req.key and r.actor == actor then
+			line = r.row
+			break
+		end
+	end
+	if not line then error("PoB's sidebar has no " .. tostring(req.key), 0) end
+	local data = b:GetSidebarBreakdown(req.key, line.modNames, line.ignoredSections, actor)
+	local control = b.controls.breakdown
+	control.sourceData = nil
+	control:SetBreakdownData(data, true, actor)
+	local sections = setmetatable({}, { __jsontype = "array" })
+	for _, section in ipairs(control.shown and control.sectionList or {}) do
+		if section.type == "TEXT" then
+			local lines = setmetatable({}, { __jsontype = "array" })
+			for _, l in ipairs(section.lines) do lines[#lines + 1] = tostring(l) end
+			sections[#sections + 1] = { kind = "text", lines = lines }
+		elseif section.type == "TABLE" then
+			-- The columns some row has text in, as PoB draws them.
+			local cols = {}
+			for _, col in ipairs(section.colList) do
+				for _, row in ipairs(section.rowList) do
+					local v = row[col.key]
+					if v ~= nil and tostring(v) ~= "" then
+						cols[#cols + 1] = col
+						break
+					end
+				end
+			end
+			local columns = setmetatable({}, { __jsontype = "array" })
+			for _, col in ipairs(cols) do
+				columns[#columns + 1] = { label = col.label, right = col.right or nil }
+			end
+			local rows = setmetatable({}, { __jsontype = "array" })
+			for _, row in ipairs(section.rowList) do
+				local cells = setmetatable({}, { __jsontype = "array" })
+				for _, col in ipairs(cols) do
+					local v = row[col.key]
+					cells[#cells + 1] = v ~= nil and tostring(v) or ""
+				end
+				rows[#rows + 1] = cells
+			end
+			sections[#sections + 1] = {
+				kind = "table", label = section.label, footer = section.footer,
+				columns = columns, rows = rows,
+			}
+		end
+	end
+	control:SetBreakdownData()
+	return {
+		ok = true,
+		key = req.key,
+		actor = actor,
+		label = tostring(line[1] or ""),
+		value = line[2] and tostring(line[2]) or nil,
+		sections = sections,
+	}
+end
+
 -- The next passive points: each passive the tree can reach within a few
 -- points, with what allocating it and the passives on the way gives, by
 -- PoB's own calculation (its tree's "Allocating this node and all nodes
