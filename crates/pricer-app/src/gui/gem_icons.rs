@@ -83,6 +83,46 @@ pub fn show(ui: &mut Ui, name: &str, size: f32) {
     }
 }
 
+/// A gem in its socket, as the game's skill menu shows a skill's
+/// supports: the picture on a dark round socket, dimmed when the gem is
+/// off. The response, for its hover text.
+pub fn socket(ui: &mut Ui, name: &str, size: f32, on: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let ring = if on {
+            egui::Color32::from_rgb(120, 104, 78)
+        } else {
+            egui::Color32::from_gray(70)
+        };
+        painter.circle(
+            rect.center(),
+            size / 2.0,
+            egui::Color32::from_rgb(18, 16, 14),
+            egui::Stroke::new(1.5, ring),
+        );
+        if let Some(t) = texture(ui.ctx(), name) {
+            let tint = if on {
+                egui::Color32::WHITE
+            } else {
+                egui::Color32::from_white_alpha(70)
+            };
+            egui::Image::new(&t)
+                .tint(tint)
+                .paint_at(ui, rect.shrink(size * 0.08));
+        }
+    }
+    response
+}
+
+/// The gem's picture painted into `rect` (nothing while it isn't
+/// extracted yet), tinted.
+pub fn paint(ui: &Ui, name: &str, rect: egui::Rect, tint: egui::Color32) {
+    if let Some(t) = texture(ui.ctx(), name) {
+        egui::Image::new(&t).tint(tint).paint_at(ui, rect);
+    }
+}
+
 fn texture(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
     art_texture(ctx, &pricer_core::items::gem_art(name)?)
 }
