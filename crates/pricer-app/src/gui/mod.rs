@@ -1455,6 +1455,7 @@ impl App {
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
                             optimizer::contents(ui, &mut self.optimizer, CRAFT_PANEL_HEIGHT);
+                            self.optimizer.typing = ui.ctx().text_edit_focused();
                             return None;
                         }
                         if matches!(open.content, Content::Build) {
@@ -3286,6 +3287,11 @@ impl App {
         self.optimizer.build_now = self.pob.path().map(std::path::Path::to_owned);
         if !self.optimizer.open {
             self.optimizer_iconed = false;
+            if std::mem::take(&mut self.optimizer.keyboard)
+                && let Some(game) = self.game
+            {
+                win::activate(game);
+            }
         } else {
             let build = self.pob.current(&config.pob_build);
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
@@ -3370,8 +3376,11 @@ impl App {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(optimizer::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
+            // A click in it leaves the game in front, with the keyboard,
+            // but while a passive is looked for.
+            self.keyboard_while_typing(window, self.optimizer.typing, |me| {
+                &mut me.optimizer.keyboard
+            });
             if !self.optimizer_iconed {
                 self.optimizer_iconed = win::use_exe_icon(window);
             }
