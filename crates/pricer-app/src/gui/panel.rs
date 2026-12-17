@@ -80,6 +80,8 @@ pub enum Content {
     Calcs,
     /// The Configuration window, for a harness run.
     PobConfig,
+    /// The Skills window, for a harness run.
+    Skills,
     /// The Settings in the panel (only the harness does this).
     Settings,
     /// A word from the app (it was updated), with a link; closes by itself
@@ -431,7 +433,8 @@ pub fn draw(
         | Content::Gems
         | Content::Sheet
         | Content::Calcs
-        | Content::PobConfig => None,
+        | Content::PobConfig
+        | Content::Skills => None,
         Content::Notice {
             text, url, notes, ..
         } => {

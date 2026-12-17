@@ -934,6 +934,7 @@ end
 local changes = {}
 local CHANGE_TAB = {
 	alloc = "tree", dealloc = "tree", config = "config", custom_mods = "config", gem = "skills", group = "skills",
+	add_gem = "skills", remove_gem = "skills", remove_group = "skills",
 	equip = "items", unequip = "items", level = "level",
 }
 
@@ -1014,7 +1015,77 @@ end
 function changes.group(b, c)
 	local group = (b.skillsTab.socketGroupList or {})[tonumber(c.group) or 0]
 	if not group then error("the build has no skill group " .. tostring(c.group), 0) end
-	group.enabled = c.enabled and true or false
+	if c.enabled ~= nil then group.enabled = c.enabled and true or false end
+	if c.full_dps ~= nil then group.includeInFullDPS = c.full_dps and true or false end
+	if type(c.label) == "string" then group.label = c.label end
+	b.skillsTab:ProcessSocketGroup(group)
+	b.skillsTab:AddUndoState()
+	return "skills"
+end
+
+-- A gem PoB knows by its name (any case), as its gem box finds one.
+local function gem_named(b, name)
+	local want = tostring(name or ""):lower():match("^%s*(.-)%s*$")
+	for _, gemData in pairs((b.data or data).gems) do
+		if gemData.name:lower() == want and not gemData.uniqueTriggered
+			and not gemData.grantedEffect.fromItem and not gemData.grantedEffect.fromTree then
+			return gemData
+		end
+	end
+	error("Path of Building has no gem " .. tostring(name), 0)
+end
+
+-- A gem added to a group (group 0: a new group), at the level PoB gives
+-- a new gem, as its gem box adds one.
+function changes.add_gem(b, c)
+	local tab = b.skillsTab
+	local groups = tab.socketGroupList
+	local g = tonumber(c.group) or 0
+	local group
+	if g == 0 then
+		group = { label = "", enabled = true, gemList = { } }
+		table.insert(groups, group)
+	else
+		group = groups[g]
+		if not group then error("the build has no skill group " .. tostring(c.group), 0) end
+		if group.source then error("that group comes from an item", 0) end
+	end
+	local gemData = gem_named(b, c.name)
+	table.insert(group.gemList, {
+		nameSpec = gemData.name, gemId = gemData.id, skillId = gemData.grantedEffectId,
+		level = tab:ProcessGemLevel(gemData), quality = tab.defaultGemQuality or 0,
+		enabled = true, enableGlobal1 = true, enableGlobal2 = true, count = 1,
+		corrupted = false, corruptLevel = 0,
+	})
+	tab:ProcessSocketGroup(group)
+	tab:AddUndoState()
+	return "skills"
+end
+
+function changes.remove_gem(b, c)
+	local group, gem = gem_at(b, c)
+	if group.source then error("that group comes from an item", 0) end
+	table.remove(group.gemList, tonumber(c.gem))
+	b.skillsTab:ProcessSocketGroup(group)
+	b.skillsTab:AddUndoState()
+	return "skills"
+end
+
+-- A group removed, as PoB's Delete does (the main skill's group number
+-- follows).
+function changes.remove_group(b, c)
+	local g = tonumber(c.group) or 0
+	local groups = b.skillsTab.socketGroupList
+	local group = groups[g]
+	if not group then error("the build has no skill group " .. tostring(c.group), 0) end
+	if group.source then error("that group comes from an item", 0) end
+	table.remove(groups, g)
+	if b.skillsTab.displayGroup == group then b.skillsTab.displayGroup = nil end
+	local main = tonumber(b.mainSocketGroup) or 1
+	if main > g then b.mainSocketGroup = main - 1 end
+	if main > #groups then b.mainSocketGroup = math.max(#groups, 1) end
+	local calcs = b.calcsTab.input.skill_number
+	if calcs and calcs > g then b.calcsTab.input.skill_number = calcs - 1 end
 	b.skillsTab:AddUndoState()
 	return "skills"
 end
@@ -1476,6 +1547,66 @@ function ops.config(req)
 		}
 	end
 	return build_facts(b, { ok = true, sections = kept, custom_mods = groups, edits = edit_state() })
+end
+
+-- PoB's Skills tab: each socket group (label, slot, on, in Full DPS,
+-- whether it's an item's), its gems (level, quality, on, colour, PoB's
+-- error), and its active skills; and every gem PoB knows, for adding.
+local GEM_COLOUR = { [1] = "str", [2] = "dex", [3] = "int" }
+function ops.skills(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local calcs = b.calcsTab.calcs
+	local main = main_of(b)
+	local groups = setmetatable({}, { __jsontype = "array" })
+	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
+		local gems = setmetatable({}, { __jsontype = "array" })
+		for _, gem in ipairs(group.gemList or {}) do
+			local ge = gem.grantedEffect or (gem.gemData and gem.gemData.grantedEffect)
+			gems[#gems + 1] = {
+				name = StripEscapes(tostring(gem.nameSpec or "")),
+				level = tonumber(gem.level) or 1,
+				quality = tonumber(gem.quality) or 0,
+				enabled = gem.enabled ~= false,
+				support = (ge and ge.support) and true or false,
+				colour = ge and GEM_COLOUR[ge.color] or nil,
+				max_level = gem.gemData and gem.gemData.naturalMaxLevel or nil,
+				error = gem.errMsg and StripEscapes(gem.errMsg) or nil,
+			}
+		end
+		local actives = setmetatable({}, { __jsontype = "array" })
+		for _, active in ipairs(group.displaySkillList or {}) do
+			local ok, name = pcall(calcs.getActiveSkillDisplayName, active)
+			if ok and type(name) == "string" then actives[#actives + 1] = StripEscapes(name) end
+		end
+		groups[#groups + 1] = {
+			label = StripEscapes(tostring(group.displayLabel or group.label or "")),
+			own_label = group.label or "",
+			slot = group.slot,
+			enabled = group.enabled ~= false,
+			full_dps = group.includeInFullDPS and true or false,
+			main = main.group == g,
+			source = group.source and StripEscapes(tostring(group.source)) or nil,
+			gems = gems,
+			skills = actives,
+		}
+	end
+	local catalogue = setmetatable({}, { __jsontype = "array" })
+	for _, gemData in pairs((b.data or data).gems) do
+		local ge = gemData.grantedEffect
+		if not gemData.uniqueTriggered and not ge.fromItem and not ge.fromTree and not ge.hidden then
+			catalogue[#catalogue + 1] = {
+				name = gemData.name,
+				support = ge.support and true or false,
+				colour = GEM_COLOUR[ge.color],
+				tier = tonumber(gemData.Tier),
+				lineage = ge.isLineage and true or nil,
+				tags = gemData.tagString,
+			}
+		end
+	end
+	table.sort(catalogue, function(x, y) return x.name < y.name end)
+	return build_facts(b, { ok = true, groups = groups, catalogue = catalogue, edits = edit_state() })
 end
 
 -- The next passive points: each passive the tree can reach within a few

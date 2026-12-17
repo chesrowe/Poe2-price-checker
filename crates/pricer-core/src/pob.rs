@@ -821,8 +821,24 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         enabled: Option<bool>,
     },
-    /// A socket group turned on or off.
-    Group { group: u32, enabled: bool },
+    /// A socket group turned on or off, counted in Full DPS or not, or
+    /// labelled (each only when given).
+    Group {
+        group: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enabled: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        full_dps: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// A gem PoB knows by its name added to a group (from 1), at the level
+    /// PoB gives a new gem; group 0 makes a new group for it.
+    AddGem { group: u32, name: String },
+    /// A gem taken out of its group (group and gem from 1).
+    RemoveGem { group: u32, gem: u32 },
+    /// A socket group removed (not an item's).
+    RemoveGroup { group: u32 },
     /// An item (PoB's or the game's text) added and worn in a slot.
     Equip { slot: String, item: String },
     /// Nothing worn in a slot.

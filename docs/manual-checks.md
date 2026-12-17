@@ -1007,6 +1007,20 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Poisoned?" (or Blinded) changes the DPS on the Character window as
       it does in PoB, and the tick is still there after a restart and
       after switching characters and back (each keeps their own).
+- [ ] In game: typing in the Configuration window's Find or Custom
+      Modifiers box types there (the window takes the keyboard), and a
+      click on a tick after gives the keyboard back to the game.
+
+### Skills window (PoB's Skills tab)
+
+- [ ] (Harness, `skills`) On the fixture build: Fragmentation Rounds'
+      group is the main one; "brutality i" found and clicked adds Brutality
+      I as a plan, its tick turns it off, and Drop plan takes it out.
+      Needs PoB.
+- [ ] On your own character: the groups and gems match PoB's Skills tab;
+      adding a support changes the Character window's DPS as PoB does;
+      typing a gem's name works in game (the window takes the keyboard
+      while typing); Save plan writes it into the build (PoB shows it).
 
 ### Support gems (the skill gem planner)
 
