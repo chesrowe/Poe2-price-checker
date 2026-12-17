@@ -44,6 +44,9 @@ pub struct GameData {
     /// Every skill and support gem's picture.
     #[serde(default)]
     pub gem_art: Vec<GemArt>,
+    /// Why the gems' pictures weren't read (the rest still was).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gem_art_error: Option<String>,
 }
 
 impl GameData {
@@ -70,6 +73,7 @@ mod tests {
             }],
             exchange: Vec::new(),
             gem_art: Vec::new(),
+            gem_art_error: None,
         };
         assert_eq!(
             data.area("G1_4").map(|a| a.name.as_str()),

@@ -57,6 +57,15 @@ pub fn use_gem_art(gems: &[crate::game_data::GemArt]) {
     *GEM_ART.write().unwrap_or_else(|e| e.into_inner()) = Some(map);
 }
 
+/// How many gems' pictures the game's tables gave (0: EE2's list only).
+pub fn gem_art_from_game() -> usize {
+    GEM_ART
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map_or(0, HashMap::len)
+}
+
 /// A skill or support gem's picture (`Art/2DItems/Gems/...dds`): the
 /// game's own, else EE2's list's.
 pub fn gem_art(name: &str) -> Option<String> {

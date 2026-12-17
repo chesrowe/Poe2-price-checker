@@ -30,13 +30,13 @@ pub fn read(files: &GameFiles) -> Result<GameData, Error> {
         Dat::parse(files.read(path)?, name)
     };
     let bases = dat(BASE_ITEMS)?;
+    // Pictures are a nicety: without them, the rest still reads.
+    let gems = dat(ITEM_VISUALS).and_then(|visuals| gem_art(&bases, &visuals));
     Ok(GameData {
         areas: areas(&dat(WORLD_AREAS)?)?,
         exchange: exchange(&dat(EXCHANGE)?, &dat(EXCHANGE_CATEGORIES)?, &bases)?,
-        // Pictures are a nicety: without them, the rest still reads.
-        gem_art: dat(ITEM_VISUALS)
-            .and_then(|visuals| gem_art(&bases, &visuals))
-            .unwrap_or_default(),
+        gem_art: gems.as_ref().map(Clone::clone).unwrap_or_default(),
+        gem_art_error: gems.err().map(|e| e.to_string()),
     })
 }
 
@@ -124,14 +124,27 @@ const GEM_ART: &str = "Art/2DItems/Gems/";
 /// different pictures under `Art/2DItems/Gems/`), and a patch that leaves
 /// no such column is an error.
 pub fn gem_art(bases: &Dat, visuals: &Dat) -> Result<Vec<GemArt>, Error> {
-    let dds_col = (0..visuals.row_size().saturating_sub(7))
-        .max_by_key(|&col| {
-            (0..visuals.rows().min(200))
-                .filter(|&r| visuals.string(r, col).is_ok_and(|s| s.ends_with(".dds")))
-                .count()
+    // The visuals' columns of pictures: strings that are `Art/...dds` paths
+    // in most of the first rows. (A table can have several, and a column
+    // read from the middle of a string can look like one too: the pair of
+    // columns that reads the gems right decides.)
+    let sample = visuals.rows().min(200);
+    let dds_cols: Vec<usize> = (0..visuals.row_size().saturating_sub(7))
+        .filter(|&col| {
+            let paths = (0..sample)
+                .filter(|&r| {
+                    visuals
+                        .string(r, col)
+                        .is_ok_and(|s| s.starts_with("Art/") && s.ends_with(".dds"))
+                })
+                .count();
+            paths * 2 > sample
         })
-        .ok_or_else(|| changed(visuals, "no columns"))?;
-    let art_of = |r: usize| -> Option<String> {
+        .collect();
+    if dds_cols.is_empty() {
+        return Err(changed(visuals, "no column of .dds paths"));
+    }
+    let art_of = |r: usize, dds_col: usize| -> Option<String> {
         (r < visuals.rows())
             .then(|| visuals.string(r, dds_col).ok())
             .flatten()
@@ -149,21 +162,30 @@ pub fn gem_art(bases: &Dat, visuals: &Dat) -> Result<Vec<GemArt>, Error> {
     if gems.len() < 10 {
         return Err(changed(bases, "too few gems"));
     }
-    // After the name and the columns read by hand (drop level 48).
-    // The most gems to different pictures (a column of zeros would take
-    // every gem to the first row's).
-    let (col, _, hits) = (52..bases.row_size().saturating_sub(7))
-        .map(|col| {
+    // After the name and the columns read by hand (drop level 48): the
+    // pair taking the gems to the most different pictures (a column of
+    // zeros would take every gem to the first row's).
+    let mut best = (0, 0, 0, 0); // distinct, hits, base column, visuals column
+    for &dds_col in &dds_cols {
+        for col in 52..bases.row_size().saturating_sub(7) {
             let arts: Vec<String> = gems
                 .iter()
-                .filter_map(|(row, _)| bases.row_ref(*row, col).ok().flatten().and_then(art_of))
+                .filter_map(|(row, _)| {
+                    bases
+                        .row_ref(*row, col)
+                        .ok()
+                        .flatten()
+                        .and_then(|r| art_of(r, dds_col))
+                })
                 .filter(|a| a.starts_with(GEM_ART))
                 .collect();
-            let distinct: std::collections::HashSet<&String> = arts.iter().collect();
-            (col, distinct.len(), arts.len())
-        })
-        .max_by_key(|&(_, distinct, _)| distinct)
-        .ok_or_else(|| changed(bases, "no columns"))?;
+            let distinct = arts.iter().collect::<std::collections::HashSet<_>>().len();
+            if distinct > best.0 {
+                best = (distinct, arts.len(), col, dds_col);
+            }
+        }
+    }
+    let (_, hits, col, dds_col) = best;
     if hits * 5 < gems.len() * 4 {
         return Err(changed(
             bases,
@@ -173,7 +195,11 @@ pub fn gem_art(bases: &Dat, visuals: &Dat) -> Result<Vec<GemArt>, Error> {
     let mut out: Vec<GemArt> = gems
         .into_iter()
         .filter_map(|(row, name)| {
-            let art = bases.row_ref(row, col).ok().flatten().and_then(art_of)?;
+            let art = bases
+                .row_ref(row, col)
+                .ok()
+                .flatten()
+                .and_then(|r| art_of(r, dds_col))?;
             Some(GemArt { name, art })
         })
         .collect();

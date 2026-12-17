@@ -47,7 +47,7 @@ pub fn take_wanted() -> Vec<String> {
 pub fn state() -> serde_json::Value {
     let guard = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(state) = guard.as_ref() else {
-        return serde_json::json!({ "shown": [], "asked": [] });
+        return serde_json::json!({ "shown": [], "asked": [], "from_game": from_game() });
     };
     let mut shown: Vec<&String> = state
         .loaded
@@ -58,7 +58,12 @@ pub fn state() -> serde_json::Value {
     shown.sort();
     let mut asked: Vec<&String> = state.asked.iter().collect();
     asked.sort();
-    serde_json::json!({ "shown": shown, "asked": asked })
+    serde_json::json!({ "shown": shown, "asked": asked, "from_game": from_game() })
+}
+
+/// Whether the game's tables gave the pictures (not only EE2's list).
+fn from_game() -> bool {
+    pricer_core::items::gem_art_from_game() > 0
 }
 
 /// Forgets what was loaded or asked (the game's files were read again).

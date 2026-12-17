@@ -16,7 +16,7 @@ const FILE: &str = "data.json";
 
 /// Bumped when the way a table is read changes: the cache is read again
 /// from the game's files then, not only after a patch.
-const LAYOUT: &str = "2";
+const LAYOUT: &str = "3";
 
 /// What `data.json` holds: the tables, and which install and index they
 /// came from.
@@ -76,6 +76,9 @@ pub fn load(game_dir: &str, cache_dir: &Path) -> Result<Loaded> {
 /// Puts the tables to use: stackables are routed by the exchange's
 /// categories. Says which categories have no poe.ninja type yet.
 pub fn apply(data: &GameData) {
+    if let Some(e) = &data.gem_art_error {
+        tracing::warn!(error = %e, "no gems' pictures from the game's tables: EE2's are used");
+    }
     pricer_core::items::use_gem_art(&data.gem_art);
     let unknown = pricer_core::route::use_exchange(&data.exchange);
     if !unknown.is_empty() {
