@@ -108,6 +108,9 @@ impl OptimizeRequest {
         self.gems
             || self.items
             || self.anoints
+            || self.jewels
+            || self.socketables
+            || self.flasks
             || (self.passives && (self.points > 0 || self.respec > 0))
     }
 
@@ -620,6 +623,16 @@ mod tests {
         r.socketables = false;
         r.flasks = false;
         assert!(!r.searches_anything());
+        // Each kind alone is a search.
+        for one in [
+            |r: &mut OptimizeRequest| r.jewels = true,
+            |r: &mut OptimizeRequest| r.socketables = true,
+            |r: &mut OptimizeRequest| r.flasks = true,
+        ] {
+            let mut alone = r.clone();
+            one(&mut alone);
+            assert!(alone.searches_anything(), "{alone:?}");
+        }
         r.respec = 2;
         assert!(r.searches_anything());
     }
