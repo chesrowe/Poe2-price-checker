@@ -2,7 +2,7 @@
 //! and gems, read once from the embedded data.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use serde::Deserialize;
 
@@ -42,6 +42,35 @@ pub struct ItemIndex {
     by_name: HashMap<String, Vec<usize>>,
     /// Base types, longest name first, for finding one inside a magic item's name.
     bases_longest_first: Vec<usize>,
+}
+
+/// Gem pictures from the game's own tables (`use_gem_art`), by name.
+static GEM_ART: RwLock<Option<HashMap<String, String>>> = RwLock::new(None);
+
+/// Takes gems' pictures from the game's tables from now on (they have every
+/// gem; EE2's list misses the newer ones).
+pub fn use_gem_art(gems: &[crate::game_data::GemArt]) {
+    let map = gems
+        .iter()
+        .map(|g| (g.name.clone(), g.art.clone()))
+        .collect();
+    *GEM_ART.write().unwrap_or_else(|e| e.into_inner()) = Some(map);
+}
+
+/// A skill or support gem's picture (`Art/2DItems/Gems/...dds`): the
+/// game's own, else EE2's list's.
+pub fn gem_art(name: &str) -> Option<String> {
+    let game = GEM_ART
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(name).cloned());
+    game.or_else(|| {
+        index()
+            .find(name)
+            .filter(|i| i.namespace == Namespace::Gem)
+            .find_map(|i| i.art.clone())
+    })
 }
 
 /// The index, built on first use.
@@ -219,6 +248,23 @@ fn contains_words(haystack: &str, needle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// EE2's list until the game's tables are read; then the game's, and
+    /// EE2's for a gem they don't name.
+    #[test]
+    fn a_gems_picture_is_the_games_else_ee2s() {
+        let ee2 = "Art/2DItems/Gems/New/NewSupport/BrutalitySupportGem.dds";
+        assert_eq!(gem_art("Brutality I").as_deref(), Some(ee2));
+        assert_eq!(gem_art("Viper Strike"), None, "EE2 has no picture for it");
+        let viper = "Art/2DItems/Gems/New/ViperStrikeSkillGem.dds";
+        use_gem_art(&[crate::game_data::GemArt {
+            name: "Viper Strike".into(),
+            art: viper.into(),
+        }]);
+        assert_eq!(gem_art("Viper Strike").as_deref(), Some(viper));
+        assert_eq!(gem_art("Brutality I").as_deref(), Some(ee2));
+        assert_eq!(gem_art("No Such Gem"), None);
+    }
 
     #[test]
     fn the_uniques_on_a_base_are_listed() {

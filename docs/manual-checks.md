@@ -1039,6 +1039,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Skills window (PoB's Skills tab)
 
+- [ ] (Harness, `gem_icons`) On the fixture build: Fragmentation Rounds'
+      picture is asked for, extracted from the game's files and shown.
+      Needs PoB and the game.
+- [ ] On your own character: every gem in Skills, the support list and
+      the optimizer's results has the picture the game shows for it
+      (Viper Strike, Viper's Bite and the newer supports too).
+
 - [ ] (Harness, `skills`) On the fixture build: Fragmentation Rounds'
       group is the main one; "brutality i" found and clicked adds Brutality
       I as a plan, its tick turns it off, and Drop plan takes it out.

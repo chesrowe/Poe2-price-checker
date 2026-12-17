@@ -27,12 +27,23 @@ pub struct ExchangeItem {
     pub subcategory: String,
 }
 
+/// A gem's picture (`BaseItemTypes` -> `ItemVisualIdentity`): "Viper
+/// Strike" is `Art/2DItems/Gems/...dds`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GemArt {
+    pub name: String,
+    pub art: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameData {
     #[serde(default)]
     pub areas: Vec<AreaInfo>,
     #[serde(default)]
     pub exchange: Vec<ExchangeItem>,
+    /// Every skill and support gem's picture.
+    #[serde(default)]
+    pub gem_art: Vec<GemArt>,
 }
 
 impl GameData {
@@ -58,6 +69,7 @@ mod tests {
                 level: 4,
             }],
             exchange: Vec::new(),
+            gem_art: Vec::new(),
         };
         assert_eq!(
             data.area("G1_4").map(|a| a.name.as_str()),

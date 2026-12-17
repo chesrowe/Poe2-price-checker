@@ -36,6 +36,11 @@ fn a_currency_icon_is_read() {
     }
 }
 
+fn dat(files: &GameFiles, path: &str) -> pricer_bundle::dat::Dat {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    pricer_bundle::dat::Dat::parse(files.read(path).unwrap(), name).unwrap()
+}
+
 #[test]
 #[ignore = "reads the game's files"]
 fn the_data_tables_read_with_their_layouts() {
@@ -78,4 +83,28 @@ fn the_data_tables_read_with_their_layouts() {
         .find(|i| i.name == "Crimson Iron")
         .unwrap();
     println!("Crimson Iron: {} / {}", iron.category, iron.subcategory);
+    // Gems' pictures: the same as EE2's where it has one.
+    let gems = pricer_bundle::tables::gem_art(
+        &dat(&files, pricer_bundle::tables::BASE_ITEMS),
+        &dat(&files, pricer_bundle::tables::ITEM_VISUALS),
+    )
+    .unwrap();
+    println!("{} gems' pictures", gems.len());
+    for name in [
+        "Viper Strike",
+        "Viper's Bite",
+        "Brutality I",
+        "Pestilent Volley",
+    ] {
+        println!(
+            "{name}: {:?}",
+            gems.iter().find(|g| g.name == name).map(|g| &g.art)
+        );
+    }
+    let art = |name: &str| gems.iter().find(|g| g.name == name).map(|g| g.art.as_str());
+    assert_eq!(
+        art("Brutality I"),
+        Some("Art/2DItems/Gems/New/NewSupport/BrutalitySupportGem.dds")
+    );
+    assert!(art("Viper Strike").is_some());
 }

@@ -1,0 +1,14 @@
+{
+  "about": "Gems' pictures from the game's files: the Skills window on the fixture build draws Fragmentation Rounds with its picture (asked of the worker, extracted into the cache, then shown).",
+  "needs": ["pob", "game"],
+  "steps": [
+    "skills",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/skills/groups/0/gems/0", "equals": "Fragmentation Rounds 20/0"}},
+    {"expect_state": {"path": "/gem_icons/asked/0", "contains": "Art/2DItems/Gems/"}},
+    {"wait_ms": 4000},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/gem_icons/shown/0", "contains": "Art/2DItems/Gems/"}},
+    {"shot": "gem-icons.png"}
+  ]
+}

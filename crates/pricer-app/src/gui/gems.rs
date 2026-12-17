@@ -374,6 +374,7 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, editable: bool) -> Optio
                 } else {
                     ui.visuals().text_color()
                 };
+                super::gem_icons::show(ui, &s.name, super::skills::ICON);
                 ui.label(RichText::new(&s.name).color(colour));
                 if !s.enabled {
                     ui.label(RichText::new("turned off in PoB").color(MUTED));
@@ -452,6 +453,7 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, editable: bool) -> Optio
                         });
                     }
                     ui.label(RichText::new(format!("{}.", i + 1)).color(MUTED));
+                    super::gem_icons::show(ui, &c.name, super::skills::ICON);
                     ui.label(RichText::new(&c.name).color(colour).strong());
                     if g.place == Place::Best {
                         ui.label(RichText::new(info.place_text(t.target)).color(MUTED));

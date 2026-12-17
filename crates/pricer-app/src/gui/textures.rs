@@ -69,7 +69,7 @@ impl Icons {
 }
 
 /// An 8-bit RGBA PNG, as `icons::update` writes them.
-fn decode_png(bytes: &[u8]) -> Result<egui::ColorImage, String> {
+pub(super) fn decode_png(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     let ([width, height], rgba) = png_rgba(bytes)?;
     Ok(egui::ColorImage::from_rgba_unmultiplied(
         [width as usize, height as usize],

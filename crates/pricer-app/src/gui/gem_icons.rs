@@ -1,0 +1,104 @@
+//! Gems' pictures beside their names in the PoB windows (Skills, its
+//! support list, the optimizer's results): the game's own art
+//! (`pricer_core::items::gem_art`), extracted into the cache by the
+//! worker the first time a window shows the gem.
+//!
+//! Every window draws through [`show`]; the app hands what was asked for
+//! to the worker ([`take_wanted`]) once a frame. Pictures are kept as
+//! textures here, so the windows need nothing passed in.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+use eframe::egui::{self, Ui};
+
+#[derive(Default)]
+struct State {
+    /// A picture's texture, or `None` for one that didn't read.
+    loaded: HashMap<String, Option<egui::TextureHandle>>,
+    /// Pictures asked of the worker once already.
+    asked: HashSet<String>,
+    /// Pictures to ask for.
+    wanted: Vec<String>,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where the pictures are kept (the app's cache folder); set once.
+pub fn set_cache_dir(dir: PathBuf) {
+    _ = CACHE_DIR.set(dir);
+}
+
+/// The pictures windows asked for since the last call, for the worker to
+/// extract.
+pub fn take_wanted() -> Vec<String> {
+    let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    state
+        .get_or_insert_with(State::default)
+        .wanted
+        .drain(..)
+        .collect()
+}
+
+/// The pictures drawn so far, for the harness: each one's art path, and
+/// those asked for that the cache still lacks.
+pub fn state() -> serde_json::Value {
+    let guard = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(state) = guard.as_ref() else {
+        return serde_json::json!({ "shown": [], "asked": [] });
+    };
+    let mut shown: Vec<&String> = state
+        .loaded
+        .iter()
+        .filter(|(_, t)| t.is_some())
+        .map(|(art, _)| art)
+        .collect();
+    shown.sort();
+    let mut asked: Vec<&String> = state.asked.iter().collect();
+    asked.sort();
+    serde_json::json!({ "shown": shown, "asked": asked })
+}
+
+/// Forgets what was loaded or asked (the game's files were read again).
+pub fn forget() {
+    *STATE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// The gem's picture, `size` points square, or the same space left empty
+/// while it isn't extracted yet (or the gem has none), so rows line up.
+pub fn show(ui: &mut Ui, name: &str, size: f32) {
+    let size = egui::vec2(size, size);
+    match texture(ui.ctx(), name) {
+        Some(t) => {
+            ui.add(egui::Image::new(&t).fit_to_exact_size(size));
+        }
+        None => {
+            ui.allocate_space(size);
+        }
+    }
+}
+
+fn texture(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
+    let art = pricer_core::items::gem_art(name)?;
+    let cache = CACHE_DIR.get()?;
+    let mut guard = STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    let state = guard.get_or_insert_with(State::default);
+    if let Some(loaded) = state.loaded.get(&art) {
+        return loaded.clone();
+    }
+    let path = crate::icons::item_file(cache, &art);
+    if !path.is_file() {
+        if state.asked.insert(art.clone()) {
+            state.wanted.push(art);
+        }
+        return None;
+    }
+    let texture = std::fs::read(&path)
+        .ok()
+        .and_then(|bytes| super::textures::decode_png(&bytes).ok())
+        .map(|image| ctx.load_texture(format!("gem-{art}"), image, egui::TextureOptions::LINEAR));
+    state.loaded.insert(art, texture.clone());
+    texture
+}
