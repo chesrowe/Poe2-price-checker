@@ -23,7 +23,7 @@
     {"wait": "ready"},
     {"expect_state": {"path": "/pob_config/sections/For Effective DPS/conditionEnemyBlinded", "equals": "on"}},
     {"expect_state": {"path": "/pob_config/changed/0", "equals": "conditionEnemyBlinded"}},
-    {"expect_text": "Effect of Blind (if not maximum):"},
+    {"expect_text": "Effect of Blind (if not maximum)"},
     {"shot": "pob-config-blinded.png"},
     {"pob_plan": "drop"},
     {"expect_log": "the build's plan dropped"},
