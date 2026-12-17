@@ -259,6 +259,10 @@ pub struct Request {
     pub character: String,
     /// A build file named instead of `pob_build`'s.
     pub file: Option<PathBuf>,
+    /// The character the game's log says is playing: imported (unless
+    /// `character` names one) into their own build, made when they have
+    /// none.
+    pub playing: Option<String>,
     /// Import the passive tree and jewels too.
     pub tree: bool,
 }
@@ -272,39 +276,76 @@ pub struct Outcome {
     /// PoB's status line, and any message it would have shown.
     pub status: String,
     pub messages: Vec<String>,
-    /// The build as it was, kept.
-    pub backup: PathBuf,
+    /// The build as it was, kept (none for a new build).
+    pub backup: Option<PathBuf>,
     /// PoB's numbers for the build as imported.
     pub numbers: pricer_core::pob::CalcBuild,
 }
 
-/// Imports the character into the build and saves it.
+/// Where the import goes: a build file as it was (its text and modified
+/// time), or a new file for a character's first build.
+enum Target {
+    Existing {
+        path: PathBuf,
+        before: String,
+        modified: Option<std::time::SystemTime>,
+    },
+    New(PathBuf),
+}
+
+impl Target {
+    fn existing(path: PathBuf) -> Result<Target> {
+        let before = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading {}", path.display()))?;
+        let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        Ok(Target::Existing {
+            path,
+            before,
+            modified,
+        })
+    }
+
+    fn path(&self) -> &Path {
+        match self {
+            Target::Existing { path, .. } | Target::New(path) => path,
+        }
+    }
+}
+
+/// Imports the character into their build and saves it: the character
+/// named, else the one playing, else the one the build was imported from,
+/// else the one last played. Their own build (imported from them before)
+/// is the one written; a character with none gets a new build, so another
+/// character's build is never written over. A build file named (`file`),
+/// or one never imported into, takes the import as before.
 pub fn import(req: &Request) -> Result<Outcome> {
-    // The build first: nothing is asked of GGG without one to write.
-    let path = match &req.file {
-        Some(f) => f.clone(),
+    let mut watched = pob::Watched::default();
+    watched.playing.clone_from(&req.playing);
+    // The build in use (for its character, when none is named or playing).
+    let in_use = match &req.file {
+        Some(f) => Some(f.clone()),
         None => {
-            let mut watched = pob::Watched::default();
             watched.current(&req.pob_build);
-            match watched.path() {
-                Some(p) => p.to_owned(),
-                None => bail!(
-                    "{}: make one in Path of Building first (the import fills it)",
-                    watched
-                        .problem
-                        .unwrap_or_else(|| "no Path of Building build".into())
-                ),
-            }
+            watched.path().map(Path::to_owned)
         }
     };
-    let before =
-        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-    let build = pricer_core::pob::read(&before).with_context(|| path.display().to_string())?;
+    let in_use_build = in_use
+        .as_deref()
+        .map(|p| {
+            let text =
+                std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
+            pricer_core::pob::read(&text).with_context(|| p.display().to_string())
+        })
+        .transpose()?;
     let pob_dir = resolve(&req.pob_dir, &req.cache_dir)?;
 
     let client = client(&req.contact_email)?;
     let file = token_file(&req.cache_dir);
+    let wanted = if req.character.trim().is_empty() {
+        req.playing.clone().unwrap_or_default()
+    } else {
+        req.character.clone()
+    };
     let (summary, character) = runtime()?.block_on(async {
         let token = token(&client, &file).await?;
         let list = client.characters(&token).await?;
@@ -312,12 +353,17 @@ pub fn import(req: &Request) -> Result<Outcome> {
         if let Err(e) = crate::campaign::save_account(&req.cache_dir, &list) {
             tracing::warn!(error = format!("{e:#}"), "keeping the account's characters");
         }
-        let chosen = account::choose(
-            &list,
-            &req.character,
-            build.character_hash.as_deref(),
-            character_hash,
-        )?
+        let hash = in_use_build
+            .as_ref()
+            .and_then(|b| b.character_hash.as_deref());
+        // The character playing, by the log's name, may be one the account
+        // doesn't list (another account): then as without it.
+        let chosen = match account::choose(&list, &wanted, hash, character_hash) {
+            Err(account::AccountError::NoSuchCharacter(_)) if req.character.trim().is_empty() => {
+                account::choose(&list, "", hash, character_hash)
+            }
+            other => other,
+        }?
         .clone();
         let character = client.character(&token, &chosen.name).await?;
         // The campaign bonuses it has used, for the campaign tracker.
@@ -327,21 +373,58 @@ pub fn import(req: &Request) -> Result<Outcome> {
         anyhow::Ok((chosen, character))
     })?;
 
+    let target = target(
+        req,
+        &mut watched,
+        in_use,
+        in_use_build.as_ref(),
+        &summary.name,
+    )?;
     let calc_dir = req.cache_dir.join("pob-import");
     let mut calc = Calc::start(&pob_dir, &calc_dir)?;
-    let imported = calc
-        .import(&path, &character, req.tree)
-        .context("Path of Building's import")?;
+    let imported = match &target {
+        Target::Existing { path, .. } => calc.import(path, &character, req.tree),
+        Target::New(path) => {
+            let name = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| summary.name.clone());
+            calc.import_new(&name, &character, req.tree)
+        }
+    }
+    .context("Path of Building's import")?;
     drop(calc);
 
-    // Saved in PoB while we worked: its save wins.
-    if std::fs::metadata(&path).and_then(|m| m.modified()).ok() != modified {
-        bail!("{} was saved meanwhile; import again", path.display());
-    }
-    let backup = keep_backup(&calc_dir.join("backups"), &path, &before)?;
-    write_replacing(&path, &imported.xml)?;
+    let backup = match &target {
+        Target::Existing {
+            path,
+            before,
+            modified,
+        } => {
+            // Saved in PoB while we worked: its save wins.
+            if std::fs::metadata(path).and_then(|m| m.modified()).ok() != *modified {
+                bail!("{} was saved meanwhile; import again", path.display());
+            }
+            let backup = keep_backup(&calc_dir.join("backups"), path, before)?;
+            write_replacing(path, &imported.xml)?;
+            Some(backup)
+        }
+        Target::New(path) => {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)
+                    .with_context(|| format!("creating {}", dir.display()))?;
+            }
+            // Made by someone else meanwhile: never written over.
+            if path.exists() {
+                bail!("{} appeared meanwhile; import again", path.display());
+            }
+            write_replacing(path, &imported.xml)?;
+            tracing::info!(build = %path.display(), character = %summary.name, "made a build for the character");
+            None
+        }
+    };
     Ok(Outcome {
-        build: path,
+        build: target.path().to_owned(),
         character: summary.name,
         level: summary.level,
         status: imported.status,
@@ -349,6 +432,39 @@ pub fn import(req: &Request) -> Result<Outcome> {
         backup,
         numbers: imported.build,
     })
+}
+
+/// The build the character `name`'s import goes into (see [`import`]).
+fn target(
+    req: &Request,
+    watched: &mut pob::Watched,
+    in_use: Option<PathBuf>,
+    in_use_build: Option<&pricer_core::pob::Build>,
+    name: &str,
+) -> Result<Target> {
+    let hash = pricer_net::account::character_hash(name);
+    let imported_from = in_use_build.and_then(|b| b.character_hash.as_deref());
+    // A file named by hand, or the build in use when it is theirs; or one
+    // never imported into that the setting names, or that wears nothing
+    // (an empty build made for the import). Someone else's build that
+    // happens to be newest is never written over.
+    if let Some(path) = in_use {
+        let named = Path::new(req.pob_build.trim()) == path;
+        let empty = in_use_build.is_some_and(|b| b.equipped().is_empty());
+        let take = match imported_from {
+            Some(h) => h.eq_ignore_ascii_case(&hash),
+            None => named || empty,
+        };
+        if req.file.is_some() || take {
+            return Target::existing(path);
+        }
+    }
+    if let Some((path, _)) = watched.theirs(&req.pob_build, name) {
+        return Target::existing(path);
+    }
+    let folder = pob::builds_folder(&req.pob_build)
+        .context("no folder for Path of Building builds (set pob_build)")?;
+    Ok(Target::New(pob::new_build_path(&folder, name)))
 }
 
 /// `poe2-pricer pob-import`.
@@ -389,7 +505,10 @@ pub fn run(req: &Request, sign_in_first: bool, sign_out_only: bool) -> Result<()
             pricer_core::pob::dps_number(dps)
         );
     }
-    println!("The build as it was: {}", out.backup.display());
+    match &out.backup {
+        Some(b) => println!("The build as it was: {}", b.display()),
+        None => println!("A new build for {}.", out.character),
+    }
     Ok(())
 }
 
@@ -543,7 +662,7 @@ impl Importer {
                 tracing::info!(
                     character = %out.character,
                     build = %out.build.display(),
-                    backup = %out.backup.display(),
+                    backup = ?out.backup,
                     "imported the character into Path of Building"
                 );
                 let file = out
@@ -587,6 +706,69 @@ fn clock_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_character_s_import_goes_into_their_own_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = include_str!("../../../fixtures/pob/build.xml");
+        let of = |name: &str| {
+            fixture.replace(
+                "<Import exportParty=\"false\"/>",
+                &format!(
+                    "<Import exportParty=\"false\" lastCharacterHash=\"{}\"/>",
+                    pricer_net::account::character_hash(name)
+                ),
+            )
+        };
+        let a = dir.path().join("A build.xml");
+        std::fs::write(&a, of("Alpha")).unwrap();
+        let folder = dir.path().to_string_lossy().into_owned();
+        let req = |file: Option<PathBuf>| Request {
+            contact_email: String::new(),
+            cache_dir: dir.path().join("cache"),
+            pob_dir: String::new(),
+            pob_build: folder.clone(),
+            character: String::new(),
+            file,
+            playing: None,
+            tree: true,
+        };
+        let read = |p: &Path| pricer_core::pob::read(&std::fs::read_to_string(p).unwrap()).unwrap();
+        let mut w = pob::Watched::default();
+        let pick = |w: &mut pob::Watched, r: &Request, in_use: Option<&Path>, name: &str| {
+            let build = in_use.map(read);
+            target(r, w, in_use.map(Path::to_owned), build.as_ref(), name)
+                .unwrap()
+                .path()
+                .to_owned()
+        };
+        // Alpha's import: Alpha's build.
+        assert_eq!(pick(&mut w, &req(None), Some(&a), "Alpha"), a);
+        // Beta, playing with Alpha's build in use: a new build, never Alpha's.
+        let beta = dir.path().join("Beta.xml");
+        let t = target(&req(None), &mut w, Some(a.clone()), Some(&read(&a)), "Beta").unwrap();
+        assert!(matches!(t, Target::New(ref p) if *p == beta));
+        // Once Beta has one, it's theirs.
+        std::fs::write(&beta, of("Beta")).unwrap();
+        assert_eq!(pick(&mut w, &req(None), Some(&a), "Beta"), beta);
+        // A file named by hand takes the import whoever it was from.
+        assert_eq!(pick(&mut w, &req(Some(a.clone())), Some(&a), "Beta"), a);
+        // A build never imported into: taken when it wears nothing, not
+        // when it is someone's build that happens to be newest.
+        let empty = dir.path().join("Empty.xml");
+        std::fs::write(
+            &empty,
+            "<PathOfBuilding2><Build level=\"1\"/></PathOfBuilding2>",
+        )
+        .unwrap();
+        assert_eq!(pick(&mut w, &req(None), Some(&empty), "Gamma"), empty);
+        let guide = dir.path().join("Guide.xml");
+        std::fs::write(&guide, fixture).unwrap();
+        assert_eq!(
+            pick(&mut w, &req(None), Some(&guide), "Gamma"),
+            dir.path().join("Gamma.xml")
+        );
+    }
 
     fn ask(port: u16, line: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();

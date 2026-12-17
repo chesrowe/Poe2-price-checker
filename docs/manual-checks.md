@@ -1007,6 +1007,20 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       -p pricer-app --bin poe2-pricer the_real_latest_pob -- --ignored
       --nocapture` fetches PoB's newest release and passes its checks.
 
+### The build follows the character playing
+
+- [ ] Signed in, play character A (who has a build), then log in as B (who
+      has none): within a few seconds of B's first zone the app imports B
+      into a new `B.xml` in the builds folder; A's build is unchanged (its
+      modified time too). The panel's "vs your" lines now say B's build.
+- [ ] Back to A: the app imports A into A's own build (the backup in
+      `pob-import\backups`), and the panel uses it again.
+- [ ] A Configuration setting changed in PoB on A's build survives the
+      next import.
+- [ ] With `pob_build` naming A's file, playing B still uses (or makes) B's
+      build beside it.
+- [ ] With `pob_character` set, no switching: that character is imported.
+
 ### Editing the PoB build (`pob-edit`)
 
 - [ ] On a copy of a real build (`--file`): `pob-edit '{"kind":"level","level":1}'

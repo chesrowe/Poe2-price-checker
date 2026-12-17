@@ -15,7 +15,10 @@ and `scripts/preview_mock.py` points the scratch config's `pob_build` at it.
 level 91 character wearing one rare ring, no skills, an empty tree. The
 build container can't reach GGG, and a real answer would hold an account's
 character. `pob_calc`'s ignored `the_installed_pob_imports_a_character`
-test imports it into `build.xml` with the installed PoB.
+test imports it into `build.xml` with the installed PoB, and the ignored
+`a_copy_of_pobs_source_makes_a_characters_first_build` makes a new build
+from it with a copy of PoB's source. Its `passives` has an empty
+`quest_stats`, which PoB 0.26's tree import reads.
 
 `manifest-0.26.0.xml` is **recorded**: Path of Building (PoE2)'s own
 `manifest.xml` at its release tag `v0.26.0`, from

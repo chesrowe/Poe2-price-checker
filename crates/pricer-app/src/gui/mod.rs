@@ -305,6 +305,9 @@ struct App {
     calc: crate::pob_calc::Service,
     /// Importing the character into the PoB build (signed in to GGG).
     importer: crate::pob_import::Importer,
+    /// The character playing when last looked: another one playing is
+    /// imported into their own build at once (made if they have none).
+    imported_for: Option<String>,
     /// What the Settings drawn in the panel (a harness run) asked for.
     settings_clicked: Option<settings::Outcome>,
     /// How far a scripted run moves the panel's window from where it is
@@ -487,6 +490,7 @@ impl App {
             market_iconed: false,
             market_window: Placed::default(),
             pob: crate::pob::Watched::default(),
+            imported_for: None,
             exe: None,
             restart_pending: false,
             restart_now: false,
@@ -1055,9 +1059,42 @@ impl App {
             pob_dir: config.pob_dir.clone(),
             pob_build: config.pob_build.clone(),
             character: config.pob_character.clone(),
+            playing: self.pob.playing.clone().filter(|n| !n.trim().is_empty()),
             file: None,
             tree: true,
         }
+    }
+
+    /// The build follows the character playing: when the game's log says
+    /// another character is playing, they are imported into their own
+    /// build at once (made if they have none), not at the next due import.
+    /// The first character seen at start is imported only when they have
+    /// no build yet (the due import keeps theirs fresh).
+    fn import_on_switch(&mut self, ctx: &egui::Context, config: &Config) {
+        let playing = self.pob.playing.clone().filter(|n| !n.trim().is_empty());
+        if playing.is_none() || playing == self.imported_for {
+            return;
+        }
+        if self.harness.is_some()
+            || self.preview.is_some()
+            || config.contact().is_none()
+            || !config.pob_character.trim().is_empty()
+            || self.importer.account.is_none()
+            || self.importer.busy()
+        {
+            return;
+        }
+        let first = self.imported_for.is_none();
+        self.imported_for.clone_from(&playing);
+        let name = playing.unwrap_or_default();
+        let has_build = self.pob.theirs(&config.pob_build, &name).is_some();
+        if first && has_build {
+            return;
+        }
+        tracing::info!(character = %name, has_build, "another character playing: importing them");
+        let req = self.import_request(config);
+        let waker = ctx.clone();
+        self.importer.import(req, move || waker.request_repaint());
     }
 
     /// Imports the character into the PoB build by itself, when signed in
@@ -1773,6 +1810,10 @@ impl eframe::App for App {
         self.keep_window_hotkeys();
         // The PoB build in use is the character playing's, when there is one.
         self.pob.playing = self.campaign.playing();
+        {
+            let config = self.config();
+            self.import_on_switch(&ctx, &config);
+        }
         if self.window.is_none()
             && let Ok(handle) = frame.window_handle()
             && let RawWindowHandle::Win32(h) = handle.as_raw()

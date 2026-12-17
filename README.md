@@ -824,8 +824,17 @@ build. It does that when the overlay starts and, when you price an item, if
 `pob_import_minutes` (15) have passed; "Import now" in Settings, or
 "Import from game" beside the build's name in the price panel, does it at
 once (the panel then compares with the new gear). The
-character is `pob_character`, else the one the build was last imported from,
-else the one you played last. The build as it was is kept in the cache
+character is `pob_character`, else the one you're playing (as the game's
+log tells), else the one the build was last imported from, else the one
+you played last. The build is that character's own: each character has a
+build of their own, and the app follows the one you play. Switch
+characters in the game and the app imports the new one at once into their
+build (the newest one imported from them, in the folder `pob_build` names
+or holds, else PoB's Builds folder), or makes them one, `<name>.xml` in
+that folder, when they have none; another character's build is never
+written over. Each build keeps its own Configuration (PoB's settings for
+the enemy, buffs, conditions), which an import leaves alone. The build as
+it was is kept in the cache
 (`pob-import\backups`, the last 10); if PoB has the build open, reopen it
 there to see the import (PoB would save its own copy over it otherwise).
 `poe2-pricer pob-import` does the same in a terminal (`--sign-in`,
@@ -991,7 +1000,7 @@ key (`alert_move_pct: invalid type …`).
 | `good_base_min` | `10` | A base worth this many exalted orbs or more is called a good base |
 | `pob_dir` | `""` | Path of Building's folder, for its DPS numbers; empty = the app's own copy (or `%APPDATA%\Path of Building Community (PoE2)` until it has one) |
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
-| `pob_character` | `""` | The character to import; empty = the one the build was imported from, else the last one played |
+| `pob_character` | `""` | The character to import; empty = the one playing (each into their own build, made when missing), else the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `market_hotkey`, `campaign_hotkey`, `trader_hotkey`, `craft_hotkey`, `passives_hotkey`, `gems_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passive_tree_key` | `"P"` | The game's passive tree key: pressed while the game is in front, it opens and closes the Next passives window too (a letter, a digit or F1 to F24; picked in its window); empty = off |
