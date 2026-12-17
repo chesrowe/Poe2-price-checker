@@ -1392,7 +1392,9 @@ function changes.add_gem(b, c)
 	local gemData = gem_named(b, c.name)
 	local gem = {
 		nameSpec = gemData.name, gemId = gemData.id, skillId = gemData.grantedEffectId,
-		level = tab:ProcessGemLevel(gemData), quality = tab.defaultGemQuality or 0,
+		-- PoE2's support gems have no quality (PoB's default is a PoE1 habit).
+		level = tab:ProcessGemLevel(gemData),
+		quality = (gemData.grantedEffect and gemData.grantedEffect.support) and 0 or (tab.defaultGemQuality or 0),
 		enabled = true, enableGlobal1 = true, enableGlobal2 = true, count = 1,
 		corrupted = false, corruptLevel = 0,
 	}
