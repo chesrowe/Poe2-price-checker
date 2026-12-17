@@ -480,8 +480,13 @@ enum Command {
         /// Burst after an Ambush, Impaling Blade, Cloud of Vipers).
         #[arg(long)]
         no_triggers: bool,
+        /// Which of the build's named rotations (default: the one picked
+        /// in the Skill rotation window). With --step and --save, a name
+        /// the build hasn't yet makes a new rotation.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// Keep these steps as the build's rotation (the Skill rotation
-        /// window shows them).
+        /// window shows them); with --name, that rotation is picked.
         #[arg(long)]
         save: bool,
         /// Print the answer as JSON.
@@ -921,6 +926,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             wait,
             pack,
             no_triggers,
+            name,
             save,
             json,
         }) => {
@@ -934,6 +940,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 wait,
                 pack,
                 no_triggers,
+                name,
                 save,
                 json,
             })?;

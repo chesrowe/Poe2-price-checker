@@ -52,7 +52,10 @@ pub struct Request {
     pub pack: Option<u32>,
     /// Leave out the skills the steps trigger by themselves.
     pub no_triggers: bool,
-    /// Keep the steps given as the build's rotation.
+    /// Which of the build's rotations (none: the picked one). With steps
+    /// and `save`, a name it hasn't yet makes a new one.
+    pub name: Option<String>,
+    /// Keep the steps given as the build's rotation (and pick `name`).
     pub save: bool,
     pub json: bool,
 }
@@ -62,6 +65,26 @@ pub fn run(req: Request) -> Result<()> {
     let store = store(&req.cache_dir);
     let mut kept = read_kept(&store);
     let key = build_key(&path);
+    let mut picked_other = false;
+    let mut new_name = None;
+    if let Some(name) = req.name.as_deref().map(str::trim) {
+        let names = kept.names(&key);
+        if name.is_empty() {
+            anyhow::bail!("--name: give a name");
+        }
+        if names[0] == name {
+            // Already the picked one.
+        } else if kept.pick(&key, name) {
+            picked_other = true;
+        } else if req.steps.is_empty() {
+            anyhow::bail!(
+                "this build has no rotation named {name:?}; its rotations: {}",
+                names.join(", ")
+            );
+        } else {
+            new_name = Some(name.to_owned());
+        }
+    }
     let rotation = if req.steps.is_empty() {
         kept.builds.get(&key).cloned().unwrap_or_default()
     } else {
@@ -69,7 +92,17 @@ pub fn run(req: Request) -> Result<()> {
         for spec in &req.steps {
             steps.push(Step::parse(spec).map_err(anyhow::Error::msg)?);
         }
+        // A new name's steps start afresh; else the picked one keeps its name.
+        let name = match &new_name {
+            Some(n) => n.clone(),
+            None => kept
+                .builds
+                .get(&key)
+                .map(|r| r.name.clone())
+                .unwrap_or_default(),
+        };
         Rotation {
+            name,
             steps,
             ..Rotation::default()
         }
@@ -114,8 +147,12 @@ pub fn run(req: Request) -> Result<()> {
         || req.wait
         || req.pack.is_some()
         || req.no_triggers;
+    let changed = changed || picked_other;
     if req.save && changed {
-        kept.builds.insert(key, rotation.clone());
+        if new_name.is_some() && kept.builds.contains_key(&key) {
+            kept.add(&key);
+        }
+        kept.set_picked(&key, &rotation);
         write_kept(&store, &kept)?;
     }
     if req.json {
@@ -124,7 +161,11 @@ pub fn run(req: Request) -> Result<()> {
     }
     print!("{}", report(&rotation, &worked));
     if req.save && changed {
-        println!("kept as this build's rotation ({})", store.display());
+        println!(
+            "kept as this build's rotation {:?} ({})",
+            rotation.shown_name(),
+            store.display()
+        );
     }
     Ok(())
 }
@@ -142,7 +183,11 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
         return out;
     };
     let labels: Vec<String> = rotation.steps.iter().map(Step::label).collect();
-    let _ = writeln!(out, "rotation: {}", labels.join(" -> "));
+    if rotation.name.is_empty() {
+        let _ = writeln!(out, "rotation: {}", labels.join(" -> "));
+    } else {
+        let _ = writeln!(out, "rotation {:?}: {}", rotation.name, labels.join(" -> "));
+    }
     if rotation.wait {
         let _ = writeln!(out, "  cooldowns are waited out");
     }

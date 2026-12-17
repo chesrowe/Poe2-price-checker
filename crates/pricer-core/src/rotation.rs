@@ -491,14 +491,115 @@ fn count(s: &str) -> Option<u32> {
     }
 }
 
-/// Each build's rotation, by the build file's path (kept in the cache).
+/// Each build's rotations, by the build file's path (kept in the cache):
+/// the one picked (what the window shows, and the support gem list ranks
+/// by), and the build's others, by name.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
     pub builds: BTreeMap<String, Rotation>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub others: BTreeMap<String, Vec<Rotation>>,
 }
 
+/// The name a rotation is shown by when it has none of its own.
+pub const FIRST_NAME: &str = "Rotation";
+
 impl Kept {
+    /// The build's rotations' names: the picked one's first, then the
+    /// others' in order.
+    pub fn names(&self, key: &str) -> Vec<String> {
+        let mut out = vec![
+            self.builds
+                .get(key)
+                .map(Rotation::shown_name)
+                .unwrap_or_else(|| FIRST_NAME.to_owned()),
+        ];
+        out.extend(
+            self.others
+                .get(key)
+                .into_iter()
+                .flatten()
+                .map(Rotation::shown_name),
+        );
+        out
+    }
+
+    /// A name none of the build's rotations has: `base`, else `base 2`...
+    pub fn fresh_name(&self, key: &str, base: &str) -> String {
+        let names = self.names(key);
+        if !names.iter().any(|n| n == base) {
+            return base.to_owned();
+        }
+        (2..)
+            .map(|i| format!("{base} {i}"))
+            .find(|n| !names.contains(n))
+            .unwrap_or_default()
+    }
+
+    /// The picked rotation goes to the others; `next` becomes the picked one.
+    fn put_aside(&mut self, key: &str, next: Rotation) {
+        let mut now = self.builds.remove(key).unwrap_or_default();
+        if now.name.is_empty() {
+            now.name = FIRST_NAME.to_owned();
+        }
+        self.others.entry(key.to_owned()).or_default().push(now);
+        self.builds.insert(key.to_owned(), next);
+    }
+
+    /// Picks the build's rotation named `name`: the one picked so far goes
+    /// to the others. False if it has none by that name (or it's picked).
+    pub fn pick(&mut self, key: &str, name: &str) -> bool {
+        let Some(list) = self.others.get_mut(key) else {
+            return false;
+        };
+        let Some(at) = list.iter().position(|r| r.shown_name() == name) else {
+            return false;
+        };
+        let next = list.remove(at);
+        self.put_aside(key, next);
+        true
+    }
+
+    /// A new empty rotation for the build, picked; its name.
+    pub fn add(&mut self, key: &str) -> String {
+        let name = self.fresh_name(key, FIRST_NAME);
+        self.put_aside(
+            key,
+            Rotation {
+                name: name.clone(),
+                ..Rotation::default()
+            },
+        );
+        name
+    }
+
+    /// The picked rotation goes; the first of the others is picked instead
+    /// (none left: nothing is kept for the build).
+    pub fn remove_picked(&mut self, key: &str) {
+        self.builds.remove(key);
+        if let Some(list) = self.others.get_mut(key) {
+            if !list.is_empty() {
+                let next = list.remove(0);
+                self.builds.insert(key.to_owned(), next);
+            }
+            if list.is_empty() {
+                self.others.remove(key);
+            }
+        }
+    }
+
+    /// `rotation` kept as the build's picked one. One with no steps and no
+    /// name of its own, and no others beside it, isn't kept at all.
+    pub fn set_picked(&mut self, key: &str, rotation: &Rotation) {
+        let alone = self.others.get(key).is_none_or(Vec::is_empty);
+        if rotation.steps.is_empty() && rotation.name.is_empty() && alone {
+            self.builds.remove(key);
+        } else {
+            self.builds.insert(key.to_owned(), rotation.clone());
+        }
+    }
+
     /// Kept rotations from their JSON. A step kept before steps could
     /// spread poison gets its skill's default (Pestilent Volley spreads to
     /// the pack); one kept since says for itself, `null` for none.
@@ -528,6 +629,9 @@ impl Kept {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rotation {
+    /// Its name, among the build's rotations (none: [`FIRST_NAME`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub steps: Vec<Step>,
     /// While a step waits for its cooldown: the skill of the step used
     /// meanwhile (none: the last step's).
@@ -560,6 +664,15 @@ pub struct StepAsk {
 }
 
 impl Rotation {
+    /// Its name, or [`FIRST_NAME`].
+    pub fn shown_name(&self) -> String {
+        if self.name.trim().is_empty() {
+            FIRST_NAME.to_owned()
+        } else {
+            self.name.clone()
+        }
+    }
+
     /// Enemies in the pack, at least 1.
     pub fn pack(&self) -> u32 {
         self.pack.clamp(1, PACK_MAX)
@@ -1867,9 +1980,49 @@ mod tests {
         r.steps[0].spread = None;
         let text = serde_json::to_string(&Kept {
             builds: [("b".to_owned(), r)].into(),
+            ..Kept::default()
         })
         .unwrap();
         assert_eq!(Kept::read(&text).unwrap().builds["b"].steps[0].spread, None);
+    }
+
+    #[test]
+    fn a_build_keeps_several_named_rotations_one_picked() {
+        let mut kept = Kept::default();
+        let key = "b";
+        // A rotation kept before names: shown as the first.
+        kept.set_picked(
+            key,
+            &Rotation {
+                steps: vec![Step::new("Viper Strike")],
+                ..Rotation::default()
+            },
+        );
+        assert_eq!(kept.names(key), vec!["Rotation"]);
+        assert_eq!(kept.add(key), "Rotation 2");
+        assert_eq!(kept.names(key), vec!["Rotation 2", "Rotation"]);
+        assert!(kept.builds[key].steps.is_empty());
+        // Renamed and given steps.
+        let mut boss = kept.builds[key].clone();
+        boss.name = "Bossing".into();
+        boss.steps = vec![Step::new("Shroud")];
+        kept.set_picked(key, &boss);
+        assert!(kept.pick(key, "Rotation"));
+        assert_eq!(kept.names(key), vec!["Rotation", "Bossing"]);
+        assert_eq!(kept.builds[key].steps[0].skill, "Viper Strike");
+        assert!(!kept.pick(key, "Nothing"));
+        // Kept and read back.
+        let again = Kept::read(&serde_json::to_string(&kept).unwrap()).unwrap();
+        assert_eq!(again, kept);
+        // Removing the picked one picks the next.
+        kept.remove_picked(key);
+        assert_eq!(kept.names(key), vec!["Bossing"]);
+        assert!(kept.others.is_empty());
+        kept.remove_picked(key);
+        assert!(kept.builds.is_empty());
+        // An empty, unnamed rotation alone isn't kept.
+        kept.set_picked(key, &Rotation::default());
+        assert!(kept.builds.is_empty());
     }
 
     #[test]
