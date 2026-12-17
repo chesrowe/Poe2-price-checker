@@ -3440,6 +3440,22 @@ function ops.optimize(req)
 			spend(refunded, depth_cap)
 			respecing = false
 			if current_score > before_score + 1e-9 * math.max(1, math.abs(before_score)) then
+				-- A passive refunded and then bought back is no change:
+				-- both moves go.
+				local bought = {}
+				for i = before_moves + 1, #moves do
+					local c = moves[i].change
+					if c.kind == "alloc" then bought[c.node] = i end
+				end
+				local drop = {}
+				for i = before_moves + 1, #moves do
+					local c = moves[i].change
+					local j = c.kind == "dealloc" and bought[c.node]
+					if j and j > i then drop[i], drop[j] = true, true end
+				end
+				for i = #moves, before_moves + 1, -1 do
+					if drop[i] then table.remove(moves, i) end
+				end
 				improved = true
 				committed()
 				break
