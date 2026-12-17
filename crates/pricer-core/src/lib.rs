@@ -32,6 +32,7 @@ pub mod passives;
 pub mod pob;
 pub mod pob_config;
 pub mod pob_copy;
+pub mod pob_skills;
 pub mod price;
 pub mod pseudo;
 pub mod query;

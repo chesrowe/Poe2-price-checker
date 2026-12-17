@@ -87,6 +87,7 @@ crates/
     sheet.rs                           the Character and Calcs windows: PoB's sidebar lines,
                                        its Calcs tab, breakdowns, its colour codes
     pob_config.rs                      the Configuration window: PoB's options as it shows them
+    pob_skills.rs                      the Skills window: socket groups, gems, gems PoB knows
     price.rs                           currency Rates, listing Summary
     estimate.rs                        the sell-price estimate and its confidence
     drivers.rs                         mods the dearer listings have
@@ -161,7 +162,8 @@ crates/
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market window; sheet.rs: the Character window
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
-                                       the Configuration window; menu.rs: the floating
+                                       the Configuration window; skills.rs: the Skills
+                                       window; menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; craft.rs:
                                        the crafting simulator's window; campaign.rs:

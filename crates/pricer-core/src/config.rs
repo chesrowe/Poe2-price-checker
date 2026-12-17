@@ -94,6 +94,11 @@ pub struct Config {
     pub pob_config_window_y: i32,
     pub pob_config_window_width: i32,
     pub pob_config_window_height: i32,
+    /// Where the Skills window opens, and its size.
+    pub skills_window_x: i32,
+    pub skills_window_y: i32,
+    pub skills_window_width: i32,
+    pub skills_window_height: i32,
     /// Market at a glance's favourites: `Category:id` (`Ritual:omen-of-light`).
     pub market_favourites: Vec<String>,
     /// Flag a favourite whose price moved this many percent since last
@@ -138,6 +143,7 @@ pub struct Config {
     pub sheet_hotkey: String,
     pub calcs_hotkey: String,
     pub pob_config_hotkey: String,
+    pub skills_hotkey: String,
     pub trader_hotkey: String,
     pub craft_hotkey: String,
     pub passives_hotkey: String,
@@ -214,6 +220,10 @@ impl Default for Config {
             pob_config_window_y: 80,
             pob_config_window_width: 0,
             pob_config_window_height: 0,
+            skills_window_x: 700,
+            skills_window_y: 90,
+            skills_window_width: 0,
+            skills_window_height: 0,
             good_base_min: 10,
             market_favourites: Vec::new(),
             alert_move_pct: 15,
@@ -228,6 +238,7 @@ impl Default for Config {
             sheet_hotkey: String::new(),
             calcs_hotkey: String::new(),
             pob_config_hotkey: String::new(),
+            skills_hotkey: String::new(),
             trader_hotkey: String::new(),
             craft_hotkey: String::new(),
             passives_hotkey: String::new(),
@@ -387,6 +398,16 @@ const KEYS: &[(&str, &str)] = &[
     ),
     ("pob_config_window_height", ""),
     (
+        "skills_window_x",
+        "where the Skills window opens (pixels); move it to change",
+    ),
+    ("skills_window_y", ""),
+    (
+        "skills_window_width",
+        "its size (pixels; 0 = its own); resize it to change",
+    ),
+    ("skills_window_height", ""),
+    (
         "market_favourites",
         "starred in Market at a glance (click a star there)",
     ),
@@ -430,6 +451,7 @@ const KEYS: &[(&str, &str)] = &[
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
     ("pob_config_hotkey", "the Configuration window (PoB)"),
+    ("skills_hotkey", "the Skills window (PoB)"),
     ("trader_hotkey", "Trade for items (PoB)"),
     ("craft_hotkey", "the crafting simulator"),
     ("passives_hotkey", "Next passives"),
@@ -686,13 +708,14 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 10] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 11] {
         [
             ("market_hotkey", &self.market_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
             ("sheet_hotkey", &self.sheet_hotkey),
             ("calcs_hotkey", &self.calcs_hotkey),
             ("pob_config_hotkey", &self.pob_config_hotkey),
+            ("skills_hotkey", &self.skills_hotkey),
             ("trader_hotkey", &self.trader_hotkey),
             ("craft_hotkey", &self.craft_hotkey),
             ("passives_hotkey", &self.passives_hotkey),
@@ -860,6 +883,10 @@ mod tests {
             pob_config_window_y: 90,
             pob_config_window_width: 470,
             pob_config_window_height: 810,
+            skills_window_x: 90,
+            skills_window_y: 100,
+            skills_window_width: 520,
+            skills_window_height: 760,
             good_base_min: 25,
             market_favourites: vec!["Ritual:omen-of-light".into()],
             alert_move_pct: 0,
@@ -874,6 +901,7 @@ mod tests {
             sheet_hotkey: "F6".into(),
             calcs_hotkey: "F5".into(),
             pob_config_hotkey: "F4".into(),
+            skills_hotkey: "F3".into(),
             trader_hotkey: "F8".into(),
             craft_hotkey: "F9".into(),
             passives_hotkey: "F10".into(),

@@ -31,6 +31,7 @@ use pricer_core::gems::GemsInfo;
 use pricer_core::passives::PassivesInfo;
 use pricer_core::pob::{CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, SkillAt};
 use pricer_core::pob_config::ConfigInfo;
+use pricer_core::pob_skills::SkillsInfo;
 use pricer_core::sheet::{Breakdown, CalcsInfo, SheetInfo};
 use pricer_core::trader::{Score, SearchOptions, TraderInfo};
 use serde_json::{Value, json};
@@ -518,6 +519,17 @@ impl Calc {
         serde_json::from_value(v).context("PoB's Configuration answer")
     }
 
+    /// PoB's Skills tab for the build (plan included): its socket groups
+    /// and gems, and every gem PoB knows.
+    pub fn skills(&mut self, main: Option<SkillAt>) -> Result<SkillsInfo> {
+        let mut request = json!({ "op": "skills" });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let v = self.ask(request, COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's Skills answer")
+    }
+
     /// A Configuration option set, kept for good: saved to the build at
     /// once (its old text backed up), unless a plan is open, which it
     /// then joins (saved with it). The edit's answer, and the backup when
@@ -958,6 +970,7 @@ fn run_trader(
         TraderAsk::Sheet => c.sheet(main).map(TraderAnswer::Sheet),
         TraderAsk::Calcs => c.calcs(main).map(TraderAnswer::Calcs),
         TraderAsk::Config => c.config(main).map(TraderAnswer::Config),
+        TraderAsk::Skills => c.skills(main).map(TraderAnswer::Skills),
         TraderAsk::SetConfig(change) => c
             .set_config(change, main)
             .map(|(edited, backup)| TraderAnswer::Configured { edited, backup }),
@@ -1032,6 +1045,8 @@ pub enum TraderAsk {
     Calcs,
     /// PoB's Configuration tab (the Configuration window's).
     Config,
+    /// PoB's Skills tab: socket groups, gems, every gem it knows.
+    Skills,
     /// A Configuration option set and kept (saved, or in the open plan).
     SetConfig(pricer_core::pob::Change),
     /// PoB's breakdown of a Calcs tab cell, by where it sits.
@@ -1065,6 +1080,7 @@ impl TraderAsk {
             TraderAsk::Sheet | TraderAsk::Breakdown { .. } => "Character",
             TraderAsk::Calcs | TraderAsk::CalcBreakdown { .. } => "Calcs",
             TraderAsk::Config | TraderAsk::SetConfig(_) => "Configuration",
+            TraderAsk::Skills => "Skills",
             TraderAsk::Edit(_)
             | TraderAsk::Undo
             | TraderAsk::Redo
@@ -1086,6 +1102,7 @@ pub enum TraderAnswer {
     Breakdown(Breakdown),
     Calcs(CalcsInfo),
     Config(ConfigInfo),
+    Skills(SkillsInfo),
     /// A Configuration option set: the build after it; the backup when
     /// it was saved (not when it joined an open plan).
     Configured {
@@ -1635,6 +1652,93 @@ mod tests {
     /// tests above.
     /// The Configuration tab: an option set is saved to the build at once
     /// (kept for good), unless a plan is open, which it then joins.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_edits_skills_as_its_tab_does() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let a = builds.path().join("A.xml");
+        std::fs::copy(&fixture, &a).unwrap();
+
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&a).unwrap();
+        let info = calc.skills(None).unwrap();
+        assert_eq!(info.groups[0].gems[0].name, "Fragmentation Rounds");
+        assert!(info.groups[0].main && info.groups[0].editable());
+        assert!(
+            info.groups.iter().any(|g| !g.editable()),
+            "the weapon's own skill"
+        );
+        assert!(info.catalogue.len() > 300, "{}", info.catalogue.len());
+        assert!(!info.find_gems("brutality", Some(true), 5).is_empty());
+
+        // A support added: the skill hits harder; taken out: as it was.
+        let dps = info.build.dps.unwrap();
+        let added = Change::AddGem {
+            group: 1,
+            name: "brutality i".into(),
+        };
+        let e = calc.edit(&added, None).unwrap();
+        assert!(e.build.dps.unwrap() > dps && e.edits.unsaved);
+        let info = calc.skills(None).unwrap();
+        assert_eq!(info.groups[0].gems[1].name, "Brutality I");
+        assert!(info.groups[0].gems[1].support);
+        calc.edit(&Change::RemoveGem { group: 1, gem: 2 }, None)
+            .unwrap();
+        assert_eq!(calc.skills(None).unwrap().groups[0].gems.len(), 1);
+        assert!(
+            calc.edit(
+                &Change::AddGem {
+                    group: 1,
+                    name: "No Such Gem".into()
+                },
+                None
+            )
+            .is_err()
+        );
+
+        // A new group, labelled; then removed.
+        let n = calc.skills(None).unwrap().groups.len();
+        calc.edit(
+            &Change::AddGem {
+                group: 0,
+                name: "Lightning Arrow".into(),
+            },
+            None,
+        )
+        .unwrap();
+        let info = calc.skills(None).unwrap();
+        assert_eq!(info.groups.len(), n + 1);
+        let at = info
+            .groups
+            .iter()
+            .position(|g| g.gems.first().is_some_and(|x| x.name == "Lightning Arrow"))
+            .unwrap() as u32
+            + 1;
+        calc.edit(
+            &Change::Group {
+                group: at,
+                enabled: Some(false),
+                full_dps: None,
+                label: Some("Clear".into()),
+            },
+            None,
+        )
+        .unwrap();
+        let g = &calc.skills(None).unwrap().groups[at as usize - 1];
+        assert!(!g.enabled && g.own_label == "Clear");
+        calc.edit(&Change::RemoveGroup { group: at }, None).unwrap();
+        assert_eq!(calc.skills(None).unwrap().groups.len(), n);
+        // Undo brings it back.
+        calc.undo(None).unwrap();
+        assert_eq!(calc.skills(None).unwrap().groups.len(), n + 1);
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_keeps_configuration_in_the_build() {

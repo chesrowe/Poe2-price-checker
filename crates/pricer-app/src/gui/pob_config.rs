@@ -52,6 +52,10 @@ pub struct PobConfig {
     /// as the build last held them.
     custom: Vec<CustomModGroup>,
     custom_held: Vec<CustomModGroup>,
+    /// A text box in the window has the keyboard (the window takes it from
+    /// the game while one is typed in), and whether it was given it.
+    pub typing: bool,
+    pub keyboard: bool,
 }
 
 impl PobConfig {
@@ -74,6 +78,8 @@ impl PobConfig {
             find: String::new(),
             custom: Vec::new(),
             custom_held: Vec::new(),
+            typing: false,
+            keyboard: false,
         }
     }
 
@@ -205,7 +211,7 @@ pub fn window(ctx: &egui::Context, c: &mut PobConfig) -> Option<super::title_bar
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
-        // The game keeps the keyboard.
+        // The game keeps the keyboard (but while a box is typed in).
         .with_active(false)
         .with_inner_size([460.0, 820.0])
         .with_min_inner_size(MIN_SIZE);
@@ -224,6 +230,7 @@ pub fn window(ctx: &egui::Context, c: &mut PobConfig) -> Option<super::title_bar
                     super::look::across(ui, |ui| contents(ui, c, f32::INFINITY))
                 });
                 super::title_bar::resize_edges(ui);
+                c.typing = ui.ctx().text_edit_focused();
             },
         )
     });

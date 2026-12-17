@@ -32,6 +32,7 @@
 //!   "sheet",                          // the Character window, in the panel
 //!   "calcs",                          // the Calcs window, in the panel
 //!   "pob_config",                     // the Configuration window, in the panel
+//!   "skills",                         // the Skills window, in the panel
 //!   {"client_log": ["Hero (Ranger) is now level 2"]},
 //!   {"pob_plan": {"kind": "level", "level": 1}},  // or "undo", "redo", "save", "drop"
 //!                                     // lines added to the game's log the app follows
@@ -223,6 +224,8 @@ pub enum Step {
     Calcs,
     /// The Configuration window, drawn in the panel.
     PobConfig,
+    /// The Skills window, drawn in the panel.
+    Skills,
     /// Appends lines to the game's log the campaign tracker follows (the
     /// file `POE2_PRICER_CLIENT_LOG` names, as `harness_mock.py` sets it;
     /// refused without it). A line without a date gets the game's prefix:
@@ -1271,6 +1274,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
+            Step::Skills => {
+                app.skills.open = true;
+                app.open = Some(Open::new(0, None, Content::Skills, self.anchor()));
+                self.stale = AFTER_INPUT_FRAMES;
+                self.next("");
+            }
             Step::Menu => {
                 app.open = Some(Open::new(0, None, Content::Menu, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
@@ -2005,6 +2014,7 @@ fn ready(app: &App) -> bool {
         Content::Sheet => app.sheet.settled(),
         Content::Calcs => app.calcs.settled(),
         Content::PobConfig => app.pob_config.settled(),
+        Content::Skills => app.skills.settled(),
         Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }
@@ -2076,6 +2086,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Sheet => json!({ "kind": "sheet" }),
             Content::Calcs => json!({ "kind": "calcs" }),
             Content::PobConfig => json!({ "kind": "pob_config" }),
+            Content::Skills => json!({ "kind": "skills" }),
             Content::Settings => json!({ "kind": "settings" }),
             Content::Notice {
                 text, url, notes, ..
@@ -2194,6 +2205,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "sheet": app.sheet.state(),
         "calcs": app.calcs.state(),
         "pob_config": app.pob_config.state(),
+        "skills": app.skills.state(),
         // Whether the game's tooltip art is drawn (game_look, extracted).
         "game_look": { "art": app.look.is_some() },
         // The UI scale in place (1.0 = 100%).

@@ -49,6 +49,7 @@ pub enum Entry {
     Sheet,
     Calcs,
     PobConfig,
+    Skills,
     Trader,
     Craft,
     Passives,
@@ -58,12 +59,13 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 10] = [
+    pub const ALL: [Entry; 11] = [
         Entry::Market,
         Entry::Campaign,
         Entry::Sheet,
         Entry::Calcs,
         Entry::PobConfig,
+        Entry::Skills,
         Entry::Trader,
         Entry::Craft,
         Entry::Passives,
@@ -78,6 +80,7 @@ impl Entry {
             Entry::Sheet => "Character (PoB)",
             Entry::Calcs => "Calcs (PoB)",
             Entry::PobConfig => "Configuration (PoB)",
+            Entry::Skills => "Skills (PoB)",
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
             Entry::Passives => "Next passives",
@@ -92,6 +95,10 @@ impl Entry {
             Entry::Campaign => "The campaign's rewards you can miss, and its quest items",
             Entry::Calcs => {
                 "Path of Building's Calcs tab for the character you're playing, every number broken down"
+            }
+            Entry::Skills => {
+                "Path of Building's Skills tab for the character you're playing: \
+                 add, level and turn off gems, as a plan"
             }
             Entry::PobConfig => {
                 "Path of Building's Configuration for the character you're playing: \
