@@ -8,7 +8,8 @@ use anyhow::{Context, Result};
 /// The build backups kept.
 pub const BACKUPS: usize = 10;
 
-/// Keeps the build's old text, the newest [`BACKUPS`] only.
+/// Keeps the build's old text, the newest [`BACKUPS`] of each build only
+/// (one character's imports never push out another's backups).
 pub fn keep_backup(dir: &Path, build: &Path, text: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let stem = build
@@ -21,8 +22,20 @@ pub fn keep_backup(dir: &Path, build: &Path, text: &str) -> Result<PathBuf> {
         .as_millis();
     let path = dir.join(format!("{stem}-{ms}.xml"));
     std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+    // This build's backups: `<stem>-<ms>.xml`.
+    let ours = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy())
+            .and_then(|n| {
+                n.strip_prefix(&format!("{stem}-"))?
+                    .strip_suffix(".xml")
+                    .map(|ms| !ms.is_empty() && ms.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .unwrap_or(false)
+    };
     let mut kept: Vec<_> = std::fs::read_dir(dir)?
         .flatten()
+        .filter(|e| ours(&e.path()))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     kept.sort_by_key(|k| std::cmp::Reverse(k.0));
@@ -68,5 +81,33 @@ mod tests {
             keep_backup(&backups, &build, "old").unwrap();
         }
         assert!(std::fs::read_dir(&backups).unwrap().count() <= BACKUPS);
+    }
+
+    #[test]
+    fn each_build_keeps_its_own_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("backups");
+        let a = dir.path().join("Poison Shadow.xml");
+        let b = dir.path().join("Poison Shadow-2.xml");
+        let first_a = keep_backup(&backups, &a, "a").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        for _ in 0..(BACKUPS + 3) {
+            keep_backup(&backups, &b, "b").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(
+            first_a.exists(),
+            "another build's backups don't push it out"
+        );
+        let of_b = std::fs::read_dir(&backups)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("Poison Shadow-2-")
+            })
+            .count();
+        assert_eq!(of_b, BACKUPS);
     }
 }

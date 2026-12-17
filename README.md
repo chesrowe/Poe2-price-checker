@@ -835,7 +835,7 @@ that folder, when they have none; another character's build is never
 written over. Each build keeps its own Configuration (PoB's settings for
 the enemy, buffs, conditions), which an import leaves alone. The build as
 it was is kept in the cache
-(`pob-import\backups`, the last 10); if PoB has the build open, reopen it
+(`pob-import\backups`, the last 10 of each build); if PoB has the build open, reopen it
 there to see the import (PoB would save its own copy over it otherwise).
 `poe2-pricer pob-import` does the same in a terminal (`--sign-in`,
 `--sign-out`, `--character`, `--items-only`). GGG takes no new API apps, so
