@@ -971,6 +971,11 @@ impl Calc {
         let v = self.ask(request.take(), COMPARE_TIMEOUT)?;
         let edited: Edited = serde_json::from_value(v).context("PoB's edit answer")?;
         self.edits = edited.edits;
+        // The skills as the plan has them: a skill the plan added (or took
+        // away) is found by name when a window picks it.
+        if let Some(build) = self.build.as_mut() {
+            build.skills = edited.build.skills.clone();
+        }
         // Kept on disk at each step: the plan outlives the helper and the
         // app until it's saved or dropped.
         if self.edits.unsaved
@@ -2654,6 +2659,11 @@ mod tests {
             group: at,
             active: 1,
         });
+        // A skill only the plan has is found by name, as the windows pick it.
+        assert_eq!(
+            calc.build.as_ref().unwrap().skill_named("Raise Zombie"),
+            main
+        );
         let build = calc.skills(main).unwrap().build;
         let minions = build.minions.expect("Raise Zombie's minion choices");
         assert_eq!(minions.minions.len(), 1, "{minions:?}");
