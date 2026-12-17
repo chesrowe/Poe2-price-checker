@@ -30,6 +30,7 @@ pub mod numbers;
 pub mod parse;
 pub mod passives;
 pub mod pob;
+pub mod pob_config;
 pub mod pob_copy;
 pub mod price;
 pub mod pseudo;

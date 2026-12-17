@@ -1,0 +1,437 @@
+//! The Configuration window: Path of Building's Configuration tab for the
+//! character being played. PoB (in the `pob-calc` helper) says which
+//! options apply to the build, as its tab shows them
+//! (`pricer_core::pob_config`): the enemy's conditions (poisoned,
+//! bleeding, blinded...), charges, buffs, the boss, quest rewards. An
+//! option set here is kept for good: saved to the character's build at
+//! once (unless a plan is open: it joins the plan), and every PoB number
+//! in the app follows it.
+//!
+//! The window asks; the app does: [`PobConfig::take_asks`] are the
+//! helper's jobs, [`PobConfig::take_sets`] the options set, and the
+//! answers come back through [`PobConfig::answered`].
+
+use eframe::egui::{self, Color32, RichText, Ui};
+use pricer_core::pob::Change;
+use pricer_core::pob_config::{ConfigInfo, ConfigOption};
+use serde_json::{Value, json};
+
+use super::panel::{BAD, MUTED};
+use crate::pob_calc::{TraderAnswer, TraderAsk};
+
+pub const WINDOW_TITLE: &str = "Configuration";
+
+/// The bit set in the id of this window's helper jobs (with
+/// [`crate::pob_calc::TRADER`], so none replaces another's).
+pub const POB_CONFIG: u64 = 1 << 56;
+
+/// An option set away from its default (PoB's blue border).
+const SET: Color32 = Color32::from_rgb(115, 147, 179);
+
+pub struct PobConfig {
+    pub open: bool,
+    info: Option<Result<ConfigInfo, String>>,
+    asking: Option<u64>,
+    next: u64,
+    asks: Vec<(u64, TraderAsk)>,
+    /// Options set in the window, for the app to send.
+    sets: Vec<Change>,
+    /// Options sent and not yet answered.
+    pub setting: usize,
+    /// The last set that failed.
+    pub failed: Option<String>,
+    pub problem: Option<String>,
+    stale: bool,
+    skill: Option<String>,
+    pub picked_skill: Option<String>,
+    pub whose: Option<String>,
+    pub mismatch: Option<String>,
+    /// Only options whose label holds this (PoB's search box).
+    find: String,
+}
+
+impl PobConfig {
+    pub fn new() -> PobConfig {
+        PobConfig {
+            open: false,
+            info: None,
+            asking: None,
+            next: 0,
+            asks: Vec::new(),
+            sets: Vec::new(),
+            setting: 0,
+            failed: None,
+            problem: None,
+            stale: false,
+            skill: None,
+            picked_skill: None,
+            whose: None,
+            mismatch: None,
+            find: String::new(),
+        }
+    }
+
+    pub fn configure(&mut self, config: &pricer_core::Config) {
+        let skill = config.pob_skill.trim().to_owned();
+        if self.skill.as_ref().is_some_and(|s| *s != skill) {
+            self.build_changed();
+        }
+        self.skill = Some(skill);
+    }
+
+    pub fn refresh(&mut self) {
+        if self.asking.is_some() {
+            return;
+        }
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | POB_CONFIG | self.next;
+        self.asking = Some(id);
+        self.asks.push((id, TraderAsk::Config));
+    }
+
+    pub fn wants_info(&self) -> bool {
+        self.info.is_none() && self.asking.is_none() && self.problem.is_none()
+    }
+
+    /// The build was saved, switched, or its plan changed. The old
+    /// options stay shown until the new ones come.
+    pub fn build_changed(&mut self) {
+        self.stale = self.asking.is_some();
+        if self.open {
+            self.refresh();
+        } else {
+            self.info = None;
+        }
+    }
+
+    pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
+        std::mem::take(&mut self.asks)
+    }
+
+    pub fn take_sets(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.sets)
+    }
+
+    /// An option set was done (or wasn't).
+    pub fn set_answered(&mut self, answer: &Result<TraderAnswer, String>) {
+        self.setting = self.setting.saturating_sub(1);
+        self.failed = answer.as_ref().err().cloned();
+    }
+
+    pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if self.asking != Some(id) {
+            return;
+        }
+        self.asking = None;
+        if std::mem::take(&mut self.stale) {
+            if self.open {
+                self.refresh();
+            }
+            return;
+        }
+        self.info = Some(match answer {
+            Ok(TraderAnswer::Config(info)) => Ok(info),
+            Ok(other) => Err(format!("unexpected answer {other:?}")),
+            Err(e) => Err(e),
+        });
+    }
+
+    pub fn settled(&self) -> bool {
+        self.asking.is_none()
+            && self.asks.is_empty()
+            && self.sets.is_empty()
+            && self.setting == 0
+            && !(self.open && self.info.is_none() && self.problem.is_none())
+    }
+
+    /// The window's state, for the harness: each section's options by
+    /// their var, as their value reads; the ones set away from default.
+    pub fn state(&self) -> Value {
+        let mut v = json!({
+            "open": self.open,
+            "find": self.find,
+            "asking": self.asking.is_some(),
+            "setting": self.setting,
+            "failed": self.failed,
+            "problem": self.problem,
+            "whose": self.whose,
+            "mismatch": self.mismatch,
+        });
+        match &self.info {
+            Some(Ok(info)) => {
+                let mut sections = serde_json::Map::new();
+                let mut changed = Vec::new();
+                for s in &info.sections {
+                    let mut options = serde_json::Map::new();
+                    for o in &s.options {
+                        options.insert(o.var.clone(), json!(o.shown()));
+                        if o.changed() {
+                            changed.push(o.var.clone());
+                        }
+                    }
+                    sections.insert(s.section.clone(), Value::Object(options));
+                }
+                v["skill"] = json!(info.build.main_name());
+                v["planned"] = json!(info.edits.unsaved);
+                v["sections"] = Value::Object(sections);
+                v["changed"] = json!(changed);
+            }
+            Some(Err(e)) => v["error"] = json!(e),
+            None => {}
+        }
+        v
+    }
+}
+
+pub const MIN_SIZE: [f32; 2] = [380.0, 300.0];
+
+pub fn window(ctx: &egui::Context, c: &mut PobConfig) -> Option<super::title_bar::Hold> {
+    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
+        .with_title(WINDOW_TITLE)
+        .with_always_on_top()
+        // The game keeps the keyboard.
+        .with_active(false)
+        .with_inner_size([460.0, 820.0])
+        .with_min_inner_size(MIN_SIZE);
+    let ((), hold) = super::title_bar::app_moved(ctx, || {
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("pob_config"),
+            builder,
+            |ui, _class| {
+                if super::title_bar::show(ui, WINDOW_TITLE)
+                    || ui.ctx().input(|i| i.viewport().close_requested())
+                {
+                    c.open = false;
+                    return;
+                }
+                egui::CentralPanel::default().show(ui, |ui| {
+                    super::look::across(ui, |ui| contents(ui, c, f32::INFINITY))
+                });
+                super::title_bar::resize_edges(ui);
+            },
+        )
+    });
+    hold
+}
+
+/// One option's row: its label (PoB's tooltip on hover), its control, and
+/// a reset when it's set away from its default. The new value, if set.
+fn option_row(ui: &mut Ui, o: &ConfigOption) -> Option<Option<Value>> {
+    let mut set = None;
+    let colour = if o.unused {
+        BAD
+    } else if o.changed() {
+        SET
+    } else {
+        ui.visuals().text_color()
+    };
+    let mut label = ui.label(RichText::new(&o.label).color(colour));
+    if let Some(tip) = &o.tooltip {
+        label = label.on_hover_text(tip);
+    }
+    if o.unused {
+        label.on_hover_text("Set, though Path of Building says it doesn't apply to your build now");
+    }
+    ui.horizontal(|ui| {
+        match o.kind.as_str() {
+            "check" => {
+                let mut on = o.on();
+                let r = ui.checkbox(&mut on, "");
+                // Named by its option, for screen readers and the harness.
+                r.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &o.label)
+                });
+                if r.changed() {
+                    set = Some(Some(json!(on)));
+                }
+            }
+            "list" => {
+                let choices = o.list.as_deref().unwrap_or_default();
+                egui::ComboBox::from_id_salt(("pob-config", &o.var))
+                    .selected_text(o.shown())
+                    .height(400.0)
+                    .show_ui(ui, |ui| {
+                        let now = o.current();
+                        for choice in choices {
+                            let on = now.is_some_and(|v| *v == choice.val)
+                                || now.and_then(Value::as_f64).is_some_and(|x| {
+                                    choice.val.as_f64().is_some_and(|y| (x - y).abs() < 1e-9)
+                                });
+                            if ui.selectable_label(on, &choice.label).clicked() && !on {
+                                set = Some(Some(choice.val.clone()));
+                            }
+                        }
+                    });
+            }
+            "count" | "integer" | "countAllowZero" | "float" => {
+                let id = ui.make_persistent_id(("pob-config-number", &o.var));
+                // The number being dragged, sent once let go.
+                let mut n: f64 = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| o.number());
+                let float = o.kind == "float";
+                let mut drag = egui::DragValue::new(&mut n).speed(if float { 0.1 } else { 1.0 });
+                if !float {
+                    drag = drag.max_decimals(0);
+                }
+                if matches!(o.kind.as_str(), "count" | "countAllowZero") {
+                    drag = drag.range(0.0..=f64::MAX);
+                }
+                let r = ui.add(drag);
+                if r.dragged() || r.has_focus() {
+                    ui.data_mut(|d| d.insert_temp(id, n));
+                }
+                if r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged()) {
+                    ui.data_mut(|d| d.remove::<f64>(id));
+                    if (n - o.number()).abs() > 1e-9 {
+                        set = Some(Some(if float {
+                            json!(n)
+                        } else {
+                            json!(n.round() as i64)
+                        }));
+                    }
+                }
+                for (text, step) in [("-", -1.0), ("+", 1.0)] {
+                    if ui.small_button(text).clicked() {
+                        let mut v = o.number() + step;
+                        if matches!(o.kind.as_str(), "count" | "countAllowZero") {
+                            v = v.max(0.0);
+                        }
+                        set = Some(Some(if float {
+                            json!(v)
+                        } else {
+                            json!(v.round() as i64)
+                        }));
+                    }
+                }
+            }
+            _ => {
+                ui.label(RichText::new(o.shown()).color(MUTED))
+                    .on_hover_text("Change this one in Path of Building");
+            }
+        }
+        if o.changed()
+            && ui
+                .small_button("Reset")
+                .on_hover_text("Back to Path of Building's default")
+                .clicked()
+        {
+            set = Some(None);
+        }
+    });
+    set
+}
+
+pub fn contents(ui: &mut Ui, c: &mut PobConfig, height: f32) {
+    if let Some(problem) = &c.problem {
+        ui.colored_label(BAD, problem);
+        return;
+    }
+    let working = c.asking.is_some() || c.setting > 0;
+    let info = match &c.info {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Path of Building is reading your build's configuration...");
+            });
+            return;
+        }
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+            if ui.button("Try again").clicked() {
+                c.info = None;
+                c.refresh();
+            }
+            return;
+        }
+        Some(Ok(info)) => info,
+    };
+    ui.horizontal_wrapped(|ui| {
+        if let Some(whose) = &c.whose {
+            ui.label(
+                RichText::new(format!("Path of Building's configuration for {whose}."))
+                    .color(MUTED),
+            );
+        }
+        if working {
+            ui.spinner();
+        }
+    });
+    if let Some(m) = &c.mismatch {
+        ui.colored_label(BAD, m);
+    }
+    ui.label(
+        RichText::new(if info.edits.unsaved {
+            "A plan is open: options set here join it (saved with it, or dropped with it)."
+        } else {
+            "Options set here are saved to your build at once, and every Path of Building \
+             number in the app follows them."
+        })
+        .small()
+        .color(MUTED),
+    );
+    if let Some(e) = &c.failed {
+        ui.colored_label(BAD, format!("Not set: {e}"));
+    }
+    if let Some(skill) = super::panel::skill_picker(ui, &info.build) {
+        c.picked_skill = Some(skill);
+    }
+    ui.horizontal(|ui| {
+        ui.label("Find:");
+        ui.add(
+            egui::TextEdit::singleline(&mut c.find)
+                .hint_text("an option, e.g. blinded")
+                .desired_width(200.0),
+        );
+        if !c.find.is_empty() && ui.small_button("Clear").clicked() {
+            c.find.clear();
+        }
+    });
+    super::look::separator(ui);
+    let find = c.find.trim().to_lowercase();
+    let mut sets = Vec::new();
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for s in &info.sections {
+                let options: Vec<&ConfigOption> = s
+                    .options
+                    .iter()
+                    .filter(|o| find.is_empty() || o.label.to_lowercase().contains(&find))
+                    .collect();
+                if options.is_empty() {
+                    continue;
+                }
+                let changed = s.options.iter().filter(|o| o.changed()).count();
+                let title = if changed > 0 {
+                    format!("{} ({changed} set)", s.section)
+                } else {
+                    s.section.clone()
+                };
+                egui::CollapsingHeader::new(RichText::new(title).strong())
+                    .id_salt(("pob-config-section", &s.section))
+                    .default_open(s.col != Some(3))
+                    .open((!find.is_empty()).then_some(true))
+                    .show(ui, |ui| {
+                        egui::Grid::new(("pob-config-grid", &s.section))
+                            .num_columns(2)
+                            .spacing([10.0, 3.0])
+                            .striped(true)
+                            .show(ui, |ui| {
+                                for o in options {
+                                    if let Some(value) = option_row(ui, o) {
+                                        sets.push(Change::Config {
+                                            var: o.var.clone(),
+                                            value,
+                                        });
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                    });
+            }
+        });
+    if !sets.is_empty() {
+        c.failed = None;
+        c.sets.extend(sets);
+    }
+}

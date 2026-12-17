@@ -994,6 +994,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] On your own character: the boxes and numbers match PoB's Calcs tab
       for the same skill, and hovering a few numbers matches PoB's hover.
 
+### Configuration window (PoB's Configuration tab)
+
+- [ ] (Harness, `pob_config`) On the fixture build with a plan open:
+      "Find" with "blind" shows "Is the enemy Blinded?"; ticking it joins
+      the plan, shows "Effect of Blind", and dropping the plan unticks it.
+      Needs PoB.
+- [ ] On your own character: the sections and options match PoB's
+      Configuration tab for the same skill; ticking "Is the enemy
+      Poisoned?" (or Blinded) changes the DPS on the Character window as
+      it does in PoB, and the tick is still there after a restart and
+      after switching characters and back (each keeps their own).
+
 ### Support gems (the skill gem planner)
 
 - [ ] In game: the Support gems and Next passives windows move by their
