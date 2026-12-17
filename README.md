@@ -935,8 +935,11 @@ idol PoB allows, in the sockets your gear has), flasks and charms (PoB's
 unique ones in their slots, as many charms as your belt allows, each counted
 as kept up: its slot ticked active, as PoB's own tick does, since PoB
 has no uptime) and passives
-(points to spend, PoB's count of your unspent ones to start with, and
-passives it may refund to spend elsewhere). Each step takes the change
+(points to spend, PoB's count of your unspent ones to start with;
+"Passives it may swap out": your allocated passives it may refund to take
+better ones instead, all of them to start with; the weakest go first, swaps keep
+coming while they gain, and the tree view lists them under "Refund").
+Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
 it), nor may your mana run out sooner while attacking nonstop with the

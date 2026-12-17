@@ -2297,6 +2297,77 @@ mod tests {
         assert!(stopped && done.stopped, "{:?}", done.notes);
     }
 
+    /// Swaps: on a tree spent badly (passives far from the skill's
+    /// damage), passives only, no points to spend, refunds allowed: it
+    /// proposes refunds and passives instead, more than one swap, and the
+    /// plan gives what it said.
+    #[test]
+    #[ignore]
+    fn the_optimizer_swaps_passives() {
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&build).unwrap();
+        let only_passives = OptimizeRequest {
+            gems: false,
+            items: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            ..OptimizeRequest::default()
+        };
+        // A tree spent for defence first.
+        let defence = calc
+            .optimize(
+                &OptimizeRequest {
+                    goal: "defence".into(),
+                    points: 20,
+                    respec: 0,
+                    ..only_passives.clone()
+                },
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        for change in defence.changes() {
+            calc.edit(&change, None).unwrap();
+        }
+        let before = calc.optimize_facts(None).unwrap().build.dps.unwrap();
+        // Every allocated passive may go, as the window starts it.
+        let used = calc.optimize_facts(None).unwrap().used_points.unwrap();
+        assert!(used >= 15, "{used}");
+        let ask = OptimizeRequest {
+            points: 0,
+            respec: used,
+            ..only_passives.clone()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        let refunds = info.moves.iter().filter(|m| m.kind == "respec").count();
+        let taken = info.moves.iter().filter(|m| m.kind == "passive").count();
+        assert!(
+            refunds >= 2 && taken >= 2,
+            "{refunds} refunds, {taken} taken"
+        );
+        assert!(refunds as u32 <= used);
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        assert!(after > before, "{after} vs {before}");
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, None).unwrap());
+        }
+        let planned = last.unwrap().build.dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+    }
+
     /// The optimizer's anoints on PoB's own source: with recipes for every
     /// notable, it anoints the amulet worn, and the edit it gives makes the
     /// same numbers in the plan.

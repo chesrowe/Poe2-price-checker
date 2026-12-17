@@ -88,7 +88,7 @@ impl Default for OptimizeRequest {
             flasks: true,
             passives: true,
             points: 0,
-            respec: 0,
+            respec: 10,
             keep: 0.9,
             keep_resists: true,
             keep_speed: true,
@@ -617,6 +617,7 @@ mod tests {
         assert_eq!(r.keep_guards(), None);
         r.gems = false;
         r.items = false;
+        r.respec = 0;
         assert!(r.searches_anything(), "anoints are still searched");
         r.anoints = false;
         r.jewels = false;

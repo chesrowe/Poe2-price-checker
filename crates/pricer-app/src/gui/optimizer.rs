@@ -360,6 +360,9 @@ impl Optimizer {
             && self.points_from.as_ref() != Some(build)
         {
             self.ask.points = info.spare_points.unwrap_or(0);
+            // Every allocated passive may be swapped out: the search keeps
+            // a swap only when it gains.
+            self.ask.respec = info.used_points.unwrap_or(self.ask.respec);
             self.points_from = Some(build.clone());
         }
     }
@@ -582,8 +585,26 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
                 }
             });
             ui.horizontal(|ui| {
-                ui.label("Passives it may refund");
-                ui.add(egui::DragValue::new(&mut o.ask.respec).range(0..=60));
+                ui.label("Passives it may swap out");
+                ui.add(egui::DragValue::new(&mut o.ask.respec).range(0..=200))
+                    .on_hover_text(
+                        "Your allocated passives it may refund to take better ones instead \
+                         (the weakest first; a swap is kept only if it gains)",
+                    );
+                if let Some(used) = facts.used_points {
+                    ui.label(
+                        RichText::new(format!("(of {used} allocated)"))
+                            .small()
+                            .color(MUTED),
+                    );
+                }
+                if o.ask.points > 0 {
+                    ui.label(
+                        RichText::new("(set Points to spend to 0 for swaps alone)")
+                            .small()
+                            .color(MUTED),
+                    );
+                }
             });
         }
         if o.ask.items {

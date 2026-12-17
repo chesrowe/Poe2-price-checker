@@ -4014,8 +4014,12 @@ function ops.optimize(req)
 		if points > 0 and spend(points, depth_cap) > 0 then improved = true end
 		-- Refund the passives that give least, spend the points again, and
 		-- keep it only if the build comes out ahead; fewer if not.
+		-- Swaps keep coming while they gain (each batch as big as the last
+		-- that worked), up to `respec` passives refunded in all.
 		local n = respec
-		while n > 0 and not time_up() do
+		local swapped = 0
+		while n > 0 and swapped < respec and not time_up() do
+			n = math.min(n, respec - swapped)
 			local snapshot = spec:CreateUndoState()
 			local before_score, before_out, before_moves = current_score, current, #moves
 			local refunded = 0
@@ -4055,14 +4059,15 @@ function ops.optimize(req)
 					if drop[i] then table.remove(moves, i) end
 				end
 				improved = true
+				swapped = swapped + refunded
 				committed()
-				break
+			else
+				spec:RestoreUndoState(snapshot)
+				spec:BuildAllDependsAndPaths()
+				for i = #moves, before_moves + 1, -1 do moves[i] = nil end
+				current, current_score = before_out, before_score
+				n = math.floor(n / 2)
 			end
-			spec:RestoreUndoState(snapshot)
-			spec:BuildAllDependsAndPaths()
-			for i = #moves, before_moves + 1, -1 do moves[i] = nil end
-			current, current_score = before_out, before_score
-			n = math.floor(n / 2)
 		end
 		return improved
 	end
