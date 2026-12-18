@@ -4767,12 +4767,91 @@ function ops.optimize(req)
 
 	-- The passive tree: points spent where they gain most per point.
 	local respecing = false
+	-- Each passive move's nodes (its own and the path's), by move.
+	local passive_taken = setmetatable({}, { __mode = "k" })
+	-- A kept respec batch, worked out again row by row from where it
+	-- started (Ches, 2026-12-18: "Allocate Ambush Damage" showed +13,580,
+	-- +184% of start, for a passive worth +10%). While the search swaps,
+	-- it refunds passives first, so the score drops (to 7,482 from 9,165
+	-- in one run), and then each passive bought gains from that low
+	-- point; a path through refunded passives ("+3 on the way") buys them
+	-- back too, inside that row, while their refund rows stay. The window
+	-- adds rows up from where each starts (step_gains), so a row bought
+	-- through refunds carried their whole value.
+	-- So: refunds bought back (as a row's node or on a path) aren't
+	-- changes at all and go; the rest of the batch is worked out again
+	-- from the tree before the batch, in order: the refunds that stand
+	-- first, then each passive with the nodes it took that the tree
+	-- before didn't have. Each row's gain is then its own; the last ends
+	-- where the search stands (the same tree), so the total is unchanged.
+	local function restate_respec(snapshot, before_out, from)
+		local after_state = spec:CreateUndoState()
+		local rows = {}
+		for i = from, #moves do rows[#rows + 1] = moves[i] end
+		local kept_rows = {}
+		for _, m in ipairs(rows) do
+			local c = m.change
+			local node = c.kind == "dealloc" and spec.nodes[tonumber(c.node)]
+			-- A refund whose passive is allocated at the end: bought back.
+			if not (node and node.alloc) then kept_rows[#kept_rows + 1] = m end
+		end
+		spec:RestoreUndoState(snapshot)
+		spec:BuildAllDependsAndPaths()
+		local remove, add = {}, {}
+		local prev = before_out
+		local ok = pcall(function()
+			-- Refunds first: the batch made them before buying anything.
+			local ordered = {}
+			for _, m in ipairs(kept_rows) do
+				if m.change.kind == "dealloc" then ordered[#ordered + 1] = m end
+			end
+			for _, m in ipairs(kept_rows) do
+				if m.change.kind ~= "dealloc" then ordered[#ordered + 1] = m end
+			end
+			for _, m in ipairs(ordered) do
+				local c = m.change
+				if c.kind == "dealloc" then
+					remove[spec.nodes[tonumber(c.node)]] = true
+				else
+					local extra = 0
+					for n in pairs(passive_taken[m] or {}) do
+						-- Already in the tree before the batch (a refund
+						-- bought back on the way): not part of this move.
+						if not n.alloc and not add[n] then
+							add[n] = true
+							if tonumber(n.id) ~= tonumber(c.node) then extra = extra + 1 end
+						end
+					end
+					local node = spec.nodes[tonumber(c.node)]
+					local name = node and node.dn or "?"
+					m.text = string.format("Allocate %s%s", name,
+						extra > 0 and string.format(" (+%d on the way)", extra) or "")
+				end
+				local output = calc({ addNodes = add, removeNodes = remove })
+				if not output then error("no output", 0) end
+				m.gain = gain_text(prev, output)
+				m.score_after = score(output)
+				prev = output
+			end
+		end)
+		spec:RestoreUndoState(after_state)
+		spec:BuildAllDependsAndPaths()
+		if not ok then return end
+		for i = #moves, from, -1 do moves[i] = nil end
+		-- Back in the order worked out: refunds, then passives.
+		for _, m in ipairs(kept_rows) do
+			if m.change.kind == "dealloc" then moves[#moves + 1] = m end
+		end
+		for _, m in ipairs(kept_rows) do
+			if m.change.kind ~= "dealloc" then moves[#moves + 1] = m end
+		end
+	end
 	local function spend(points, depth_cap)
 		local spent = 0
 		while spent < points and not time_up() do
 			local left = points - spent
 			local depth = math.min(left, depth_cap)
-			local best, best_out, best_gain, best_cost
+			local best, best_out, best_gain, best_cost, best_set
 			for id, node in pairs(spec.nodes) do
 				if time_up() then break end
 				local path = node.path
@@ -4789,7 +4868,7 @@ function ops.optimize(req)
 							local gain = (score(output) - current_score) / cost
 							if gain > 1e-9 * math.max(1, math.abs(current_score))
 								and (not best_gain or gain > best_gain) then
-								best, best_out, best_gain, best_cost = node, output, gain, cost
+								best, best_out, best_gain, best_cost, best_set = node, output, gain, cost, set
 							end
 						end
 					end
@@ -4802,6 +4881,10 @@ function ops.optimize(req)
 			local via = best_cost > 1 and string.format(" (+%d on the way)", best_cost - 1) or ""
 			record("passive", string.format("Allocate %s%s", best.dn or "?", via),
 				{ kind = "alloc", node = tonumber(best.id) or best.id }, best_out, respecing)
+			-- The nodes this move took (the node and its path): a kept
+			-- respec batch works each row out again from them (see
+			-- restate_respec).
+			passive_taken[moves[#moves]] = best_set
 			spent = spent + best_cost
 		end
 		return spent
@@ -4953,6 +5036,8 @@ function ops.optimize(req)
 				for i = #moves, before_moves + 1, -1 do
 					if drop[i] then table.remove(moves, i) end
 				end
+				-- Each row's gain its own, not from the refunds' low point.
+				restate_respec(snapshot, before_out, before_moves + 1)
 				improved = true
 				respec = respec - refunded
 				committed()
