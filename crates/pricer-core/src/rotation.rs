@@ -874,6 +874,83 @@ pub struct Reinflict {
     pub seconds: f64,
 }
 
+/// Glory (the app's `glory` patch to PoB): what a step's skill needs and
+/// builds, and what one use of it does that builds Glory for any Glory
+/// skill. PoB has no Glory; the patch reads the skills' Glory stats.
+///
+/// Why the rotation counts it itself rather than taking PoB's (patched)
+/// speed: a Glory skill's Glory comes from the OTHER steps too (Zerphi's
+/// Infamy from Life any skill spends; a Banner from every attack hit),
+/// which PoB, working out one skill at a time, can't see.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GloryFacts {
+    /// Glory the skill needs before it can be used (none: not a Glory skill).
+    pub required: Option<f64>,
+    /// Glory a use spends on average (less than `required` with a chance
+    /// not to spend it).
+    pub spent: Option<f64>,
+    /// Glory per event as a share of the hit enemy's Power (0.5: half):
+    /// by source (`attack_hit`, `hit`, `chaos_hit`, `elemental_hit`,
+    /// `ignite`...).
+    #[serde(deserialize_with = "crate::passives::map_or_empty_list")]
+    pub power_share: BTreeMap<String, f64>,
+    /// Glory per event, flat (`ignite`, `shock`...).
+    #[serde(deserialize_with = "crate::passives::map_or_empty_list")]
+    pub flat: BTreeMap<String, f64>,
+    /// Glory as a share of something spent or gained (`life`: 0.05 is 5%
+    /// of the Life spent on skills).
+    #[serde(deserialize_with = "crate::passives::map_or_empty_list")]
+    pub share: BTreeMap<String, f64>,
+    /// Sources the rotation can't count (heavy stuns, armour breaks,
+    /// kills...): the skill is then played as always having its Glory,
+    /// as PoB has it, rather than never.
+    pub not_modelled: Vec<String>,
+    /// One use: the kinds of hit it deals (`hit`, `attack_hit`,
+    /// `chaos_hit`, `elemental_hit`), the Life it spends, the ignites and
+    /// shocks it inflicts per hit (0 to 1), and the main enemy's Power.
+    pub hits: Vec<String>,
+    pub life_spent: f64,
+    pub ignites: f64,
+    pub shocks: f64,
+    pub enemy_power: f64,
+}
+
+impl GloryFacts {
+    /// The Glory it needs, if the rotation plays its Glory out.
+    fn needs(&self) -> Option<f64> {
+        self.required
+            .filter(|r| *r > 0.0 && self.not_modelled.is_empty())
+    }
+
+    /// Glory this skill gains from one use of a skill doing `by`: from the
+    /// Life it spends, and from one enemy of Power `power` it hits.
+    fn gain_from_life(&self, by: &GloryFacts) -> f64 {
+        self.share.get("life").copied().unwrap_or(0.0) * by.life_spent.max(0.0)
+    }
+    fn gain_from_enemy(&self, by: &GloryFacts, power: f64) -> f64 {
+        let mut g = 0.0;
+        for kind in &by.hits {
+            g += self.power_share.get(kind).copied().unwrap_or(0.0) * power;
+        }
+        // Ailments only land on a hit: `by.hits` empty means none.
+        if !by.hits.is_empty() {
+            g += by.ignites
+                * (self.power_share.get("ignite").copied().unwrap_or(0.0) * power
+                    + self.flat.get("ignite").copied().unwrap_or(0.0));
+            g += by.shocks * self.flat.get("shock").copied().unwrap_or(0.0);
+        }
+        g
+    }
+}
+
+/// A Glory skill gains Glory from the same monster at most once every
+/// half second (poe2db's Monster Power page, 2026-12-18).
+const GLORY_PER_ENEMY_SECONDS: f64 = 0.5;
+/// The Power of the pack's other enemies: normal monsters. Only the main
+/// target's Power is the build's (its Configuration: a boss 20, a rare 5).
+const PACK_ENEMY_POWER: f64 = 1.0;
+
 /// PoB's numbers for one step's skill under one variant's settings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -894,6 +971,8 @@ pub struct StepNumbers {
     pub melee: bool,
     /// A projectile attack: its hits count for [`HIT_PROJECTILE_RECENTLY`].
     pub projectile: bool,
+    /// Its Glory (the `glory` patch); none with the patch off.
+    pub glory: Option<GloryFacts>,
 }
 
 /// PoB's answer for one step: its numbers for each variant asked.
@@ -1323,6 +1402,15 @@ struct Play<'a> {
     ailments_landed: Vec<(f64, f64)>,
     /// When a projectile attack last hit.
     last_projectile_hit: f64,
+    /// Each Glory skill (by its step key) the rotation plays out: what it
+    /// needs and builds, and the Glory it has now.
+    glory_skills: BTreeMap<String, GloryFacts>,
+    glory: BTreeMap<String, f64>,
+    /// When each Glory skill last gained Glory from each enemy (the half
+    /// second rule).
+    glory_from_enemy: BTreeMap<(String, usize), f64>,
+    /// Each step's uses left out for want of Glory.
+    skipped: Vec<u32>,
 }
 
 impl Play<'_> {
@@ -1380,6 +1468,58 @@ impl Play<'_> {
                 after_attack,
                 by_use: this,
             });
+        }
+    }
+
+    /// Whether step `i`'s skill lacks the Glory to be used now.
+    fn glory_short(&self, i: usize) -> bool {
+        let key = step_key(&self.steps[i]);
+        match self.glory_skills.get(&key).and_then(|g| g.needs()) {
+            Some(need) => self.glory.get(&key).copied().unwrap_or(0.0) + 1e-9 < need,
+            None => false,
+        }
+    }
+
+    /// A use of step `i` (numbers `n`, reaching `reach` enemies, now): its
+    /// own skill spends its Glory, then what the use does feeds every
+    /// Glory skill (its own too: Meginord's Pride builds from the
+    /// supported skill's own hits). A pool never goes past what its skill
+    /// needs (the game's maximum Glory; "maximum Glory is double" lines
+    /// aren't counted).
+    fn spend_and_build_glory(&mut self, i: usize, n: &StepNumbers, reach: usize, now: f64) {
+        if self.glory_skills.is_empty() {
+            return;
+        }
+        let own = step_key(&self.steps[i]);
+        if let Some(g) = self.glory_skills.get(&own) {
+            let spent = g.spent.or(g.required).unwrap_or(0.0);
+            let pool = self.glory.entry(own).or_insert(0.0);
+            *pool = (*pool - spent).max(0.0);
+        }
+        let Some(by) = n.glory.as_ref() else { return };
+        let keys: Vec<String> = self.glory_skills.keys().cloned().collect();
+        for key in keys {
+            let g = &self.glory_skills[&key];
+            let need = g.needs().unwrap_or(0.0);
+            let mut gain = g.gain_from_life(by);
+            for k in 0..reach {
+                let power = if k == 0 {
+                    by.enemy_power.max(0.0)
+                } else {
+                    PACK_ENEMY_POWER
+                };
+                let from = g.gain_from_enemy(by, power);
+                if from <= 0.0 {
+                    continue;
+                }
+                let last = self.glory_from_enemy.get(&(key.clone(), k)).copied();
+                if last.is_none_or(|at| now - at >= GLORY_PER_ENEMY_SECONDS - 1e-9) {
+                    gain += from;
+                    self.glory_from_enemy.insert((key.clone(), k), now);
+                }
+            }
+            let pool = self.glory.entry(key).or_insert(0.0);
+            *pool = (*pool + gain).min(need);
         }
     }
 
@@ -1466,6 +1606,7 @@ impl Play<'_> {
                 e.turn_necrotic(now);
             }
         }
+        self.spend_and_build_glory(i, n, reach, now);
         // Only the last 8 seconds' uses count (a long play-out would keep
         // thousands otherwise).
         self.ailments_landed
@@ -1530,6 +1671,12 @@ impl Play<'_> {
     /// used (if it takes time and is itself ready), else the time waits.
     fn next(&mut self, i: usize, filler: Option<usize>) {
         self.until_ready(i, filler);
+        // Still short of Glory (nothing filled it): the step is left out
+        // this time, as a player can't use it, and the rotation goes on.
+        if self.glory_short(i) {
+            self.skipped[i] += 1;
+            return;
+        }
         self.use_step(i);
     }
 
@@ -1539,13 +1686,30 @@ impl Play<'_> {
             filler.filter(|&f| f != i && step_key(&self.steps[f]) != step_key(&self.steps[i]))
         {
             let takes = use_time(&self.numbers[f].variants[0], &self.steps[f]) > 0.0;
-            while takes && self.ready_at(i) > self.now && self.ready_at(f) <= self.now {
+            // The filler also builds Glory for a step short of it, but only
+            // while it does (it may build none) and at most so many uses:
+            // a step whose Glory never comes is then left out (see next).
+            let mut fills = 0;
+            while takes
+                && (self.ready_at(i) > self.now || self.glory_short(i))
+                && self.ready_at(f) <= self.now
+                && !self.glory_short(f)
+                && fills < 1000
+            {
                 let before = self.now;
+                let key = step_key(&self.steps[i]);
+                let had = self.glory.get(&key).copied().unwrap_or(0.0);
+                let waiting = self.ready_at(i) > self.now;
                 self.use_step(f);
+                fills += 1;
                 // Under the settings it was used with, it took no time
                 // (PoB had none for them): it fills nothing, the rest is
                 // waited out.
                 if self.now <= before {
+                    break;
+                }
+                // Used only for Glory, and it built none: stop.
+                if !waiting && self.glory.get(&key).copied().unwrap_or(0.0) <= had + 1e-12 {
                     break;
                 }
             }
@@ -1696,6 +1860,10 @@ pub fn simulate_with(
         empowered: vec![0; triggered.len()],
         ailments_landed: Vec::new(),
         last_projectile_hit: f64::NEG_INFINITY,
+        glory_skills: glory_skills(steps, numbers),
+        glory: BTreeMap::new(),
+        glory_from_enemy: BTreeMap::new(),
+        skipped: vec![0; steps.len()],
     };
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
@@ -1707,12 +1875,21 @@ pub fn simulate_with(
     // A cycle starts when its first step is used: the wait for that
     // step's cooldown (or the filler) belongs to the cycle before.
     while (cycles < 6 || play.now < 90.0) && cycles < 1000 {
+        let cycle_began = play.now;
         for (i, step) in steps[..cycle].iter().enumerate() {
             for _ in 0..step.times.max(1) {
                 play.next(i, filler);
             }
         }
         play.until_ready(0, filler);
+        // Every step that takes time was left out for want of Glory:
+        // nothing more can happen (the span check below says so).
+        if play.now <= cycle_began {
+            cycles += 1;
+            cycle_starts.push(play.now);
+            marks.push(play.mark());
+            break;
+        }
         cycles += 1;
         cycle_starts.push(play.now);
         marks.push(play.mark());
@@ -1819,6 +1996,40 @@ pub fn simulate_with(
             result.waiting
         ));
     }
+    for (i, step) in steps.iter().enumerate() {
+        let skipped = play.skipped[i];
+        if skipped > 0 {
+            let need = play
+                .glory_skills
+                .get(&step_key(step))
+                .and_then(|g| g.needs())
+                .unwrap_or(0.0);
+            let tried = skipped + play.uses[i];
+            // Never used: nothing builds its Glory (Zerphi's Infamy on a
+            // Mana skill); else not as fast as the rotation would use it.
+            let why = if play.uses[i] == 0 {
+                "nothing in the rotation builds it"
+            } else {
+                "the rotation doesn't build it that fast"
+            };
+            result.notes.push(format!(
+                "{} was left out {skipped} of {tried} times: it needs {need:.0} Glory and {why}.",
+                step.skill
+            ));
+        }
+    }
+    for (step, answer) in steps.iter().zip(numbers) {
+        let g = answer.variants[0].glory.as_ref();
+        if let Some(g) =
+            g.filter(|g| g.required.is_some_and(|r| r > 0.0) && !g.not_modelled.is_empty())
+        {
+            let what = g.not_modelled.join(", ").replace('_', " ");
+            result.notes.push(format!(
+                "{} builds its Glory from {what}, which the rotation doesn't count: it's used as if its Glory were always there.",
+                step.skill
+            ));
+        }
+    }
     if pack == 1 {
         result.pack_dps = result.dps;
     }
@@ -1836,6 +2047,22 @@ pub fn simulate_with(
         }
     }
     Ok(result)
+}
+
+/// The rotation's Glory skills (each step's skill that needs Glory, by
+/// its step key: steps of one skill share one pool, as they share a
+/// cooldown). Read from each step's first variant: a skill's Glory stats
+/// don't change with the step's settings.
+fn glory_skills(steps: &[Step], numbers: &[StepAnswer]) -> BTreeMap<String, GloryFacts> {
+    let mut out = BTreeMap::new();
+    for (step, answer) in steps.iter().zip(numbers) {
+        if let Some(g) = answer.variants.first().and_then(|v| v.glory.as_ref())
+            && g.needs().is_some()
+        {
+            out.entry(step_key(step)).or_insert_with(|| g.clone());
+        }
+    }
+    out
 }
 
 /// Steps of one skill share its cooldown.
@@ -1890,7 +2117,148 @@ mod tests {
             one_regular_poison: false,
             melee: false,
             projectile: false,
+            glory: None,
         }
+    }
+
+    /// A step's numbers with Glory: what it needs (0: not a Glory skill),
+    /// the share of Life spent it turns into Glory, the share of an
+    /// enemy's Power per attack hit, and what one use does.
+    fn glory(
+        use_time: f64,
+        hit: f64,
+        required: f64,
+        life_share: f64,
+        attack_hit_share: f64,
+        life_spent: f64,
+    ) -> StepNumbers {
+        let mut share = BTreeMap::new();
+        if life_share > 0.0 {
+            share.insert("life".to_string(), life_share);
+        }
+        let mut power_share = BTreeMap::new();
+        if attack_hit_share > 0.0 {
+            power_share.insert("attack_hit".to_string(), attack_hit_share);
+        }
+        StepNumbers {
+            glory: Some(GloryFacts {
+                required: (required > 0.0).then_some(required),
+                spent: (required > 0.0).then_some(required),
+                share,
+                power_share,
+                hits: vec!["hit".into(), "attack_hit".into()],
+                life_spent,
+                enemy_power: 20.0,
+                ..GloryFacts::default()
+            }),
+            ..numbers(use_time, hit, Vec::new())
+        }
+    }
+
+    /// Zerphi's Infamy on a skill (50 Glory, 5% of Life spent) beside a
+    /// skill that costs Mana: nothing builds its Glory, so it's never used
+    /// (Ches's Viper Strike, 2026-12-18), and the rotation says why.
+    #[test]
+    fn a_glory_skill_nothing_feeds_is_left_out() {
+        let steps = [step("Mana skill"), step("Zerphi skill")];
+        let n = [
+            one(glory(1.0, 100.0, 0.0, 0.0, 0.0, 0.0)),
+            one(glory(1.0, 1000.0, 50.0, 0.05, 0.0, 0.0)),
+        ];
+        let r = sim(&steps, &n, None).unwrap();
+        assert!(close(r.dps, 100.0), "{}", r.dps);
+        assert!(
+            r.notes
+                .iter()
+                .any(|n| n.contains("Zerphi skill was left out")),
+            "{:?}",
+            r.notes
+        );
+    }
+
+    /// A step spending 200 Life a use feeds 10 Glory to the 50 the Glory
+    /// skill needs: it's used once every 5 cycles.
+    #[test]
+    fn life_spent_by_another_step_builds_glory() {
+        let steps = [step("Blood skill"), step("Zerphi skill")];
+        let n = [
+            one(glory(1.0, 100.0, 0.0, 0.0, 0.0, 200.0)),
+            one(glory(1.0, 1000.0, 50.0, 0.05, 0.0, 0.0)),
+        ];
+        let r = sim(&steps, &n, None).unwrap();
+        let per = |name: &str| {
+            r.steps
+                .iter()
+                .find(|s| s.label.starts_with(name))
+                .map(|s| s.uses_per_cycle)
+                .unwrap_or(0.0)
+        };
+        let ratio = per("Zerphi skill") / per("Blood skill");
+        assert!((ratio - 0.2).abs() < 0.02, "{ratio}");
+    }
+
+    /// Meginord's Pride (30 Glory, half the enemy's Power per attack hit)
+    /// builds from every attack hit, its own skill's too: against a boss
+    /// (Power 20) another attack's hit and its own give 10 each. A use
+    /// leaves 10 (30 spent, its own hit back), the next cycle's attack
+    /// makes 20 (left out), the one after 30: used every other cycle.
+    /// Each enemy feeds it at most once every half
+    /// second: an attack taking 0.1 s gives far less than one taking 1 s.
+    #[test]
+    fn attack_hits_build_glory_by_the_enemys_power_at_most_twice_a_second() {
+        let steps = [step("Attack"), step("Meginord skill")];
+        let n = [
+            one(glory(1.0, 100.0, 0.0, 0.0, 0.0, 0.0)),
+            one(glory(1.0, 1000.0, 30.0, 0.0, 0.5, 0.0)),
+        ];
+        let r = sim(&steps, &n, None).unwrap();
+        let uses = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Meginord skill"))
+            .unwrap()
+            .uses_per_cycle;
+        assert!((uses - 0.5).abs() < 0.05, "{uses}");
+        // The fast attack: three in 0.3 s give 10, not 30.
+        let steps = [
+            Step {
+                times: 3,
+                ..step("Attack")
+            },
+            step("Meginord skill"),
+        ];
+        let n = [
+            one(glory(0.1, 100.0, 0.0, 0.0, 0.0, 0.0)),
+            one(glory(1.0, 1000.0, 30.0, 0.0, 0.5, 0.0)),
+        ];
+        let fast = sim(&steps, &n, None).unwrap();
+        let uses = fast
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Meginord skill"))
+            .unwrap()
+            .uses_per_cycle;
+        assert!(uses < 0.9, "{uses}");
+    }
+
+    /// Hammer of the Gods builds Glory from heavy stuns, which the
+    /// rotation can't count: it's played as PoB has it (always ready),
+    /// not left out, and the rotation says so.
+    #[test]
+    fn a_glory_skill_whose_sources_cant_be_counted_is_always_ready() {
+        let steps = [step("Attack"), step("Hammer")];
+        let mut hammer = glory(1.0, 1000.0, 20.0, 0.0, 0.0, 0.0);
+        if let Some(g) = hammer.glory.as_mut() {
+            g.not_modelled = vec!["heavy_stun".into()];
+        }
+        let n = [one(glory(1.0, 100.0, 0.0, 0.0, 0.0, 0.0)), one(hammer)];
+        let r = sim(&steps, &n, None).unwrap();
+        assert!(close(r.dps, 550.0), "{}", r.dps);
+        assert!(
+            r.notes.iter().any(|n| n.contains("heavy stun")),
+            "{:?}",
+            r.notes
+        );
     }
 
     fn poison(per_use: f64, each_dps: f64, duration: f64, limit: Option<f64>) -> AilmentNumbers {

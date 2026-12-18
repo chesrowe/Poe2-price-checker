@@ -1069,6 +1069,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       counted); compare one number with the game (the poison total on a
       target after a few Viper Strikes then a Viper's Bite).
 
+- [ ] Glory, against the game: a Glory skill (a Banner, Hammer of the
+      Gods, or Meginord's Pride on a melee attack) is ready as often in
+      the game as the rotation has it, against a boss (Power 20) and a
+      normal monster (1). Zerphi's Infamy on a Mana-cost skill can't be
+      used. The Power values (1, 2, 5, 20) and the half-second rule come
+      from poe2db, not GGG.
+
 ### Skills window (PoB's Skills tab)
 
 - [ ] (Harness, `gem_icons`) On the fixture build: Fragmentation Rounds'

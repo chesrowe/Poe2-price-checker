@@ -58,6 +58,7 @@ pub const PATCHES: &[(&str, &str)] = &[
         "ailment_recently",
         include_str!("patches/ailment_recently.lua"),
     ),
+    ("glory", include_str!("patches/glory.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -3188,6 +3189,111 @@ mod tests {
                 assert!(!had.contains(&node), "{} refunded", m.text);
             }
         }
+    }
+
+    /// The glory patch. Zerphi's Infamy needs 50 Glory and builds it only
+    /// from Life spent on skills. PoB has no Glory, so it scored the gem's
+    /// 50% more damage as if the skill could always be used: on Ches's
+    /// Viper Strike (a Mana cost) the gem list and the optimizer put it
+    /// first (2026-12-18). With the patch, a skill that spends no Life
+    /// never has the Glory: no damage. Glory from the other skills (the option) lets Zerphi's skill
+    /// be used that often. With the patch off, PoB's own number is back.
+    #[test]
+    #[ignore]
+    fn glory_limits_how_often_a_glory_skill_is_used() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let with_gem = |off: &[&str], gem: &str, other: Option<f64>| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            let b = calc.load(&build).unwrap().clone();
+            // The fixture's main skill, Fragmentation Rounds, costs Mana.
+            let gems = calc.gems(None, None).unwrap();
+            let c = gems
+                .candidates
+                .iter()
+                .find(|c| c.name == gem)
+                .unwrap_or_else(|| panic!("{gem} not tried"));
+            let place = c.tries[0].target;
+            let mut e = calc
+                .edit(
+                    &Change::AddGem {
+                        group: gems.group.unwrap(),
+                        name: gem.into(),
+                        replace: (Some(place) != gems.new_socket).then_some(place),
+                    },
+                    None,
+                )
+                .unwrap();
+            if let Some(v) = other {
+                e = calc
+                    .edit(
+                        &Change::Config {
+                            var: "gloryFromOtherSkills".into(),
+                            value: Some(json!(v)),
+                        },
+                        None,
+                    )
+                    .unwrap();
+            }
+            (b.dps.unwrap(), e.build.dps.unwrap_or(0.0))
+        };
+        let (base, pob_zerphi) = with_gem(&["glory"], "Zerphi's Infamy", None);
+        let (_, zerphi) = with_gem(&[], "Zerphi's Infamy", None);
+        let (_, fed) = with_gem(&[], "Zerphi's Infamy", Some(25.0));
+        set_patches_off(&[]);
+        println!(
+            "base {base:.1}; Zerphi's PoB {pob_zerphi:.1}, patched {zerphi:.4}, fed 25/s {fed:.1}"
+        );
+        assert!(pob_zerphi > 0.5 * base, "{pob_zerphi} vs {base}");
+        assert!(zerphi < 0.001 * base, "Zerphi's on a Mana skill: {zerphi}");
+        // 25 Glory a second, 50 a use: half a use a second, far below the
+        // skill's own speed.
+        assert!(fed > 0.0 && fed < pob_zerphi, "{fed} vs {pob_zerphi}");
+        // The rotation: Zerphi's skill beside one that also costs Mana is
+        // never used (nothing builds its Glory), and the rotation says so.
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let gems = calc.gems(None, None).unwrap();
+        let place = gems
+            .candidates
+            .iter()
+            .find(|c| c.name == "Zerphi's Infamy")
+            .unwrap()
+            .tries[0]
+            .target;
+        let e = calc
+            .edit(
+                &Change::AddGem {
+                    group: gems.group.unwrap(),
+                    name: "Zerphi's Infamy".into(),
+                    replace: (Some(place) != gems.new_socket).then_some(place),
+                },
+                None,
+            )
+            .unwrap();
+        use pricer_core::rotation::{Rotation, Step};
+        let rot = Rotation {
+            steps: vec![
+                Step::new("Fragmentation Rounds"),
+                Step::new("High Velocity Rounds"),
+            ],
+            ..Rotation::default()
+        };
+        let worked = calc.work_rotation(&e.build, &rot, None).unwrap();
+        let r = worked.result.expect("a result");
+        println!("{:?}", r.notes);
+        assert!(
+            r.notes
+                .iter()
+                .any(|n| n.starts_with("Fragmentation Rounds was left out")),
+            "{:?}",
+            r.notes
+        );
     }
 
     #[test]

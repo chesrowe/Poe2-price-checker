@@ -306,6 +306,17 @@ local function active(patch)
 	end
 	return not patch.aside
 end
+-- A patch's own function `fn` (glory's rotation_facts), if that patch is
+-- in use: how the driver asks a patch for what only it knows, without
+-- copying the patch's rules into the driver.
+local function patch_fn(name, fn)
+	for _, patch in ipairs(patches) do
+		if patch.name == name and active(patch) and type(patch[fn]) == "function" then
+			return patch[fn]
+		end
+	end
+	return nil
+end
 -- modLib.parseMod with the patches' rules after PoB's own.
 local function patched_parser(parse)
 	pob_parse = parse
@@ -3520,6 +3531,10 @@ function ops.optimize(req)
 		local answers = setmetatable({}, { __jsontype = "array" })
 		local actives_were = {}
 		quiet_hooks.extra_ailments = true
+		-- The rotation spends and builds each Glory skill's Glory itself
+		-- (rotation.rs): PoB's Speed must be the skill's own, not lowered
+		-- by the glory patch's single-skill guess.
+		quiet_hooks.glory_speed = true
 		local ok, err = pcall(function()
 			for i, step in ipairs(rot_steps) do
 				local g = tonumber(step.group) or 0
@@ -3564,6 +3579,7 @@ function ops.optimize(req)
 			end
 		end)
 		quiet_hooks.extra_ailments = nil
+		quiet_hooks.glory_speed = nil
 		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
 		if not ok then error(err, 0) end
 		reply({ ok = true, rotation_numbers = true, steps = answers })
@@ -4765,6 +4781,13 @@ rotation_numbers_of = function(env, out)
 		end
 		if mods:Flag(cfg, "Condition:OneNonNecroticPoison") then facts.one_regular_poison = true end
 	end)
+	-- Glory (patches/glory.lua): what the skill needs and builds, and what
+	-- one use does that builds Glory, for the rotation to play out.
+	local glory = patch_fn("glory", "rotation_facts")
+	if glory then
+		local ok, g = pcall(glory, env, skill, out)
+		if ok and type(g) == "table" then facts.glory = g end
+	end
 	return facts
 end
 local function rotation_numbers(b)
@@ -4830,6 +4853,10 @@ function ops.rotation(req)
 		b.buildFlag = true
 	end
 	quiet_hooks.extra_ailments = true
+	-- The rotation spends and builds each Glory skill's Glory itself
+	-- (rotation.rs): PoB's Speed must be the skill's own, not lowered
+	-- by the glory patch's single-skill guess.
+	quiet_hooks.glory_speed = true
 	local ok, err = pcall(function()
 		for i, step in ipairs(req.steps or {}) do
 			local group = b.skillsTab.socketGroupList[tonumber(step.group) or 0]
@@ -4888,6 +4915,7 @@ function ops.rotation(req)
 		end
 	end)
 	quiet_hooks.extra_ailments = nil
+	quiet_hooks.glory_speed = nil
 	if with_list then with_list[with_at] = with_old end
 	if with_off then with_off.enabled = with_old end
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do

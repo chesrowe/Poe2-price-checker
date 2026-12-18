@@ -836,7 +836,19 @@ Darkness spent in the last 8 seconds"), lines "per Shade you have"
 Bite's serpent or Cobra Lash) has no stack limit, "Are your Poisons
 Necrotic (Viper's Bite)?" (shown with Viper's Bite) counts every skill's
 poisons as turned Necrotic, and poison re-inflicted as Necrotic on
-expiry adds the poisons it brings back (16 seconds each). The Configuration window lists them at the
+expiry adds the poisons it brings back (16 seconds each). Glory: a
+skill with a Glory requirement (Banners, Hammer of the Gods, Zerphi's
+Infamy, Meginord's Pride...) is used only as fast as it builds Glory,
+from its own hits (a share of the enemy's Power: normal 1, magic 2, rare
+5, boss 20, once per enemy each half second) and the Life it spends, plus
+"Glory per second from your other skills" (an option, with "Enemy's
+Power (for Glory)", shown when a skill needs Glory). Zerphi's Infamy on a
+skill that costs Mana now deals nothing, as in the game. A skill whose
+Glory comes from something else (heavy stuns, kills...) keeps PoB's
+number. The skill rotation plays Glory out itself: every step's hits,
+Life spent, ignites and shocks feed every Glory skill, a step without
+its Glory is left out that time (the rotation says how often), and the
+filler is used while one builds it. The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
