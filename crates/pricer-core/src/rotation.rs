@@ -39,6 +39,12 @@ pub const STEALTH_BROKEN: &str = "conditionStealthBrokenRecently";
 /// `ailment_recently` patch: the Shadow's Weak Points): set by the
 /// rotation whenever an ailment landed in the last 8 seconds.
 pub const AILMENT_RECENTLY: &str = "conditionInflictedDamagingAilmentPast8Sec";
+/// "Are your Poisons Necrotic (Viper's Bite)?": the app's `necrotic`
+/// patch, which makes every poison Necrotic. The rotation plays Necrotic
+/// out itself (Viper's Bite turns the poisons on the target), so it never
+/// lets PoB make them all Necrotic: see [`MODELLED`].
+pub const NECROTIC_ALL: &str = "necroticFromVipersBite";
+
 /// How long [`AILMENT_RECENTLY`] lasts.
 pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;
 
@@ -72,6 +78,24 @@ pub const EFFECT_CHOICES: &[(&str, &str)] = &[
     ("conditionHitRecently", "hit recently"),
     ("conditionCritRecently", "crit recently"),
     ("conditionUsedSkillRecently", "used a skill recently"),
+];
+
+/// The settings the rotation decides step by step itself: each step is
+/// worked out with them off unless the step, or what an earlier step left,
+/// turns them on. Without this a build whose Configuration has "Are you
+/// Ambushing?" ticked (as an ambush build's sidebar would want) had every
+/// step worked out as Ambushing (found by the build-math audit; Ches's build: 370 -> 540 rotation
+/// DPS, with nothing on screen saying so), and "Necrotic (Viper's Bite)"
+/// ticked made every poison Necrotic from the first hit. Conditions the
+/// rotation doesn't play out (enemy Maimed, Cursed...) stay as the build
+/// has them: a build may tick them because its gear always applies them.
+pub const MODELLED: &[&str] = &[
+    AMBUSHING,
+    IN_STEALTH,
+    STEALTH_BROKEN,
+    AILMENT_RECENTLY,
+    HIT_PROJECTILE_RECENTLY,
+    NECROTIC_ALL,
 ];
 
 /// A setting's name in the window ("enemy Hindered (slowed)"), PoB's own
@@ -346,6 +370,11 @@ impl Step {
             Poisoned::No => false,
         };
         s.insert(ENEMY_POISONED.into(), p.into());
+        // Whatever the rotation decides itself is off unless set above, so
+        // the build's own Configuration can't leak into a step.
+        for m in MODELLED {
+            s.entry((*m).to_owned()).or_insert(false.into());
+        }
         s
     }
 
@@ -1174,11 +1203,12 @@ impl Target {
         }
     }
 
-    /// A use's ailments land on the target at `now`: whether one surely
-    /// did (an average of at least half of one).
-    fn inflict(&mut self, numbers: &StepNumbers, source: usize, now: f64) -> bool {
+    /// A use's ailments land on the target at `now`: the chance that at
+    /// least one did (each ailment's average per use taken as its chance,
+    /// so 1 for a use that surely lands one).
+    fn inflict(&mut self, numbers: &StepNumbers, source: usize, now: f64) -> f64 {
         self.expire(now);
-        let mut landed = false;
+        let mut missed = 1.0;
         for a in &numbers.ailments {
             if a.per_use <= 0.0 || a.each_dps <= 0.0 || a.duration <= 0.0 {
                 continue;
@@ -1195,7 +1225,7 @@ impl Target {
                     weight = weight.min(1.0) * (1.0 - self.regular_poison().min(1.0));
                 }
             }
-            landed |= weight >= 0.5;
+            missed *= 1.0 - weight.clamp(0.0, 1.0);
             if weight > 1e-9 {
                 self.on.push(Instance {
                     kind: a.kind.clone(),
@@ -1210,7 +1240,7 @@ impl Target {
                 });
             }
         }
-        landed
+        1.0 - missed
     }
 
     /// The target's regular poisons become Necrotic, refreshed.
@@ -1284,13 +1314,32 @@ struct Play<'a> {
     /// left ([`TriggerKind::AfterAmbush`]).
     triggered: &'a [Triggered],
     empowered: Vec<u32>,
-    /// When an ailment last landed on the main target.
-    last_ailment: f64,
+    /// Each use that may have landed an ailment on the main target: when,
+    /// and the chance it did. Kept as chances, not "landed or not", because
+    /// a 40% poison chance used twice a second surely lands one every few
+    /// seconds though no single use does (the build-math audit: such a skill never
+    /// counted as having inflicted an ailment lately, so PoB never worked
+    /// it out under the Shadow's Weak Points).
+    ailments_landed: Vec<(f64, f64)>,
     /// When a projectile attack last hit.
     last_projectile_hit: f64,
 }
 
 impl Play<'_> {
+    /// Whether an ailment was inflicted on the main target in the past
+    /// 8 seconds: more likely than not, over every use in that time. The
+    /// condition is on or off for a use (PoB is asked for one or the
+    /// other), so "more likely than not" is where it flips, as it was when
+    /// one use had to land half an ailment on average.
+    fn ailment_lately(&self, now: f64) -> bool {
+        let missed: f64 = self
+            .ailments_landed
+            .iter()
+            .filter(|(at, _)| now - at <= AILMENT_RECENTLY_SECONDS)
+            .map(|(_, chance)| 1.0 - chance)
+            .product();
+        1.0 - missed >= 0.5
+    }
     /// The conditions on now.
     fn active(&self) -> Vec<&str> {
         self.left
@@ -1370,7 +1419,7 @@ impl Play<'_> {
         self.uses_made += 1;
         let poisoned = self.enemies[0].poisoned(now);
         let mut active = self.active();
-        if now - self.last_ailment <= AILMENT_RECENTLY_SECONDS {
+        if self.ailment_lately(now) {
             active.push(AILMENT_RECENTLY);
         }
         if now - self.last_projectile_hit <= HIT_PROJECTILE_SECONDS {
@@ -1409,13 +1458,18 @@ impl Play<'_> {
             self.spread(i, to, now);
         }
         for (k, e) in self.enemies[..reach].iter_mut().enumerate() {
-            if e.inflict(n, i, now) && k == 0 {
-                self.last_ailment = now;
+            let chance = e.inflict(n, i, now);
+            if k == 0 && chance > 1e-9 {
+                self.ailments_landed.push((now, chance));
             }
             if step.necrotic {
                 e.turn_necrotic(now);
             }
         }
+        // Only the last 8 seconds' uses count (a long play-out would keep
+        // thousands otherwise).
+        self.ailments_landed
+            .retain(|(at, _)| now - at <= AILMENT_RECENTLY_SECONDS);
         if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
             self.ready.insert(step_key(step), now + cd);
         }
@@ -1640,7 +1694,7 @@ pub fn simulate_with(
         used_under: vec![BTreeMap::new(); steps.len()],
         triggered,
         empowered: vec![0; triggered.len()],
-        last_ailment: f64::NEG_INFINITY,
+        ailments_landed: Vec::new(),
         last_projectile_hit: f64::NEG_INFINITY,
     };
     // Cycles: until the ailments have long settled (a minute and a half,
@@ -2273,7 +2327,8 @@ mod tests {
         let v = strike.variants();
         assert_eq!(v.len(), 2);
         assert_eq!(v[1][ENEMY_POISONED], serde_json::Value::Bool(true));
-        assert!(!v[0].contains_key(AMBUSHING));
+        // Off, said outright: not left to the build's own Configuration.
+        assert_eq!(v[0][AMBUSHING], serde_json::Value::Bool(false));
     }
 
     /// Numbers for a step under each settings, by which conditions are on.
@@ -2383,7 +2438,7 @@ mod tests {
         assert!(
             r.missing
                 .iter()
-                .any(|(i, s)| *i == 1 && s.contains_key(AMBUSHING)),
+                .any(|(i, s)| *i == 1 && s.get(AMBUSHING) == Some(&true.into())),
             "{:?}",
             r.missing
         );
@@ -2639,7 +2694,30 @@ mod tests {
         assert!(
             r.missing
                 .iter()
-                .any(|(at, s)| *at == 1 && s.contains_key(AILMENT_RECENTLY))
+                .any(|(at, s)| *at == 1 && s.get(AILMENT_RECENTLY) == Some(&true.into()))
+        );
+    }
+
+    /// (build-math audit) A skill that poisons on 40% of its hits, twice a second,
+    /// lands about 6 poisons every 8 seconds, so its hits are always
+    /// "after a Damaging Ailment inflicted in the past 8 seconds" (the
+    /// Shadow's Weak Points). The play-out used to count an ailment as landed only
+    /// when one use's average is half a poison or more, so the condition
+    /// never came on, and PoB never worked the skill out under it.
+    #[test]
+    fn poisons_on_a_chance_under_half_still_count_as_inflicted_lately() {
+        let steps = [step("A")];
+        let answers = [one(numbers(
+            0.5,
+            10.0,
+            vec![poison(0.4, 10.0, 2.0, Some(1.0))],
+        ))];
+        let r = sim(&steps, &answers, None).unwrap();
+        assert!(
+            r.steps[0].conditions.iter().any(|c| c.contains("past 8")),
+            "never under the condition: {:?}; missing {:?}",
+            r.steps[0].conditions,
+            r.missing
         );
     }
 
@@ -2656,7 +2734,7 @@ mod tests {
         assert!(
             r.missing
                 .iter()
-                .any(|(at, s)| *at == 1 && s.contains_key(HIT_PROJECTILE_RECENTLY)),
+                .any(|(at, s)| *at == 1 && s.get(HIT_PROJECTILE_RECENTLY) == Some(&true.into())),
             "{:?}",
             r.missing
         );
@@ -2668,7 +2746,7 @@ mod tests {
         assert!(
             r.missing
                 .iter()
-                .all(|(_, s)| !s.contains_key(HIT_PROJECTILE_RECENTLY))
+                .all(|(_, s)| s.get(HIT_PROJECTILE_RECENTLY) != Some(&true.into()))
         );
     }
 }

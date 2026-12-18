@@ -554,12 +554,33 @@ end
 -- A skill with no DPS (Viper Strike) is told by its Combined Total Damage,
 -- which counts the poison and bleeding its hits leave, before the hit alone.
 local DPS_STATS = { "FullDPS", "CombinedDPS", "TotalDPS", "TotalDotDPS", "TotalDot", "CombinedAvg", "AverageDamage" }
-local function headline(output, minion)
+-- Whether the main skill's group is one PoB adds up in Full DPS (the
+-- Skills tab's "Include in Full DPS").
+local function main_in_full_dps(b)
+	local ok, inc = pcall(function()
+		return b.skillsTab.socketGroupList[b.mainSocketGroup].includeInFullDPS
+	end)
+	return ok and inc and true or false
+end
+
+-- The damage number a window tells changes by, and PoB's name for it.
+-- With `b`, Full DPS counts only while the main skill (the one the window
+-- is about) is part of it: Full DPS adds up the groups ticked "Include in
+-- Full DPS", and once another skill is ticked but this one isn't, Full DPS
+-- is that other skill's damage. The build-math audit found the Support gems
+-- window then showing +0% for every one of Viper Strike's 288 gems, told
+-- by Viper's Bite's Full DPS. Every caller has the window's skill picked
+-- as PoB's main skill before asking.
+local function headline(output, minion, b)
 	local out = output
 	if minion then out = output.Minion end
 	if not out then return nil end
+	local skip_full = b ~= nil and not main_in_full_dps(b)
 	for _, stat in ipairs(DPS_STATS) do
 		local v = out[stat]
+		if skip_full and stat == "FullDPS" then
+			v = nil
+		end
 		if type(v) == "number" and v > 0 then
 			-- A skill PoB shows average damage for (Viper Strike) has its
 			-- hit's average as CombinedDPS; CombinedAvg adds the poison and
@@ -685,7 +706,7 @@ end
 local function build_facts(b, into)
 	local base = b.calcsTab.mainOutput
 	local minion = is_minion(b)
-	local stat, value = headline(base, minion)
+	local stat, value = headline(base, minion, b)
 	into.skill = main_skill_name(b)
 	into.minion = minion
 	into.dps_stat = stat
@@ -795,7 +816,7 @@ function ops.compare(req)
 	itemsTab:UpdateSockets()
 	local calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
 	local minion = is_minion(b)
-	local base_stat, base_dps = headline(calcBase, minion)
+	local base_stat, base_dps = headline(calcBase, minion, b)
 	local slots = setmetatable({}, { __jsontype = "array" })
 	for slotName, slot in pairs(itemsTab.slots) do
 		local active = not slot.weaponSet
@@ -2930,7 +2951,7 @@ function ops.passives(req)
 	local granted = (b.calcsTab.mainEnv and b.calcsTab.mainEnv.grantedPassives) or {}
 	local calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
 	local minion = is_minion(b)
-	local base_stat = headline(calcBase, minion)
+	local base_stat = headline(calcBase, minion, b)
 	-- PoB's power stats (Poison DPS, Bleed DPS, Armour...), each read as
 	-- PoB's tree heat map reads it (higher is better), to rank by any.
 	local power = {}
@@ -3072,7 +3093,7 @@ function ops.gems(req)
 	local gemList = group.gemList
 	local calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
 	local minion = is_minion(b)
-	local base_stat = headline(calcBase, minion)
+	local base_stat = headline(calcBase, minion, b)
 	local power, base_stats = {}, {}
 	for _, entry in ipairs(data.powerStatList) do
 		if entry.stat and not entry.combinedOffDef then
@@ -3269,7 +3290,7 @@ function ops.optimize(req)
 	pick_main(b, main_asked(req))
 	local minion = is_minion(b)
 	local calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
-	local base_stat = headline(calcBase, minion)
+	local base_stat = headline(calcBase, minion, b)
 	-- The goals offered: PoB's power stats the build has some of.
 	local goals = setmetatable({}, { __jsontype = "array" })
 	local power_of = {}
@@ -4719,7 +4740,12 @@ function ops.rotation(req)
 					if pcall(config_var, var) then
 						was[var] = { value = input[var] }
 						input[var] = value
-					else
+					elseif value ~= false then
+						-- Only a setting that would turn something on is worth
+						-- telling the user about: the rotation sends every
+						-- condition it decides itself as false on each step
+						-- (rotation::MODELLED), and false for a setting a patch
+						-- adds while that patch is off changes nothing.
 						unknown[var] = true
 					end
 				end

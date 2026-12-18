@@ -4480,4 +4480,273 @@ mod tests {
         // The helper still answers for the imported build.
         assert!(calc.alive());
     }
+
+    // ---- Audit (wrong-answer math): proofs run by hand against a clone of
+    // PoB and the user's build: POE2_PRICER_POB_DIR=<clone>
+    // POE2_PRICER_AUDIT_BUILD=<copy of the build> cargo test -p pricer-app
+    // --bin poe2-pricer audit_ -- --ignored --nocapture
+
+    fn audit_calc() -> (Calc, CalcBuild, tempfile::TempDir) {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let build = std::env::var("POE2_PRICER_AUDIT_BUILD")
+            .expect("POE2_PRICER_AUDIT_BUILD: a copy of the build");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("calc")).unwrap();
+        let b = calc.load(Path::new(&build)).unwrap().clone();
+        (calc, b, cache)
+    }
+
+    fn audit_rotation(steps: &[&str]) -> pricer_core::rotation::Rotation {
+        pricer_core::rotation::Rotation {
+            steps: steps
+                .iter()
+                .map(|s| pricer_core::rotation::Step::parse(s).unwrap())
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    /// The Support gems window's "Skill rotation DPS" ranking works out
+    /// only the 12 gems `damage_promise` shortlists. Every gem's every
+    /// place worked out over the same rotation: the best of them all must
+    /// be among those the window ranks.
+    #[test]
+    #[ignore]
+    fn audit_the_rotation_shortlist_keeps_the_best_gem() {
+        use pricer_core::gems::{GemPlace, ROTATION_SHORTLIST};
+        let (mut calc, b, _keep) = audit_calc();
+        let skill = std::env::var("POE2_PRICER_AUDIT_SKILL").unwrap_or("Viper Strike".into());
+        let main = b.skill_named(&skill);
+        let at = main.unwrap();
+        let mut info = calc.gems(main, Some(at.group)).unwrap();
+        let rotation =
+            audit_rotation(&["Shroud", "Viper Strike", "Viper Strike+x4", "Viper's Bite"]);
+        let shortlist = info.rotation_shortlist(ROTATION_SHORTLIST);
+        calc.rotate_gems(&mut info, main, &b, &rotation);
+        let base = info.stat_base[pricer_core::gems::ROTATION_DPS];
+        let mut all = Vec::new();
+        // Every gem at the place the shortlist itself would try it (its
+        // most promising), as the window's ranking would if it had no cut.
+        for (rank, (ci, ti)) in info.rotation_shortlist(usize::MAX).into_iter().enumerate() {
+            let c = &info.candidates[ci];
+            if c.level_required
+                .is_some_and(|l| l > info.level.unwrap_or(100))
+            {
+                continue;
+            }
+            let place = GemPlace {
+                group: at.group,
+                target: c.tries[ti].target,
+                gem: c.name.clone(),
+            };
+            let w = calc
+                .work_rotation_with(&b, &rotation, main, Some(&place))
+                .unwrap();
+            if let Some(r) = w.result {
+                all.push((ci, ti, r.dps, rank));
+            }
+        }
+        all.sort_by(|a, b| b.2.total_cmp(&a.2));
+        println!("rotation DPS now {base:.1}");
+        for (ci, ti, d, rank) in all.iter().take(15) {
+            let c = &info.candidates[*ci];
+            println!(
+                "{:>7.1} ({:+.1}%) {} {} promise rank {} shortlisted={}",
+                d,
+                (d / base - 1.0) * 100.0,
+                c.name,
+                info.place_text(c.tries[*ti].target),
+                rank + 1,
+                shortlist.iter().any(|(x, _)| x == ci)
+            );
+        }
+        let (best_c, _, best, _) = all[0];
+        let listed: Vec<&str> = shortlist
+            .iter()
+            .map(|(c, _)| info.candidates[*c].name.as_str())
+            .collect();
+        println!("shortlist: {listed:?}");
+        assert!(
+            shortlist.iter().any(|(c, _)| *c == best_c),
+            "the best gem over the rotation, {} ({best:.1} vs {base:.1} now), was never worked out: {listed:?}",
+            info.candidates[best_c].name
+        );
+        // The ten best over the rotation are all worked out (Acute
+        // Affliction, 9th, was left out with the shortlist at 12).
+        let missed: Vec<&str> = all
+            .iter()
+            .take(10)
+            .filter(|(c, ..)| !shortlist.iter().any(|(x, _)| x == c))
+            .map(|(c, ..)| info.candidates[*c].name.as_str())
+            .collect();
+        assert!(
+            missed.is_empty(),
+            "among the ten best, never worked out: {missed:?}"
+        );
+    }
+
+    /// The rotation sets Ambushing (and Necrotic Poison, by Viper's Bite)
+    /// step by step itself; a step not Ambushing must not be worked out as
+    /// Ambushing because the build's Configuration has "Are you Ambushing?"
+    /// ticked (as an ambush build's sidebar would), nor every poison
+    /// Necrotic because "Are your Poisons Necrotic (Viper's Bite)?" is.
+    /// The same rotation must come to the same DPS either way.
+    #[test]
+    #[ignore]
+    fn audit_the_rotation_doesnt_take_the_builds_ambushing_or_necrotic_setting() {
+        let (mut calc, b, _keep) = audit_calc();
+        let main = b.skill_named("Viper Strike");
+        let rotation =
+            audit_rotation(&["Shroud", "Viper Strike", "Viper Strike+x4", "Viper's Bite"]);
+        let dps = |calc: &mut Calc| {
+            let w = calc.work_rotation(&b, &rotation, main).unwrap();
+            let r = w.result.unwrap();
+            for s in &r.steps {
+                println!(
+                    "  {:<50} hit/use {:>8.1}  under {:?}",
+                    s.label, s.hit, s.conditions
+                );
+            }
+            r.dps
+        };
+        let plain = dps(&mut calc);
+        println!("as saved: {plain:.1}");
+        let mut failures = Vec::new();
+        for var in ["conditionAmbushing", "necroticFromVipersBite"] {
+            calc.edit(
+                &pricer_core::pob::Change::Config {
+                    var: var.into(),
+                    value: Some(true.into()),
+                },
+                main,
+            )
+            .unwrap();
+            let with = dps(&mut calc);
+            println!(
+                "{var} ticked: {with:.1} ({:+.1}%)",
+                (with / plain - 1.0) * 100.0
+            );
+            if (with - plain).abs() > 1e-6 * plain {
+                failures.push(format!("{var}: {plain:.1} -> {with:.1}"));
+            }
+            calc.edit(
+                &pricer_core::pob::Change::Config {
+                    var: var.into(),
+                    value: None,
+                },
+                main,
+            )
+            .unwrap();
+        }
+        assert!(
+            failures.is_empty(),
+            "the build's setting changed the rotation: {failures:?}"
+        );
+    }
+
+    /// The optimizer's answer is a list of edits, and its "after" numbers
+    /// are what it says they make. Spending the build's spare points (the
+    /// window's default) on the passive tree only, the edits put in the
+    /// plan must come to the same damage and life the answer shows.
+    #[test]
+    #[ignore]
+    fn audit_the_optimizers_passives_make_what_it_says() {
+        use pricer_core::optimize::OptimizeRequest;
+        let (mut calc, b, _keep) = audit_calc();
+        let main = b.skill_named("Viper Strike");
+        let facts = calc.optimize_facts(main).unwrap();
+        let goal = std::env::var("POE2_PRICER_AUDIT_GOAL").unwrap_or("damage".into());
+        let ask = OptimizeRequest {
+            goal,
+            gems: false,
+            items: false,
+            points: facts.spare_points.unwrap_or(0),
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, main, &mut |_| {}).unwrap();
+        for m in &info.moves {
+            println!("{} {} {}", m.kind, m.text, m.gain);
+        }
+        let after = info.after.clone().unwrap();
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, main).unwrap());
+        }
+        let planned = last.expect("some move").build;
+        println!(
+            "answer: dps {:?} life {:?} | edits make: dps {:?} life {:?}",
+            after.dps, after.life, planned.dps, planned.life
+        );
+        let same = |a: Option<f64>, b: Option<f64>| match (a, b) {
+            (Some(a), Some(b)) => (a - b).abs() <= 1e-6 * a.abs().max(1.0),
+            (a, b) => a == b,
+        };
+        assert!(
+            same(after.dps, planned.dps) && same(after.life, planned.life),
+            "the answer says dps {:?} life {:?}; its edits make dps {:?} life {:?}",
+            after.dps,
+            after.life,
+            planned.dps,
+            planned.life
+        );
+    }
+
+    /// The Support gems window says how each gem changes the group's own
+    /// skill. Once another skill is "included in Full DPS" (PoB's Skills
+    /// tab), the planner tells Viper Strike's gems by the build's Full DPS,
+    /// which Viper Strike isn't part of: every gem reads +0% and its
+    /// supports add nothing. Some gem must still change Viper Strike's
+    /// damage, as it does with nothing in Full DPS.
+    #[test]
+    #[ignore]
+    fn audit_the_gem_planner_tells_the_skills_own_damage_with_full_dps_on_elsewhere() {
+        let (mut calc, b, _keep) = audit_calc();
+        let vs = b.skill_named("Viper Strike").unwrap();
+        let bite = b.skill_named("Viper's Bite").unwrap();
+        let moved = |i: &pricer_core::gems::GemsInfo| {
+            let base = i.build.dps.unwrap_or(0.0);
+            i.candidates
+                .iter()
+                .flat_map(|c| &c.tries)
+                .filter(|t| {
+                    t.outcome
+                        .dps_after
+                        .is_some_and(|d| (d - base).abs() > 1e-6 * base)
+                })
+                .count()
+        };
+        let plain = calc.gems(Some(vs), Some(vs.group)).unwrap();
+        println!(
+            "as saved: {:?} {:?}, {} tries change it",
+            plain.build.dps_stat,
+            plain.build.dps,
+            moved(&plain)
+        );
+        calc.edit(
+            &pricer_core::pob::Change::Group {
+                group: bite.group,
+                enabled: None,
+                full_dps: Some(true),
+                label: None,
+            },
+            Some(vs),
+        )
+        .unwrap();
+        let full = calc.gems(Some(vs), Some(vs.group)).unwrap();
+        println!(
+            "Viper's Bite in Full DPS: {:?} {:?} for {:?}, {} tries change it",
+            full.build.dps_stat,
+            full.build.dps,
+            full.build.skill,
+            moved(&full)
+        );
+        assert!(
+            moved(&full) > 0,
+            "every gem reads +0% for Viper Strike once Viper's Bite is in Full DPS (told by {:?} = {:?})",
+            full.build.dps_stat,
+            full.build.dps
+        );
+    }
 }
