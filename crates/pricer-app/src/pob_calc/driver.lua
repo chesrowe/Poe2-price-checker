@@ -1727,7 +1727,23 @@ local function step(req, from, to, how)
 		for _ = 1, entry.states or 1 do
 			handler[how == "undo" and "Undo" or "Redo"](handler)
 		end
-		if entry.tab == "items" then b.itemsTab:PopulateSlots() end
+		if entry.tab == "items" then
+			local itemsTab = b.itemsTab
+			-- PoB's items undo puts back the items and the item sets (each
+			-- slot's tick, "active", kept in the set) but not the slots'
+			-- own ticks, which its calculations read: a flask put in counted
+			-- as kept up (add_item's `active`) left the slot ticked after
+			-- the undo, so what was worn there before counted as kept up.
+			-- The ticks are taken from the set again, as PoB does when it
+			-- switches sets (SetActiveItemSet). Eighth audit, finding 4.
+			local set = itemsTab.activeItemSet or {}
+			for name, slot in pairs(itemsTab.slots or {}) do
+				if not slot.nodeId and set[name] then
+					slot.active = set[name].active
+				end
+			end
+			itemsTab:PopulateSlots()
+		end
 	end
 	to[#to + 1] = entry
 	history.unsaved = true
