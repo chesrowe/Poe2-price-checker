@@ -2486,6 +2486,60 @@ mod tests {
         );
     }
 
+    /// The optimizer's "points unspent" for a character mid-campaign
+    /// counts only the books of quests it has reached. Ches (2026-12-18),
+    /// level 37 with 46 passives and none left in game, was offered
+    /// "all 14 you have unspent": every book of the campaign (24 points)
+    /// was counted, not the 10 of the quests up to area level 37.
+    #[test]
+    #[ignore]
+    fn unspent_points_count_only_the_books_reached() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        // The fixture, made a level 37 character with nothing allocated.
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let xml =
+            std::fs::read_to_string(fixture)
+                .unwrap()
+                .replacen(r#"level="90""#, r#"level="37""#, 1);
+        let build = cache.path().join("level37.xml");
+        std::fs::write(&build, xml).unwrap();
+        calc.load(&build).unwrap();
+        let facts = calc.optimize_facts(None).unwrap();
+        assert_eq!(facts.used_points, Some(0));
+        // 36 from levels and 10 from the five books of quests at area
+        // level 37 or below (PoB's QuestRewards: Crowbell 10, Una's Lute
+        // 12, Kabala 25, The Final Letter 28, Mighty Silverfist 34).
+        assert_eq!(facts.spare_points, Some(46));
+
+        // Weapon set passives: a point spent in one set buys a node in
+        // each, so only the most-used set costs points (PoB's
+        // EstimatePlayerProgress). A level 37 Assassin's tree (Ches's, as
+        // it was on 2026-12-17) with four of its end passives moved into
+        // the weapon sets, two in each: two points fewer spent.
+        let xml = std::fs::read_to_string(&build).unwrap().replacen(
+            "</PathOfBuilding2>",
+            r#"<Tree activeSpec="1"><Spec treeVersion="1_0" classId="4" ascendClassId="1"
+                nodes="535,3418,4346,5162,5655,7576,10364,11604,12237,12925,13724,16387,16705,17088,17367,20236,20677,22050,24647,24958,25226,25809,30634,33463,33866,34621,36479,36778,39964,40171,40462,41601,41877,42596,42857,44360,44683,45304,48198,49220,51741,53941,55982,56045,58915,61196,63064,64667,65437">
+                <WeaponSet1 nodes="39964,45304"/><WeaponSet2 nodes="40171,53941"/>
+            </Spec></Tree></PathOfBuilding2>"#,
+            1,
+        );
+        std::fs::write(&build, xml).unwrap();
+        calc.load(&build).unwrap();
+        let facts = calc.optimize_facts(None).unwrap();
+        let used = facts.used_points.unwrap();
+        assert!((40..=48).contains(&used), "{used}");
+        assert_eq!(
+            facts.spare_points,
+            Some(46 - (used - 2)),
+            "{used} allocated"
+        );
+    }
+
     /// Swaps: on a tree spent badly (passives far from the skill's
     /// damage), passives only, no points to spend, refunds allowed: it
     /// proposes refunds and passives instead, more than one swap, and the
