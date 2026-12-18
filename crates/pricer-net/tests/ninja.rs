@@ -628,3 +628,37 @@ async fn an_answer_from_the_future_is_not_new_forever() {
         .unwrap();
     assert!(answer.fetched_at <= SystemTime::now(), "the new answer");
 }
+
+/// Audit (2026-12-18), rule 6: a check stopped by the next hotkey press
+/// dropped its poe.ninja request mid-way, after the hour's budget was
+/// spent on it: the answer was never kept, so it was asked for again. A
+/// request once sent finishes and is kept, even if no one waits for it.
+#[tokio::test]
+async fn a_request_whose_check_was_stopped_is_still_kept() {
+    let s = Setup::new().await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .respond_with(json("exchange_currency.json").set_delay(Duration::from_millis(300)))
+        .expect(1)
+        .mount(&s.server)
+        .await;
+    let client = s.client();
+    // Stopped while poe.ninja is answering.
+    assert!(
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            client.exchange("Early Access", "Currency")
+        )
+        .await
+        .is_err()
+    );
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    // Kept: the next check (of any run) reads it, and asks nothing.
+    assert!(s.disk().get("exchange-Early Access-Currency").is_some());
+    let again = s
+        .client()
+        .exchange("Early Access", "Currency")
+        .await
+        .unwrap();
+    assert!(again.value.by_name("Exalted Orb").is_some());
+}
