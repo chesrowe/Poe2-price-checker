@@ -1,7 +1,8 @@
 {
   "about": "A long drop-down (the Market converter's currencies) has a search box: it takes the typing as the list opens, keeps only matching rows, and Enter picks the first.",
+  "_why": "Currency first: the converter lists only rows of boards loaded, and the Jeweller's orbs are on the Currency board.",
   "steps": [
-    {"market": "Omens"},
+    {"market": "Currency"},
     {"wait": "ready"},
     {"market": "Favourites"},
     {"wait": "ready"},
