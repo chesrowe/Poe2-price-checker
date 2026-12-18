@@ -865,6 +865,14 @@ impl Pricer {
         })
     }
 
+    /// The rates for the league in play (poe.ninja's currency overview,
+    /// kept as every answer is): for a caller putting prices in one
+    /// currency, such as the optimizer's budget for bought rares.
+    pub async fn current_rates(&self) -> Option<Rates> {
+        let league = self.league().await.ok()?;
+        self.rates(&league).await
+    }
+
     /// The display rates, from poe.ninja's currency overview for the league.
     async fn rates(&self, league: &str) -> Option<Rates> {
         let ninja_league = self.ninja_league(league).await.ok().flatten()?;

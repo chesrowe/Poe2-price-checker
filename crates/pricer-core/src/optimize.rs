@@ -27,10 +27,24 @@ pub struct OptimizeRequest {
     pub goal: String,
     pub gems: bool,
     pub items: bool,
-    /// Rare items made for each slot: the base's own mods, ones that can
-    /// roll together, at tiers the character can wear.
+    /// Rare items for each slot: bought on the trade site, or made from
+    /// the base's own mods (see [`RareSource`]).
     #[serde(default = "yes")]
     pub rares: bool,
+    /// Where the rares come from. Bought by default: Ches found crafting
+    /// one slow (7 minutes for a dagger) and its picks not things one can
+    /// buy; the crafted way stays as a choice (Ches asked to keep it).
+    #[serde(default)]
+    pub rares_from: RareSource,
+    /// The trade site's id of the currency `prices` and `budget` are in
+    /// (`exalted`): a bought rare's search asks for listings up to the
+    /// budget, and each listing's price is put in it. Empty: none known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub currency: String,
+    /// The listings a bought rare's search asks for, as the trade site
+    /// names a status (`securable`: instant buyout). Empty: `securable`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub trade_status: String,
     /// Anoints on the build's amulet (the game's recipes).
     #[serde(default = "yes")]
     pub anoints: bool,
@@ -84,6 +98,31 @@ pub struct OptimizeRequest {
     pub rotation: Option<crate::rotation::Rotation>,
 }
 
+/// Where the optimizer's rares come from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RareSource {
+    /// Listings on the trade site: for each slot, Path of Building's own
+    /// weighted search (its Trader's "Find best"), sent once a search and
+    /// its listings scored again as the build changes. Real items, with
+    /// a price, found in seconds.
+    #[default]
+    Trade,
+    /// Made from the base's own mods, at the best tiers the character can
+    /// wear: what could be crafted (or looked for), not what is for sale.
+    Craft,
+}
+
+impl RareSource {
+    /// The word the helper and the CLI use.
+    pub fn word(self) -> &'static str {
+        match self {
+            RareSource::Trade => "trade",
+            RareSource::Craft => "craft",
+        }
+    }
+}
+
 /// The goal that is the skill rotation's DPS (the whole pack's, when the
 /// rotation has one).
 pub const ROTATION_GOAL: &str = "rotation";
@@ -95,6 +134,9 @@ impl Default for OptimizeRequest {
             gems: true,
             items: true,
             rares: true,
+            rares_from: RareSource::Trade,
+            currency: String::new(),
+            trade_status: String::new(),
             anoints: true,
             jewels: true,
             socketables: true,
@@ -442,6 +484,42 @@ pub struct Move {
     /// A rare the search made: its base and mods, as rolled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rare: Option<Rare>,
+    /// A rare bought instead: which of the listings the app gave the
+    /// search it is (the helper knows only its text; the app keeps the
+    /// listings and puts the one picked in `listing`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trade_ref: Option<usize>,
+    /// The trade site's listing of a bought rare, and its search's page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listing: Option<Box<Bought>>,
+}
+
+/// A listing the search picked: what the trade site said of it, and the
+/// page of the search that found it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bought {
+    pub result: crate::trade::FetchResult,
+    pub url: String,
+}
+
+impl Bought {
+    /// `Gale Bite, Engraved Knife`, or the base alone.
+    pub fn title(&self) -> String {
+        crate::trader::Found::new(self.result.clone()).title()
+    }
+
+    /// Its asking price as the seller wrote it (`12 ex`).
+    pub fn asking(&self) -> Option<Money> {
+        self.result.listing.price.as_ref().map(|p| Money {
+            amount: p.amount,
+            currency: p.currency.clone(),
+        })
+    }
+
+    /// The seller's account name.
+    pub fn seller(&self) -> &str {
+        &self.result.listing.account.name
+    }
 }
 
 /// A rare item the search made for a slot.
@@ -818,7 +896,11 @@ impl OptimizeInfo {
     /// What the uniques picked cost, added (those with a price), and how
     /// many have none.
     pub fn uniques_cost(&self) -> (f64, usize) {
-        let items = self.moves.iter().filter(|m| m.kind == "item");
+        // Bought rares cost too (their price is in the same currency).
+        let items = self
+            .moves
+            .iter()
+            .filter(|m| m.kind == "item" || m.listing.is_some());
         let cost = items.clone().filter_map(|m| m.price).sum();
         (cost, items.filter(|m| m.price.is_none()).count())
     }
@@ -968,6 +1050,8 @@ mod tests {
             price: None,
             wanted: false,
             rare: None,
+            trade_ref: None,
+            listing: None,
         };
         let mut info = OptimizeInfo {
             moves: vec![

@@ -43,7 +43,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::optimize::{
-    Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL, UniquePrices,
+    Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL, RareSource, UniquePrices,
 };
 use pricer_core::pob_items::ItemsInfo;
 use pricer_core::rotation::Rotation;
@@ -78,6 +78,9 @@ pub struct Kept {
     /// divines after a switch (build-math audit). None in files from before it,
     /// read as whatever the prices come in, as they always were.
     pub budget_currency: Option<String>,
+    /// Where the rares come from, as last picked (none: bought, the
+    /// default). Kept so a choice of crafting isn't lost on the next run.
+    pub rares_from: Option<pricer_core::optimize::RareSource>,
 }
 
 impl Kept {
@@ -210,6 +213,11 @@ pub struct Optimizer {
     run_gear: Option<ItemsInfo>,
     /// A rare of the search's to look for on the trade site.
     price_check: Option<RareCheck>,
+    /// A bought rare's listing to open on the trade site (the app finds
+    /// its page, as the Trader's "Open" does).
+    open_listing: Option<Box<pricer_core::trade::FetchResult>>,
+    /// Why the last listing's page couldn't be opened.
+    pub open_failed: Option<String>,
     /// The set-up shows in place of the results (Edit pressed). Before
     /// any search there are no results, so the set-up shows anyway. Ches
     /// asked for the settings out of the way once a search runs: they
@@ -300,6 +308,8 @@ impl Optimizer {
             gear_stale: false,
             run_gear: None,
             price_check: None,
+            open_listing: None,
+            open_failed: None,
             setup_open: false,
             rules_open: false,
             left_out: BTreeSet::new(),
@@ -320,6 +330,11 @@ impl Optimizer {
         self.price_check.take()
     }
 
+    /// A bought rare's listing, to find its page on the trade site.
+    pub fn take_open_listing(&mut self) -> Option<Box<pricer_core::trade::FetchResult>> {
+        self.open_listing.take()
+    }
+
     /// The search's tree, to show in the passive tree window.
     pub fn take_show_tree(&mut self) -> Option<super::tree::Preview> {
         self.show_tree.take()
@@ -334,6 +349,9 @@ impl Optimizer {
         if let Some(b) = self.kept.budget {
             self.budget_on = true;
             self.budget = b;
+        }
+        if let Some(from) = self.kept.rares_from {
+            self.ask.rares_from = from;
         }
         self.store = Some(path);
     }
@@ -433,6 +451,10 @@ impl Optimizer {
         {
             ask.prices = p.prices.clone();
             ask.budget = if self.budget_on { self.budget } else { 0.0 };
+            // Bought rares are priced in the same currency, under the
+            // same budget (the app puts the display currency in when
+            // there are no prices).
+            ask.currency = p.currency.clone();
         }
         ask
     }
@@ -651,6 +673,8 @@ impl Optimizer {
             "gems": self.ask.gems,
             "items": self.ask.items,
             "rares": self.ask.rares,
+            "rares_from": self.ask.rares_from.word(),
+            "open_failed": self.open_failed,
             "anoints": self.ask.anoints,
             "jewels": self.ask.jewels,
             "socketables": self.ask.socketables,
@@ -685,6 +709,7 @@ impl Optimizer {
             v["error"] = json!(e);
         }
         if let Some(best) = self.best() {
+            v["notes"] = json!(best.notes);
             v["moves"] = json!(
                 best.moves
                     .iter()
@@ -695,6 +720,8 @@ impl Optimizer {
                             "price": m.price, "wanted": m.wanted,
                             "undone": best.undone(at),
                             "mods": m.rare.as_ref().map(|r| r.lines().collect::<Vec<_>>()),
+                            "seller": m.listing.as_ref().map(|b| b.seller()),
+                            "asking": m.listing.as_ref().and_then(|b| b.asking()).map(|a| a.to_string()),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -878,12 +905,22 @@ fn kinds(o: &Optimizer, facts: &OptimizeInfo) -> Vec<Kind> {
             detail: uniques,
             hover: "Path of Building's uniques, one slot at a time (weapons keep their type)",
         },
-        Kind {
-            title: "Rares",
-            detail: "made for each slot".into(),
-            hover: "Rare items made for each slot: the base's own mods (ones that can roll \
-                    together, three prefixes and three suffixes), at the best tiers your level \
-                    can wear, rolled mid-range",
+        match o.ask.rares_from {
+            RareSource::Trade => Kind {
+                title: "Rares",
+                detail: "bought on the trade site".into(),
+                hover: "Listings on the trade site for each slot: Path of Building's own weighted \
+                        search (the Trader's Find best), one search a slot, each listing tried in \
+                        the build. Needs the GGG sign-in with trade access; under the unique \
+                        budget when one is set",
+            },
+            RareSource::Craft => Kind {
+                title: "Rares",
+                detail: "crafted for each slot".into(),
+                hover: "Rare items made for each slot: the base's own mods (ones that can roll \
+                        together, three prefixes and three suffixes), at the best tiers your \
+                        level can wear, rolled mid-range. Slower than buying: minutes a slot",
+            },
         },
         Kind {
             title: "Passives",
@@ -1108,7 +1145,35 @@ fn change_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
             });
             ui.add_space(4.0);
         }
+        if o.ask.rares {
+            rare_source(ui, o);
+        }
     });
+}
+
+/// Where the rares come from: bought (the default) or crafted. Ches asked
+/// for buying (crafting a dagger took 7 minutes, and what it made wasn't
+/// for sale) and to keep crafting as a choice.
+fn rare_source(ui: &mut Ui, o: &mut Optimizer) {
+    let was = o.ask.rares_from;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Rares:");
+        ui.radio_value(
+            &mut o.ask.rares_from,
+            RareSource::Trade,
+            "buy on the trade site",
+        )
+        .on_hover_text(
+            "Each slot's listings from Path of Building's weighted search, as the Trader \
+             finds them; the best for your goal is picked",
+        );
+        ui.radio_value(&mut o.ask.rares_from, RareSource::Craft, "craft from bases")
+            .on_hover_text("Rares made from each base's own mods (slower)");
+    });
+    if o.ask.rares_from != was {
+        o.kept.rares_from = Some(o.ask.rares_from);
+        o.keep();
+    }
 }
 
 /// "3 · Rules": folded to one line saying what holds (Ches: a long wall of
@@ -1888,6 +1953,9 @@ fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) 
     if let Some(e) = &o.failed {
         ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
     }
+    if let Some(e) = &o.open_failed {
+        ui.colored_label(BAD, format!("The listing's page didn't open: {e}"));
+    }
 }
 
 /// The results: the inventory (the game's), the tabs, and every change
@@ -2022,7 +2090,7 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
                         String::new()
                     };
                     ui.label(
-                        RichText::new(format!("The uniques cost about {}{more}.", p.show(cost)))
+                        RichText::new(format!("The items cost about {}{more}.", p.show(cost)))
                             .color(MUTED),
                     );
                 }
@@ -2171,6 +2239,26 @@ fn row(
                     );
                     let text = RichText::new(&m.text);
                     ui.label(if dim { text.color(MUTED) } else { text });
+                    if let Some(bought) = &m.listing {
+                        ui.horizontal_wrapped(|ui| {
+                            if !bought.seller().is_empty() {
+                                ui.label(
+                                    RichText::new(format!("sold by {}", bought.seller()))
+                                        .small()
+                                        .color(MUTED),
+                                );
+                            }
+                            if stable(ui, ("optimizer-listing-open", at), |ui| {
+                                ui.small_button("Open on trade site")
+                            })
+                            .on_hover_text("This listing on the trade site, in your browser")
+                            .clicked()
+                            {
+                                o.open_failed = None;
+                                o.open_listing = Some(Box::new(bought.result.clone()));
+                            }
+                        });
+                    }
                     if let Some(rare) = &m.rare {
                         let open = o.rare_open == Some(at);
                         let label = if open {
@@ -2231,6 +2319,11 @@ fn row(
             |ui| {
                 ui.set_width(PRICE_W);
                 match (priced, m.kind.as_str(), m.price) {
+                    // A bought rare: its asking price, as listed.
+                    _ if m.listing.is_some() => match m.listing.as_ref().and_then(|b| b.asking()) {
+                        Some(a) => ui.label(a.to_string()),
+                        None => ui.label(RichText::new("no price").small().color(MUTED)),
+                    },
                     (Some(p), "item", Some(v)) => ui.label(p.show(v)),
                     (Some(_), "item", None) => {
                         ui.label(RichText::new("no price").small().color(MUTED))

@@ -111,6 +111,133 @@ fn passive_line(p: &PassiveChoice) -> String {
     )
 }
 
+/// What the optimizer's bought rares are searched with: the app's
+/// Pricer (its limiter shared with everything else the app sends, rule
+/// 4), the sign-in's place, and what a slot's search asks for.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct RareShop {
+    pub pricer: std::sync::Arc<pricer_net::pricer::Pricer>,
+    /// A multi-threaded runtime's: the optimizer's own thread blocks on
+    /// it (a current-thread runtime's handle can't drive its timers).
+    pub handle: tokio::runtime::Handle,
+    pub cache_dir: PathBuf,
+    pub contact: String,
+    /// Listings fetched per slot (the Trader's own setting).
+    pub want: usize,
+    /// The currency prices are put in (the unique prices').
+    pub currency: String,
+    /// The most a listing may cost, in `currency` (none: any).
+    pub budget: Option<f64>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl RareShop {
+    /// A slot's search sent (PoB's weighted query, capped at the budget)
+    /// and its listings fetched, each priced in the shop's currency;
+    /// over the budget, or not to be priced with one, left out (as a
+    /// unique without a price is under a budget).
+    pub fn search(
+        &self,
+        query: &serde_json::Value,
+    ) -> Result<crate::pob_calc::RareListings, crate::pob_calc::RareSearchError> {
+        self.handle.block_on(self.search_async(query))
+    }
+
+    async fn search_async(
+        &self,
+        query: &serde_json::Value,
+    ) -> Result<crate::pob_calc::RareListings, crate::pob_calc::RareSearchError> {
+        use crate::pob_calc::{RareListings, RareSearchError};
+        use pricer_net::NetError;
+        let stop = |message: String| RareSearchError {
+            message,
+            again: false,
+        };
+        // The real site takes weighted searches only signed in (PoB's
+        // sign-in with trade, rule 7), as the Trader's; a stand-in needs none.
+        let bearer = if self.pricer.trades_on_the_real_site() {
+            Some(self.bearer().await.map_err(stop)?)
+        } else {
+            None
+        };
+        let rates = self.pricer.current_rates().await;
+        let mut query = query.clone();
+        if let Some(budget) = self.budget {
+            // The site's filter is in exalted equivalent; conversion lives
+            // in Rates (one source of truth). Without rates the cap is
+            // only put on when the budget is in exalted already; the
+            // listings are filtered below either way.
+            let max = if self.currency == "exalted" {
+                Some(budget)
+            } else {
+                rates.as_ref().and_then(|r| {
+                    let value = r.to_primary(budget, &self.currency)?;
+                    Some(r.from_primary(value, "exalted")?.amount)
+                })
+            };
+            if let Some(max) = max {
+                query = pricer_core::trader::with_max_price(&query, max);
+            }
+        }
+        let found = self
+            .pricer
+            .trader_search(&query, self.want, bearer.as_ref())
+            .await
+            .map_err(|e| RareSearchError {
+                // Held back by this app's own pacing (nothing sent): only
+                // this slot goes without; anything else stops the buying.
+                again: matches!(
+                    e,
+                    NetError::RateLimited { .. } | NetError::FailedRecently { .. }
+                ),
+                message: e.to_string(),
+            })?;
+        let rates = rates.or(found.rates);
+        let listings = found
+            .results
+            .into_iter()
+            .filter_map(|result| {
+                let price = result.listing.price.as_ref().and_then(|p| {
+                    if p.currency == self.currency {
+                        return Some(p.amount);
+                    }
+                    let r = rates.as_ref()?;
+                    Some(
+                        r.from_primary(r.to_primary(p.amount, &p.currency)?, &self.currency)?
+                            .amount,
+                    )
+                });
+                match (self.budget, price) {
+                    (Some(b), Some(p)) if p > b => None,
+                    (Some(_), None) => None,
+                    _ => Some((result, price)),
+                }
+            })
+            .collect();
+        Ok(RareListings {
+            listings,
+            url: found.url,
+        })
+    }
+
+    #[cfg(windows)]
+    async fn bearer(&self) -> Result<pricer_net::trade::Bearer, String> {
+        crate::pob_import::trade_bearer(&self.contact, &self.cache_dir)
+            .await
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    /// GGG's sign-in is kept with DPAPI, on Windows only.
+    #[cfg(not(windows))]
+    async fn bearer(&self) -> Result<pricer_net::trade::Bearer, String> {
+        let _ = (&self.contact, &self.cache_dir);
+        Err(
+            "buying rares on the real trade site needs the GGG sign-in, kept on Windows only"
+                .into(),
+        )
+    }
+}
+
 pub fn run(req: Request) -> Result<()> {
     let path = crate::trader::build_path(&req.config, req.file.as_deref())?;
     let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
@@ -212,14 +339,62 @@ pub fn run(req: Request) -> Result<()> {
     // first look; `Calc::optimize` honours one it finds (a Stop pressed
     // while a search starts), so a stale one is cleared here.
     let _ = std::fs::remove_file(crate::pob_calc::stop_file(&req.cache_dir.join("pob-calc")));
-    let info = calc.optimize(&ask, main, &mut |p| {
-        if !json {
-            for m in p.moves.iter().skip(shown) {
-                eprintln!("  … {} ({})", m.text, m.gain);
+    // Bought rares: priced in the unique prices' currency (else the
+    // display one), and under the same budget as a unique.
+    ask.currency = priced
+        .as_ref()
+        .map(|p| p.currency.clone())
+        .unwrap_or_else(|| req.config.display_currency.clone());
+    ask.trade_status = crate::trader::status_of(req.config.listing_status).to_owned();
+    let buying = ask.rares && ask.rares_from == pricer_core::optimize::RareSource::Trade;
+    // Its own runtime, multi-threaded: the search's thread blocks on it
+    // while a slot's listings come (see RareShop::handle).
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    let shop = if buying {
+        let pricer = pricer_net::pricer::Pricer::new(
+            &req.config,
+            &req.cache_dir,
+            &crate::check::endpoints(),
+        );
+        Some(pricer.map(|pricer| RareShop {
+            pricer: std::sync::Arc::new(pricer),
+            handle: runtime.handle().clone(),
+            cache_dir: req.cache_dir.clone(),
+            contact: req.config.contact_email.clone(),
+            want: req.config.trader_listings as usize,
+            currency: ask.currency.clone(),
+            budget: (ask.budget > 0.0).then_some(ask.budget),
+        }))
+    } else {
+        None
+    };
+    let mut search = |query: &serde_json::Value| match &shop {
+        Some(Ok(shop)) => shop.search(query),
+        Some(Err(e)) => Err(crate::pob_calc::RareSearchError {
+            message: e.to_string(),
+            again: false,
+        }),
+        None => Err(crate::pob_calc::RareSearchError {
+            message: "not asked to buy rares".into(),
+            again: false,
+        }),
+    };
+    let info = calc.optimize_with(
+        &ask,
+        main,
+        &mut |p| {
+            if !json {
+                for m in p.moves.iter().skip(shown) {
+                    eprintln!("  … {} ({})", m.text, m.gain);
+                }
+                shown = p.moves.len();
             }
-            shown = p.moves.len();
-        }
-    })?;
+        },
+        Some(&mut search),
+    )?;
     if json {
         println!("{}", serde_json::to_string_pretty(&info)?);
         return Ok(());
@@ -249,7 +424,20 @@ fn print(info: &OptimizeInfo, priced: Option<&UniquePrices>) {
                 .unwrap_or_else(|| "  no price".into()),
             _ => String::new(),
         };
+        // A bought rare: its asking price as listed, and who sells it.
+        let price = match &m.listing {
+            Some(b) => format!(
+                "  {} from {}",
+                b.asking()
+                    .map_or_else(|| "no price".into(), |a| a.to_string()),
+                b.seller()
+            ),
+            None => price,
+        };
         println!("  {:<12} {:<50} {}{price}", m.kind_label(), m.text, m.gain);
+        if let Some(b) = &m.listing {
+            println!("  {:<12} found by {}", "", b.url);
+        }
     }
     if let Some(p) = priced {
         let (cost, unpriced) = info.uniques_cost();
@@ -259,7 +447,7 @@ fn print(info: &OptimizeInfo, priced: Option<&UniquePrices>) {
             } else {
                 String::new()
             };
-            println!("uniques cost about {}{more}", p.show(cost));
+            println!("items bought cost about {}{more}", p.show(cost));
         }
     }
     for line in info.summary() {

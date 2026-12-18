@@ -1,0 +1,26 @@
+{
+  "about": "The build optimizer buying rares (the default) on the fixture build, rares alone: each slot's search is PoB's weighted one (the Trader's), sent to the stand-in trade site once a slot, its listings fetched and tried in the build; the search ends by itself and says what came of each slot's listings.",
+  "needs": ["pob"],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"mock": {"forget": true}},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Uniques", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Passives", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/rares", "equals": true}},
+    {"expect_state": {"path": "/optimizer/rares_from", "equals": "trade"}},
+    {"expect_text": "bought on the trade site"},
+    {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/running", "equals": false}},
+    {"expect_state": {"path": "/optimizer/notes/0", "contains": "listing"}},
+    {"expect_requests": {"method": "POST", "path": "/search", "min": 1}},
+    {"expect_requests": {"method": "GET", "path": "/fetch", "min": 1}},
+    {"shot": "optimizer-buy-rares.png"}
+  ]
+}
