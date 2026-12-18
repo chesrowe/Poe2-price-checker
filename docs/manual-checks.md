@@ -1259,11 +1259,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 
 ### Support gems (the skill gem planner)
 
-- [ ] (Harness, `gems`) The Skills window lists support gems for the
-      fixture build's selected group, every one tried once Losses too is
-      ticked; "Put in" makes the build's plan. Needs PoB.
-- [ ] In game, Skills and support gems: click another group; the support
-      gems list is worked out again for that group's skill. "Put in" on a
+- [ ] (Harness, `gems`) The build optimizer's Support gems tab lists
+      support gems for the fixture build's main skill, every one tried once
+      Losses too is ticked; "Put in" makes the build's plan and Drop plan
+      shows. Needs PoB.
+- [ ] (Harness, `skills_compare_supports`) The Skills window has no
+      support list of its own; "Compare supports" opens the optimizer on
+      its Support gems tab for that group. Needs PoB.
+- [ ] In game, Build optimizer and support gems, Support gems tab: pick
+      another skill in "Supports for"; the list is worked out again for
+      that group's skill, and the price panel's numbers stay on your main
+      skill. "Compare supports" in the Skills window on another group does
+      the same from there. "Put in" on a
       gem shown "in place of" a support swaps it (the support is gone from
       the group), one shown "in a new socket" adds it; the DPS beside the
       skill moves as the row said; Undo takes it back.

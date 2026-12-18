@@ -148,7 +148,7 @@ pub struct Config {
     /// `damage`, `defence` or one of Path of Building's stats
     /// (`PoisonDPS`); picked there.
     pub passives_rank: String,
-    /// What the Skills window's support gems rank by: `damage`, `both`, `defence`
+    /// What the build optimizer's Support gems tab ranks by: `damage`, `both`, `defence`
     /// or one of Path of Building's stats; empty = damage. Picked there.
     pub gems_rank: String,
     /// Hotkeys that open and close each of the app's windows (as the menu
@@ -318,7 +318,8 @@ const RETIRED: &[&str] = &[
     "market_y",
     "campaign_x",
     "campaign_y",
-    // The Support gems window, now beside the Skills window's groups.
+    // The Support gems window, once beside the Skills window's groups and
+    // now the build optimizer's Support gems tab.
     "gems_hotkey",
     "gems_window_x",
     "gems_window_y",
@@ -544,7 +545,7 @@ const KEYS: &[(&str, &str)] = &[
     ),
     (
         "gems_rank",
-        "what the Skills window's support gems rank by (pick it there); empty = damage",
+        "what the build optimizer's Support gems tab ranks by (pick it there); empty = damage",
     ),
     (
         "campaign_hide_done",

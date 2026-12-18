@@ -1,11 +1,18 @@
-//! Support gems, the skill gem planner, beside the Skills window's groups:
-//! how each support gem would change the selected group's skill. Path of
-//! Building (in the `pob-calc` helper) tries every support gem that can
-//! support the skill in each support's place and in a socket of its own,
-//! and works out what each support there now adds (`pricer_core::gems`).
-//! Trying changes nothing; "Put in" makes the change as a plan edit
-//! (`Change::AddGem`, in a support's place or a new socket), which the
-//! Skills window sends.
+//! Support gems, the skill gem planner: the build optimizer window's
+//! "Support gems" tab. How each support gem would change one skill's
+//! group. Path of Building (in the `pob-calc` helper) tries every support
+//! gem that can support the skill in each support's place and in a socket
+//! of its own, and works out what each support there now adds
+//! (`pricer_core::gems`). Trying changes nothing; "Put in" makes the change
+//! as a plan edit (`Change::AddGem`, in a support's place or a new
+//! socket), which the optimizer window sends with its own plan edits.
+//!
+//! Why it lives in the optimizer (Ches, 2026-12-18): both answer "what
+//! should I change in my build?", so they're one window with two tabs. The
+//! optimizer's own tab searches the whole build for minutes; this one
+//! ranks every support for one skill in seconds, for browsing. It used to
+//! sit beside the Skills window's groups; the Skills window's "Compare
+//! supports" now opens this tab on the group picked there.
 //!
 //! The list asks; the app does: [`Gems::take_asks`] are the helper's
 //! jobs, and their answers come back through [`Gems::answered`].
@@ -30,10 +37,11 @@ const LINEAGE: Color32 = Color32::from_rgb(200, 120, 60);
 const SHOWN: usize = 60;
 
 pub struct Gems {
-    /// Shown (the Skills window is open).
+    /// Shown (the build optimizer is open on its Support gems tab).
     pub open: bool,
-    /// The group (from 1) whose skill is tried: the Skills window's
-    /// selected one; `None`, the main skill.
+    /// The group (from 1) whose skill is tried: picked in the tab, or the
+    /// group the Skills window's "Compare supports" was clicked on;
+    /// `None`, the main skill (the one PoB's numbers are for).
     group: Option<u32>,
     /// PoB's answer; why not, if it couldn't.
     info: Option<Result<GemsInfo, String>>,
@@ -113,7 +121,8 @@ impl Gems {
         self.asks.push((id, TraderAsk::Gems { group: self.group }));
     }
 
-    /// The group whose skill is tried (the Skills window's selection).
+    /// The group whose skill is tried (picked in the tab, or sent from
+    /// the Skills window). A new group means a new list from PoB.
     pub fn set_group(&mut self, group: Option<u32>) {
         if self.group != group {
             self.group = group;
@@ -271,14 +280,71 @@ fn signed_pct(v: f64) -> String {
     format!("{}{:.1}%", if v >= 0.0 { "+" } else { "-" }, v.abs())
 }
 
-/// The support gems for the Skills window's selected group, beside it.
-/// The list is at most `height` tall. `editable`: the group can take a
-/// gem (not an item's). A gem put in, as the change to make.
-pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, editable: bool) -> Option<Change> {
-    if g.problem.is_some() {
+/// The skill whose group the list is for: every group with an active
+/// skill, once each (a group's supports serve all its skills, so the list
+/// is per group, named by its first skill). Picking one asks PoB again.
+fn group_picker(ui: &mut Ui, g: &mut Gems, info: &GemsInfo) {
+    let mut groups: Vec<(u32, &str)> = Vec::new();
+    for s in &info.build.skills {
+        if !groups.iter().any(|(at, _)| *at == s.at.group) {
+            groups.push((s.at.group, &s.name));
+        }
+    }
+    // One group: nothing to pick.
+    if groups.len() < 2 {
+        return;
+    }
+    let shown = info
+        .group
+        .and_then(|at| groups.iter().find(|(g, _)| *g == at))
+        .map_or_else(
+            || {
+                info.build
+                    .main_name()
+                    .unwrap_or("the main skill")
+                    .to_owned()
+            },
+            |(_, name)| (*name).to_owned(),
+        );
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.label("Supports for");
+        egui::ComboBox::from_id_salt("gems-group")
+            .selected_text(shown)
+            .height(400.0)
+            .show_ui(ui, |ui| {
+                for (at, name) in &groups {
+                    if ui
+                        .selectable_label(info.group == Some(*at), *name)
+                        .clicked()
+                    {
+                        picked = Some(*at);
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "The skill whose support gems are tried. This doesn't change the skill the \
+                 rest of the app's numbers are for.",
+            );
+    });
+    if let Some(at) = picked {
+        g.set_group(Some(at));
+    }
+}
+
+/// The support gems for one skill's group (the Support gems tab). The
+/// list is at most `height` tall. `hold`: a plan edit is on its way, so
+/// nothing more is put in yet. A gem put in, as the change to make (the
+/// optimizer window sends it as a plan edit).
+pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, hold: bool) -> Option<Change> {
+    if let Some(problem) = &g.problem {
+        // The optimizer's own tab says it at length; here, one line.
+        ui.colored_label(BAD, problem);
         return None;
     }
     let working = g.asking.is_some();
+    let busy = working || hold;
     let info = match &g.info {
         None => {
             ui.horizontal(|ui| {
@@ -295,12 +361,29 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, editable: bool) -> Optio
             }
             return None;
         }
-        Some(Ok(info)) => info,
+        Some(Ok(info)) => info.clone(),
     };
+    // Cloned (a few hundred gems): the picker below changes `g` and may
+    // drop its answer while the list is still drawn from it.
+    let info = &info;
+    // A gem goes in only where PoB lets the group be changed: not a
+    // unique's granted skill. (Nor while PoB works or an edit is on its
+    // way: `busy`, below, since the places shown may be the old build's.)
+    let editable = info.group.is_some() && !info.from_item;
     let mut put = None;
     let skill = info.build.main_name().unwrap_or("the skill");
     let minion = if info.build.minion { "'s minion" } else { "" };
-    ui.label(RichText::new("Support gems").strong());
+    group_picker(ui, g, info);
+    if info.from_item {
+        ui.label(
+            RichText::new(
+                "An item grants this skill: Path of Building doesn't let its gems be \
+                 changed, so nothing can be put in.",
+            )
+            .small()
+            .color(MUTED),
+        );
+    }
     ui.label(
         RichText::new(format!(
             "How each support gem would change {skill}{minion}, by Path of Building's numbers."
@@ -467,7 +550,7 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, editable: bool) -> Optio
                     ui.visuals().text_color()
                 };
                 let row = ui.horizontal_wrapped(|ui| {
-                    let can = editable && !working;
+                    let can = editable && !busy;
                     let r = super::craft::stable(ui, ("gems-put", &c.name), |ui| {
                         ui.add_enabled(can, egui::Button::new("Put in").small())
                     });

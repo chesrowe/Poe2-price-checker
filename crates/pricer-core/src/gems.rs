@@ -21,6 +21,10 @@ pub struct GemsInfo {
     /// The main skill's socket group (from 1).
     #[serde(default)]
     pub group: Option<u32>,
+    /// The group is an item's (a unique's granted skill): PoB doesn't let
+    /// its gems be changed, so a gem can be tried there but not put in.
+    #[serde(default)]
+    pub from_item: bool,
     /// The place in the group's gem list a gem in a socket of its own
     /// was tried at (`GemTry::target`).
     #[serde(default)]
@@ -493,6 +497,18 @@ pub fn weakest_first<'a>(info: &'a GemsInfo, by: &RankBy) -> Vec<(&'a CurrentSup
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The helper says when a group is an item's (the Support gems tab
+    /// then lets nothing be put in); an older answer without the word is
+    /// a group of the build's own.
+    #[test]
+    fn an_items_group_is_read_and_defaults_to_the_builds_own() {
+        let item: GemsInfo =
+            serde_json::from_value(serde_json::json!({"group": 3, "from_item": true})).unwrap();
+        assert!(item.from_item);
+        let own: GemsInfo = serde_json::from_value(serde_json::json!({"group": 3})).unwrap();
+        assert!(!own.from_item);
+    }
 
     fn outcome(dps: f64) -> Outcome {
         Outcome {

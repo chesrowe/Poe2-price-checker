@@ -23,6 +23,14 @@
 //! a short search couldn't be told from one cut off; Drop plan was only in
 //! other windows; the passive search's matches showed out of sight.
 //!
+//! Two tabs (Ches, 2026-12-18: "the skill gems could be a tab and the
+//! full optimizer another"): "Optimize build" is the search above;
+//! "Support gems" is the skill gem planner (`super::gems`), which used to
+//! sit beside the Skills window's groups. Both answer "what should I
+//! change?", one for the whole build over minutes, the other for one
+//! skill's supports in seconds, so they share a window, its plan bar, and
+//! its plan edits.
+//!
 //! The window asks; the app does: [`Optimizer::take_asks`] are the
 //! helper's jobs (the goals and points the build has), [`Optimizer::
 //! take_start`] a search to start, [`Optimizer::take_edits`] the plan's
@@ -105,8 +113,39 @@ pub enum Run {
     Done(Result<OptimizeInfo, String>),
 }
 
+/// The window's two tabs. Not kept between runs: it opens on the search,
+/// unless something asked for the supports (the Skills window's "Compare
+/// supports", the harness's `gems` step).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Page {
+    /// The whole-build search (the window as it was).
+    #[default]
+    Improve,
+    /// Support gems for one skill, ranked (`super::gems`).
+    Supports,
+}
+
+impl Page {
+    fn label(self) -> &'static str {
+        match self {
+            Page::Improve => "Optimize build",
+            Page::Supports => "Support gems",
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Page::Improve => "improve",
+            Page::Supports => "supports",
+        }
+    }
+}
+
 pub struct Optimizer {
     pub open: bool,
+    /// The tab shown. The app reads it to know whether the support gems
+    /// are wanted (PoB works them out only while their tab shows).
+    pub page: Page,
     /// A text box has the keyboard (the window takes it from the game
     /// while one is typed in); whether the window has it now.
     pub typing: bool,
@@ -219,6 +258,7 @@ impl Optimizer {
     pub fn new() -> Optimizer {
         Optimizer {
             open: false,
+            page: Page::default(),
             typing: false,
             keyboard: false,
             facts: None,
@@ -602,6 +642,7 @@ impl Optimizer {
     pub fn state(&self) -> Value {
         let mut v = json!({
             "open": self.open,
+            "page": self.page.word(),
             "asking": self.asking.is_some(),
             "problem": self.problem,
             "goal": self.ask.goal,
@@ -636,6 +677,9 @@ impl Optimizer {
         if let Some(Ok(f)) = &self.facts {
             v["spare_points"] = json!(f.spare_points);
             v["goals"] = json!(f.goals.iter().map(|g| &g.stat).collect::<Vec<_>>());
+            // The build has a plan not saved (as the other PoB windows'
+            // states say): what the Support gems tab's Put in makes.
+            v["planned"] = json!(f.edits.unsaved);
         }
         if let Some(Run::Done(Err(e))) = &self.run {
             v["error"] = json!(e);
@@ -683,7 +727,11 @@ impl Optimizer {
     }
 }
 
-pub fn window(ctx: &egui::Context, o: &mut Optimizer) -> Option<super::title_bar::Hold> {
+pub fn window(
+    ctx: &egui::Context,
+    o: &mut Optimizer,
+    g: &mut super::gems::Gems,
+) -> Option<super::title_bar::Hold> {
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
@@ -705,7 +753,7 @@ pub fn window(ctx: &egui::Context, o: &mut Optimizer) -> Option<super::title_bar
                     return;
                 }
                 egui::CentralPanel::default().show(ui, |ui| {
-                    super::look::across(ui, |ui| contents(ui, o, f32::INFINITY))
+                    super::look::across(ui, |ui| contents(ui, o, g, f32::INFINITY))
                 });
                 super::title_bar::resize_edges(ui);
                 o.typing = ui.ctx().text_edit_focused();
@@ -2302,7 +2350,63 @@ fn rare_card(ui: &mut Ui, o: &mut Optimizer, rare: &pricer_core::optimize::Rare)
         });
 }
 
-pub fn contents(ui: &mut Ui, o: &mut Optimizer, height: f32) {
+/// The tab strip at the window's top.
+fn page_tabs(ui: &mut Ui, o: &mut Optimizer) {
+    ui.horizontal(|ui| {
+        for page in [Page::Improve, Page::Supports] {
+            let mut text = RichText::new(page.label()).strong();
+            if page == Page::Improve && o.running() && o.page != page {
+                // A search goes on while the other tab shows: say so on
+                // its tab rather than leave it out of sight.
+                text = RichText::new(format!("{} (searching)", page.label())).strong();
+            }
+            if ui.selectable_label(o.page == page, text).clicked() {
+                o.page = page;
+            }
+        }
+    });
+    super::look::separator(ui);
+}
+
+/// The Support gems tab: the plan bar (its "Put in" makes plan edits, so
+/// Save / Drop belong beside it, as they did in the Skills window), then
+/// the ranked list. A gem put in goes out with this window's plan edits.
+fn supports_page(ui: &mut Ui, o: &mut Optimizer, g: &mut super::gems::Gems, height: f32) {
+    if let Some(whose) = &o.whose {
+        ui.label(RichText::new(format!("Path of Building's numbers for {whose}.")).color(MUTED));
+    }
+    if let Some(m) = &o.mismatch {
+        ui.colored_label(BAD, m);
+    }
+    // The plan bar reads the optimizer's own answer about the build (it
+    // carries the plan's state); the gems' answer doesn't.
+    if let Some(Ok(facts)) = &o.facts
+        && facts.edits.unsaved
+    {
+        super::sheet::plan_buttons(
+            ui,
+            "Planned changes not saved; the numbers include them.",
+            &mut o.edits,
+        );
+    }
+    if let Some(e) = &o.failed {
+        ui.colored_label(BAD, format!("Not done: {e}"));
+    }
+    // An edit on its way: nothing more is put in until PoB has it (a
+    // second click would land on the old build's places).
+    let hold = o.editing > 0 || !o.edits.is_empty();
+    if let Some(change) = super::gems::contents(ui, g, height, hold) {
+        o.failed = None;
+        o.edits.push(TraderAsk::Edit(change));
+    }
+}
+
+pub fn contents(ui: &mut Ui, o: &mut Optimizer, g: &mut super::gems::Gems, height: f32) {
+    page_tabs(ui, o);
+    if o.page == Page::Supports {
+        supports_page(ui, o, g, height);
+        return;
+    }
     if let Some(problem) = &o.problem {
         ui.colored_label(BAD, problem);
         return;

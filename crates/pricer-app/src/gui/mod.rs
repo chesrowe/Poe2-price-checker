@@ -290,8 +290,9 @@ struct App {
     trader_iconed: bool,
     /// The build the Trader's rows are of: its file and when it was saved.
     trader_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
-    /// The support gems beside the Skills window's groups (the skill gem
-    /// planner): PoB's numbers for each support gem on the group's skill.
+    /// The support gems (the skill gem planner), the build optimizer's
+    /// Support gems tab: PoB's numbers for each support gem on a group's
+    /// skill.
     gems: gems::Gems,
     /// The build its list is of: its file and when it was saved.
     gems_build: Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
@@ -1480,7 +1481,12 @@ impl App {
                             );
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
-                            optimizer::contents(ui, &mut self.optimizer, CRAFT_PANEL_HEIGHT);
+                            optimizer::contents(
+                                ui,
+                                &mut self.optimizer,
+                                &mut self.gems,
+                                CRAFT_PANEL_HEIGHT,
+                            );
                             self.optimizer.typing = ui.ctx().text_edit_focused();
                             return None;
                         }
@@ -1523,12 +1529,7 @@ impl App {
                             );
                             look::set_dress(ui.ctx(), None);
                             look::separator(ui);
-                            skills::contents(
-                                ui,
-                                &mut self.skills,
-                                &mut self.gems,
-                                CRAFT_PANEL_HEIGHT,
-                            );
+                            skills::contents(ui, &mut self.skills, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
                         if matches!(open.content, Content::PobConfig) {
@@ -2330,11 +2331,11 @@ impl eframe::App for App {
                     Content::Calcs => self.calcs.settled(),
                     Content::Rotation => self.rotation.settled(),
                     Content::PobConfig => self.pob_config.settled(),
-                    Content::Skills => self.skills.settled() && self.gems.settled(),
+                    Content::Skills => self.skills.settled(),
                     Content::Items => self.items.settled(),
                     Content::Tree => self.pob_tree.settled(),
                     Content::Build => self.build_win.settled(),
-                    Content::Optimizer => self.optimizer.settled(),
+                    Content::Optimizer => self.optimizer.settled() && self.gems.settled(),
                     Content::Planned { .. } => !wants_search,
                     Content::Pricing => false,
                     Content::Ninja { bulk, .. } => {
@@ -3076,7 +3077,7 @@ impl App {
         if !self.skills.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = skills::window(ctx, &mut self.skills, &mut self.gems);
+        let hold = skills::window(ctx, &mut self.skills);
         let saved = [
             config.skills_window_x,
             config.skills_window_y,
@@ -3390,7 +3391,7 @@ impl App {
         if !self.optimizer.open || self.preview.is_some() || self.harness.is_some() {
             return;
         }
-        let hold = optimizer::window(ctx, &mut self.optimizer);
+        let hold = optimizer::window(ctx, &mut self.optimizer, &mut self.gems);
         let saved = [
             config.optimizer_window_x,
             config.optimizer_window_y,
@@ -3664,18 +3665,31 @@ impl App {
         }
     }
 
-    /// The support gems beside the Skills window's groups, while it is
-    /// open: asked again when the build is saved. Drawn by the Skills
-    /// window.
+    /// The support gems, while the build optimizer shows its Support gems
+    /// tab: asked again when the build is saved. Drawn by the optimizer.
     fn show_gems(&mut self) {
         let config = self.config();
+        // The Skills window's "Compare supports": the optimizer opens on
+        // its Support gems tab, for that group.
+        if let Some(group) = self.skills.take_compare() {
+            self.optimizer.open = true;
+            self.optimizer.page = optimizer::Page::Supports;
+            self.gems.set_group(Some(group));
+            // A preview or harness run shows one window, in the panel:
+            // the optimizer takes the Skills window's place there.
+            if let Some(open) = self.open.as_mut()
+                && matches!(open.content, Content::Skills)
+            {
+                open.content = Content::Optimizer;
+            }
+        }
         self.gems.configure(&config);
         if let Some(rank) = self.gems.take_keep() {
             self.change_config("what Support gems ranks by", |c| {
                 c.gems_rank = rank.clone();
             });
         }
-        self.gems.open = self.skills.open;
+        self.gems.open = self.optimizer.open && self.optimizer.page == optimizer::Page::Supports;
         if self.gems.open {
             let build = self.pob.current(&config.pob_build);
             match (build, self.pob.path().map(std::path::Path::to_owned)) {
@@ -3693,8 +3707,8 @@ impl App {
                         self.gems.refresh();
                     }
                 }
-                // The Skills window says why.
-                _ => self.gems.problem = Some("no Path of Building build".into()),
+                // The optimizer's own tab says why at length.
+                _ => self.gems.problem = Some("No Path of Building build".into()),
             }
         }
         let asks = self.gems.take_asks();
@@ -4774,11 +4788,11 @@ fn tray(ctx: &egui::Context) -> (MenuIds, Option<TrayIcon>, Receiver<MenuEvent>)
     let calcs = MenuItem::new("Calcs (PoB)", true, None);
     let rotation = MenuItem::new("Skill rotation (PoB)", true, None);
     let pob_config = MenuItem::new("Configuration (PoB)", true, None);
-    let skills = MenuItem::new("Skills and support gems (PoB)", true, None);
+    let skills = MenuItem::new("Skills (PoB)", true, None);
     let items = MenuItem::new("Items (PoB)", true, None);
     let pob_tree = MenuItem::new("Passive tree and next passives (PoB)", true, None);
     let build_win = MenuItem::new("Build: notes, code, share (PoB)", true, None);
-    let optimizer = MenuItem::new("Build optimizer (PoB)", true, None);
+    let optimizer = MenuItem::new("Build optimizer and support gems (PoB)", true, None);
     let settings = MenuItem::new("Settings...", true, None);
     let reload = MenuItem::new("Reload data", true, None);
     let logs = MenuItem::new("Open logs folder", true, None);
