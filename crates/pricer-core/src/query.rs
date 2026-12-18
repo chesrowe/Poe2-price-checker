@@ -1501,6 +1501,21 @@ mod tests {
         );
     }
 
+    /// Audit (2026-12-18): "Hits have N% reduced Critical Hit Chance
+    /// against you" (EE2 marks it `better: 1`) was taken as a downside: off,
+    /// searching `>= -22`. Less of it is better, as with curses on you.
+    #[test]
+    fn reduced_critical_hit_chance_against_you_is_wanted() {
+        let p = plan(
+            "Item Class: Body Armours\nRarity: Rare\nX\nGarment\n--------\nItem Level: 80\n--------\n{ Suffix Modifier \"a\" }\nHits have 22% reduced Critical Hit Chance against you",
+        );
+        let s = p.stats[0].clone();
+        let range = stat_json(&s.trade_ids[0], &s).value.unwrap();
+        assert!(s.enabled, "{s:?}");
+        assert_eq!(range.min, None, "{range:?}");
+        assert!(range.max.is_some_and(|m| m.0 < 0.0), "{range:?}");
+    }
+
     /// "+2 to Level of all Blink Skills": the 2 is the roll, Blink (3 in
     /// EE2's list) the option; the roll must not be sent as the option.
     /// Fifth audit, finding 10.

@@ -85,11 +85,27 @@ const MAX_COMBINATION_NUMBERS: usize = 4;
 
 /// Matches every mod line of an item.
 pub fn match_item(item: &ParsedItem) -> Matched {
-    match_mods(&item.mods)
+    match_mods_of(&item.mods, item.class.as_deref() == Some("Relics"))
 }
 
 /// Matches every line of these mods (an item's, or a listing's).
 pub fn match_mods(mods: &[ParsedMod]) -> Matched {
+    match_mods_of(mods, false)
+}
+
+/// The trade ids a stat has for a mod of `kind`: a relic's mods are the
+/// trade site's `sanctum.` stats, whatever kind the copy marks them (EE2
+/// files them under `sanctum` alone). Read as explicits, a relic's mods
+/// had no ids and its search was category and rarity only (audit
+/// 2026-12-18).
+fn ids_of(stat: &Stat, kind: ModKind, relic: bool) -> &[String] {
+    if relic && let Some(ids) = stat.trade_ids.get("sanctum") {
+        return ids;
+    }
+    stat.ids_for(kind)
+}
+
+fn match_mods_of(mods: &[ParsedMod], relic: bool) -> Matched {
     let index = stats::index();
     let mut out = Matched::default();
     for (mod_index, m) in mods.iter().enumerate() {
@@ -110,12 +126,12 @@ pub fn match_mods(mods: &[ParsedMod]) -> Matched {
                         .join("\n");
                     let rolls: Vec<Roll> =
                         lines.iter().flat_map(|l| l.rolls.iter().copied()).collect();
-                    find(index, &text, &rolls, m.kind).map(|found| (end, text, found))
+                    find(index, &text, &rolls, m.kind, relic).map(|found| (end, text, found))
                 });
             match found {
                 Some((end, text, found)) => {
                     out.stats
-                        .push(found.into_matched(text, m.kind, mod_index, m.tier, m.affix));
+                        .push(found.into_matched(text, m.kind, mod_index, m.tier, m.affix, relic));
                     start = end + 1;
                 }
                 None => {
@@ -147,6 +163,7 @@ impl Found<'_> {
         mod_index: usize,
         tier: Option<u32>,
         affix: Option<Affix>,
+        relic: bool,
     ) -> MatchedStat {
         let sign = if self.matcher.negate { -1.0 } else { 1.0 };
         let (value, range) = if self.values.is_empty() {
@@ -174,7 +191,7 @@ impl Found<'_> {
             mod_index,
             tier,
             affix,
-            trade_ids: self.stat.ids_for(kind).to_vec(),
+            trade_ids: ids_of(self.stat, kind, relic).to_vec(),
             value,
             range,
             better: self.stat.better,
@@ -197,6 +214,7 @@ fn find<'a>(
     text: &str,
     rolls: &[Roll],
     kind: ModKind,
+    relic: bool,
 ) -> Option<Found<'a>> {
     let found = numbers(text);
     // Rolls line up with the numbers in the text; if they somehow don't, use
@@ -243,7 +261,20 @@ fn find<'a>(
                 values.push(roll);
             }
             template.push_str(&text[at..]);
-            if let Some((stat, matcher)) = best(index, &template, kind) {
+            // A literal number kept with its `+` ("+1 to Armour per
+            // Strength"): EE2's matcher has it without ("1 to Armour per
+            // Strength"), so that form is tried too. Without it such a line
+            // never matched (audit 2026-12-18).
+            let unsigned = template
+                .strip_prefix('+')
+                .filter(|t| t.starts_with(|c: char| c.is_ascii_digit()))
+                .map(str::to_owned);
+            let found_stat = best(index, &template, kind, relic).or_else(|| {
+                unsigned
+                    .as_deref()
+                    .and_then(|t| best(index, t, kind, relic))
+            });
+            if let Some((stat, matcher)) = found_stat {
                 return Some(Found {
                     stat,
                     matcher,
@@ -267,9 +298,11 @@ fn best<'a>(
     index: &'a stats::StatIndex,
     template: &str,
     kind: ModKind,
+    relic: bool,
 ) -> Option<(&'a Stat, &'a Matcher)> {
     let candidates: Vec<_> = index.lookup(template).collect();
-    let score = |(stat, _): &(&Stat, &Matcher)| (!stat.ids_for(kind).is_empty(), !stat.option);
+    let score =
+        |(stat, _): &(&Stat, &Matcher)| (!ids_of(stat, kind, relic).is_empty(), !stat.option);
     candidates
         .iter()
         .copied()
@@ -314,6 +347,33 @@ mod tests {
         let matched = match_item(&rare(mods));
         assert!(matched.unmatched.is_empty(), "{:?}", matched.unmatched);
         matched.stats.into_iter().next().expect("a stat")
+    }
+
+    /// Audit (2026-12-18): a stat written with a literal `+1` ("+1 to
+    /// Armour per Strength", EE2's matcher "1 to Armour per Strength")
+    /// never matched: the `+` stayed in the line kept as written.
+    #[test]
+    fn a_literal_plus_one_matches() {
+        let s = one("{ Prefix Modifier \"a\" }\n+1 to Armour per Strength");
+        assert_eq!(s.reference, "+1 to Armour per Strength");
+        assert!(
+            s.trade_ids.iter().any(|i| i == "explicit.stat_1291132817"),
+            "{s:?}"
+        );
+    }
+
+    /// Audit (2026-12-18): a relic's mods are the site's `sanctum.`
+    /// stats; read as explicits they had no ids at all.
+    #[test]
+    fn a_relics_mods_get_the_sites_sanctum_ids() {
+        let relic = parse(
+            "Item Class: Relics\nRarity: Magic\nAmphora Relic of Aegis\n--------\n\
+             Item Level: 80\n--------\n{ Suffix Modifier \"of Aegis\" }\n+60 Resolve Aegis\n",
+        )
+        .unwrap();
+        let m = match_item(&relic);
+        assert!(m.unmatched.is_empty(), "{:?}", m.unmatched);
+        assert_eq!(m.stats[0].trade_ids, ["sanctum.stat_2410906123"]);
     }
 
     #[test]

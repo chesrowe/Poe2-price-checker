@@ -164,6 +164,10 @@ const LESS_IS_BETTER: &[&str] = &[
     "# Strength Requirement",
     "# Dexterity Requirement",
     "# Intelligence Requirement",
+    // Enemies' hits crit you less often: wanted (audit 2026-12-18; it was
+    // taken as a downside, off and searching `>= -22`).
+    "Hits have #% increased Critical Hit Chance against you",
+    "Notable Passive Skills in Radius also grant Hits have #% increased Critical Hit Chance against you",
 ];
 
 /// Trade ids the vendored data lacks, added to the stat with that `ref`:
