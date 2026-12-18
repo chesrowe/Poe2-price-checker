@@ -259,16 +259,42 @@ const HEADER_KEYS: &[&str] = &[
     "Limited to",
     "Has Alt Variant",
     "Has Alt Variant Two",
+    "Has Alt Variant Three",
+    "Has Alt Variant Four",
+    "Has Alt Variant Five",
     "Selected Variant",
     "Selected Alt Variant",
+    "Selected Alt Variant Two",
+    "Selected Alt Variant Three",
+    "Selected Alt Variant Four",
+    "Selected Alt Variant Five",
+    "Selected Variant Group",
+    "Selected Version",
+    "Version",
     "Unreleased",
     "Requires",
     "Item Class",
     "Variant",
 ];
 
-/// One of PoB's item texts.
+/// One of PoB's item texts. `variant`: the `<Item variant>` PoB wrote
+/// (else its text's own `Selected Variant`).
+///
+/// A unique's lines marked `{variant:..}` are kept when they name any
+/// variant PoB has picked for it: the variant, its alt variants, or each
+/// variant group's pick (`pob_items::variant_choices`, PoB's own rules).
+/// Only the one variant counted until the 2026-12-18 audit, so an item
+/// with groups or alt variants lost the lines of its other picks.
 pub fn parse_item(raw: &str, variant: Option<&str>) -> Option<PobItem> {
+    let mut picked: Vec<String> = crate::pob_items::variant_choices(raw)
+        .into_iter()
+        .filter(|c| c.key != crate::pob_items::VariantKey::Version)
+        // The `<Item>`'s own variant stands for the text's main pick.
+        .filter(|c| variant.is_none() || c.key != crate::pob_items::VariantKey::Variant)
+        .map(|c| c.picked.to_string())
+        .collect();
+    picked.extend(variant.map(str::to_owned));
+    let picked = (!picked.is_empty()).then_some(picked);
     let mut lines = raw
         .lines()
         .map(str::trim)
@@ -312,7 +338,9 @@ pub fn parse_item(raw: &str, variant: Option<&str>) -> Option<PobItem> {
             }
         }
         match line {
-            "Corrupted" => {
+            // "Twice Corrupted" (a second Vaal Orb's mark) is corrupted
+            // too; it was read as a mod line (audit 2026-12-18).
+            "Corrupted" | "Twice Corrupted" => {
                 item.corrupted = true;
                 continue;
             }
@@ -323,7 +351,7 @@ pub fn parse_item(raw: &str, variant: Option<&str>) -> Option<PobItem> {
         if implicits.is_some() && implicit {
             seen_implicits += 1;
         }
-        if let Some(m) = mod_line(line, implicit, variant) {
+        if let Some(m) = mod_line(line, implicit, picked.as_deref()) {
             item.mods.push(m);
         }
     }
@@ -363,7 +391,7 @@ fn base_within(name: &str) -> Option<&str> {
 
 /// A mod line with its marks: the kind they say, the range applied to any
 /// `(a-b)` in it, and lines of another variant dropped.
-fn mod_line(line: &str, implicit: bool, variant: Option<&str>) -> Option<ParsedMod> {
+fn mod_line(line: &str, implicit: bool, variants: Option<&[String]>) -> Option<ParsedMod> {
     let mut rest = line;
     let mut marks = Vec::new();
     while let Some(after) = rest.strip_prefix('{') {
@@ -374,8 +402,10 @@ fn mod_line(line: &str, implicit: bool, variant: Option<&str>) -> Option<ParsedM
     let has = |m: &str| marks.contains(&m);
     for mark in &marks {
         if let Some(list) = mark.strip_prefix("variant:")
-            && let Some(v) = variant
-            && !list.split(',').any(|x| x.trim() == v)
+            && let Some(picked) = variants
+            && !list
+                .split(',')
+                .any(|x| picked.iter().any(|v| x.trim() == v))
         {
             return None;
         }
@@ -1074,6 +1104,40 @@ pub fn thousands(v: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// Audit (2026-12-18): the worn-item reader kept only the lines of the
+    /// one variant the `<Item>` names, so a unique with variant groups
+    /// (one pick per group) or alt variants lost every line of its other
+    /// picks, and "Twice Corrupted" was read as a mod line.
+    #[test]
+    fn variant_groups_alt_variants_and_twice_corrupted_are_read_as_pob_does() {
+        let grouped = "Rarity: UNIQUE\nThe Knife\nDagger\nVariant: Fire\nVariant: Cold\n\
+            Variant: Fast\nVariant: Slow\nSelected Variant Group: 1=2\n\
+            Selected Variant Group: 2=3\nImplicits: 0\n\
+            {group:1}{variant:1}Adds 1 to 2 Fire Damage\n\
+            {group:1}{variant:2}Adds 1 to 2 Cold Damage\n\
+            {group:2}{variant:3}10% increased Attack Speed\n\
+            {group:2}{variant:4}10% reduced Attack Speed\n\
+            +10 to Strength\nTwice Corrupted\n";
+        let item = parse_item(grouped, None).unwrap();
+        let texts: Vec<&str> = item.mods.iter().map(|m| m.lines[0].text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Adds 1 to 2 Cold Damage",
+                "10% increased Attack Speed",
+                "+10 to Strength"
+            ]
+        );
+        assert!(item.corrupted);
+        let alt = "Rarity: UNIQUE\nThe Ring\nRuby Ring\nVariant: A\nVariant: B\nVariant: C\n\
+            Selected Variant: 1\nHas Alt Variant: true\nSelected Alt Variant: 3\nImplicits: 0\n\
+            {variant:1}+5 to Strength\n{variant:2}+5 to Dexterity\n{variant:3}+5 to Intelligence\n";
+        let item = parse_item(alt, Some("1")).unwrap();
+        let texts: Vec<&str> = item.mods.iter().map(|m| m.lines[0].text.as_str()).collect();
+        assert_eq!(texts, ["+5 to Strength", "+5 to Intelligence"]);
+    }
+
     #[test]
     fn a_change_is_the_json_pobs_driver_reads() {
         let alloc = serde_json::to_value(Change::Alloc {
