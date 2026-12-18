@@ -2365,6 +2365,9 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             "tab": m.tab,
             "tab_name": pricer_core::market::TABS.get(m.tab).map(|t| t.label),
             "filter": m.filter,
+            // The converter's two currencies (ids): what its drop-downs set.
+            "convert_from": m.convert_from,
+            "convert_to": m.convert_to,
             "favourites": m.favourites,
             "boards": m.boards.keys().collect::<Vec<_>>(),
             // The tabs whose last answer was an error, with it.

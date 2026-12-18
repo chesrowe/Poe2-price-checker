@@ -1110,14 +1110,21 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         let rotation_goal = o.ask.goal == ROTATION_GOAL;
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Get the most").size(16.0));
-            egui::ComboBox::from_id_salt("optimizer-goal")
-                .selected_text(RichText::new(shown).size(15.0))
-                .height(400.0)
-                .show_ui(ui, |ui| {
+            // Searchable: the goals are every stat PoB works out (dozens).
+            super::dropdown::combo(
+                ui,
+                "optimizer-goal",
+                choices.len(),
+                |c| {
+                    c.selected_text(RichText::new(shown).size(15.0))
+                        .height(400.0)
+                },
+                |ui, search| {
                     for (key, label) in &choices {
-                        ui.selectable_value(&mut o.ask.goal, key.clone(), label);
+                        search.value(ui, &mut o.ask.goal, key.clone(), label);
                     }
-                });
+                },
+            );
             if rotation_goal && let Some(r) = &o.rotation {
                 ui.label(
                     RichText::new(format!("for the rotation \"{}\"", r.shown_name())).size(16.0),

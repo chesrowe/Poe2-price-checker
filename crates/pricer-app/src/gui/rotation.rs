@@ -328,16 +328,25 @@ fn step_row(
     stable(ui, ("rotation-step", i), |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("{}.", i + 1)).strong());
-            egui::ComboBox::from_id_salt(("rotation-skill", i))
-                .selected_text(step.skill.clone())
-                .show_ui(ui, |ui| {
+            let shown = step.skill.clone();
+            super::dropdown::combo(
+                ui,
+                ("rotation-skill", i),
+                skills.len(),
+                |c| c.selected_text(shown),
+                |ui, search| {
                     for s in skills {
-                        if ui.selectable_label(step.skill == *s, s).clicked() && step.skill != *s {
+                        if search
+                            .row(ui, step.skill == *s, s)
+                            .is_some_and(|r| r.picked)
+                            && step.skill != *s
+                        {
                             *step = Step::new(s);
                             change = Some(RowChange::Edited);
                         }
                     }
-                });
+                },
+            );
             if parts.len() > 1 {
                 let now = step.part.unwrap_or(1) as usize;
                 egui::ComboBox::from_id_salt(("rotation-part", i))
@@ -707,17 +716,21 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
             }
             edited |= change.is_some();
             ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("rotation-add")
-                    .selected_text("Add a step...")
-                    .show_ui(ui, |ui| {
+                super::dropdown::combo(
+                    ui,
+                    "rotation-add",
+                    skills.len(),
+                    |c| c.selected_text("Add a step..."),
+                    |ui, search| {
                         for s in &skills {
-                            if ui.selectable_label(false, s).clicked() {
+                            if search.row(ui, false, s).is_some_and(|r| r.picked) {
                                 let step = Step::new(s);
                                 r.rotation.steps.push(step);
                                 edited = true;
                             }
                         }
-                    });
+                    },
+                );
                 if working {
                     ui.spinner();
                 }

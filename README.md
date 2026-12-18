@@ -427,6 +427,13 @@ the main currencies and the rows of the tabs loaded so far ("3 Omen of
 Light = 384 exalted"), with "swap". It uses the prices already fetched, so
 it costs no request.
 
+**Searching long lists:** any drop-down list of 12 or more choices (the
+converter's currencies, Path of Building's options, the build's items,
+skills, runes and jewels, the optimizer's goals, the Trader's listings)
+opens with a search box at the top. Just start typing: only the rows with
+every word typed stay (in any order, ignoring case and punctuation, so
+"hinekoras" finds "Hinekora's Lock"), and Enter picks the first one.
+
 **Uncut gems by kind:** the Uncut Gems tab lists spirit, skill and support
 gems apart, each under its heading and dearest first within it.
 

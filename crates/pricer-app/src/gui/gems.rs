@@ -309,24 +309,27 @@ fn group_picker(ui: &mut Ui, g: &mut Gems, info: &GemsInfo) {
     let mut picked = None;
     ui.horizontal(|ui| {
         ui.label("Supports for");
-        egui::ComboBox::from_id_salt("gems-group")
-            .selected_text(shown)
-            .height(400.0)
-            .show_ui(ui, |ui| {
+        super::dropdown::combo(
+            ui,
+            "gems-group",
+            groups.len(),
+            |c| c.selected_text(shown).height(400.0),
+            |ui, search| {
                 for (at, name) in &groups {
-                    if ui
-                        .selectable_label(info.group == Some(*at), *name)
-                        .clicked()
+                    if search
+                        .row(ui, info.group == Some(*at), *name)
+                        .is_some_and(|r| r.picked)
                     {
                         picked = Some(*at);
                     }
                 }
-            })
-            .response
-            .on_hover_text(
-                "The skill whose support gems are tried. This doesn't change the skill the \
+            },
+        )
+        .response
+        .on_hover_text(
+            "The skill whose support gems are tried. This doesn't change the skill the \
                  rest of the app's numbers are for.",
-            );
+        );
     });
     if let Some(at) = picked {
         g.set_group(Some(at));

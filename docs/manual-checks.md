@@ -623,6 +623,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [x] Clicking a star in the running overlay saves it, and the converter's
       drop-downs list the loaded rows.
       (automated: `market_star_and_converter` script, 2026-12-15)
+- [ ] A long drop-down (the converter's currencies) opens with a search
+      box that takes typing at once; rows not matching go, Enter picks the
+      first, and the box is empty when the list opens again.
+      (automated: `dropdown_search` script; reopening empty is by hand)
 - [x] Recent checks: four mock checks (a rare, a unique, a currency stack,
       a waystone) appear newest first in the "Recent checks" tab with their
       prices, from `history.json` (preview, 2026-12-12).
