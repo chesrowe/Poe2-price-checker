@@ -1088,6 +1088,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       used. The Power values (1, 2, 5, 20) and the half-second rule come
       from poe2db, not GGG.
 
+- [ ] Withered, against the game: with Withering Presence on, the
+      enemy's Withered stacks in the game (the debuff count) match the
+      patch's (about its duration over its frequency: 6 s / 1.62 s at gem
+      level 10, so 3 to 4), and poison ticks harder by 5% a stack.
+
 ### Skills window (PoB's Skills tab)
 
 - [ ] (Harness, `gem_icons`) On the fixture build: Fragmentation Rounds'

@@ -59,6 +59,7 @@ pub const PATCHES: &[(&str, &str)] = &[
         include_str!("patches/ailment_recently.lua"),
     ),
     ("glory", include_str!("patches/glory.lua")),
+    ("withered", include_str!("patches/withered.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -3786,6 +3787,91 @@ mod tests {
                 .any(|n| n.starts_with("Fragmentation Rounds was left out")),
             "{:?}",
             r.notes
+        );
+    }
+
+    /// The withered patch. PoB knows Withered (5% increased Damage over
+    /// Time taken a stack) and that Withering Presence Withers, but the
+    /// enemy's stacks came only from "# of Withered Stacks", empty by
+    /// default, so the gem added nothing (Ches's rotation, 2026-12-18).
+    /// With the patch, the stacks it keeps up count: as much as typing that
+    /// many in the option with the patch off. A count typed in wins.
+    #[test]
+    #[ignore]
+    fn withering_presence_keeps_withered_stacks_on_the_enemy() {
+        use pricer_core::rotation::{Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // Damage over time on the main target: the fixture's skill used
+        // alone, with an ignite/poison or none; and its rotation's DoT.
+        let dot_with = |off: &[&str], stacks: Option<f64>| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            // Poison on every hit, so the skill deals damage over time.
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![pricer_core::pob::CustomModGroup {
+                        title: "Poison".into(),
+                        enabled: true,
+                        text: "100% chance to Poison on Hit".into(),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let mut e = calc
+                .edit(
+                    &Change::AddGem {
+                        group: 0,
+                        name: "Withering Presence".into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            if let Some(n) = stacks {
+                e = calc
+                    .edit(
+                        &Change::Config {
+                            var: "multiplierWitheredStackCount".into(),
+                            value: Some(json!(n)),
+                        },
+                        None,
+                    )
+                    .unwrap();
+            }
+            let skill = e.build.skill.clone().unwrap();
+            let one = Rotation {
+                steps: vec![Step::new(&skill)],
+                ..Rotation::default()
+            };
+            let r = calc
+                .work_rotation(&e.build, &one, None)
+                .unwrap()
+                .result
+                .unwrap();
+            r.ailment_dps.values().sum::<f64>()
+        };
+        let pob_none = dot_with(&["withered"], None);
+        let patched = dot_with(&[], None);
+        // Withering Presence level 20 or so: 6 s over about 1.4 s, capped
+        // at 10; the same count typed in with the patch off.
+        let typed_3 = dot_with(&["withered"], Some(3.0));
+        let patched_typed_3 = dot_with(&[], Some(3.0));
+        set_patches_off(&[]);
+        println!(
+            "DoT: PoB {pob_none:.2}, patched {patched:.2}, 3 typed {typed_3:.2} / patched {patched_typed_3:.2}"
+        );
+        assert!(pob_none > 0.0, "no damage over time to compare");
+        assert!(patched > pob_none * 1.1, "{patched} vs {pob_none}");
+        // A typed count wins over the patch's.
+        assert!(
+            (patched_typed_3 - typed_3).abs() < 1e-6 * typed_3,
+            "{patched_typed_3} vs {typed_3}"
         );
     }
 
