@@ -1037,13 +1037,20 @@ impl Calc {
     /// The build optimizer's search for the skill `main`, each best so far
     /// given to `progress` as it comes. It runs until nothing gains, its
     /// time is up, or [`stop_file`] is made. Nothing is kept in the build.
+    ///
+    /// A stop file already there when it starts is honoured, not cleared:
+    /// it's a Stop pressed while the search was starting (the helper
+    /// loading, the rotation being settled), and clearing it here lost
+    /// that Stop, leaving a search with no time limit running for good
+    /// (found by the harness on Ches's PC). The callers clear a stale one
+    /// before they start: [`OptimizeRun::start`] before its thread, the
+    /// CLI before it calls this.
     pub fn optimize(
         &mut self,
         ask: &pricer_core::optimize::OptimizeRequest,
         main: Option<SkillAt>,
         progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
     ) -> Result<pricer_core::optimize::OptimizeInfo> {
-        let _ = std::fs::remove_file(stop_file(&self.calc_dir));
         let mut request = serde_json::to_value(ask).context("the optimizer's request")?;
         request["op"] = json!("optimize");
         if let Some(at) = main {
@@ -3069,6 +3076,17 @@ mod tests {
         };
         let e = calc.optimize(&none, None, &mut |_| {}).unwrap_err();
         assert!(format!("{e:#}").contains("rotation"), "{e:#}");
+        // Stop pressed while the search was still starting (the rotation
+        // being settled): kept, so the search stops at once. It was lost
+        // when the search cleared the stop file as it began (on Ches's PC
+        // the harness's quick Stop left a search running for good).
+        std::fs::write(stop_file(&calc.calc_dir), "stop").unwrap();
+        let quick = OptimizeRequest {
+            seconds: 30,
+            ..ask.clone()
+        };
+        let stopped = calc.optimize(&quick, None, &mut |_| {}).unwrap();
+        assert!(stopped.stopped, "{:?}", stopped.notes);
         // Made in the build, the changes give the rotation what it said.
         let mut last = None;
         for change in info.changes() {

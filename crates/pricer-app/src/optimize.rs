@@ -208,6 +208,10 @@ pub fn run(req: Request) -> Result<()> {
     );
     let mut shown = 0;
     let json = req.json;
+    // A stop file left from an earlier search would stop this one at its
+    // first look; `Calc::optimize` honours one it finds (a Stop pressed
+    // while a search starts), so a stale one is cleared here.
+    let _ = std::fs::remove_file(crate::pob_calc::stop_file(&req.cache_dir.join("pob-calc")));
     let info = calc.optimize(&ask, main, &mut |p| {
         if !json {
             for m in p.moves.iter().skip(shown) {
