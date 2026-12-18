@@ -933,7 +933,17 @@ changes that give the most of what you pick: the skill's damage, defence
 poison and the like are offered even before the build has any). Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
-database for each slot, a weapon only of the kind you hold), anoints
+database for each slot, a weapon only of the kind you hold), rares (for
+each slot a rare made on the base you wear and the best base of each sort
+your level can wear (every ring, amulet and belt base, for their
+implicits; a weapon of the kind you hold), filled one mod at a time with
+the base's own prefixes and suffixes: three of each, one of a family, as
+the game rolls them, each at the highest tier your level can wear (an
+item asks for 80% of its highest mod's level), rolled mid-range; what the
+build would otherwise lose, resistances first, is made up before what
+gains most; the rare is listed with its mods, and "Price check" prices
+one like it in the price panel, whose search opens on the trade site),
+anoints
 (every notable the game's recipes give, on your amulet; the step names
 the three emotions), jewels (PoB's unique jewels, radius ones too, in your
 tree's allocated jewel sockets), socketables (every rune, soul core and
@@ -1181,7 +1191,7 @@ poe2-pricer passives                    # where to spend the next passive points
 poe2-pricer gems                        # the skill gem planner: supports ranked by PoB's numbers
 poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
 poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
-poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques and passives
+poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques, rares and passives (--only rares: one kind)
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # uniques up to 50 ex each; a passive always had
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)

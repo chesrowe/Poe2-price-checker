@@ -1,0 +1,36 @@
+{
+  "about": "The build optimizer's rares: a search of rares alone on the fixture build, stopped at its first; the rare listed with its mods and lit in its slot, and its Price check opens the panel's search for one like it (Search pressed, as a rare waits for it by default).",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"mock": {"forget": true}},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Uniques", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Passives", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/rares", "equals": true}},
+    {"expect_state": {"path": "/optimizer/items", "equals": false}},
+    {"expect_state": {"path": "/optimizer/passives", "equals": false}},
+    {"click": "Start"},
+    {"wait_for": {"label": "Price check", "role": "Button", "exact": true}},
+    {"click": {"label": "Stop", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/moves/0/kind", "equals": "rare"}},
+    {"expect_state": {"path": "/optimizer/moves/0/text", "contains": "A rare "}},
+    {"expect_state": {"path": "/optimizer/moves/0/mods/0", "exists": true}},
+    {"expect_text": "Rare"},
+    {"shot": "optimizer-rares.png"},
+    {"click": {"label": "Price check", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect_requests": {"method": "POST", "path": "/search", "min": 1}},
+    {"shot": "optimizer-rare-priced.png"}
+  ]
+}

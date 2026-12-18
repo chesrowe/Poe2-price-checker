@@ -54,6 +54,13 @@
     },
     {
       "click": {
+        "label": "Rares",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
         "label": "Anoints",
         "role": "CheckBox",
         "exact": true
@@ -89,6 +96,12 @@
     {
       "expect_state": {
         "path": "/optimizer/items",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/rares",
         "equals": false
       }
     },

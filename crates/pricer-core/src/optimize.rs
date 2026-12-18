@@ -27,6 +27,10 @@ pub struct OptimizeRequest {
     pub goal: String,
     pub gems: bool,
     pub items: bool,
+    /// Rare items made for each slot: the base's own mods, ones that can
+    /// roll together, at tiers the character can wear.
+    #[serde(default = "yes")]
+    pub rares: bool,
     /// Anoints on the build's amulet (the game's recipes).
     #[serde(default = "yes")]
     pub anoints: bool,
@@ -82,6 +86,7 @@ impl Default for OptimizeRequest {
             goal: "damage".into(),
             gems: true,
             items: true,
+            rares: true,
             anoints: true,
             jewels: true,
             socketables: true,
@@ -107,6 +112,7 @@ impl OptimizeRequest {
     pub fn searches_anything(&self) -> bool {
         self.gems
             || self.items
+            || self.rares
             || self.anoints
             || self.jewels
             || self.socketables
@@ -379,6 +385,86 @@ pub struct Move {
     /// A passive taken because it was asked for, not for what it adds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wanted: bool,
+    /// A rare the search made: its base and mods, as rolled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rare: Option<Rare>,
+}
+
+/// A rare item the search made for a slot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Rare {
+    pub base: String,
+    /// The lowest item level its mods roll at.
+    #[serde(default)]
+    pub item_level: u32,
+    /// The character level it needs.
+    #[serde(default)]
+    pub level: u32,
+    #[serde(default)]
+    pub implicits: Vec<String>,
+    /// Its prefixes and suffixes, as rolled.
+    #[serde(default)]
+    pub mods: Vec<RareMod>,
+}
+
+/// One of a rare's mods (a hybrid has two lines).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RareMod {
+    /// `prefix` or `suffix`.
+    pub kind: String,
+    pub lines: Vec<String>,
+}
+
+/// The name the search's rares go by.
+pub const RARE_NAME: &str = "Optimizer's Pick";
+
+impl Rare {
+    /// Its mods' lines, in order.
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.mods
+            .iter()
+            .flat_map(|m| m.lines.iter().map(String::as_str))
+    }
+
+    /// The item as the game's advanced copy (Ctrl+Alt+C) writes one, for
+    /// the price check: its search finds rares like it. The advanced form
+    /// is used because the parser only reads unmarked mod lines under
+    /// `{ Prefix Modifier }` headers (the plain copy's lines go unread),
+    /// and the headers keep a hybrid mod's two lines together. No ranges
+    /// or tiers are written: the price check sets its minimums from the
+    /// values alone.
+    pub fn game_text(&self) -> String {
+        const SEP: &str = "--------";
+        let mut out = vec![
+            "Rarity: Rare".to_owned(),
+            RARE_NAME.to_owned(),
+            self.base.clone(),
+            SEP.to_owned(),
+        ];
+        if self.level > 0 {
+            out.push(format!("Requires: Level {}", self.level));
+            out.push(SEP.to_owned());
+        }
+        out.push(format!("Item Level: {}", self.item_level.max(1)));
+        if !self.implicits.is_empty() {
+            out.push(SEP.to_owned());
+            out.push("{ Implicit Modifier }".to_owned());
+            out.extend(self.implicits.iter().cloned());
+        }
+        if !self.mods.is_empty() {
+            out.push(SEP.to_owned());
+            for m in &self.mods {
+                let kind = if m.kind == "prefix" {
+                    "Prefix"
+                } else {
+                    "Suffix"
+                };
+                out.push(format!("{{ {kind} Modifier \"\" }}"));
+                out.extend(m.lines.iter().cloned());
+            }
+        }
+        out.join("\n")
+    }
 }
 
 impl Move {
@@ -387,6 +473,7 @@ impl Move {
         match self.kind.as_str() {
             "gem" => "Support gem",
             "item" => "Unique",
+            "rare" => "Rare",
             "anoint" => "Anoint",
             "jewel" => "Jewel",
             "socket" => "Socketable",
@@ -662,6 +749,7 @@ mod tests {
             score_after: 0.0,
             price: None,
             wanted: false,
+            rare: None,
         };
         let mut info = OptimizeInfo {
             moves: vec![
@@ -729,9 +817,12 @@ mod tests {
         r.jewels = false;
         r.socketables = false;
         r.flasks = false;
+        assert!(r.searches_anything(), "rares are still searched");
+        r.rares = false;
         assert!(!r.searches_anything());
         // Each kind alone is a search.
         for one in [
+            |r: &mut OptimizeRequest| r.rares = true,
             |r: &mut OptimizeRequest| r.jewels = true,
             |r: &mut OptimizeRequest| r.socketables = true,
             |r: &mut OptimizeRequest| r.flasks = true,
@@ -794,5 +885,64 @@ mod tests {
         assert_eq!(info.uniques_cost(), (0.0, 1));
         info.moves[1].price = Some(9.0);
         assert_eq!(info.uniques_cost(), (9.0, 0));
+    }
+
+    const RARE_MOVE: &str = r#"{
+        "kind": "rare", "text": "A rare Engraved Knife in Weapon 2", "gain": "+320.6%",
+        "change": {"kind": "add_item", "source": "text", "item": "Rarity: RARE\nOptimizer's Pick\nEngraved Knife",
+            "wear": true, "slot": "Weapon 2"},
+        "rare": {"base": "Engraved Knife", "item_level": 46, "level": 36,
+            "implicits": ["Damage of Ambushing Hits with this weapon is Lucky"],
+            "mods": [
+                {"kind": "prefix", "lines": ["122% increased Physical Damage"]},
+                {"kind": "prefix", "lines": ["Adds 13 to 22 Physical Damage"]},
+                {"kind": "prefix", "lines": ["40% increased Physical Damage", "+85 to Accuracy Rating"]},
+                {"kind": "suffix", "lines": ["+18% to Critical Damage Bonus"]},
+                {"kind": "suffix", "lines": ["+23 to Dexterity"]}
+            ]}
+    }"#;
+
+    #[test]
+    fn a_rare_reads_as_the_games_copy_with_each_mod_under_its_header() {
+        let m: Move = serde_json::from_str(RARE_MOVE).unwrap();
+        assert_eq!(m.kind_label(), "Rare");
+        let rare = m.rare.as_ref().unwrap();
+        assert_eq!(rare.lines().count(), 6);
+        let item = crate::parse::parse(&rare.game_text()).unwrap();
+        assert_eq!(item.rarity, crate::item::Rarity::Rare);
+        assert_eq!(item.name, RARE_NAME);
+        assert_eq!(item.base_type.as_deref(), Some("Engraved Knife"));
+        assert_eq!(item.item_level, Some(46));
+        assert!(item.unparsed_lines.is_empty(), "{:?}", item.unparsed_lines);
+        let kinds: Vec<(crate::item::ModKind, Option<crate::item::Affix>, usize)> = item
+            .mods
+            .iter()
+            .map(|m| (m.kind, m.affix, m.lines.len()))
+            .collect();
+        use crate::item::{Affix, ModKind};
+        assert_eq!(
+            kinds,
+            [
+                (ModKind::Implicit, None, 1),
+                (ModKind::Explicit, Some(Affix::Prefix), 1),
+                (ModKind::Explicit, Some(Affix::Prefix), 1),
+                (ModKind::Explicit, Some(Affix::Prefix), 2),
+                (ModKind::Explicit, Some(Affix::Suffix), 1),
+                (ModKind::Explicit, Some(Affix::Suffix), 1),
+            ]
+        );
+        // Its search is of daggers like it.
+        assert_eq!(
+            crate::category::trade_category(&item),
+            Some("weapon.dagger")
+        );
+    }
+
+    #[test]
+    fn a_move_without_a_rare_says_none() {
+        let mut m: Move = serde_json::from_str(RARE_MOVE).unwrap();
+        m.rare = None;
+        let back: Move = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back.rare, None);
     }
 }

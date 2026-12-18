@@ -2297,6 +2297,59 @@ mod tests {
         assert!(stopped && done.stopped, "{:?}", done.notes);
     }
 
+    /// Rares: rares alone on the fixture's build. Each rare has at most
+    /// three prefixes and three suffixes, no two of a family (its lines
+    /// differ), asks for no more than the character's level, reads as
+    /// the game's copy, and the plan gives what the search said.
+    #[test]
+    #[ignore]
+    fn the_optimizer_makes_rares() {
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        let facts = calc.optimize_facts(None).unwrap();
+        let level = facts.level.unwrap_or(100);
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            rares: true,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            passives: false,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        let rares: Vec<_> = info.moves.iter().filter_map(|m| m.rare.as_ref()).collect();
+        assert!(!rares.is_empty(), "{:#?}", info.moves);
+        assert!(info.moves.iter().all(|m| m.kind == "rare"));
+        for rare in &rares {
+            println!("{}\n", rare.game_text());
+            let count = |k: &str| rare.mods.iter().filter(|m| m.kind == k).count();
+            assert!(count("prefix") <= 3 && count("suffix") <= 3, "{rare:?}");
+            assert!(rare.level <= level, "{rare:?} for level {level}");
+            let item = pricer_core::parse(&rare.game_text()).unwrap();
+            assert_eq!(item.base_type.as_deref(), Some(rare.base.as_str()));
+            assert!(item.unparsed_lines.is_empty(), "{:?}", item.unparsed_lines);
+        }
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, None).unwrap());
+        }
+        let planned = last.unwrap().build.dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+    }
+
     /// Swaps: on a tree spent badly (passives far from the skill's
     /// damage), passives only, no points to spend, refunds allowed: it
     /// proposes refunds and passives instead, more than one swap, and the

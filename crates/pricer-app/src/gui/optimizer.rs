@@ -143,6 +143,8 @@ pub struct Optimizer {
     gear_stale: bool,
     /// What it wore when the last search started.
     run_gear: Option<ItemsInfo>,
+    /// A rare of the search's to price check (the game's text for it).
+    price_check: Option<String>,
 }
 
 impl Optimizer {
@@ -189,7 +191,13 @@ impl Optimizer {
             asking_icons: None,
             gear_stale: false,
             run_gear: None,
+            price_check: None,
         }
+    }
+
+    /// A rare to price check in the panel (its search finds ones like it).
+    pub fn take_price_check(&mut self) -> Option<String> {
+        self.price_check.take()
     }
 
     /// The search's tree, to show in the passive tree window.
@@ -460,6 +468,7 @@ impl Optimizer {
             "respec": self.ask.respec,
             "gems": self.ask.gems,
             "items": self.ask.items,
+            "rares": self.ask.rares,
             "anoints": self.ask.anoints,
             "jewels": self.ask.jewels,
             "socketables": self.ask.socketables,
@@ -491,6 +500,7 @@ impl Optimizer {
                             "kind": m.kind, "text": m.text, "gain": m.gain,
                             "price": m.price, "wanted": m.wanted,
                             "undone": best.undone(at),
+                            "mods": m.rare.as_ref().map(|r| r.lines().collect::<Vec<_>>()),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -591,6 +601,11 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
             ui.label("Change:");
             ui.checkbox(&mut o.ask.gems, "Support gems");
             ui.checkbox(&mut o.ask.items, "Uniques");
+            ui.checkbox(&mut o.ask.rares, "Rares").on_hover_text(
+                "Rare items made for each slot: the base's own mods (ones that can roll \
+                 together, three prefixes and three suffixes), at the best tiers your level \
+                 can wear, rolled mid-range",
+            );
             ui.checkbox(&mut o.ask.anoints, "Anoints")
                 .on_hover_text("The notables the game's anoint recipes give, on your amulet");
             ui.checkbox(&mut o.ask.jewels, "Jewels").on_hover_text(
@@ -937,14 +952,18 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 });
                 ui.add_space(6.0);
             }
+            if let Some(check) = rares(ui, &best.moves) {
+                o.price_check = Some(check);
+            }
             egui::Grid::new("optimizer-grid")
                 .num_columns(4)
                 .spacing([10.0, 2.0])
                 .striped(true)
                 .show(ui, |ui| {
                     for (at, m) in best.moves.iter().enumerate() {
-                        // Items in the inventory above are not listed again.
-                        if inventory.iter().any(|s| s.move_at == Some(at)) {
+                        // Items in the inventory above are not listed again,
+                        // nor rares (they have their own list, below it).
+                        if m.rare.is_some() || inventory.iter().any(|s| s.move_at == Some(at)) {
                             continue;
                         }
                         // A refund the build ends up having again (and the
@@ -1019,6 +1038,42 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
         o.asking_icons = Some(id);
         o.asks.push((id, TraderAsk::Tree));
     }
+}
+
+/// The search's rares, each with its mods and a price check (the game's
+/// text of the one clicked).
+fn rares(ui: &mut Ui, moves: &[pricer_core::optimize::Move]) -> Option<String> {
+    let mut check = None;
+    for m in moves {
+        let Some(rare) = &m.rare else { continue };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(m.kind_label()).color(MUTED));
+            ui.label(&m.text);
+            let colour = if m.gain.starts_with('-') { BAD } else { RISING };
+            ui.label(RichText::new(&m.gain).color(colour));
+            if ui
+                .small_button("Price check")
+                .on_hover_text(
+                    "Price a rare like this on the trade site, in the price panel (its \
+                     search can be opened there)",
+                )
+                .clicked()
+            {
+                check = Some(rare.game_text());
+            }
+        });
+        ui.indent(("optimizer-rare", &m.text), |ui| {
+            for line in rare.lines() {
+                ui.label(
+                    RichText::new(line)
+                        .small()
+                        .color(super::inventory::MOD_TEXT),
+                );
+            }
+        });
+        ui.add_space(4.0);
+    }
+    check
 }
 
 pub fn contents(ui: &mut Ui, o: &mut Optimizer, height: f32) {

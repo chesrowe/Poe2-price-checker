@@ -1219,6 +1219,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `optimizer_inventory`) A search of uniques alone shows the
       fixture build's gear in the game's inventory panel, the picked
       unique lit green in its slot. Needs PoB and the game.
+- [ ] (Harness, `optimizer_rares`) A search of rares alone on the fixture
+      build lists a rare with its mods, lit in its slot; its "Price check"
+      sends the panel's search. Needs PoB.
+- [ ] On your own character: a search of rares alone. Each rare's mods
+      could roll together in game (three prefixes, three suffixes at
+      most, none of one family twice) and its level requirement is yours
+      or less; "Price check" opens the panel with a search the trade site
+      shows rares like it for; "Put in plan" gives the DPS the search said.
 - [ ] On your own character: the inventory matches the game's (same
       slots, same pictures), sockets show the runes and soul cores you
       have in them, and hovering a lit slot names the unique, its price
