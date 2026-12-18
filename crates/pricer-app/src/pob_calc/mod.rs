@@ -1017,7 +1017,15 @@ impl Calc {
         // are used under, worked out once here; the search sends PoB's
         // numbers for them with each change, and the rotation is played
         // out here.
+        // Why settle the rotation here, once: the steps' settings come out
+        // of a few rounds of asking PoB and playing out (each round shows
+        // which conditions the steps are really used under). Doing those
+        // rounds for every try of the search would multiply its time;
+        // settled once on the build as it is, each try asks PoB only for
+        // those settings and the rotation is played out here, where
+        // rotation.rs (its only copy) lives.
         let mut rotating = None;
+        // The helper gets the settled asks instead of the rotation itself.
         if let Some(map) = request.as_object_mut() {
             map.remove("rotation");
         }
@@ -1044,6 +1052,9 @@ impl Calc {
             .context("the helper isn't listening")?;
         loop {
             let v = self.answer(OPTIMIZE_STEP_TIMEOUT)?;
+            // The search asking for a try's rotation DPS (see driver.lua's
+            // rotation_dps): it waits on its stdin for the answer, so one
+            // line must always go back, 0 when the numbers don't read.
             if v["rotation_numbers"].as_bool() == Some(true) {
                 let dps = match &rotating {
                     Some((rotation, played, steps)) => {

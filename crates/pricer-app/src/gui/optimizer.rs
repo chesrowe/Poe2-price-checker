@@ -138,9 +138,15 @@ pub struct Optimizer {
     /// What it wore when the last search started.
     run_gear: Option<ItemsInfo>,
     /// The skill rotation picked for the build (the Skill rotation
-    /// window's), for the rotation goal.
+    /// window's), for the rotation goal. Set by the app each frame from
+    /// that window's kept rotations, so a rotation edited or picked there
+    /// is what the next search uses (none: the goal isn't offered).
     pub rotation: Option<Rotation>,
     /// Enemies in the pack for the rotation goal (0: the rotation's own).
+    /// Kept here rather than written to the rotation: Ches asked to set it
+    /// for a search, and the Skill rotation window's own pack shouldn't
+    /// change behind its back. 0 so a later change of the rotation's pack
+    /// still shows here until this one is set.
     pack: u32,
 }
 

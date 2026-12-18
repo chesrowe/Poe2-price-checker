@@ -3153,6 +3153,8 @@ function ops.optimize(req)
 		error("no skill rotation is kept for this build", 0)
 	end
 	-- Each calculation's rotation DPS (outputs of changes the guards allow).
+	-- A side table, not a field in the output: PoB's comparison lines go
+	-- through every output field, and weak keys let old outputs go.
 	local rot_of = setmetatable({}, { __mode = "k" })
 	if goal ~= "damage" and goal ~= "defence" and goal ~= "both" and goal ~= "rotation" and not entry then
 		error("Path of Building shows no " .. goal .. " for this build", 0)
@@ -3286,6 +3288,27 @@ function ops.optimize(req)
 	-- app, which plays the rotation out and answers its DPS. A step whose
 	-- skill a change took away (Cloud of Vipers when its support goes)
 	-- deals nothing.
+	-- Why this way:
+	-- * calcFunc (PoB's misc calculator) works out the main skill only,
+	--   so each step needs its own calculation with that step's group as
+	--   the main one: PoB's initEnv takes `mainSocketGroup` in the override
+	--   for exactly that, and the try's own override (a unique in a slot,
+	--   passives) goes in the same table, so nothing is put in the build.
+	-- * The playing out (poison limit, Necrotic, cooldowns) lives only in
+	--   pricer-core's rotation.rs; doing it again here in Lua would be a
+	--   second copy to keep in step. So the numbers go to the app on
+	--   stdout and its answer comes back on stdin, the same pipe the
+	--   request came on (the app waits for these lines while it reads the
+	--   search's progress).
+	-- * Which settings each step is used under was settled by the app
+	--   once, on the build as it is (`rotation_steps`), not asked again
+	--   round by round for each try: that would multiply the calculations,
+	--   and one change rarely moves when a condition is on.
+	-- * The skill each step expects is noted now, from PoB's display list:
+	--   in CALCULATOR mode PoB doesn't refresh that list, so after a try
+	--   took a skill away (its granting support replaced) the step would
+	--   quietly work out the group's first skill instead. The name check
+	--   below catches that and counts the step as dealing nothing.
 	local rot_input, rot_expect, rot_src = nil, {}, {}
 	if rot_steps then
 		local tab = b.configTab
@@ -3359,6 +3382,11 @@ function ops.optimize(req)
 		local display = group and group.displayGemList
 		tried = tried + 1
 		local ok, output = pcall(calcFunc, override, useFull)
+		-- Only tries the guards allow get the rotation worked out: each is
+		-- a calculation per step and setting (10 or more for a real
+		-- rotation), and one the guards refuse is never taken anyway.
+		-- It's done here, inside calc, because the gem search puts its
+		-- gem back right after calling calc: later would see the old gem.
 		if ok and type(output) == "table" and rot_steps and allowed(output) then
 			local ok_rot, dps = pcall(rotation_dps, override)
 			if ok_rot then rot_of[output] = dps end
