@@ -2373,6 +2373,8 @@ mod tests {
             jewels: false,
             socketables: false,
             flasks: false,
+            // Rares (PR 118, on by default) left out: this test is of the rest.
+            rares: false,
             ..OptimizeRequest::default()
         };
         // A tree spent for defence first.
@@ -2486,6 +2488,8 @@ mod tests {
             jewels: false,
             socketables: false,
             flasks: false,
+            // Rares (PR 118, on by default) left out: this test is of the rest.
+            rares: false,
             ..OptimizeRequest::default()
         };
         let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
@@ -2570,6 +2574,8 @@ mod tests {
             jewels: false,
             socketables: false,
             flasks: false,
+            // Rares (PR 118, on by default) left out: this test is of the rest.
+            rares: false,
             ..OptimizeRequest::default()
         };
         let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
@@ -2608,6 +2614,93 @@ mod tests {
         );
     }
 
+    /// A flask or charm put in counted as kept up (the optimizer's flask
+    /// moves tick its slot, as PoB's own tick does), then undone: the slot
+    /// is as it was. PoB's own undo keeps only the items and their sets,
+    /// not the slot's tick, so the item worn there before stayed counted as
+    /// kept up after the undo. Eighth audit, finding 4.
+    #[test]
+    #[ignore]
+    fn a_flask_counted_as_kept_up_is_undone_with_it() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        // A belt with charm slots (the fixture has none), as in
+        // the_optimizer_tries_jewels_and_socketables.
+        calc.edit(
+            &Change::AddItem {
+                item: NewItem::Text {
+                    item: "Rarity: RARE\nTest Cord\nRawhide Belt\nImplicits: 2\n\
+                           Has 3 Charm Slot\n30% increased Life Recovery from Flasks\n"
+                        .into(),
+                },
+                wear: true,
+                slot: Some("Belt".into()),
+                active: false,
+            },
+            None,
+        )
+        .unwrap();
+        // A flask or charm whose being kept up adds to this build's defence.
+        let info = calc
+            .optimize(
+                &OptimizeRequest {
+                    gems: false,
+                    items: false,
+                    anoints: false,
+                    passives: false,
+                    jewels: false,
+                    socketables: false,
+                    rares: false,
+                    flasks: true,
+                    goal: "defence".into(),
+                    ..OptimizeRequest::default()
+                },
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        let m = info.moves.first().expect("a flask or charm");
+        let Change::AddItem {
+            item, slot, active, ..
+        } = &m.change
+        else {
+            panic!("{:?}", m.change)
+        };
+        assert!(*active, "{:?}", m.change);
+        // The same item worn first, not ticked.
+        let off = calc
+            .edit(
+                &Change::AddItem {
+                    item: item.clone(),
+                    wear: true,
+                    slot: slot.clone(),
+                    active: false,
+                },
+                None,
+            )
+            .unwrap()
+            .build
+            .ehp
+            .unwrap();
+        let on = calc.edit(&m.change, None).unwrap().build.ehp.unwrap();
+        assert!(on > off, "kept up adds: {on} vs {off}");
+        let undone = calc.undo(None).unwrap().build.ehp.unwrap();
+        assert!(
+            (undone - off).abs() <= 1e-6 * off,
+            "after the undo the slot is as it was: {undone} vs {off} (kept up: {on})"
+        );
+        // And the redo ticks it again.
+        let redone = calc.redo(None).unwrap().build.ehp.unwrap();
+        assert!((redone - on).abs() <= 1e-6 * on, "{redone} vs {on}");
+    }
+
     /// The optimizer's jewels and socketables on PoB's own source: a unique
     /// jewel in an allocated socket, runes in the gloves' empty sockets;
     /// the edits it gives make the same numbers in the plan.
@@ -2631,6 +2724,8 @@ mod tests {
             jewels: false,
             socketables: false,
             flasks: false,
+            // Rares (PR 118, on by default) left out: this test is of the rest.
+            rares: false,
             ..OptimizeRequest::default()
         };
         // No socket allocated: no jewel tried.
@@ -2817,6 +2912,8 @@ mod tests {
             jewels: false,
             socketables: false,
             flasks: false,
+            // Rares (PR 118, on by default) left out: this test is of the rest.
+            rares: false,
             ..OptimizeRequest::default()
         };
         let free = calc.optimize(&uniques_only, None, &mut |_| {}).unwrap();
@@ -2861,6 +2958,8 @@ mod tests {
             jewels: false,
             socketables: false,
             flasks: false,
+            // Rares (PR 118, on by default) left out: this test is of the rest.
+            rares: false,
             points: 60,
             respec: 5,
             always,
