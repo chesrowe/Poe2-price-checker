@@ -5,7 +5,7 @@
     "optimizer",
     {"wait": "ready"},
     {"expect_state": {"path": "/optimizer/always/0", "exists": false}},
-    {"click": "Show ▾"},
+    {"click": "Show rules"},
     {"expect_state": {"path": "/optimizer/rules_open", "equals": true}},
     {"expect_text": "Passives to always have"},
     {"expect_state": {"path": "/optimizer/typing", "equals": false}},

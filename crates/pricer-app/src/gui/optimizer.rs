@@ -803,37 +803,88 @@ fn kind_flag<'a>(ask: &'a mut OptimizeRequest, title: &str) -> &'a mut bool {
     }
 }
 
-/// A toggle as a card: a tick box with the kind's name (what the harness
-/// clicks), and a line under it of what it will do. A click anywhere on
-/// the card toggles it, so it's a big target (the mockup's chips).
-fn toggle_card(ui: &mut Ui, on: &mut bool, kind: &Kind, width: f32) {
+/// A toggle as a card: one widget, a tick box to the harness and to
+/// screen readers (named for its kind), drawn as a box with its tick, its
+/// name and a line of what it will do. A click anywhere on it toggles it,
+/// so it's a big target (the mockup's chips). It is one widget, not a
+/// tick box with a click area over it: the area on top hid the tick box
+/// from the harness's clicks (it checks what's under the pointer).
+fn toggle_card(ui: &mut Ui, on: &mut bool, kind: &Kind) {
     let (fill, line) = if *on {
         (ON_FILL, ON_EDGE)
     } else {
         (OFF_FILL, edge(ui))
     };
-    let inner = egui::Frame::new()
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0, line))
-        .corner_radius(5.0)
-        .inner_margin(egui::Margin::symmetric(8, 6))
-        .show(ui, |ui| {
-            ui.set_width(width - 18.0);
-            ui.checkbox(on, RichText::new(kind.title).strong());
-            ui.label(RichText::new(&kind.detail).small().color(MUTED));
-        });
-    // Over the box but for its tick box (that one toggles by itself): a
-    // click on the name line's tick box must not toggle twice.
-    let rect = inner.response.rect;
-    let r = ui
-        .interact(
-            rect,
-            egui::Id::unique(("optimizer-kind", kind.title)),
-            egui::Sense::click(),
-        )
-        .on_hover_text(kind.hover);
+    let width = ui.available_width();
+    let pad = egui::vec2(8.0, 6.0);
+    let tick = 14.0;
+    let text_width = width - pad.x * 2.0 - tick - 8.0;
+    let title = ui.painter().layout(
+        kind.title.to_owned(),
+        egui::FontId::proportional(14.0),
+        ui.visuals().strong_text_color(),
+        text_width,
+    );
+    let detail = ui.painter().layout(
+        kind.detail.clone(),
+        egui::FontId::proportional(11.5),
+        MUTED,
+        text_width,
+    );
+    let height = pad.y * 2.0 + title.size().y + 2.0 + detail.size().y;
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let r = r.on_hover_text(kind.hover);
     if r.clicked() {
         *on = !*on;
+    }
+    let checked = *on;
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, checked, kind.title));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let line = if r.hovered() {
+            ui.visuals().widgets.hovered.fg_stroke.color
+        } else {
+            line
+        };
+        painter.rect(
+            rect,
+            5.0,
+            fill,
+            egui::Stroke::new(1.0, line),
+            egui::StrokeKind::Inside,
+        );
+        let top = rect.min + pad;
+        let tick_rect = egui::Rect::from_min_size(
+            egui::pos2(top.x, top.y + (title.size().y - tick) / 2.0),
+            egui::vec2(tick, tick),
+        );
+        painter.rect(
+            tick_rect,
+            2.0,
+            ui.visuals().extreme_bg_color,
+            egui::Stroke::new(1.0, if checked { ON_EDGE } else { MUTED }),
+            egui::StrokeKind::Inside,
+        );
+        if checked {
+            // The tick, as egui's own tick box draws it.
+            let c = tick_rect.shrink(3.0);
+            painter.line(
+                vec![
+                    egui::pos2(c.left(), c.center().y),
+                    egui::pos2(c.center().x - 1.0, c.bottom()),
+                    egui::pos2(c.right(), c.top()),
+                ],
+                egui::Stroke::new(2.0, PRICE),
+            );
+        }
+        let text_x = tick_rect.right() + 8.0;
+        let title_h = title.size().y;
+        painter.galley(egui::pos2(text_x, top.y), title, Color32::PLACEHOLDER);
+        painter.galley(
+            egui::pos2(text_x, top.y + title_h + 2.0),
+            detail,
+            Color32::PLACEHOLDER,
+        );
     }
 }
 
@@ -893,14 +944,15 @@ fn change_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     let list = kinds(o, facts);
     card(ui, CARD_FILL, edge(ui), |ui| {
         heading(ui, "2 · What may it change?");
-        let width = ((ui.available_width() - 8.0) / 2.0).max(150.0);
+        // Two equal columns, so every card lines up with the ones above.
         for pair in list.chunks(2) {
-            ui.horizontal(|ui| {
-                for kind in pair {
+            ui.columns(2, |cols| {
+                for (col, kind) in cols.iter_mut().zip(pair) {
                     let flag = kind_flag(&mut o.ask, kind.title);
-                    toggle_card(ui, flag, kind, width);
+                    toggle_card(col, flag, kind);
                 }
             });
+            ui.add_space(4.0);
         }
     });
 }
@@ -912,7 +964,12 @@ fn rules_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         ui.horizontal(|ui| {
             heading(ui, "3 · Rules");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = if o.rules_open { "Fold ▴" } else { "Show ▾" };
+                // Words, not arrows: the app's fonts have no ▾.
+                let label = if o.rules_open {
+                    "Fold rules"
+                } else {
+                    "Show rules"
+                };
                 if ui
                     .small_button(label)
                     .on_hover_text("Passives, what must not drop, money and time")
@@ -1272,31 +1329,37 @@ fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
 /// and Edit (not while it runs: a running search can't change).
 fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     let running = o.running();
+    let ticked: Vec<&str> = kinds(o, facts)
+        .into_iter()
+        .map(|k| k.title)
+        .filter(|t| *kind_flag(&mut o.ask.clone(), t))
+        .collect();
+    let skill = facts.build.main_name().unwrap_or("the main skill");
+    let goal = goal_shown(o, facts);
     card(ui, CARD_FILL, edge(ui), |ui| {
-        ui.horizontal(|ui| {
-            let ticked: Vec<&str> = kinds(o, facts)
-                .into_iter()
-                .map(|k| k.title)
-                .filter(|t| *kind_flag(&mut o.ask.clone(), t))
-                .collect();
-            let skill = facts.build.main_name().unwrap_or("the main skill");
-            ui.label(RichText::new(goal_shown(o, facts)).strong());
-            ui.label(format!("for {skill}"));
-            ui.label(
-                RichText::new(format!("· {}", ticked.join(", ").to_lowercase()))
-                    .small()
-                    .color(MUTED),
+        // Edit is placed first, at the right, so the words wrap before it
+        // rather than run under it.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add_enabled(!running, egui::Button::new("Edit"))
+                .on_hover_text("Change what to search for, and search again")
+                .on_disabled_hover_text("Stop the search first")
+                .clicked()
+            {
+                o.setup_open = true;
+            }
+            ui.with_layout(
+                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+                |ui| {
+                    ui.label(RichText::new(goal).strong());
+                    ui.label(format!("for {skill}"));
+                    ui.label(
+                        RichText::new(format!("· {}", ticked.join(", ").to_lowercase()))
+                            .small()
+                            .color(MUTED),
+                    );
+                },
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(!running, egui::Button::new("Edit"))
-                    .on_hover_text("Change what to search for, and search again")
-                    .on_disabled_hover_text("Stop the search first")
-                    .clicked()
-                {
-                    o.setup_open = true;
-                }
-            });
         });
     });
 }
@@ -1714,51 +1777,64 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
                 });
                 ui.add_space(6.0);
             }
-            egui::Grid::new("optimizer-grid")
-                .num_columns(4)
-                .spacing([8.0, 4.0])
-                .striped(true)
-                .min_col_width(0.0)
-                .show(ui, |ui| {
-                    ui.label("");
-                    ui.label(RichText::new("CHANGE").small().strong().color(MUTED));
-                    ui.label(
-                        RichText::new(goal_units(&best).to_uppercase())
-                            .small()
-                            .strong()
-                            .color(MUTED),
-                    )
-                    .on_hover_text(
-                        "What each change added on top of the ones above it, so they add up \
-                         to the whole gain; the percent is of where you started",
-                    );
-                    ui.label(RichText::new("PRICE").small().strong().color(MUTED));
-                    ui.end_row();
-                    for &at in &shown {
-                        let m = &best.moves[at];
-                        if o.tab.is_some_and(|t| t != m.group()) {
-                            continue;
-                        }
-                        row(
-                            ui,
-                            o,
-                            &best,
-                            at,
-                            m,
-                            steps[at],
-                            priced.as_ref(),
-                            &mut want_icons,
-                        );
-                        ui.end_row();
-                        if o.rare_open == Some(at)
-                            && let Some(rare) = &m.rare
-                        {
-                            ui.label("");
-                            rare_card(ui, o, rare);
-                            ui.end_row();
-                        }
-                    }
-                });
+            // The header, in the rows' columns.
+            ui.horizontal(|ui| {
+                let change_w =
+                    (ui.available_width() - TICK_W - GAIN_W - PRICE_W - 3.0 * 8.0).max(140.0);
+                ui.add_space(TICK_W + 8.0);
+                let head = |t: &str| RichText::new(t).small().strong().color(MUTED);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(change_w, 14.0),
+                    egui::Layout::left_to_right(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(change_w);
+                        ui.label(head("CHANGE"));
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(GAIN_W, 14.0),
+                    egui::Layout::top_down(egui::Align::Max),
+                    |ui| {
+                        ui.set_width(GAIN_W);
+                        ui.label(head(&goal_units(&best).to_uppercase()))
+                            .on_hover_text(
+                                "What each change added on top of the ones above it, so they \
+                             add up to the whole gain; the percent is of where you started",
+                            );
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(PRICE_W, 14.0),
+                    egui::Layout::top_down(egui::Align::Max),
+                    |ui| {
+                        ui.set_width(PRICE_W);
+                        ui.label(head("PRICE"));
+                    },
+                );
+            });
+            for &at in &shown {
+                let m = &best.moves[at];
+                if o.tab.is_some_and(|t| t != m.group()) {
+                    continue;
+                }
+                ui.separator();
+                row(
+                    ui,
+                    o,
+                    &best,
+                    at,
+                    m,
+                    steps[at],
+                    priced.as_ref(),
+                    &mut want_icons,
+                );
+                // A rare's card, the list's whole width, under its row.
+                if o.rare_open == Some(at)
+                    && let Some(rare) = &m.rare
+                {
+                    rare_card(ui, o, rare);
+                }
+            }
             let hidden = best.moves.len() - shown.len();
             if hidden > 0 {
                 ui.label(
@@ -1880,105 +1956,136 @@ fn row(
     } else {
         "Untick to leave this change out of the plan"
     };
-    let r = stable(ui, ("optimizer-keep", at), |ui| {
-        ui.add_enabled(editable, egui::Checkbox::without_text(&mut keep))
-    });
-    if r.on_hover_text(hover).changed() {
-        if m.is_passive() {
-            o.tree_left_out = !keep;
-        } else if keep {
-            o.left_out.remove(&at);
-        } else {
-            o.left_out.insert(at);
-        }
-    }
-    let dim = !keep;
-    ui.horizontal(|ui| {
-        match &m.change {
-            pricer_core::pob::Change::AddGem { name, .. } => {
-                super::gem_icons::show(ui, name, ROW_ICON);
+    // Fixed widths for the tick, the numbers and the price, the change
+    // taking the rest: a grid's columns, sized by their cells, squeezed
+    // the change's words to a letter or two a line on Ches's PC.
+    let change_w = (ui.available_width() - TICK_W - GAIN_W - PRICE_W - 3.0 * 8.0).max(140.0);
+    let cell = |align| egui::Layout::top_down(align);
+    ui.horizontal_top(|ui| {
+        let r = ui
+            .allocate_ui_with_layout(egui::vec2(TICK_W, ROW_ICON), cell(egui::Align::Min), |ui| {
+                stable(ui, ("optimizer-keep", at), |ui| {
+                    ui.add_enabled(editable, egui::Checkbox::without_text(&mut keep))
+                })
+            })
+            .inner;
+        if r.on_hover_text(hover).changed() {
+            if m.is_passive() {
+                o.tree_left_out = !keep;
+            } else if keep {
+                o.left_out.remove(&at);
+            } else {
+                o.left_out.insert(at);
             }
-            pricer_core::pob::Change::Alloc { node, .. }
-            | pricer_core::pob::Change::Dealloc { node } => match o.icons.as_mut() {
-                Some(icons) => icons.show(ui, *node, ROW_ICON),
-                None => {
-                    *want_icons = true;
-                    ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
+        }
+        let dim = !keep;
+        ui.allocate_ui_with_layout(
+            egui::vec2(change_w, ROW_ICON),
+            egui::Layout::left_to_right(egui::Align::Min),
+            |ui| {
+                ui.set_width(change_w);
+                match &m.change {
+                    pricer_core::pob::Change::AddGem { name, .. } => {
+                        super::gem_icons::show(ui, name, ROW_ICON);
+                    }
+                    pricer_core::pob::Change::Alloc { node, .. }
+                    | pricer_core::pob::Change::Dealloc { node } => match o.icons.as_mut() {
+                        Some(icons) => icons.show(ui, *node, ROW_ICON),
+                        None => {
+                            *want_icons = true;
+                            ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
+                        }
+                    },
+                    _ => {
+                        ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
+                    }
                 }
+                ui.vertical(|ui| {
+                    ui.set_max_width(change_w - ROW_ICON - 8.0);
+                    ui.label(
+                        RichText::new(m.kind_label().to_uppercase())
+                            .small()
+                            .color(MUTED),
+                    );
+                    let text = RichText::new(&m.text);
+                    ui.label(if dim { text.color(MUTED) } else { text });
+                    if let Some(rare) = &m.rare {
+                        let open = o.rare_open == Some(at);
+                        let label = if open {
+                            "Hide its mods"
+                        } else {
+                            "Find similar on trade..."
+                        };
+                        if stable(ui, ("optimizer-rare-open", at), |ui| ui.small_button(label))
+                            .on_hover_text("Its mods, to pick which to search the trade site for")
+                            .clicked()
+                        {
+                            o.rare_open = if open { None } else { Some(at) };
+                            o.rare_ticks = vec![true; rare.mods.len()];
+                        }
+                    }
+                });
             },
-            _ => {
-                ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
-            }
-        }
-        ui.vertical(|ui| {
-            ui.label(
-                RichText::new(m.kind_label().to_uppercase())
-                    .small()
-                    .color(MUTED),
-            );
-            let text = RichText::new(&m.text);
-            ui.label(if dim { text.color(MUTED) } else { text });
-            if let Some(rare) = &m.rare {
-                let open = o.rare_open == Some(at);
-                let label = if open {
-                    "Hide its mods"
-                } else {
-                    "Find similar on trade..."
-                };
-                if stable(ui, ("optimizer-rare-open", at), |ui| ui.small_button(label))
-                    .on_hover_text("Its mods, to pick which to search the trade site for")
-                    .clicked()
-                {
-                    o.rare_open = if open { None } else { Some(at) };
-                    o.rare_ticks = vec![true; rare.mods.len()];
+        );
+        // What it added: in the goal's units (but for `both`), and as a share
+        // of the start, which every row shares (so they add up).
+        ui.allocate_ui_with_layout(egui::vec2(GAIN_W, ROW_ICON), cell(egui::Align::Max), |ui| {
+            ui.set_width(GAIN_W);
+            let colour = if dim {
+                MUTED
+            } else if step < 0.0 {
+                BAD
+            } else {
+                RISING
+            };
+            let share = best.share_of_start(step);
+            if best.headline().is_some() {
+                ui.label(
+                    RichText::new(format!(
+                        "{}{}",
+                        if step >= 0.0 { "+" } else { "-" },
+                        pricer_core::pob::dps_number(step.abs())
+                    ))
+                    .strong()
+                    .color(colour),
+                );
+                if let Some(s) = share {
+                    ui.label(
+                        RichText::new(format!("{s:+.0}% of start"))
+                            .small()
+                            .color(MUTED),
+                    );
                 }
+            } else if let Some(s) = share {
+                ui.label(RichText::new(format!("{s:+.1}%")).strong().color(colour));
+            }
+            if m.wanted {
+                ui.label(RichText::new("you asked for it").small().color(MUTED));
             }
         });
+        ui.allocate_ui_with_layout(
+            egui::vec2(PRICE_W, ROW_ICON),
+            cell(egui::Align::Max),
+            |ui| {
+                ui.set_width(PRICE_W);
+                match (priced, m.kind.as_str(), m.price) {
+                    (Some(p), "item", Some(v)) => ui.label(p.show(v)),
+                    (Some(_), "item", None) => {
+                        ui.label(RichText::new("no price").small().color(MUTED))
+                    }
+                    _ => ui.label(""),
+                };
+            },
+        );
     });
-    // What it added: in the goal's units (but for `both`), and as a share
-    // of the start, which every row shares (so they add up).
-    ui.vertical(|ui| {
-        let colour = if dim {
-            MUTED
-        } else if step < 0.0 {
-            BAD
-        } else {
-            RISING
-        };
-        let share = best.share_of_start(step);
-        if best.headline().is_some() {
-            ui.label(
-                RichText::new(format!(
-                    "{}{}",
-                    if step >= 0.0 { "+" } else { "-" },
-                    pricer_core::pob::dps_number(step.abs())
-                ))
-                .strong()
-                .color(colour),
-            );
-            if let Some(s) = share {
-                ui.label(
-                    RichText::new(format!("{s:+.0}% of start"))
-                        .small()
-                        .color(MUTED),
-                );
-            }
-        } else if let Some(s) = share {
-            ui.label(RichText::new(format!("{s:+.1}%")).strong().color(colour));
-        }
-        if m.wanted {
-            ui.label(RichText::new("you asked for it").small().color(MUTED));
-        }
-    });
-    match (priced, m.kind.as_str(), m.price) {
-        (Some(p), "item", Some(v)) => ui.label(p.show(v)),
-        (Some(_), "item", None) => ui.label(RichText::new("no price").color(MUTED)),
-        _ => ui.label(""),
-    };
 }
 
 /// The rows' pictures: a gem's, a passive's.
 const ROW_ICON: f32 = 28.0;
+/// The rows' fixed columns: the tick, what it added, the price.
+const TICK_W: f32 = 22.0;
+const GAIN_W: f32 = 110.0;
+const PRICE_W: f32 = 70.0;
 
 /// A rare the search made, as the game shows an item (its name and base
 /// on the header, its mods in the game's blue), each mod with a tick:
@@ -1997,6 +2104,8 @@ fn rare_card(ui: &mut Ui, o: &mut Optimizer, rare: &pricer_core::optimize::Rare)
         .corner_radius(4.0)
         .inner_margin(8.0)
         .show(ui, |ui| {
+            // The list's width, no more (in a grid it took the screen's).
+            ui.set_width(ui.available_width());
             ui.vertical_centered(|ui| {
                 ui.label(
                     RichText::new(pricer_core::optimize::RARE_NAME)
