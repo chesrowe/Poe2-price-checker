@@ -982,15 +982,20 @@ fn pick(
     options: &[(String, String, f64)],
     name: &dyn Fn(&str) -> String,
 ) {
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(name(chosen))
-        .width(110.0)
-        .height(320.0)
-        .show_ui(ui, |ui| {
+    // Searchable: the list holds every currency on the loaded boards
+    // (dozens), the list Ches asked a search box for.
+    let shown = name(chosen);
+    super::dropdown::combo(
+        ui,
+        id,
+        options.len(),
+        |c| c.selected_text(shown).width(110.0).height(320.0),
+        |ui, search| {
             for (option, label, _) in options {
-                ui.selectable_value(chosen, option.clone(), label);
+                search.value(ui, chosen, option.clone(), label);
             }
-        });
+        },
+    );
 }
 
 /// The Recent checks tab: newest first, each with when, what and the price

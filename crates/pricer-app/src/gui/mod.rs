@@ -16,6 +16,7 @@ mod campaign;
 mod capture;
 mod clip;
 mod craft;
+mod dropdown;
 mod gem_icons;
 mod gems;
 mod harness;

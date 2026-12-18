@@ -94,6 +94,7 @@ crates/
     estimate.rs                        the sell-price estimate and its confidence
     drivers.rs                         mods the dearer listings have
     filler.rs                          mods that rarely add to a price (start off)
+    find.rs                            a drop-down's search: which rows match what's typed
     triage.rs                          a rare's first look: trash or worth a search, by tiers
     history.rs                         recent checks, kept between runs
     market.rs                          Market at a glance: tabs, boards, key rates
@@ -183,6 +184,7 @@ crates/
                                        optimizer.rs: the build optimizer (its search on
                                        a helper of its own: pob_calc::OptimizeRun);
                                        rotation.rs: the Skill rotation window;
+                                       dropdown.rs: long drop-down lists with a search box;
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; craft.rs:

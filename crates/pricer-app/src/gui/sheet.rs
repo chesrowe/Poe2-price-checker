@@ -547,14 +547,18 @@ fn minion_picker(ui: &mut Ui, build: &pricer_core::pob::CalcBuild) -> Option<Cha
                 .iter()
                 .find(|m| Some(&m.id) == choices.minion.as_ref())
                 .map_or("?", |m| m.label.as_str());
-            egui::ComboBox::from_id_salt("pob minion")
-                .selected_text(RichText::new(current).small())
-                .show_ui(ui, |ui| {
+            // Searchable: a build raising spectres can list many minions.
+            super::dropdown::combo(
+                ui,
+                "pob minion",
+                choices.minions.len(),
+                |c| c.selected_text(RichText::new(current).small()),
+                |ui, search| {
                     for m in &choices.minions {
                         let on = Some(&m.id) == choices.minion.as_ref();
-                        if ui
-                            .selectable_label(on, RichText::new(&m.label).small())
-                            .clicked()
+                        if search
+                            .row(ui, on, RichText::new(&m.label).small())
+                            .is_some_and(|r| r.picked)
                             && !on
                         {
                             change = Some(Change::Minion {
@@ -563,7 +567,8 @@ fn minion_picker(ui: &mut Ui, build: &pricer_core::pob::CalcBuild) -> Option<Cha
                             });
                         }
                     }
-                });
+                },
+            );
         } else if let Some(m) = choices.minions.first() {
             ui.label(
                 RichText::new(format!("Minion: {}", m.label))

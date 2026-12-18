@@ -842,15 +842,21 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                         }
                         let others = info.for_slot(&s.slot);
                         ui.add_enabled_ui(!others.is_empty(), |ui| {
-                            egui::ComboBox::from_id_salt(("pob-items-wear", &s.slot))
-                                .selected_text("Wear...")
-                                .width(90.0)
-                                .show_ui(ui, |ui| {
+                            super::dropdown::combo(
+                                ui,
+                                ("pob-items-wear", &s.slot),
+                                others.len(),
+                                |c| c.selected_text("Wear...").width(90.0),
+                                |ui, search| {
                                     for other in others {
                                         let key = (other.id, s.slot.clone());
-                                        let row = wear_row(ui, other, &s.slot, &info, |ui| {
-                                            tip(ui, it.tips.get(&key))
-                                        });
+                                        let Some(row) =
+                                            wear_row(ui, search, other, &s.slot, &info, |ui| {
+                                                tip(ui, it.tips.get(&key))
+                                            })
+                                        else {
+                                            continue;
+                                        };
                                         if row.hovered {
                                             hovered = Some(key);
                                         }
@@ -858,9 +864,10 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                                             edits.push(TraderAsk::Edit(change));
                                         }
                                     }
-                                })
-                                .response
-                                .on_hover_text("Wear another of the build's items here");
+                                },
+                            )
+                            .response
+                            .on_hover_text("Wear another of the build's items here");
                         });
                         match &s.item {
                             Some(item) => {
@@ -922,15 +929,22 @@ pub fn contents(ui: &mut Ui, it: &mut Items, height: f32) {
                         .unwrap_or_default()
                 });
             ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("pob-items-paste-slot")
-                    .selected_text(&slot)
-                    .show_ui(ui, |ui| {
+                super::dropdown::combo(
+                    ui,
+                    "pob-items-paste-slot",
+                    info.slots.len(),
+                    |c| c.selected_text(&slot),
+                    |ui, search| {
                         for s in &info.slots {
-                            if ui.selectable_label(s.slot == slot, &s.slot).clicked() {
+                            if search
+                                .row(ui, s.slot == slot, &s.slot)
+                                .is_some_and(|r| r.picked)
+                            {
                                 it.paste_slot = Some(s.slot.clone());
                             }
                         }
-                    });
+                    },
+                );
                 if ui
                     .add_enabled(!it.pasted.trim().is_empty(), egui::Button::new("Put on"))
                     .on_hover_text("Path of Building reads the item and wears it there")
@@ -972,13 +986,18 @@ struct WearRow {
 /// One of the build's items in a slot's "Wear..." list (italic when worn
 /// elsewhere), PoB's tooltip for it in that slot on hover. The change,
 /// when picked.
+/// `None` when the list's search hides the item.
 fn wear_row(
     ui: &mut Ui,
+    search: &super::dropdown::Search,
     item: &BuildItem,
     slot: &str,
     info: &ItemsInfo,
     tooltip: impl FnOnce(&mut Ui),
-) -> WearRow {
+) -> Option<WearRow> {
+    if !search.shows(&item.name) {
+        return None;
+    }
     let mut text = RichText::new(&item.name).color(rarity_colour(item.rarity.as_deref()));
     let worn = info.worn_in(item.id);
     if worn.is_some() {
@@ -992,13 +1011,13 @@ fn wear_row(
         }
         tooltip(ui);
     });
-    WearRow {
+    Some(WearRow {
         hovered,
-        change: r.clicked().then(|| Change::Wear {
+        change: search.pick(&r).then(|| Change::Wear {
             slot: slot.to_owned(),
             id: item.id,
         }),
-    }
+    })
 }
 
 /// The item finder: PoB's uniques or bases, found by name, base or line
@@ -1021,18 +1040,22 @@ fn finder(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
             Some((q, Ok(db))) if q.0 == it.db_kind => db.types.clone(),
             _ => Vec::new(),
         };
-        egui::ComboBox::from_id_salt("pob-items-finder-type")
-            .selected_text(it.db_type.as_deref().unwrap_or("Any type"))
-            .height(320.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut it.db_type, None, "Any type");
+        let shown = it.db_type.clone().unwrap_or_else(|| "Any type".to_owned());
+        super::dropdown::combo(
+            ui,
+            "pob-items-finder-type",
+            types.len() + 1,
+            |c| c.selected_text(shown).height(320.0),
+            |ui, search| {
+                search.value(ui, &mut it.db_type, None, "Any type");
                 for t in types {
                     let on = it.db_type.as_deref() == Some(t.as_str());
-                    if ui.selectable_label(on, &t).clicked() {
+                    if search.row(ui, on, &t).is_some_and(|r| r.picked) {
                         it.db_type = Some(t);
                     }
                 }
-            });
+            },
+        );
         if it.asking_db.is_some() {
             ui.spinner();
         }
@@ -1163,22 +1186,29 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("Edit an item").strong());
         let picked = it.editor.as_ref().map(|e| e.id);
-        egui::ComboBox::from_id_salt("pob-items-edit-pick")
-            .selected_text(
-                it.editor
-                    .as_ref()
-                    .map_or("Pick one of the build's items", |e| e.name.as_str()),
-            )
-            .height(320.0)
-            .show_ui(ui, |ui| {
+        let shown = it
+            .editor
+            .as_ref()
+            .map_or("Pick one of the build's items", |e| e.name.as_str())
+            .to_owned();
+        super::dropdown::combo(
+            ui,
+            "pob-items-edit-pick",
+            info.items.len(),
+            |c| c.selected_text(shown).height(320.0),
+            |ui, search| {
                 for item in &info.items {
                     let text =
                         RichText::new(&item.name).color(rarity_colour(item.rarity.as_deref()));
-                    if ui.selectable_label(picked == Some(item.id), text).clicked() {
+                    if search
+                        .row(ui, picked == Some(item.id), text)
+                        .is_some_and(|r| r.picked)
+                    {
                         it.editor = editor_for(info, item.id);
                     }
                 }
-            });
+            },
+        );
     });
     // The item may be gone (undone, dropped, removed).
     if it
@@ -1375,11 +1405,16 @@ fn variant(ui: &mut Ui, ed: &mut Editor) {
     for choice in pricer_core::pob_items::variant_choices(&ed.text) {
         ui.horizontal(|ui| {
             ui.label(&choice.label);
-            egui::ComboBox::from_id_salt(("pob-items-edit-variant", format!("{:?}", choice.key)))
-                .selected_text(choice.picked_name())
-                .show_ui(ui, |ui| {
+            super::dropdown::combo(
+                ui,
+                ("pob-items-edit-variant", format!("{:?}", choice.key)),
+                choice.options.len(),
+                |c| c.selected_text(choice.picked_name()),
+                |ui, search| {
                     for (n, name) in &choice.options {
-                        if ui.selectable_label(*n == choice.picked, name).clicked()
+                        if search
+                            .row(ui, *n == choice.picked, name)
+                            .is_some_and(|r| r.picked)
                             && *n != choice.picked
                         {
                             ed.text = pricer_core::pob_items::set_variant_choice(
@@ -1387,7 +1422,8 @@ fn variant(ui: &mut Ui, ed: &mut Editor) {
                             );
                         }
                     }
-                });
+                },
+            );
         });
     }
 }
@@ -1435,16 +1471,27 @@ fn sockets(ui: &mut Ui, ed: &mut Editor) -> bool {
                 .iter()
                 .find(|r| r.name == *name)
                 .map_or(name.as_str(), |r| r.label.as_str());
-            egui::ComboBox::from_id_salt(("pob-items-edit-socket", i))
-                .selected_text(shown)
-                .width(260.0)
-                .height(320.0)
-                .show_ui(ui, |ui| {
-                    if ui.selectable_label(name == "None", "None").clicked() && name != "None" {
+            super::dropdown::combo(
+                ui,
+                ("pob-items-edit-socket", i),
+                runes.runes.len() + 1,
+                |c| c.selected_text(shown).width(260.0).height(320.0),
+                |ui, search| {
+                    if search
+                        .row(ui, name == "None", "None")
+                        .is_some_and(|r| r.picked)
+                        && name != "None"
+                    {
                         current[i] = "None".to_owned();
                         changed = true;
                     }
                     for r in &runes.runes {
+                        // Searched by its effect lines too: a player looks
+                        // for "lightning" or "life", not a rune's name.
+                        let words = format!("{} {} {}", r.label, r.name, r.lines.join(" "));
+                        if !search.shows(&words) {
+                            continue;
+                        }
                         let row =
                             ui.selectable_label(r.name == *name, &r.label)
                                 .on_hover_ui(|ui| {
@@ -1453,12 +1500,13 @@ fn sockets(ui: &mut Ui, ed: &mut Editor) -> bool {
                                         ui.label(line);
                                     }
                                 });
-                        if row.clicked() && r.name != *name {
+                        if search.pick(&row) && r.name != *name {
                             current[i] = r.name.clone();
                             changed = true;
                         }
                     }
-                });
+                },
+            );
         });
     }
     if changed {

@@ -2150,15 +2150,20 @@ pub(super) fn skill_picker_labelled(
         ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(RichText::new(words).small().color(MUTED));
         let current = build.main_name().unwrap_or(BUILDS_OWN_SKILL);
-        egui::ComboBox::from_id_salt("pob skill")
-            .selected_text(RichText::new(current).small())
-            .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(false, RichText::new(BUILDS_OWN_SKILL).small())
-                    .on_hover_text("The main skill the build has picked in Path of Building")
-                    .clicked()
-                {
-                    picked = Some(String::new());
+        // Rows: the build's own pick, then each skill (a count only: it
+        // decides whether the list gets a search box).
+        super::dropdown::combo(
+            ui,
+            "pob skill",
+            build.skills.len() + 1,
+            |c| c.selected_text(RichText::new(current).small()),
+            |ui, search| {
+                if let Some(row) = search.row(ui, false, RichText::new(BUILDS_OWN_SKILL).small()) {
+                    row.response
+                        .on_hover_text("The main skill the build has picked in Path of Building");
+                    if row.picked {
+                        picked = Some(String::new());
+                    }
                 }
                 let mut seen: Vec<&str> = Vec::new();
                 for skill in &build.skills {
@@ -2168,20 +2173,21 @@ pub(super) fn skill_picker_labelled(
                     }
                     seen.push(&skill.name);
                     let on = build.main == Some(skill.at);
-                    if ui
-                        .selectable_label(on, RichText::new(&skill.name).small())
-                        .clicked()
+                    if search
+                        .row(ui, on, RichText::new(&skill.name).small())
+                        .is_some_and(|r| r.picked)
                         && !on
                     {
                         picked = Some(skill.name.clone());
                     }
                 }
-            })
-            .response
-            .on_hover_text(
-                "The skill Path of Building works your DPS out for. Kept for later \
+            },
+        )
+        .response
+        .on_hover_text(
+            "The skill Path of Building works your DPS out for. Kept for later \
                  checks (pob_skill); the build file isn't changed.",
-            );
+        );
     });
     picked
 }

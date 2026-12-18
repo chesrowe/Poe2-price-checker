@@ -286,21 +286,24 @@ fn option_row(ui: &mut Ui, o: &ConfigOption) -> Option<Option<Value>> {
             }
             "list" => {
                 let choices = o.list.as_deref().unwrap_or_default();
-                egui::ComboBox::from_id_salt(("pob-config", &o.var))
-                    .selected_text(o.shown())
-                    .height(400.0)
-                    .show_ui(ui, |ui| {
+                super::dropdown::combo(
+                    ui,
+                    ("pob-config", &o.var),
+                    choices.len(),
+                    |c| c.selected_text(o.shown()).height(400.0),
+                    |ui, search| {
                         let now = o.current();
                         for choice in choices {
                             let on = now.is_some_and(|v| *v == choice.val)
                                 || now.and_then(Value::as_f64).is_some_and(|x| {
                                     choice.val.as_f64().is_some_and(|y| (x - y).abs() < 1e-9)
                                 });
-                            if ui.selectable_label(on, &choice.label).clicked() && !on {
+                            if search.row(ui, on, &choice.label).is_some_and(|r| r.picked) && !on {
                                 set = Some(Some(choice.val.clone()));
                             }
                         }
-                    });
+                    },
+                );
             }
             "count" | "integer" | "countAllowZero" | "float" => {
                 let id = ui.make_persistent_id(("pob-config-number", &o.var));

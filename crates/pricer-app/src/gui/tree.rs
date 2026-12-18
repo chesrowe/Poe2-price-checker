@@ -901,12 +901,15 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                         zoom,
                     });
                 }
-                egui::ComboBox::from_id_salt(("pob-tree-socket", *node))
-                    .selected_text(worn)
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(socket.jewel.is_none(), "Empty")
-                            .clicked()
+                super::dropdown::combo(
+                    ui,
+                    ("pob-tree-socket", *node),
+                    socket.fits.len() + 1,
+                    |c| c.selected_text(worn),
+                    |ui, search| {
+                        if search
+                            .row(ui, socket.jewel.is_none(), "Empty")
+                            .is_some_and(|r| r.picked)
                             && socket.jewel.is_some()
                         {
                             edits.push(TraderAsk::Edit(Change::Unequip {
@@ -915,22 +918,23 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                         }
                         for id in &socket.fits {
                             let on = socket.jewel == Some(*id);
-                            if ui.selectable_label(on, name_of(*id)).clicked() && !on {
+                            if search.row(ui, on, name_of(*id)).is_some_and(|r| r.picked) && !on {
                                 edits.push(TraderAsk::Edit(Change::Wear {
                                     slot: socket.slot.clone(),
                                     id: *id,
                                 }));
                             }
                         }
-                    })
-                    .response
-                    .widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::ComboBox,
-                            true,
-                            format!("Jewel in socket {}", number + 1),
-                        )
-                    });
+                    },
+                )
+                .response
+                .widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::ComboBox,
+                        true,
+                        format!("Jewel in socket {}", number + 1),
+                    )
+                });
             }
         });
     }

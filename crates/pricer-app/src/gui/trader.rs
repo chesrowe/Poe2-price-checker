@@ -1290,18 +1290,23 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
     ui.horizontal(|ui| {
         let mut choice = picked;
         let shown = listing_text(&r.found[picked]);
-        egui::ComboBox::from_id_salt(("trader-row", &r.slot))
-            .selected_text(shown)
-            .width(ui.available_width() - 130.0)
-            .show_ui(ui, |ui| {
+        let width = ui.available_width() - 130.0;
+        super::dropdown::combo(
+            ui,
+            ("trader-row", &r.slot),
+            order.len(),
+            |c| c.selected_text(shown).width(width),
+            |ui, search| {
                 for &j in &order {
                     let f = &r.found[j];
-                    let resp = ui.selectable_value(&mut choice, j, listing_text(f));
-                    resp.on_hover_ui(|ui| tooltip(ui, f));
+                    if let Some(resp) = search.value(ui, &mut choice, j, listing_text(f)) {
+                        resp.on_hover_ui(|ui| tooltip(ui, f));
+                    }
                 }
-            })
-            .response
-            .on_hover_ui(|ui| tooltip(ui, &r.found[picked]));
+            },
+        )
+        .response
+        .on_hover_ui(|ui| tooltip(ui, &r.found[picked]));
         r.picked = Some(choice);
         if let Some(s) = r.found[choice].score.as_ref() {
             score_label(ui, s);

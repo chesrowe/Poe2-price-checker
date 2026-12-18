@@ -1,0 +1,19 @@
+{
+  "about": "A long drop-down (the Market converter's currencies) has a search box: it takes the typing as the list opens, keeps only matching rows, and Enter picks the first.",
+  "_why": "Currency first: the converter lists only rows of boards loaded, and the Jeweller's orbs are on the Currency board.",
+  "steps": [
+    {"market": "Currency"},
+    {"wait": "ready"},
+    {"market": "Favourites"},
+    {"wait": "ready"},
+    {"click": "Divine Orb"},
+    {"type": "jewel greater"},
+    {"tree": "dropdown-search.txt"},
+    {"shot": "dropdown-search.png"},
+    {"expect": "Greater Jeweller's Orb"},
+    {"expect_no_text": "Lesser Jeweller's Orb"},
+    {"key": "Enter"},
+    {"expect_state": {"path": "/market/convert_from", "contains": "jeweller"}},
+    {"expect_no_text": "Perfect Jeweller's Orb"}
+  ]
+}
