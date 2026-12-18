@@ -1,0 +1,170 @@
+{
+  "about": "The build optimizer aiming at the skill rotation's DPS on the fixture build: a rotation made in the Skill rotation window is offered as a goal (by its name), picked (the sentence names the rotation, the pack box shows), a passive search started and stopped, its best counted by the rotation.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "rotation",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Add a step..."
+    },
+    {
+      "wait_for": "High Velocity Rounds"
+    },
+    {
+      "click": {
+        "label": "High Velocity Rounds",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/steps/0",
+        "equals": "High Velocity Rounds"
+      }
+    },
+    "optimizer",
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/rotation",
+        "equals": "Rotation"
+      }
+    },
+    {
+      "click": {
+        "label": "Damage (the skill's DPS)",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "Skill rotation DPS"
+    },
+    {
+      "click": "Skill rotation DPS (\"Rotation\")"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/goal",
+        "equals": "rotation"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/pack",
+        "equals": 1
+      }
+    },
+    {
+      "expect_text": "Enemies in the pack"
+    },
+    {
+      "expect_text": "for the rotation \"Rotation\""
+    },
+    {
+      "click": {
+        "label": "Support gems",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Uniques",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Rares",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Anoints",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Jewels",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Socketables",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Flasks and charms",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "shot": "optimizer-rotation.png"
+    },
+    {
+      "click": {
+        "label": "Find improvements",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "Best so far"
+    },
+    "optimizer",
+    {
+      "click": {
+        "label": "Stop and keep the best so far",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/running",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/error",
+        "exists": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/moves/0/kind",
+        "equals": "passive"
+      }
+    },
+    {
+      "shot": "optimizer-rotation-done.png"
+    }
+  ]
+}

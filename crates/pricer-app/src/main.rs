@@ -381,10 +381,19 @@ enum Command {
         /// newest build in PoB's folder).
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
-        /// damage, defence, both, or one of Path of Building's stats
-        /// (PoisonDPS, BleedDPS, Armour...).
+        /// damage, defence, both, rotation (the skill rotation's DPS: the
+        /// one picked in the Skill rotation window, or --rotation), or one
+        /// of Path of Building's stats (PoisonDPS, BleedDPS, Armour...).
         #[arg(long, default_value = "damage")]
         goal: String,
+        /// The build's skill rotation of this name, for --goal rotation
+        /// (given alone, that goal).
+        #[arg(long, value_name = "NAME")]
+        rotation: Option<String>,
+        /// Enemies in the pack for the rotation goal (default: the
+        /// rotation's own).
+        #[arg(long, value_name = "N")]
+        pack: Option<u32>,
         /// The skill (default: the config's pob_skill, else the build's
         /// main skill).
         #[arg(long)]
@@ -886,6 +895,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Optimize {
             file,
             goal,
+            rotation,
+            pack,
             skill,
             no_gems,
             no_items,
@@ -946,6 +957,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 save_prices,
                 always,
                 find_passive,
+                rotation,
+                pack,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)

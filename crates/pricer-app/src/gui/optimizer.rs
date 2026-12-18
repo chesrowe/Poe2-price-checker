@@ -34,8 +34,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use eframe::egui::{self, Color32, RichText, Ui};
-use pricer_core::optimize::{Ending, Group, Move, OptimizeInfo, OptimizeRequest, UniquePrices};
+use pricer_core::optimize::{
+    Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL, UniquePrices,
+};
 use pricer_core::pob_items::ItemsInfo;
+use pricer_core::rotation::Rotation;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -190,6 +193,17 @@ pub struct Optimizer {
     /// What the last Save plan / Drop plan pressed here did, said once it's
     /// done (Ches couldn't find Drop plan: it now sits by the results).
     plan_done: Option<&'static str>,
+    /// The skill rotation picked for the build (the Skill rotation
+    /// window's), for the rotation goal. Set by the app each frame from
+    /// that window's kept rotations, so a rotation edited or picked there
+    /// is what the next search uses (none: the goal isn't offered).
+    pub rotation: Option<Rotation>,
+    /// Enemies in the pack for the rotation goal (0: the rotation's own).
+    /// Kept here rather than written to the rotation: Ches asked to set it
+    /// for a search, and the Skill rotation window's own pack shouldn't
+    /// change behind its back. 0 so a later change of the rotation's pack
+    /// still shows here until this one is set.
+    pack: u32,
 }
 
 /// A rare to look for on the trade site: the game's text for one like it
@@ -255,6 +269,8 @@ impl Optimizer {
             rare_ticks: Vec::new(),
             run_started: None,
             plan_done: None,
+            rotation: None,
+            pack: 0,
         }
     }
 
@@ -364,6 +380,14 @@ impl Optimizer {
     fn request(&self) -> OptimizeRequest {
         let mut ask = self.ask.clone();
         ask.always = self.always();
+        if ask.goal == ROTATION_GOAL {
+            ask.rotation = self.rotation.clone();
+            if let Some(r) = ask.rotation.as_mut()
+                && self.pack > 0
+            {
+                r.pack = self.pack;
+            }
+        }
         if ask.items
             && let Some(p) = self.priced_ok()
         {
@@ -371,6 +395,15 @@ impl Optimizer {
             ask.budget = if self.budget_on { self.budget } else { 0.0 };
         }
         ask
+    }
+
+    /// Enemies in the pack the rotation goal counts.
+    fn pack_shown(&self) -> u32 {
+        match (self.pack, &self.rotation) {
+            (0, Some(r)) => r.pack(),
+            (0, None) => 1,
+            (n, _) => n,
+        }
     }
 
     pub fn configure(&mut self, config: &pricer_core::Config) {
@@ -597,6 +630,8 @@ impl Optimizer {
             "passive_icons": self.icons.as_ref().map(super::tree::Icons::len),
             "budget": if self.budget_on { Some(self.budget) } else { None },
             "priced": self.priced_ok().map(|p| p.prices.len()),
+            "rotation": self.rotation.as_ref().map(Rotation::shown_name),
+            "pack": self.pack_shown(),
         });
         if let Some(Ok(f)) = &self.facts {
             v["spare_points"] = json!(f.spare_points);
@@ -719,7 +754,7 @@ fn heading(ui: &mut Ui, text: &str) {
 
 /// The goals offered: the three main ones, then PoB's stats. The labels
 /// are what the harness scripts (the rotation thread's too) click by.
-fn goal_choices(facts: &OptimizeInfo) -> Vec<(String, String)> {
+fn goal_choices(facts: &OptimizeInfo, rotation: Option<&Rotation>) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = [
         ("damage", "Damage (the skill's DPS)"),
         ("defence", "Defence (EHP)"),
@@ -728,6 +763,12 @@ fn goal_choices(facts: &OptimizeInfo) -> Vec<(String, String)> {
     .iter()
     .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
     .collect();
+    if let Some(r) = rotation {
+        out.push((
+            ROTATION_GOAL.to_owned(),
+            format!("Skill rotation DPS (\"{}\")", r.shown_name()),
+        ));
+    }
     out.extend(
         facts
             .goals
@@ -738,7 +779,7 @@ fn goal_choices(facts: &OptimizeInfo) -> Vec<(String, String)> {
 }
 
 fn goal_shown(o: &Optimizer, facts: &OptimizeInfo) -> String {
-    goal_choices(facts)
+    goal_choices(facts, o.rotation.as_ref())
         .into_iter()
         .find(|(k, _)| *k == o.ask.goal)
         .map(|(_, l)| l)
@@ -930,8 +971,12 @@ fn toggle_card(ui: &mut Ui, on: &mut bool, kind: &Kind) {
 fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     card(ui, CARD_FILL, edge(ui), |ui| {
         heading(ui, "1 · What should go up?");
-        let choices = goal_choices(facts);
+        let choices = goal_choices(facts, o.rotation.as_ref());
         let shown = goal_shown(o, facts);
+        // The rotation goal is the rotation's (every step's skill), not
+        // one skill's: the sentence names the rotation where the skill
+        // picker would be (the redesign thread's ask).
+        let rotation_goal = o.ask.goal == ROTATION_GOAL;
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Get the most").size(16.0));
             egui::ComboBox::from_id_salt("optimizer-goal")
@@ -942,7 +987,12 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                         ui.selectable_value(&mut o.ask.goal, key.clone(), label);
                     }
                 });
-            if let Some(skill) = super::panel::skill_picker_labelled(ui, &facts.build, "for") {
+            if rotation_goal && let Some(r) = &o.rotation {
+                ui.label(
+                    RichText::new(format!("for the rotation \"{}\"", r.shown_name())).size(16.0),
+                );
+            } else if let Some(skill) = super::panel::skill_picker_labelled(ui, &facts.build, "for")
+            {
                 o.picked_skill = Some(skill);
             } else if facts.build.skills.len() < 2
                 && let Some(name) = facts.build.main_name()
@@ -950,6 +1000,26 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                 ui.label(RichText::new(format!("for {name}")).size(16.0));
             }
         });
+        if rotation_goal && o.rotation.is_some() {
+            ui.horizontal(|ui| {
+                ui.label("Enemies in the pack");
+                let mut n = o.pack_shown();
+                let r =
+                    ui.add(egui::DragValue::new(&mut n).range(1..=pricer_core::rotation::PACK_MAX));
+                if r.changed() {
+                    o.pack = n;
+                }
+                r.on_hover_text(
+                    "1: one target. More: the DPS to the whole pack, each step reaching as \
+                     many as it does in the Skill rotation window",
+                );
+                ui.label(
+                    RichText::new("(the Skill rotation window's to start with)")
+                        .small()
+                        .color(MUTED),
+                );
+            });
+        }
         if let Some(now) = now_line(facts) {
             ui.label(RichText::new(now).color(MUTED));
         }

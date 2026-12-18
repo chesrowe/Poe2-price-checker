@@ -1194,6 +1194,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `optimizer`) On the fixture build: goals and PoB's count
       of unspent points; Start shows a best so far while it runs, Stop
       keeps it, "Put in plan" makes the plan. Needs PoB.
+- [ ] (Harness, `optimizer_rotation`) A rotation made in the Skill
+      rotation window is offered as "Skill rotation DPS", and a search for
+      it finds passives. Needs PoB.
+- [ ] On your own character with a rotation picked: "Skill rotation DPS",
+      Start; "Put in plan", then the Skill rotation window shows the DPS
+      the optimizer said.
 - [ ] On your own character: pick Poison DPS, Start, close the window, play
       on; reopen it later and the search is still going (or done). Stop
       keeps the best so far. "Put in plan", then the Character window shows

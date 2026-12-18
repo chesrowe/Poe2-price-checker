@@ -82,6 +82,16 @@ impl RotationWindow {
         self.store = Some(path);
     }
 
+    /// The rotation picked for the build at `build`, if it has steps (the
+    /// optimizer's rotation goal).
+    pub fn picked_for(&self, build: &Path) -> Option<Rotation> {
+        self.kept
+            .builds
+            .get(&crate::rotation::build_key(build))
+            .filter(|r| !r.steps.is_empty())
+            .cloned()
+    }
+
     /// The build in use: its kept rotation is shown.
     pub fn set_build(&mut self, path: &Path) {
         if self.build.as_deref() == Some(path) {

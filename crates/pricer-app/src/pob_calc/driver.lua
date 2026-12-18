@@ -3252,6 +3252,9 @@ end
 -- the change that gains the most, as PoB's own comparisons work it out,
 -- until none gains or the time is up. The build is put back as it was:
 -- the answer is the changes, in order, as the edits that make them.
+-- One skill's rotation numbers from a calculation (set with the skill
+-- rotation's op, below).
+local rotation_numbers_of
 local parsed_uniques = nil
 local function optimizer_uniques()
 	if parsed_uniques then return parsed_uniques end
@@ -3336,7 +3339,17 @@ function ops.optimize(req)
 
 	local goal = tostring(req.goal or "damage")
 	local entry = power_of[goal]
-	if goal ~= "damage" and goal ~= "defence" and goal ~= "both" and not entry then
+	-- The skill rotation's DPS: each step's skill worked out as the
+	-- rotation op does (the app sends what to ask), the app playing it out.
+	local rot_steps = goal == "rotation" and req.rotation_steps or nil
+	if goal == "rotation" and (type(rot_steps) ~= "table" or #rot_steps == 0) then
+		error("no skill rotation is kept for this build", 0)
+	end
+	-- Each calculation's rotation DPS (outputs of changes the guards allow).
+	-- A side table, not a field in the output: PoB's comparison lines go
+	-- through every output field, and weak keys let old outputs go.
+	local rot_of = setmetatable({}, { __mode = "k" })
+	if goal ~= "damage" and goal ~= "defence" and goal ~= "both" and goal ~= "rotation" and not entry then
 		error("Path of Building shows no " .. goal .. " for this build", 0)
 	end
 	if (goal == "damage" or goal == "both") and not base_stat then
@@ -3361,6 +3374,12 @@ function ops.optimize(req)
 	end
 	local function score(output)
 		if goal == "damage" then return dps_of(output) end
+		if goal == "rotation" then
+			local v = rot_of[output]
+			if not v then return -math.huge end
+			if dps0 > 0 then v = v + 1e-6 * dps_of(output) / dps0 end
+			return v
+		end
 		if goal == "defence" then return ehp_of(output) end
 		if goal == "both" then
 			local s = 0
@@ -3456,14 +3475,120 @@ function ops.optimize(req)
 	local at = main_of(b)
 	local group = (b.skillsTab.socketGroupList or {})[at.group]
 	local useFull = base_stat == "FullDPS"
+	-- The rotation's DPS with a change (`override`, as for calcFunc, or
+	-- made in the build already): each step's skill made the main one for
+	-- a calculation under each of its settings, the numbers sent to the
+	-- app, which plays the rotation out and answers its DPS. A step whose
+	-- skill a change took away (Cloud of Vipers when its support goes)
+	-- deals nothing.
+	-- Why this way:
+	-- * calcFunc (PoB's misc calculator) works out the main skill only,
+	--   so each step needs its own calculation with that step's group as
+	--   the main one: PoB's initEnv takes `mainSocketGroup` in the override
+	--   for exactly that, and the try's own override (a unique in a slot,
+	--   passives) goes in the same table, so nothing is put in the build.
+	-- * The playing out (poison limit, Necrotic, cooldowns) lives only in
+	--   pricer-core's rotation.rs; doing it again here in Lua would be a
+	--   second copy to keep in step. So the numbers go to the app on
+	--   stdout and its answer comes back on stdin, the same pipe the
+	--   request came on (the app waits for these lines while it reads the
+	--   search's progress).
+	-- * Which settings each step is used under was settled by the app
+	--   once, on the build as it is (`rotation_steps`), not asked again
+	--   round by round for each try: that would multiply the calculations,
+	--   and one change rarely moves when a condition is on.
+	-- * The skill each step expects is noted now, from PoB's display list:
+	--   in CALCULATOR mode PoB doesn't refresh that list, so after a try
+	--   took a skill away (its granting support replaced) the step would
+	--   quietly work out the group's first skill instead. The name check
+	--   below catches that and counts the step as dealing nothing.
+	local rot_input, rot_expect, rot_src = nil, {}, {}
+	if rot_steps then
+		local tab = b.configTab
+		rot_input = tab.configSets[tab.activeConfigSetId].input
+		for i, step in ipairs(rot_steps) do
+			local g = b.skillsTab.socketGroupList[tonumber(step.group) or 0]
+			local display = g and g.displaySkillList and g.displaySkillList[tonumber(step.active) or 1]
+			if not display then error("the rotation's step " .. i .. " has no skill in the build", 0) end
+			rot_expect[i] = display.activeEffect.grantedEffect.name
+			rot_src[i] = display.activeEffect.srcInstance
+		end
+	end
+	local function rotation_dps(override)
+		local tab = b.configTab
+		local groups = b.skillsTab.socketGroupList
+		local answers = setmetatable({}, { __jsontype = "array" })
+		local actives_were = {}
+		quiet_hooks.extra_ailments = true
+		local ok, err = pcall(function()
+			for i, step in ipairs(rot_steps) do
+				local g = tonumber(step.group) or 0
+				local grp = groups[g]
+				local variants = setmetatable({}, { __jsontype = "array" })
+				local src = rot_src[i]
+				local part_was = src and src.skillPart
+				if src and tonumber(step.part) then src.skillPart = tonumber(step.part) end
+				if grp and actives_were[g] == nil then actives_were[g] = grp.mainActiveSkill or false end
+				if grp then grp.mainActiveSkill = tonumber(step.active) or 1 end
+				local list = step.variants
+				if type(list) ~= "table" or #list == 0 then list = { {} } end
+				for v, overrides in ipairs(list) do
+					local was, changed = {}, false
+					for var, value in pairs(overrides) do
+						if pcall(config_var, var) then
+							was[var] = { value = rot_input[var] }
+							rot_input[var] = value
+							changed = true
+						end
+					end
+					if changed then tab:BuildModList() end
+					local o = {}
+					for k, val in pairs(override or {}) do o[k] = val end
+					o.mainSocketGroup = g
+					local env = b.calcsTab.calcs.initEnv(b, "CALCULATOR", o)
+					b.calcsTab.calcs.perform(env)
+					local skill = env.player and env.player.mainSkill
+					local name = skill and skill.activeEffect and skill.activeEffect.grantedEffect
+						and skill.activeEffect.grantedEffect.name
+					if grp and name == rot_expect[i] then
+						variants[v] = rotation_numbers_of(env, env.player.output)
+					else
+						variants[v] = { name = "(gone)", use_time = 0, hit = 0,
+							ailments = setmetatable({}, { __jsontype = "array" }) }
+					end
+					for var, old in pairs(was) do rot_input[var] = old.value end
+					if changed then tab:BuildModList() end
+				end
+				if src then src.skillPart = part_was end
+				answers[i] = { variants = variants }
+			end
+		end)
+		quiet_hooks.extra_ailments = nil
+		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
+		if not ok then error(err, 0) end
+		reply({ ok = true, rotation_numbers = true, steps = answers })
+		local line = io.read("l")
+		local got = line and json.decode(line)
+		return tonumber(type(got) == "table" and got.dps) or 0
+	end
 	local function calc(override)
 		local display = group and group.displayGemList
 		tried = tried + 1
 		local ok, output = pcall(calcFunc, override, useFull)
+		-- Only tries the guards allow get the rotation worked out: each is
+		-- a calculation per step and setting (10 or more for a real
+		-- rotation), and one the guards refuse is never taken anyway.
+		-- It's done here, inside calc, because the gem search puts its
+		-- gem back right after calling calc: later would see the old gem.
+		if ok and type(output) == "table" and rot_steps and allowed(output) then
+			local ok_rot, dps = pcall(rotation_dps, override)
+			if ok_rot then rot_of[output] = dps end
+		end
 		if group then group.displayGemList = display end
 		if ok and type(output) == "table" then return output end
 		return nil
 	end
+	if rot_steps then rot_of[calcBase] = rotation_dps(nil) end
 	-- Where the search stands: its output and score.
 	local current = calcBase
 	local current_score = score(calcBase)
@@ -4567,9 +4692,7 @@ local function num(v)
 	if not v or v ~= v or v == math.huge or v == -math.huge then return nil end
 	return v
 end
-local function rotation_numbers(b)
-	local env = b.calcsTab.mainEnv
-	local out = b.calcsTab.mainOutput
+rotation_numbers_of = function(env, out)
 	local skill = env and env.player and env.player.mainSkill
 	local facts = { ailments = setmetatable({}, { __jsontype = "array" }) }
 	if not skill then return facts end
@@ -4643,6 +4766,9 @@ local function rotation_numbers(b)
 		if mods:Flag(cfg, "Condition:OneNonNecroticPoison") then facts.one_regular_poison = true end
 	end)
 	return facts
+end
+local function rotation_numbers(b)
+	return rotation_numbers_of(b.calcsTab.mainEnv, b.calcsTab.mainOutput)
 end
 
 function ops.rotation(req)

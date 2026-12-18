@@ -3257,6 +3257,10 @@ impl App {
         {
             run.stop();
         }
+        // The rotation goal is the Skill rotation window's picked rotation.
+        self.rotation
+            .set_store(crate::rotation::store(&self.paths.cache_dir));
+        self.optimizer.rotation = self.pob.path().and_then(|p| self.rotation.picked_for(p));
         if let Some(ask) = self.optimizer.take_start() {
             match (
                 self.pob.path().map(std::path::Path::to_owned),

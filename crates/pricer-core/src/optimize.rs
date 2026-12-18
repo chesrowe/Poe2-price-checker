@@ -78,7 +78,15 @@ pub struct OptimizeRequest {
     /// they add.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub always: Vec<u32>,
+    /// The skill rotation, for the [`ROTATION_GOAL`] (the one picked for
+    /// the build in the Skill rotation window).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<crate::rotation::Rotation>,
 }
+
+/// The goal that is the skill rotation's DPS (the whole pack's, when the
+/// rotation has one).
+pub const ROTATION_GOAL: &str = "rotation";
 
 impl Default for OptimizeRequest {
     fn default() -> OptimizeRequest {
@@ -103,6 +111,7 @@ impl Default for OptimizeRequest {
             prices: BTreeMap::new(),
             budget: 0.0,
             always: Vec::new(),
+            rotation: None,
         }
     }
 }
@@ -603,6 +612,7 @@ impl OptimizeInfo {
             "damage" => "damage".into(),
             "defence" => "defence (EHP)".into(),
             "both" => "damage and defence".into(),
+            ROTATION_GOAL => "Skill rotation DPS".into(),
             stat => self
                 .goals
                 .iter()
