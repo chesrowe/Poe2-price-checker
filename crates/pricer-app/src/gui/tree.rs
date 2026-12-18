@@ -492,6 +492,11 @@ impl Tree {
                     })
                     .collect();
                 v["sockets"] = json!(sockets);
+                // How many passives each socketed radius jewel reaches.
+                if let Some(Ok(layout)) = &self.layout {
+                    let reach: Vec<usize> = layout.in_radius(a).values().map(Vec::len).collect();
+                    v["in_radius"] = json!(reach);
+                }
                 v["jewels"] = json!(a.jewels.iter().map(|j| &j.name).collect::<Vec<_>>());
             }
             Some(Err(e)) => v["error"] = json!(e),
@@ -1102,6 +1107,19 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             art.draw(&painter, &layout.sprites, effect, p, size * view.zoom, tint);
         }
     }
+    // The passives in a socketed radius jewel's reach, in its colour.
+    let reach: HashMap<u32, Color32> = layout
+        .in_radius(alloc)
+        .into_iter()
+        .flat_map(|(socket, nodes)| {
+            let rarity = alloc.sockets[&socket]
+                .jewel
+                .and_then(|id| alloc.jewels.iter().find(|j| j.id == id))
+                .and_then(|j| j.rarity.as_deref());
+            let colour = super::items::rarity_colour(rarity).gamma_multiply(0.8);
+            nodes.into_iter().map(move |n| (n, colour))
+        })
+        .collect();
     for n in &layout.nodes {
         let p = screen(n.x, n.y);
         if !visible.contains(p) {
@@ -1180,6 +1198,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                     painter.circle_stroke(p, inner * view.zoom, ring);
                 }
             }
+        }
+        if let Some(&c) = reach.get(&n.id) {
+            painter.circle_stroke(p, r + 1.0, Stroke::new(1.5, c));
         }
         if lit.contains(&n.id) && !on || dropping && lit.contains(&n.id) {
             painter.circle_stroke(p, r + 1.5, Stroke::new(2.0, lit_colour));
@@ -1581,6 +1602,52 @@ fn to_screen(view: View, rect: Rect, at: [f32; 2]) -> Pos2 {
 fn to_tree(view: View, rect: Rect, at: Pos2) -> [f32; 2] {
     let d = (at - rect.center()) / view.zoom;
     [view.centre[0] + d.x, view.centre[1] + d.y]
+}
+
+/// Passives' icons outside the tree (the optimizer's rows): PoB's art
+/// for each passive by id, from the tree's layout.
+pub struct Icons {
+    sprites: std::collections::BTreeMap<String, Sprite>,
+    by_node: HashMap<u32, String>,
+    art: Option<Art>,
+}
+
+impl Icons {
+    pub fn new(layout: &TreeLayout) -> Icons {
+        Icons {
+            sprites: layout.sprites.clone(),
+            by_node: layout
+                .nodes
+                .iter()
+                .filter_map(|n| Some((n.id, n.art.as_ref()?.icon.clone()?)))
+                .collect(),
+            art: Art::start(layout),
+        }
+    }
+
+    /// Passives with an icon.
+    pub fn len(&self) -> usize {
+        self.by_node.len()
+    }
+
+    /// Passive `node`'s icon in a `size` square (left empty while its
+    /// sheet loads, or for a passive without one).
+    pub fn show(&mut self, ui: &mut Ui, node: u32, size: f32) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        let Some(art) = self.art.as_mut() else { return };
+        art.poll(ui.ctx());
+        let Some(icon) = self.by_node.get(&node) else {
+            return;
+        };
+        art.draw(
+            ui.painter(),
+            &self.sprites,
+            icon,
+            rect.center(),
+            size / 2.0,
+            Color32::WHITE,
+        );
+    }
 }
 
 /// PoB's sprite sheets for the tree, decoded on a thread of their own and

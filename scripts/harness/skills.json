@@ -1,5 +1,5 @@
 {
-  "about": "The Skills window on the fixture build: PoB's socket groups and gems; a support found by name and added joins a plan (the fixture is never saved), turning it off shows, and dropping the plan takes it back out.",
+  "about": "The Skills window on the fixture build: PoB's socket groups and gems; a support found by name and added joins a plan (with no level or quality to set, as in PoE2) (the fixture is never saved), turning it off shows, and dropping the plan takes it back out.",
   "needs": ["pob"],
   "steps": [
     "skills",
@@ -20,6 +20,9 @@
     {"wait": "ready"},
     {"expect_state": {"path": "/skills/planned", "equals": true}},
     {"expect_state": {"path": "/skills/groups/0/gems/1", "contains": "Brutality I"}},
+    {"expect_state": {"path": "/skills/groups/0/gems/1", "contains": "/0"}},
+    {"expect_text": "Lv 20"},
+    {"expect_no_text": "Lv 1"},
     {"shot": "skills-added.png"},
     {"click": {"label": "Brutality I on", "role": "CheckBox"}},
     {"expect_log": "the build's plan changed"},

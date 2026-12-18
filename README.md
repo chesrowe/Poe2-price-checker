@@ -885,7 +885,12 @@ desecrated and rune-influenced mods for the item, found by words; Add puts
 one into the text. A unique with variants gets PoB's variant lists (one per
 pick PoB keeps: a second variant, each group's, its version), and the item's
 sockets (as many as its base can have, + and -) each pick a rune, soul
-core or idol from PoB's list for that item. Each
+core or idol from PoB's list for that item. An amulet gets "Anoint": what
+it's anointed with ("Remove anoint" takes it off), and every notable an anoint
+can give, with its three Distilled Emotions, found by words in its name,
+lines or emotions; pick one to write PoB's "Allocates" line in. PoB's 1.0
+data has no anoint recipes, so the app reads the game's own from its
+files (the game must be installed). Each
 change is a plan, as in the Skills window: every PoB number in the app
 shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 
@@ -908,7 +913,7 @@ passives ranks them), and hovering one says how much. "Jewels" lists each
 jewel socket you've allocated: "Socket N" centres on it, and its picker puts
 one of the build's jewels in it or takes it out (PoB's Items tab's socket
 slots); a socketed jewel shows on the tree in its rarity's colour, with its
-radius ring, and hovering the socket gives PoB's tooltip for the jewel. Next passives
+radius ring (the passives it reaches ringed in its colour), and hovering the socket gives PoB's tooltip for the jewel. Next passives
 are listed beside the tree (below). As in the other windows, changes are a
 plan until saved or dropped. Optional hotkey: `pob_tree_hotkey`.
 
@@ -933,9 +938,32 @@ rotation's own pack and can be changed for the search (above 1, it's the
 whole pack's DPS; `--pack N` from the command line). Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
-database for each slot, a weapon only of the kind you hold) and passives
-(points to spend, PoB's count of your unspent ones to start with, and
-passives it may refund to spend elsewhere). Each step takes the change
+database for each slot, a weapon only of the kind you hold), rares (for
+each slot a rare made on the base you wear and the best base of each sort
+your level can wear (every ring, amulet and belt base, for their
+implicits; a weapon of the kind you hold), filled one mod at a time with
+the base's own prefixes and suffixes: three of each, one of a family, as
+the game rolls them, each at the highest tier your level can wear (an
+item asks for 80% of its highest mod's level), rolled mid-range; what the
+build would otherwise lose, resistances first, is made up before what
+gains most; the rare is listed with its mods: "Find similar on trade..."
+opens its card, where you untick the mods that don't matter to you, then
+"Find similar on trade" searches for rares like it in the price panel at
+once (its filters can be changed there), or "Open on trade site" opens
+that search on the site),
+anoints
+(every notable the game's recipes give, on your amulet; the step names
+the three emotions), jewels (PoB's unique jewels, radius ones too, in your
+tree's allocated jewel sockets), socketables (every rune, soul core and
+idol PoB allows, in the sockets your gear has), flasks and charms (PoB's
+unique ones in their slots, as many charms as your belt allows, each counted
+as kept up: its slot ticked active, as PoB's own tick does, since PoB
+has no uptime) and passives
+(points to spend, PoB's count of your unspent ones to start with;
+"Passives it may swap out": your allocated passives it may refund to take
+better ones instead, all of them to start with; the weakest go first, swaps keep
+coming while they gain, and the tree view lists them under "Refund").
+Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
 it), nor may your mana run out sooner while attacking nonstop with the
@@ -943,11 +971,28 @@ skill (its cost against regeneration, leech and gains on hit; the summary
 says how long it lasts, before and after), and for a damage goal
 it keeps at least 90% of your EHP (the slider; the other way round for a
 defence goal). Gems and uniques above your level are left out unless
-ticked. Press Start: the search runs on a Path of Building of its own, so
-the app's other windows keep working, and it goes on with the window
-closed for as long as it takes (or until "Stop after" minutes). Its best
-so far shows as it goes; Stop keeps that. "Put in plan" makes every change
-in the build's plan, to look at in the other PoB windows and save or drop.
+ticked. The window reads top to bottom: "Get the most [goal] for
+[skill]" with the goal's value now (every gain is measured from it), a
+toggle for each kind of change saying what it will do (the passives' says
+the points it will spend and how many it may swap), and the Rules folded
+to one line (unfold them for the passives, what must not drop, the budget
+and the time). Press "Find improvements": the search runs on a Path of
+Building of its own, so the app's other windows keep working, and it goes
+on with the window closed for as long as it takes (or until "Stop after"
+minutes). Once it runs, the set-up folds to one line (Edit opens it again
+after) and a progress line says what it's trying (support gems, uniques,
+rares... and the round: each round tries every kind again, until a whole
+round gains nothing), its clock and its calculations. Its best so far
+shows as it goes; "Stop and keep the best so far" keeps that. The results
+open with how it ended (finished, stopped by you, or out of time: the last
+two may have more to find), the goal's value it reached, and the other
+numbers that moved; then each change with its picture (a gem's, a
+passive's), what it added in the goal's own units on top of the changes
+above it, and that as a share of where you started, so they add up; tabs
+show Gear, Gems or Passives alone. Untick a change to leave it out (the
+passives go in together, as one tree). "Put N changes in plan" makes the
+ones ticked in the build's plan, then Save plan and Drop plan are right
+there.
 It never buys or crafts anything. Each unique it picks shows poe.ninja's
 price (its cheapest uncorrupted listing), with the total; tick "Uniques up
 to" and set a price to try only uniques poe.ninja prices at that or less
@@ -1171,7 +1216,7 @@ poe2-pricer passives                    # where to spend the next passive points
 poe2-pricer gems                        # the skill gem planner: supports ranked by PoB's numbers
 poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
 poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
-poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques and passives
+poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques, rares and passives (--only rares: one kind)
 poe2-pricer optimize --goal rotation              # ... for the skill rotation's DPS (--rotation <name> for another)
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # uniques up to 50 ex each; a passive always had
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)

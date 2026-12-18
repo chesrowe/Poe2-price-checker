@@ -16,7 +16,9 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::pob::{Change, NewItem};
-use pricer_core::pob_items::{BuildItem, DbEntry, ItemDb, ItemMods, ItemRunes, ItemsInfo};
+use pricer_core::pob_items::{
+    BuildItem, DbEntry, ItemAnoints, ItemDb, ItemMods, ItemRunes, ItemsInfo,
+};
 use serde_json::{Value, json};
 
 use super::panel::{BAD, MUTED};
@@ -72,6 +74,19 @@ struct Editor {
     find: String,
     /// What PoB lets go in its sockets (asked when the editor opens).
     runes: Option<Result<ItemRunes, String>>,
+    /// What it can be anointed with (asked when the editor opens), and the
+    /// words the list is narrowed by.
+    anoints: Option<Result<ItemAnoints, String>>,
+    anoint_find: String,
+    /// The base line the anoints were asked for (asked again when the
+    /// text is retyped as another base).
+    anoints_base: String,
+}
+
+/// An item text's base line (PoB's third line: rarity, name, base), which
+/// says whether it can be anointed.
+fn base_line(text: &str) -> String {
+    text.lines().nth(2).unwrap_or("").trim().to_owned()
 }
 
 /// The key of PoB's tooltip for an edited item's text (in `new_tips`).
@@ -128,6 +143,7 @@ pub struct Items {
     asking_mods: Option<(u64, u32)>,
     asking_add: Option<(u64, u32)>,
     asking_runes: Option<(u64, u32)>,
+    asking_anoints: Option<(u64, u32)>,
 }
 
 impl Items {
@@ -167,6 +183,7 @@ impl Items {
             asking_mods: None,
             asking_add: None,
             asking_runes: None,
+            asking_anoints: None,
         }
     }
 
@@ -274,6 +291,28 @@ impl Items {
             ));
             self.asking_runes = Some((id, ed.id));
         }
+        if let Some(ed) = self.editor.as_mut()
+            && ed.anoints.is_some()
+            && self.asking_anoints.is_none()
+            && ed.anoints_base != base_line(&ed.text)
+        {
+            ed.anoints = None;
+        }
+        if let Some(ed) = self.editor.as_mut()
+            && ed.anoints.is_none()
+            && self.asking_anoints.is_none()
+        {
+            ed.anoints_base = base_line(&ed.text);
+            self.next += 1;
+            let id = crate::pob_calc::TRADER | ITEMS | self.next;
+            self.asks.push((
+                id,
+                TraderAsk::ItemAnoints {
+                    item: ed.text.trim().to_owned(),
+                },
+            ));
+            self.asking_anoints = Some((id, ed.id));
+        }
         let query: DbQuery = (
             self.db_kind,
             self.db_find.trim().to_owned(),
@@ -329,6 +368,22 @@ impl Items {
         self.asking_add = Some((id, ed.id));
     }
 
+    /// The edited item anointed with a notable (`None`: the anoint off),
+    /// written by PoB.
+    fn anoint(&mut self, notable: Option<String>) {
+        let Some(ed) = &self.editor else { return };
+        self.next += 1;
+        let id = crate::pob_calc::TRADER | ITEMS | self.next;
+        self.asks.push((
+            id,
+            TraderAsk::AnointItem {
+                item: ed.text.trim().to_owned(),
+                notable,
+            },
+        ));
+        self.asking_add = Some((id, ed.id));
+    }
+
     /// A mod to add to the edited item, worked out by PoB.
     fn add_mod(&mut self, source: &str, mod_id: &str) {
         let Some(ed) = &self.editor else { return };
@@ -366,6 +421,19 @@ impl Items {
             if let Some(ed) = self.editor.as_mut().filter(|e| e.id == item) {
                 ed.runes = Some(match answer {
                     Ok(TraderAnswer::ItemRunes(runes)) => Ok(runes),
+                    Ok(other) => Err(format!("unexpected answer {other:?}")),
+                    Err(e) => Err(e),
+                });
+            }
+            return;
+        }
+        if let Some((asked, item)) = self.asking_anoints
+            && asked == id
+        {
+            self.asking_anoints = None;
+            if let Some(ed) = self.editor.as_mut().filter(|e| e.id == item) {
+                ed.anoints = Some(match answer {
+                    Ok(TraderAnswer::ItemAnoints(a)) => Ok(a),
                     Ok(other) => Err(format!("unexpected answer {other:?}")),
                     Err(e) => Err(e),
                 });
@@ -450,7 +518,9 @@ impl Items {
             && self.asking_mods.is_none()
             && self.asking_add.is_none()
             && self.asking_runes.is_none()
+            && self.asking_anoints.is_none()
             && !self.editor.as_ref().is_some_and(|e| e.runes.is_none())
+            && !self.editor.as_ref().is_some_and(|e| e.anoints.is_none())
             && !self
                 .editor
                 .as_ref()
@@ -563,6 +633,16 @@ impl Items {
                     .collect::<Vec<_>>(),
                 "runes": match &e.runes {
                     Some(Ok(r)) => json!({ "count": r.runes.len(), "socket_limit": r.socket_limit }),
+                    Some(Err(err)) => json!({ "error": err }),
+                    None => json!(null),
+                },
+                "anointed": pricer_core::pob_items::anointed_with(&e.text),
+                "anoints": match &e.anoints {
+                    Some(Ok(a)) => json!({
+                        "anointable": a.anointable,
+                        "recipes": a.recipes,
+                        "count": a.notables.len(),
+                    }),
                     Some(Err(err)) => json!({ "error": err }),
                     None => json!(null),
                 },
@@ -1013,6 +1093,7 @@ fn finder(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
                             item: kind.new_item(&e.name),
                             wear: false,
                             slot: None,
+                            active: false,
                         }));
                     }
                 });
@@ -1033,6 +1114,7 @@ fn finder(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
                             item: kind.new_item(&e.name),
                             wear: true,
                             slot: None,
+                            active: false,
                         }));
                     }
                 });
@@ -1068,6 +1150,9 @@ fn editor_for(info: &ItemsInfo, id: u32) -> Option<Editor> {
         source: String::new(),
         find: String::new(),
         runes: None,
+        anoints: None,
+        anoint_find: String::new(),
+        anoints_base: String::new(),
     })
 }
 
@@ -1127,6 +1212,7 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
     );
     variant(ui, ed);
     let socketed = sockets(ui, ed);
+    let anoint_to = anoint_picker(ui, ed);
     rolls(ui, ed);
     let header = egui::CollapsingHeader::new("Add a modifier from Path of Building's list")
         .id_salt("pob-items-edit-mods")
@@ -1183,6 +1269,104 @@ fn editor(ui: &mut Ui, it: &mut Items, info: &ItemsInfo, edits: &mut Vec<TraderA
         it.add_mod(&source, &id);
         ui.ctx().request_repaint();
     }
+    if let Some(notable) = anoint_to {
+        it.failed = None;
+        it.anoint(notable);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The anoint on an amulet (or a base that can be anointed): what it has,
+/// and the notables the game's recipes give, each with its three emotions.
+/// A pick (`Some(None)`: the anoint taken off), for PoB to write in.
+fn anoint_picker(ui: &mut Ui, ed: &mut Editor) -> Option<Option<String>> {
+    let anoints = match &ed.anoints {
+        Some(Ok(a)) if a.anointable => a,
+        Some(Err(e)) => {
+            ui.colored_label(BAD, format!("Path of Building couldn't list anoints: {e}"));
+            return None;
+        }
+        _ => return None,
+    };
+    let current = pricer_core::pob_items::anointed_with(&ed.text);
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Anoint:");
+        if current.is_empty() {
+            ui.label(RichText::new("none").color(MUTED));
+        } else {
+            ui.label(RichText::new(current.join(", ")).strong());
+            if ui
+                .button("Remove anoint")
+                .on_hover_text("Take the anoint off")
+                .clicked()
+            {
+                picked = Some(None);
+            }
+        }
+    });
+    if !anoints.recipes {
+        ui.label(
+            RichText::new(
+                "The game's anoint recipes weren't found: they're read from the game's files, \
+                 so the game must be installed (Settings, game folder).",
+            )
+            .small()
+            .color(MUTED),
+        );
+        return picked;
+    }
+    egui::CollapsingHeader::new(format!(
+        "Anoint with a notable ({} from the game's recipes)",
+        anoints.notables.len()
+    ))
+    .id_salt("pob-items-edit-anoint")
+    .show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Find");
+            ui.add(
+                egui::TextEdit::singleline(&mut ed.anoint_find)
+                    .hint_text("name, a word of its lines, or an emotion")
+                    .desired_width(240.0),
+            );
+        });
+        egui::ScrollArea::vertical()
+            .id_salt("pob-items-edit-anoint-list")
+            .max_height(260.0)
+            .show(ui, |ui| {
+                for n in anoints
+                    .notables
+                    .iter()
+                    .filter(|n| n.matches(&ed.anoint_find))
+                {
+                    ui.horizontal(|ui| {
+                        let mut name = RichText::new(&n.name);
+                        if n.allocated {
+                            name = name.color(MUTED);
+                        }
+                        let row = ui
+                            .add(egui::Button::new(name).small())
+                            .on_hover_ui(|ui| {
+                                ui.label(RichText::new(&n.name).strong());
+                                for line in &n.lines {
+                                    ui.label(line);
+                                }
+                                if n.allocated {
+                                    ui.label(
+                                        RichText::new("Already allocated on the tree: anointing it changes nothing.")
+                                            .color(MUTED),
+                                    );
+                                }
+                            });
+                        if row.clicked() && !current.contains(&n.name) {
+                            picked = Some(Some(n.name.clone()));
+                        }
+                        ui.label(RichText::new(n.emotions.join(" + ")).small().color(MUTED));
+                    });
+                }
+            });
+    });
+    picked
 }
 
 /// A unique's variants (and versions), each picked as PoB's lists do:

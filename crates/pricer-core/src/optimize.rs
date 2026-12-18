@@ -27,6 +27,22 @@ pub struct OptimizeRequest {
     pub goal: String,
     pub gems: bool,
     pub items: bool,
+    /// Rare items made for each slot: the base's own mods, ones that can
+    /// roll together, at tiers the character can wear.
+    #[serde(default = "yes")]
+    pub rares: bool,
+    /// Anoints on the build's amulet (the game's recipes).
+    #[serde(default = "yes")]
+    pub anoints: bool,
+    /// PoB's unique jewels in the tree's allocated jewel sockets.
+    #[serde(default = "yes")]
+    pub jewels: bool,
+    /// Runes, soul cores and idols in the sockets of the build's items.
+    #[serde(default = "yes")]
+    pub socketables: bool,
+    /// PoB's unique flasks and charms in their slots, counted as kept up.
+    #[serde(default = "yes")]
+    pub flasks: bool,
     pub passives: bool,
     /// Passive points to spend.
     pub points: u32,
@@ -78,9 +94,14 @@ impl Default for OptimizeRequest {
             goal: "damage".into(),
             gems: true,
             items: true,
+            rares: true,
+            anoints: true,
+            jewels: true,
+            socketables: true,
+            flasks: true,
             passives: true,
             points: 0,
-            respec: 0,
+            respec: 10,
             keep: 0.9,
             keep_resists: true,
             keep_speed: true,
@@ -98,7 +119,14 @@ impl Default for OptimizeRequest {
 impl OptimizeRequest {
     /// Whether anything is to be searched.
     pub fn searches_anything(&self) -> bool {
-        self.gems || self.items || (self.passives && (self.points > 0 || self.respec > 0))
+        self.gems
+            || self.items
+            || self.rares
+            || self.anoints
+            || self.jewels
+            || self.socketables
+            || self.flasks
+            || (self.passives && (self.points > 0 || self.respec > 0))
     }
 
     /// What `keep` guards for this goal: `EHP`, `DPS`, or none (`both`
@@ -181,6 +209,15 @@ pub struct OptimizeInfo {
     /// Stopped by the app before it was done.
     #[serde(default)]
     pub stopped: bool,
+    /// What the search was trying when it last said (`gems`, `uniques`,
+    /// `rares`, `jewels`, `flasks`, `anoints`, `socketables`,
+    /// `passives`), while it runs: the window's progress line names it.
+    #[serde(default)]
+    pub phase: Option<String>,
+    /// The round it is on (each round tries every kind of change again);
+    /// at the end, the rounds run.
+    #[serde(default)]
+    pub round: u32,
     #[serde(default)]
     pub notes: Vec<String>,
     /// The tree's passives (no attributes, no ascendancy), for picking
@@ -191,6 +228,9 @@ pub struct OptimizeInfo {
     /// facts, or while it runs), as the tree window shows a build's.
     #[serde(default)]
     pub tree_alloc: Vec<u32>,
+    /// What its attribute passives give at the end, by node id.
+    #[serde(default)]
+    pub tree_chosen: BTreeMap<String, String>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -346,7 +386,8 @@ impl Numbers {
 /// One change the search made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Move {
-    /// `gem`, `item`, `passive` or `respec`.
+    /// `gem`, `item`, `jewel`, `flask`, `anoint`, `socket`, `passive` or
+    /// `respec`.
     pub kind: String,
     pub text: String,
     /// The edit that makes it.
@@ -362,14 +403,166 @@ pub struct Move {
     /// A passive taken because it was asked for, not for what it adds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wanted: bool,
+    /// A rare the search made: its base and mods, as rolled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rare: Option<Rare>,
+}
+
+/// A rare item the search made for a slot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Rare {
+    pub base: String,
+    /// The lowest item level its mods roll at.
+    #[serde(default)]
+    pub item_level: u32,
+    /// The character level it needs.
+    #[serde(default)]
+    pub level: u32,
+    #[serde(default)]
+    pub implicits: Vec<String>,
+    /// Its prefixes and suffixes, as rolled.
+    #[serde(default)]
+    pub mods: Vec<RareMod>,
+}
+
+/// One of a rare's mods (a hybrid has two lines).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RareMod {
+    /// `prefix` or `suffix`.
+    pub kind: String,
+    pub lines: Vec<String>,
+}
+
+/// The name the search's rares go by.
+pub const RARE_NAME: &str = "Optimizer's Pick";
+
+impl Rare {
+    /// Its mods' lines, in order.
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.mods
+            .iter()
+            .flat_map(|m| m.lines.iter().map(String::as_str))
+    }
+
+    /// The item as the game's advanced copy (Ctrl+Alt+C) writes one, for
+    /// the price check: its search finds rares like it. The advanced form
+    /// is used because the parser only reads unmarked mod lines under
+    /// `{ Prefix Modifier }` headers (the plain copy's lines go unread),
+    /// and the headers keep a hybrid mod's two lines together. No ranges
+    /// or tiers are written: the price check sets its minimums from the
+    /// values alone.
+    pub fn game_text(&self) -> String {
+        self.game_text_with(&vec![true; self.mods.len()])
+    }
+
+    /// [`Rare::game_text`] with only the mods ticked (by index into
+    /// `mods`; one missing counts as ticked): "Find similar on trade"
+    /// searches for the mods that matter to the player, and the price
+    /// panel builds its search from the text's mods.
+    pub fn game_text_with(&self, keep: &[bool]) -> String {
+        const SEP: &str = "--------";
+        let mut out = vec![
+            "Rarity: Rare".to_owned(),
+            RARE_NAME.to_owned(),
+            self.base.clone(),
+            SEP.to_owned(),
+        ];
+        if self.level > 0 {
+            out.push(format!("Requires: Level {}", self.level));
+            out.push(SEP.to_owned());
+        }
+        out.push(format!("Item Level: {}", self.item_level.max(1)));
+        if !self.implicits.is_empty() {
+            out.push(SEP.to_owned());
+            out.push("{ Implicit Modifier }".to_owned());
+            out.extend(self.implicits.iter().cloned());
+        }
+        // No mods ticked: no mods section at all (an empty one reads as a
+        // malformed copy).
+        if (0..self.mods.len()).any(|at| keep.get(at).copied().unwrap_or(true)) {
+            out.push(SEP.to_owned());
+            for (at, m) in self.mods.iter().enumerate() {
+                if !keep.get(at).copied().unwrap_or(true) {
+                    continue;
+                }
+                let kind = if m.kind == "prefix" {
+                    "Prefix"
+                } else {
+                    "Suffix"
+                };
+                out.push(format!("{{ {kind} Modifier \"\" }}"));
+                out.extend(m.lines.iter().cloned());
+            }
+        }
+        out.join("\n")
+    }
+}
+
+/// Which of the results' tabs a move is listed under. Ches asked for the
+/// results split so a long list reads at a glance: what's worn, the
+/// skill's gems, and the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    /// Items and what goes in them: uniques, rares, jewels, flasks and
+    /// charms, socketables, anoints.
+    Gear,
+    Gems,
+    /// Passives taken and refunded.
+    Passives,
+}
+
+impl Group {
+    pub const ALL: [Group; 3] = [Group::Gear, Group::Gems, Group::Passives];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Gear => "Gear",
+            Group::Gems => "Gems",
+            Group::Passives => "Passives",
+        }
+    }
+}
+
+/// How a search ended, as the results' banner says it: Ches couldn't tell
+/// whether a search that came back with few changes had been cut short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// A whole round of every kind of change gained nothing: there's no
+    /// more to find this way.
+    Finished,
+    /// Stopped from the window; more might have been found.
+    Stopped,
+    /// The time limit ran out; more might have been found.
+    OutOfTime,
 }
 
 impl Move {
+    /// The tab it's listed under.
+    pub fn group(&self) -> Group {
+        match self.kind.as_str() {
+            "gem" => Group::Gems,
+            "passive" | "respec" => Group::Passives,
+            _ => Group::Gear,
+        }
+    }
+
+    /// A passive taken or refunded. These go into the plan together, as
+    /// the tree the search ended with ([`OptimizeInfo::changes`]), so
+    /// they're kept or left out together too.
+    pub fn is_passive(&self) -> bool {
+        matches!(self.change, Change::Alloc { .. } | Change::Dealloc { .. })
+    }
+
     /// The heading its kind goes under.
     pub fn kind_label(&self) -> &'static str {
         match self.kind.as_str() {
             "gem" => "Support gem",
             "item" => "Unique",
+            "rare" => "Rare",
+            "anoint" => "Anoint",
+            "jewel" => "Jewel",
+            "socket" => "Socketable",
+            "flask" => "Flask or charm",
             "respec" => "Refund",
             _ => "Passive",
         }
@@ -391,6 +584,41 @@ impl OptimizeInfo {
                 .map(|g| g.label.clone())
                 .unwrap_or_else(|| stat.to_owned()),
         }
+    }
+
+    /// Moves that change nothing in the end, by passive: all but a
+    /// passive's last move, and that one too when the passive ends as it
+    /// started (refunded, then taken again). Once the search gives its
+    /// tree (`tree_alloc`), that decides how a passive ends (one refunded
+    /// may come back on the way to another).
+    pub fn undone(&self, at: usize) -> bool {
+        let passive = |c: &Change| match c {
+            Change::Dealloc { node } | Change::Alloc { node, .. } => Some(*node),
+            _ => None,
+        };
+        let Some(node) = self.moves.get(at).and_then(|m| passive(&m.change)) else {
+            return false;
+        };
+        let mine: Vec<&Change> = self
+            .moves
+            .iter()
+            .map(|m| &m.change)
+            .filter(|c| passive(c) == Some(node))
+            .collect();
+        if self.moves[at + 1..]
+            .iter()
+            .any(|m| passive(&m.change) == Some(node))
+        {
+            return true;
+        }
+        // Its first move says how it started: a refund, allocated.
+        let started = matches!(mine[0], Change::Dealloc { .. });
+        let ends = if self.tree_alloc.is_empty() {
+            matches!(mine[mine.len() - 1], Change::Alloc { .. })
+        } else {
+            self.tree_alloc.contains(&node)
+        };
+        started == ends
     }
 
     /// The whole gain toward the goal, in percent of where it started.
@@ -455,6 +683,102 @@ impl OptimizeInfo {
         lines
     }
 
+    /// How the search ended (see [`Ending`]).
+    pub fn ending(&self) -> Ending {
+        if self.stopped {
+            Ending::Stopped
+        } else if self.out_of_time {
+            Ending::OutOfTime
+        } else {
+            Ending::Finished
+        }
+    }
+
+    /// What each move added to the goal's value, in the goal's own units
+    /// (Poison DPS...): its `score_after` less the one before it (the
+    /// first, less the build's). The window shows these rather than each
+    /// move's own `gain` (a percent of where that step started, so the
+    /// percents compound and don't add up: Ches couldn't tell what "+x%"
+    /// was against). They add up to the whole gain, telescoping, whatever
+    /// moves were superseded on the way (a slot filled twice keeps the
+    /// later move, whose step then counts both).
+    pub fn step_gains(&self) -> Vec<f64> {
+        let mut last = self.before.as_ref().map_or(0.0, |b| b.score);
+        self.moves
+            .iter()
+            .map(|m| {
+                let step = m.score_after - last;
+                last = m.score_after;
+                step
+            })
+            .collect()
+    }
+
+    /// `step`, as a percent of the goal's value at the start (none when
+    /// it started at nothing, as a stat the build has none of does).
+    pub fn share_of_start(&self, step: f64) -> Option<f64> {
+        let start = self.before.as_ref()?.score;
+        (start.abs() > 1e-12).then(|| step / start * 100.0)
+    }
+
+    /// The goal's value before and after, when it is one number in units
+    /// of its own (not for `both`, whose score only weighs damage against
+    /// defence).
+    pub fn headline(&self) -> Option<(f64, f64)> {
+        let goal = self.goal.as_deref()?;
+        if goal == "both" {
+            return None;
+        }
+        Some((self.before.as_ref()?.score, self.after.as_ref()?.score))
+    }
+
+    /// The edits for the moves kept: [`OptimizeInfo::changes`] less the
+    /// moves (by index) the window's ticks leave out. Passives go in as
+    /// the search's whole tree or not at all (`tree`): a passive alone
+    /// may hang on others taken with it, so they can't be picked apart.
+    /// Ches asked to leave out a change he'd never make (a Mageblood)
+    /// without searching again.
+    pub fn changes_kept(
+        &self,
+        left_out: &std::collections::BTreeSet<usize>,
+        tree: bool,
+    ) -> Vec<Change> {
+        let passive = |c: &Change| {
+            matches!(
+                c,
+                Change::Alloc { .. } | Change::Dealloc { .. } | Change::SetTree { .. }
+            )
+        };
+        let kept: Vec<&Move> = self
+            .moves
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !left_out.contains(at))
+            .map(|(_, m)| m)
+            .collect();
+        // Without the search's tree (a search still running), each move
+        // is its own edit, in order, as `changes` has them.
+        if self.tree_alloc.is_empty() {
+            return kept
+                .iter()
+                .filter(|m| tree || !passive(&m.change))
+                .map(|m| m.change.clone())
+                .collect();
+        }
+        // The other moves' edits, in order; then the tree, if kept, first
+        // (a jewel goes in a socket the tree allocates).
+        let others: Vec<Change> = kept
+            .iter()
+            .filter(|m| !passive(&m.change))
+            .map(|m| m.change.clone())
+            .collect();
+        if !tree {
+            return others;
+        }
+        let tree_changes: Vec<Change> = self.changes().into_iter().filter(passive).collect();
+        tree_changes.into_iter().chain(others).collect()
+    }
+
     /// What the uniques picked cost, added (those with a price), and how
     /// many have none.
     pub fn uniques_cost(&self) -> (f64, usize) {
@@ -463,9 +787,27 @@ impl OptimizeInfo {
         (cost, items.filter(|m| m.price.is_none()).count())
     }
 
-    /// The edits that make every change, in order.
+    /// The edits that make the search's build: the passive tree put in at
+    /// once as the search ended it (played one by one, a refund takes the
+    /// passives hanging from it along, and one refunded and taken back on
+    /// the way may not come back), then its other moves in order.
     pub fn changes(&self) -> Vec<Change> {
-        self.moves.iter().map(|m| m.change.clone()).collect()
+        let passive = |c: &Change| matches!(c, Change::Alloc { .. } | Change::Dealloc { .. });
+        if self.tree_alloc.is_empty() || !self.moves.iter().any(|m| passive(&m.change)) {
+            return self.moves.iter().map(|m| m.change.clone()).collect();
+        }
+        // The tree first: a jewel goes in a socket it allocates.
+        let mut out = vec![Change::SetTree {
+            nodes: self.tree_alloc.clone(),
+            chosen: self.tree_chosen.clone(),
+        }];
+        out.extend(
+            self.moves
+                .iter()
+                .filter(|m| !passive(&m.change))
+                .map(|m| m.change.clone()),
+        );
+        out
     }
 }
 
@@ -519,6 +861,7 @@ mod tests {
                     },
                     wear: true,
                     slot: Some("Gloves".into()),
+                    active: false
                 },
                 Change::Dealloc { node: 7 },
                 Change::Alloc {
@@ -579,6 +922,57 @@ mod tests {
     }
 
     #[test]
+    fn a_refund_taken_back_later_is_undone() {
+        let mv = |change: Change| Move {
+            kind: "passive".into(),
+            text: String::new(),
+            change,
+            gain: String::new(),
+            score_after: 0.0,
+            price: None,
+            wanted: false,
+            rare: None,
+        };
+        let mut info = OptimizeInfo {
+            moves: vec![
+                mv(Change::Dealloc { node: 1 }),
+                mv(Change::Dealloc { node: 2 }),
+                mv(Change::Alloc {
+                    node: 3,
+                    attribute: None,
+                }),
+                mv(Change::Alloc {
+                    node: 4,
+                    attribute: None,
+                }),
+            ],
+            ..Default::default()
+        };
+        // While it runs there's no tree yet: nothing is hidden.
+        assert!((0..4).all(|at| !info.undone(at)));
+        // A passive refunded and taken again changes nothing: neither shows.
+        info.moves.push(mv(Change::Alloc {
+            node: 2,
+            attribute: None,
+        }));
+        assert!(info.undone(1) && info.undone(4));
+        // Taken, refunded, taken: the last stands.
+        info.moves.push(mv(Change::Dealloc { node: 3 }));
+        info.moves.push(mv(Change::Alloc {
+            node: 3,
+            attribute: None,
+        }));
+        assert!(info.undone(2) && info.undone(5) && !info.undone(6));
+        info.moves.truncate(4);
+        // 1 came back (on the way to 3); 4 was refunded again.
+        info.tree_alloc = vec![1, 3, 9];
+        assert_eq!(
+            (0..5).map(|at| info.undone(at)).collect::<Vec<_>>(),
+            [true, false, false, true, false]
+        );
+    }
+
+    #[test]
     fn a_dry_answer_has_no_summary() {
         let info: OptimizeInfo = serde_json::from_str(
             r#"{"ok": true, "goals": [], "spare_points": 0, "edits": {"undo":0,"redo":0,"unsaved":false}}"#,
@@ -599,7 +993,26 @@ mod tests {
         assert_eq!(r.keep_guards(), None);
         r.gems = false;
         r.items = false;
+        r.respec = 0;
+        assert!(r.searches_anything(), "anoints are still searched");
+        r.anoints = false;
+        r.jewels = false;
+        r.socketables = false;
+        r.flasks = false;
+        assert!(r.searches_anything(), "rares are still searched");
+        r.rares = false;
         assert!(!r.searches_anything());
+        // Each kind alone is a search.
+        for one in [
+            |r: &mut OptimizeRequest| r.rares = true,
+            |r: &mut OptimizeRequest| r.jewels = true,
+            |r: &mut OptimizeRequest| r.socketables = true,
+            |r: &mut OptimizeRequest| r.flasks = true,
+        ] {
+            let mut alone = r.clone();
+            one(&mut alone);
+            assert!(alone.searches_anything(), "{alone:?}");
+        }
         r.respec = 2;
         assert!(r.searches_anything());
     }
@@ -654,5 +1067,146 @@ mod tests {
         assert_eq!(info.uniques_cost(), (0.0, 1));
         info.moves[1].price = Some(9.0);
         assert_eq!(info.uniques_cost(), (9.0, 0));
+    }
+
+    const RARE_MOVE: &str = r#"{
+        "kind": "rare", "text": "A rare Engraved Knife in Weapon 2", "gain": "+320.6%",
+        "change": {"kind": "add_item", "source": "text", "item": "Rarity: RARE\nOptimizer's Pick\nEngraved Knife",
+            "wear": true, "slot": "Weapon 2"},
+        "rare": {"base": "Engraved Knife", "item_level": 46, "level": 36,
+            "implicits": ["Damage of Ambushing Hits with this weapon is Lucky"],
+            "mods": [
+                {"kind": "prefix", "lines": ["122% increased Physical Damage"]},
+                {"kind": "prefix", "lines": ["Adds 13 to 22 Physical Damage"]},
+                {"kind": "prefix", "lines": ["40% increased Physical Damage", "+85 to Accuracy Rating"]},
+                {"kind": "suffix", "lines": ["+18% to Critical Damage Bonus"]},
+                {"kind": "suffix", "lines": ["+23 to Dexterity"]}
+            ]}
+    }"#;
+
+    #[test]
+    fn a_rare_reads_as_the_games_copy_with_each_mod_under_its_header() {
+        let m: Move = serde_json::from_str(RARE_MOVE).unwrap();
+        assert_eq!(m.kind_label(), "Rare");
+        let rare = m.rare.as_ref().unwrap();
+        assert_eq!(rare.lines().count(), 6);
+        let item = crate::parse::parse(&rare.game_text()).unwrap();
+        assert_eq!(item.rarity, crate::item::Rarity::Rare);
+        assert_eq!(item.name, RARE_NAME);
+        assert_eq!(item.base_type.as_deref(), Some("Engraved Knife"));
+        assert_eq!(item.item_level, Some(46));
+        assert!(item.unparsed_lines.is_empty(), "{:?}", item.unparsed_lines);
+        let kinds: Vec<(crate::item::ModKind, Option<crate::item::Affix>, usize)> = item
+            .mods
+            .iter()
+            .map(|m| (m.kind, m.affix, m.lines.len()))
+            .collect();
+        use crate::item::{Affix, ModKind};
+        assert_eq!(
+            kinds,
+            [
+                (ModKind::Implicit, None, 1),
+                (ModKind::Explicit, Some(Affix::Prefix), 1),
+                (ModKind::Explicit, Some(Affix::Prefix), 1),
+                (ModKind::Explicit, Some(Affix::Prefix), 2),
+                (ModKind::Explicit, Some(Affix::Suffix), 1),
+                (ModKind::Explicit, Some(Affix::Suffix), 1),
+            ]
+        );
+        // Its search is of daggers like it.
+        assert_eq!(
+            crate::category::trade_category(&item),
+            Some("weapon.dagger")
+        );
+    }
+
+    #[test]
+    fn a_move_without_a_rare_says_none() {
+        let mut m: Move = serde_json::from_str(RARE_MOVE).unwrap();
+        m.rare = None;
+        let back: Move = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back.rare, None);
+    }
+
+    #[test]
+    fn step_gains_add_up_to_the_whole_gain() {
+        let info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
+        let steps = info.step_gains();
+        assert_eq!(steps.len(), 4);
+        assert!((steps[0] - 20.0).abs() < 1e-9);
+        assert!((steps[1] - 12.0).abs() < 1e-9);
+        assert!((steps[2] + 1.3).abs() < 1e-9);
+        let total: f64 = steps.iter().sum();
+        assert!((total - 50.0).abs() < 1e-9);
+        // Against the 100 it started at.
+        assert!((info.share_of_start(steps[1]).unwrap() - 12.0).abs() < 1e-9);
+        assert_eq!(info.headline(), Some((100.0, 150.0)));
+    }
+
+    #[test]
+    fn a_search_says_how_it_ended() {
+        let mut info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
+        assert_eq!(info.ending(), Ending::Finished);
+        info.out_of_time = true;
+        assert_eq!(info.ending(), Ending::OutOfTime);
+        info.stopped = true;
+        assert_eq!(info.ending(), Ending::Stopped);
+    }
+
+    #[test]
+    fn moves_left_out_are_not_put_in() {
+        let info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
+        let groups: Vec<Group> = info.moves.iter().map(Move::group).collect();
+        assert_eq!(
+            groups,
+            vec![Group::Gems, Group::Gear, Group::Passives, Group::Passives]
+        );
+        // The unique left out, the passives kept.
+        let left_out = std::collections::BTreeSet::from([1]);
+        let kept = info.changes_kept(&left_out, true);
+        assert_eq!(kept.len(), 3);
+        assert!(matches!(kept[0], Change::AddGem { .. }));
+        assert!(matches!(kept[1], Change::Dealloc { node: 7 }));
+        // The tree left out: the gem alone.
+        let kept = info.changes_kept(&left_out, false);
+        assert_eq!(kept.len(), 1);
+        assert!(matches!(kept[0], Change::AddGem { .. }));
+        // With the search's tree, it goes in first, as one edit.
+        let mut info = info;
+        info.tree_alloc = vec![42, 1, 2];
+        let kept = info.changes_kept(&std::collections::BTreeSet::new(), true);
+        assert!(matches!(kept[0], Change::SetTree { .. }));
+        assert_eq!(kept.len(), 3);
+    }
+
+    #[test]
+    fn a_rares_text_has_only_the_mods_ticked() {
+        let rare = Rare {
+            base: "Engraved Knife".into(),
+            item_level: 75,
+            level: 66,
+            implicits: vec![],
+            mods: vec![
+                RareMod {
+                    kind: "prefix".into(),
+                    lines: vec!["142% increased Physical Damage".into()],
+                },
+                RareMod {
+                    kind: "suffix".into(),
+                    lines: vec!["+24 to Dexterity".into()],
+                },
+            ],
+        };
+        let text = rare.game_text_with(&[true, false]);
+        assert!(text.contains("142% increased Physical Damage"));
+        assert!(!text.contains("Dexterity"));
+        assert_eq!(rare.game_text(), rare.game_text_with(&[true, true]));
+        let none = rare.game_text_with(&[false, false]);
+        assert!(!none.contains("Modifier"));
+        assert!(pricer_core_parse_ok(&text));
+    }
+
+    fn pricer_core_parse_ok(text: &str) -> bool {
+        crate::parse(text).is_ok()
     }
 }

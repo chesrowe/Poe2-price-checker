@@ -3,7 +3,7 @@
 //! whose values are known before trusting the rest: when a patch moves a
 //! column, the read fails with a clear error instead of giving wrong data.
 
-use pricer_core::game_data::{AreaInfo, ExchangeItem, GameData, GemArt};
+use pricer_core::game_data::{Anoint, AreaInfo, ExchangeItem, GameData, GemArt};
 
 use crate::dat::Dat;
 use crate::{Error, GameFiles};
@@ -13,6 +13,10 @@ pub const EXCHANGE: &str = "Data/Balance/CurrencyExchange.datc64";
 pub const EXCHANGE_CATEGORIES: &str = "Data/Balance/CurrencyExchangeCategories.datc64";
 pub const BASE_ITEMS: &str = "Data/Balance/BaseItemTypes.datc64";
 pub const ITEM_VISUALS: &str = "Data/Balance/ItemVisualIdentity.datc64";
+pub const ANOINT_RECIPES: &str = "Data/Balance/BlightCraftingRecipes.datc64";
+pub const ANOINT_RESULTS: &str = "Data/Balance/BlightCraftingResults.datc64";
+pub const EMOTIONS: &str = "Data/Balance/BlightCraftingItems.datc64";
+pub const PASSIVES: &str = "Data/Balance/PassiveSkills.datc64";
 
 /// Every table [`read`] needs, for `GameFiles::open_for`.
 pub const ALL: &[&str] = &[
@@ -21,6 +25,10 @@ pub const ALL: &[&str] = &[
     EXCHANGE_CATEGORIES,
     BASE_ITEMS,
     ITEM_VISUALS,
+    ANOINT_RECIPES,
+    ANOINT_RESULTS,
+    EMOTIONS,
+    PASSIVES,
 ];
 
 /// Reads everything `GameData` holds.
@@ -36,12 +44,23 @@ pub fn read(files: &GameFiles) -> Result<GameData, Error> {
         Ok((gems, items)) => (Ok(gems), items),
         Err(e) => (Err(e), Vec::new()),
     };
+    // So are anoints.
+    let anointed = (|| {
+        anoints(
+            &dat(ANOINT_RECIPES)?,
+            &dat(ANOINT_RESULTS)?,
+            &dat(EMOTIONS)?,
+            &dat(PASSIVES)?,
+        )
+    })();
     Ok(GameData {
         item_art: items,
         areas: areas(&dat(WORLD_AREAS)?)?,
         exchange: exchange(&dat(EXCHANGE)?, &dat(EXCHANGE_CATEGORIES)?, &bases)?,
         gem_art: gems.as_ref().map(Clone::clone).unwrap_or_default(),
         gem_art_error: gems.err().map(|e| e.to_string()),
+        anoint_error: anointed.as_ref().err().map(|e| e.to_string()),
+        anoints: anointed.unwrap_or_default(),
     })
 }
 
@@ -231,6 +250,87 @@ pub fn pictures(bases: &Dat, visuals: &Dat) -> Result<(Vec<GemArt>, Vec<GemArt>)
     Ok((arts(gems, ""), arts(others, "Art/2DItems/")))
 }
 
+/// A Distilled Emotion every anoint is made of (the game's short names).
+const KNOWN_EMOTION: &str = "Paranoia";
+
+/// Anoints: `BlightCraftingRecipes` (the result 8, a row reference; the
+/// emotions 24, a list of `BlightCraftingItems` rows), `BlightCraftingResults`
+/// (the notable 24, a `PassiveSkills` row), `BlightCraftingItems` (tier 16;
+/// the short name: the string column that reads as the emotions' names,
+/// "Paranoia" among them), `PassiveSkills` (id 0, as Path of Building's
+/// tree names its nodes' `stringId`). Each anoint is three emotions, the
+/// first recipe the lowest emotion three times.
+pub fn anoints(
+    recipes: &Dat,
+    results: &Dat,
+    emotions: &Dat,
+    passives: &Dat,
+) -> Result<Vec<Anoint>, Error> {
+    let name_col = (0..emotions.row_size().saturating_sub(7))
+        .find(|&col| {
+            let names: Vec<String> = (0..emotions.rows())
+                .filter_map(|r| emotions.string(r, col).ok())
+                .collect();
+            names.len() == emotions.rows()
+                && names.iter().any(|n| n == KNOWN_EMOTION)
+                && names
+                    .iter()
+                    .all(|n| !n.is_empty() && n.len() < 30 && !n.contains('/'))
+        })
+        .ok_or_else(|| changed(emotions, "no column of the emotions' names"))?;
+    let names: Vec<String> = (0..emotions.rows())
+        .map(|r| emotions.string(r, name_col))
+        .collect::<Result<_, _>>()?;
+    let tiers: Vec<i32> = (0..emotions.rows())
+        .map(|r| emotions.i32(r, 16))
+        .collect::<Result<_, _>>()?;
+    let mut out = Vec::with_capacity(recipes.rows().min(1 << 14));
+    let mut empty = 0;
+    for row in 0..recipes.rows() {
+        let items = recipes.row_refs(row, 24)?;
+        if items.len() != 3 || items.iter().any(|&i| i >= names.len()) {
+            return Err(changed(recipes, "a recipe isn't three emotions"));
+        }
+        let result = recipes
+            .row_ref(row, 8)?
+            .filter(|&r| r < results.rows())
+            .ok_or_else(|| changed(recipes, "a recipe names no result"))?;
+        // Some results are wholly empty (no passive: retired anoints, 58 of
+        // 1018 in 1.0): their recipes give nothing.
+        let Some(passive) = results.row_ref(result, 24)? else {
+            empty += 1;
+            continue;
+        };
+        if passive >= passives.rows() {
+            return Err(changed(
+                results,
+                "a result names a passive past the table's end",
+            ));
+        }
+        let node = passives.string(passive, 0)?;
+        if node.is_empty() {
+            return Err(changed(passives, "a passive has no id"));
+        }
+        if row == 0 {
+            let lowest = tiers.iter().min().copied();
+            if items.iter().any(|&i| Some(tiers[i]) != lowest) {
+                return Err(changed(
+                    recipes,
+                    "the first recipe isn't the lowest emotion thrice",
+                ));
+            }
+        }
+        out.push(Anoint {
+            node,
+            emotions: items.iter().map(|&i| names[i].clone()).collect(),
+        });
+    }
+    if out.len() < 100 || empty * 4 > recipes.rows() {
+        return Err(changed(recipes, "too few anoints"));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,5 +510,115 @@ mod tests {
         let visuals = Dat::parse(table(&rows, &vis_var), "visuals").unwrap();
         let err = gem_art(&bases, &visuals).unwrap_err().to_string();
         assert!(err.contains("the game changed this table"), "{err}");
+    }
+
+    /// A list field: the offset its row references will have in `var`.
+    fn put_refs(var: &mut Vec<u8>, refs: &[u64]) -> [u8; 16] {
+        let at = 8 + var.len() as u64;
+        for r in refs {
+            var.extend(r.to_le_bytes());
+            var.extend([0; 8]);
+        }
+        let mut f = [0; 16];
+        f[..8].copy_from_slice(&(refs.len() as u64).to_le_bytes());
+        f[8..].copy_from_slice(&at.to_le_bytes());
+        f
+    }
+
+    fn key(r: u64) -> Vec<u8> {
+        let mut k = r.to_le_bytes().to_vec();
+        k.extend([0; 8]);
+        k
+    }
+
+    #[test]
+    fn anoints_are_three_emotions_to_a_notable() {
+        // BlightCraftingItems: base 0, tier 16, achievements 20, use 36,
+        // short name 40, a map mod 48.
+        let mut ev = Vec::new();
+        let emotions: Vec<Vec<u8>> = ["Ire", "Paranoia", "Greed"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mut row = key(0x462 + i as u64);
+                row.extend((i as i32 + 1).to_le_bytes());
+                row.extend([0; 16]);
+                row.extend(0i32.to_le_bytes());
+                row.extend(put(&mut ev, name));
+                row.extend(key(0x1752));
+                row
+            })
+            .collect();
+        let emotions = Dat::parse(table(&emotions, &ev), "items").unwrap();
+        let mut pv = Vec::new();
+        let passives: Vec<Vec<u8>> = ["fire75", "ailments38"]
+            .iter()
+            .map(|id| {
+                let mut row = put(&mut pv, id).to_vec();
+                row.extend([0; 12]);
+                row
+            })
+            .collect();
+        let passives = Dat::parse(table(&passives, &pv), "passives").unwrap();
+        let mut sv = Vec::new();
+        // A wholly empty result (a retired anoint) is the third.
+        let results: Vec<Vec<u8>> = [0u64, 1, 0xFEFE_FEFE_FEFE_FEFE]
+            .iter()
+            .map(|&p| {
+                let mut row = put(&mut sv, "Key").to_vec();
+                row.extend(key(0xFEFE_FEFE_FEFE_FEFE));
+                row.extend(key(p));
+                row
+            })
+            .collect();
+        let results = Dat::parse(table(&results, &sv), "results").unwrap();
+        let recipe = |var: &mut Vec<u8>, result: u64, items: &[u64]| {
+            let mut row = put(var, "0").to_vec();
+            row.extend(key(result));
+            row.extend(put_refs(var, items));
+            row
+        };
+        let mut rv = Vec::new();
+        let rows = vec![
+            recipe(&mut rv, 0, &[0, 0, 0]),
+            recipe(&mut rv, 1, &[1, 2, 0]),
+        ];
+        let recipes = Dat::parse(table(&rows, &rv), "recipes").unwrap();
+        // Too few to trust as a whole table, but read right.
+        let err = anoints(&recipes, &results, &emotions, &passives).unwrap_err();
+        assert!(err.to_string().contains("too few anoints"), "{err}");
+        let many: Vec<Vec<u8>> = (0..150)
+            .map(|i| {
+                let result = if i % 6 == 5 { 2 } else { i % 2 };
+                recipe(
+                    &mut rv,
+                    result,
+                    if i == 0 { &[0, 0, 0] } else { &[1, 2, 0] },
+                )
+            })
+            .collect();
+        let recipes = Dat::parse(table(&many, &rv), "recipes").unwrap();
+        let got = anoints(&recipes, &results, &emotions, &passives).unwrap();
+        assert_eq!(got.len(), 125, "the empty results' recipes left out");
+        assert_eq!(got[0].node, "fire75");
+        assert_eq!(got[0].emotions, ["Ire", "Ire", "Ire"]);
+        assert_eq!(got[1].node, "ailments38");
+        assert_eq!(got[1].emotions, ["Paranoia", "Greed", "Ire"]);
+        // A first recipe that isn't the lowest emotion thrice: a moved column.
+        // Mostly empty results: a moved column too.
+        let blank: Vec<Vec<u8>> = (0..120)
+            .map(|i| {
+                recipe(
+                    &mut rv,
+                    if i % 2 == 0 { 2 } else { 0 },
+                    if i == 0 { &[0, 0, 0] } else { &[1, 2, 0] },
+                )
+            })
+            .collect();
+        let recipes = Dat::parse(table(&blank, &rv), "recipes").unwrap();
+        assert!(anoints(&recipes, &results, &emotions, &passives).is_err());
+        let moved: Vec<Vec<u8>> = (0..120).map(|_| recipe(&mut rv, 1, &[1, 2, 0])).collect();
+        let recipes = Dat::parse(table(&moved, &rv), "recipes").unwrap();
+        assert!(anoints(&recipes, &results, &emotions, &passives).is_err());
     }
 }
