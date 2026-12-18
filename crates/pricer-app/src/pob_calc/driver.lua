@@ -3484,10 +3484,15 @@ function ops.optimize(req)
 	local before = numbers(calcBase)
 	-- The search's best so far, for the app to show while it runs: only
 	-- when it stands (not while refunded points are out).
+	-- What the search is trying now (a kind of change, and which round),
+	-- for the window's progress line: Ches couldn't tell what a long
+	-- search was doing, or whether it had stopped early.
+	local phase, round = nil, 0
 	local function committed()
 		reply({
 			ok = true, progress = true, goal = goal, before = before, after = numbers(current),
 			moves = moves, tried = tried, seconds = os.clock() - started,
+			phase = phase, round = round,
 		})
 	end
 	-- Where each move started from (its gain is against it).
@@ -4470,16 +4475,28 @@ function ops.optimize(req)
 		if #wanted_list > 0 then take_wanted() end
 		-- Round after round, every kind of change again (what's worth
 		-- most moves as the rest changes), until a round gains nothing.
-		for _ = 1, 12 do
+		-- Each phase asked for is announced as it starts (a progress line
+		-- with the best so far, which stands between phases), so the
+		-- window can say what's being tried; one not asked for is skipped
+		-- without a word (its own check returns at once).
+		local function run_phase(name, asked, f)
+			if asked then
+				phase = name
+				committed()
+			end
+			return f()
+		end
+		for n = 1, 12 do
 			if time_up() then break end
-			local g = gem_phase()
-			local i = item_phase()
-			local x = rare_phase()
-			local j = jewel_phase()
-			local f = flask_phase()
-			local a = anoint_phase()
-			local r = socket_phase()
-			local p = passive_phase()
+			round = n
+			local g = run_phase("gems", req.gems, gem_phase)
+			local i = run_phase("uniques", req.items, item_phase)
+			local x = run_phase("rares", req.rares, rare_phase)
+			local j = run_phase("jewels", req.jewels, jewel_phase)
+			local f = run_phase("flasks", req.flasks, flask_phase)
+			local a = run_phase("anoints", req.anoints, anoint_phase)
+			local r = run_phase("socketables", req.socketables, socket_phase)
+			local p = run_phase("passives", req.passives, passive_phase)
 			changed_tree = changed_tree or p
 			if not (g or i or x or j or f or a or r or p) then break end
 		end
@@ -4505,6 +4522,10 @@ function ops.optimize(req)
 	facts.seconds = os.clock() - started
 	facts.out_of_time = out_of_time
 	facts.stopped = stopped
+	-- Rounds run: one that gained nothing ends a search that wasn't
+	-- stopped (the window says so, so a short search isn't mistaken for
+	-- one cut off).
+	facts.round = round
 	facts.notes = notes
 	facts.tree_alloc = final_tree
 	facts.tree_chosen = final_chosen

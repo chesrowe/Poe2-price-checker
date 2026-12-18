@@ -941,8 +941,11 @@ the base's own prefixes and suffixes: three of each, one of a family, as
 the game rolls them, each at the highest tier your level can wear (an
 item asks for 80% of its highest mod's level), rolled mid-range; what the
 build would otherwise lose, resistances first, is made up before what
-gains most; the rare is listed with its mods, and "Price check" prices
-one like it in the price panel, whose search opens on the trade site),
+gains most; the rare is listed with its mods: "Find similar on trade..."
+opens its card, where you untick the mods that don't matter to you, then
+"Find similar on trade" searches for rares like it in the price panel at
+once (its filters can be changed there), or "Open on trade site" opens
+that search on the site),
 anoints
 (every notable the game's recipes give, on your amulet; the step names
 the three emotions), jewels (PoB's unique jewels, radius ones too, in your
@@ -963,11 +966,28 @@ skill (its cost against regeneration, leech and gains on hit; the summary
 says how long it lasts, before and after), and for a damage goal
 it keeps at least 90% of your EHP (the slider; the other way round for a
 defence goal). Gems and uniques above your level are left out unless
-ticked. Press Start: the search runs on a Path of Building of its own, so
-the app's other windows keep working, and it goes on with the window
-closed for as long as it takes (or until "Stop after" minutes). Its best
-so far shows as it goes; Stop keeps that. "Put in plan" makes every change
-in the build's plan, to look at in the other PoB windows and save or drop.
+ticked. The window reads top to bottom: "Get the most [goal] for
+[skill]" with the goal's value now (every gain is measured from it), a
+toggle for each kind of change saying what it will do (the passives' says
+the points it will spend and how many it may swap), and the Rules folded
+to one line (unfold them for the passives, what must not drop, the budget
+and the time). Press "Find improvements": the search runs on a Path of
+Building of its own, so the app's other windows keep working, and it goes
+on with the window closed for as long as it takes (or until "Stop after"
+minutes). Once it runs, the set-up folds to one line (Edit opens it again
+after) and a progress line says what it's trying (support gems, uniques,
+rares... and the round: each round tries every kind again, until a whole
+round gains nothing), its clock and its calculations. Its best so far
+shows as it goes; "Stop and keep the best so far" keeps that. The results
+open with how it ended (finished, stopped by you, or out of time: the last
+two may have more to find), the goal's value it reached, and the other
+numbers that moved; then each change with its picture (a gem's, a
+passive's), what it added in the goal's own units on top of the changes
+above it, and that as a share of where you started, so they add up; tabs
+show Gear, Gems or Passives alone. Untick a change to leave it out (the
+passives go in together, as one tree). "Put N changes in plan" makes the
+ones ticked in the build's plan, then Save plan and Drop plan are right
+there.
 It never buys or crafts anything. Each unique it picks shows poe.ninja's
 price (its cheapest uncorrupted listing), with the total; tick "Uniques up
 to" and set a price to try only uniques poe.ninja prices at that or less

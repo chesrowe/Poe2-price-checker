@@ -2131,13 +2131,24 @@ pub const BUILDS_OWN_SKILL: &str = "the build's main skill";
 /// "PoB's numbers for [skill]": the build's skills to pick from, when it
 /// has more than one; the name picked (empty: the build's own).
 pub(super) fn skill_picker(ui: &mut Ui, build: &pricer_core::pob::CalcBuild) -> Option<String> {
+    skill_picker_labelled(ui, build, "PoB's numbers for")
+}
+
+/// [`skill_picker`] after words of the caller's: the build optimizer's
+/// goal reads as a sentence, "Get the most [Poison DPS] for [Viper
+/// Strike]".
+pub(super) fn skill_picker_labelled(
+    ui: &mut Ui,
+    build: &pricer_core::pob::CalcBuild,
+    words: &str,
+) -> Option<String> {
     if build.skills.len() < 2 {
         return None;
     }
     let mut picked = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        ui.label(RichText::new("PoB's numbers for").small().color(MUTED));
+        ui.label(RichText::new(words).small().color(MUTED));
         let current = build.main_name().unwrap_or(BUILDS_OWN_SKILL);
         egui::ComboBox::from_id_salt("pob skill")
             .selected_text(RichText::new(current).small())
