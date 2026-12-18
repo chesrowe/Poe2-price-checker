@@ -1337,20 +1337,19 @@ fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     let skill = facts.build.main_name().unwrap_or("the main skill");
     let goal = goal_shown(o, facts);
     card(ui, CARD_FILL, edge(ui), |ui| {
-        // Edit is placed first, at the right, so the words wrap before it
-        // rather than run under it.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add_enabled(!running, egui::Button::new("Edit"))
-                .on_hover_text("Change what to search for, and search again")
-                .on_disabled_hover_text("Stop the search first")
-                .clicked()
-            {
-                o.setup_open = true;
-            }
-            ui.with_layout(
-                egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+        // The words in a block of fixed width, Edit after it at the right:
+        // they wrap before Edit rather than run under it. Bounded both
+        // ways on purpose: a right-to-left layout centred across takes all
+        // the height there is, and the window, sized by its content, grew
+        // with it every frame.
+        ui.horizontal(|ui| {
+            let words = (ui.available_width() - 56.0).max(100.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(words, 0.0),
+                egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
                 |ui| {
+                    ui.set_min_width(words);
+                    ui.set_max_width(words);
                     ui.label(RichText::new(goal).strong());
                     ui.label(format!("for {skill}"));
                     ui.label(
@@ -1360,6 +1359,14 @@ fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                     );
                 },
             );
+            if ui
+                .add_enabled(!running, egui::Button::new("Edit"))
+                .on_hover_text("Change what to search for, and search again")
+                .on_disabled_hover_text("Stop the search first")
+                .clicked()
+            {
+                o.setup_open = true;
+            }
         });
     });
 }
