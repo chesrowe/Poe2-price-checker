@@ -55,6 +55,21 @@ pub struct StatRange {
     pub max: i64,
 }
 
+impl StatRange {
+    /// `v` kept within the range, whichever way round the table gives its
+    /// ends: `i64::clamp` panics on a range stored with its min above its
+    /// max, and nothing promises the game's table has none (audit
+    /// 2026-12-18; `Dice::roll` already takes either order).
+    pub fn keep(&self, v: i64) -> i64 {
+        v.clamp(self.min.min(self.max), self.min.max(self.max))
+    }
+
+    /// Whether `v` is within the range, either way round.
+    pub fn holds(&self, v: i64) -> bool {
+        (self.min.min(self.max)..=self.min.max(self.max)).contains(&v)
+    }
+}
+
 /// A mod of the game's `Mods` table that can roll as a prefix or suffix.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModDef {

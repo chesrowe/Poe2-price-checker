@@ -395,7 +395,7 @@ impl CraftItem {
             .stats
             .iter()
             .enumerate()
-            .map(|(i, s)| values.get(i).copied().unwrap_or(s.max).clamp(s.min, s.max))
+            .map(|(i, s)| s.keep(values.get(i).copied().unwrap_or(s.max)))
             .collect();
         let mut item_mod = ItemMod {
             id: Some(m.id.clone()),
@@ -421,7 +421,7 @@ impl CraftItem {
                 .stats
                 .iter()
                 .zip(values)
-                .map(|(s, &v)| v.clamp(s.min, s.max))
+                .map(|(s, &v)| s.keep(v))
                 .collect();
             item_mod.lines = lines_of(m, &item_mod.values, d);
         }
@@ -481,6 +481,21 @@ mod tests {
     use super::*;
     use crate::craft::coe::CoeData;
     use crate::craft::{BaseDef, StatRange, desc};
+
+    /// Audit (2026-12-18): a stat range stored min above max panicked in
+    /// `clamp`; it is kept within either way round.
+    #[test]
+    fn a_range_stored_backwards_doesnt_panic() {
+        let r = StatRange {
+            id: "x".into(),
+            min: 10,
+            max: 5,
+        };
+        assert_eq!(r.keep(20), 10);
+        assert_eq!(r.keep(1), 5);
+        assert_eq!(r.keep(7), 7);
+        assert!(r.holds(7) && !r.holds(11));
+    }
 
     fn data() -> (CraftData, CoeData) {
         let m = |id: &str, affix, level, family: &str, stat: &str, min, max| ModDef {

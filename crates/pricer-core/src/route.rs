@@ -397,15 +397,18 @@ mod tests {
     /// were guessed to be runes.
     #[test]
     fn a_normal_charm_doesnt_wait_and_alloys_are_alloys() {
-        let charm = item(
-            "Item Class: Charms\nRarity: Normal\nRuby Charm\n--------\nItem Level: 80\n",
-        );
+        let charm =
+            item("Item Class: Charms\nRarity: Normal\nRuby Charm\n--------\nItem Level: 80\n");
         assert_eq!(
             category::trade_category(&charm).as_deref(),
             Some("flask.charm")
         );
         assert!(!waits_for_search(&charm));
-        for name in ["The Runefather's Alloy", "The Runebinder's Alloy", "Runic Alloy"] {
+        for name in [
+            "The Runefather's Alloy",
+            "The Runebinder's Alloy",
+            "Runic Alloy",
+        ] {
             assert_eq!(guessed_types(name), ["Verisium"], "{name}");
         }
         assert_eq!(guessed_types("Greater Iron Rune")[0], "Runes");
