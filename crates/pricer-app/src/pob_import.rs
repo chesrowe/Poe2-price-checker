@@ -26,8 +26,38 @@ use crate::pob_calc::files::{keep_backup, write_replacing};
 use crate::pob_calc::{Calc, resolve};
 
 /// Where the sign-in lives: beside the cache folder (like `session.dat`).
+/// A sign-in to stand-ins (`POE2_PRICER_POE_WWW_URL` / `_API_URL`) is kept
+/// apart, in `account-stand-in.dat`: with the real one's file the stand-in
+/// would be sent the real OAuth token, which goes only to GGG (rule 7;
+/// audit 2026-12-18, the trade side's `is_real` guard had no twin here).
 pub fn token_file(cache_dir: &Path) -> PathBuf {
-    cache_dir.parent().unwrap_or(cache_dir).join("account.dat")
+    let (www, api) = servers();
+    token_file_for(cache_dir, &www, &api)
+}
+
+/// [`token_file`] for these servers.
+fn token_file_for(cache_dir: &Path, www: &str, api: &str) -> PathBuf {
+    let real = |url: &str, real: &str| url.trim_end_matches('/') == real.trim_end_matches('/');
+    let name = if real(www, account::WWW_URL) && real(api, account::API_URL) {
+        "account.dat"
+    } else {
+        "account-stand-in.dat"
+    };
+    cache_dir.parent().unwrap_or(cache_dir).join(name)
+}
+
+/// GGG's website and API, or the stand-ins named instead.
+fn servers() -> (String, String) {
+    let var = |name: &str, default: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| default.to_owned())
+    };
+    (
+        var("POE2_PRICER_POE_WWW_URL", account::WWW_URL),
+        var("POE2_PRICER_POE_API_URL", account::API_URL),
+    )
 }
 
 /// The saved sign-in, if this Windows account can open it.
@@ -57,18 +87,11 @@ pub fn sign_out(path: &Path) -> Result<()> {
 
 /// GGG's website and API, or stand-ins (`POE2_PRICER_POE_WWW_URL`,
 /// `POE2_PRICER_POE_API_URL`, for tests).
+/// The token it is given comes from [`token_file`], which keeps a
+/// stand-in's sign-in apart from the real one.
 pub fn client(contact_email: &str) -> Result<AccountClient> {
-    let var = |name: &str, default: &str| {
-        std::env::var(name)
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| default.to_owned())
-    };
-    Ok(AccountClient::new(
-        contact_email,
-        &var("POE2_PRICER_POE_WWW_URL", account::WWW_URL),
-        &var("POE2_PRICER_POE_API_URL", account::API_URL),
-    )?)
+    let (www, api) = servers();
+    Ok(AccountClient::new(contact_email, &www, &api)?)
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -706,6 +729,26 @@ fn clock_now() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit (2026-12-18): the stand-in URLs were sent the real sign-in
+    /// (account.dat). A stand-in's sign-in is a file of its own.
+    #[test]
+    fn a_stand_in_never_gets_the_real_sign_in() {
+        let cache = Path::new("C:/x/cache");
+        let real = token_file_for(cache, account::WWW_URL, account::API_URL);
+        assert!(real.ends_with("account.dat"));
+        let stand_in = token_file_for(cache, "http://127.0.0.1:9", account::API_URL);
+        assert_ne!(stand_in, real);
+        assert_ne!(
+            token_file_for(cache, account::WWW_URL, "http://127.0.0.1:9/"),
+            real
+        );
+        // A trailing slash is still the real site.
+        assert_eq!(
+            token_file_for(cache, "https://www.pathofexile.com/", account::API_URL),
+            real
+        );
+    }
 
     #[test]
     fn each_character_s_import_goes_into_their_own_build() {

@@ -1075,10 +1075,14 @@ impl App {
 
     /// Nothing the user is looking at or waiting on: a restart loses nothing.
     fn idle(&self) -> bool {
-        self.open.is_none()
-            && self.settings.is_none()
-            && !self.market.open
-            && !self.market.live.iter().any(market::LiveAlert::running)
+        restart_waits_for(
+            &self.menu_rows(),
+            self.open.is_some(),
+            self.market.live.iter().any(market::LiveAlert::running),
+            self.optimizer_run.is_some(),
+            self.importer.busy(),
+        )
+        .is_none()
     }
 
     /// Starts the installed release and quits; it waits for this process
@@ -4881,9 +4885,66 @@ fn clipboard_text() -> Option<String> {
     arboard::Clipboard::new().ok()?.get_text().ok()
 }
 
+/// What an installed update's restart waits for, if anything: the panel,
+/// any window the menu lists (the Settings and the Market among them), a
+/// live alert running, an optimizer search, an import. Until the 2026-12-18
+/// audit (finding 8) only the panel, Settings and Market were looked at,
+/// so a restart closed a PoB window mid-edit and killed an optimizer
+/// search, a craft session, the Trader or an import.
+fn restart_waits_for(
+    windows: &[menu::Row],
+    panel: bool,
+    live: bool,
+    optimizing: bool,
+    importing: bool,
+) -> Option<&'static str> {
+    if panel {
+        return Some("the panel");
+    }
+    if let Some(row) = windows.iter().find(|r| r.open) {
+        return Some(row.entry.label());
+    }
+    [
+        (live, "a live alert"),
+        (optimizing, "an optimizer search"),
+        (importing, "an import"),
+    ]
+    .into_iter()
+    .find_map(|(busy, what)| busy.then_some(what))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit (2026-12-18), finding 8: an update restarted the app under
+    /// any window but the panel, Settings and Market.
+    #[test]
+    fn an_update_waits_for_every_window_and_background_work() {
+        let rows = |open: Option<menu::Entry>| {
+            menu::Entry::ALL
+                .into_iter()
+                .map(|entry| menu::Row {
+                    entry,
+                    open: Some(entry) == open,
+                    enabled: true,
+                    news: 0,
+                    keys: String::new(),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(restart_waits_for(&rows(None), false, false, false, false), None);
+        for entry in menu::Entry::ALL {
+            assert_eq!(
+                restart_waits_for(&rows(Some(entry)), false, false, false, false),
+                Some(entry.label())
+            );
+        }
+        assert!(restart_waits_for(&rows(None), true, false, false, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, true, false, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, false, true, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, false, false, true).is_some());
+    }
 
     fn item(name: &str) -> ParsedItem {
         let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));

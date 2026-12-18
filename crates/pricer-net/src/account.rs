@@ -4,12 +4,12 @@
 //! blocks every request here until it ends, and a wait is never queued
 //! (rule 4).
 
+use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pricer_core::account::{self, CharacterSummary, Token};
 use sha2::{Digest, Sha256};
-use tokio::time::Instant;
 
 use crate::NetError;
 use crate::http::{network, read_body};
@@ -55,12 +55,22 @@ fn now_unix() -> u64 {
         .as_secs()
 }
 
-/// The client: one per app run (it keeps the blocks the server sets).
+/// Until when GGG's account API refused more requests (a 429, or a
+/// penalty it reported), by the servers asked (`www` and `api`, so a
+/// stand-in's block is its own). Kept for the whole process, not per
+/// client: the app makes a client (and a runtime) for each import, and a
+/// block kept in the client was forgotten by the next one, so the campaign
+/// tracker asked again every 90 s through a penalty (audit 2026-12-18,
+/// finding 7; rule 4). A std `Instant`, as no one runtime's clock outlives
+/// the clients.
+static BLOCKED_UNTIL: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+
+/// The client. Any number may be made: the blocks the server sets are
+/// kept process-wide ([`BLOCKED_UNTIL`]).
 pub struct AccountClient {
     http: reqwest::Client,
     www: String,
     api: String,
-    blocked_until: Mutex<Option<Instant>>,
 }
 
 impl AccountClient {
@@ -70,8 +80,28 @@ impl AccountClient {
             http: crate::http::client(contact_email)?,
             www: www.trim_end_matches('/').to_owned(),
             api: api.trim_end_matches('/').to_owned(),
-            blocked_until: Mutex::new(None),
         })
+    }
+
+    /// The key of this client's servers in [`BLOCKED_UNTIL`].
+    fn servers(&self) -> String {
+        format!("{} {}", self.www, self.api)
+    }
+
+    fn blocked_until(&self) -> Option<Instant> {
+        let blocks = BLOCKED_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+        blocks.as_ref()?.get(&self.servers()).copied()
+    }
+
+    /// Blocks every request to these servers until `until` (never shortens
+    /// a block already longer).
+    fn block_until(&self, until: Instant) {
+        let mut blocks = BLOCKED_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = blocks
+            .get_or_insert_with(HashMap::new)
+            .entry(self.servers())
+            .or_insert(until);
+        *entry = (*entry).max(until);
     }
 
     /// The sign-in page for `sign_in`, redirecting to `port`.
@@ -163,8 +193,7 @@ impl AccountClient {
     /// Sends one request, unless the server blocked us; reads its limits.
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<String, NetError> {
         let now = Instant::now();
-        let blocked = *self.blocked_until.lock().expect("lock");
-        if let Some(until) = blocked
+        if let Some(until) = self.blocked_until()
             && until > now
         {
             return Err(NetError::Penalized {
@@ -201,7 +230,7 @@ impl AccountClient {
             block = Some(Duration::from_secs(60));
         }
         if let Some(wait) = block {
-            *self.blocked_until.lock().expect("lock") = Some(Instant::now() + wait);
+            self.block_until(Instant::now() + wait);
             if status_429 {
                 return Err(NetError::Penalized {
                     service: SERVICE,
