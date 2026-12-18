@@ -4749,4 +4749,32 @@ mod tests {
             full.build.dps
         );
     }
+    /// Ches chose (2026-12-18) that an attack PoB shows by its average hit
+    /// (Viper Strike) is told by damage per second, so attack speed counts:
+    /// told per hit, Rapid Attacks II's place read -3.8% with it off
+    /// (1,179 -> 1,135) though the hit DPS falls 15%. Now the skill's
+    /// number is AttackDPS (hit DPS plus PoB's poison DPS) and turning
+    /// Rapid Attacks II off costs more than 5% of it.
+    #[test]
+    #[ignore]
+    fn an_attack_is_told_by_its_damage_per_second() {
+        let (mut calc, b, _keep) = audit_calc();
+        let vs = b.skill_named("Viper Strike").unwrap();
+        let info = calc.gems(Some(vs), Some(vs.group)).unwrap();
+        let base = info.build.dps.unwrap_or(0.0);
+        let rapid = info
+            .supports
+            .iter()
+            .find(|s| s.name == "Rapid Attacks II")
+            .and_then(|s| s.without.as_ref())
+            .and_then(|w| w.dps_after)
+            .expect("Rapid Attacks II on Viper Strike, turned off");
+        println!(
+            "{:?} {base:.1}; Rapid Attacks II off: {rapid:.1} ({:+.1}%)",
+            info.build.dps_stat,
+            (rapid / base - 1.0) * 100.0
+        );
+        assert_eq!(info.build.dps_stat.as_deref(), Some("AttackDPS"));
+        assert!(rapid < 0.95 * base, "{rapid} vs {base}");
+    }
 }
