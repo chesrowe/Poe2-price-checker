@@ -2954,6 +2954,115 @@ mod tests {
         );
     }
 
+    /// A passive swap's rows each show their own gain. The search refunds
+    /// passives first (the score drops), then buys; a passive bought
+    /// through refunded ones ("+6 on the way") took them back inside its
+    /// own row, gaining from the low point, while their refund rows were
+    /// hidden as undone. Ches (2026-12-18) saw "Allocate Ambush Damage"
+    /// at +13,580, +184% of start, for a passive worth +10%. Here a tree
+    /// spent for damage is swapped for damage: its refunds cost damage
+    /// and the paths go back through them.
+    #[test]
+    #[ignore]
+    fn a_passive_swaps_rows_add_up_to_what_it_gained() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&build).unwrap();
+        let only_passives = OptimizeRequest {
+            gems: false,
+            items: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            rares: false,
+            ..OptimizeRequest::default()
+        };
+        let spent = calc
+            .optimize(
+                &OptimizeRequest {
+                    goal: "damage".into(),
+                    points: 20,
+                    respec: 0,
+                    ..only_passives.clone()
+                },
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        for change in spent.changes() {
+            calc.edit(&change, None).unwrap();
+        }
+        let used = calc.optimize_facts(None).unwrap().used_points.unwrap();
+        let info = calc
+            .optimize(
+                &OptimizeRequest {
+                    goal: "damage".into(),
+                    points: 0,
+                    respec: used,
+                    ..only_passives.clone()
+                },
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        let steps = info.step_gains();
+        for (i, m) in info.moves.iter().enumerate() {
+            println!(
+                "{} {:>10.2} {} {}",
+                if info.undone(i) { "hidden" } else { "shown " },
+                steps[i],
+                m.gain,
+                m.text
+            );
+        }
+        assert!(
+            info.moves.iter().any(|m| m.kind == "respec"),
+            "no swap made"
+        );
+        // No refund row for a passive the end tree has: it was bought back.
+        for m in &info.moves {
+            if let Change::Dealloc { node } = m.change {
+                assert!(
+                    !info.tree_alloc.contains(&node),
+                    "{} is in the end tree",
+                    m.text
+                );
+            }
+        }
+        // The rows shown add up to the whole gain.
+        let shown: f64 = (0..info.moves.len())
+            .filter(|&i| !info.undone(i))
+            .map(|i| steps[i])
+            .sum();
+        let whole = info.after.as_ref().unwrap().score - info.before.as_ref().unwrap().score;
+        assert!(
+            (shown - whole).abs() <= 1e-6 * whole.abs().max(1.0),
+            "rows shown add up to {shown}, the search gained {whole}"
+        );
+        // A passive's row is what it adds to the tree as it stood, with
+        // the refunds before it: no more than the whole swap's gain plus
+        // what the refunds that stand cost (each refund row's loss).
+        let lost: f64 = info
+            .moves
+            .iter()
+            .zip(&steps)
+            .filter(|(m, _)| m.kind == "respec")
+            .map(|(_, s)| -s.min(0.0))
+            .sum();
+        for (m, s) in info.moves.iter().zip(&steps) {
+            if m.kind == "passive" {
+                assert!(*s <= whole + lost + 1e-6, "{} gains {s}", m.text);
+            }
+        }
+    }
+
     /// The optimizer's anoints on PoB's own source: with recipes for every
     /// notable, it anoints the amulet worn, and the edit it gives makes the
     /// same numbers in the plan.
