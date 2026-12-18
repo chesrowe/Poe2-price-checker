@@ -18,7 +18,7 @@
     {"expect_state": {"path": "/optimizer/always/0", "equals": 5642}},
     {"expect_state": {"path": "/optimizer/typing", "equals": false}},
     {"expect_state": {"path": "/optimizer/priced", "exists": true}},
-    {"click": "Support gems"},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
     {"click": "Uniques"},
     {"shot": "optimizer-always.png"},
     {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
