@@ -245,6 +245,11 @@ struct App {
     window_hotkey_status: String,
     window: Option<Window>,
     open: Option<Open>,
+    /// The build optimizer's "Open on trade site" for a rare: the next
+    /// check started (then that check's id) opens its trade search in the
+    /// browser once made, as the panel's own "Open on trade site" does.
+    open_site_next: bool,
+    open_site_for: Option<u64>,
     /// The game, to give the keyboard back to after the panel took it.
     game: Option<Window>,
     settings: Option<settings::Settings>,
@@ -520,6 +525,8 @@ impl App {
             window_hotkey_status: String::new(),
             window: None,
             open: None,
+            open_site_next: false,
+            open_site_for: None,
             game: None,
             settings: None,
             icons,
@@ -842,6 +849,10 @@ impl App {
     fn handle(&mut self, message: ToUi) {
         match message {
             ToUi::Started { id, item, anchor } => {
+                // Any check started after "Open on trade site" is the one
+                // asked for (the next started is the only one: a check
+                // replaces the one before).
+                self.open_site_for = std::mem::take(&mut self.open_site_next).then_some(id);
                 self.checked_items.started(id, (*item).clone());
                 self.open = Some(Open::new(id, Some(*item), Content::Pricing, anchor));
             }
@@ -856,6 +867,12 @@ impl App {
                     ),
                     Ok(Check::Trade(q)) => self.record_trade(id, q),
                     Err(_) => {}
+                }
+                if self.open_site_for == Some(id) {
+                    self.open_site_for = None;
+                    if let Ok(Check::Trade(q)) = &result {
+                        self.open_link(q.url.clone());
+                    }
                 }
                 if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
                     open.content = match result {
@@ -1272,6 +1289,15 @@ impl App {
     }
 
     /// Prices item text given by hand (the clipboard, or Settings' test box).
+    /// Opens a link in the browser; a harness run notes it instead.
+    fn open_link(&mut self, url: String) {
+        if let Some(harness) = &mut self.harness {
+            harness.opened(url);
+        } else if let Err(e) = open::that_detached(&url) {
+            tracing::warn!(error = %e, "could not open the browser");
+        }
+    }
+
     fn price_text(&self, text: String) {
         // A harness run opens panels where its script says, not by the mouse.
         let (x, y) = self.harness.as_ref().map_or_else(win::cursor, Harness::at);
@@ -1795,17 +1821,7 @@ impl App {
                     );
                 });
             }
-            // A harness run notes the link instead.
-            Some(Action::Open(url)) if harnessed => {
-                if let Some(harness) = &mut self.harness {
-                    harness.opened(url);
-                }
-            }
-            Some(Action::Open(url)) => {
-                if let Err(e) = open::that_detached(&url) {
-                    tracing::warn!(error = %e, "could not open the browser");
-                }
-            }
+            Some(Action::Open(url)) => self.open_link(url),
             Some(Action::Search(plan)) => {
                 if let Content::Trade {
                     searching, failed, ..
@@ -3270,8 +3286,23 @@ impl App {
         if self.optimizer.take_prices_ask() {
             self.worker.unique_prices();
         }
-        if let Some(text) = self.optimizer.take_price_check() {
-            self.price_text(text);
+        if let Some(check) = self.optimizer.take_price_check() {
+            // Its search is sent at once (a rare's waits for Search by
+            // default): "Find similar on trade" asked for it.
+            let (x, y) = self.harness.as_ref().map_or_else(win::cursor, Harness::at);
+            let anchor = Anchor {
+                area: win::work_area_at(x, y),
+            };
+            match pricer_core::parse(&check.text) {
+                Ok(item) => {
+                    self.open_site_next = check.open_site;
+                    self.worker.check_with(item, anchor, true);
+                }
+                Err(e) => self.worker.fail(
+                    anchor,
+                    format!("The optimizer's rare didn't read as an item ({e})."),
+                ),
+            }
         }
         self.optimizer
             .set_store(self.paths.cache_dir.join("pob-calc").join("optimizer.json"));

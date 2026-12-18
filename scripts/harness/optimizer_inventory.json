@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer's uniques shown in the game's inventory: a search of uniques alone on the fixture build, stopped; the build's gear in its slots with their pictures, the search's unique lit in its slot (and not listed again), on the game's equipment panel art.",
+  "about": "The build optimizer's uniques shown in the game's inventory: a search of uniques alone on the fixture build, stopped; the build's gear in its slots with their pictures, the search's unique lit in its slot (and listed under it with the rest), on the game's equipment panel art.",
   "needs": [
     "pob",
     "game"
@@ -19,9 +19,9 @@
     {"expect_state": {"path": "/optimizer/flasks", "equals": false}},
     {"expect_state": {"path": "/optimizer/gems", "equals": false}},
     {"expect_state": {"path": "/optimizer/passives", "equals": false}},
-    {"click": "Start"},
+    {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
     {"wait_ms": 10000},
-    {"click": {"label": "Stop", "role": "Button", "exact": true}},
+    {"click": {"label": "Stop and keep the best so far", "role": "Button", "exact": true}},
     {"wait": "ready"},
     {"expect_state": {"path": "/optimizer/moves/0/kind", "equals": "item"}},
     {"expect_state": {"path": "/optimizer/inventory/0/slot", "equals": "Weapon 1"}},

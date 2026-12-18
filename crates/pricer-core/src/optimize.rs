@@ -200,6 +200,15 @@ pub struct OptimizeInfo {
     /// Stopped by the app before it was done.
     #[serde(default)]
     pub stopped: bool,
+    /// What the search was trying when it last said (`gems`, `uniques`,
+    /// `rares`, `jewels`, `flasks`, `anoints`, `socketables`,
+    /// `passives`), while it runs: the window's progress line names it.
+    #[serde(default)]
+    pub phase: Option<String>,
+    /// The round it is on (each round tries every kind of change again);
+    /// at the end, the rounds run.
+    #[serde(default)]
+    pub round: u32,
     #[serde(default)]
     pub notes: Vec<String>,
     /// The tree's passives (no attributes, no ascendancy), for picking
@@ -434,6 +443,14 @@ impl Rare {
     /// or tiers are written: the price check sets its minimums from the
     /// values alone.
     pub fn game_text(&self) -> String {
+        self.game_text_with(&vec![true; self.mods.len()])
+    }
+
+    /// [`Rare::game_text`] with only the mods ticked (by index into
+    /// `mods`; one missing counts as ticked): "Find similar on trade"
+    /// searches for the mods that matter to the player, and the price
+    /// panel builds its search from the text's mods.
+    pub fn game_text_with(&self, keep: &[bool]) -> String {
         const SEP: &str = "--------";
         let mut out = vec![
             "Rarity: Rare".to_owned(),
@@ -451,9 +468,14 @@ impl Rare {
             out.push("{ Implicit Modifier }".to_owned());
             out.extend(self.implicits.iter().cloned());
         }
-        if !self.mods.is_empty() {
+        // No mods ticked: no mods section at all (an empty one reads as a
+        // malformed copy).
+        if (0..self.mods.len()).any(|at| keep.get(at).copied().unwrap_or(true)) {
             out.push(SEP.to_owned());
-            for m in &self.mods {
+            for (at, m) in self.mods.iter().enumerate() {
+                if !keep.get(at).copied().unwrap_or(true) {
+                    continue;
+                }
                 let kind = if m.kind == "prefix" {
                     "Prefix"
                 } else {
@@ -467,7 +489,61 @@ impl Rare {
     }
 }
 
+/// Which of the results' tabs a move is listed under. Ches asked for the
+/// results split so a long list reads at a glance: what's worn, the
+/// skill's gems, and the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    /// Items and what goes in them: uniques, rares, jewels, flasks and
+    /// charms, socketables, anoints.
+    Gear,
+    Gems,
+    /// Passives taken and refunded.
+    Passives,
+}
+
+impl Group {
+    pub const ALL: [Group; 3] = [Group::Gear, Group::Gems, Group::Passives];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Gear => "Gear",
+            Group::Gems => "Gems",
+            Group::Passives => "Passives",
+        }
+    }
+}
+
+/// How a search ended, as the results' banner says it: Ches couldn't tell
+/// whether a search that came back with few changes had been cut short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// A whole round of every kind of change gained nothing: there's no
+    /// more to find this way.
+    Finished,
+    /// Stopped from the window; more might have been found.
+    Stopped,
+    /// The time limit ran out; more might have been found.
+    OutOfTime,
+}
+
 impl Move {
+    /// The tab it's listed under.
+    pub fn group(&self) -> Group {
+        match self.kind.as_str() {
+            "gem" => Group::Gems,
+            "passive" | "respec" => Group::Passives,
+            _ => Group::Gear,
+        }
+    }
+
+    /// A passive taken or refunded. These go into the plan together, as
+    /// the tree the search ended with ([`OptimizeInfo::changes`]), so
+    /// they're kept or left out together too.
+    pub fn is_passive(&self) -> bool {
+        matches!(self.change, Change::Alloc { .. } | Change::Dealloc { .. })
+    }
+
     /// The heading its kind goes under.
     pub fn kind_label(&self) -> &'static str {
         match self.kind.as_str() {
@@ -595,6 +671,102 @@ impl OptimizeInfo {
             lines.push(format!("Mana attacking nonstop: {mb}, then {ma}"));
         }
         lines
+    }
+
+    /// How the search ended (see [`Ending`]).
+    pub fn ending(&self) -> Ending {
+        if self.stopped {
+            Ending::Stopped
+        } else if self.out_of_time {
+            Ending::OutOfTime
+        } else {
+            Ending::Finished
+        }
+    }
+
+    /// What each move added to the goal's value, in the goal's own units
+    /// (Poison DPS...): its `score_after` less the one before it (the
+    /// first, less the build's). The window shows these rather than each
+    /// move's own `gain` (a percent of where that step started, so the
+    /// percents compound and don't add up: Ches couldn't tell what "+x%"
+    /// was against). They add up to the whole gain, telescoping, whatever
+    /// moves were superseded on the way (a slot filled twice keeps the
+    /// later move, whose step then counts both).
+    pub fn step_gains(&self) -> Vec<f64> {
+        let mut last = self.before.as_ref().map_or(0.0, |b| b.score);
+        self.moves
+            .iter()
+            .map(|m| {
+                let step = m.score_after - last;
+                last = m.score_after;
+                step
+            })
+            .collect()
+    }
+
+    /// `step`, as a percent of the goal's value at the start (none when
+    /// it started at nothing, as a stat the build has none of does).
+    pub fn share_of_start(&self, step: f64) -> Option<f64> {
+        let start = self.before.as_ref()?.score;
+        (start.abs() > 1e-12).then(|| step / start * 100.0)
+    }
+
+    /// The goal's value before and after, when it is one number in units
+    /// of its own (not for `both`, whose score only weighs damage against
+    /// defence).
+    pub fn headline(&self) -> Option<(f64, f64)> {
+        let goal = self.goal.as_deref()?;
+        if goal == "both" {
+            return None;
+        }
+        Some((self.before.as_ref()?.score, self.after.as_ref()?.score))
+    }
+
+    /// The edits for the moves kept: [`OptimizeInfo::changes`] less the
+    /// moves (by index) the window's ticks leave out. Passives go in as
+    /// the search's whole tree or not at all (`tree`): a passive alone
+    /// may hang on others taken with it, so they can't be picked apart.
+    /// Ches asked to leave out a change he'd never make (a Mageblood)
+    /// without searching again.
+    pub fn changes_kept(
+        &self,
+        left_out: &std::collections::BTreeSet<usize>,
+        tree: bool,
+    ) -> Vec<Change> {
+        let passive = |c: &Change| {
+            matches!(
+                c,
+                Change::Alloc { .. } | Change::Dealloc { .. } | Change::SetTree { .. }
+            )
+        };
+        let kept: Vec<&Move> = self
+            .moves
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !left_out.contains(at))
+            .map(|(_, m)| m)
+            .collect();
+        // Without the search's tree (a search still running), each move
+        // is its own edit, in order, as `changes` has them.
+        if self.tree_alloc.is_empty() {
+            return kept
+                .iter()
+                .filter(|m| tree || !passive(&m.change))
+                .map(|m| m.change.clone())
+                .collect();
+        }
+        // The other moves' edits, in order; then the tree, if kept, first
+        // (a jewel goes in a socket the tree allocates).
+        let others: Vec<Change> = kept
+            .iter()
+            .filter(|m| !passive(&m.change))
+            .map(|m| m.change.clone())
+            .collect();
+        if !tree {
+            return others;
+        }
+        let tree_changes: Vec<Change> = self.changes().into_iter().filter(passive).collect();
+        tree_changes.into_iter().chain(others).collect()
     }
 
     /// What the uniques picked cost, added (those with a price), and how
@@ -944,5 +1116,87 @@ mod tests {
         m.rare = None;
         let back: Move = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
         assert_eq!(back.rare, None);
+    }
+
+    #[test]
+    fn step_gains_add_up_to_the_whole_gain() {
+        let info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
+        let steps = info.step_gains();
+        assert_eq!(steps.len(), 4);
+        assert!((steps[0] - 20.0).abs() < 1e-9);
+        assert!((steps[1] - 12.0).abs() < 1e-9);
+        assert!((steps[2] + 1.3).abs() < 1e-9);
+        let total: f64 = steps.iter().sum();
+        assert!((total - 50.0).abs() < 1e-9);
+        // Against the 100 it started at.
+        assert!((info.share_of_start(steps[1]).unwrap() - 12.0).abs() < 1e-9);
+        assert_eq!(info.headline(), Some((100.0, 150.0)));
+    }
+
+    #[test]
+    fn a_search_says_how_it_ended() {
+        let mut info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
+        assert_eq!(info.ending(), Ending::Finished);
+        info.out_of_time = true;
+        assert_eq!(info.ending(), Ending::OutOfTime);
+        info.stopped = true;
+        assert_eq!(info.ending(), Ending::Stopped);
+    }
+
+    #[test]
+    fn moves_left_out_are_not_put_in() {
+        let info: OptimizeInfo = serde_json::from_str(ANSWER).unwrap();
+        let groups: Vec<Group> = info.moves.iter().map(Move::group).collect();
+        assert_eq!(
+            groups,
+            vec![Group::Gems, Group::Gear, Group::Passives, Group::Passives]
+        );
+        // The unique left out, the passives kept.
+        let left_out = std::collections::BTreeSet::from([1]);
+        let kept = info.changes_kept(&left_out, true);
+        assert_eq!(kept.len(), 3);
+        assert!(matches!(kept[0], Change::AddGem { .. }));
+        assert!(matches!(kept[1], Change::Dealloc { node: 7 }));
+        // The tree left out: the gem alone.
+        let kept = info.changes_kept(&left_out, false);
+        assert_eq!(kept.len(), 1);
+        assert!(matches!(kept[0], Change::AddGem { .. }));
+        // With the search's tree, it goes in first, as one edit.
+        let mut info = info;
+        info.tree_alloc = vec![42, 1, 2];
+        let kept = info.changes_kept(&std::collections::BTreeSet::new(), true);
+        assert!(matches!(kept[0], Change::SetTree { .. }));
+        assert_eq!(kept.len(), 3);
+    }
+
+    #[test]
+    fn a_rares_text_has_only_the_mods_ticked() {
+        let rare = Rare {
+            base: "Engraved Knife".into(),
+            item_level: 75,
+            level: 66,
+            implicits: vec![],
+            mods: vec![
+                RareMod {
+                    kind: "prefix".into(),
+                    lines: vec!["142% increased Physical Damage".into()],
+                },
+                RareMod {
+                    kind: "suffix".into(),
+                    lines: vec!["+24 to Dexterity".into()],
+                },
+            ],
+        };
+        let text = rare.game_text_with(&[true, false]);
+        assert!(text.contains("142% increased Physical Damage"));
+        assert!(!text.contains("Dexterity"));
+        assert_eq!(rare.game_text(), rare.game_text_with(&[true, true]));
+        let none = rare.game_text_with(&[false, false]);
+        assert!(!none.contains("Modifier"));
+        assert!(pricer_core_parse_ok(&text));
+    }
+
+    fn pricer_core_parse_ok(text: &str) -> bool {
+        crate::parse(text).is_ok()
     }
 }

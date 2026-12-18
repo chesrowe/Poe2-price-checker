@@ -2250,9 +2250,28 @@ mod tests {
             ..OptimizeRequest::default()
         };
         let mut seen = 0;
-        let info = calc.optimize(&ask, None, &mut |_| seen += 1).unwrap();
+        // Each phase asked for says it's starting, in the driver's order
+        // (the window's progress line names it).
+        let mut phases: Vec<String> = Vec::new();
+        let info = calc
+            .optimize(&ask, None, &mut |p| {
+                seen += 1;
+                if let Some(phase) = p.phase
+                    && phases.last() != Some(&phase)
+                {
+                    phases.push(phase);
+                }
+            })
+            .unwrap();
         println!("{:#?}", info.moves);
         assert!(!info.moves.is_empty() && seen > 0);
+        assert_eq!(
+            phases.first().map(String::as_str),
+            Some("gems"),
+            "{phases:?}"
+        );
+        assert!(phases.iter().any(|p| p == "passives"), "{phases:?}");
+        assert!(info.round >= 1);
         let after = info.after.as_ref().unwrap().dps.unwrap();
         // Left as it was.
         assert_eq!(calc.optimize_facts(None).unwrap().build.dps, before.dps);
