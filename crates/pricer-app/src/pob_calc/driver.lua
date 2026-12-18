@@ -993,6 +993,9 @@ local TRADER_SLOTS = { "Weapon 1", "Weapon 2", "Weapon 1 Swap", "Weapon 2 Swap",
 	"Charm 1", "Charm 2", "Charm 3", "Flask 1", "Flask 2" }
 -- The trade site's listing statuses, as the generator numbers them.
 local TRADE_TYPES = { "securable", "available", "onlineleague", "online", "any" }
+-- The same, as a set (the optimizer buys rares only for these).
+local TRADER_SLOT_SET = {}
+for _, name in ipairs(TRADER_SLOTS) do TRADER_SLOT_SET[name] = true end
 
 -- An object of a PoB class, as new_item makes an item (0.25's
 -- new("X"):X(...), or the older new("X", ...)).
@@ -1078,11 +1081,12 @@ function ops.trader(req)
 	return build_facts(b, { ok = true, slots = slots, stats = stats, level = b.characterLevel })
 end
 
--- PoB's weighted search for a slot, as its "Find best" makes it.
-function ops.trade_query(req)
-	local b = build()
-	pick_main(b, main_asked(req))
-	local slot = slot_named(b, req.slot)
+-- PoB's weighted search for a slot of the build as it stands, as its
+-- "Find best" makes it, with the Trader's options in `req` (status,
+-- weights, corrupted, mirrored, augments, max_price...). Shared by the
+-- Trader's op below and the optimizer's bought rares, so both send the
+-- search PoB's own Trader would.
+local function weighted_query(b, slot, req)
 	local gen = trade_generator(b)
 	local worn = b.itemsTab.items[slot.selItemId]
 	local made
@@ -1107,7 +1111,7 @@ function ops.trade_query(req)
 	}
 	gen:StartQuery(slot, options)
 	if not gen.calcContext.co then
-		error("Path of Building can't make a weighted search for " .. tostring(req.slot), 0)
+		error("Path of Building can't make a weighted search for " .. tostring(slot.slotName), 0)
 	end
 	while gen.calcContext.co do
 		gen:OnFrame()
@@ -1115,8 +1119,16 @@ function ops.trade_query(req)
 	if __mainObject__.main.ClosePopup then pcall(__mainObject__.main.ClosePopup, __mainObject__.main) end
 	if not made then error("Path of Building made no search", 0) end
 	if made.err then error(made.err, 0) end
-	local weights = made.query.stats and made.query.stats[1] and made.query.stats[1].filters or {}
-	return { ok = true, query = made.query, mods = #weights }
+	return made.query
+end
+
+-- PoB's weighted search for a slot, as its "Find best" makes it.
+function ops.trade_query(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local query = weighted_query(b, slot_named(b, req.slot), req)
+	local weights = query.stats and query.stats[1] and query.stats[1].filters or {}
+	return { ok = true, query = query, mods = #weights }
 end
 
 -- How each stat the search is told by changes, as PoB's Trader's
@@ -4488,8 +4500,7 @@ function ops.optimize(req)
 		}
 	end
 	local rare_kept = {}
-	local function rare_phase()
-		if not req.rares then return false end
+	local function crafted_phase()
 		local improved = false
 		local done = {}
 		for _ = 1, 12 do
@@ -4548,6 +4559,174 @@ function ops.optimize(req)
 			improved = true
 		end
 		return improved
+	end
+
+	-- Rares bought on the trade site (the default since 2026-12-18: Ches
+	-- found a crafted dagger took 7 minutes and asked for the Trader's
+	-- way instead, keeping crafting as a choice). For each slot, PoB's own
+	-- weighted search (its Trader's "Find best", made on the build as the
+	-- search has it then) goes to the app, which sends it to the trade
+	-- site and answers with the listings' texts; each is then tried in
+	-- the slot like any other change, and the best that keeps the guards
+	-- is bought.
+	-- Why each slot is searched once a run and its listings kept: the
+	-- trade site's limits allow a few searches a minute, and a search
+	-- round after round would spend them on near-identical answers. The
+	-- kept listings are tried again each round (cheap: one calculation
+	-- each), so a later round's gems or passives still change the pick.
+	local trade_listings = {}  -- slot name -> its listings, or false: none
+	local trade_off = nil      -- why the trade site is asked no more this run
+	local trade_worn = {}      -- listing (the site's id) -> the slot wearing it
+	local slot_listing = {}    -- slot name -> the listing it wears
+	-- What the search is weighted by: the goal, as PoB's Trader weighs.
+	local function trade_weights()
+		if goal == "defence" then return { { stat = "TotalEHP", weight = 1 } } end
+		if goal == "both" then
+			return { { stat = "FullDPS", weight = 1 }, { stat = "TotalEHP", weight = 1 } }
+		end
+		if entry then return { { stat = goal, weight = 1 } } end
+		-- damage and the rotation: PoB's own default (Full DPS, EHP at half).
+		return {}
+	end
+	local function listings_for(slot)
+		local name = slot.slotName
+		local had = trade_listings[name]
+		if had ~= nil then return had or nil end
+		if trade_off then return nil end
+		-- Searched once, whatever comes of it (a failure isn't retried).
+		trade_listings[name] = false
+		local status = type(req.trade_status) == "string" and req.trade_status ~= "" and req.trade_status
+			or "securable"
+		local ok, query = pcall(weighted_query, b, slot, {
+			status = status, weights = trade_weights(), corrupted = true, augments = "Copy Current",
+		})
+		if not ok then
+			notes[#notes + 1] = string.format("%s: Path of Building made no trade search (%s).", name, tostring(query))
+			return nil
+		end
+		-- The app searches and fetches; this waits on stdin for its answer
+		-- (one line always comes back, as for the rotation's numbers).
+		reply({ ok = true, trade_search = true, slot = name, query = query })
+		local line = io.read("l")
+		local got = line and json.decode(line)
+		if type(got) ~= "table" or not got.ok then
+			local why = type(got) == "table" and tostring(got.error or "no answer") or "no answer"
+			if type(got) == "table" and got.again then
+				-- Only this search was held back (the app pacing itself
+				-- under the site's limits): the next slot may still go.
+				notes[#notes + 1] = string.format("%s: no rare bought (%s).", name, why)
+			else
+				-- Anything else (not signed in, a challenge page, the site
+				-- down) would refuse every slot alike: ask no more.
+				trade_off = why
+				notes[#notes + 1] = string.format("No rares bought: the trade site search failed (%s).", why)
+			end
+			return nil
+		end
+		local list = {}
+		for _, l in ipairs(type(got.listings) == "table" and got.listings or {}) do
+			local made, item = pcall(new_item, b, { source = "text", item = l.text })
+			if made and item and item.base and itemsTab:IsItemValidForSlot(item, name) then
+				-- "Copy Current": the worn item's anoint and augments go on
+				-- the listing, as the Trader (and PoB's own) does by default.
+				if itemsTab.CopyAnointsAndAugments then
+					local worn = itemsTab.items[slots_saved[name] or slot.selItemId or 0]
+					if worn then
+						pcall(itemsTab.CopyAnointsAndAugments, itemsTab, item, true, true, name)
+						local again, copied = pcall(new_item, b, { source = "text", item = item:BuildRaw() })
+						if again and copied and copied.base then item = copied end
+					end
+				end
+				list[#list + 1] = {
+					ref = l.ref, id = tostring(l.id or l.ref), item = item, price = tonumber(l.price), title = l.title,
+				}
+			end
+		end
+		trade_listings[name] = list
+		if #list == 0 then
+			notes[#notes + 1] = string.format("%s: the trade site had no listing to try.", name)
+		end
+		return list
+	end
+	local explained = {}       -- slot name -> its "none did better" note given
+	local gains = {}           -- slot name -> a listing did better there
+	local function bought_phase()
+		local improved = false
+		local done = {}
+		for _ = 1, 12 do
+			if time_up() then break end
+			local best, best_score
+			for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+				if time_up() then break end
+				local name = slot.slotName
+				local visible = not slot.inactive and (not slot.shown or slot.shown())
+				local kind = name:match("^(%a+)")
+				-- Only slots PoB's Trader searches (its weighted search
+				-- refuses others, such as 0.26's Arm and Leg slots).
+				if visible and not done[name] and TRADER_SLOT_SET[name] and not slot.parentSlot
+					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
+					local tried, refused = 0, nil
+					for _, l in ipairs(listings_for(slot) or {}) do
+						if time_up() then break end
+						-- One listing is one item: not in two slots at once.
+						local where = trade_worn[l.id]
+						if not where or where == name then
+							local out = calc({ repSlotName = name, repItem = l.item })
+							tried = tried + 1
+							local ok_out, why = false, nil
+							if out then ok_out, why = allowed(out) end
+							if out and not ok_out then refused = refused or {} refused[why] = (refused[why] or 0) + 1 end
+							if out and ok_out then
+								local s = score(out)
+								-- Equal gains: the cheaper listing.
+								local wins = better(s) and (not best_score or s > best_score
+									or (s == best_score and (l.price or math.huge) < (best.l.price or math.huge)))
+								if wins then best, best_score = { l = l, slot = slot, out = out }, s end
+								if better(s) then gains[name] = true end
+							end
+						end
+					end
+					-- Once a run, why a slot's listings bought nothing (the
+					-- guards they broke): else an empty answer reads as
+					-- the search not having looked.
+					if tried > 0 and not gains[name] and not explained[name] then
+						explained[name] = true
+						local whys = {}
+						for why, n in pairs(refused or {}) do whys[#whys + 1] = string.format("%d would lower %s", n, why) end
+						table.sort(whys)
+						notes[#notes + 1] = string.format("%s: none of the %d listings did better%s.", name, tried,
+							#whys > 0 and " (" .. table.concat(whys, ", ") .. ")" or "")
+					end
+				end
+			end
+			if not best then break end
+			local slot, l = best.slot, best.l
+			local name = slot.slotName
+			if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+			local id = 1000000 + #moves + 1
+			while itemsTab.items[id] do id = id + 1 end
+			-- A copy goes in the build: the listing's own item stays as it
+			-- was, to be tried again (in a later round) as found.
+			local item = new_item(b, { source = "text", item = l.item:BuildRaw() })
+			item.id = id
+			itemsTab.items[id] = item
+			temp_items[id] = true
+			slot.selItemId = id
+			if slot_listing[name] then trade_worn[slot_listing[name]] = nil end
+			slot_listing[name], trade_worn[l.id] = l.id, name
+			record("rare", string.format("Buy %s for %s", l.title or item.name or "a rare", name),
+				{ kind = "add_item", source = "text", item = item:BuildRaw(), wear = true, slot = name }, best.out)
+			moves[#moves].trade_ref = l.ref
+			moves[#moves].price = l.price
+			done[name] = true
+			improved = true
+		end
+		return improved
+	end
+	local function rare_phase()
+		if not req.rares then return false end
+		if req.rares_from == "craft" then return crafted_phase() end
+		return bought_phase()
 	end
 
 	-- The passive tree: points spent where they gain most per point.

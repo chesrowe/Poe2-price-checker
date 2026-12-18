@@ -582,6 +582,26 @@ impl Worker {
         });
     }
 
+    /// What the build optimizer buys rares with: this worker's Pricer
+    /// (one limiter for everything the app sends, rule 4) and runtime,
+    /// for the optimizer's own thread to block on.
+    pub fn rare_shop(
+        &self,
+        config: &pricer_core::Config,
+        currency: String,
+        budget: Option<f64>,
+    ) -> Result<crate::optimize::RareShop, String> {
+        Ok(crate::optimize::RareShop {
+            pricer: self.pricer()?,
+            handle: self.runtime.handle().clone(),
+            cache_dir: self.cache_dir.clone(),
+            contact: config.contact_email.clone(),
+            want: config.trader_listings as usize,
+            currency,
+            budget,
+        })
+    }
+
     pub fn trader_stats(self: &Arc<Self>) {
         let pricer = self.pricer();
         let worker = Arc::clone(self);

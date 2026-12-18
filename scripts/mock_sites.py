@@ -277,7 +277,13 @@ WEIGHTED_BASES = {
     "armour.chest": ("Leather Vest", "Coat"),
     "armour.gloves": ("Suede Bracers", "Grip"),
     "armour.boots": ("Leather Shoes", "Tread"),
+    # Weapons (the build optimizer searches every slot; the fixture build
+    # holds a crossbow): damage mods, not life, so one can do better.
+    "weapon.crossbow": ("Elegant Crossbow", "Bolt"),
+    "weapon.dagger": ("Engraved Knife", "Fang"),
+    "weapon.onemace": ("Wooden Club", "Knock"),
 }
+WEAPON_CATEGORIES = {"weapon.crossbow", "weapon.dagger", "weapon.onemace"}
 
 # Listings from this one on carry EXTRA_MOD as well.
 DEARER_FROM = 9
@@ -449,12 +455,28 @@ class Mock:
                 with self.log.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(entry) + "\n")
 
-    def weighted_item(self, i):
-        """A made-up listing for the Trader's weighted search (ids `W<i>`):
-        an item of the searched category, its mods growing with `i` the
-        other way round to its weighted sum, so PoB's order differs."""
-        category = self.weighted or "accessory.ring"
+    def weighted_item(self, i, category=None):
+        """A made-up listing for the Trader's weighted search (ids `W<i>`,
+        or `W<i>.<category>`): an item of the searched category, its mods
+        growing with `i` the other way round to its weighted sum, so PoB's
+        order differs. The category rides in the id because each search
+        must answer with ids of its own: the app keeps fetched listings by
+        id, so one id list for every search handed every slot the first
+        slot's items (found by the build optimizer's harness script)."""
+        category = category or self.weighted or "accessory.ring"
         base, kind = WEIGHTED_BASES.get(category, WEIGHTED_BASES["accessory.ring"])
+        if category in WEAPON_CATEGORIES:
+            mods = [
+                f"{200 + 5 * (i % 7)}% increased Physical Damage",
+                f"Adds {30 + i % 5} to {70 + i % 9} Physical Damage",
+                "+7 to Level of all Attack Skills",
+            ]
+            return {
+                "rarity": "Rare", "name": f"Mock {kind} {i}", "typeLine": base, "baseType": base,
+                "ilvl": 80, "identified": True, "frameType": 2,
+                "explicitMods": mods,
+                "pseudoMods": [f"Sum: {200 - 3 * i}"],
+            }
         life = 40 + 7 * (i % 9)
         res = 12 + 3 * (i % 7)
         mods = [f"+{life} to maximum Life", f"+{res}% to Fire Resistance"]
@@ -476,8 +498,10 @@ class Mock:
         out = []
         for id_ in ids:
             if id_.startswith("W"):
-                i = int(id_[1:])
-                out.append({"id": id_, "listing": listing(i, now, self.scenario), "item": self.weighted_item(i)})
+                number, _, category = id_[1:].partition(".")
+                i = int(number)
+                item = self.weighted_item(i, category or None)
+                out.append({"id": id_, "listing": listing(i, now, self.scenario), "item": item})
                 continue
             i = int(id_.lstrip("L"))
             item = copy.deepcopy(items[i % len(items)])
@@ -695,8 +719,11 @@ class Mock:
                     category = (query.get("filters", {}).get("type_filters", {})
                                 .get("filters", {}).get("category", {}).get("option"))
                     mock.weighted = category
-                    ids = [f"W{i}" for i in range(found)]
-                    return self.send({"id": "mockw", "result": ids, "total": found})
+                    # Ids and a query id of this category's own (see
+                    # weighted_item).
+                    tag = f".{category}" if category else ""
+                    ids = [f"W{i}{tag}" for i in range(found)]
+                    return self.send({"id": f"mockw{tag}", "result": ids, "total": found})
                 ids = [f"L{i}" for i in range(found)]
                 if collapse:
                     # One listing a seller: the varied list's repeats go.

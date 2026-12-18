@@ -315,6 +315,8 @@ mod tests {
             price: None,
             wanted: false,
             rare: None,
+            trade_ref: None,
+            listing: None,
         }
     }
 
@@ -410,6 +412,8 @@ mod tests {
             price: None,
             wanted: false,
             rare: None,
+            trade_ref: None,
+            listing: None,
         };
         let s = slots(Some(&gear), &[edit(1)]);
         assert_eq!(s[0].move_at, Some(0));

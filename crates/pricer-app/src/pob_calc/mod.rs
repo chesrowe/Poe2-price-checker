@@ -1046,12 +1046,34 @@ impl Calc {
     /// (found by the harness on Ches's PC). The callers clear a stale one
     /// before they start: [`OptimizeRun::start`] before its thread, the
     /// CLI before it calls this.
+    // Only the tests call it now: the window and the CLI pass the trade
+    // site along (optimize_with).
+    #[cfg(test)]
     pub fn optimize(
         &mut self,
         ask: &pricer_core::optimize::OptimizeRequest,
         main: Option<SkillAt>,
         progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
     ) -> Result<pricer_core::optimize::OptimizeInfo> {
+        self.optimize_with(ask, main, progress, None)
+    }
+
+    /// [`Calc::optimize`], with the trade site to buy rares from: `trade`
+    /// sends a slot's weighted search (PoB's, as the helper made it) and
+    /// fetches its listings. Without it, a search asking to buy rares is
+    /// told the site can't be reached here, and buys none (a note says so).
+    pub fn optimize_with(
+        &mut self,
+        ask: &pricer_core::optimize::OptimizeRequest,
+        main: Option<SkillAt>,
+        progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
+        mut trade: Option<&mut RareSearch<'_>>,
+    ) -> Result<pricer_core::optimize::OptimizeInfo> {
+        // Every listing the helper was given, by the ref it knows it by:
+        // the helper sees only an item's text; the move it picks says
+        // which listing, and the listing itself (seller, price, its id
+        // for "Open") is put back on the move here.
+        let mut listings: Vec<pricer_core::optimize::Bought> = Vec::new();
         let mut request = serde_json::to_value(ask).context("the optimizer's request")?;
         request["op"] = json!("optimize");
         if let Some(at) = main {
@@ -1114,8 +1136,32 @@ impl Calc {
                     .context("the helper isn't listening")?;
                 continue;
             }
-            let info: pricer_core::optimize::OptimizeInfo =
+            // The search asking for a slot's listings (see driver.lua's
+            // listings_for): as with the rotation's numbers, one line
+            // must always go back.
+            if v["trade_search"].as_bool() == Some(true) {
+                let answer = match trade.as_mut() {
+                    Some(search) => rare_listings(&mut **search, &v["query"], &mut listings),
+                    None => json!({
+                        "ok": false,
+                        "error": "the trade site can't be searched from here",
+                    }),
+                };
+                let mut back = answer.to_string();
+                back.push('\n');
+                self.stdin
+                    .write_all(back.as_bytes())
+                    .and_then(|()| self.stdin.flush())
+                    .context("the helper isn't listening")?;
+                continue;
+            }
+            let mut info: pricer_core::optimize::OptimizeInfo =
                 serde_json::from_value(v.clone()).context("PoB's optimizer answer")?;
+            for m in &mut info.moves {
+                if let Some(at) = m.trade_ref {
+                    m.listing = listings.get(at).cloned().map(Box::new);
+                }
+            }
             if v["progress"].as_bool() == Some(true) {
                 progress(info);
             } else {
@@ -1661,6 +1707,64 @@ fn rotation_dps(
     }
 }
 
+/// A slot's listings for the optimizer to buy rares from: each found
+/// listing with its price in the request's currency (none: it couldn't be
+/// put in it), and the search's page.
+#[derive(Debug, Clone, Default)]
+pub struct RareListings {
+    pub listings: Vec<(pricer_core::trade::FetchResult, Option<f64>)>,
+    pub url: String,
+}
+
+/// Why a slot's listings didn't come.
+#[derive(Debug, Clone)]
+pub struct RareSearchError {
+    pub message: String,
+    /// Only this search was held back (the app pacing itself under the
+    /// site's limits, nothing sent): the next slot's may still go. Any
+    /// other failure (no sign-in, a challenge page) stops the buying.
+    pub again: bool,
+}
+
+/// What sends the optimizer's searches for rares (blocking: the search
+/// waits for it, as PoB's helper waits for the answer).
+pub type RareSearch<'a> = dyn FnMut(&Value) -> Result<RareListings, RareSearchError> + Send + 'a;
+
+/// The helper's answer to a slot's search: the listings' PoB texts, each
+/// by its ref in `kept` (where the listing itself is kept, with its
+/// search's page), or why there are none.
+fn rare_listings(
+    search: &mut RareSearch<'_>,
+    query: &Value,
+    kept: &mut Vec<pricer_core::optimize::Bought>,
+) -> Value {
+    match search(query) {
+        Ok(found) => {
+            let list: Vec<Value> = found
+                .listings
+                .into_iter()
+                .map(|(result, price)| {
+                    let f = pricer_core::trader::Found::new(result);
+                    let entry = json!({
+                        // The site's id too: Ring 1's and Ring 2's searches
+                        // can find the same listing (under two refs), and
+                        // one listing can't be bought for both.
+                        "ref": kept.len(), "id": f.result.id, "text": f.text,
+                        "title": f.title(), "price": price,
+                    });
+                    kept.push(pricer_core::optimize::Bought {
+                        result: f.result,
+                        url: found.url.clone(),
+                    });
+                    entry
+                })
+                .collect();
+            json!({ "ok": true, "listings": list })
+        }
+        Err(e) => json!({ "ok": false, "error": e.message, "again": e.again }),
+    }
+}
+
 pub struct OptimizeRun {
     pub events: Receiver<OptimizeEvent>,
     calc_dir: PathBuf,
@@ -1675,6 +1779,7 @@ impl OptimizeRun {
         build: PathBuf,
         skill: String,
         ask: pricer_core::optimize::OptimizeRequest,
+        mut trade: Option<Box<RareSearch<'static>>>,
         wake: impl Fn() + Send + 'static,
     ) -> OptimizeRun {
         let (tx, events) = channel();
@@ -1689,10 +1794,15 @@ impl OptimizeRun {
                     let mut calc = Calc::start(&pob, &dir)?;
                     let loaded = calc.load(&build)?.clone();
                     let main = loaded.skill_named(&skill);
-                    calc.optimize(&ask, main, &mut |info| {
-                        let _ = tx.send(OptimizeEvent::Progress(info));
-                        wake();
-                    })
+                    calc.optimize_with(
+                        &ask,
+                        main,
+                        &mut |info| {
+                            let _ = tx.send(OptimizeEvent::Progress(info));
+                            wake();
+                        },
+                        trade.as_deref_mut(),
+                    )
                 })();
                 let _ = tx.send(OptimizeEvent::Done(result.map_err(|e| format!("{e:#}"))));
                 wake();
@@ -2342,6 +2452,60 @@ mod tests {
         );
     }
 
+    /// A slot's listings go to the helper as PoB texts by ref (and the
+    /// site's id), each kept for the move that picks it; a failure says
+    /// whether only this slot went without.
+    #[test]
+    fn listings_go_to_the_helper_by_ref_and_are_kept_for_the_moves() {
+        let result: pricer_core::trade::FetchResult = serde_json::from_value(json!({
+            "id": "abc",
+            "listing": { "account": { "name": "Seller" },
+                         "price": { "amount": 3, "currency": "exalted" } },
+            "item": { "name": "Gale Bite", "typeLine": "Engraved Knife", "rarity": "Rare",
+                      "explicitMods": ["40% increased Physical Damage"] },
+        }))
+        .unwrap();
+        let mut kept = vec![pricer_core::optimize::Bought {
+            result: result.clone(),
+            url: "earlier".into(),
+        }];
+        let mut search = |_: &Value| {
+            Ok(RareListings {
+                listings: vec![(result.clone(), Some(3.0)), (result.clone(), None)],
+                url: "https://example.invalid/s".into(),
+            })
+        };
+        let v = rare_listings(&mut search, &json!({}), &mut kept);
+        assert_eq!(v["ok"], true);
+        let list = v["listings"].as_array().unwrap();
+        // Refs follow the ones kept before (a run gives several slots').
+        assert_eq!(list[0]["ref"], 1);
+        assert_eq!(list[1]["ref"], 2);
+        assert_eq!(list[0]["id"], "abc");
+        assert_eq!(list[0]["price"], 3.0);
+        assert!(list[1]["price"].is_null());
+        assert_eq!(list[0]["title"], "Gale Bite, Engraved Knife");
+        let text = list[0]["text"].as_str().unwrap();
+        assert!(
+            text.starts_with("Rarity: RARE\nGale Bite\nEngraved Knife"),
+            "{text}"
+        );
+        assert!(text.contains("40% increased Physical Damage"), "{text}");
+        assert_eq!(kept.len(), 3);
+        assert_eq!(kept[2].url, "https://example.invalid/s");
+        let mut held = |_: &Value| {
+            Err(RareSearchError {
+                message: "rate limited, try again in 30s".into(),
+                again: true,
+            })
+        };
+        let v = rare_listings(&mut held, &json!({}), &mut kept);
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["again"], true);
+        assert_eq!(v["error"], "rate limited, try again in 30s");
+        assert_eq!(kept.len(), 3);
+    }
+
     /// PoB's own source (a clone of its repository, `POE2_PRICER_POB_DIR`)
     /// run by the built-in LuaJIT, on any system: run by hand (`cargo
     /// build`, then `--ignored`).
@@ -2414,6 +2578,7 @@ mod tests {
                 respec: 10,
                 ..OptimizeRequest::default()
             },
+            None,
             move || {
                 let _ = wake_tx.send(());
             },
@@ -2459,6 +2624,8 @@ mod tests {
             socketables: false,
             flasks: false,
             passives: false,
+            // The crafted way (bought is the default; see the next test).
+            rares_from: pricer_core::optimize::RareSource::Craft,
             ..OptimizeRequest::default()
         };
         let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
@@ -2483,6 +2650,145 @@ mod tests {
         assert!(
             (planned - after).abs() < 1e-6 * after,
             "{planned} vs {after}"
+        );
+    }
+
+    /// Bought rares (the default): every slot's search goes to the app
+    /// once a run, whatever the rounds; the best listing is bought, said
+    /// with its listing; one listing (found by both rings' searches) goes
+    /// in one slot only; and the plan gives what the search said. A search
+    /// failing for good stops the asking, with a note.
+    #[test]
+    #[ignore]
+    fn the_optimizer_buys_rares() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::trade::FetchResult;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            rares: true,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            passives: false,
+            ..OptimizeRequest::default()
+        };
+        // Every search finds the same: a crossbow far better than the one
+        // worn, and a ring (either ring slot takes it).
+        let listing = |id: &str, base: &str, price: f64, mods: &[&str]| -> FetchResult {
+            serde_json::from_value(json!({
+                "id": id,
+                "listing": {
+                    "account": { "name": format!("seller-{id}") },
+                    "price": { "amount": price, "currency": "exalted", "type": "~price" },
+                },
+                "item": {
+                    "name": format!("Listing {id}"), "typeLine": base, "baseType": base,
+                    "rarity": "Rare", "ilvl": 80, "identified": true, "explicitMods": mods,
+                },
+            }))
+            .unwrap()
+        };
+        let found = [
+            listing(
+                "bow",
+                "Elegant Crossbow",
+                40.0,
+                &[
+                    "Adds 80 to 140 Physical Damage",
+                    "300% increased Physical Damage",
+                    "+7 to Level of all Attack Skills",
+                ],
+            ),
+            listing(
+                "ring",
+                "Breach Ring",
+                5.0,
+                &[
+                    "Adds 20 to 35 Physical Damage to Attacks",
+                    "+60 to all Attributes",
+                    "+60% to all Elemental Resistances",
+                    "+40% to Chaos Resistance",
+                ],
+            ),
+        ];
+        let mut queries = Vec::new();
+        let mut search = |q: &Value| {
+            queries.push(q.clone());
+            Ok(RareListings {
+                listings: found.iter().map(|f| (f.clone(), Some(1.0))).collect(),
+                url: "https://example.invalid/search".into(),
+            })
+        };
+        let info = calc
+            .optimize_with(&ask, None, &mut |_| {}, Some(&mut search))
+            .unwrap();
+        println!("{:#?}\n{:?}", info.moves, info.notes);
+        let bought: Vec<_> = info
+            .moves
+            .iter()
+            .filter_map(|m| m.listing.as_ref())
+            .collect();
+        assert!(!bought.is_empty(), "{:#?} {:?}", info.moves, info.notes);
+        assert!(
+            info.moves
+                .iter()
+                .all(|m| m.kind == "rare" && m.listing.is_some())
+        );
+        assert!(bought.iter().any(|b| b.result.id == "bow"), "{bought:?}");
+        // The ring listing, found by both rings' searches, bought once.
+        assert!(bought.iter().filter(|b| b.result.id == "ring").count() <= 1);
+        assert!(
+            bought
+                .iter()
+                .all(|b| b.url == "https://example.invalid/search")
+        );
+        // One search a slot, however many rounds: no slot asked twice.
+        let slots = 12;
+        assert!(
+            !queries.is_empty() && queries.len() <= slots,
+            "{}",
+            queries.len()
+        );
+        assert!(queries.iter().all(|q| q["stats"][0]["type"] == "weight"));
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, None).unwrap());
+        }
+        let planned = last.unwrap().build.dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+        calc.undo(None).ok();
+        // Not signed in (or any failure for good): asked once, then no more.
+        calc.load(&build).unwrap();
+        let mut asked = 0;
+        let mut refused = |_: &Value| {
+            asked += 1;
+            Err(RareSearchError {
+                message: "not signed in".into(),
+                again: false,
+            })
+        };
+        let info = calc
+            .optimize_with(&ask, None, &mut |_| {}, Some(&mut refused))
+            .unwrap();
+        assert_eq!(asked, 1);
+        assert!(info.moves.is_empty());
+        assert!(
+            info.notes.iter().any(|n| n.contains("not signed in")),
+            "{:?}",
+            info.notes
         );
     }
 
