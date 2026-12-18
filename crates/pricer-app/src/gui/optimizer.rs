@@ -1351,12 +1351,11 @@ fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                     ui.set_min_width(words);
                     ui.set_max_width(words);
                     ui.label(RichText::new(goal).strong());
-                    ui.label(format!("for {skill}"));
-                    ui.label(
-                        RichText::new(format!("· {}", ticked.join(", ").to_lowercase()))
-                            .small()
-                            .color(MUTED),
-                    );
+                    // One label, so the "·" never ends a line alone.
+                    ui.label(format!(
+                        "for {skill} · {}",
+                        ticked.join(", ").to_lowercase()
+                    ));
                 },
             );
             if ui
@@ -1591,18 +1590,18 @@ fn headline(ui: &mut Ui, best: &OptimizeInfo) {
             // The first summary line is the goal's own: shown above.
             let skip = usize::from(!matches!(goal, "damage" | "defence"));
             let rest: Vec<&String> = summary.iter().skip(skip).collect();
-            ui.horizontal_wrapped(|ui| {
-                for line in rest {
-                    // "Damage 1 to 2" for the damage goal is the headline.
-                    if (goal == "damage" && line.starts_with("Damage "))
-                        || (goal == "defence" && line.starts_with("EHP "))
-                    {
-                        continue;
-                    }
-                    ui.label(RichText::new(line).small().color(MUTED));
-                    ui.label(RichText::new("·").small().color(MUTED));
-                }
-            });
+            // "Damage 1 to 2" for the damage goal is the headline already.
+            let rest: Vec<&str> = rest
+                .into_iter()
+                .filter(|l| {
+                    !((goal == "damage" && l.starts_with("Damage "))
+                        || (goal == "defence" && l.starts_with("EHP ")))
+                })
+                .map(String::as_str)
+                .collect();
+            if !rest.is_empty() {
+                ui.label(RichText::new(rest.join(" · ")).small().color(MUTED));
+            }
         }
         None => {
             for line in summary {
