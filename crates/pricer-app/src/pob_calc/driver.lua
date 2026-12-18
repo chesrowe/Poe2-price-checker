@@ -1290,11 +1290,18 @@ end
 
 -- Each change: what it does to the build, and the tab it's undone by.
 local changes = {}
+-- Every change must be named here: ops.edit counts the PoB undo states a
+-- change adds to its tab's list, and Undo steps back that many. A change
+-- missing here was counted as 0 states, so Undo did nothing while saying
+-- it had (set_tree, the optimizer's tree: audit 2026-12-18, finding 4), and
+-- ops.edit now refuses a kind without a tab rather than allow that again.
+-- "level" and "notes" have no PoB undo list: the driver keeps what they
+-- were itself (the second value their change returns).
 local CHANGE_TAB = {
-	alloc = "tree", dealloc = "tree", config = "config", custom_mods = "config", gem = "skills", group = "skills",
-	add_gem = "skills", remove_gem = "skills", remove_group = "skills", wear = "items",
-	equip = "items", unequip = "items", add_item = "items", level = "level",
-	minion = "skills", edit_item = "items", remove_item = "items",
+	alloc = "tree", dealloc = "tree", set_tree = "tree", config = "config", custom_mods = "config",
+	gem = "skills", group = "skills", add_gem = "skills", remove_gem = "skills", remove_group = "skills",
+	wear = "items", equip = "items", unequip = "items", add_item = "items", level = "level",
+	minion = "skills", edit_item = "items", remove_item = "items", notes = "notes",
 }
 
 -- PoB's index of attribute `name` among an attribute passive's options
@@ -1569,8 +1576,21 @@ function changes.remove_group(b, c)
 	if main > #groups then b.mainSocketGroup = math.max(#groups, 1) end
 	local calcs = b.calcsTab.input.skill_number
 	if calcs and calcs > g then b.calcsTab.input.skill_number = calcs - 1 end
+	-- The build's own main skill (`own_main`, what every edit and the save
+	-- go back to) follows too, as PoB's own does above. Without this a
+	-- group removed before it made the next edit, and the saved file, use
+	-- the group after it (audit 2026-12-18, finding 5). PoB's undo puts
+	-- its mainSocketGroup back from its state; `own_main` is put back from
+	-- this entry's note by step().
+	local own_was = own_main and { group = own_main.group, active = own_main.active }
+	if own_main then
+		local own = tonumber(own_main.group) or 1
+		if own > g then own = own - 1 end
+		if own > #groups then own = math.max(#groups, 1) end
+		own_main = { group = own, active = own_main.active }
+	end
 	b.skillsTab:AddUndoState()
-	return "skills"
+	return "skills", { own_was = own_was, own_now = own_main }
 end
 
 -- PoB's unique database (Main's uniqueDB), loaded as its frames would.
@@ -1785,6 +1805,7 @@ function ops.edit(req)
 	local c = type(req.change) == "table" and req.change or {}
 	local apply = changes[c.kind]
 	if not apply then error("no such change: " .. tostring(c.kind), 0) end
+	if not CHANGE_TAB[c.kind] then error("the change " .. c.kind .. " can't be undone", 0) end
 	pick_main(b, main_asked(req))
 	local before = b.calcsTab.mainOutput
 	-- How many undo states the change adds to its tab's list (adding an
@@ -1795,6 +1816,9 @@ function ops.edit(req)
 	if handler and not handler.undo[1] then handler:ResetUndo() end
 	local had = handler and #handler.undo or 0
 	local tab, level = apply(b, c)
+	if tab ~= CHANGE_TAB[c.kind] then
+		error("the change " .. c.kind .. " was undone by " .. tostring(tab) .. ", not " .. CHANGE_TAB[c.kind], 0)
+	end
 	local states = handler and math.max(#handler.undo - had, 1) or 0
 	history.undo[#history.undo + 1] = { tab = tab, level = level, states = states }
 	history.redo = {}
@@ -1817,6 +1841,11 @@ local function step(req, from, to, how)
 		local handler = undo_handler(b, entry.tab)
 		for _ = 1, entry.states or 1 do
 			handler[how == "undo" and "Undo" or "Redo"](handler)
+		end
+		-- A change that moved the build's own main skill (remove_group)
+		-- noted where it was and where it went.
+		if entry.level and entry.level.own_was then
+			own_main = how == "undo" and entry.level.own_was or entry.level.own_now
 		end
 		if entry.tab == "items" then
 			local itemsTab = b.itemsTab

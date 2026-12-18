@@ -3678,6 +3678,94 @@ mod tests {
         assert!(off.is_nan());
     }
 
+    /// Audit (2026-12-18), finding 4: the optimizer's tree change
+    /// (`set_tree`) had no undo tab, so its history entry held no PoB undo
+    /// state and Undo did nothing while saying it had. Undone, the tree is
+    /// as it was; redone, as the change made it. The fixture's build has no
+    /// tree, so this takes a build that has one:
+    /// POE2_PRICER_AUDIT_BUILD=<a copy of a build> (e.g. Ches's).
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_undoes_a_tree_put_in_at_once() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = std::path::PathBuf::from(
+            std::env::var("POE2_PRICER_AUDIT_BUILD")
+                .expect("POE2_PRICER_AUDIT_BUILD: a copy of a build with a tree"),
+        );
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let mut before = calc.tree_alloc(None).unwrap().alloc;
+        before.sort_unstable();
+        assert!(before.len() > 10, "{before:?}");
+        // A smaller tree: the last few passives dropped.
+        let fewer: Vec<u32> = before[..before.len() - 5].to_vec();
+        calc.edit(
+            &Change::SetTree {
+                nodes: fewer.clone(),
+                chosen: Default::default(),
+            },
+            None,
+        )
+        .unwrap();
+        let mut now = calc.tree_alloc(None).unwrap().alloc;
+        now.sort_unstable();
+        assert!(now.len() < before.len(), "{} vs {}", now.len(), before.len());
+        let changed = now.clone();
+        calc.undo(None).unwrap();
+        let mut undone = calc.tree_alloc(None).unwrap().alloc;
+        undone.sort_unstable();
+        assert_eq!(undone, before, "undo put the tree back");
+        calc.redo(None).unwrap();
+        let mut redone = calc.tree_alloc(None).unwrap().alloc;
+        redone.sort_unstable();
+        assert_eq!(redone, changed);
+    }
+
+    /// Audit (2026-12-18), finding 5: removing a skill group before the
+    /// build's own main one shifted PoB's main group but not the driver's
+    /// note of it (`own_main`), so the next edit, and the save, picked the
+    /// group after it.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_keeps_the_main_skill_when_an_earlier_group_goes() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // The fixture with its second group (High Velocity Rounds) as main.
+        let text = std::fs::read_to_string(&fixture)
+            .unwrap()
+            .replacen("mainSocketGroup=\"1\"", "mainSocketGroup=\"2\"", 1);
+        let a = builds.path().join("A.xml");
+        std::fs::write(&a, text).unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        let loaded = calc.load(&a).unwrap().clone();
+        assert_eq!(loaded.skill.as_deref(), Some("High Velocity Rounds"));
+        let edited = calc.edit(&Change::RemoveGroup { group: 1 }, None).unwrap();
+        assert_eq!(edited.build.skill.as_deref(), Some("High Velocity Rounds"));
+        // The next edit works the build out for its own main skill again.
+        let next = calc.edit(&Change::Level { level: 89 }, None).unwrap();
+        assert_eq!(next.build.skill.as_deref(), Some("High Velocity Rounds"));
+        // Undone, the group is back and the main skill still the same.
+        calc.undo(None).unwrap();
+        let undone = calc.undo(None).unwrap();
+        assert_eq!(undone.build.skill.as_deref(), Some("High Velocity Rounds"));
+        let again = calc.edit(&Change::Level { level: 88 }, None).unwrap();
+        assert_eq!(again.build.skill.as_deref(), Some("High Velocity Rounds"));
+        // Removed again and saved: the file names the same skill's group.
+        calc.edit(&Change::RemoveGroup { group: 1 }, None).unwrap();
+        calc.save(true).unwrap();
+        let saved = std::fs::read_to_string(&a).unwrap();
+        assert!(saved.contains("mainSocketGroup=\"1\""), "{}", &saved[..400]);
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_edits_skills_as_its_tab_does() {
