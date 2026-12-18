@@ -3875,6 +3875,71 @@ mod tests {
         );
     }
 
+    /// Grim Bargain (the darkness patch): "Skills count as consuming X%
+    /// more Darkness" makes an Ambushing hit's Darkness more damage (2% a
+    /// Darkness) count X% more. PoB maps its stat to nothing (Ches asked
+    /// for it, 2026-12-18). With the patch, the gem raises an Ambushing
+    /// hit by (1 + 0.6 (1 + X/100)) / 1.6 (30 Darkness), and nothing when
+    /// the hit isn't Ambushing.
+    #[test]
+    #[ignore]
+    fn grim_bargain_makes_darkness_count_more() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dps = |ambushing: bool, grim: bool| {
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            let mut last = calc.load(&build).unwrap().dps.unwrap();
+            if ambushing {
+                last = calc
+                    .edit(
+                        &Change::Config {
+                            var: "conditionAmbushing".into(),
+                            value: Some(json!(true)),
+                        },
+                        None,
+                    )
+                    .unwrap()
+                    .build
+                    .dps
+                    .unwrap();
+            }
+            if grim {
+                last = calc
+                    .edit(
+                        &Change::AddGem {
+                            group: 0,
+                            name: "Grim Bargain".into(),
+                            replace: None,
+                        },
+                        None,
+                    )
+                    .unwrap()
+                    .build
+                    .dps
+                    .unwrap();
+            }
+            last
+        };
+        let plain = dps(false, false);
+        let plain_grim = dps(false, true);
+        let ambush = dps(true, false);
+        let ambush_grim = dps(true, true);
+        println!(
+            "plain {plain:.2} / with Grim {plain_grim:.2}; ambush {ambush:.2} / with Grim {ambush_grim:.2}"
+        );
+        assert!(
+            (plain_grim - plain).abs() < 1e-6 * plain,
+            "{plain_grim} vs {plain}"
+        );
+        // X is 3% to 36% by gem level: between those bounds.
+        let ratio = ambush_grim / ambush;
+        let at = |x: f64| (1.0 + 0.6 * (1.0 + x / 100.0)) / 1.6;
+        assert!(ratio > at(3.0) - 1e-6 && ratio < at(36.0) + 1e-6, "{ratio}");
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_answers_on_any_system() {

@@ -858,7 +858,9 @@ its Glory is left out that time (the rotation says how often), and the
 filler is used while one builds it. Withered: Withering Presence keeps
 Withered stacks on the enemy (5% increased Damage over Time taken each:
 its duration over how often it Withers, at most 10) while "# of Withered
-Stacks" is empty; a number typed there wins. The Configuration window lists them at the
+Stacks" is empty; a number typed there wins. Grim Bargain: "Skills count as
+consuming X% more Darkness" makes an Ambushing hit's Darkness count that
+much more (its Darkness regeneration after a crit isn't counted). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
