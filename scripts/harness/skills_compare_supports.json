@@ -1,0 +1,19 @@
+{
+  "about": "The Skills window's Compare supports opens the build optimizer on its Support gems tab, for the group picked in the Skills window; the Skills window no longer lists support gems itself.",
+  "needs": ["pob"],
+  "steps": [
+    "skills",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "skills"}},
+    {"expect_gone": "Losses too"},
+    {"expect_state": {"path": "/gems/open", "equals": false}},
+    {"click": "Compare supports"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "optimizer"}},
+    {"expect_state": {"path": "/optimizer/page", "equals": "supports"}},
+    {"expect_state": {"path": "/gems/group", "exists": true}},
+    {"expect_state": {"path": "/gems/considered", "exists": true}},
+    {"expect": "Losses too"},
+    {"shot": "compare-supports.png"}
+  ]
+}

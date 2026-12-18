@@ -7,7 +7,7 @@
   "steps": [
     "optimizer",
     {"wait": "ready"},
-    {"click": "Support gems"},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
     {"click": "Passives"},
     {"click": {"label": "Rares", "role": "CheckBox", "exact": true}},
     {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},

@@ -395,7 +395,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills and support gems (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer (PoB), Trade for items (PoB),
+windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer and support gems (PoB), Trade for items (PoB),
 Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -855,7 +855,7 @@ now. A patch never changes PoB's files, and it steps aside by itself: a
 line PoB reads is PoB's, and once PoB reads a patch's lines itself the
 whole patch stops.
 
-**Skills (PoB's Skills tab):** "Skills and support gems (PoB)" in the menu button's list
+**Skills (PoB's Skills tab):** "Skills (PoB)" in the menu button's list
 or the tray opens Path of Building's Skills tab for the character you're
 playing, laid out like the game's own skill menu: each socket group is a
 row in the game's art, the skill gem in its socket and its supports in
@@ -868,8 +868,9 @@ it (or start a new group with it), change a gem's level or quality with
 remove a group. Each change is a plan: every PoB number in the app
 (price checks, Character, Calcs, support gems...) shows it at once, until
 you "Save plan" into the build or "Drop plan"; Undo and Redo step
-through it. Groups an item gives can't be changed, as in PoB. Beside the
-groups are the support gems for the group picked (below). Each gem shows
+through it. Groups an item gives can't be changed, as in PoB. "Compare
+supports" on an open group opens the build optimizer's Support gems tab
+for that group's skill (below). Each gem shows
 its picture from the game's files (taken once into the cache, as the
 item pictures are); the support list and the optimizer's results show
 them too. "Damage" is the picked skill's own (PoB's Full DPS only while
@@ -947,8 +948,10 @@ that code to pobb.in or poe.ninja, as PoB's own Share does, and gives the
 link: the build is public there, and nothing is sent until you press it.
 Optional hotkey: `build_hotkey`.
 
-**Build optimizer:** "Build optimizer (PoB)" in the menu button's list or
-the tray lets Path of Building search your character's build for the
+**Build optimizer:** "Build optimizer and support gems (PoB)" in the menu
+button's list or the tray opens a window with two tabs: "Optimize build"
+(this) and "Support gems" (the skill gem planner, below). "Optimize build"
+lets Path of Building search your character's build for the
 changes that give the most of what you pick: the skill's damage, defence
 (EHP), both, or any stat PoB counts (Poison DPS, Bleed DPS, Armour...;
 poison and the like are offered even before the build has any), or
@@ -1059,9 +1062,13 @@ key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
 Building installed and a saved build.
 
-**Support gems (the skill gem planner):** beside the Skills window's
-groups, how each support gem would change the skill of the group picked,
-by Path of Building's own calculation on your PoB build. It lists your skill's supports with what
+**Support gems (the skill gem planner):** the build optimizer's second
+tab (or "Compare supports" on a group in the Skills window): how each
+support gem would change one skill, by Path of Building's own calculation
+on your PoB build. "Supports for" picks the skill (any group's; it
+doesn't change the skill the rest of the app's numbers are for), the main
+skill at first. Where a search ranks the whole build over minutes, this
+ranks one skill's supports in seconds. It lists your skill's supports with what
 each adds now (the least one marked: the first to swap out), then every
 support gem that can support the skill, best first, each tried in place
 of each of your supports and in a socket of its own: put "where each does
@@ -1076,7 +1083,9 @@ Poison I to III...; Path of Building still knows them) and gems that only
 lose are hidden unless ticked. Hover a row for its tags, where else it was tried, and
 PoB's full comparison. Trying gems changes nothing; "Put in" on a row
 puts that gem where it was tried (in place of a support, or added to the
-group) as a plan, like any change in the Skills window.
+group) as a plan, like any change in the Skills window; Save plan and
+Drop plan show at the tab's top. A skill an item grants can be ranked but
+nothing put in (PoB doesn't let its gems be changed).
 `poe2-pricer gems` lists the same from the command line (`--by PoisonDPS`,
 `--all`). Needs Path of Building installed and a saved build.
 
@@ -1309,7 +1318,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
 | `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
-| `gems_rank` | `""` | What the Skills window's support gems rank by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
+| `gems_rank` | `""` | What the build optimizer's Support gems tab ranks by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
 | `trader_weights` | `"FullDPS:1, TotalEHP:0.5"` | What the Trader's searches and scores weigh: Path of Building's stats, each 0 to 1 ("Search weights..." in its window) |
 | `trader_listings` | `20` | Listings the Trader fetches for a slot, 1 to 100 |

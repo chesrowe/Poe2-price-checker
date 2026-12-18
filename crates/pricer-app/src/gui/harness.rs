@@ -222,7 +222,7 @@ pub enum Step {
     Menu,
     /// The Next passives window, drawn in the panel.
     Passives,
-    /// The Support gems window, drawn in the panel.
+    /// The build optimizer on its Support gems tab, drawn in the panel.
     Gems,
     /// The Character window, drawn in the panel.
     Sheet,
@@ -1273,11 +1273,12 @@ impl Harness {
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
-            // The support gems are beside the Skills window's groups.
+            // The support gems are the build optimizer's second tab.
             Step::Gems => {
-                app.skills.open = true;
+                app.optimizer.open = true;
+                app.optimizer.page = super::optimizer::Page::Supports;
                 app.gems.open = true;
-                app.open = Some(Open::new(0, None, Content::Skills, self.anchor()));
+                app.open = Some(Open::new(0, None, Content::Optimizer, self.anchor()));
                 self.stale = AFTER_INPUT_FRAMES;
                 self.next("");
             }
@@ -2133,11 +2134,11 @@ fn ready(app: &App) -> bool {
         Content::Calcs => app.calcs.settled(),
         Content::Rotation => app.rotation.settled(),
         Content::PobConfig => app.pob_config.settled(),
-        Content::Skills => app.skills.settled() && app.gems.settled(),
+        Content::Skills => app.skills.settled(),
         Content::Items => app.items.settled(),
         Content::Tree => app.pob_tree.settled(),
         Content::Build => app.build_win.settled(),
-        Content::Optimizer => app.optimizer.settled(),
+        Content::Optimizer => app.optimizer.settled() && app.gems.settled(),
         Content::Settings | Content::Error { .. } | Content::Notice { .. } => true,
     }
 }

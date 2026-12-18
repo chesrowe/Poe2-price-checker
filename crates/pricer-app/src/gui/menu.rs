@@ -87,11 +87,11 @@ impl Entry {
             Entry::Calcs => "Calcs (PoB)",
             Entry::Rotation => "Skill rotation (PoB)",
             Entry::PobConfig => "Configuration (PoB)",
-            Entry::Skills => "Skills and support gems (PoB)",
+            Entry::Skills => "Skills (PoB)",
             Entry::Items => "Items (PoB)",
             Entry::Tree => "Passive tree and next passives (PoB)",
             Entry::Build => "Build (PoB)",
-            Entry::Optimizer => "Build optimizer (PoB)",
+            Entry::Optimizer => "Build optimizer and support gems (PoB)",
             Entry::Trader => "Trade for items (PoB)",
             Entry::Craft => "Crafting simulator",
             Entry::Settings => "Settings",
@@ -115,7 +115,8 @@ impl Entry {
             }
             Entry::Optimizer => {
                 "Let Path of Building search support gems, uniques and passives for the \
-                 most damage, defence or any of its stats; it runs in the background"
+                 most damage, defence or any of its stats (it runs in the background), or \
+                 rank every support gem for one skill in its Support gems tab"
             }
             Entry::Build => {
                 "The build's notes, Path of Building's build code, and a pobb.in or \
@@ -128,8 +129,8 @@ impl Entry {
             }
             Entry::Skills => {
                 "Path of Building's Skills tab for the character you're playing: \
-                 add, level and turn off gems, as a plan, and how each support gem \
-                 would change the skill"
+                 add, level and turn off gems, as a plan (Compare supports ranks a \
+                 group's support gems in the build optimizer)"
             }
             Entry::PobConfig => {
                 "Path of Building's Configuration for the character you're playing: \
