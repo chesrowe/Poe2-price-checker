@@ -334,6 +334,17 @@ pub fn with_required(query: &Value, required: &[Required]) -> Value {
     q
 }
 
+/// The query asking only for listings up to `max` exalted (the site's
+/// "Exalted Orb Equivalent": no currency named, so a listing in divines
+/// counts by its worth, not left out), as PoB's Trader's "Max Price" sets
+/// it. Any price filter it had is replaced.
+pub fn with_max_price(query: &Value, max: f64) -> Value {
+    let mut q = query.clone();
+    // Indexing a missing key on a JSON null makes the object on the way.
+    q["filters"]["trade_filters"]["filters"]["price"] = json!({ "max": max });
+    q
+}
+
 /// The weighted mods an anonymous search starts with: the site refuses a
 /// search too complex for one not logged in ("Query is too complex"; PoB
 /// counts on a logged-in user's room, 22 mods were refused on 2026-12-16).
@@ -1048,6 +1059,36 @@ mod tests {
             1,
             "{:?}",
             sorted(&list, SortBy::ValuePerPrice, Some(&rates))
+        );
+    }
+    #[test]
+    fn a_max_price_goes_in_the_trade_filters_and_keeps_the_rest() {
+        let query = json!({
+            "status": { "option": "securable" },
+            "stats": [{ "type": "weight", "filters": [{ "id": "explicit.a" }] }],
+            "filters": { "type_filters": { "filters": { "category": { "option": "weapon.dagger" } } } },
+        });
+        let q = with_max_price(&query, 50.0);
+        assert_eq!(
+            q["filters"]["trade_filters"]["filters"]["price"],
+            json!({ "max": 50.0 })
+        );
+        assert_eq!(
+            q["filters"]["type_filters"],
+            query["filters"]["type_filters"]
+        );
+        assert_eq!(q["stats"], query["stats"]);
+        // Again: replaced, not added to.
+        let again = with_max_price(&q, 20.0);
+        assert_eq!(
+            again["filters"]["trade_filters"]["filters"]["price"]["max"],
+            20.0
+        );
+        // A query with no filters at all gets them made.
+        let bare = with_max_price(&json!({ "stats": [] }), 5.0);
+        assert_eq!(
+            bare["filters"]["trade_filters"]["filters"]["price"]["max"],
+            5.0
         );
     }
 }

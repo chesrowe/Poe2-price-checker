@@ -1251,8 +1251,19 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       a search left to finish says "Finished" and the round it ended on;
       the step numbers add up to the whole gain; untick a unique, put the
       rest in plan, and the Character window shows the build without it.
-- [ ] (Harness, `optimizer_rares`) A search of rares alone on the fixture
-      build lists a rare with its mods, lit in its slot; its card's "Find
+- [ ] (Harness, `optimizer_buy_rares`) A search of rares alone on the
+      fixture build, buying (the default): PoB's weighted search goes to
+      the stand-in once a slot, its listings are fetched and tried, and
+      the search ends by itself with a note on each slot's listings.
+      Needs PoB.
+- [ ] On your own character, signed in with trade access: a search of
+      rares alone, buying. It takes about a minute, not minutes a slot;
+      each rare bought says its price and seller, "Open on trade site"
+      opens that listing, a budget leaves out dearer ones, and "Put in
+      plan" gives the DPS the search said. Signed out, it says the trade
+      site needs the sign-in and buys none.
+- [ ] (Harness, `optimizer_rares`) A search of crafted rares alone on the
+      fixture build ("craft from bases") lists a rare with its mods, lit in its slot; its card's "Find
       similar on trade" sends the panel's search at once, and "Open on
       trade site" opens it. Needs PoB.
 - [ ] On your own character: a search of rares alone. Each rare's mods

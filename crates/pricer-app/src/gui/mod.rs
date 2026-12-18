@@ -71,6 +71,9 @@ use worker::{Anchor, ToUi, Worker};
 const PLAN: u64 = crate::pob_calc::TRADER | 1 << 59;
 
 const PANEL_ROOM: f32 = 4000.0;
+/// The name the build optimizer's "Open on trade site" goes by, where the
+/// Trader's go by their slot: the listing's page comes back to it.
+const OPTIMIZER_LISTING: &str = "(build optimizer)";
 /// Where the idle panel waits.
 const IDLE_POS: i32 = -32_000;
 
@@ -963,6 +966,10 @@ impl App {
             } => self.market.answered_for(tab, made_for, result),
             ToUi::TraderFound { id, result } => self.trader.found(id, result.map(|f| *f)),
             ToUi::TraderStats(result) => self.trader.stats_answered(result),
+            ToUi::TraderListingPage { slot, result } if slot == OPTIMIZER_LISTING => match result {
+                Ok(url) => self.market_use(market::MarketUse::Open(url)),
+                Err(e) => self.optimizer.open_failed = Some(e),
+            },
             ToUi::TraderListingPage { slot, result } => {
                 if let Some(url) = self.trader.listing_page(&slot, result) {
                     self.market_use(market::MarketUse::Open(url));
@@ -3320,7 +3327,32 @@ impl App {
         self.rotation
             .set_store(crate::rotation::store(&self.paths.cache_dir));
         self.optimizer.rotation = self.pob.path().and_then(|p| self.rotation.picked_for(p));
-        if let Some(ask) = self.optimizer.take_start() {
+        if let Some(mut ask) = self.optimizer.take_start() {
+            // Bought rares: priced in the unique prices' currency (else the
+            // display one), under the same budget, searched for listings of
+            // the status the price checks use.
+            if ask.currency.is_empty() {
+                ask.currency = config.display_currency.clone();
+            }
+            ask.trade_status = crate::trader::status_of(config.listing_status).to_owned();
+            let trade: Option<Box<crate::pob_calc::RareSearch<'static>>> = (ask.rares
+                && ask.rares_from == pricer_core::optimize::RareSource::Trade)
+                .then(|| {
+                    let shop = self.worker.rare_shop(
+                        &config,
+                        ask.currency.clone(),
+                        (ask.budget > 0.0).then_some(ask.budget),
+                    );
+                    let search: Box<crate::pob_calc::RareSearch<'static>> =
+                        Box::new(move |query: &serde_json::Value| match &shop {
+                            Ok(shop) => shop.search(query),
+                            Err(e) => Err(crate::pob_calc::RareSearchError {
+                                message: e.clone(),
+                                again: false,
+                            }),
+                        });
+                    search
+                });
             match (
                 self.pob.path().map(std::path::Path::to_owned),
                 &self.optimizer_run,
@@ -3334,6 +3366,7 @@ impl App {
                         path.clone(),
                         config.pob_skill.clone(),
                         ask,
+                        trade,
                         move || waker.request_repaint(),
                     ));
                     self.optimizer.started(path, whose);
@@ -3348,6 +3381,12 @@ impl App {
         }
         if self.optimizer.take_prices_ask() {
             self.worker.unique_prices();
+        }
+        if let Some(listing) = self.optimizer.take_open_listing() {
+            // The Trader's way to a listing's page (one anonymous search
+            // narrowed to it); the answer comes back under this name.
+            self.worker
+                .trader_listing_page(OPTIMIZER_LISTING.to_owned(), listing);
         }
         if let Some(check) = self.optimizer.take_price_check() {
             // Its search is sent at once (a rare's waits for Search by

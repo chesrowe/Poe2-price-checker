@@ -962,7 +962,16 @@ rotation's own pack and can be changed for the search (above 1, it's the
 whole pack's DPS; `--pack N` from the command line). Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
-database for each slot, a weapon only of the kind you hold), rares (for
+database for each slot, a weapon only of the kind you hold), rares
+(bought on the trade site by default: for each slot, Path of Building's
+own weighted search for your goal, as the Trader's "Find best" makes it,
+is sent once a search with the GGG sign-in (Settings > Path of Building
+import, with trade access) and its listings are tried in your build; the
+best one that keeps your rules is listed as "Buy ... for <slot>" with its
+asking price and seller, and "Open on trade site" opens that listing; a
+unique budget, when set, caps them too; a note says when a slot's
+listings did no better and which rule they broke. "Rares: craft from
+bases" under the kinds makes them instead, which is slower: for
 each slot a rare made on the base you wear and the best base of each sort
 your level can wear (every ring, amulet and belt base, for their
 implicits; a weapon of the kind you hold), filled one mod at a time with
@@ -1249,7 +1258,7 @@ poe2-pricer passives                    # where to spend the next passive points
 poe2-pricer gems                        # the skill gem planner: supports ranked by PoB's numbers
 poe2-pricer pob-import                  # import your character into the PoB build (Windows; signs in once)
 poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
-poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques, rares and passives (--only rares: one kind)
+poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques, rares (bought; --craft-rares to make them) and passives (--only rares: one kind)
 poe2-pricer optimize --goal rotation              # ... for the skill rotation's DPS (--rotation <name> for another)
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # uniques up to 50 ex each; a passive always had
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)

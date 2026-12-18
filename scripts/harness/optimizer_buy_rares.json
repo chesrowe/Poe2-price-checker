@@ -1,0 +1,32 @@
+{
+  "about": "The build optimizer buying rares (the default) on the fixture build, rares alone: each slot's search is PoB's weighted one (the Trader's), sent to the stand-in trade site once a slot (each answered with ids of its own), its listings fetched and tried in the build; the stand-in's crossbows beat the one worn, so one is bought, with its seller and asking price, and \"Open on trade site\" opens that listing's search; the search ends by itself.",
+  "needs": ["pob"],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"mock": {"forget": true}},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Uniques", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Passives", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/rares", "equals": true}},
+    {"expect_state": {"path": "/optimizer/rares_from", "equals": "trade"}},
+    {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/running", "equals": false}},
+    {"expect_state": {"path": "/optimizer/notes/0", "contains": "listing"}},
+    {"expect_requests": {"method": "POST", "path": "/search", "min": 1}},
+    {"expect_requests": {"method": "GET", "path": "/fetch", "min": 1}},
+    {"expect_state": {"path": "/optimizer/moves/0/kind", "equals": "rare"}},
+    {"expect_state": {"path": "/optimizer/moves/0/text", "contains": "Buy Mock"}},
+    {"expect_state": {"path": "/optimizer/moves/0/seller", "exists": true}},
+    {"expect_state": {"path": "/optimizer/moves/0/asking", "exists": true}},
+    {"shot": "optimizer-buy-rares.png"},
+    {"click": {"label": "Open on trade site", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"expect_opened": "/trade2/search/poe2/"}
+  ]
+}

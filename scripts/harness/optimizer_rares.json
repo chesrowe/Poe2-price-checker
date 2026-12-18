@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer's rares: a search of rares alone on the fixture build, stopped at its first; the rare listed with its mods and lit in its slot; its card opened (mods all ticked), Find similar on trade searching at once (no Search press, though a rare waits for it by default), and Open on trade site opening the site's search.",
+  "about": "The build optimizer's crafted rares (\"craft from bases\" picked; buying is the default): a search of rares alone on the fixture build, stopped at its first; the rare listed with its mods and lit in its slot; its card opened (mods all ticked), Find similar on trade searching at once (no Search press, though a rare waits for it by default), and Open on trade site opening the site's search.",
   "needs": ["pob"],
   "steps": [
     "optimizer",
@@ -13,6 +13,10 @@
     {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
     {"click": {"label": "Passives", "role": "CheckBox", "exact": true}},
     {"expect_state": {"path": "/optimizer/rares", "equals": true}},
+    {"expect_state": {"path": "/optimizer/rares_from", "equals": "trade"}},
+    {"click": {"label": "craft from bases", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/rares_from", "equals": "craft"}},
     {"expect_state": {"path": "/optimizer/items", "equals": false}},
     {"expect_state": {"path": "/optimizer/passives", "equals": false}},
     {"click": {"label": "Find improvements", "role": "Button", "exact": true}},

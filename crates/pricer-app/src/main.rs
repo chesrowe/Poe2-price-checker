@@ -419,6 +419,12 @@ enum Command {
         /// Try no rare items.
         #[arg(long)]
         no_rares: bool,
+        /// Make the rares from their bases' mods instead of buying them
+        /// (by default each slot's rares are listings on the trade site,
+        /// found by PoB's own weighted search: that needs the GGG sign-in
+        /// with trade access, as the Trader does).
+        #[arg(long)]
+        craft_rares: bool,
         /// Try only these kinds of change (repeat for more): gems, uniques,
         /// rares, anoints, jewels, socketables, flasks, passives.
         #[arg(long, value_name = "KIND", value_parser = ["gems", "uniques", "rares", "anoints", "jewels", "socketables", "flasks", "passives"])]
@@ -905,6 +911,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             no_socketables,
             no_flasks,
             no_rares,
+            craft_rares,
             only,
             points,
             respec,
@@ -931,6 +938,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 gems: !no_gems && kind("gems"),
                 items: !no_items && kind("uniques"),
                 rares: !no_rares && kind("rares"),
+                rares_from: if craft_rares {
+                    pricer_core::optimize::RareSource::Craft
+                } else {
+                    pricer_core::optimize::RareSource::Trade
+                },
                 anoints: !no_anoints && kind("anoints"),
                 jewels: !no_jewels && kind("jewels"),
                 socketables: !no_socketables && kind("socketables"),
