@@ -51,6 +51,16 @@ pub struct RotationWindow {
     kept: Kept,
     /// The name box's text while it's being typed in.
     name_edit: String,
+    /// A text box (the name box) has the keyboard focus. The window is
+    /// made not to take the keyboard from the game, so the app reads this
+    /// each frame and hands the window the keyboard only while it's true,
+    /// as the optimizer and the other PoB windows with a box to type in do.
+    /// Without it, a click in the name box focused it in egui but Windows
+    /// still sent every key to the game: the box couldn't be typed in.
+    pub typing: bool,
+    /// Whether the window has the keyboard now (`keyboard_while_typing`'s
+    /// note of what it last did, so it activates a window only on a change).
+    pub keyboard: bool,
 }
 
 impl RotationWindow {
@@ -70,6 +80,8 @@ impl RotationWindow {
             store: None,
             kept: Kept::default(),
             name_edit: String::new(),
+            typing: false,
+            keyboard: false,
         }
     }
 
@@ -220,6 +232,7 @@ impl RotationWindow {
             "wait": self.rotation.wait,
             "no_triggers": self.rotation.no_triggers,
             "pack": self.rotation.pack(),
+            "typing": self.typing,
         });
         match &self.info {
             Some(Ok(w)) => {
@@ -258,7 +271,8 @@ pub fn window(ctx: &egui::Context, r: &mut RotationWindow) -> Option<super::titl
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
-        // The game keeps the keyboard: nothing here is typed.
+        // The game keeps the keyboard, but while the name box is typed in
+        // (`typing`, acted on by the app's `keyboard_while_typing`).
         .with_active(false)
         .with_inner_size([640.0, 620.0])
         .with_min_inner_size(MIN_SIZE);
@@ -277,6 +291,7 @@ pub fn window(ctx: &egui::Context, r: &mut RotationWindow) -> Option<super::titl
                     super::look::across(ui, |ui| contents(ui, r, f32::INFINITY))
                 });
                 super::title_bar::resize_edges(ui);
+                r.typing = ui.ctx().text_edit_focused();
             },
         )
     });
