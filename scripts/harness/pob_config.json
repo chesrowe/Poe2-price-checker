@@ -1,5 +1,5 @@
 {
-  "about": "The Configuration window on the fixture build: PoB's options by section as it shows them, found by PoB's search; ticking 'Is the enemy Blinded?' while a plan is open joins the plan (the fixture is never saved), a Custom Modifiers line joins the plan too (PoB reads it), and dropping the plan takes them back off.",
+  "about": "The Configuration window on the fixture build: PoB's options by section as it shows them (less the PoE1-only buffs and conditions PoE2 has nothing to give), found by PoB's search; ticking 'Is the enemy Blinded?' while a plan is open joins the plan (the fixture is never saved), a Custom Modifiers line joins the plan too (PoB reads it), and dropping the plan takes them back off.",
   "needs": ["pob"],
   "steps": [
     "pob_config",
@@ -12,6 +12,11 @@
     {"expect_state": {"path": "/pob_config/error", "exists": false}},
     {"expect_state": {"path": "/pob_config/planned", "equals": true}},
     {"expect_state": {"path": "/pob_config/sections/For Effective DPS/conditionEnemyBlinded", "equals": "off"}},
+    {"expect_state": {"path": "/pob_config/sections/When In Combat/buffOnslaught", "exists": true}},
+    {"expect_state": {"path": "/pob_config/sections/When In Combat/buffChaoticMight", "exists": false}},
+    {"expect_state": {"path": "/pob_config/sections/When In Combat/buffAdrenaline", "exists": false}},
+    {"expect_state": {"path": "/pob_config/sections/For Effective DPS/conditionEnemyUnnerved", "exists": false}},
+    {"expect_state": {"path": "/pob_config/sections/For Effective DPS/conditionEnemyCoveredInAsh", "exists": false}},
     {"shot": "pob-config.png"},
     {"click": {"role": "TextInput"}},
     {"type": "blind"},
