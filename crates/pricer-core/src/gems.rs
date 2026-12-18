@@ -130,8 +130,14 @@ pub struct Outcome {
 pub const ROTATION_DPS: &str = "RotationDPS";
 
 /// How many of the most promising gems are worked out again over the
-/// whole rotation (each takes PoB a second or so).
-pub const ROTATION_SHORTLIST: usize = 12;
+/// whole rotation (each takes PoB a second or so). 30, not 12: the
+/// promise is a gem's change to the skill alone, and the rotation values
+/// some gems far above it. On Ches's build Acute Affliction is 9th best
+/// over the rotation (+35%) but only 26th by promise (+19% Poison DPS:
+/// its faster poisons count for more once the rotation's stacks and
+/// durations play out), so with 12 (or 20) it read 0. 30 holds the ten
+/// best there; the 18 more cost PoB about a minute in the background.
+pub const ROTATION_SHORTLIST: usize = 30;
 
 /// A support gem put in a place of a skill group, for PoB to work out
 /// something with it there (`ops.rotation`'s `with`).
@@ -168,14 +174,31 @@ impl GemsInfo {
     /// of the skill's damage (the most of its damage or any of those stats
     /// now): a stat from nothing (Ignite DPS on a poison skill) promises
     /// only what it adds, not its value as a percent.
+    ///
+    /// The skill's own damage counts in that "most" only when it is per
+    /// second too. For a skill PoB tells by its average hit (Viper Strike:
+    /// CombinedAvg), the hit is a different unit: dividing a Poison DPS gain
+    /// by it made +35% Poison DPS look like +11% (build-math audit), and the
+    /// skill's own change is already counted, unit-free, by `dps_pct`.
     fn damage_promise(&self, o: &Outcome) -> f64 {
         let is_dps = |stat: &str| stat.contains("DPS") || stat.contains("Dot");
+        // PoB's per-hit headline stats (driver.lua's DPS_STATS); any other,
+        // or none named, is per second.
+        let per_hit = matches!(
+            self.build.dps_stat.as_deref(),
+            Some("CombinedAvg" | "AverageDamage")
+        );
+        let own = if per_hit {
+            0.0
+        } else {
+            self.build.dps.unwrap_or(0.0)
+        };
         let whole = self
             .stat_base
             .iter()
             .filter(|(stat, _)| is_dps(stat))
             .map(|(_, v)| *v)
-            .fold(self.build.dps.unwrap_or(0.0), f64::max);
+            .fold(own, f64::max);
         let mut best = self.dps_pct(o).unwrap_or(f64::NEG_INFINITY);
         if whole <= 0.0 {
             return best;
@@ -533,6 +556,33 @@ mod tests {
     /// place emptied) isn't a percent: 40 Ignite DPS from nothing promises
     /// less than +100 Poison DPS on a 1,000 DPS skill (Ches's build: fire
     /// gems in Brutality II's place crowded out Deadly Poison II).
+    /// Viper Strike's damage is told per hit (CombinedAvg, 1,179 on
+    /// Ches's build) while Poison DPS is per second (364). A poison gem's
+    /// gain on Poison DPS was divided by the per-hit number, so +35% Poison
+    /// DPS promised under 11% and lost its place on the shortlist to a gem
+    /// adding 15% to the hit (build-math audit: Acute Affliction, +35% to the
+    /// rotation, was never worked out). Per-second stats are measured
+    /// against per-second stats.
+    #[test]
+    fn a_per_second_gain_isnt_measured_against_a_per_hit_number() {
+        let i: GemsInfo = serde_json::from_value(serde_json::json!({
+            "ok": true, "dps": 1179.0, "dps_stat": "CombinedAvg",
+            "group": 1, "new_socket": 4,
+            "supports": [],
+            "candidates": [
+                {"name": "Heavy Hit", "tries": [{"target": 2, "dps_after": 1356.0,
+                  "stats_after": {"PoisonDPS": 382.0}}]},
+                {"name": "Acute Affliction", "tries": [{"target": 2, "dps_after": 1179.0,
+                  "stats_after": {"PoisonDPS": 491.0}}]}
+            ],
+            "stat_list": [{"stat": "PoisonDPS", "label": "Poison DPS"}],
+            "stat_base": {"PoisonDPS": 364.0}
+        }))
+        .unwrap();
+        assert_eq!(i.build.dps_stat.as_deref(), Some("CombinedAvg"));
+        assert_eq!(i.rotation_shortlist(1), vec![(1, 0)]);
+    }
+
     #[test]
     fn a_stat_from_nothing_promises_by_its_share_of_the_damage() {
         let i: GemsInfo = serde_json::from_value(serde_json::json!({

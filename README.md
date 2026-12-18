@@ -776,7 +776,12 @@ enemy Hindered, Blinded, Maimed, Opening Blow... until the next attack,
 for some seconds, or from the next attack on). Path of Building works
 out each use under the conditions on at that moment, and whether the
 enemy is Poisoned then (or always, or never); Viper's Bite turns
-poisons Necrotic. The result shows what each step was used under. The rotation is then
+poisons Necrotic. Ambushing, Stealth, Stealth broken recently, "a
+Damaging Ailment inflicted in the past 8 seconds" and Necrotic poisons
+are the rotation's to decide: each step is worked out with them off unless
+the step or an earlier one turns them on, whatever your build's
+Configuration has ticked (other conditions, such as enemy Maimed, stay as
+the build has them). The result shows what each step was used under. The rotation is then
 played out over time: cooldowns (while one runs, the last step's skill is
 used, or one you pick, or nothing), the poison limit (the strongest
 count), Necrotic Poison (no limit), poisons re-inflicted as Necrotic when
@@ -855,8 +860,9 @@ through it. Groups an item gives can't be changed, as in PoB. Beside the
 groups are the support gems for the group picked (below). Each gem shows
 its picture from the game's files (taken once into the cache, as the
 item pictures are); the support list and the optimizer's results show
-them too. When your Skill rotation uses the skill picked, "Rank by" also
-offers "Skill rotation DPS": the 12 gems that add most to the skill itself
+them too. "Damage" is the picked skill's own (PoB's Full DPS only while
+that skill's group counts in Full DPS). When your Skill rotation uses the skill picked, "Rank by" also
+offers "Skill rotation DPS": the 30 gems that add most to the skill itself
 are each worked out again over the whole rotation (your supports now
 too, turned off one at a time), so a gem is judged by what it does for
 the rotation (`poe2-pricer gems --by RotationDPS`). Optional hotkey:
@@ -950,7 +956,10 @@ to" and set a price to try only uniques poe.ninja prices at that or less
 find a passive by words in its name or text ("movement speed stealth") and
 add it; the search never refunds it, and takes it first (with the way to
 it) if it isn't allocated yet, whatever it adds. The list is kept for each
-build, and the budget too (`<cache>/pob-calc/optimizer.json`). "Show on
+build, and the budget too (`<cache>/pob-calc/optimizer.json`), with the
+currency it was set in: after a change of display currency it is
+converted (50 ex reads as its worth in divines), or turned off if
+nothing converts it. "Show on
 tree" opens the passive tree window with the search's tree in place of
 your build's: passives to take ringed in green, to refund in red, and
 listed by name above it, to copy in game with the window beside the game's

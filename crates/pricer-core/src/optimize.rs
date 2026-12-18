@@ -222,6 +222,11 @@ pub struct UniquePrices {
     /// How many of it one divine is worth, when known.
     pub per_divine: Option<f64>,
     pub prices: BTreeMap<String, f64>,
+    /// The rates the prices were converted by, to read a budget kept in
+    /// another currency ([`UniquePrices::budget_from`]). Not in a price
+    /// file (`--prices`): those convert divines only, by `per_divine`.
+    #[serde(skip)]
+    pub rates: Option<Rates>,
 }
 
 impl UniquePrices {
@@ -272,6 +277,37 @@ impl UniquePrices {
             currency,
             per_divine,
             prices,
+            rates: rates.cloned(),
+        }
+    }
+
+    /// A budget of `amount` `currency` in these prices' own currency.
+    /// The optimizer window keeps its budget between runs with the
+    /// currency it was set in, because the prices' currency follows the
+    /// display currency: a bare 50 set as exalted was read as 50 divines
+    /// once the display currency changed. `None` for the currency (a
+    /// budget kept before the currency was) is taken as the prices' own,
+    /// as it always was. `None` back when nothing converts it: better no
+    /// budget than a wrong one.
+    pub fn budget_from(&self, amount: f64, currency: Option<&str>) -> Option<f64> {
+        let Some(from) = currency else {
+            return Some(amount);
+        };
+        if from == self.currency {
+            return Some(amount);
+        }
+        // Conversion lives in Rates (CLAUDE.md: one source of truth).
+        if let Some(r) = &self.rates {
+            return Some(
+                r.from_primary(r.to_primary(amount, from)?, &self.currency)?
+                    .amount,
+            );
+        }
+        // A price file has no rates, only how many of its currency a
+        // divine is worth.
+        match self.per_divine {
+            Some(d) if d > 0.0 && from == BIG_CURRENCY => Some(amount * d),
+            _ => None,
         }
     }
 
@@ -621,6 +657,42 @@ mod tests {
         assert_eq!(p.per_divine, Some(100.0));
         assert_eq!(p.show(9.0), "9 ex");
         assert_eq!(p.show(25000.0), "250 div");
+    }
+
+    /// The window keeps its unique budget between runs. A budget of 50
+    /// set while prices came in exalted must still mean 50 exalted once
+    /// they come in divines (the display currency changed): read as a
+    /// bare number it became 50 divines, letting through uniques worth
+    /// 400 times as much (build-math audit).
+    #[test]
+    fn a_kept_budget_keeps_its_currency() {
+        let rates: crate::ninja::ExchangeOverview = serde_json::from_str(
+            r#"{"core": {"primary": "divine", "secondary": "exalted", "items": [],
+                         "rates": {"exalted": 400}},
+                "lines": [], "items": []}"#,
+        )
+        .unwrap();
+        let rates = Rates::from_overview(&rates).unwrap();
+        let p = UniquePrices::from_overviews(&[], Some(&rates), "divine");
+        assert_eq!(p.currency, "divine");
+        let close = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-9);
+        // 50 exalted, in the prices' divines.
+        assert!(close(p.budget_from(50.0, Some("exalted")), 0.125));
+        // Already in the prices' currency, or kept before the currency was
+        // (taken as the prices' own, as it always was).
+        assert!(close(p.budget_from(2.0, Some("divine")), 2.0));
+        assert!(close(p.budget_from(2.0, None), 2.0));
+        // A currency nothing converts: no budget rather than a wrong one.
+        assert_eq!(p.budget_from(5.0, Some("mirror")), None);
+        // Prices read from a file (no rates): only divines convert, by
+        // per_divine.
+        let file = UniquePrices {
+            currency: "exalted".into(),
+            per_divine: Some(400.0),
+            ..UniquePrices::default()
+        };
+        assert!(close(file.budget_from(0.5, Some("divine")), 200.0));
+        assert_eq!(file.budget_from(5.0, Some("chaos")), None);
     }
 
     #[test]

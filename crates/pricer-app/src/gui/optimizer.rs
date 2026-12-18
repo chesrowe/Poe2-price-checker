@@ -42,8 +42,14 @@ pub const MIN_SIZE: [f32; 2] = [420.0, 360.0];
 pub struct Kept {
     /// Node ids, by the build file's path.
     pub always: BTreeMap<String, Vec<u32>>,
-    /// The most a unique may cost (none: any).
+    /// The most a unique may cost (none: any), in `budget_currency`.
     pub budget: Option<f64>,
+    /// The trade site's id of the currency the budget was set in. Kept
+    /// because poe.ninja's prices come in the display currency, which can
+    /// change between runs: a bare number set as 50 exalted was read as 50
+    /// divines after a switch (build-math audit). None in files from before it,
+    /// read as whatever the prices come in, as they always were.
+    pub budget_currency: Option<String>,
 }
 
 impl Kept {
@@ -239,7 +245,37 @@ impl Optimizer {
 
     pub fn priced(&mut self, prices: Result<UniquePrices, String>) {
         self.prices_asked = false;
+        if let Ok(p) = &prices {
+            self.budget_to(p);
+        }
         self.prices = Some(prices);
+    }
+
+    /// The budget (`self.budget`, in `kept.budget_currency`) put in the
+    /// currency of prices just come: the window shows and asks for it in
+    /// theirs. A budget nothing converts is turned off, not kept as a
+    /// number that now means something else.
+    fn budget_to(&mut self, p: &UniquePrices) {
+        let from = self.kept.budget_currency.clone();
+        if from.as_deref() == Some(p.currency.as_str()) {
+            return;
+        }
+        if self.kept.budget.is_some() || from.is_some() {
+            match p.budget_from(self.budget, from.as_deref()) {
+                Some(v) => self.budget = v,
+                None => {
+                    tracing::warn!(
+                        from = ?from,
+                        to = %p.currency,
+                        "the optimizer's unique budget can't be converted: turned off"
+                    );
+                    self.budget_on = false;
+                }
+            }
+        }
+        self.kept.budget = self.budget_on.then_some(self.budget);
+        self.kept.budget_currency = Some(p.currency.clone());
+        self.keep();
     }
 
     fn priced_ok(&self) -> Option<&UniquePrices> {
@@ -634,6 +670,8 @@ fn unique_prices(ui: &mut Ui, o: &mut Optimizer) {
         );
         if was != (o.budget_on, o.budget) {
             o.kept.budget = o.budget_on.then_some(o.budget);
+            // Set in the currency the box shows (the prices', once come).
+            o.kept.budget_currency = Some(currency.clone());
             o.keep();
         }
         match &o.prices {
@@ -986,4 +1024,64 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     });
     super::look::separator(ui);
     results(ui, o, height);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A budget kept as 50 exalted, and prices that come in divines (the
+    /// display currency changed since): the window must ask for 50
+    /// exalted's worth of divines, not 50 divines (build-math audit).
+    #[test]
+    fn a_kept_budget_is_read_in_its_own_currency() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("optimizer.json");
+        Kept {
+            budget: Some(50.0),
+            budget_currency: Some("exalted".into()),
+            ..Kept::default()
+        }
+        .write(&path);
+        let mut o = Optimizer::new();
+        o.set_store(path.clone());
+        o.priced(Ok(UniquePrices {
+            currency: "divine".into(),
+            per_divine: Some(1.0),
+            ..UniquePrices::default()
+        }));
+        // A price file has no rates: exalted -> divine can't be converted,
+        // so the budget goes off rather than turning into 50 divines.
+        assert!(!o.budget_on);
+        assert_eq!(o.request().budget, 0.0);
+        let kept = Kept::read(&path);
+        assert_eq!(kept.budget, None);
+
+        // With rates, 50 exalted at 400 a divine is 0.125 divine.
+        Kept {
+            budget: Some(50.0),
+            budget_currency: Some("exalted".into()),
+            ..Kept::default()
+        }
+        .write(&path);
+        let rates: pricer_core::ninja::ExchangeOverview = serde_json::from_str(
+            r#"{"core": {"primary": "divine", "secondary": "exalted", "items": [],
+                         "rates": {"exalted": 400}},
+                "lines": [], "items": []}"#,
+        )
+        .unwrap();
+        let rates = pricer_core::price::Rates::from_overview(&rates).unwrap();
+        let mut o = Optimizer::new();
+        o.set_store(path.clone());
+        o.ask.items = true;
+        o.priced(Ok(UniquePrices::from_overviews(
+            &[],
+            Some(&rates),
+            "divine",
+        )));
+        assert!(o.budget_on);
+        assert!((o.request().budget - 0.125).abs() < 1e-9);
+        let kept = Kept::read(&path);
+        assert_eq!(kept.budget_currency.as_deref(), Some("divine"));
+    }
 }
