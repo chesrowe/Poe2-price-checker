@@ -2186,6 +2186,24 @@ local function patch_report(b)
 	return out
 end
 
+-- PoB's options that only Path of Exile 1 can make true. PoB-PoE2 grew out
+-- of PoB for PoE1 and still shows these to every build (they have no
+-- ifSkill/ifCond rule to hide them), yet nothing in PoE2 gives them: no
+-- line in PoB-PoE2's own data (uniques, mods, the 1.0 tree, skills) grants
+-- Chaotic Might, Adrenaline, Unnerve or Covered in Ash/Frost (checked
+-- against PoB 0.26.0; PoE2's "Adrenaline Vial" is a Sekhemas relic, not a
+-- buff in maps). Ticking one would only make the numbers wrong, so the
+-- window leaves them out, as Ches asked (2026-12-18). One already set is
+-- still listed (as "set but unused", like PoB's red options) so it can be
+-- cleared. Delirious stays: PoE2 has Delirium fog.
+local POE1_ONLY = {
+	buffChaoticMight = true,
+	buffAdrenaline = true,
+	conditionEnemyUnnerved = true,
+	conditionEnemyCoveredInAsh = true,
+	conditionEnemyCoveredInFrost = true,
+}
+
 function ops.config(req)
 	local b = build()
 	pick_main(b, main_asked(req))
@@ -2213,6 +2231,7 @@ function ops.config(req)
 			elseif control and control.shown == false then
 				shown = false
 			end
+			if POE1_ONLY[data.var] then shown = false end
 			local value = input[data.var]
 			local default = tab:GetDefaultState(data.var, type(value))
 			local hidden_set = value ~= nil and value ~= default and not shown

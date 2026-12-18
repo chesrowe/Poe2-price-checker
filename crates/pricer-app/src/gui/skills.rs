@@ -754,7 +754,10 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: 
             .show(ui, |ui| {
                 let mut all = None;
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Socket groups").strong());
+                    // "Skills", as the game's skill menu calls them: PoE2
+                    // gems aren't socketed in gear, so PoB's PoE1 name
+                    // "Socket groups" means nothing to a PoE2 player.
+                    ui.label(RichText::new("Skills").strong());
                     if ui
                         .small_button("Expand all")
                         .on_hover_text("Show every group's gems")

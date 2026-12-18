@@ -1,5 +1,5 @@
 {
-  "about": "The Skills window on the fixture build: PoB's socket groups and gems; a support found by name and added joins a plan (with no level or quality to set, as in PoE2) (the fixture is never saved), turning it off shows, and dropping the plan takes it back out.",
+  "about": "The Skills window on the fixture build: PoB's skill groups (headed Skills, as in PoE2, not PoE1's Socket groups) and gems; a support found by name and added joins a plan (with no level or quality to set, as in PoE2) (the fixture is never saved), turning it off shows, and dropping the plan takes it back out.",
   "needs": ["pob"],
   "steps": [
     "skills",
@@ -10,7 +10,8 @@
     {"expect_state": {"path": "/skills/groups/0/main", "equals": true}},
     {"expect_state": {"path": "/skills/groups/0/gems/0", "equals": "Fragmentation Rounds 20/0"}},
     {"expect_state": {"path": "/skills/groups/0/gems/1", "exists": false}},
-    {"expect_text": "Socket groups"},
+    {"expect_text": "Expand all"},
+    {"expect_no_text": "Socket groups"},
     {"shot": "skills.png"},
     {"click": {"role": "TextInput", "nth": 1}},
     {"type": "brutality i"},

@@ -3520,6 +3520,63 @@ mod tests {
         assert!((plain - base).abs() < 0.01, "{base} {plain}");
     }
 
+    /// The Configuration window leaves out PoB's options that only Path of
+    /// Exile 1 can make true (Chaotic Might, Adrenaline, Unnerve, Covered
+    /// in Ash or Frost): PoB-PoE2 shows them to every build, yet nothing in
+    /// PoE2 (gear, passives, skills) gives them. One set anyway (a build
+    /// from before, or a by-hand test) still shows, so it can be cleared.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_leaves_out_poe1_only_options() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let listed = |calc: &mut Calc| -> Vec<String> {
+            let info = calc.config(None).unwrap();
+            info.sections
+                .iter()
+                .flat_map(|s| s.options.iter().map(|o| o.var.clone()))
+                .collect()
+        };
+        let vars = listed(&mut calc);
+        for gone in POE1_ONLY_OPTIONS {
+            assert!(!vars.iter().any(|v| v == gone), "{gone} listed");
+        }
+        // PoE2's own buffs PoB shows the same way are still there.
+        for kept in [
+            "buffOnslaught",
+            "buffArcaneSurge",
+            "conditionEnemyIntimidated",
+        ] {
+            assert!(vars.iter().any(|v| v == kept), "{kept} missing");
+        }
+        // Set, it shows (as PoB's red "set but unused" options do).
+        calc.edit(
+            &Change::Config {
+                var: "buffChaoticMight".into(),
+                value: Some(json!(true)),
+            },
+            None,
+        )
+        .unwrap();
+        assert!(listed(&mut calc).iter().any(|v| v == "buffChaoticMight"));
+    }
+
+    /// PoB's options the Configuration window leaves out (driver.lua's
+    /// POE1_ONLY), as the test above checks them.
+    const POE1_ONLY_OPTIONS: [&str; 5] = [
+        "buffChaoticMight",
+        "buffAdrenaline",
+        "conditionEnemyUnnerved",
+        "conditionEnemyCoveredInAsh",
+        "conditionEnemyCoveredInFrost",
+    ];
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_stacks_necrotic_poison_with_the_patch() {
