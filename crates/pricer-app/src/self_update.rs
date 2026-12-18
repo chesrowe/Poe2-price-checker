@@ -264,7 +264,14 @@ mod tests {
             super::CHECK_EVERY,
             move || {
                 let on = *a.lock().unwrap();
-                (if on { "me@example.com".into() } else { String::new() }, true)
+                (
+                    if on {
+                        "me@example.com".into()
+                    } else {
+                        String::new()
+                    },
+                    true,
+                )
             },
             move |_| {
                 c.lock().unwrap().push(tokio::time::Instant::now() - start);

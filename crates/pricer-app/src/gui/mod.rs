@@ -4933,7 +4933,10 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        assert_eq!(restart_waits_for(&rows(None), false, false, false, false), None);
+        assert_eq!(
+            restart_waits_for(&rows(None), false, false, false, false),
+            None
+        );
         for entry in menu::Entry::ALL {
             assert_eq!(
                 restart_waits_for(&rows(Some(entry)), false, false, false, false),

@@ -416,3 +416,55 @@ async fn a_refusal_at_the_handshake_says_what_the_site_said() {
         e => panic!("{e:?}"),
     }
 }
+
+/// Audit (2026-12-18), rule 4: a 429 at the live socket's handshake was
+/// recorded nowhere, so asking again went straight back to the site. It
+/// blocks the socket until its Retry-After ends; asked again meanwhile,
+/// nothing is sent.
+#[tokio::test]
+async fn a_429_at_the_handshake_blocks_the_next_one() {
+    // A server of its own: the block is kept by the site's address.
+    let site = MockServer::builder().start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "120"))
+        .expect(1)
+        .mount(&site)
+        .await;
+    let (pricer, _cache) = pricer(&site, &site.uri()).await;
+    let session = Session::new("0123456789abcdef").unwrap();
+    for _ in 0..2 {
+        let events = Mutex::new(Vec::new());
+        pricer
+            .live("Q1", &session, |e| events.lock().unwrap().push(e))
+            .await;
+        match events.into_inner().unwrap().as_slice() {
+            [Event::Ended(Some(why))] => assert!(why.contains("blocked"), "{why}"),
+            e => panic!("{e:?}"),
+        }
+    }
+}
+
+/// Audit (2026-12-18), rule 10: a challenge page was told only by its
+/// content type; a 403 whose body is HTML is one too, as the HTTP clients
+/// already read it.
+#[tokio::test]
+async fn a_challenge_page_without_its_content_type_is_still_one() {
+    let site = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(403)
+                .set_body_raw("<!DOCTYPE html><html>Just a moment...</html>", "text/plain"),
+        )
+        .mount(&site)
+        .await;
+    let (pricer, _cache) = pricer(&site, &site.uri()).await;
+    let session = Session::new("0123456789abcdef").unwrap();
+    let events = Mutex::new(Vec::new());
+    pricer
+        .live("Q1", &session, |e| events.lock().unwrap().push(e))
+        .await;
+    match events.into_inner().unwrap().as_slice() {
+        [Event::Ended(Some(why))] => assert!(why.contains("challenge page"), "{why}"),
+        e => panic!("{e:?}"),
+    }
+}

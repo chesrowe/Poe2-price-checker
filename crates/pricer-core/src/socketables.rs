@@ -724,7 +724,10 @@ mod tests {
             ]
         );
         let accumulation = find("Rune of Accumulation").unwrap();
-        let texts: Vec<String> = accumulation.effects_in("Gloves").map(Effect::text).collect();
+        let texts: Vec<String> = accumulation
+            .effects_in("Gloves")
+            .map(Effect::text)
+            .collect();
         assert_eq!(
             texts,
             [
@@ -733,7 +736,14 @@ mod tests {
             ]
         );
         // An effect of its own (another item class) keeps its own array.
-        assert!(accumulation.effects_in("Bow").next().unwrap().text().ends_with("total of 32"));
+        assert!(
+            accumulation
+                .effects_in("Bow")
+                .next()
+                .unwrap()
+                .text()
+                .ends_with("total of 32")
+        );
         assert_eq!(
             lines(["Rune of the Prism"], "Body Armour"),
             [
@@ -759,7 +769,11 @@ mod tests {
              15% reduced Slowing Potency of Debuffs on You (rune)\n",
         ))
         .unwrap();
-        assert_eq!(s.filled, [("Soul Core of Quipolatl".to_owned(), 1)], "{s:?}");
+        assert_eq!(
+            s.filled,
+            [("Soul Core of Quipolatl".to_owned(), 1)],
+            "{s:?}"
+        );
         let s = identify(&item(
             "Item Class: Body Armours\nRarity: Rare\nGale Thirst\nGarment\n--------\n\
              Sockets: S \n--------\nItem Level: 80\n--------\n\

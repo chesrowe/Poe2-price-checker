@@ -327,8 +327,22 @@ fn restate_properties(out: &mut ParsedItem, found: &ParsedItem) {
     if p.attacks_per_second.is_some() {
         let (inc, new_inc) = (old.phys_inc, new.phys_inc);
         let shown = p.physical_damage.unwrap_or(DamageRange { min: 0, max: 0 });
-        let min = again(f64::from(shown.min), old.phys.0, inc, new.phys.0, new_inc, quality);
-        let max = again(f64::from(shown.max), old.phys.1, inc, new.phys.1, new_inc, quality);
+        let min = again(
+            f64::from(shown.min),
+            old.phys.0,
+            inc,
+            new.phys.0,
+            new_inc,
+            quality,
+        );
+        let max = again(
+            f64::from(shown.max),
+            old.phys.1,
+            inc,
+            new.phys.1,
+            new_inc,
+            quality,
+        );
         p.physical_damage = (max > 0.0).then(|| DamageRange {
             min: whole(min),
             max: whole(max),
@@ -360,7 +374,14 @@ fn restate_properties(out: &mut ParsedItem, found: &ParsedItem) {
     for (i, shown) in defences.into_iter().enumerate() {
         if let Some(v) = shown {
             let (inc, new_inc) = (old.inc[i], new.inc[i]);
-            *v = whole(again(f64::from(*v), old.flat[i], inc, new.flat[i], new_inc, quality));
+            *v = whole(again(
+                f64::from(*v),
+                old.flat[i],
+                inc,
+                new.flat[i],
+                new_inc,
+                quality,
+            ));
         }
     }
 }

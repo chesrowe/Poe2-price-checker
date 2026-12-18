@@ -135,12 +135,43 @@ fn since_epoch(wall: SystemTime) -> Duration {
 /// the nearest millisecond) it is the same number, whichever program
 /// reads and keeps it.
 fn to_instant(ms: u64, now: Instant, wall: Duration) -> Option<Instant> {
+    to_instant_with(ms, wall, |d| now.checked_sub(d), |d| now.checked_add(d))
+}
+
+/// [`to_instant`] with the clock's own steps: `back(d)` is `now - d` and
+/// `ahead(d)` is `now + d`, `None` where the clock can't tell such a time.
+///
+/// A time further back than the clock can tell (on Windows an `Instant`
+/// starts at the boot, so a hit kept before a reboot) is taken as the
+/// earliest time it can tell: later than it was, so the hit counts a
+/// little longer, never less. Dropping it (as until the 2026-12-18 audit)
+/// started poe.ninja's hourly budget empty after every reboot (rule 6).
+fn to_instant_with<T: Copy>(
+    ms: u64,
+    wall: Duration,
+    back: impl Fn(Duration) -> Option<T>,
+    ahead: impl Fn(Duration) -> Option<T>,
+) -> Option<T> {
     let at = Duration::from_millis(ms);
     if at >= wall {
-        now.checked_add(at - wall)
-    } else {
-        now.checked_sub(wall - at)
+        return ahead(at - wall);
     }
+    let want = wall - at;
+    if let Some(t) = back(want) {
+        return Some(t);
+    }
+    // The furthest back the clock goes, to the millisecond: a binary
+    // search between nothing back (always told) and `want` (not).
+    let (mut lo, mut hi) = (Duration::ZERO, want);
+    while hi - lo > Duration::from_millis(1) {
+        let mid = lo + (hi - lo) / 2;
+        if back(mid).is_some() {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    back(lo)
 }
 
 /// A [`Limiter`] as kept on disk, in wall-clock time.
@@ -277,7 +308,20 @@ impl Limiter {
             .into_iter()
             .filter(|t| *t >= earliest)
             .find(|t| self.has_room_at(*t))
-            .unwrap_or(earliest)
+            // No time has room: a rule allows no hits at all (a garbled
+            // `0:10:60`). That is nothing allowed, not everything: wait out
+            // the longest window, and look again then (audit 2026-12-18;
+            // falling back to `earliest` let every request through).
+            .unwrap_or_else(|| {
+                earliest
+                    + self
+                        .rules
+                        .iter()
+                        .map(|r| r.period + SAFETY_MARGIN)
+                        .max()
+                        .unwrap_or_default()
+                        .max(Duration::from_secs(60))
+            })
             - now
     }
 
@@ -965,6 +1009,40 @@ mod tests {
         // Its turn: 11 s more from the first slow answer (5 s + 11 s).
         assert_eq!(l.recheck(due, due, s(20)), Ok(s(5)));
         assert_eq!(l.recheck(due + s(5), due + s(5), s(20)), Ok(s(0)));
+    }
+
+    /// Audit (2026-12-18), rule 4: a rule allowing no hits (a garbled
+    /// `0:10:60`) left no time with room, and the wait fell back to none at
+    /// all: it allowed everything instead of nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_rule_of_no_hits_allows_nothing() {
+        let mut l = Limiter::default();
+        l.update(&limits("0:10:60", "0:10:0"), Instant::now());
+        assert!(l.wait_needed(Instant::now()) > MAX_WAIT);
+        assert!(l.reserve(Instant::now(), MAX_WAIT).is_err());
+    }
+
+    /// Audit (2026-12-18), rule 6: on Windows an `Instant` can't be earlier
+    /// than the boot, so a kept hit from before it was dropped on restore
+    /// and poe.ninja's hourly budget started empty after a reboot. A hit
+    /// that far back is counted from as far back as can be told instead
+    /// (later than it was: it counts a little longer, never less).
+    #[test]
+    fn a_hit_from_before_the_boot_still_counts() {
+        let now = std::time::Instant::now();
+        let uptime = Duration::from_secs(600);
+        // A clock that can't go back further than 10 minutes.
+        let back = |d: Duration| (d <= uptime).then(|| now - d);
+        let wall = Duration::from_secs(1_000_000);
+        // A hit 30 minutes ago.
+        let ms = (wall - Duration::from_secs(1800)).as_millis() as u64;
+        let at = to_instant_with(ms, wall, back, |d| now.checked_add(d)).unwrap();
+        assert!(at <= now);
+        assert!(now - at <= uptime);
+        // A later hit is as it was.
+        let ms = (wall - Duration::from_secs(60)).as_millis() as u64;
+        let at = to_instant_with(ms, wall, back, |d| now.checked_add(d)).unwrap();
+        assert_eq!(now - at, Duration::from_secs(60));
     }
 
     #[tokio::test(start_paused = true)]

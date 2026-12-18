@@ -325,6 +325,28 @@ pub async fn try_handshake(
     Ok(())
 }
 
+/// Until when the live socket's handshake was refused with a 429, by the
+/// site's address (a stand-in's block is its own). Process-wide: each live
+/// search opens its socket afresh.
+static HANDSHAKE_BLOCKED: std::sync::Mutex<
+    Option<std::collections::HashMap<String, std::time::Instant>>,
+> = std::sync::Mutex::new(None);
+
+/// How long the handshake at `base` is still blocked, if it is.
+fn handshake_blocked(base: &str) -> Option<Duration> {
+    let blocks = HANDSHAKE_BLOCKED.lock().unwrap_or_else(|e| e.into_inner());
+    let until = *blocks.as_ref()?.get(base.trim_end_matches('/'))?;
+    until.checked_duration_since(std::time::Instant::now())
+}
+
+fn block_handshakes(base: &str, wait: Duration) {
+    let mut blocks = HANDSHAKE_BLOCKED.lock().unwrap_or_else(|e| e.into_inner());
+    blocks.get_or_insert_with(Default::default).insert(
+        base.trim_end_matches('/').to_owned(),
+        std::time::Instant::now() + wait,
+    );
+}
+
 /// Opens the socket: TCP, TLS for `wss`, then the handshake with the
 /// session cookie, the app's User-Agent (rule 5) and the site's Origin.
 async fn connect(
@@ -358,6 +380,13 @@ async fn open(
         service: SERVICE,
         message,
     };
+    // A 429 at an earlier handshake: nothing goes out until it ends.
+    if let Some(retry_in) = handshake_blocked(base) {
+        return Err(NetError::Penalized {
+            service: SERVICE,
+            retry_in,
+        });
+    }
     let url = socket_url(base, league, search_id)?;
     let host = url.host_str().unwrap_or_default().to_owned();
     let port = url.port_or_known_default().unwrap_or(443);
@@ -418,11 +447,35 @@ async fn open(
         Ok((socket, _)) => Ok(socket),
         Err(tungstenite::Error::Http(response)) => {
             let status = response.status().as_u16();
+            // A challenge page by its content type, or by its body (as
+            // `http::read_body` tells one): a page served as text/plain
+            // was read as a session refusal (audit 2026-12-18, rule 10).
             let html = response
                 .headers()
                 .get("content-type")
                 .and_then(|v| v.to_str().ok())
-                .is_some_and(|t| t.contains("html"));
+                .is_some_and(|t| t.contains("html"))
+                || response
+                    .body()
+                    .as_deref()
+                    .is_some_and(|b| String::from_utf8_lossy(b).trim_start().starts_with('<'));
+            if status == 429 {
+                // Rule 4: the site's wait is kept, so asking again before
+                // it ends sends nothing (it was recorded nowhere before the
+                // 2026-12-18 audit). Without a Retry-After, a minute.
+                let wait = response
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(crate::rate_limit::parse_retry_after)
+                    .unwrap_or(Duration::from_secs(60));
+                block_handshakes(base, wait);
+                tracing::info!(wait_secs = wait.as_secs(), "live: handshake rate limited");
+                return Err(NetError::Penalized {
+                    service: SERVICE,
+                    retry_in: wait,
+                });
+            }
             // What the site said, for the log and the message; no cookie
             // header is logged (the answer may set one).
             let said = response

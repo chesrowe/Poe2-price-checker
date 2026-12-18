@@ -3713,7 +3713,12 @@ mod tests {
         .unwrap();
         let mut now = calc.tree_alloc(None).unwrap().alloc;
         now.sort_unstable();
-        assert!(now.len() < before.len(), "{} vs {}", now.len(), before.len());
+        assert!(
+            now.len() < before.len(),
+            "{} vs {}",
+            now.len(),
+            before.len()
+        );
         let changed = now.clone();
         calc.undo(None).unwrap();
         let mut undone = calc.tree_alloc(None).unwrap().alloc;
@@ -3740,9 +3745,11 @@ mod tests {
         let builds = tempfile::tempdir().unwrap();
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
         // The fixture with its second group (High Velocity Rounds) as main.
-        let text = std::fs::read_to_string(&fixture)
-            .unwrap()
-            .replacen("mainSocketGroup=\"1\"", "mainSocketGroup=\"2\"", 1);
+        let text = std::fs::read_to_string(&fixture).unwrap().replacen(
+            "mainSocketGroup=\"1\"",
+            "mainSocketGroup=\"2\"",
+            1,
+        );
         let a = builds.path().join("A.xml");
         std::fs::write(&a, text).unwrap();
         let mut calc = Calc::start(&pob, cache.path()).unwrap();

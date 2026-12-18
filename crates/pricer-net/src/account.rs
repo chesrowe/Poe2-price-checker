@@ -77,7 +77,7 @@ impl AccountClient {
     /// `www` and `api`: GGG's website and API (stand-ins in tests).
     pub fn new(contact_email: &str, www: &str, api: &str) -> Result<AccountClient, NetError> {
         Ok(AccountClient {
-            http: crate::http::client(contact_email)?,
+            http: crate::http::limited_client(contact_email)?,
             www: www.trim_end_matches('/').to_owned(),
             api: api.trim_end_matches('/').to_owned(),
         })
