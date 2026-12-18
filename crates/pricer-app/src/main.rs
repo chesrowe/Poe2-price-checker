@@ -395,6 +395,18 @@ enum Command {
         /// Leave items as they are (no uniques tried).
         #[arg(long)]
         no_items: bool,
+        /// Don't try anoints.
+        #[arg(long)]
+        no_anoints: bool,
+        /// Don't try unique jewels in the tree's sockets.
+        #[arg(long)]
+        no_jewels: bool,
+        /// Don't try runes, soul cores or idols in sockets.
+        #[arg(long)]
+        no_socketables: bool,
+        /// Don't try unique flasks or charms.
+        #[arg(long)]
+        no_flasks: bool,
         /// Try no rare items.
         #[arg(long)]
         no_rares: bool,
@@ -487,8 +499,13 @@ enum Command {
         /// Burst after an Ambush, Impaling Blade, Cloud of Vipers).
         #[arg(long)]
         no_triggers: bool,
+        /// Which of the build's named rotations (default: the one picked
+        /// in the Skill rotation window). With --step and --save, a name
+        /// the build hasn't yet makes a new rotation.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
         /// Keep these steps as the build's rotation (the Skill rotation
-        /// window shows them).
+        /// window shows them); with --name, that rotation is picked.
         #[arg(long)]
         save: bool,
         /// Print the answer as JSON.
@@ -872,6 +889,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             skill,
             no_gems,
             no_items,
+            no_anoints,
+            no_jewels,
+            no_socketables,
+            no_flasks,
             no_rares,
             only,
             points,
@@ -899,10 +920,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 gems: !no_gems && kind("gems"),
                 items: !no_items && kind("uniques"),
                 rares: !no_rares && kind("rares"),
-                anoints: kind("anoints"),
-                jewels: kind("jewels"),
-                socketables: kind("socketables"),
-                flasks: kind("flasks"),
+                anoints: !no_anoints && kind("anoints"),
+                jewels: !no_jewels && kind("jewels"),
+                socketables: !no_socketables && kind("socketables"),
+                flasks: !no_flasks && kind("flasks"),
                 passives: kind("passives"),
                 // u32::MAX: PoB's count of points unspent.
                 points: points.unwrap_or(u32::MAX),
@@ -936,6 +957,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             wait,
             pack,
             no_triggers,
+            name,
             save,
             json,
         }) => {
@@ -949,6 +971,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 wait,
                 pack,
                 no_triggers,
+                name,
                 save,
                 json,
             })?;

@@ -1604,6 +1604,52 @@ fn to_tree(view: View, rect: Rect, at: Pos2) -> [f32; 2] {
     [view.centre[0] + d.x, view.centre[1] + d.y]
 }
 
+/// Passives' icons outside the tree (the optimizer's rows): PoB's art
+/// for each passive by id, from the tree's layout.
+pub struct Icons {
+    sprites: std::collections::BTreeMap<String, Sprite>,
+    by_node: HashMap<u32, String>,
+    art: Option<Art>,
+}
+
+impl Icons {
+    pub fn new(layout: &TreeLayout) -> Icons {
+        Icons {
+            sprites: layout.sprites.clone(),
+            by_node: layout
+                .nodes
+                .iter()
+                .filter_map(|n| Some((n.id, n.art.as_ref()?.icon.clone()?)))
+                .collect(),
+            art: Art::start(layout),
+        }
+    }
+
+    /// Passives with an icon.
+    pub fn len(&self) -> usize {
+        self.by_node.len()
+    }
+
+    /// Passive `node`'s icon in a `size` square (left empty while its
+    /// sheet loads, or for a passive without one).
+    pub fn show(&mut self, ui: &mut Ui, node: u32, size: f32) {
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        let Some(art) = self.art.as_mut() else { return };
+        art.poll(ui.ctx());
+        let Some(icon) = self.by_node.get(&node) else {
+            return;
+        };
+        art.draw(
+            ui.painter(),
+            &self.sprites,
+            icon,
+            rect.center(),
+            size / 2.0,
+            Color32::WHITE,
+        );
+    }
+}
+
 /// PoB's sprite sheets for the tree, decoded on a thread of their own and
 /// then made textures, by file.
 struct Art {

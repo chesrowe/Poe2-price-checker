@@ -49,6 +49,8 @@ pub struct RotationWindow {
     build: Option<PathBuf>,
     store: Option<PathBuf>,
     kept: Kept,
+    /// The name box's text while it's being typed in.
+    name_edit: String,
 }
 
 impl RotationWindow {
@@ -67,6 +69,7 @@ impl RotationWindow {
             build: None,
             store: None,
             kept: Kept::default(),
+            name_edit: String::new(),
         }
     }
 
@@ -98,14 +101,42 @@ impl RotationWindow {
             return;
         };
         let key = crate::rotation::build_key(build);
-        if self.rotation.steps.is_empty() {
-            self.kept.builds.remove(&key);
-        } else {
-            self.kept.builds.insert(key, self.rotation.clone());
-        }
+        self.kept.set_picked(&key, &self.rotation);
         if let Err(e) = crate::rotation::write_kept(store, &self.kept) {
             tracing::warn!(error = format!("{e:#}"), "the rotation not kept");
         }
+    }
+
+    /// The build's rotations' names, the one shown first.
+    pub fn names(&self) -> Vec<String> {
+        match &self.build {
+            Some(b) => self.kept.names(&crate::rotation::build_key(b)),
+            None => vec![self.rotation.shown_name()],
+        }
+    }
+
+    /// Another of the build's rotations shown (`New`: a new empty one;
+    /// `Remove`: the shown one dropped), kept, and worked out.
+    fn switch(&mut self, to: Switch) {
+        let Some(build) = &self.build else {
+            return;
+        };
+        let key = crate::rotation::build_key(build);
+        self.kept.set_picked(&key, &self.rotation);
+        match to {
+            Switch::Pick(name) => {
+                if !self.kept.pick(&key, &name) {
+                    return;
+                }
+            }
+            Switch::New => {
+                self.kept.add(&key);
+            }
+            Switch::Remove => self.kept.remove_picked(&key),
+        }
+        self.rotation = self.kept.builds.get(&key).cloned().unwrap_or_default();
+        self.info = None;
+        self.edited();
     }
 
     pub fn refresh(&mut self) {
@@ -172,6 +203,8 @@ impl RotationWindow {
             "asking": self.asking.is_some(),
             "problem": self.problem,
             "whose": self.whose,
+            "name": self.rotation.shown_name(),
+            "names": self.names(),
             "steps": self.rotation.steps.iter().map(Step::label).collect::<Vec<_>>(),
             "filler": self.rotation.filler,
             "wait": self.rotation.wait,
@@ -504,6 +537,68 @@ fn effects_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
     changed
 }
 
+/// Which of the build's rotations to show next.
+enum Switch {
+    Pick(String),
+    New,
+    Remove,
+}
+
+/// The build's rotations: which is shown, its name, a new one, removing it.
+fn rotations_row(ui: &mut Ui, r: &mut RotationWindow) {
+    let names = r.names();
+    let mut switch = None;
+    ui.horizontal(|ui| {
+        ui.label("Rotation:");
+        egui::ComboBox::from_id_salt("rotation-pick")
+            .selected_text(r.rotation.shown_name())
+            .show_ui(ui, |ui| {
+                for (i, name) in names.iter().enumerate() {
+                    if ui.selectable_label(i == 0, name).clicked() && i > 0 {
+                        switch = Some(Switch::Pick(name.clone()));
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Each character can keep several rotations (mapping, bossing...)");
+        let id = ui.make_persistent_id("rotation-name");
+        if !ui.memory(|m| m.has_focus(id)) {
+            r.name_edit = r.rotation.shown_name();
+        }
+        let edit = ui.add(
+            egui::TextEdit::singleline(&mut r.name_edit)
+                .id(id)
+                .desired_width(120.0)
+                .hint_text("its name"),
+        );
+        if edit.changed() {
+            // Taken while typing ("Rotation" on the way to "Rotation 2")
+            // or empty: kept once it's a name of its own.
+            let name = r.name_edit.trim().to_owned();
+            let taken = names.iter().skip(1).any(|n| *n == name);
+            if !name.is_empty() && !taken && name != r.rotation.shown_name() {
+                r.rotation.name = name;
+                r.keep();
+            }
+        }
+        edit.on_hover_text("Rename it");
+        if ui.button("New rotation").clicked() {
+            switch = Some(Switch::New);
+        }
+        if (names.len() > 1 || !r.rotation.steps.is_empty())
+            && ui
+                .button("Delete rotation")
+                .on_hover_text("Drop this rotation (the next one is shown)")
+                .clicked()
+        {
+            switch = Some(Switch::Remove);
+        }
+    });
+    if let Some(s) = switch {
+        r.switch(s);
+    }
+}
+
 pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
     if let Some(problem) = &r.problem {
         ui.colored_label(BAD, problem);
@@ -531,6 +626,7 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
     if let Some(whose) = &r.whose {
         ui.label(RichText::new(format!("The skill rotation of {whose}.")).color(MUTED));
     }
+    rotations_row(ui, r);
     if let Some(m) = &r.mismatch {
         ui.colored_label(BAD, m);
     }

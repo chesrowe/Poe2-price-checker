@@ -42,6 +42,14 @@ pub const AILMENT_RECENTLY: &str = "conditionInflictedDamagingAilmentPast8Sec";
 /// How long [`AILMENT_RECENTLY`] lasts.
 pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;
 
+/// You've hit with a projectile attack lately (PoB's "Have you Hit with a
+/// Proj. Att. Recently?"; Pursuit's "in the last eight seconds"): set by
+/// the rotation for 8 seconds after a projectile attack step hits
+/// (Pestilent Volley before Viper's Bite).
+pub const HIT_PROJECTILE_RECENTLY: &str = "conditionHitProjectileRecently";
+/// How long [`HIT_PROJECTILE_RECENTLY`] lasts.
+pub const HIT_PROJECTILE_SECONDS: f64 = 8.0;
+
 /// "Recently", in the game: the last 4 seconds.
 pub const RECENTLY: f64 = 4.0;
 
@@ -74,6 +82,9 @@ pub fn setting_label(setting: &str) -> String {
     }
     if setting == AILMENT_RECENTLY {
         return "ailment inflicted in the past 8 s".into();
+    }
+    if setting == HIT_PROJECTILE_RECENTLY {
+        return "hit with a projectile attack in the past 8 s".into();
     }
     EFFECT_CHOICES
         .iter()
@@ -491,14 +502,115 @@ fn count(s: &str) -> Option<u32> {
     }
 }
 
-/// Each build's rotation, by the build file's path (kept in the cache).
+/// Each build's rotations, by the build file's path (kept in the cache):
+/// the one picked (what the window shows, and the support gem list ranks
+/// by), and the build's others, by name.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
     pub builds: BTreeMap<String, Rotation>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub others: BTreeMap<String, Vec<Rotation>>,
 }
 
+/// The name a rotation is shown by when it has none of its own.
+pub const FIRST_NAME: &str = "Rotation";
+
 impl Kept {
+    /// The build's rotations' names: the picked one's first, then the
+    /// others' in order.
+    pub fn names(&self, key: &str) -> Vec<String> {
+        let mut out = vec![
+            self.builds
+                .get(key)
+                .map(Rotation::shown_name)
+                .unwrap_or_else(|| FIRST_NAME.to_owned()),
+        ];
+        out.extend(
+            self.others
+                .get(key)
+                .into_iter()
+                .flatten()
+                .map(Rotation::shown_name),
+        );
+        out
+    }
+
+    /// A name none of the build's rotations has: `base`, else `base 2`...
+    pub fn fresh_name(&self, key: &str, base: &str) -> String {
+        let names = self.names(key);
+        if !names.iter().any(|n| n == base) {
+            return base.to_owned();
+        }
+        (2..)
+            .map(|i| format!("{base} {i}"))
+            .find(|n| !names.contains(n))
+            .unwrap_or_default()
+    }
+
+    /// The picked rotation goes to the others; `next` becomes the picked one.
+    fn put_aside(&mut self, key: &str, next: Rotation) {
+        let mut now = self.builds.remove(key).unwrap_or_default();
+        if now.name.is_empty() {
+            now.name = FIRST_NAME.to_owned();
+        }
+        self.others.entry(key.to_owned()).or_default().push(now);
+        self.builds.insert(key.to_owned(), next);
+    }
+
+    /// Picks the build's rotation named `name`: the one picked so far goes
+    /// to the others. False if it has none by that name (or it's picked).
+    pub fn pick(&mut self, key: &str, name: &str) -> bool {
+        let Some(list) = self.others.get_mut(key) else {
+            return false;
+        };
+        let Some(at) = list.iter().position(|r| r.shown_name() == name) else {
+            return false;
+        };
+        let next = list.remove(at);
+        self.put_aside(key, next);
+        true
+    }
+
+    /// A new empty rotation for the build, picked; its name.
+    pub fn add(&mut self, key: &str) -> String {
+        let name = self.fresh_name(key, FIRST_NAME);
+        self.put_aside(
+            key,
+            Rotation {
+                name: name.clone(),
+                ..Rotation::default()
+            },
+        );
+        name
+    }
+
+    /// The picked rotation goes; the first of the others is picked instead
+    /// (none left: nothing is kept for the build).
+    pub fn remove_picked(&mut self, key: &str) {
+        self.builds.remove(key);
+        if let Some(list) = self.others.get_mut(key) {
+            if !list.is_empty() {
+                let next = list.remove(0);
+                self.builds.insert(key.to_owned(), next);
+            }
+            if list.is_empty() {
+                self.others.remove(key);
+            }
+        }
+    }
+
+    /// `rotation` kept as the build's picked one. One with no steps and no
+    /// name of its own, and no others beside it, isn't kept at all.
+    pub fn set_picked(&mut self, key: &str, rotation: &Rotation) {
+        let alone = self.others.get(key).is_none_or(Vec::is_empty);
+        if rotation.steps.is_empty() && rotation.name.is_empty() && alone {
+            self.builds.remove(key);
+        } else {
+            self.builds.insert(key.to_owned(), rotation.clone());
+        }
+    }
+
     /// Kept rotations from their JSON. A step kept before steps could
     /// spread poison gets its skill's default (Pestilent Volley spreads to
     /// the pack); one kept since says for itself, `null` for none.
@@ -528,6 +640,9 @@ impl Kept {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rotation {
+    /// Its name, among the build's rotations (none: [`FIRST_NAME`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub steps: Vec<Step>,
     /// While a step waits for its cooldown: the skill of the step used
     /// meanwhile (none: the last step's).
@@ -560,6 +675,15 @@ pub struct StepAsk {
 }
 
 impl Rotation {
+    /// Its name, or [`FIRST_NAME`].
+    pub fn shown_name(&self) -> String {
+        if self.name.trim().is_empty() {
+            FIRST_NAME.to_owned()
+        } else {
+            self.name.clone()
+        }
+    }
+
     /// Enemies in the pack, at least 1.
     pub fn pack(&self) -> u32 {
         self.pack.clamp(1, PACK_MAX)
@@ -739,6 +863,8 @@ pub struct StepNumbers {
     pub one_regular_poison: bool,
     /// A melee skill (it can be Empowered: [`TriggerKind::AfterAmbush`]).
     pub melee: bool,
+    /// A projectile attack: its hits count for [`HIT_PROJECTILE_RECENTLY`].
+    pub projectile: bool,
 }
 
 /// PoB's answer for one step: its numbers for each variant asked.
@@ -1160,6 +1286,8 @@ struct Play<'a> {
     empowered: Vec<u32>,
     /// When an ailment last landed on the main target.
     last_ailment: f64,
+    /// When a projectile attack last hit.
+    last_projectile_hit: f64,
 }
 
 impl Play<'_> {
@@ -1245,6 +1373,9 @@ impl Play<'_> {
         if now - self.last_ailment <= AILMENT_RECENTLY_SECONDS {
             active.push(AILMENT_RECENTLY);
         }
+        if now - self.last_projectile_hit <= HIT_PROJECTILE_SECONDS {
+            active.push(HIT_PROJECTILE_RECENTLY);
+        }
         let settings = step.settings_with(&active, poisoned);
         let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
         let n = match answer.under(&settings) {
@@ -1268,6 +1399,9 @@ impl Play<'_> {
         self.uses[i] += 1;
         let reach = self.reach(step.targets);
         let hit = n.hit.unwrap_or(0.0).max(0.0);
+        if n.projectile && hit > 0.0 {
+            self.last_projectile_hit = now;
+        }
         self.hits[i] += hit;
         self.pack_hits[i] += hit * reach as f64;
         // The gas spreads what the main target has before this use's own.
@@ -1507,6 +1641,7 @@ pub fn simulate_with(
         triggered,
         empowered: vec![0; triggered.len()],
         last_ailment: f64::NEG_INFINITY,
+        last_projectile_hit: f64::NEG_INFINITY,
     };
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
@@ -1700,6 +1835,7 @@ mod tests {
             reinflict: None,
             one_regular_poison: false,
             melee: false,
+            projectile: false,
         }
     }
 
@@ -1867,9 +2003,49 @@ mod tests {
         r.steps[0].spread = None;
         let text = serde_json::to_string(&Kept {
             builds: [("b".to_owned(), r)].into(),
+            ..Kept::default()
         })
         .unwrap();
         assert_eq!(Kept::read(&text).unwrap().builds["b"].steps[0].spread, None);
+    }
+
+    #[test]
+    fn a_build_keeps_several_named_rotations_one_picked() {
+        let mut kept = Kept::default();
+        let key = "b";
+        // A rotation kept before names: shown as the first.
+        kept.set_picked(
+            key,
+            &Rotation {
+                steps: vec![Step::new("Viper Strike")],
+                ..Rotation::default()
+            },
+        );
+        assert_eq!(kept.names(key), vec!["Rotation"]);
+        assert_eq!(kept.add(key), "Rotation 2");
+        assert_eq!(kept.names(key), vec!["Rotation 2", "Rotation"]);
+        assert!(kept.builds[key].steps.is_empty());
+        // Renamed and given steps.
+        let mut boss = kept.builds[key].clone();
+        boss.name = "Bossing".into();
+        boss.steps = vec![Step::new("Shroud")];
+        kept.set_picked(key, &boss);
+        assert!(kept.pick(key, "Rotation"));
+        assert_eq!(kept.names(key), vec!["Rotation", "Bossing"]);
+        assert_eq!(kept.builds[key].steps[0].skill, "Viper Strike");
+        assert!(!kept.pick(key, "Nothing"));
+        // Kept and read back.
+        let again = Kept::read(&serde_json::to_string(&kept).unwrap()).unwrap();
+        assert_eq!(again, kept);
+        // Removing the picked one picks the next.
+        kept.remove_picked(key);
+        assert_eq!(kept.names(key), vec!["Bossing"]);
+        assert!(kept.others.is_empty());
+        kept.remove_picked(key);
+        assert!(kept.builds.is_empty());
+        // An empty, unnamed rotation alone isn't kept.
+        kept.set_picked(key, &Rotation::default());
+        assert!(kept.builds.is_empty());
     }
 
     #[test]
@@ -2464,6 +2640,35 @@ mod tests {
             r.missing
                 .iter()
                 .any(|(at, s)| *at == 1 && s.contains_key(AILMENT_RECENTLY))
+        );
+    }
+
+    #[test]
+    fn hits_after_a_projectile_attack_count_as_hit_with_one_recently() {
+        // A, a projectile attack, hits; B then hits under the condition
+        // (Pursuit on Viper's Bite after Pestilent Volley). C after B
+        // without A: no projectile hit counted from a melee one.
+        let mut a = numbers(1.0, 5.0, vec![]);
+        a.projectile = true;
+        let steps = [step("A"), step("B")];
+        let answers = [one(a), one(numbers(1.0, 5.0, vec![]))];
+        let r = sim(&steps, &answers, None).unwrap();
+        assert!(
+            r.missing
+                .iter()
+                .any(|(at, s)| *at == 1 && s.contains_key(HIT_PROJECTILE_RECENTLY)),
+            "{:?}",
+            r.missing
+        );
+        let plain = [
+            one(numbers(1.0, 5.0, vec![])),
+            one(numbers(1.0, 5.0, vec![])),
+        ];
+        let r = sim(&steps, &plain, None).unwrap();
+        assert!(
+            r.missing
+                .iter()
+                .all(|(_, s)| !s.contains_key(HIT_PROJECTILE_RECENTLY))
         );
     }
 }

@@ -1018,6 +1018,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "+" uses a step twice in a row, a condition left for the next step,
       a pack of 3 with a step reaching the whole pack, Remove drops a
       step. Needs PoB.
+- [ ] (Harness, `rotation_named`) Several rotations for one build: New
+      rotation makes an empty "Rotation 2", it's renamed, the first is
+      picked back with its steps, Delete rotation drops the other.
+- [ ] Switch characters in game: the window shows the new character's own
+      rotations, and switching back shows the first one's again.
 - [ ] On your own character (Shroud, Viper Strike, Pestilent Volley,
       Viper's Bite): Viper Strike after Shroud is ticked Ambushing, Viper's
       Bite turns poison Necrotic; a step's hit per use matches PoB's
@@ -1136,6 +1141,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] On your own character: a worn item's runes show in its sockets; a
       rune picked changes Save's tooltip as PoB's Items tab does; a
       unique's variant picked changes its lines.
+- [ ] On your own character, a unique with two variant picks (a belt with
+      "Has Alt Variant", or Atziri's Splendour's two groups): each list
+      shows the pick PoB shows, and changing one changes Save's tooltip.
+- [ ] (Harness, `skills_remove_group`, `skills_same_skill`) Removing a
+      group leaves no other group open or holding its label; a group whose
+      skill an earlier group has says the numbers are that group's, with no
+      "Use" button. Needs PoB.
 - [ ] On your own character: a roll slider moved changes the number in
       Save's tooltip; an essence or desecrated mod added shows in the
       tooltip as PoB shows it.

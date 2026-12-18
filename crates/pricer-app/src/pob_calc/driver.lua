@@ -1249,6 +1249,47 @@ function changes.dealloc(b, c)
 	return "tree"
 end
 
+-- The tree made to have exactly these passives (the class's starts kept),
+-- attribute passives giving the attribute named for them in `chosen`
+-- (else the one last picked): the optimizer's tree put in at once, so
+-- refunds with passives hanging from them don't take those along.
+function changes.set_tree(b, c)
+	local spec = b.spec
+	local want = {}
+	for _, id in ipairs(c.nodes or {}) do
+		local node = spec.nodes[tonumber(id)]
+		if not node then error("the tree has no passive " .. tostring(id), 0) end
+		want[node.id] = node
+	end
+	for id, node in pairs(spec.allocNodes) do
+		if not want[id] and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+			if node.isAttribute or node.isMultipleChoiceVariant then spec.hashOverrides[id] = nil end
+			spec:DeallocSingleNode(node)
+		end
+	end
+	local chosen = c.chosen or {}
+	for id, node in pairs(want) do
+		if not node.alloc then
+			node.alloc = true
+			node.allocMode = 0
+			spec.allocNodes[id] = node
+		end
+		if node.isAttribute then
+			local name = chosen[tostring(id)]
+			local ok, index = pcall(attribute_index, spec, node, name)
+			local over = spec.hashOverrides[id]
+			if name and ok and not (over and over.dn and StripEscapes(tostring(over.dn)) == name) then
+				spec:SwitchAttributeNode(id, index)
+			elseif not over then
+				spec:SwitchAttributeNode(id, spec.attributeIndex or 1)
+			end
+		end
+	end
+	spec:BuildAllDependsAndPaths()
+	spec:AddUndoState()
+	return "tree"
+end
+
 function changes.config(b, c)
 	local var = config_var(c.var)
 	local value = c.value
@@ -1392,7 +1433,9 @@ function changes.add_gem(b, c)
 	local gemData = gem_named(b, c.name)
 	local gem = {
 		nameSpec = gemData.name, gemId = gemData.id, skillId = gemData.grantedEffectId,
-		level = tab:ProcessGemLevel(gemData), quality = tab.defaultGemQuality or 0,
+		-- PoE2's support gems have no quality (PoB's default is a PoE1 habit).
+		level = tab:ProcessGemLevel(gemData),
+		quality = (gemData.grantedEffect and gemData.grantedEffect.support) and 0 or (tab.defaultGemQuality or 0),
 		enabled = true, enableGlobal1 = true, enableGlobal2 = true, count = 1,
 		corrupted = false, corruptLevel = 0,
 	}
@@ -3431,6 +3474,8 @@ function ops.optimize(req)
 			moves = moves, tried = tried, seconds = os.clock() - started,
 		})
 	end
+	-- Where each move started from (its gain is against it).
+	local move_from = {}
 	local function record(kind, text, change, output, quiet, back)
 		local s = score(output)
 		-- A gem's place or a slot filled again: the earlier change is
@@ -3454,6 +3499,7 @@ function ops.optimize(req)
 			gain = gain_text(current, output),
 			score_after = s,
 		}
+		move_from[moves[#moves]] = current
 		current, current_score = output, s
 		if not quiet then committed() end
 	end
@@ -3733,7 +3779,8 @@ function ops.optimize(req)
 	-- Changes to an item the build wears (an anoint, socketables): tried
 	-- as a copy in its slot; the edit is of the build's own item, its whole
 	-- text each time (so later edits of it carry the earlier ones). An
-	-- item the search put in (a unique) isn't edited.
+	-- item the search put in (a unique) is changed in its own move: that
+	-- move puts in the item's text as edited, its gain counted again.
 	local edit_origin = {}
 	local function own_item(slot)
 		local id = slot.selItemId
@@ -3741,9 +3788,17 @@ function ops.optimize(req)
 		if temp_items[id] then return edit_origin[id] end
 		return id
 	end
-	local function wear_edited(slot, item, kind, text, output)
+	local function wear_edited(slot, item, kind, text, output, added)
 		local name = slot.slotName
 		local origin = own_item(slot)
+		local put_in
+		if not origin then
+			for i = #moves, 1, -1 do
+				local c = moves[i].change
+				if c.kind == "add_item" and c.slot == name then put_in = moves[i] break end
+			end
+			if not put_in then return false end
+		end
 		if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
 		local id = 1000000 + #moves + 1
 		while itemsTab.items[id] do id = id + 1 end
@@ -3752,7 +3807,18 @@ function ops.optimize(req)
 		temp_items[id] = true
 		edit_origin[id] = origin
 		slot.selItemId = id
+		if put_in then
+			local c = put_in.change
+			c.source, c.name, c.item = "text", nil, item:BuildRaw()
+			put_in.text = put_in.text .. added
+			put_in.gain = gain_text(move_from[put_in] or current, output)
+			put_in.score_after = score(output)
+			current, current_score = output, score(output)
+			committed()
+			return true
+		end
 		record(kind, text, { kind = "edit_item", id = origin, item = item:BuildRaw(), slot = name }, output)
+		return true
 	end
 	-- The slots worn with an item of the build's own, for `edit`.
 	local function own_slots(fits)
@@ -3761,7 +3827,8 @@ function ops.optimize(req)
 			local name = slot.slotName
 			local visible = not slot.inactive and (not slot.shown or slot.shown())
 			local worn = itemsTab.items[slot.selItemId or 0]
-			if visible and worn and not name:match("Swap") and own_item(slot) and fits(worn, slot) then
+			local ours = own_item(slot) or temp_items[slot.selItemId]
+			if visible and worn and not name:match("Swap") and ours and fits(worn, slot) then
 				list[#list + 1] = slot
 			end
 		end
@@ -3799,11 +3866,11 @@ function ops.optimize(req)
 					end
 				end
 			end
-			if best then
-				wear_edited(slot, best.item, "anoint",
+			if best and wear_edited(slot, best.item, "anoint",
 					string.format("Anoint %s with %s (%s)", worn.name or slot.slotName, best.node.dn,
 						table.concat(best.node.recipe, ", ")),
-					best_out)
+					best_out,
+					string.format(", anointed with %s (%s)", best.node.dn, table.concat(best.node.recipe, ", "))) then
 				improved = true
 			end
 		end
@@ -3869,7 +3936,11 @@ function ops.optimize(req)
 			local text = best.now == "None"
 				and string.format("%s in an empty socket of %s", best.name, best.worn.name)
 				or string.format("%s in place of %s in %s", best.name, best.now, best.worn.name)
-			wear_edited(best.slot, best.item, "socket", text, best_out)
+			if not wear_edited(best.slot, best.item, "socket", text, best_out,
+				best.now == "None" and string.format(", %s in an empty socket", best.name)
+					or string.format(", %s in place of %s", best.name, best.now)) then
+				break
+			end
 			improved = true
 		end
 		return improved
@@ -3884,9 +3955,21 @@ function ops.optimize(req)
 	-- is short of (resistances, attributes... that must not drop), then
 	-- what gains most. The best rare of a slot is worn if it beats what's
 	-- there.
+	-- Mid-range rolls: a rare you'd buy rarely has every mod at the top
+	-- of its range, and the price check searches from the rolls down, so
+	-- a middle roll finds items that are actually listed. PoB's own
+	-- default for a crafted affix is 0.5 too.
 	local RARE_ROLL = 0.5
+	-- The highest mod level the character can wear: PoB (Item:Craft)
+	-- and the game ask for floor(0.8 * the highest mod level), so a mod of
+	-- level L fits a character of level floor(0.8 * L) or more. With
+	-- "above the character's level" ticked, any tier.
 	local rare_tier_cap = allow_higher and 1000 or math.floor((character + 1) / 0.8 - 1e-9)
-	-- How far a build is from what mustn't get worse (0: nowhere).
+	-- How far a build is from what mustn't get worse (0: nowhere). A rare
+	-- is built from a blank base, which at first loses whatever the worn
+	-- item gave (resistances above all), so `allowed` would refuse every
+	-- partial rare; this measures how far off it is instead, so the
+	-- greedy fill can close that gap first and then go after the goal.
 	local function shortfall(output)
 		local v = 0
 		for _, a in ipairs(OPT_ATTRS) do v = v + math.max(0, short(output, a) - short0[a]) end
@@ -3935,6 +4018,8 @@ function ops.optimize(req)
 	local function rare_of(entry, picks)
 		local item = new_item(b, { source = "base", name = entry.label })
 		item.rarity = "RARE"
+		-- A made-up name: the item isn't a real listing, and the app
+		-- (inventory, price check) shows this name for it.
 		item.title = "Optimizer's Pick"
 		local level = entry.base.req and entry.base.req.level or 0
 		local top = level
@@ -4041,7 +4126,11 @@ function ops.optimize(req)
 				end
 			end
 			-- Later mods only from the first step's best (by gain, and by
-			-- what they make up for).
+			-- what they make up for): a slot offers 30-60 families and each
+			-- try is a full PoB calculation (~6 ms), so trying every family
+			-- at all six steps costs minutes per base. Mods rarely gain
+			-- much more next to others than on their own; the shortfall
+			-- list keeps resistances and attributes in reach.
 			if not shortlist then
 				shortlist = {}
 				local seen = {}
@@ -4111,7 +4200,10 @@ function ops.optimize(req)
 				if visible and not done[name] and not name:match("^Jewel") and not slot.parentSlot
 					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
 					local worn = itemsTab.items[slot.selItemId or 0]
-					-- After the first look, a slot's best two bases only.
+					-- After the first look, a slot's best two bases only: later
+					-- rounds (after gems, passives... changed) rebuild the rare,
+					-- and looking at every base again would repeat most of the
+					-- first round's cost for little change in which base wins.
 					local bases = rare_kept[name] or rare_bases(slot, worn)
 					local found = {}
 					for _, entry in ipairs(bases) do
@@ -4379,7 +4471,8 @@ function ops.optimize(req)
 	-- Where the search ended up, by PoB's numbers, against the build.
 	local final = current
 	-- The tree it ended with, for the app to show beside the build's.
-	local final_tree = (ok and tree_alloc_facts(b) or {}).alloc
+	local final_facts = ok and tree_alloc_facts(b) or {}
+	local final_tree, final_chosen = final_facts.alloc, final_facts.chosen
 	restore()
 	if not ok then error(err, 0) end
 	if stopped then
@@ -4398,6 +4491,7 @@ function ops.optimize(req)
 	facts.stopped = stopped
 	facts.notes = notes
 	facts.tree_alloc = final_tree
+	facts.tree_chosen = final_chosen
 	return facts
 end
 
@@ -4448,6 +4542,11 @@ local function rotation_numbers(b)
 	facts.mana_cost = num(out.ManaCost)
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
+	-- A projectile attack's hits count for "Hit with a Projectile Attack
+	-- Recently" (Pursuit) on the steps after it.
+	if skill.skillTypes and skill.skillTypes[SkillType.Projectile] and skill.skillTypes[SkillType.Attack] then
+		facts.projectile = true
+	end
 	local cfg = skill.skillCfg
 	local mods = skill.skillModList
 	local necrotic = false

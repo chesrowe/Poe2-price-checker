@@ -164,12 +164,26 @@ fn pct(before: Option<f64>, after: Option<f64>) -> Option<f64> {
 
 impl GemsInfo {
     /// A try's promise for damage: the most it raises the skill's damage
-    /// or any of PoB's damage-per-second stats (Poison DPS...), in percent.
+    /// or any of PoB's damage-per-second stats (Poison DPS...), in percent
+    /// of the skill's damage (the most of its damage or any of those stats
+    /// now): a stat from nothing (Ignite DPS on a poison skill) promises
+    /// only what it adds, not its value as a percent.
     fn damage_promise(&self, o: &Outcome) -> f64 {
+        let is_dps = |stat: &str| stat.contains("DPS") || stat.contains("Dot");
+        let whole = self
+            .stat_base
+            .iter()
+            .filter(|(stat, _)| is_dps(stat))
+            .map(|(_, v)| *v)
+            .fold(self.build.dps.unwrap_or(0.0), f64::max);
         let mut best = self.dps_pct(o).unwrap_or(f64::NEG_INFINITY);
-        for stat in o.stats_after.keys() {
-            if stat.contains("DPS") || stat.contains("Dot") {
-                best = best.max(self.stat_change(o, stat));
+        if whole <= 0.0 {
+            return best;
+        }
+        for (stat, after) in &o.stats_after {
+            if is_dps(stat) {
+                let before = self.stat_base.get(stat).copied().unwrap_or(0.0);
+                best = best.max((after - before) / whole * 100.0);
             }
         }
         best
@@ -513,6 +527,29 @@ mod tests {
             vec![(2, 0), (0, 0), (1, 2), (5, 0)]
         );
         assert_eq!(i.rotation_shortlist(2), vec![(2, 0), (0, 0)]);
+    }
+
+    /// A stat the skill has none of yet (Ignite DPS with Brutality's
+    /// place emptied) isn't a percent: 40 Ignite DPS from nothing promises
+    /// less than +100 Poison DPS on a 1,000 DPS skill (Ches's build: fire
+    /// gems in Brutality II's place crowded out Deadly Poison II).
+    #[test]
+    fn a_stat_from_nothing_promises_by_its_share_of_the_damage() {
+        let i: GemsInfo = serde_json::from_value(serde_json::json!({
+            "ok": true, "dps": 1000.0, "group": 1, "new_socket": 4,
+            "supports": [],
+            "candidates": [
+                {"name": "Eternal Flame", "tries": [{"target": 3, "dps_after": 990.0,
+                  "stats_after": {"IgniteDPS": 40.0, "PoisonDPS": 700.0}}]},
+                {"name": "Deadly Poison II", "tries": [{"target": 2, "dps_after": 990.0,
+                  "stats_after": {"IgniteDPS": 0.0, "PoisonDPS": 800.0}}]}
+            ],
+            "stat_list": [{"stat": "PoisonDPS", "label": "Poison DPS"},
+                          {"stat": "IgniteDPS", "label": "Ignite DPS"}],
+            "stat_base": {"PoisonDPS": 700.0, "IgniteDPS": 0.0}
+        }))
+        .unwrap();
+        assert_eq!(i.rotation_shortlist(1), vec![(1, 0)]);
     }
 
     #[test]

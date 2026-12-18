@@ -111,6 +111,16 @@ impl SkillGroup {
     }
 }
 
+/// Where the group at `i` (from 0) is once the group at `removed` is
+/// taken out: a place up when it was after it, `None` for that group.
+pub fn after_removal(i: usize, removed: usize) -> Option<usize> {
+    match i.cmp(&removed) {
+        std::cmp::Ordering::Less => Some(i),
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(i - 1),
+    }
+}
+
 impl SkillsInfo {
     /// Gems whose name holds `find` (any case), supports or actives, best
     /// matches (starting with it) first, at most `max`.
@@ -134,6 +144,13 @@ impl SkillsInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_after_one_removed_move_up_a_place() {
+        assert_eq!(after_removal(0, 1), Some(0));
+        assert_eq!(after_removal(1, 1), None);
+        assert_eq!(after_removal(2, 1), Some(1));
+    }
 
     fn info() -> SkillsInfo {
         serde_json::from_str(

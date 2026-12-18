@@ -134,6 +134,25 @@ impl Skills {
         }
     }
 
+    /// The group at `removed` (from 0) is being taken out of the build.
+    /// Eighth audit, finding 2: the group after it came into its place
+    /// open, shown, and with its label box holding the removed group's
+    /// label (which focus leaving the box gave it).
+    fn group_removed(&mut self, removed: usize) {
+        use pricer_core::pob_skills::after_removal;
+        self.opened = self
+            .opened
+            .iter()
+            .filter_map(|&i| after_removal(i, removed))
+            .collect();
+        match after_removal(self.selected, removed) {
+            Some(i) => self.selected = i,
+            // The one shown went: back to the main skill's when PoB answers.
+            None => self.picked = false,
+        }
+        self.label = None;
+    }
+
     pub fn take_asks(&mut self) -> Vec<(u64, TraderAsk)> {
         std::mem::take(&mut self.asks)
     }
@@ -515,7 +534,12 @@ fn art_row(
 
 /// A gem's hover text in a group's row: its name, level and quality.
 fn gem_hover(g: &SkillGem) -> String {
-    let mut s = format!("{}\nLevel {}, quality {}%", g.name, g.level, g.quality);
+    // PoE2's support gems have no level or quality.
+    let mut s = if g.support {
+        format!("{}\nSupport gem", g.name)
+    } else {
+        format!("{}\nLevel {}, quality {}%", g.name, g.level, g.quality)
+    };
     if !g.enabled {
         s.push_str("\nTurned off");
     }
@@ -532,7 +556,8 @@ const SUPPORT_ICON: f32 = 26.0;
 /// A gem's picture beside its name, in points.
 pub(super) const ICON: f32 = 20.0;
 
-/// One gem's row: its picture, its name (in its colour), level and quality (- and +),
+/// One gem's row: its picture, its name (in its colour), level and quality (- and +;
+/// none for a support gem, which has neither in PoE2),
 /// on or off, and Remove. The change made, if any.
 fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Option<Change> {
     let mut change = None;
@@ -561,33 +586,40 @@ fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Op
         enabled,
     };
     ui.add_enabled_ui(editable, |ui| {
-        ui.horizontal(|ui| {
-            if ui
-                .small_button("-")
-                .on_hover_text("One level down")
-                .clicked()
-                && g.level > 1
-            {
-                change = Some(gem(Some(g.level - 1), None, None));
-            }
-            ui.label(format!("Lv {}", g.level))
-                .on_hover_text(match g.max_level {
-                    Some(max) => format!("Level (its usual most: {max})"),
-                    None => "Level".to_owned(),
-                });
-            if ui.small_button("+").on_hover_text("One level up").clicked() {
-                change = Some(gem(Some(g.level + 1), None, None));
-            }
-        });
-        ui.horizontal(|ui| {
-            if ui.small_button("-").on_hover_text("Less quality").clicked() && g.quality > 0 {
-                change = Some(gem(None, Some(g.quality.saturating_sub(5)), None));
-            }
-            ui.label(format!("{}%", g.quality)).on_hover_text("Quality");
-            if ui.small_button("+").on_hover_text("More quality").clicked() {
-                change = Some(gem(None, Some((g.quality + 5).min(20)), None));
-            }
-        });
+        // PoE2's support gems have no level or quality: their cells stay
+        // empty (the grid keeps its columns).
+        if g.support {
+            ui.label("");
+            ui.label("");
+        } else {
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button("-")
+                    .on_hover_text("One level down")
+                    .clicked()
+                    && g.level > 1
+                {
+                    change = Some(gem(Some(g.level - 1), None, None));
+                }
+                ui.label(format!("Lv {}", g.level))
+                    .on_hover_text(match g.max_level {
+                        Some(max) => format!("Level (its usual most: {max})"),
+                        None => "Level".to_owned(),
+                    });
+                if ui.small_button("+").on_hover_text("One level up").clicked() {
+                    change = Some(gem(Some(g.level + 1), None, None));
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.small_button("-").on_hover_text("Less quality").clicked() && g.quality > 0 {
+                    change = Some(gem(None, Some(g.quality.saturating_sub(5)), None));
+                }
+                ui.label(format!("{}%", g.quality)).on_hover_text("Quality");
+                if ui.small_button("+").on_hover_text("More quality").clicked() {
+                    change = Some(gem(None, Some((g.quality + 5).min(20)), None));
+                }
+            });
+        }
         let mut on = g.enabled;
         let r = ui.checkbox(&mut on, "");
         r.widget_info(|| {
@@ -833,6 +865,14 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, g: &mut super::gems::Gems, height: 
     if let Some(p) = plan {
         edits.push(p);
     }
+    // A group taken out moves the ones after it up a place: what's open,
+    // shown and being labelled follows them (not the group that comes
+    // into its place).
+    for e in &edits {
+        if let TraderAsk::Edit(Change::RemoveGroup { group }) = e {
+            s.group_removed((*group as usize).saturating_sub(1));
+        }
+    }
     if !edits.is_empty() {
         s.failed = None;
         s.edits.extend(edits);
@@ -869,12 +909,25 @@ fn group_details(
                 .small()
                 .color(MUTED),
             );
-            if ui
-                .small_button(format!("Use {skill}"))
-                .on_hover_text("Work the numbers out for this group's skill instead")
-                .clicked()
-            {
-                *picked_skill = Some(skill.clone());
+            // A skill is picked by its name, and a name two groups share
+            // picks the first: offer it only where it would land here.
+            if info.build.skill_named(skill).is_some_and(|a| a.group == at) {
+                if ui
+                    .small_button(format!("Use {skill}"))
+                    .on_hover_text("Work the numbers out for this group's skill instead")
+                    .clicked()
+                {
+                    *picked_skill = Some(skill.clone());
+                }
+            } else {
+                ui.label(
+                    RichText::new(format!(
+                        "An earlier group has {skill} too: Path of Building's numbers \
+                         for it are that group's."
+                    ))
+                    .small()
+                    .color(MUTED),
+                );
             }
         });
     }

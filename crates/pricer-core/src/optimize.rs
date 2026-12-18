@@ -210,6 +210,9 @@ pub struct OptimizeInfo {
     /// facts, or while it runs), as the tree window shows a build's.
     #[serde(default)]
     pub tree_alloc: Vec<u32>,
+    /// What its attribute passives give at the end, by node id.
+    #[serde(default)]
+    pub tree_chosen: BTreeMap<String, String>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -424,7 +427,12 @@ impl Rare {
     }
 
     /// The item as the game's advanced copy (Ctrl+Alt+C) writes one, for
-    /// the price check: its search finds rares like it.
+    /// the price check: its search finds rares like it. The advanced form
+    /// is used because the parser only reads unmarked mod lines under
+    /// `{ Prefix Modifier }` headers (the plain copy's lines go unread),
+    /// and the headers keep a hybrid mod's two lines together. No ranges
+    /// or tiers are written: the price check sets its minimums from the
+    /// values alone.
     pub fn game_text(&self) -> String {
         const SEP: &str = "--------";
         let mut out = vec![
@@ -490,6 +498,41 @@ impl OptimizeInfo {
                 .map(|g| g.label.clone())
                 .unwrap_or_else(|| stat.to_owned()),
         }
+    }
+
+    /// Moves that change nothing in the end, by passive: all but a
+    /// passive's last move, and that one too when the passive ends as it
+    /// started (refunded, then taken again). Once the search gives its
+    /// tree (`tree_alloc`), that decides how a passive ends (one refunded
+    /// may come back on the way to another).
+    pub fn undone(&self, at: usize) -> bool {
+        let passive = |c: &Change| match c {
+            Change::Dealloc { node } | Change::Alloc { node, .. } => Some(*node),
+            _ => None,
+        };
+        let Some(node) = self.moves.get(at).and_then(|m| passive(&m.change)) else {
+            return false;
+        };
+        let mine: Vec<&Change> = self
+            .moves
+            .iter()
+            .map(|m| &m.change)
+            .filter(|c| passive(c) == Some(node))
+            .collect();
+        if self.moves[at + 1..]
+            .iter()
+            .any(|m| passive(&m.change) == Some(node))
+        {
+            return true;
+        }
+        // Its first move says how it started: a refund, allocated.
+        let started = matches!(mine[0], Change::Dealloc { .. });
+        let ends = if self.tree_alloc.is_empty() {
+            matches!(mine[mine.len() - 1], Change::Alloc { .. })
+        } else {
+            self.tree_alloc.contains(&node)
+        };
+        started == ends
     }
 
     /// The whole gain toward the goal, in percent of where it started.
@@ -562,9 +605,27 @@ impl OptimizeInfo {
         (cost, items.filter(|m| m.price.is_none()).count())
     }
 
-    /// The edits that make every change, in order.
+    /// The edits that make the search's build: the passive tree put in at
+    /// once as the search ended it (played one by one, a refund takes the
+    /// passives hanging from it along, and one refunded and taken back on
+    /// the way may not come back), then its other moves in order.
     pub fn changes(&self) -> Vec<Change> {
-        self.moves.iter().map(|m| m.change.clone()).collect()
+        let passive = |c: &Change| matches!(c, Change::Alloc { .. } | Change::Dealloc { .. });
+        if self.tree_alloc.is_empty() || !self.moves.iter().any(|m| passive(&m.change)) {
+            return self.moves.iter().map(|m| m.change.clone()).collect();
+        }
+        // The tree first: a jewel goes in a socket it allocates.
+        let mut out = vec![Change::SetTree {
+            nodes: self.tree_alloc.clone(),
+            chosen: self.tree_chosen.clone(),
+        }];
+        out.extend(
+            self.moves
+                .iter()
+                .filter(|m| !passive(&m.change))
+                .map(|m| m.change.clone()),
+        );
+        out
     }
 }
 
@@ -675,6 +736,57 @@ mod tests {
         assert_eq!(
             info.summary().last().unwrap(),
             "Mana attacking nonstop: keeps up (+2.1/s), then lasts 14s (-3.5/s)"
+        );
+    }
+
+    #[test]
+    fn a_refund_taken_back_later_is_undone() {
+        let mv = |change: Change| Move {
+            kind: "passive".into(),
+            text: String::new(),
+            change,
+            gain: String::new(),
+            score_after: 0.0,
+            price: None,
+            wanted: false,
+            rare: None,
+        };
+        let mut info = OptimizeInfo {
+            moves: vec![
+                mv(Change::Dealloc { node: 1 }),
+                mv(Change::Dealloc { node: 2 }),
+                mv(Change::Alloc {
+                    node: 3,
+                    attribute: None,
+                }),
+                mv(Change::Alloc {
+                    node: 4,
+                    attribute: None,
+                }),
+            ],
+            ..Default::default()
+        };
+        // While it runs there's no tree yet: nothing is hidden.
+        assert!((0..4).all(|at| !info.undone(at)));
+        // A passive refunded and taken again changes nothing: neither shows.
+        info.moves.push(mv(Change::Alloc {
+            node: 2,
+            attribute: None,
+        }));
+        assert!(info.undone(1) && info.undone(4));
+        // Taken, refunded, taken: the last stands.
+        info.moves.push(mv(Change::Dealloc { node: 3 }));
+        info.moves.push(mv(Change::Alloc {
+            node: 3,
+            attribute: None,
+        }));
+        assert!(info.undone(2) && info.undone(5) && !info.undone(6));
+        info.moves.truncate(4);
+        // 1 came back (on the way to 3); 4 was refunded again.
+        info.tree_alloc = vec![1, 3, 9];
+        assert_eq!(
+            (0..5).map(|at| info.undone(at)).collect::<Vec<_>>(),
+            [true, false, false, true, false]
         );
     }
 
