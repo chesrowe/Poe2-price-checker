@@ -36,10 +36,32 @@ pub const BUTTON_SIZE: [f32; 2] = [61.0, 34.0];
 /// The list's window title (found by it, to keep it from taking the
 /// keyboard and to tell a click on it from one outside).
 pub const LIST_TITLE: &str = "poe2-pricer menu";
-/// The list's width, and each row's height, in points.
-const LIST_WIDTH: f32 = 260.0;
+/// The list's narrowest width, and each row's height, in points.
+///
+/// The width is only a floor: the list is as wide as its longest row in the
+/// font it is drawn in (`measure`). It used to be a fixed 260 points, which
+/// fit the labels in egui's own font but cut off "Build optimizer and
+/// support gems (PoB)" and "Passive tree and next passives (PoB)" once
+/// the game's wider small-caps font was used (Ches, 2026-12-18).
+const LIST_MIN_WIDTH: f32 = 260.0;
+/// The widest the list gets, whatever a label: a guard against a label
+/// someone makes very long, not a width any row is meant to reach.
+const LIST_MAX_WIDTH: f32 = 560.0;
 const ROW_HEIGHT: f32 = 28.0;
 const LIST_MARGIN: f32 = 6.0;
+/// A row's text starts this far in from its left edge, and its right-hand
+/// note ("open", its hotkey, a count) ends this far in from its right.
+const ROW_PAD: f32 = 10.0;
+/// The least room between a row's label and its right-hand note.
+const NOTE_GAP: f32 = 16.0;
+/// The size of the hovered row's description under the rows.
+const TIP_SIZE: f32 = 12.5;
+/// Room above and below the description, and the line over it.
+const TIP_PAD: f32 = 6.0;
+/// What the description area says while no row is hovered.
+const TIP_IDLE: &str = "Hover a row to see what it opens";
+/// The description of the crafting simulator's row while it can't open.
+const TIP_DISABLED: &str = "Open an item in it from a price check's Craft button";
 
 /// A window the menu opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,22 +293,117 @@ pub fn paint_button(ui: &Ui, rect: Rect, response: &egui::Response, lit: bool) {
     }
 }
 
-/// The list's rows: each window's, lit when open; returns the one clicked.
-pub fn contents(ui: &mut Ui, rows: &[Row]) -> Option<Entry> {
-    let mut picked = None;
-    let font = if super::look::current(ui.ctx()).is_some() {
+/// The font the rows' labels are drawn in: the game's small caps when the
+/// game's look is on, egui's own font otherwise.
+fn row_font(ctx: &egui::Context) -> egui::FontId {
+    if super::look::current(ctx).is_some() {
         egui::FontId::new(16.0, super::look::small_caps())
     } else {
         egui::FontId::proportional(14.0)
-    };
+    }
+}
+
+/// The font of the right-hand notes ("open", a hotkey).
+fn note_font() -> egui::FontId {
+    egui::FontId::proportional(11.0)
+}
+
+/// What a row's description says (shown under the rows while it is hovered).
+fn row_tip(row: &Row) -> &'static str {
+    if row.enabled {
+        row.entry.tip()
+    } else {
+        TIP_DISABLED
+    }
+}
+
+/// How big the list's contents must be to show every row whole.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Measure {
+    /// The rows' width, in points (the window adds its margins).
+    width: f32,
+    /// The description area's height, in points: the tallest description,
+    /// wrapped at `width`, so the area never changes size as the hover
+    /// moves (a window that grew and shrank under the mouse would jump).
+    tip_height: f32,
+}
+
+/// Measures `rows` with the fonts `ctx` has, labels in `font`: the widest
+/// label with its note, and the tallest description wrapped to that width.
+fn measure(ctx: &egui::Context, rows: &[Row], font: &egui::FontId) -> Measure {
+    ctx.fonts_mut(|fonts| {
+        let mut width = LIST_MIN_WIDTH;
+        for row in rows {
+            let label = fonts
+                .layout_no_wrap(
+                    row.entry.label().to_owned(),
+                    font.clone(),
+                    Color32::PLACEHOLDER,
+                )
+                .size()
+                .x;
+            // The note: "open", the hotkey or the count's badge, whichever
+            // is widest, so opening a window never makes its row overflow.
+            let open = fonts
+                .layout_no_wrap("open".to_owned(), note_font(), Color32::PLACEHOLDER)
+                .size()
+                .x;
+            let keys = fonts
+                .layout_no_wrap(row.keys.clone(), note_font(), Color32::PLACEHOLDER)
+                .size()
+                .x;
+            let note = open.max(keys).max(BADGE_WIDTH);
+            width = width.max(ROW_PAD + label + NOTE_GAP + note + ROW_PAD);
+        }
+        let width = width.min(LIST_MAX_WIDTH).ceil();
+        let wrap = width - 2.0 * ROW_PAD;
+        let tip_height = rows
+            .iter()
+            .map(row_tip)
+            .chain([TIP_IDLE])
+            .map(|tip| {
+                fonts
+                    .layout(
+                        tip.to_owned(),
+                        egui::FontId::proportional(TIP_SIZE),
+                        Color32::PLACEHOLDER,
+                        wrap,
+                    )
+                    .size()
+                    .y
+            })
+            .fold(0.0, f32::max);
+        Measure {
+            width,
+            tip_height: (tip_height + 2.0 * TIP_PAD).ceil(),
+        }
+    })
+}
+
+/// The count's badge: a circle of radius 8, its centre 16 in from the edge.
+const BADGE_WIDTH: f32 = 14.0;
+
+/// The list's rows: each window's, lit when open, and under them the
+/// hovered row's description; returns the one clicked.
+///
+/// The description is drawn in the list itself rather than as egui's hover
+/// tooltip: the list is its own small window, and egui can only draw a
+/// tooltip inside that window, so a tooltip wider or taller than the room
+/// left in it was cut off at the window's edge (Ches, 2026-12-18). A
+/// tooltip window of its own would pop a new native window on each hover,
+/// which flickers and can take focus from the game; a fixed area under the
+/// rows does neither.
+pub fn contents(ui: &mut Ui, rows: &[Row]) -> Option<Entry> {
+    let mut picked = None;
+    let mut hovered_tip = None;
+    let font = row_font(ui.ctx());
+    let measure = measure(ui.ctx(), rows, &font);
     for row in rows {
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::click());
-        let response = if row.enabled {
-            response.on_hover_text(row.entry.tip())
-        } else {
-            response.on_hover_text("Open an item in it from a price check's Craft button")
-        };
+        if response.hovered() {
+            hovered_tip = Some(row_tip(row));
+        }
         let painter = ui.painter();
         if row.enabled && (row.open || response.hovered()) {
             let fill = if response.hovered() {
@@ -315,7 +432,7 @@ pub fn contents(ui: &mut Ui, rows: &[Row]) -> Option<Entry> {
                 rect.right_center() - vec2(10.0, 0.0),
                 egui::Align2::RIGHT_CENTER,
                 "open",
-                egui::FontId::proportional(11.0),
+                note_font(),
                 MUTED,
             );
         } else if row.news == 0 && !row.keys.is_empty() {
@@ -323,7 +440,7 @@ pub fn contents(ui: &mut Ui, rows: &[Row]) -> Option<Entry> {
                 rect.right_center() - vec2(10.0, 0.0),
                 egui::Align2::RIGHT_CENTER,
                 &row.keys,
-                egui::FontId::proportional(11.0),
+                note_font(),
                 MUTED,
             );
         } else if row.news > 0 {
@@ -345,6 +462,30 @@ pub fn contents(ui: &mut Ui, rows: &[Row]) -> Option<Entry> {
             picked = Some(row.entry);
         }
     }
+    // The description area: a line, then the hovered row's description
+    // wrapped to the list's width (a label, so screen readers and the
+    // harness's `expect_text` read it).
+    let (area, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), measure.tip_height),
+        egui::Sense::hover(),
+    );
+    ui.painter().hline(
+        area.x_range().shrink(4.0),
+        area.top() + 1.0,
+        egui::Stroke::new(1.0, Color32::from_rgb(70, 58, 36)),
+    );
+    let text = area.shrink2(vec2(ROW_PAD, TIP_PAD));
+    let (tip, colour) = match hovered_tip {
+        Some(tip) => (tip, Color32::from_rgb(200, 190, 170)),
+        None => (TIP_IDLE, MUTED),
+    };
+    ui.scope_builder(egui::UiBuilder::new().max_rect(text), |ui| {
+        ui.add(
+            egui::Label::new(egui::RichText::new(tip).size(TIP_SIZE).color(colour))
+                .wrap()
+                .selectable(false),
+        );
+    });
     picked
 }
 
@@ -352,7 +493,7 @@ pub fn contents(ui: &mut Ui, rows: &[Row]) -> Option<Entry> {
 /// `at` (unscaled points); returns the row clicked.
 pub fn list(ctx: &egui::Context, at: (i32, i32), rows: &[Row]) -> Option<Entry> {
     let zoom = ctx.zoom_factor();
-    let size = list_size(rows.len());
+    let size = list_size(rows.len(), measure(ctx, rows, &row_font(ctx)));
     let builder = egui::ViewportBuilder::default()
         .with_title(LIST_TITLE)
         .with_decorations(false)
@@ -384,11 +525,14 @@ pub fn list(ctx: &egui::Context, at: (i32, i32), rows: &[Row]) -> Option<Entry> 
     )
 }
 
-/// The list's window size for `rows` rows, in points.
-fn list_size(rows: usize) -> [f32; 2] {
+/// The list's window size for `rows` rows measured as `m`, in points: the
+/// rows and the description area, the frame's margins and its 1-point
+/// border on each side.
+fn list_size(rows: usize, m: Measure) -> [f32; 2] {
+    let edge = 2.0 * LIST_MARGIN + 2.0;
     [
-        LIST_WIDTH,
-        rows as f32 * ROW_HEIGHT + 2.0 * LIST_MARGIN + 2.0,
+        m.width + edge,
+        rows as f32 * ROW_HEIGHT + m.tip_height + edge,
     ]
 }
 
@@ -417,10 +561,90 @@ mod tests {
         assert!(outside((5, 5), &[]), "nothing found: anywhere is outside");
     }
 
+    /// Every row, as the list shows them, with a hotkey on each.
+    fn every_row() -> Vec<Row> {
+        Entry::ALL
+            .iter()
+            .map(|&entry| Row {
+                entry,
+                open: false,
+                enabled: true,
+                news: 0,
+                keys: "Ctrl+Shift+F12".to_owned(),
+            })
+            .collect()
+    }
+
     #[test]
     fn the_list_fits_its_rows() {
-        let [w, h] = list_size(Entry::ALL.len());
-        assert_eq!(w, LIST_WIDTH);
-        assert!(h >= Entry::ALL.len() as f32 * ROW_HEIGHT, "{h}");
+        let ctx = egui::Context::default();
+        let rows = every_row();
+        let m = measure(&ctx, &rows, &egui::FontId::proportional(14.0));
+        let [w, h] = list_size(rows.len(), m);
+        assert!(w >= LIST_MIN_WIDTH, "{w}");
+        assert!(h >= rows.len() as f32 * ROW_HEIGHT + m.tip_height, "{h}");
+    }
+
+    /// The labels in a font as wide as the game's small caps (16 points):
+    /// each, with its hotkey beside it, fits the list. The old fixed
+    /// 260-point list failed this (Ches's picture: "Build optimizer and
+    /// support gems (PoB)" cut off).
+    #[test]
+    fn every_label_fits_in_a_wide_font() {
+        let ctx = egui::Context::default();
+        let rows = every_row();
+        let font = egui::FontId::proportional(16.0);
+        let m = measure(&ctx, &rows, &font);
+        ctx.fonts_mut(|fonts| {
+            for row in &rows {
+                let label = fonts
+                    .layout_no_wrap(row.entry.label().to_owned(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x;
+                let keys = fonts
+                    .layout_no_wrap(row.keys.clone(), note_font(), Color32::WHITE)
+                    .size()
+                    .x;
+                assert!(
+                    ROW_PAD + label + NOTE_GAP + keys + ROW_PAD <= m.width,
+                    "{} ({label} + {keys}) is cut off at {}",
+                    row.entry.label(),
+                    m.width
+                );
+            }
+        });
+        assert!(
+            m.width > 260.0,
+            "the optimizer's label alone needs more: {}",
+            m.width
+        );
+    }
+
+    /// Every description fits the area under the rows, wrapped at its
+    /// width: none is cut off at the window's edge, as egui's tooltips were.
+    #[test]
+    fn every_description_fits_under_the_rows() {
+        let ctx = egui::Context::default();
+        let mut rows = every_row();
+        rows[12].enabled = false;
+        let m = measure(&ctx, &rows, &egui::FontId::proportional(16.0));
+        ctx.fonts_mut(|fonts| {
+            for tip in Entry::ALL
+                .iter()
+                .map(|e| e.tip())
+                .chain([TIP_DISABLED, TIP_IDLE])
+            {
+                let height = fonts
+                    .layout(
+                        tip.to_owned(),
+                        egui::FontId::proportional(TIP_SIZE),
+                        Color32::WHITE,
+                        m.width - 2.0 * ROW_PAD,
+                    )
+                    .size()
+                    .y;
+                assert!(height + 2.0 * TIP_PAD <= m.tip_height, "{tip}");
+            }
+        });
     }
 }
