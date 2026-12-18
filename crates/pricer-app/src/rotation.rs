@@ -37,13 +37,7 @@ pub fn write_kept(path: &Path, kept: &Kept) -> Result<()> {
     if let Ok(old) = std::fs::read_to_string(path)
         && Kept::read(&old).is_none()
     {
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-        let aside = path.with_file_name(format!("rotations.unreadable-{ms}.json"));
-        std::fs::rename(path, &aside)
-            .with_context(|| format!("setting aside {}", path.display()))?;
+        let aside = crate::pob_calc::files::set_aside(path, "unreadable")?;
         tracing::warn!(kept = %aside.display(), "the rotations kept couldn't be read; set aside");
     }
     let text = serde_json::to_string_pretty(kept)?;

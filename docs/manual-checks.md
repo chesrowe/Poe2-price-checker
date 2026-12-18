@@ -134,9 +134,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Holding Shift through the press says so and sends nothing.
       Automated (stand-in game test, not yet run): Ctrl held through two
       presses, Shift held sends nothing.
+- [ ] Press the hotkey and keep its main key (D) held for a second: the
+      copy is sent after 300 ms anyway, with D still down, so the game sees
+      Ctrl+Alt+D+C. Check that the game still copies the item (and does
+      nothing else with D). Noted by the 2026-12-18 audit; not changed,
+      since waiting longer would make every slow release feel sluggish.
 - [x] A taken or mistyped hotkey in Settings isn't saved, and the old one
       still works.
       (automated: `settings_hotkey_refusals` script, 2026-12-15)
+- [ ] A hotkey another program held when the app started: once that
+      program lets it go, Save in Settings (nothing changed) registers it
+      (2026-12-18 audit; before, only a restart did).
 
 ## M6: the overlay
 

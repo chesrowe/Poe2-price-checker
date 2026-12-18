@@ -433,11 +433,35 @@ impl Calc {
                 None => std::fs::read_to_string(path)
                     .with_context(|| format!("reading {}", path.display()))?,
             };
-            let v = self.ask(
-                json!({ "op": "load", "path": plain(path), "xml": xml, "name": name, "planned": planned }),
-                LOAD_TIMEOUT,
-            )?;
-            self.build = Some(serde_json::from_value(v).context("PoB's build answer")?);
+            let answer = self
+                .ask(
+                    json!({ "op": "load", "path": plain(path), "xml": xml, "name": name, "planned": planned }),
+                    LOAD_TIMEOUT,
+                )
+                .and_then(|v| serde_json::from_value(v).context("PoB's build answer"));
+            let build = match answer {
+                Ok(build) => build,
+                // PoB itself refused the kept plan (the helper still runs:
+                // a stopped or timed-out helper says nothing about the
+                // plan, which is then left alone). The plan is set aside,
+                // kept to look at, and the build loads from its file.
+                // Audit: the load failed every time, and dropping the
+                // plan needs a loaded build, so the build could never be
+                // opened again until the plan was removed by hand.
+                Err(e) if planned && self.alive() => {
+                    let file = self.plan_file(path);
+                    let aside = files::set_aside(&file, "unreadable")?;
+                    let _ = std::fs::remove_file(file.with_extension("base"));
+                    tracing::warn!(
+                        error = format!("{e:#}"),
+                        kept = %aside.display(),
+                        "PoB couldn't load the plan kept for this build; set it aside"
+                    );
+                    return self.load(path);
+                }
+                Err(e) => return Err(e),
+            };
+            self.build = Some(build);
             self.loaded = Some((path.to_owned(), base.unwrap_or(modified)));
             self.edits = Edits {
                 unsaved: planned,
@@ -3622,6 +3646,39 @@ mod tests {
         assert!((off - plain).abs() < 0.01, "{plain} {off}");
     }
 
+    /// An item that can't be worn where asked is refused whole. Audit: it
+    /// was added to the build's items first, so the refused edit still
+    /// left a stray item behind (and no undo step for it).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_adds_nothing_when_the_item_cant_be_worn_there() {
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let before = calc.items(None).unwrap();
+        let amulet = "Rarity: RARE\nDoom Charm\nCrimson Amulet\n--------\nItem Level: 80\n--------\n+50 to maximum Life\n";
+        let refused = calc.edit(
+            &Change::AddItem {
+                item: NewItem::Text {
+                    item: amulet.into(),
+                },
+                wear: true,
+                slot: Some("Helmet".into()),
+                active: false,
+            },
+            None,
+        );
+        assert!(refused.is_err(), "{refused:?}");
+        let after = calc.items(None).unwrap();
+        assert_eq!(after.items.len(), before.items.len(), "no stray item");
+        assert_eq!(after.edits, before.edits, "no edit made");
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_reads_ailments_inflicted_lately_with_the_patch() {
@@ -3684,6 +3741,39 @@ mod tests {
     /// as it was; redone, as the change made it. The fixture's build has no
     /// tree, so this takes a build that has one:
     /// POE2_PRICER_AUDIT_BUILD=<a copy of a build> (e.g. Ches's).
+    /// A kept plan PoB can't load is set aside (kept, not deleted) and the
+    /// build loads from its file. Audit: the load failed every time, and
+    /// "Drop the plan" needs a loaded build, so the build could never be
+    /// opened again until the plan file was found and removed by hand.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_sets_aside_a_plan_it_cant_load() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml"),
+            &build,
+        )
+        .unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        let plan = calc.plan_file(&build);
+        std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
+        std::fs::write(&plan, "<PathOfBuilding2><Build").unwrap();
+        let loaded = calc.load(&build).map(|b| b.dps);
+        assert!(loaded.is_ok(), "{loaded:?}");
+        assert!(!plan.exists(), "the plan is out of the way");
+        let aside: Vec<_> = std::fs::read_dir(plan.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("unreadable"))
+            .collect();
+        assert_eq!(aside.len(), 1, "and kept beside it");
+        assert!(!calc.edits.unsaved, "the file's build, no plan");
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_undoes_a_tree_put_in_at_once() {

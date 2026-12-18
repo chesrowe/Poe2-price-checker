@@ -184,6 +184,16 @@ fn answer(mut stream: TcpStream, state: &str) -> Option<Result<String, account::
         return None;
     }
     let result = account::read_redirect(&line, state);
+    // A request that isn't the sign-in's (no state, or another one: a
+    // page poking at the port, an old tab reloaded) is told so and the
+    // wait goes on; only the sign-in's own answer ends it. (Audit: any
+    // `GET /?` ended the sign-in with an error.)
+    if matches!(result, Err(account::AccountError::StateMismatch)) {
+        let _ = stream.write_all(
+            b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        return None;
+    }
     let text = match &result {
         Ok(_) => "Signed in. poe2-pricer can now import your character into Path of Building and search the trade site for the Trader; you can close this tab.".to_owned(),
         Err(e) => format!("The sign-in didn't work: {e}"),

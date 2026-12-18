@@ -33,21 +33,41 @@ fn in_memory(format: u32) -> bool {
     !matches!(format, 2 | 3 | 9 | 14 | 0x80..=0x8E | 0x0300..=0x03FF)
 }
 
-/// Opens the clipboard, trying a few times while another program has it.
-fn open() -> bool {
-    for _ in 0..10 {
-        // SAFETY: no owner window; closed by the caller.
-        if unsafe { OpenClipboard(None) }.is_ok() {
+/// How long saving waits for the clipboard while another program has it
+/// (before the copy: the keys wait on it, so it's kept short).
+const SAVE_WAIT: Duration = Duration::from_millis(200);
+/// How long putting it back waits. Right after the game's copy, clipboard
+/// history and clipboard managers open the clipboard to read what came:
+/// the 50 ms tried before often wasn't enough, and the user's clipboard
+/// was then lost, with only a line in the log (audit, 2026-12-18). A
+/// second here is better than losing what they had copied.
+const RESTORE_WAIT: Duration = Duration::from_millis(1000);
+const OPEN_POLL: Duration = Duration::from_millis(5);
+
+/// Opens the clipboard, trying again while another program has it, for
+/// up to `wait`.
+fn open(wait: Duration) -> bool {
+    // SAFETY: no owner window; closed by the caller.
+    keep_trying(wait, OPEN_POLL, || unsafe { OpenClipboard(None) }.is_ok())
+}
+
+/// `attempt` tried every `poll` until it works or `wait` has passed.
+fn keep_trying(wait: Duration, poll: Duration, mut attempt: impl FnMut() -> bool) -> bool {
+    let started = std::time::Instant::now();
+    loop {
+        if attempt() {
             return true;
         }
-        sleep(Duration::from_millis(5));
+        if started.elapsed() >= wait {
+            return false;
+        }
+        sleep(poll);
     }
-    false
 }
 
 /// What the clipboard holds now, or `None` if it couldn't be opened.
 pub fn save() -> Option<Saved> {
-    if !open() {
+    if !open(SAVE_WAIT) {
         return None;
     }
     let mut saved = Saved::default();
@@ -97,7 +117,7 @@ pub fn save() -> Option<Saved> {
 /// Puts `saved` back: the clipboard holds what it did before (nothing, if
 /// it was empty).
 pub fn restore(saved: &Saved) -> Result<(), String> {
-    if !open() {
+    if !open(RESTORE_WAIT) {
         return Err("the clipboard is in use by another program".into());
     }
     // SAFETY: the clipboard is open; each block is handed to it, or freed
@@ -129,6 +149,20 @@ pub fn restore(saved: &Saved) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Audit: the clipboard held for 100 ms by another program (clipboard
+    // history reading the game's copy) made the restore give up after
+    // 50 ms, and the user's clipboard was lost.
+    #[test]
+    fn a_clipboard_held_a_while_is_still_put_back() {
+        let freed = std::time::Instant::now() + Duration::from_millis(100);
+        assert!(keep_trying(
+            RESTORE_WAIT,
+            OPEN_POLL,
+            || std::time::Instant::now() >= freed
+        ));
+        assert!(!keep_trying(Duration::from_millis(20), OPEN_POLL, || false));
+    }
 
     /// Uses this machine's clipboard (put back after): run by hand.
     #[test]

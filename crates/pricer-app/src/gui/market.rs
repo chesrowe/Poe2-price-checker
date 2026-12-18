@@ -505,14 +505,21 @@ impl Market {
         })
     }
 
-    /// Whether the shown tab has its answer (or failed): for `preview`.
+    /// Whether what's shown has its answers (or failed): for `preview`
+    /// and the harness's "ready". A board being asked for again (stale)
+    /// isn't settled, and a search covers every tab (it asks them all).
+    /// Audit: both counted as settled, so a harness "ready" passed while
+    /// the rows were still coming and the checks after it read old ones.
     pub fn settled(&self) -> bool {
         let done = |tab: &Tab| {
             matches!(
                 self.boards.get(tab.kind),
-                Some(Loaded::Got { .. } | Loaded::Failed { .. })
+                Some(Loaded::Got { asking: false, .. } | Loaded::Failed { .. })
             )
         };
+        if self.searching() {
+            return TABS.iter().all(done);
+        }
         if self.tab == FAVOURITES {
             return self.favourite_tabs().into_iter().all(done);
         }
@@ -1372,6 +1379,25 @@ mod tests {
         a.stop(None);
         a.heard(a.run, Event::Found(vec![fetched("S#2", 1.0)]));
         assert!(matches!(a.state, LiveState::Ended(None)));
+    }
+
+    #[test]
+    fn a_board_asked_again_or_a_search_isnt_settled_yet() {
+        let mut m = Market::new();
+        let ritual = market::tab("Ritual").unwrap();
+        m.tab = TABS.iter().position(|t| t == ritual).unwrap();
+        let got = |asking| Loaded::Got {
+            quote: omen_board(1.0),
+            at: Instant::now(),
+            asking,
+            failed: None,
+        };
+        m.boards.insert(ritual.kind, got(true));
+        assert!(!m.settled(), "being asked for again");
+        m.boards.insert(ritual.kind, got(false));
+        assert!(m.settled());
+        m.filter = "omen".into();
+        assert!(!m.settled(), "a search waits for every tab");
     }
 
     #[test]

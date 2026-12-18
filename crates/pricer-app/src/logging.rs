@@ -30,6 +30,25 @@ fn no_handshakes<S>() -> impl tracing_subscriber::layer::Filter<S> + use<S> {
     })
 }
 
+const LOG_FILE: &str = "poe2-pricer.log";
+/// The log's most before it's started afresh (at the next start). Audit:
+/// it was only ever appended to, and grew without end over weeks of play.
+const LOG_MAX: u64 = 10 << 20;
+
+/// A log over `max` bytes is moved to `<name>.old` (the one before it
+/// goes), so the newest lines are always in the log and the last run's
+/// in the old one, and the two never hold more than about twice `max`.
+fn set_aside_if_big(log: &Path, max: u64) {
+    let big = std::fs::metadata(log).is_ok_and(|m| m.len() > max);
+    if big {
+        let mut old = log.as_os_str().to_owned();
+        old.push(".old");
+        // Rename replaces the old one on Windows too (MoveFileEx with
+        // REPLACE_EXISTING, as std does); a failure just keeps appending.
+        let _ = std::fs::rename(log, old);
+    }
+}
+
 /// The subscriber `init` sets up, at the levels `spec` names (an
 /// `EnvFilter` string; the default when it is missing or doesn't read).
 fn subscriber(
@@ -52,10 +71,11 @@ fn subscriber(
         .with_filter(levels(spec, default));
     let file = log_dir.and_then(|dir| {
         std::fs::create_dir_all(dir).ok()?;
+        set_aside_if_big(&dir.join(LOG_FILE), LOG_MAX);
         let file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(dir.join("poe2-pricer.log"))
+            .open(dir.join(LOG_FILE))
             .ok()?;
         Some(
             tracing_subscriber::fmt::layer()
@@ -83,6 +103,30 @@ mod tests {
     use tokio::io::AsyncReadExt;
 
     const SESSION: &str = "5ecre75e5510n1dabcdef0123456789a";
+
+    #[test]
+    fn a_big_log_is_started_afresh_and_the_last_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join(LOG_FILE);
+        std::fs::write(&log, "small").unwrap();
+        set_aside_if_big(&log, 10);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "small");
+        std::fs::write(&log, "much more than ten bytes").unwrap();
+        set_aside_if_big(&log, 10);
+        assert!(!log.exists());
+        let old = dir.path().join(format!("{LOG_FILE}.old"));
+        assert_eq!(
+            std::fs::read_to_string(&old).unwrap(),
+            "much more than ten bytes"
+        );
+        // Again: the older one is replaced.
+        std::fs::write(&log, "another run, also too long").unwrap();
+        set_aside_if_big(&log, 10);
+        assert_eq!(
+            std::fs::read_to_string(&old).unwrap(),
+            "another run, also too long"
+        );
+    }
 
     /// Opens a live alert against a stand-in socket with the log at
     /// `spec`, and returns what the log file holds afterwards.

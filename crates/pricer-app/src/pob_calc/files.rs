@@ -45,6 +45,25 @@ pub fn keep_backup(dir: &Path, build: &Path, text: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Moves `path` out of the way to `<stem>.<why>-<ms>.<ext>` beside it, and
+/// says where: a file the app can't use (a damaged plan, an unreadable
+/// rotations file) is kept to look at, never deleted or written over.
+pub fn set_aside(path: &Path, why: &str) -> Result<PathBuf> {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned());
+    let name = match ext {
+        Some(ext) => format!("{}.{why}-{ms}.{ext}", stem.unwrap_or_default()),
+        None => format!("{}.{why}-{ms}", stem.unwrap_or_default()),
+    };
+    let aside = path.with_file_name(name);
+    std::fs::rename(path, &aside).with_context(|| format!("setting aside {}", path.display()))?;
+    Ok(aside)
+}
+
 /// Writes `text` to `path` whole or not at all: a file beside it, flushed
 /// to the disk, then renamed over it.
 ///

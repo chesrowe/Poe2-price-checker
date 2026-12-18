@@ -110,7 +110,7 @@ impl Skills {
     pub fn configure(&mut self, config: &pricer_core::Config) {
         let skill = config.pob_skill.trim().to_owned();
         if self.skill.as_ref().is_some_and(|s| *s != skill) {
-            self.build_changed();
+            self.build_changed(false);
         }
         self.skill = Some(skill);
     }
@@ -131,7 +131,20 @@ impl Skills {
 
     /// The build was saved, switched, or its plan changed. The old groups
     /// stay shown until the new ones come.
-    pub fn build_changed(&mut self) {
+    /// The build was saved, switched, or its plan changed: asked again.
+    /// A label being typed is dropped either way: its text was the group's
+    /// as it was, and the box keeps it, so focus leaving it would write it
+    /// over whatever group is in that place now. For another build
+    /// (`other_build`), the group shown goes back to the main skill's.
+    /// (Audit: a label typed on one build was written into the build
+    /// switched to.)
+    pub fn build_changed(&mut self, other_build: bool) {
+        self.label = None;
+        if other_build {
+            self.picked = false;
+            self.opened.clear();
+            self.opened_once = false;
+        }
         self.stale = self.asking.is_some();
         if self.open {
             self.refresh();
@@ -1097,6 +1110,21 @@ fn gem_search(ui: &mut Ui, find: &mut String, info: &SkillsInfo, title: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Audit: a label being typed was kept across a build change, and
+    // focus leaving the box wrote it into the group now in that place.
+    #[test]
+    fn a_label_being_typed_goes_when_the_build_changes() {
+        let mut s = Skills::new();
+        s.label = Some((0, "typed for the old build".into()));
+        s.build_changed(false);
+        assert_eq!(s.label, None);
+        s.label = Some((0, "typed".into()));
+        s.opened.insert(3);
+        s.build_changed(true);
+        assert_eq!(s.label, None);
+        assert!(s.opened.is_empty(), "another build's groups start closed");
+    }
 
     /// Audit (2026-12-18), finding 6: while an edit is on its way the
     /// groups shown may be out of date, so a second click (by position)

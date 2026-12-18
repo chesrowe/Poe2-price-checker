@@ -145,18 +145,6 @@ impl NinjaClient {
         Some(entry)
     }
 
-    /// Keeps an answer on disk and in memory (memory alone if the disk
-    /// can't take it: it is still not asked for again for the hour).
-    fn keep(&self, key: &str, entry: &DiskEntry) {
-        if let Err(e) = self.disk.put(key, entry) {
-            tracing::warn!(key, error = %e, "could not cache a poe.ninja answer");
-        }
-        self.memory
-            .lock()
-            .unwrap()
-            .insert(key.to_owned(), entry.clone());
-    }
-
     /// How long until `key` may be asked for again, if it failed lately.
     fn failed_wait(&self, key: &str) -> Option<Duration> {
         let failed_at = *self.failures().get(key)?;

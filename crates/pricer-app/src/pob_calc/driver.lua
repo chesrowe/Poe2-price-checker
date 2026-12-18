@@ -1694,13 +1694,20 @@ end
 function changes.add_item(b, c)
 	local itemsTab = b.itemsTab
 	local item = new_item(b, c)
-	itemsTab:AddItem(item, true)
+	-- Where it's worn is checked before the item is added: an edit that's
+	-- refused must change nothing. (Audit: it was added first, so a
+	-- refused "wear it in the Helmet" still left the item in the build's
+	-- list, with no undo step to take it out.)
+	local slot
 	if c.wear then
-		local slot = c.slot and slot_named(b, c.slot) or wear_slot(b, item)
+		slot = c.slot and slot_named(b, c.slot) or wear_slot(b, item)
 		if not slot then error((item.name or "it") .. " has no slot to go in", 0) end
 		if not itemsTab:IsItemValidForSlot(item, slot.slotName) then
 			error((item.name or "it") .. " doesn't go in " .. slot.slotName, 0)
 		end
+	end
+	itemsTab:AddItem(item, true)
+	if slot then
 		slot:SetSelItemId(item.id)
 		-- A flask or charm counted as kept up, as ticking its slot does.
 		if c.active then
