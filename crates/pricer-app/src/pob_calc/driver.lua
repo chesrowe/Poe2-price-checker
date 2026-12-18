@@ -3364,15 +3364,54 @@ local function optimizer_uniques()
 	return list
 end
 
--- Passive points the character has to spend, by PoB's own count: points
--- for its level and every quest that gives them, less those allocated.
+-- Quest passive points (the Books of Specialisation) a character of
+-- `level` is taken to have: those of every quest whose area is at or
+-- below its level.
+--
+-- PoB can't tell which books a character has read: its build holds a
+-- level and a tree, nothing of the campaign. It goes the other way
+-- (Build.lua's EstimatePlayerProgress guesses a level from points spent).
+-- This used to count every quest of the campaign (PoB's last act's
+-- total, 24), so a character mid-campaign was told it had points it
+-- hadn't earned yet: Ches, level 37 in act 3 with 46 allocated and none
+-- left in game, was offered "all 14 you have unspent" (24 less the 10
+-- its books gave). A character is almost always at or above an area's
+-- level by the time it finishes the area's quest, so books up to its
+-- level are the best guess from what PoB holds, and they match Ches's
+-- in game. It can still be off by a book for a character far under- or
+-- over-levelled for its act; the window's box can be changed by hand.
+local function quest_points_by(level)
+	local points = 0
+	for _, quest in ipairs(data.questRewards or {}) do
+		if quest.questPoints and (tonumber(quest.AreaLevel) or math.huge) <= level then
+			points = points + quest.questPoints
+		end
+	end
+	return points
+end
+
+-- Passive points the character has to spend, by PoB's own reckoning
+-- (Build.lua's EstimatePlayerProgress): points for its level, its quests'
+-- books and anything granting extra points, less those spent. Returns
+-- that and every passive allocated (the swaps' "of your N").
+--
+-- What's spent is PoB's "normal passives": every allocated node, less
+-- the weapon set nodes that don't cost a point of their own. A weapon set
+-- point is spent once for a node in each set, so only the most-used set
+-- costs points (PoB's weaponSetPointsShared); counting every set's
+-- nodes would make a character using both sets look overspent.
 local function spare_points(b)
-	local used = b.spec:CountAllocNodes()
-	local acts = b.acts or {}
-	local quest = (acts[b.maxActs or #acts] or {}).questPoints or 0
+	local used, _, _, _, ws1, ws2, ws3 = b.spec:CountAllocNodes()
+	used = used or 0
+	local sets = { ws1 or 0, ws2 or 0, ws3 or 0 }
+	local shared = -math.max(sets[1], sets[2], sets[3])
+	for _, n in ipairs(sets) do
+		shared = shared + n
+	end
 	local extra = (b.calcsTab.mainOutput or {}).ExtraPoints or 0
 	local level = tonumber(b.characterLevel) or 1
-	return math.max(0, level - 1 + quest + extra - (used or 0)), used
+	local earned = level - 1 + quest_points_by(level) + extra
+	return math.max(0, earned - (used - shared)), used
 end
 
 local OPT_RESISTS = { "FireResist", "ColdResist", "LightningResist", "ChaosResist" }
