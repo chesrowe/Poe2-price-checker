@@ -206,6 +206,35 @@ impl TreeLayout {
             .collect()
     }
 
+    /// The passives inside each socketed jewel's radius ring (between its
+    /// inner and outer circles, the socket itself and class starts left
+    /// out), by socket, as PoB counts a radius jewel's reach.
+    pub fn in_radius(&self, alloc: &TreeAlloc) -> std::collections::BTreeMap<u32, Vec<u32>> {
+        let mut out = std::collections::BTreeMap::new();
+        for (&socket, s) in &alloc.sockets {
+            let (Some([inner, outer]), Some(_)) = (s.ring, s.jewel) else {
+                continue;
+            };
+            let Some(at) = self.nodes.iter().find(|n| n.id == socket) else {
+                continue;
+            };
+            let inside: Vec<u32> = self
+                .nodes
+                .iter()
+                .filter(|n| {
+                    n.id != socket && n.kind != "ClassStart" && n.kind != "AscendClassStart"
+                })
+                .filter(|n| {
+                    let d = (n.x - at.x).hypot(n.y - at.y);
+                    d >= inner && d <= outer
+                })
+                .map(|n| n.id)
+                .collect();
+            out.insert(socket, inside);
+        }
+        out
+    }
+
     /// The box all nodes sit in: min x, min y, max x, max y.
     pub fn bounds(&self) -> Option<[f32; 4]> {
         let mut nodes = self.nodes.iter();
@@ -318,5 +347,33 @@ mod tests {
         // Across the -pi/pi seam, still the short way.
         let p = arc_points([-1.0, 0.01], [-1.0, -0.01], [0.0, 0.0, 1.0], 4);
         assert!(p.iter().all(|q| q[0] < -0.99), "{p:?}");
+    }
+
+    #[test]
+    fn a_radius_jewels_reach_is_the_passives_inside_its_ring() {
+        let l = layout();
+        // A socket at Shock Chance's place: Fast Acting Toxins is ~1110 away.
+        let mut l = l;
+        l.nodes.push(
+            serde_json::from_str(r#"{"id":61,"kind":"Socket","x":3249.4,"y":4552.8}"#).unwrap(),
+        );
+        let ring = |inner: f32, outer: f32, jewel: Option<u32>| TreeAlloc {
+            sockets: [(
+                61,
+                Socket {
+                    slot: "Jewel 61".into(),
+                    jewel,
+                    fits: Vec::new(),
+                    ring: Some([inner, outer]),
+                },
+            )]
+            .into(),
+            ..TreeAlloc::default()
+        };
+        assert_eq!(l.in_radius(&ring(0.0, 1200.0, Some(2)))[&61], [4, 55]);
+        assert_eq!(l.in_radius(&ring(500.0, 1200.0, Some(2)))[&61], [55]);
+        assert!(l.in_radius(&ring(0.0, 1000.0, Some(2)))[&61] == [4]);
+        // An empty socket reaches nothing.
+        assert!(l.in_radius(&ring(0.0, 1200.0, None)).is_empty());
     }
 }

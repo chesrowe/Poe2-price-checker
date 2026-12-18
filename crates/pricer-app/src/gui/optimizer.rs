@@ -87,6 +87,10 @@ pub enum Run {
 
 pub struct Optimizer {
     pub open: bool,
+    /// A text box has the keyboard (the window takes it from the game
+    /// while one is typed in); whether the window has it now.
+    pub typing: bool,
+    pub keyboard: bool,
     /// The goals and points the build has (PoB's answer).
     facts: Option<Result<OptimizeInfo, String>>,
     asking: Option<u64>,
@@ -139,15 +143,22 @@ pub struct Optimizer {
     /// with the goals.
     gear: Option<ItemsInfo>,
     asking_gear: Option<u64>,
+    /// Passives' icons for the rows (the tree's layout, asked once).
+    icons: Option<super::tree::Icons>,
+    asking_icons: Option<u64>,
     gear_stale: bool,
     /// What it wore when the last search started.
     run_gear: Option<ItemsInfo>,
+    /// A rare of the search's to price check (the game's text for it).
+    price_check: Option<String>,
 }
 
 impl Optimizer {
     pub fn new() -> Optimizer {
         Optimizer {
             open: false,
+            typing: false,
+            keyboard: false,
             facts: None,
             asking: None,
             next: 0,
@@ -182,9 +193,17 @@ impl Optimizer {
             show_tree: None,
             gear: None,
             asking_gear: None,
+            icons: None,
+            asking_icons: None,
             gear_stale: false,
             run_gear: None,
+            price_check: None,
         }
+    }
+
+    /// A rare to price check in the panel (its search finds ones like it).
+    pub fn take_price_check(&mut self) -> Option<String> {
+        self.price_check.take()
     }
 
     /// The search's tree, to show in the passive tree window.
@@ -361,6 +380,21 @@ impl Optimizer {
     }
 
     pub fn answered(&mut self, id: u64, answer: Result<TraderAnswer, String>) {
+        if self.asking_icons == Some(id) {
+            self.asking_icons = None;
+            match answer {
+                Ok(TraderAnswer::Tree(layout)) => {
+                    self.icons = Some(super::tree::Icons::new(&layout));
+                }
+                // Not asked again: the rows go without icons.
+                Ok(_) => self.icons = Some(super::tree::Icons::new(&Default::default())),
+                Err(e) => {
+                    tracing::warn!(error = %e, "the passives' icons");
+                    self.icons = Some(super::tree::Icons::new(&Default::default()));
+                }
+            }
+            return;
+        }
         if self.asking_gear == Some(id) {
             self.asking_gear = None;
             if std::mem::take(&mut self.gear_stale) {
@@ -396,6 +430,9 @@ impl Optimizer {
             && self.points_from.as_ref() != Some(build)
         {
             self.ask.points = info.spare_points.unwrap_or(0);
+            // Every allocated passive may be swapped out: the search keeps
+            // a swap only when it gains.
+            self.ask.respec = info.used_points.unwrap_or(self.ask.respec);
             self.points_from = Some(build.clone());
         }
     }
@@ -467,11 +504,18 @@ impl Optimizer {
             "respec": self.ask.respec,
             "gems": self.ask.gems,
             "items": self.ask.items,
+            "rares": self.ask.rares,
+            "anoints": self.ask.anoints,
+            "jewels": self.ask.jewels,
+            "socketables": self.ask.socketables,
+            "flasks": self.ask.flasks,
             "passives": self.ask.passives,
             "running": self.running(),
             "put_in": self.put_in,
             "failed": self.failed,
             "always": self.always(),
+            "typing": self.typing,
+            "passive_icons": self.icons.as_ref().map(super::tree::Icons::len),
             "budget": if self.budget_on { Some(self.budget) } else { None },
             "priced": self.priced_ok().map(|p| p.prices.len()),
         });
@@ -486,10 +530,13 @@ impl Optimizer {
             v["moves"] = json!(
                 best.moves
                     .iter()
-                    .map(|m| {
+                    .enumerate()
+                    .map(|(at, m)| {
                         json!({
                             "kind": m.kind, "text": m.text, "gain": m.gain,
                             "price": m.price, "wanted": m.wanted,
+                            "undone": best.undone(at),
+                            "mods": m.rare.as_ref().map(|r| r.lines().collect::<Vec<_>>()),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -522,7 +569,7 @@ pub fn window(ctx: &egui::Context, o: &mut Optimizer) -> Option<super::title_bar
     let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title(WINDOW_TITLE)
         .with_always_on_top()
-        // The game keeps the keyboard.
+        // The game keeps the keyboard (but while a box is typed in).
         .with_active(false)
         .with_inner_size([520.0, 760.0])
         .with_min_inner_size(MIN_SIZE);
@@ -541,6 +588,7 @@ pub fn window(ctx: &egui::Context, o: &mut Optimizer) -> Option<super::title_bar
                     super::look::across(ui, |ui| contents(ui, o, f32::INFINITY))
                 });
                 super::title_bar::resize_edges(ui);
+                o.typing = ui.ctx().text_edit_focused();
             },
         )
     });
@@ -585,10 +633,25 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
                     }
                 });
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Change:");
             ui.checkbox(&mut o.ask.gems, "Support gems");
             ui.checkbox(&mut o.ask.items, "Uniques");
+            ui.checkbox(&mut o.ask.rares, "Rares").on_hover_text(
+                "Rare items made for each slot: the base's own mods (ones that can roll \
+                 together, three prefixes and three suffixes), at the best tiers your level \
+                 can wear, rolled mid-range",
+            );
+            ui.checkbox(&mut o.ask.anoints, "Anoints")
+                .on_hover_text("The notables the game's anoint recipes give, on your amulet");
+            ui.checkbox(&mut o.ask.jewels, "Jewels").on_hover_text(
+                "PoB's unique jewels (radius ones too) in your tree's allocated jewel sockets",
+            );
+            ui.checkbox(&mut o.ask.socketables, "Socketables")
+                .on_hover_text("Runes, soul cores and idols in the sockets your gear has");
+            ui.checkbox(&mut o.ask.flasks, "Flasks and charms").on_hover_text(
+                "PoB's unique flasks and charms, each counted as kept up (its slot ticked active, as in PoB)",
+            );
             ui.checkbox(&mut o.ask.passives, "Passives");
         });
         if o.ask.passives {
@@ -604,8 +667,26 @@ fn settings(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, busy: bool) {
                 }
             });
             ui.horizontal(|ui| {
-                ui.label("Passives it may refund");
-                ui.add(egui::DragValue::new(&mut o.ask.respec).range(0..=60));
+                ui.label("Passives it may swap out");
+                ui.add(egui::DragValue::new(&mut o.ask.respec).range(0..=200))
+                    .on_hover_text(
+                        "Your allocated passives it may refund to take better ones instead \
+                         (the weakest first; a swap is kept only if it gains)",
+                    );
+                if let Some(used) = facts.used_points {
+                    ui.label(
+                        RichText::new(format!("(of {used} allocated)"))
+                            .small()
+                            .color(MUTED),
+                    );
+                }
+                if o.ask.points > 0 {
+                    ui.label(
+                        RichText::new("(set Points to spend to 0 for swaps alone)")
+                            .small()
+                            .color(MUTED),
+                    );
+                }
             });
         }
         if o.ask.items {
@@ -744,7 +825,7 @@ fn always(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         ui.label("Find a passive");
         ui.add(
             egui::TextEdit::singleline(&mut o.find)
-                .hint_text("movement speed stealth")
+                .hint_text("type a name or stat words")
                 .desired_width(200.0),
         );
     });
@@ -880,6 +961,23 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     super::look::separator(ui);
     let inventory = o.inventory(&best);
     let items_moved = inventory.iter().any(|s| s.move_at.is_some());
+    let mut want_icons = false;
+    let undone = (0..best.moves.len()).filter(|at| best.undone(*at)).count();
+    if undone > 0 {
+        ui.label(
+            RichText::new(format!(
+                "{undone} passive {} taken back later in the search {} not listed.",
+                if undone == 1 { "change" } else { "changes" },
+                if undone == 1 { "is" } else { "are" },
+            ))
+            .small()
+            .color(MUTED),
+        )
+        .on_hover_text(
+            "A passive refunded and then taken again on the way to another (or taken and \
+             later refunded): the list shows only what changes in the end",
+        );
+    }
     egui::ScrollArea::vertical()
         .id_salt("optimizer-moves")
         .max_height(height)
@@ -892,14 +990,23 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 });
                 ui.add_space(6.0);
             }
+            if let Some(check) = rares(ui, &best.moves) {
+                o.price_check = Some(check);
+            }
             egui::Grid::new("optimizer-grid")
                 .num_columns(4)
                 .spacing([10.0, 2.0])
                 .striped(true)
                 .show(ui, |ui| {
                     for (at, m) in best.moves.iter().enumerate() {
-                        // Items in the inventory above are not listed again.
-                        if inventory.iter().any(|s| s.move_at == Some(at)) {
+                        // Items in the inventory above are not listed again,
+                        // nor rares (they have their own list, below it).
+                        if m.rare.is_some() || inventory.iter().any(|s| s.move_at == Some(at)) {
+                            continue;
+                        }
+                        // A refund the build ends up having again (and the
+                        // like) isn't part of what changes.
+                        if best.undone(at) {
                             continue;
                         }
                         ui.label(RichText::new(m.kind_label()).color(MUTED));
@@ -907,6 +1014,16 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                             pricer_core::pob::Change::AddGem { name, .. } => {
                                 ui.horizontal(|ui| {
                                     super::gem_icons::show(ui, name, super::skills::ICON);
+                                    ui.label(&m.text);
+                                });
+                            }
+                            pricer_core::pob::Change::Alloc { node, .. }
+                            | pricer_core::pob::Change::Dealloc { node } => {
+                                ui.horizontal(|ui| {
+                                    match o.icons.as_mut() {
+                                        Some(icons) => icons.show(ui, *node, super::skills::ICON),
+                                        None => want_icons = true,
+                                    }
                                     ui.label(&m.text);
                                 });
                             }
@@ -952,6 +1069,49 @@ fn results(ui: &mut Ui, o: &mut Optimizer, height: f32) {
                 }
             }
         });
+    // A passive's row: the tree's layout is asked for, once, for its icon.
+    if want_icons && o.asking_icons.is_none() {
+        o.next += 1;
+        let id = crate::pob_calc::TRADER | OPTIMIZER | o.next;
+        o.asking_icons = Some(id);
+        o.asks.push((id, TraderAsk::Tree));
+    }
+}
+
+/// The search's rares, each with its mods and a price check (the game's
+/// text of the one clicked).
+fn rares(ui: &mut Ui, moves: &[pricer_core::optimize::Move]) -> Option<String> {
+    let mut check = None;
+    for m in moves {
+        let Some(rare) = &m.rare else { continue };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(m.kind_label()).color(MUTED));
+            ui.label(&m.text);
+            let colour = if m.gain.starts_with('-') { BAD } else { RISING };
+            ui.label(RichText::new(&m.gain).color(colour));
+            if ui
+                .small_button("Price check")
+                .on_hover_text(
+                    "Price a rare like this on the trade site, in the price panel (its \
+                     search can be opened there)",
+                )
+                .clicked()
+            {
+                check = Some(rare.game_text());
+            }
+        });
+        ui.indent(("optimizer-rare", &m.text), |ui| {
+            for line in rare.lines() {
+                ui.label(
+                    RichText::new(line)
+                        .small()
+                        .color(super::inventory::MOD_TEXT),
+                );
+            }
+        });
+        ui.add_space(4.0);
+    }
+    check
 }
 
 pub fn contents(ui: &mut Ui, o: &mut Optimizer, height: f32) {
@@ -983,7 +1143,13 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     if let Some(m) = &o.mismatch {
         ui.colored_label(BAD, m);
     }
-    if facts.edits.unsaved {
+    if facts.edits.unsaved && !o.running() {
+        super::sheet::plan_buttons(
+            ui,
+            "Planned changes not saved; the search starts from the build with them.",
+            &mut o.edits,
+        );
+    } else if facts.edits.unsaved {
         ui.colored_label(
             BAD,
             "Planned changes not saved; the search starts from the build with them.",

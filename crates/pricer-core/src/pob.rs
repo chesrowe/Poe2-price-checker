@@ -838,6 +838,13 @@ pub enum Change {
     },
     /// Unallocate a passive and the passives that hang from it.
     Dealloc { node: u32 },
+    /// The tree made to have exactly these passives (the class's starts
+    /// kept); `chosen`: what attribute passives give, by node id.
+    SetTree {
+        nodes: Vec<u32>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        chosen: BTreeMap<String, String>,
+    },
     /// The build's notes (PoB's Notes tab), its colour codes kept.
     Notes { text: String },
     /// A Configuration setting by PoB's name (`enemyIsBoss`...): a number,
@@ -915,6 +922,10 @@ pub enum Change {
         wear: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slot: Option<String>,
+        /// A flask or charm worn counted as kept up (its slot ticked
+        /// active, as in PoB).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        active: bool,
     },
 }
 

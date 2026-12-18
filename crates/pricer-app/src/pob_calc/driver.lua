@@ -1270,6 +1270,47 @@ function changes.dealloc(b, c)
 	return "tree"
 end
 
+-- The tree made to have exactly these passives (the class's starts kept),
+-- attribute passives giving the attribute named for them in `chosen`
+-- (else the one last picked): the optimizer's tree put in at once, so
+-- refunds with passives hanging from them don't take those along.
+function changes.set_tree(b, c)
+	local spec = b.spec
+	local want = {}
+	for _, id in ipairs(c.nodes or {}) do
+		local node = spec.nodes[tonumber(id)]
+		if not node then error("the tree has no passive " .. tostring(id), 0) end
+		want[node.id] = node
+	end
+	for id, node in pairs(spec.allocNodes) do
+		if not want[id] and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+			if node.isAttribute or node.isMultipleChoiceVariant then spec.hashOverrides[id] = nil end
+			spec:DeallocSingleNode(node)
+		end
+	end
+	local chosen = c.chosen or {}
+	for id, node in pairs(want) do
+		if not node.alloc then
+			node.alloc = true
+			node.allocMode = 0
+			spec.allocNodes[id] = node
+		end
+		if node.isAttribute then
+			local name = chosen[tostring(id)]
+			local ok, index = pcall(attribute_index, spec, node, name)
+			local over = spec.hashOverrides[id]
+			if name and ok and not (over and over.dn and StripEscapes(tostring(over.dn)) == name) then
+				spec:SwitchAttributeNode(id, index)
+			elseif not over then
+				spec:SwitchAttributeNode(id, spec.attributeIndex or 1)
+			end
+		end
+	end
+	spec:BuildAllDependsAndPaths()
+	spec:AddUndoState()
+	return "tree"
+end
+
 function changes.config(b, c)
 	local var = config_var(c.var)
 	local value = c.value
@@ -1413,7 +1454,9 @@ function changes.add_gem(b, c)
 	local gemData = gem_named(b, c.name)
 	local gem = {
 		nameSpec = gemData.name, gemId = gemData.id, skillId = gemData.grantedEffectId,
-		level = tab:ProcessGemLevel(gemData), quality = tab.defaultGemQuality or 0,
+		-- PoE2's support gems have no quality (PoB's default is a PoE1 habit).
+		level = tab:ProcessGemLevel(gemData),
+		quality = (gemData.grantedEffect and gemData.grantedEffect.support) and 0 or (tab.defaultGemQuality or 0),
 		enabled = true, enableGlobal1 = true, enableGlobal2 = true, count = 1,
 		corrupted = false, corruptLevel = 0,
 	}
@@ -1569,6 +1612,11 @@ function changes.add_item(b, c)
 			error((item.name or "it") .. " doesn't go in " .. slot.slotName, 0)
 		end
 		slot:SetSelItemId(item.id)
+		-- A flask or charm counted as kept up, as ticking its slot does.
+		if c.active then
+			slot.active = true
+			itemsTab.activeItemSet[slot.slotName].active = true
+		end
 	end
 	itemsTab:PopulateSlots()
 	itemsTab:AddUndoState()
@@ -2671,6 +2719,114 @@ function ops.item_text(req)
 	return { ok = true, text = item:BuildRaw() }
 end
 
+-- Anoints. PoB's 1.0 tree has no recipes (its 0.4 and 0.5 trees had them
+-- on each notable as `recipe`), so the game's are put on its nodes, by
+-- `stringId`, where a node has none: PoB's own anoint code then works.
+local anoint_recipes = nil
+local function anoints_known()
+	if anoint_recipes then return anoint_recipes end
+	local text = POE2_PRICER_ANOINTS_JSON and POE2_PRICER_ANOINTS_JSON()
+	if not text then return nil end
+	local ok, t = pcall(json.decode, text)
+	if ok and type(t) == "table" and next(t) then anoint_recipes = t end
+	return anoint_recipes
+end
+
+local function give_recipes(tree)
+	if not tree or tree.poe2pricerRecipes then return end
+	local known = anoints_known()
+	if not known then return end
+	for _, node in pairs(tree.nodes or {}) do
+		local recipe = node.stringId and known[node.stringId]
+		if recipe and not node.recipe then
+			node.recipe = {}
+			for i, emotion in ipairs(recipe) do node.recipe[i] = emotion end
+		end
+	end
+	tree.poe2pricerRecipes = true
+end
+
+local function is_anointable(item)
+	return item.canBeAnointed or (item.base and item.base.type == "Amulet") or false
+end
+
+-- The notables an anoint can give (PoB's tree for the build, the recipes
+-- the game's), each with its emotions and lines, and whether the build
+-- has it already; and what the item is anointed with now.
+local function anointable_notables(b)
+	give_recipes(b.spec.tree)
+	local list = {}
+	for _, node in pairs(b.spec.tree.nodes) do
+		if node.recipe and #node.recipe >= 1 and node.isNotable and not node.ascendancyName and node.dn then
+			list[#list + 1] = node
+		end
+	end
+	table.sort(list, function(x, y)
+		if x.dn ~= y.dn then return x.dn < y.dn end
+		return x.id < y.id
+	end)
+	return list
+end
+
+function ops.item_anoints(req)
+	local b = build()
+	local item = item_from_text(req.item)
+	local notables = setmetatable({}, { __jsontype = "array" })
+	local seen = {}
+	for _, node in ipairs(anointable_notables(b)) do
+		if not seen[node.dn] then
+			seen[node.dn] = true
+			local lines = setmetatable({}, { __jsontype = "array" })
+			for _, line in ipairs(node.sd or {}) do lines[#lines + 1] = StripEscapes(line) end
+			local emotions = setmetatable({}, { __jsontype = "array" })
+			for _, e in ipairs(node.recipe) do emotions[#emotions + 1] = e end
+			notables[#notables + 1] = {
+				name = node.dn,
+				emotions = emotions,
+				lines = lines,
+				allocated = b.spec.allocNodes[node.id] and true or false,
+			}
+		end
+	end
+	local current = setmetatable({}, { __jsontype = "array" })
+	for _, name in ipairs(b.itemsTab:getAnoint(item)) do current[#current + 1] = name end
+	return {
+		ok = true,
+		anointable = is_anointable(item),
+		recipes = anoints_known() ~= nil,
+		current = current,
+		notables = notables,
+	}
+end
+
+-- The item's text anointed with a notable (by name), as PoB's "Anoint..."
+-- makes it: the first enchant replaced. No name takes the anoint off.
+local function anointed(item, name)
+	local new_item = new("Item"):Item(item:BuildRaw())
+	new_item.id = item.id
+	if #new_item.enchantModLines >= 1 then table.remove(new_item.enchantModLines, 1) end
+	if name and name ~= "" then
+		table.insert(new_item.enchantModLines, 1, { enchant = true, line = "Allocates " .. name })
+	end
+	new_item:BuildAndParseRaw()
+	return new_item
+end
+
+function ops.item_anoint(req)
+	local b = build()
+	local item = item_from_text(req.item)
+	if not is_anointable(item) then error("Path of Building says this item can't be anointed", 0) end
+	local name = req.notable and tostring(req.notable) or nil
+	if name then
+		local found = false
+		for _, node in ipairs(anointable_notables(b)) do
+			if node.dn == name then found = true break end
+		end
+		if not found then error("no anoint gives " .. name, 0) end
+	end
+	return { ok = true, text = anointed(item, name):BuildRaw() }
+end
+
 -- The item's text with one of those mods added, as PoB's popup's Add
 -- makes it (a desecrated mod marked so).
 function ops.item_add_mod(req)
@@ -3339,14 +3495,17 @@ function ops.optimize(req)
 			moves = moves, tried = tried, seconds = os.clock() - started,
 		})
 	end
+	-- Where each move started from (its gain is against it).
+	local move_from = {}
 	local function record(kind, text, change, output, quiet, back)
 		local s = score(output)
 		-- A gem's place or a slot filled again: the earlier change is
 		-- superseded (the later one's gain counts from where it stood).
 		for i = #moves, 1, -1 do
 			local c = moves[i].change
-			if c.kind == change.kind and ((c.kind == "add_gem" and c.replace == change.replace)
-				or (c.kind == "add_item" and c.slot == change.slot)) then
+			if (c.kind == change.kind and ((c.kind == "add_gem" and c.replace == change.replace)
+				or (c.kind == "add_item" and c.slot == change.slot)))
+				or (c.kind == "edit_item" and change.kind == "add_item" and c.slot == change.slot) then
 				table.remove(moves, i)
 			end
 		end
@@ -3361,6 +3520,7 @@ function ops.optimize(req)
 			gain = gain_text(current, output),
 			score_after = s,
 		}
+		move_from[moves[#moves]] = current
 		current, current_score = output, s
 		if not quiet then committed() end
 	end
@@ -3378,6 +3538,7 @@ function ops.optimize(req)
 	end
 	local itemsTab = b.itemsTab
 	local slots_saved = {}
+	local actives_saved = {}
 	local temp_items = {}
 	local spec = b.spec
 	local tree_saved = spec:CreateUndoState()
@@ -3388,6 +3549,7 @@ function ops.optimize(req)
 			for i, g in ipairs(gems_saved) do gemList[i] = g end
 		end
 		for name, id in pairs(slots_saved) do itemsTab.slots[name].selItemId = id end
+		for name, active in pairs(actives_saved) do itemsTab.slots[name].active = active end
 		for id in pairs(temp_items) do itemsTab.items[id] = nil end
 		if tree_changed then
 			spec:RestoreUndoState(tree_saved)
@@ -3510,20 +3672,9 @@ function ops.optimize(req)
 	end
 
 	-- PoB's uniques in each slot (a weapon only of the kind worn).
-	local function item_phase()
-		if not req.items then return false end
+	-- PoB's uniques in these slots, `kind` naming the moves (item, jewel).
+	local function unique_phase(slots, move_kind, labels, kept_up)
 		local uniques = optimizer_uniques()
-		local slots = {}
-		local weaponSet = itemsTab.activeItemSet and itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1
-		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
-			local name = slot.slotName
-			local visible = not slot.inactive and (not slot.shown or slot.shown())
-			local kind = name:match("^(%a+)")
-			if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
-				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
-				slots[#slots + 1] = slot
-			end
-		end
 		local improved = false
 		local shortlist = nil
 		for _ = 1, 12 do
@@ -3543,7 +3694,10 @@ function ops.optimize(req)
 					if weapon_ok and (allow_higher or level <= character) and affordable(u)
 						and (not worn or worn.name ~= item.name)
 						and itemsTab:IsItemValidForSlot(item, name) then
+						local was_active = slot.active
+						if kept_up then slot.active = true end
 						local output = calc({ repSlotName = name, repItem = item })
+						slot.active = was_active
 						if output and allowed(output) then
 							local s = score(output)
 							per_slot[name] = per_slot[name] or {}
@@ -3574,15 +3728,541 @@ function ops.optimize(req)
 			itemsTab.items[id] = item
 			temp_items[id] = true
 			slot.selItemId = id
+			if kept_up then
+				if actives_saved[name] == nil then actives_saved[name] = slot.active or false end
+				slot.active = true
+			end
 			local worn = slots_saved[name] and itemsTab.items[slots_saved[name]]
-			record("item", string.format("%s in %s", unique_title(best.u), name),
-				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name }, best_out)
+			record(move_kind, string.format("%s in %s%s", unique_title(best.u), labels and labels[name] or name,
+				kept_up and " (counted as kept up)" or ""),
+				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name,
+					active = kept_up or nil }, best_out)
 			moves[#moves].price = tonumber(prices[unique_title(best.u)])
 			if shortlist[name] then
 				for i, u in ipairs(shortlist[name]) do
 					if u == best.u then table.remove(shortlist[name], i) break end
 				end
 			end
+			improved = true
+		end
+		return improved
+	end
+
+	local function item_phase()
+		if not req.items then return false end
+		local slots = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			local visible = not slot.inactive and (not slot.shown or slot.shown())
+			local kind = name:match("^(%a+)")
+			if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
+				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
+				slots[#slots + 1] = slot
+			end
+		end
+		return unique_phase(slots, "item")
+	end
+
+	-- PoB's unique flasks and charms in their slots, each counted as kept
+	-- up while tried (its slot ticked active, as PoB's own tick does: PoB
+	-- has no uptime), and so when put in the plan.
+	local function flask_phase()
+		if not req.flasks then return false end
+		local slots = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			local visible = not slot.inactive and (not slot.shown or slot.shown())
+			local kind = name:match("^(%a+)")
+			if visible and OPT_SKIP_SLOTS[kind] and not slot.parentSlot and not name:match("Swap") then
+				slots[#slots + 1] = slot
+			end
+		end
+		if #slots == 0 then return false end
+		return unique_phase(slots, "flask", nil, true)
+	end
+
+	-- PoB's unique jewels (radius ones too: PoB works out what they do to
+	-- the passives around) in the tree's allocated jewel sockets.
+	local function jewel_phase()
+		if not req.jewels then return false end
+		local slots, labels = {}, {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			if slot.nodeId and spec.allocNodes[slot.nodeId] and slot.slotName:match("^Jewel")
+				and not slot.parentSlot then
+				slots[#slots + 1] = slot
+				labels[slot.slotName] = "the jewel socket " .. slot.nodeId
+			end
+		end
+		if #slots == 0 then return false end
+		return unique_phase(slots, "jewel", labels)
+	end
+
+	-- Changes to an item the build wears (an anoint, socketables): tried
+	-- as a copy in its slot; the edit is of the build's own item, its whole
+	-- text each time (so later edits of it carry the earlier ones). An
+	-- item the search put in (a unique) is changed in its own move: that
+	-- move puts in the item's text as edited, its gain counted again.
+	local edit_origin = {}
+	local function own_item(slot)
+		local id = slot.selItemId
+		if not id or id == 0 then return nil end
+		if temp_items[id] then return edit_origin[id] end
+		return id
+	end
+	local function wear_edited(slot, item, kind, text, output, added)
+		local name = slot.slotName
+		local origin = own_item(slot)
+		local put_in
+		if not origin then
+			for i = #moves, 1, -1 do
+				local c = moves[i].change
+				if c.kind == "add_item" and c.slot == name then put_in = moves[i] break end
+			end
+			if not put_in then return false end
+		end
+		if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+		local id = 1000000 + #moves + 1
+		while itemsTab.items[id] do id = id + 1 end
+		item.id = id
+		itemsTab.items[id] = item
+		temp_items[id] = true
+		edit_origin[id] = origin
+		slot.selItemId = id
+		if put_in then
+			local c = put_in.change
+			c.source, c.name, c.item = "text", nil, item:BuildRaw()
+			put_in.text = put_in.text .. added
+			put_in.gain = gain_text(move_from[put_in] or current, output)
+			put_in.score_after = score(output)
+			current, current_score = output, score(output)
+			committed()
+			return true
+		end
+		record(kind, text, { kind = "edit_item", id = origin, item = item:BuildRaw(), slot = name }, output)
+		return true
+	end
+	-- The slots worn with an item of the build's own, for `edit`.
+	local function own_slots(fits)
+		local list = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local name = slot.slotName
+			local visible = not slot.inactive and (not slot.shown or slot.shown())
+			local worn = itemsTab.items[slot.selItemId or 0]
+			local ours = own_item(slot) or temp_items[slot.selItemId]
+			if visible and worn and not name:match("Swap") and ours and fits(worn, slot) then
+				list[#list + 1] = slot
+			end
+		end
+		return list
+	end
+
+	-- Anoints: each notable the game's recipes give, on each item that
+	-- can be anointed (an amulet), the best one kept.
+	local function anoint_phase()
+		if not req.anoints then return false end
+		local notables = anointable_notables(b)
+		if #notables == 0 then
+			if not anoints_known() then
+				notes[#notes + 1] = "Anoints weren't tried: the game's recipes weren't found (the game's files are read for them)."
+			end
+			return false
+		end
+		local improved = false
+		for _, slot in ipairs(own_slots(function(worn) return is_anointable(worn) end)) do
+			if time_up() then break end
+			local worn = itemsTab.items[slot.selItemId]
+			local now = {}
+			for _, n in ipairs(itemsTab:getAnoint(worn)) do now[n] = true end
+			local best, best_out, best_score
+			for _, node in ipairs(notables) do
+				if time_up() then break end
+				if not spec.allocNodes[node.id] and not now[node.dn] then
+					local item = anointed(worn, node.dn)
+					local output = calc({ repSlotName = slot.slotName, repItem = item })
+					if output and allowed(output) then
+						local s = score(output)
+						if better(s) and (not best_score or s > best_score) then
+							best, best_out, best_score = { node = node, item = item }, output, s
+						end
+					end
+				end
+			end
+			if best and wear_edited(slot, best.item, "anoint",
+					string.format("Anoint %s with %s (%s)", worn.name or slot.slotName, best.node.dn,
+						table.concat(best.node.recipe, ", ")),
+					best_out,
+					string.format(", anointed with %s (%s)", best.node.dn, table.concat(best.node.recipe, ", "))) then
+				improved = true
+			end
+		end
+		return improved
+	end
+
+	-- Socketables: each rune, soul core or idol PoB lets go in an item, in
+	-- each socket the build's own items have, as PoB's rune lists set them
+	-- (sockets holding the same thing are tried once). The best one at a
+	-- time, while one gains.
+	local function socketed(worn, at, name)
+		local item = new("Item"):Item(worn:BuildRaw())
+		item.id = worn.id
+		item.runes[at] = name
+		item:UpdateRunes()
+		item:BuildAndParseRaw()
+		return item
+	end
+	local function socket_phase()
+		if not req.socketables then return false end
+		local improved = false
+		local valid = {}
+		for _ = 1, 24 do
+			if time_up() then break end
+			local best, best_out, best_score
+			local slots = own_slots(function(worn, slot)
+				return (worn.itemSocketCount or 0) > 0 and not slot.nodeId
+					and not OPT_SKIP_SLOTS[slot.slotName:match("^(%a+)") or ""]
+			end)
+			for _, slot in ipairs(slots) do
+				local worn = itemsTab.items[slot.selItemId]
+				local runes = valid[worn.name]
+				if not runes then
+					runes = {}
+					for _, r in ipairs(itemsTab:GetValidRunesForItem(worn)) do
+						if r.name ~= "None" then runes[#runes + 1] = r.name end
+					end
+					valid[worn.name] = runes
+				end
+				local tried_with = {}
+				for at = 1, worn.itemSocketCount do
+					local now = worn.runes[at] or "None"
+					if not tried_with[now] then
+						tried_with[now] = true
+						for _, name in ipairs(runes) do
+							if time_up() then break end
+							if name ~= now then
+								local item = socketed(worn, at, name)
+								local output = calc({ repSlotName = slot.slotName, repItem = item })
+								if output and allowed(output) then
+									local s = score(output)
+									if better(s) and (not best_score or s > best_score) then
+										best = { slot = slot, item = item, name = name, now = now, worn = worn }
+										best_out, best_score = output, s
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+			if not best then break end
+			local text = best.now == "None"
+				and string.format("%s in an empty socket of %s", best.name, best.worn.name)
+				or string.format("%s in place of %s in %s", best.name, best.now, best.worn.name)
+			if not wear_edited(best.slot, best.item, "socket", text, best_out,
+				best.now == "None" and string.format(", %s in an empty socket", best.name)
+					or string.format(", %s in place of %s", best.name, best.now)) then
+				break
+			end
+			improved = true
+		end
+		return improved
+	end
+
+	-- Rare items: for each slot, the bases a rare can be on (the one worn,
+	-- and the best of each kind the character can wear), each filled one
+	-- mod at a time with the base's own prefixes and suffixes (three of
+	-- each, one of a family, as the game rolls them), each at the highest
+	-- tier the character can wear (an item asks for 80% of its highest
+	-- mod's level), rolled mid-range. What's added first is what the build
+	-- is short of (resistances, attributes... that must not drop), then
+	-- what gains most. The best rare of a slot is worn if it beats what's
+	-- there.
+	-- Mid-range rolls: a rare you'd buy rarely has every mod at the top
+	-- of its range, and the price check searches from the rolls down, so
+	-- a middle roll finds items that are actually listed. PoB's own
+	-- default for a crafted affix is 0.5 too.
+	local RARE_ROLL = 0.5
+	-- The highest mod level the character can wear: PoB (Item:Craft)
+	-- and the game ask for floor(0.8 * the highest mod level), so a mod of
+	-- level L fits a character of level floor(0.8 * L) or more. With
+	-- "above the character's level" ticked, any tier.
+	local rare_tier_cap = allow_higher and 1000 or math.floor((character + 1) / 0.8 - 1e-9)
+	-- How far a build is from what mustn't get worse (0: nowhere). A rare
+	-- is built from a blank base, which at first loses whatever the worn
+	-- item gave (resistances above all), so `allowed` would refuse every
+	-- partial rare; this measures how far off it is instead, so the
+	-- greedy fill can close that gap first and then go after the goal.
+	local function shortfall(output)
+		local v = 0
+		for _, a in ipairs(OPT_ATTRS) do v = v + math.max(0, short(output, a) - short0[a]) end
+		if keep_resists then
+			for _, r in ipairs(OPT_RESISTS) do v = v + math.max(0, resist0[r] - 0.5 - (tonumber(output[r]) or 0)) end
+		end
+		if keep_speed and speed0 then
+			v = v + 100 * math.max(0, speed0 - 1e-6 - (tonumber(output.EffectiveMovementSpeedMod) or speed0))
+		end
+		if keep_mana then
+			local secs = mana_seconds(output)
+			if mana_seconds0 == nil then
+				if secs ~= nil then v = v + 1 + -mana_net(output) end
+			elseif secs ~= nil then
+				v = v + math.max(0, mana_seconds0 - 0.05 - secs)
+			end
+		end
+		if keep > 0 then
+			if goal == "defence" then
+				if dps0 > 0 then v = v + 100 * math.max(0, keep - dps_of(output) / dps0) end
+			elseif goal ~= "both" and ehp0 > 0 then
+				v = v + 100 * math.max(0, keep - ehp_of(output) / ehp0)
+			end
+		end
+		return v
+	end
+	-- A base's mods on offer: each family's highest tier the character can
+	-- wear, of those its base can roll.
+	local function rare_offer(item)
+		local best = {}
+		for id, mod in pairs(item.affixes or {}) do
+			if (mod.type == "Prefix" or mod.type == "Suffix") and mod.group and mod[1]
+				and (mod.level or 0) <= rare_tier_cap and item:GetModSpawnWeight(mod) > 0 then
+				local had = best[mod.group]
+				if not had or (mod.level or 0) > (had.mod.level or 0) then
+					best[mod.group] = { id = id, mod = mod }
+				end
+			end
+		end
+		local list = {}
+		for _, m in pairs(best) do list[#list + 1] = m end
+		table.sort(list, function(x, y) return x.id < y.id end)
+		return list
+	end
+	-- A rare of the base with these mods.
+	local function rare_of(entry, picks)
+		local item = new_item(b, { source = "base", name = entry.label })
+		item.rarity = "RARE"
+		-- A made-up name: the item isn't a real listing, and the app
+		-- (inventory, price check) shows this name for it.
+		item.title = "Optimizer's Pick"
+		local level = entry.base.req and entry.base.req.level or 0
+		local top = level
+		for _, p in ipairs(picks) do
+			local mod = p.mod
+			top = math.max(top, mod.level or 0)
+			level = math.max(level, math.floor((mod.level or 0) * 0.8))
+			for _, line in ipairs(mod) do
+				local modLine = { line = line, range = RARE_ROLL, modTags = mod.modTags or {} }
+				modLine[mod.type:lower()] = true
+				item.explicitModLines[#item.explicitModLines + 1] = modLine
+			end
+		end
+		item.itemLevel = math.max(1, top)
+		item.requirements.level = level
+		item:BuildAndParseRaw()
+		return item
+	end
+	-- The bases a rare is tried on in a slot: the worn one's, and of its
+	-- kind the best of each sort (armour, evasion... the highest level
+	-- the character can wear); every one for jewellery (their implicits
+	-- differ). A weapon is of the kind worn.
+	local function rare_bases(slot, worn)
+		local list, seen = {}, {}
+		local function add(entry)
+			if entry and not seen[entry.label] then
+				seen[entry.label] = true
+				list[#list + 1] = entry
+			end
+		end
+		if worn and worn.base and worn.baseName then
+			for _, l in pairs(data.itemBaseLists) do
+				for _, entry in ipairs(l) do
+					if entry.base == worn.base then add(entry) end
+				end
+			end
+		end
+		local name = slot.slotName
+		local weapon = name:match("^Weapon")
+		if weapon and not (worn and worn.base) then return list end
+		local per_kind = {}
+		for kind, l in pairs(data.itemBaseLists) do
+			for _, entry in ipairs(l) do
+				local base = entry.base
+				local tags = base.tags or {}
+				local req = base.req and base.req.level or 0
+				local same = not weapon or (worn.base.type == base.type and worn.base.subType == base.subType)
+				if same and not tags.not_for_sale and not tags.demigods and (allow_higher or req <= character) then
+					per_kind[kind] = per_kind[kind] or {}
+					table.insert(per_kind[kind], entry)
+				end
+			end
+		end
+		for _, l in pairs(per_kind) do
+			table.sort(l, function(x, y)
+				local lx, ly = x.base.req and x.base.req.level or 0, y.base.req and y.base.req.level or 0
+				if lx ~= ly then return lx > ly end
+				return x.label < y.label
+			end)
+			local first = l[1]
+			if first then
+				local probe = rare_of(first, {})
+				if itemsTab:IsItemValidForSlot(probe, name) then
+					local jewellery = first.base.type == "Ring" or first.base.type == "Amulet" or first.base.type == "Belt"
+					local keep_n = jewellery and #l or (weapon and 3 or 1)
+					for i = 1, math.min(keep_n, #l) do add(l[i]) end
+				end
+			end
+		end
+		return list
+	end
+	-- The best rare of a base for a slot, as PoB works it out, and its
+	-- output: mods added one at a time, the most needed first.
+	local function best_rare(slot, entry)
+		local name = slot.slotName
+		local blank = rare_of(entry, {})
+		if not itemsTab:IsItemValidForSlot(blank, name) then return nil end
+		local offer = rare_offer(blank)
+		local picks, used = {}, {}
+		local counts = { Prefix = 0, Suffix = 0 }
+		local out = calc({ repSlotName = name, repItem = blank })
+		if not out then return nil end
+		local at_short, at_score = shortfall(out), score(out)
+		local item = blank
+		local shortlist = nil
+		for _ = 1, 6 do
+			if time_up() then break end
+			local best, best_item, best_out, best_short, best_score
+			local ranked = {}
+			for _, m in ipairs(shortlist or offer) do
+				if time_up() then break end
+				if not used[m.mod.group] and counts[m.mod.type] < 3 then
+					picks[#picks + 1] = m
+					local candidate = rare_of(entry, picks)
+					picks[#picks] = nil
+					local o = calc({ repSlotName = name, repItem = candidate })
+					if o then
+						local sh, s = shortfall(o), score(o)
+						ranked[#ranked + 1] = { m = m, short = sh, s = s }
+						local wins = not best_short or sh < best_short - 1e-9
+							or (math.abs(sh - best_short) <= 1e-9 and s > best_score)
+						if wins then best, best_item, best_out, best_short, best_score = m, candidate, o, sh, s end
+					end
+				end
+			end
+			-- Later mods only from the first step's best (by gain, and by
+			-- what they make up for): a slot offers 30-60 families and each
+			-- try is a full PoB calculation (~6 ms), so trying every family
+			-- at all six steps costs minutes per base. Mods rarely gain
+			-- much more next to others than on their own; the shortfall
+			-- list keeps resistances and attributes in reach.
+			if not shortlist then
+				shortlist = {}
+				local seen = {}
+				local function take(list, n)
+					for i = 1, math.min(n, #list) do
+						if not seen[list[i].m] then seen[list[i].m] = true shortlist[#shortlist + 1] = list[i].m end
+					end
+				end
+				table.sort(ranked, function(x, y) return x.s > y.s end)
+				take(ranked, 14)
+				table.sort(ranked, function(x, y) return x.short < y.short end)
+				take(ranked, 10)
+			end
+			if not best then break end
+			local gains = best_short < at_short - 1e-9
+				or (best_short <= at_short + 1e-9 and best_score > at_score + 1e-9 * math.max(1, math.abs(at_score)))
+			if not gains then break end
+			picks[#picks + 1] = best
+			used[best.mod.group] = true
+			counts[best.mod.type] = counts[best.mod.type] + 1
+			item, out, at_short, at_score = best_item, best_out, best_short, best_score
+		end
+		if #picks == 0 then return nil end
+		return { item = item, out = out, picks = picks, entry = entry }
+	end
+	-- What the app needs to search the trade site for one like it: the
+	-- base, levels, and each mod's lines as rolled.
+	local function rare_facts(r)
+		local function rolled(line, range)
+			return StripEscapes(itemLib.applyRange(line, range or RARE_ROLL))
+		end
+		local implicits = setmetatable({}, { __jsontype = "array" })
+		for _, modLine in ipairs(r.item.implicitModLines or {}) do
+			implicits[#implicits + 1] = rolled(modLine.line, modLine.range)
+		end
+		local mods = setmetatable({}, { __jsontype = "array" })
+		-- Prefixes first, as the game lists them.
+		local ordered = {}
+		for _, p in ipairs(r.picks) do if p.mod.type == "Prefix" then ordered[#ordered + 1] = p end end
+		for _, p in ipairs(r.picks) do if p.mod.type ~= "Prefix" then ordered[#ordered + 1] = p end end
+		for _, p in ipairs(ordered) do
+			local lines = setmetatable({}, { __jsontype = "array" })
+			for _, line in ipairs(p.mod) do lines[#lines + 1] = rolled(line) end
+			mods[#mods + 1] = { kind = p.mod.type:lower(), lines = lines }
+		end
+		return {
+			base = r.item.baseName,
+			item_level = r.item.itemLevel,
+			level = r.item.requirements.level,
+			implicits = implicits,
+			mods = mods,
+		}
+	end
+	local rare_kept = {}
+	local function rare_phase()
+		if not req.rares then return false end
+		local improved = false
+		local done = {}
+		for _ = 1, 12 do
+			if time_up() then break end
+			local best, best_score
+			for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+				if time_up() then break end
+				local name = slot.slotName
+				local visible = not slot.inactive and (not slot.shown or slot.shown())
+				local kind = name:match("^(%a+)")
+				if visible and not done[name] and not name:match("^Jewel") and not slot.parentSlot
+					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
+					local worn = itemsTab.items[slot.selItemId or 0]
+					-- After the first look, a slot's best two bases only: later
+					-- rounds (after gems, passives... changed) rebuild the rare,
+					-- and looking at every base again would repeat most of the
+					-- first round's cost for little change in which base wins.
+					local bases = rare_kept[name] or rare_bases(slot, worn)
+					local found = {}
+					for _, entry in ipairs(bases) do
+						if time_up() then break end
+						local r = best_rare(slot, entry)
+						if r then
+							found[#found + 1] = { entry = entry, s = score(r.out), ok = allowed(r.out) }
+							if r.out and allowed(r.out) and better(score(r.out)) then
+								local s = score(r.out)
+								if not best_score or s > best_score then best, best_score = { r = r, slot = slot }, s end
+							end
+						end
+					end
+					if not rare_kept[name] and not time_up() then
+						table.sort(found, function(x, y)
+							if x.ok ~= y.ok then return x.ok end
+							return x.s > y.s
+						end)
+						local keep_list = {}
+						for i = 1, math.min(2, #found) do keep_list[i] = found[i].entry end
+						rare_kept[name] = keep_list
+					end
+				end
+			end
+			if not best then break end
+			local slot, r = best.slot, best.r
+			local name = slot.slotName
+			if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+			local id = 1000000 + #moves + 1
+			while itemsTab.items[id] do id = id + 1 end
+			r.item.id = id
+			itemsTab.items[id] = r.item
+			temp_items[id] = true
+			slot.selItemId = id
+			record("rare", string.format("A rare %s in %s", r.item.baseName, name),
+				{ kind = "add_item", source = "text", item = r.item:BuildRaw(), wear = true, slot = name }, r.out)
+			moves[#moves].rare = rare_facts(r)
+			done[name] = true
 			improved = true
 		end
 		return improved
@@ -3724,11 +4404,20 @@ function ops.optimize(req)
 		if not req.passives then return false end
 		local improved = false
 		local depth_cap = math.max(1, math.min(tonumber(req.depth) or 6, 10))
-		if points > 0 and spend(points, depth_cap) > 0 then improved = true end
+		-- Points and refunds are a budget for the whole search (this runs
+		-- again each round, after gems and items change what's worth most).
+		if points > 0 then
+			local spent = spend(points, depth_cap)
+			points = points - spent
+			if spent > 0 then improved = true end
+		end
 		-- Refund the passives that give least, spend the points again, and
 		-- keep it only if the build comes out ahead; fewer if not.
+		-- Swaps keep coming while they gain (each batch as big as the last
+		-- that worked), up to `respec` passives refunded in all.
 		local n = respec
-		while n > 0 and not time_up() do
+		while n > 0 and respec > 0 and not time_up() do
+			n = math.min(n, respec)
 			local snapshot = spec:CreateUndoState()
 			local before_score, before_out, before_moves = current_score, current, #moves
 			local refunded = 0
@@ -3768,14 +4457,15 @@ function ops.optimize(req)
 					if drop[i] then table.remove(moves, i) end
 				end
 				improved = true
+				respec = respec - refunded
 				committed()
-				break
+			else
+				spec:RestoreUndoState(snapshot)
+				spec:BuildAllDependsAndPaths()
+				for i = #moves, before_moves + 1, -1 do moves[i] = nil end
+				current, current_score = before_out, before_score
+				n = math.floor(n / 2)
 			end
-			spec:RestoreUndoState(snapshot)
-			spec:BuildAllDependsAndPaths()
-			for i = #moves, before_moves + 1, -1 do moves[i] = nil end
-			current, current_score = before_out, before_score
-			n = math.floor(n / 2)
 		end
 		return improved
 	end
@@ -3783,20 +4473,27 @@ function ops.optimize(req)
 	local ok, err = pcall(function()
 		local changed_tree = false
 		if #wanted_list > 0 then take_wanted() end
-		for round = 1, 3 do
+		-- Round after round, every kind of change again (what's worth
+		-- most moves as the rest changes), until a round gains nothing.
+		for _ = 1, 12 do
 			if time_up() then break end
 			local g = gem_phase()
 			local i = item_phase()
-			local p = false
-			if round == 1 then p = passive_phase() changed_tree = p end
-			if not (g or i or p) then break end
-			if round > 1 and not (g or i) then break end
+			local x = rare_phase()
+			local j = jewel_phase()
+			local f = flask_phase()
+			local a = anoint_phase()
+			local r = socket_phase()
+			local p = passive_phase()
+			changed_tree = changed_tree or p
+			if not (g or i or x or j or f or a or r or p) then break end
 		end
 	end)
 	-- Where the search ended up, by PoB's numbers, against the build.
 	local final = current
 	-- The tree it ended with, for the app to show beside the build's.
-	local final_tree = (ok and tree_alloc_facts(b) or {}).alloc
+	local final_facts = ok and tree_alloc_facts(b) or {}
+	local final_tree, final_chosen = final_facts.alloc, final_facts.chosen
 	restore()
 	if not ok then error(err, 0) end
 	if stopped then
@@ -3815,6 +4512,7 @@ function ops.optimize(req)
 	facts.stopped = stopped
 	facts.notes = notes
 	facts.tree_alloc = final_tree
+	facts.tree_chosen = final_chosen
 	return facts
 end
 
@@ -3865,6 +4563,11 @@ local function rotation_numbers(b)
 	facts.mana_cost = num(out.ManaCost)
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
+	-- A projectile attack's hits count for "Hit with a Projectile Attack
+	-- Recently" (Pursuit) on the steps after it.
+	if skill.skillTypes and skill.skillTypes[SkillType.Projectile] and skill.skillTypes[SkillType.Attack] then
+		facts.projectile = true
+	end
 	local cfg = skill.skillCfg
 	local mods = skill.skillModList
 	local necrotic = false

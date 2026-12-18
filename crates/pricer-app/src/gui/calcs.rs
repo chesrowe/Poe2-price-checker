@@ -77,9 +77,16 @@ pub struct Calcs {
     breakdowns: HashMap<[u32; 4], Result<Breakdown, String>>,
     asking_breakdown: Option<(u64, [u32; 4])>,
     wanted: Option<[u32; 4]>,
+    /// Save plan / Drop plan pressed, for the app to send.
+    edits: Vec<TraderAsk>,
 }
 
 impl Calcs {
+    /// Save plan / Drop plan pressed since the last call.
+    pub fn take_edits(&mut self) -> Vec<TraderAsk> {
+        std::mem::take(&mut self.edits)
+    }
+
     pub fn new() -> Calcs {
         Calcs {
             open: false,
@@ -87,6 +94,7 @@ impl Calcs {
             asking: None,
             next: 0,
             asks: Vec::new(),
+            edits: Vec::new(),
             problem: None,
             stale: false,
             skill: None,
@@ -374,10 +382,11 @@ pub fn contents(ui: &mut Ui, c: &mut Calcs, height: f32) {
         ui.colored_label(BAD, m);
     }
     if info.edits.unsaved {
-        ui.colored_label(
-            BAD,
-            "Planned changes not saved; the numbers include them (save or drop them in the \
-             Character window or on the price panel).",
+        let edits = &mut c.edits;
+        super::sheet::plan_buttons(
+            ui,
+            "Planned changes not saved; the numbers include them.",
+            edits,
         );
     }
     if let Some(skill) = super::panel::skill_picker(ui, &info.build) {

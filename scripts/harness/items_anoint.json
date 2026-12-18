@@ -1,0 +1,43 @@
+{
+  "about": "Anointing in the item editor: the fixture's gloves retyped as an amulet; the game's recipes (read from its files) list the notables, each with its three emotions; picking Flamekeeper writes PoB's 'Allocates' enchant into the text, Remove anoint takes it off; Save plans it, Drop plan takes it back (the fixture is never saved).",
+  "needs": [
+    "pob",
+    "game"
+  ],
+  "steps": [
+    "items",
+    {"wait": "ready"},
+    {"click": {"label": "Edit", "role": "Button", "nth": 1}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/items/editor/anoints/anointable", "equals": false}},
+    {"click": {"role": "MultilineTextInput", "nth": 0}},
+    {"key": "ctrl+a"},
+    {"type": "Rarity: RARE\nHarness Charm\nCrimson Amulet\n+40 to maximum Life"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/items/editor/anoints/anointable", "equals": true}},
+    {"expect_state": {"path": "/items/editor/anoints/recipes", "equals": true}},
+    {"state": "items-anoint-state.json"},
+    {"click": "Anoint with a notable"},
+    {"tree": "items-anoint-tree.txt"},
+    {"click": {"role": "TextInput", "nth": 0}},
+    {"type": "Flamekeeper"},
+    {"shot": "items-anoint.png"},
+    {"click": {"label": "Flamekeeper", "role": "Button"}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/items/editor/text", "contains": "Allocates Flamekeeper"}},
+    {"expect_state": {"path": "/items/editor/anointed/0", "equals": "Flamekeeper"}},
+    {"click": "Remove anoint"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/items/editor/anointed/0", "exists": false}},
+    {"click": {"label": "Flamekeeper", "role": "Button"}},
+    {"wait": "ready"},
+    {"click": "Save"},
+    {"expect_log": "the build's plan changed"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/items/planned", "equals": true}},
+    {"click": "Drop plan"},
+    {"expect_log": "the build's plan dropped"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/items/planned", "equals": false}}
+  ]
+}

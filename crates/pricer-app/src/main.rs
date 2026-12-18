@@ -392,9 +392,28 @@ enum Command {
         /// Leave support gems as they are.
         #[arg(long)]
         no_gems: bool,
-        /// Leave items as they are.
+        /// Leave items as they are (no uniques tried).
         #[arg(long)]
         no_items: bool,
+        /// Don't try anoints.
+        #[arg(long)]
+        no_anoints: bool,
+        /// Don't try unique jewels in the tree's sockets.
+        #[arg(long)]
+        no_jewels: bool,
+        /// Don't try runes, soul cores or idols in sockets.
+        #[arg(long)]
+        no_socketables: bool,
+        /// Don't try unique flasks or charms.
+        #[arg(long)]
+        no_flasks: bool,
+        /// Try no rare items.
+        #[arg(long)]
+        no_rares: bool,
+        /// Try only these kinds of change (repeat for more): gems, uniques,
+        /// rares, anoints, jewels, socketables, flasks, passives.
+        #[arg(long, value_name = "KIND", value_parser = ["gems", "uniques", "rares", "anoints", "jewels", "socketables", "flasks", "passives"])]
+        only: Vec<String>,
         /// Passive points to spend (default: those PoB counts unspent).
         #[arg(long)]
         points: Option<u32>,
@@ -870,6 +889,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             skill,
             no_gems,
             no_items,
+            no_anoints,
+            no_jewels,
+            no_socketables,
+            no_flasks,
+            no_rares,
+            only,
             points,
             respec,
             keep,
@@ -889,11 +914,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
             if let Some(skill) = skill {
                 config.pob_skill = skill;
             }
+            let kind = |k: &str| only.is_empty() || only.iter().any(|o| o == k);
             let ask = pricer_core::optimize::OptimizeRequest {
                 goal,
-                gems: !no_gems,
-                items: !no_items,
-                passives: true,
+                gems: !no_gems && kind("gems"),
+                items: !no_items && kind("uniques"),
+                rares: !no_rares && kind("rares"),
+                anoints: !no_anoints && kind("anoints"),
+                jewels: !no_jewels && kind("jewels"),
+                socketables: !no_socketables && kind("socketables"),
+                flasks: !no_flasks && kind("flasks"),
+                passives: kind("passives"),
                 // u32::MAX: PoB's count of points unspent.
                 points: points.unwrap_or(u32::MAX),
                 respec,

@@ -600,3 +600,25 @@ fn minion_picker(ui: &mut Ui, build: &pricer_core::pob::CalcBuild) -> Option<Cha
     });
     change
 }
+
+/// The red "Planned changes not saved" line with its Save plan and Drop
+/// plan buttons; a press goes into `edits` for the app to send.
+pub(super) fn plan_buttons(ui: &mut Ui, text: &str, edits: &mut Vec<TraderAsk>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.colored_label(BAD, text);
+        if ui
+            .small_button("Save plan")
+            .on_hover_text("Write the plan into the build's file")
+            .clicked()
+        {
+            edits.push(TraderAsk::Save { anyway: false });
+        }
+        if ui
+            .small_button("Drop plan")
+            .on_hover_text("Back to the build as its file has it")
+            .clicked()
+        {
+            edits.push(TraderAsk::DropPlan);
+        }
+    });
+}

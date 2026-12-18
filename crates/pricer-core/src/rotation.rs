@@ -48,6 +48,14 @@ pub const NECROTIC_ALL: &str = "necroticFromVipersBite";
 /// How long [`AILMENT_RECENTLY`] lasts.
 pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;
 
+/// You've hit with a projectile attack lately (PoB's "Have you Hit with a
+/// Proj. Att. Recently?"; Pursuit's "in the last eight seconds"): set by
+/// the rotation for 8 seconds after a projectile attack step hits
+/// (Pestilent Volley before Viper's Bite).
+pub const HIT_PROJECTILE_RECENTLY: &str = "conditionHitProjectileRecently";
+/// How long [`HIT_PROJECTILE_RECENTLY`] lasts.
+pub const HIT_PROJECTILE_SECONDS: f64 = 8.0;
+
 /// "Recently", in the game: the last 4 seconds.
 pub const RECENTLY: f64 = 4.0;
 
@@ -86,6 +94,7 @@ pub const MODELLED: &[&str] = &[
     IN_STEALTH,
     STEALTH_BROKEN,
     AILMENT_RECENTLY,
+    HIT_PROJECTILE_RECENTLY,
     NECROTIC_ALL,
 ];
 
@@ -97,6 +106,9 @@ pub fn setting_label(setting: &str) -> String {
     }
     if setting == AILMENT_RECENTLY {
         return "ailment inflicted in the past 8 s".into();
+    }
+    if setting == HIT_PROJECTILE_RECENTLY {
+        return "hit with a projectile attack in the past 8 s".into();
     }
     EFFECT_CHOICES
         .iter()
@@ -880,6 +892,8 @@ pub struct StepNumbers {
     pub one_regular_poison: bool,
     /// A melee skill (it can be Empowered: [`TriggerKind::AfterAmbush`]).
     pub melee: bool,
+    /// A projectile attack: its hits count for [`HIT_PROJECTILE_RECENTLY`].
+    pub projectile: bool,
 }
 
 /// PoB's answer for one step: its numbers for each variant asked.
@@ -1307,6 +1321,8 @@ struct Play<'a> {
     /// counted as having inflicted an ailment lately, so PoB never worked
     /// it out under the Shadow's Weak Points).
     ailments_landed: Vec<(f64, f64)>,
+    /// When a projectile attack last hit.
+    last_projectile_hit: f64,
 }
 
 impl Play<'_> {
@@ -1406,6 +1422,9 @@ impl Play<'_> {
         if self.ailment_lately(now) {
             active.push(AILMENT_RECENTLY);
         }
+        if now - self.last_projectile_hit <= HIT_PROJECTILE_SECONDS {
+            active.push(HIT_PROJECTILE_RECENTLY);
+        }
         let settings = step.settings_with(&active, poisoned);
         let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
         let n = match answer.under(&settings) {
@@ -1429,6 +1448,9 @@ impl Play<'_> {
         self.uses[i] += 1;
         let reach = self.reach(step.targets);
         let hit = n.hit.unwrap_or(0.0).max(0.0);
+        if n.projectile && hit > 0.0 {
+            self.last_projectile_hit = now;
+        }
         self.hits[i] += hit;
         self.pack_hits[i] += hit * reach as f64;
         // The gas spreads what the main target has before this use's own.
@@ -1673,6 +1695,7 @@ pub fn simulate_with(
         triggered,
         empowered: vec![0; triggered.len()],
         ailments_landed: Vec::new(),
+        last_projectile_hit: f64::NEG_INFINITY,
     };
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
@@ -1866,6 +1889,7 @@ mod tests {
             reinflict: None,
             one_regular_poison: false,
             melee: false,
+            projectile: false,
         }
     }
 
@@ -2414,7 +2438,7 @@ mod tests {
         assert!(
             r.missing
                 .iter()
-                .any(|(i, s)| *i == 1 && s.contains_key(AMBUSHING)),
+                .any(|(i, s)| *i == 1 && s.get(AMBUSHING) == Some(&true.into())),
             "{:?}",
             r.missing
         );
@@ -2670,7 +2694,7 @@ mod tests {
         assert!(
             r.missing
                 .iter()
-                .any(|(at, s)| *at == 1 && s.contains_key(AILMENT_RECENTLY))
+                .any(|(at, s)| *at == 1 && s.get(AILMENT_RECENTLY) == Some(&true.into()))
         );
     }
 
@@ -2694,6 +2718,35 @@ mod tests {
             "never under the condition: {:?}; missing {:?}",
             r.steps[0].conditions,
             r.missing
+        );
+    }
+
+    #[test]
+    fn hits_after_a_projectile_attack_count_as_hit_with_one_recently() {
+        // A, a projectile attack, hits; B then hits under the condition
+        // (Pursuit on Viper's Bite after Pestilent Volley). C after B
+        // without A: no projectile hit counted from a melee one.
+        let mut a = numbers(1.0, 5.0, vec![]);
+        a.projectile = true;
+        let steps = [step("A"), step("B")];
+        let answers = [one(a), one(numbers(1.0, 5.0, vec![]))];
+        let r = sim(&steps, &answers, None).unwrap();
+        assert!(
+            r.missing
+                .iter()
+                .any(|(at, s)| *at == 1 && s.get(HIT_PROJECTILE_RECENTLY) == Some(&true.into())),
+            "{:?}",
+            r.missing
+        );
+        let plain = [
+            one(numbers(1.0, 5.0, vec![])),
+            one(numbers(1.0, 5.0, vec![])),
+        ];
+        let r = sim(&steps, &plain, None).unwrap();
+        assert!(
+            r.missing
+                .iter()
+                .all(|(_, s)| s.get(HIT_PROJECTILE_RECENTLY) != Some(&true.into()))
         );
     }
 }

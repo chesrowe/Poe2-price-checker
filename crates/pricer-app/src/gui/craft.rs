@@ -977,6 +977,7 @@ pub fn contents(ui: &mut Ui, c: &mut Craft, icons: &mut Icons, list_height: f32)
                         item: pricer_core::pob::NewItem::Text { item: item_copy(o) },
                         wear: true,
                         slot: None,
+                        active: false,
                     },
                 ));
                 c.put = None;
