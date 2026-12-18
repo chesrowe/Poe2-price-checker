@@ -75,20 +75,45 @@ return {
 	-- The re-inflicted Necrotic Poisons, as more poisons on the target:
 	-- the poisons expiring each second (those PoB counts, over their
 	-- duration) times the chance, each lasting the re-inflicted duration.
+	-- Each is one application at the average roll (PoB's applicationVal),
+	-- not the regular poison's per-stack value (baseVal), which PoB shifts
+	-- towards the top past the limit as only the strongest of the overlap
+	-- counts: a Necrotic one always counts. So the count is scaled by
+	-- applicationVal / baseVal, both in scope at the line edited (until
+	-- the skill rotation audit, 2026-12-18, each counted at baseVal: about
+	-- 1.5x on Ches's Viper Strike).
 	source = {
 		["Modules/CalcOffence.lua"] = {
 			{ find = "local activeAilments = m_min(ailmentStacks, maxStacks)",
-				replace = "local activeAilments = m_min(ailmentStacks, maxStacks) + POE2_PRICER_HOOK(\"extra_ailments\", ailment, skillModList, cfg, ailmentStacks, maxStacks, globalOutput)" },
+				replace = "local activeAilments = m_min(ailmentStacks, maxStacks) + POE2_PRICER_HOOK(\"extra_ailments\", ailment, skillModList, cfg, ailmentStacks, maxStacks, globalOutput, (baseVal > 0 and applicationVal) and applicationVal / baseVal or 1)" },
+			-- One regular poison at a time (the Assassin's "Cannot inflict
+			-- non-Necrotic Poison on targets already inflicted with
+			-- non-Necrotic Poison"): a second never lands while one is on,
+			-- so the one on is never the strongest of an overlap. PoB
+			-- shifts the roll and the crit chance towards the top by how
+			-- many it would overlap; not for these (until the skill
+			-- rotation audit, 2026-12-18, Ches's Viper Strike's one poison
+			-- counted as the strongest of ten: 2.2x).
+			{ find = "if globalOutput[ailment .. \"StackPotential\"] > 1 then",
+				replace = "if globalOutput[ailment .. \"StackPotential\"] > 1 and POE2_PRICER_HOOK(\"one_at_a_time\", ailment, skillModList, cfg) == 0 then" },
+			{ find = "m_max(globalOutput[ailment .. \"StackPotential\"], 1)",
+				replace = "(POE2_PRICER_HOOK(\"one_at_a_time\", ailment, skillModList, cfg) > 0 and 1 or m_max(globalOutput[ailment .. \"StackPotential\"], 1))" },
 		},
 	},
 	hooks = {
-		extra_ailments = function(ailment, skillModList, cfg, stacks, maxStacks, globalOutput)
+		-- 1 for a regular poison that can't be inflicted while another is on.
+		one_at_a_time = function(ailment, skillModList, cfg)
+			if ailment ~= "Poison" then return 0 end
+			if skillModList:GetCondition("NecroticPoison", cfg) then return 0 end
+			return skillModList:Flag(cfg, "Condition:OneNonNecroticPoison") and 1 or 0
+		end,
+		extra_ailments = function(ailment, skillModList, cfg, stacks, maxStacks, globalOutput, single_share)
 			if ailment ~= "Poison" or skillModList:GetCondition("NecroticPoison", cfg) then return 0 end
 			local chance = math.min(skillModList:Sum("BASE", cfg, "NecroticReinflictChance"), 100)
 			local duration = globalOutput.PoisonDuration or 0
 			if chance <= 0 or duration <= 0 then return 0 end
 			local seconds = skillModList:Override(cfg, "NecroticReinflictSeconds") or 16
-			return math.min(stacks, maxStacks) / duration * chance / 100 * seconds
+			return math.min(stacks, maxStacks) / duration * chance / 100 * seconds * (tonumber(single_share) or 1)
 		end,
 	},
 }

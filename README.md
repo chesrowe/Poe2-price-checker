@@ -790,9 +790,16 @@ the step or an earlier one turns them on, whatever your build's
 Configuration has ticked (other conditions, such as enemy Maimed, stay as
 the build has them). The result shows what each step was used under. The rotation is then
 played out over time: cooldowns (while one runs, the last step's skill is
-used, or one you pick, or nothing), the poison limit (the strongest
+used, or one you pick, or nothing; a filler with a cooldown of its own is
+used again as soon as it's up), the poison limit (the strongest
 count), Necrotic Poison (no limit), poisons re-inflicted as Necrotic when
-they expire, and "can't inflict a second non-Necrotic poison". It shows
+they expire, and "can't inflict a second non-Necrotic poison". A poison
+the limit picks from counts as the strongest of those overlapping then
+(PoB's own rule, at the overlap the rotation plays out); one that always
+counts (Necrotic, re-inflicted, or the only one allowed on) counts one
+poison's average damage. The enemy counts as Poisoned when it more likely
+than not is, and Cloud of Vipers' vipers bite one after another while
+the gas cloud lasts. It shows
 the DPS once ailments have built up, the first cycle's, each step's hit
 and ailment DPS and uses per cycle, and each skill used alone for
 comparison. A step can be used several times in a row, or marked

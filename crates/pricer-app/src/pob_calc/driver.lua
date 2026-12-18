@@ -5180,12 +5180,39 @@ rotation_numbers_of = function(env, out)
 				per_use = stacks / (dur * speed)
 			end
 			if per_use then
+				-- One application's own DPS, at the average roll. PoB's
+				-- <kind>DPS is for constant use: past the limit it shifts
+				-- each ailment's roll (and crit chance) towards the top,
+				-- "as only top applications apply" (CalcOffence's
+				-- ailmentRollAverage), so dividing it by the stacks gives
+				-- the strongest of `stacks` overlapping ones. That is right
+				-- for the ones the limit counts while the skill is used as
+				-- often as PoB assumes, but not for poisons that all count
+				-- (turned Necrotic, re-inflicted) nor for a rotation that
+				-- overlaps fewer of them: the rotation scales between the
+				-- two by the overlap it plays out (rotation.rs, the skill
+				-- rotation audit, 2026-12-18). PoB keeps the single
+				-- application as <kind>UnmitigatedDamage (applicationVal x
+				-- effect x rate x duration, before the enemy's
+				-- resistance: <kind>EffMult).
+				local single
+				local unmitigated = num(out[kind .. "UnmitigatedDamage"])
+				if unmitigated and unmitigated > 0 then
+					single = unmitigated / dur * (num(out[kind .. "EffMult"]) or 1)
+				end
 				facts.ailments[#facts.ailments + 1] = {
 					kind = kind,
 					per_use = per_use,
 					each_dps = dps / math.min(stacks, max),
+					single_dps = single,
+					-- PoB's overlap at constant use, which each_dps is for.
+					stacks = stacks,
 					duration = dur,
-					limit = (kind == "Poison" and necrotic) and nil or max,
+					-- Necrotic Poison has no limit. (Written `cond and nil
+					-- or max` until the skill rotation audit, 2026-12-18,
+					-- which is always `max`: Lua's `and nil` is falsy; harmless,
+					-- as the rotation goes by `necrotic`.)
+					limit = not (kind == "Poison" and necrotic) and max or nil,
 					necrotic = (kind == "Poison" and necrotic) or nil,
 				}
 			end
