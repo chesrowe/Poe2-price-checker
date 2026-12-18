@@ -240,6 +240,52 @@ impl ItemMod {
     }
 }
 
+/// What an item can be anointed with: the notables the game's recipes
+/// give (PoB's tree for the build), and what it's anointed with now.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ItemAnoints {
+    /// PoB lets this item be anointed (an amulet, or a base that can be).
+    #[serde(default)]
+    pub anointable: bool,
+    /// The game's recipes were found (read from its files; none without
+    /// the game installed).
+    #[serde(default)]
+    pub recipes: bool,
+    /// The notables it's anointed with now.
+    #[serde(default)]
+    pub current: Vec<String>,
+    #[serde(default)]
+    pub notables: Vec<Notable>,
+}
+
+/// A notable an anoint gives: its name, the three Distilled Emotions, its
+/// lines, and whether the build has it allocated already.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Notable {
+    pub name: String,
+    #[serde(default)]
+    pub emotions: Vec<String>,
+    #[serde(default)]
+    pub lines: Vec<String>,
+    #[serde(default)]
+    pub allocated: bool,
+}
+
+impl Notable {
+    /// Whether every word of `find` is in its name, lines or emotions.
+    pub fn matches(&self, find: &str) -> bool {
+        let text = format!(
+            "{} {} {}",
+            self.name,
+            self.lines.join(" "),
+            self.emotions.join(" ")
+        )
+        .to_lowercase();
+        find.split_whitespace()
+            .all(|w| text.contains(&w.to_lowercase()))
+    }
+}
+
 /// What can go in an item's sockets (PoB's rune lists), and how many
 /// sockets its base can have.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -584,6 +630,24 @@ fn item_sockets(line: &str) -> Option<usize> {
     (count > 0).then_some(count)
 }
 
+/// The notables an item's text is anointed with: its enchant lines
+/// "Allocates <notable>" (`{enchant}` before them, as PoB writes them).
+pub fn anointed_with(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| {
+            let mut rest = l.trim();
+            let mut enchant = false;
+            while let Some(tag) = rest.strip_prefix('{') {
+                let (name, after) = tag.split_once('}')?;
+                enchant |= name == "enchant";
+                rest = after;
+            }
+            let name = rest.strip_prefix("Allocates ")?;
+            enchant.then(|| name.trim().to_owned())
+        })
+        .collect()
+}
+
 /// An item's sockets and the rune (or soul core, idol...) in each, as
 /// PoB writes them ("None": empty).
 pub fn sockets(text: &str) -> Vec<String> {
@@ -865,6 +929,7 @@ mod db_tests {
             },
             wear: true,
             slot: None,
+            active: false,
         };
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(
@@ -885,5 +950,21 @@ mod db_tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn anoints_are_read_from_the_enchant_lines() {
+        let text = "Rarity: RARE\nDoom Charm\nCrimson Amulet\n{enchant}{crafted}Allocates Fast Acting Toxins\nAllocates Not An Enchant\n+50 to maximum Life";
+        assert_eq!(anointed_with(text), ["Fast Acting Toxins"]);
+        assert!(anointed_with("Rarity: RARE\nX\nCrimson Amulet").is_empty());
+        let n = Notable {
+            name: "Fast Acting Toxins".into(),
+            emotions: vec!["Paranoia".into(), "Greed".into(), "Isolation".into()],
+            lines: vec!["Damaging Ailments deal damage 12% faster".into()],
+            allocated: false,
+        };
+        assert!(n.matches("toxins greed"));
+        assert!(n.matches("AILMENTS"));
+        assert!(!n.matches("fire"));
     }
 }

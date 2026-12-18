@@ -885,7 +885,12 @@ desecrated and rune-influenced mods for the item, found by words; Add puts
 one into the text. A unique with variants gets PoB's variant lists (one per
 pick PoB keeps: a second variant, each group's, its version), and the item's
 sockets (as many as its base can have, + and -) each pick a rune, soul
-core or idol from PoB's list for that item. Each
+core or idol from PoB's list for that item. An amulet gets "Anoint": what
+it's anointed with ("Remove anoint" takes it off), and every notable an anoint
+can give, with its three Distilled Emotions, found by words in its name,
+lines or emotions; pick one to write PoB's "Allocates" line in. PoB's 1.0
+data has no anoint recipes, so the app reads the game's own from its
+files (the game must be installed). Each
 change is a plan, as in the Skills window: every PoB number in the app
 shows it until you save or drop it. Optional hotkey: `items_hotkey`.
 
@@ -908,7 +913,7 @@ passives ranks them), and hovering one says how much. "Jewels" lists each
 jewel socket you've allocated: "Socket N" centres on it, and its picker puts
 one of the build's jewels in it or takes it out (PoB's Items tab's socket
 slots); a socketed jewel shows on the tree in its rarity's colour, with its
-radius ring, and hovering the socket gives PoB's tooltip for the jewel. Next passives
+radius ring (the passives it reaches ringed in its colour), and hovering the socket gives PoB's tooltip for the jewel. Next passives
 are listed beside the tree (below). As in the other windows, changes are a
 plan until saved or dropped. Optional hotkey: `pob_tree_hotkey`.
 
@@ -928,9 +933,19 @@ changes that give the most of what you pick: the skill's damage, defence
 poison and the like are offered even before the build has any). Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
-database for each slot, a weapon only of the kind you hold) and passives
-(points to spend, PoB's count of your unspent ones to start with, and
-passives it may refund to spend elsewhere). Each step takes the change
+database for each slot, a weapon only of the kind you hold), anoints
+(every notable the game's recipes give, on your amulet; the step names
+the three emotions), jewels (PoB's unique jewels, radius ones too, in your
+tree's allocated jewel sockets), socketables (every rune, soul core and
+idol PoB allows, in the sockets your gear has), flasks and charms (PoB's
+unique ones in their slots, as many charms as your belt allows, each counted
+as kept up: its slot ticked active, as PoB's own tick does, since PoB
+has no uptime) and passives
+(points to spend, PoB's count of your unspent ones to start with;
+"Passives it may swap out": your allocated passives it may refund to take
+better ones instead, all of them to start with; the weakest go first, swaps keep
+coming while they gain, and the tree view lists them under "Refund").
+Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
 it), nor may your mana run out sooner while attacking nonstop with the

@@ -27,6 +27,18 @@ pub struct OptimizeRequest {
     pub goal: String,
     pub gems: bool,
     pub items: bool,
+    /// Anoints on the build's amulet (the game's recipes).
+    #[serde(default = "yes")]
+    pub anoints: bool,
+    /// PoB's unique jewels in the tree's allocated jewel sockets.
+    #[serde(default = "yes")]
+    pub jewels: bool,
+    /// Runes, soul cores and idols in the sockets of the build's items.
+    #[serde(default = "yes")]
+    pub socketables: bool,
+    /// PoB's unique flasks and charms in their slots, counted as kept up.
+    #[serde(default = "yes")]
+    pub flasks: bool,
     pub passives: bool,
     /// Passive points to spend.
     pub points: u32,
@@ -70,9 +82,13 @@ impl Default for OptimizeRequest {
             goal: "damage".into(),
             gems: true,
             items: true,
+            anoints: true,
+            jewels: true,
+            socketables: true,
+            flasks: true,
             passives: true,
             points: 0,
-            respec: 0,
+            respec: 10,
             keep: 0.9,
             keep_resists: true,
             keep_speed: true,
@@ -89,7 +105,13 @@ impl Default for OptimizeRequest {
 impl OptimizeRequest {
     /// Whether anything is to be searched.
     pub fn searches_anything(&self) -> bool {
-        self.gems || self.items || (self.passives && (self.points > 0 || self.respec > 0))
+        self.gems
+            || self.items
+            || self.anoints
+            || self.jewels
+            || self.socketables
+            || self.flasks
+            || (self.passives && (self.points > 0 || self.respec > 0))
     }
 
     /// What `keep` guards for this goal: `EHP`, `DPS`, or none (`both`
@@ -182,6 +204,9 @@ pub struct OptimizeInfo {
     /// facts, or while it runs), as the tree window shows a build's.
     #[serde(default)]
     pub tree_alloc: Vec<u32>,
+    /// What its attribute passives give at the end, by node id.
+    #[serde(default)]
+    pub tree_chosen: BTreeMap<String, String>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -337,7 +362,8 @@ impl Numbers {
 /// One change the search made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Move {
-    /// `gem`, `item`, `passive` or `respec`.
+    /// `gem`, `item`, `jewel`, `flask`, `anoint`, `socket`, `passive` or
+    /// `respec`.
     pub kind: String,
     pub text: String,
     /// The edit that makes it.
@@ -361,6 +387,10 @@ impl Move {
         match self.kind.as_str() {
             "gem" => "Support gem",
             "item" => "Unique",
+            "anoint" => "Anoint",
+            "jewel" => "Jewel",
+            "socket" => "Socketable",
+            "flask" => "Flask or charm",
             "respec" => "Refund",
             _ => "Passive",
         }
@@ -381,6 +411,41 @@ impl OptimizeInfo {
                 .map(|g| g.label.clone())
                 .unwrap_or_else(|| stat.to_owned()),
         }
+    }
+
+    /// Moves that change nothing in the end, by passive: all but a
+    /// passive's last move, and that one too when the passive ends as it
+    /// started (refunded, then taken again). Once the search gives its
+    /// tree (`tree_alloc`), that decides how a passive ends (one refunded
+    /// may come back on the way to another).
+    pub fn undone(&self, at: usize) -> bool {
+        let passive = |c: &Change| match c {
+            Change::Dealloc { node } | Change::Alloc { node, .. } => Some(*node),
+            _ => None,
+        };
+        let Some(node) = self.moves.get(at).and_then(|m| passive(&m.change)) else {
+            return false;
+        };
+        let mine: Vec<&Change> = self
+            .moves
+            .iter()
+            .map(|m| &m.change)
+            .filter(|c| passive(c) == Some(node))
+            .collect();
+        if self.moves[at + 1..]
+            .iter()
+            .any(|m| passive(&m.change) == Some(node))
+        {
+            return true;
+        }
+        // Its first move says how it started: a refund, allocated.
+        let started = matches!(mine[0], Change::Dealloc { .. });
+        let ends = if self.tree_alloc.is_empty() {
+            matches!(mine[mine.len() - 1], Change::Alloc { .. })
+        } else {
+            self.tree_alloc.contains(&node)
+        };
+        started == ends
     }
 
     /// The whole gain toward the goal, in percent of where it started.
@@ -453,9 +518,27 @@ impl OptimizeInfo {
         (cost, items.filter(|m| m.price.is_none()).count())
     }
 
-    /// The edits that make every change, in order.
+    /// The edits that make the search's build: the passive tree put in at
+    /// once as the search ended it (played one by one, a refund takes the
+    /// passives hanging from it along, and one refunded and taken back on
+    /// the way may not come back), then its other moves in order.
     pub fn changes(&self) -> Vec<Change> {
-        self.moves.iter().map(|m| m.change.clone()).collect()
+        let passive = |c: &Change| matches!(c, Change::Alloc { .. } | Change::Dealloc { .. });
+        if self.tree_alloc.is_empty() || !self.moves.iter().any(|m| passive(&m.change)) {
+            return self.moves.iter().map(|m| m.change.clone()).collect();
+        }
+        // The tree first: a jewel goes in a socket it allocates.
+        let mut out = vec![Change::SetTree {
+            nodes: self.tree_alloc.clone(),
+            chosen: self.tree_chosen.clone(),
+        }];
+        out.extend(
+            self.moves
+                .iter()
+                .filter(|m| !passive(&m.change))
+                .map(|m| m.change.clone()),
+        );
+        out
     }
 }
 
@@ -509,6 +592,7 @@ mod tests {
                     },
                     wear: true,
                     slot: Some("Gloves".into()),
+                    active: false
                 },
                 Change::Dealloc { node: 7 },
                 Change::Alloc {
@@ -569,6 +653,56 @@ mod tests {
     }
 
     #[test]
+    fn a_refund_taken_back_later_is_undone() {
+        let mv = |change: Change| Move {
+            kind: "passive".into(),
+            text: String::new(),
+            change,
+            gain: String::new(),
+            score_after: 0.0,
+            price: None,
+            wanted: false,
+        };
+        let mut info = OptimizeInfo {
+            moves: vec![
+                mv(Change::Dealloc { node: 1 }),
+                mv(Change::Dealloc { node: 2 }),
+                mv(Change::Alloc {
+                    node: 3,
+                    attribute: None,
+                }),
+                mv(Change::Alloc {
+                    node: 4,
+                    attribute: None,
+                }),
+            ],
+            ..Default::default()
+        };
+        // While it runs there's no tree yet: nothing is hidden.
+        assert!((0..4).all(|at| !info.undone(at)));
+        // A passive refunded and taken again changes nothing: neither shows.
+        info.moves.push(mv(Change::Alloc {
+            node: 2,
+            attribute: None,
+        }));
+        assert!(info.undone(1) && info.undone(4));
+        // Taken, refunded, taken: the last stands.
+        info.moves.push(mv(Change::Dealloc { node: 3 }));
+        info.moves.push(mv(Change::Alloc {
+            node: 3,
+            attribute: None,
+        }));
+        assert!(info.undone(2) && info.undone(5) && !info.undone(6));
+        info.moves.truncate(4);
+        // 1 came back (on the way to 3); 4 was refunded again.
+        info.tree_alloc = vec![1, 3, 9];
+        assert_eq!(
+            (0..5).map(|at| info.undone(at)).collect::<Vec<_>>(),
+            [true, false, false, true, false]
+        );
+    }
+
+    #[test]
     fn a_dry_answer_has_no_summary() {
         let info: OptimizeInfo = serde_json::from_str(
             r#"{"ok": true, "goals": [], "spare_points": 0, "edits": {"undo":0,"redo":0,"unsaved":false}}"#,
@@ -589,7 +723,23 @@ mod tests {
         assert_eq!(r.keep_guards(), None);
         r.gems = false;
         r.items = false;
+        r.respec = 0;
+        assert!(r.searches_anything(), "anoints are still searched");
+        r.anoints = false;
+        r.jewels = false;
+        r.socketables = false;
+        r.flasks = false;
         assert!(!r.searches_anything());
+        // Each kind alone is a search.
+        for one in [
+            |r: &mut OptimizeRequest| r.jewels = true,
+            |r: &mut OptimizeRequest| r.socketables = true,
+            |r: &mut OptimizeRequest| r.flasks = true,
+        ] {
+            let mut alone = r.clone();
+            one(&mut alone);
+            assert!(alone.searches_anything(), "{alone:?}");
+        }
         r.respec = 2;
         assert!(r.searches_anything());
     }

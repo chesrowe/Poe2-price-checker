@@ -171,6 +171,19 @@ pub fn slots(gear: Option<&ItemsInfo>, moves: &[Move]) -> Vec<Slot> {
                 ..
             } => (slot, new_item(item)),
             Change::Equip { slot, item } => (slot, shown_text(item)),
+            // An item of the build's changed (an anoint, socketables): in
+            // the slot it's worn in.
+            Change::EditItem { id, item } => {
+                let worn_in = gear.and_then(|g| {
+                    g.slots
+                        .iter()
+                        .find(|s| s.item.as_ref().is_some_and(|i| i.id == *id))
+                });
+                match worn_in {
+                    Some(s) => (&s.slot, shown_text(item)),
+                    None => continue,
+                }
+            }
             _ => continue,
         };
         if let Some(s) = out.iter_mut().find(|s| s.place.slot == slot) {
@@ -295,6 +308,7 @@ mod tests {
                 item: NewItem::Unique { name: name.into() },
                 wear: true,
                 slot: Some(slot.into()),
+                active: false,
             },
             gain: "+5%".into(),
             score_after: 0.0,
@@ -374,6 +388,33 @@ mod tests {
         assert_eq!(ring.worn.as_ref().unwrap().name, "Some Ring");
 
         assert!(slots[2].shown().is_none());
+    }
+
+    #[test]
+    fn an_edited_item_shows_in_the_slot_its_worn_in() {
+        let gear = ItemsInfo {
+            slots: vec![worn("Helmet", "Doom Crown", "Hunter Hood", "RARE", "")],
+            ..Default::default()
+        };
+        let edit = |id: u32| Move {
+            kind: "socket".into(),
+            text: "Desert Rune in an empty socket of Doom Crown".into(),
+            change: Change::EditItem {
+                id,
+                item: "Rarity: RARE\nDoom Crown\nHunter Hood\nSockets: S\nRune: Desert Rune\n"
+                    .into(),
+            },
+            gain: "+2%".into(),
+            score_after: 0.0,
+            price: None,
+            wanted: false,
+        };
+        let s = slots(Some(&gear), &[edit(1)]);
+        assert_eq!(s[0].move_at, Some(0));
+        let new = s[0].new.as_ref().unwrap();
+        assert_eq!(new.sockets[0].name.as_deref(), Some("Desert Rune"));
+        // An item not worn: nowhere.
+        assert!(slots(Some(&gear), &[edit(9)])[0].new.is_none());
     }
 
     #[test]

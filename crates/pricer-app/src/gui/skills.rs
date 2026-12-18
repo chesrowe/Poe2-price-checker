@@ -534,7 +534,12 @@ fn art_row(
 
 /// A gem's hover text in a group's row: its name, level and quality.
 fn gem_hover(g: &SkillGem) -> String {
-    let mut s = format!("{}\nLevel {}, quality {}%", g.name, g.level, g.quality);
+    // PoE2's support gems have no level or quality.
+    let mut s = if g.support {
+        format!("{}\nSupport gem", g.name)
+    } else {
+        format!("{}\nLevel {}, quality {}%", g.name, g.level, g.quality)
+    };
     if !g.enabled {
         s.push_str("\nTurned off");
     }
@@ -551,7 +556,8 @@ const SUPPORT_ICON: f32 = 26.0;
 /// A gem's picture beside its name, in points.
 pub(super) const ICON: f32 = 20.0;
 
-/// One gem's row: its picture, its name (in its colour), level and quality (- and +),
+/// One gem's row: its picture, its name (in its colour), level and quality (- and +;
+/// none for a support gem, which has neither in PoE2),
 /// on or off, and Remove. The change made, if any.
 fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Option<Change> {
     let mut change = None;
@@ -580,33 +586,40 @@ fn gem_row(ui: &mut Ui, group: u32, at: u32, g: &SkillGem, editable: bool) -> Op
         enabled,
     };
     ui.add_enabled_ui(editable, |ui| {
-        ui.horizontal(|ui| {
-            if ui
-                .small_button("-")
-                .on_hover_text("One level down")
-                .clicked()
-                && g.level > 1
-            {
-                change = Some(gem(Some(g.level - 1), None, None));
-            }
-            ui.label(format!("Lv {}", g.level))
-                .on_hover_text(match g.max_level {
-                    Some(max) => format!("Level (its usual most: {max})"),
-                    None => "Level".to_owned(),
-                });
-            if ui.small_button("+").on_hover_text("One level up").clicked() {
-                change = Some(gem(Some(g.level + 1), None, None));
-            }
-        });
-        ui.horizontal(|ui| {
-            if ui.small_button("-").on_hover_text("Less quality").clicked() && g.quality > 0 {
-                change = Some(gem(None, Some(g.quality.saturating_sub(5)), None));
-            }
-            ui.label(format!("{}%", g.quality)).on_hover_text("Quality");
-            if ui.small_button("+").on_hover_text("More quality").clicked() {
-                change = Some(gem(None, Some((g.quality + 5).min(20)), None));
-            }
-        });
+        // PoE2's support gems have no level or quality: their cells stay
+        // empty (the grid keeps its columns).
+        if g.support {
+            ui.label("");
+            ui.label("");
+        } else {
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button("-")
+                    .on_hover_text("One level down")
+                    .clicked()
+                    && g.level > 1
+                {
+                    change = Some(gem(Some(g.level - 1), None, None));
+                }
+                ui.label(format!("Lv {}", g.level))
+                    .on_hover_text(match g.max_level {
+                        Some(max) => format!("Level (its usual most: {max})"),
+                        None => "Level".to_owned(),
+                    });
+                if ui.small_button("+").on_hover_text("One level up").clicked() {
+                    change = Some(gem(Some(g.level + 1), None, None));
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.small_button("-").on_hover_text("Less quality").clicked() && g.quality > 0 {
+                    change = Some(gem(None, Some(g.quality.saturating_sub(5)), None));
+                }
+                ui.label(format!("{}%", g.quality)).on_hover_text("Quality");
+                if ui.small_button("+").on_hover_text("More quality").clicked() {
+                    change = Some(gem(None, Some((g.quality + 5).min(20)), None));
+                }
+            });
+        }
         let mut on = g.enabled;
         let r = ui.checkbox(&mut on, "");
         r.widget_info(|| {
