@@ -861,7 +861,10 @@ groups are the support gems for the group picked (below). Each gem shows
 its picture from the game's files (taken once into the cache, as the
 item pictures are); the support list and the optimizer's results show
 them too. "Damage" is the picked skill's own (PoB's Full DPS only while
-that skill's group counts in Full DPS). When your Skill rotation uses the skill picked, "Rank by" also
+that skill's group counts in Full DPS). An attack PoB shows by its average
+hit (Viper Strike) is told per second instead: its hit DPS plus its poison,
+bleeding and ignite DPS, so attack speed counts (here, in Next passives and
+in the optimizer). When your Skill rotation uses the skill picked, "Rank by" also
 offers "Skill rotation DPS": the 30 gems that add most to the skill itself
 are each worked out again over the whole rotation (your supports now
 too, turned off one at a time), so a gem is judged by what it does for

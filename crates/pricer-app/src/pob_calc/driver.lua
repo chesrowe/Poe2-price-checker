@@ -554,6 +554,58 @@ end
 -- A skill with no DPS (Viper Strike) is told by its Combined Total Damage,
 -- which counts the poison and bleeding its hits leave, before the hit alone.
 local DPS_STATS = { "FullDPS", "CombinedDPS", "TotalDPS", "TotalDotDPS", "TotalDot", "CombinedAvg", "AverageDamage" }
+-- An attack PoB shows by its average hit (Viper Strike: "showAverage"),
+-- told per second instead: its hit DPS (TotalDPS, which counts attack speed)
+-- plus its damage over time (TotalDotDPS: poison, bleeding, ignite, as PoB
+-- sums them for a skill shown as DPS), with an impale's per-hit damage at
+-- its hit rate, under the same culling and reservation multipliers PoB puts
+-- on CombinedDPS. Ches chose this (2026-12-18): told per hit (CombinedAvg),
+-- attack speed counted for nothing, so Rapid Attacks II read +3.9% on
+-- Viper Strike though its hit DPS rose 18.5%, and the optimizer swapped it
+-- out. Not a stat PoB writes: read through stat_value.
+local ATTACK_DPS = "AttackDPS"
+
+local function attack_dps(out)
+	local total = tonumber(out.TotalDPS)
+	if not total or total <= 0 then return nil end
+	-- A change can make PoB show the skill by DPS after all (a support that
+	-- puts it on a cooldown: Expanse). PoB's CombinedAvg is then its
+	-- TotalDPS (CalcOffence: "CombinedAvg = baseDPS", added to only for a
+	-- skill shown by its average), and CombinedDPS is already per second,
+	-- with its DoTs: take it as it is. (Scaled as below, it read 4,049
+	-- for Expanse's 8-second cooldown.)
+	local combined_avg = tonumber(out.CombinedAvg)
+	if combined_avg and math.abs(combined_avg - total) <= 1e-9 * math.max(1, total) then
+		return tonumber(out.CombinedDPS)
+	end
+	local dps = total + (tonumber(out.TotalDotDPS) or 0)
+	local impale = tonumber(out.ImpaleDPS)
+	local speed = tonumber(out.HitSpeed) or tonumber(out.Speed)
+	if impale and impale > 0 and speed then dps = dps + impale * speed end
+	-- PoB's CombinedDPS for such a skill is AverageDamage times the culling
+	-- and reservation multipliers: the same multiplier, kept.
+	local avg, combined = tonumber(out.AverageDamage), tonumber(out.CombinedDPS)
+	if avg and avg > 0 and combined and combined > 0 then dps = dps * combined / avg end
+	return dps
+end
+
+-- A headline stat's value in an output: PoB's own, or ATTACK_DPS worked
+-- out. Every reader of a `base_stat` goes through it.
+local function stat_value(out, stat)
+	if not out or not stat then return nil end
+	if stat == ATTACK_DPS then return attack_dps(out) end
+	return out[stat]
+end
+
+-- Whether PoB's main skill is an attack: by its skill types (an active
+-- skill's own flags live on its stat set in PoB 0.26, not on the skill).
+local function main_is_attack(b)
+	local ok, attack = pcall(function()
+		return b.calcsTab.mainEnv.player.mainSkill.skillTypes[SkillType.Attack]
+	end)
+	return ok and attack and true or false
+end
+
 -- Whether the main skill's group is one PoB adds up in Full DPS (the
 -- Skills tab's "Include in Full DPS").
 local function main_in_full_dps(b)
@@ -588,6 +640,13 @@ local function headline(output, minion, b)
 			local avg, combined = out.AverageDamage, out.CombinedAvg
 			if stat == "CombinedDPS" and type(avg) == "number" and type(combined) == "number"
 				and math.abs(v - avg) <= 1e-9 * math.max(1, avg) and combined > v then
+				-- An attack: per second (see ATTACK_DPS), when PoB has a
+				-- hit DPS for it. Anything else (a triggered spell...)
+				-- keeps its average, as PoB shows it.
+				local per_second = b and main_is_attack(b) and attack_dps(out)
+				if per_second and per_second > 0 then
+					return ATTACK_DPS, per_second
+				end
 				return "CombinedAvg", combined
 			end
 			return stat, v
@@ -838,7 +897,7 @@ function ops.compare(req)
 			-- The same stat as before, even if it fell to nothing.
 			local after = output
 			if minion then after = output.Minion end
-			local new_dps = base_stat and after and after[base_stat] or nil
+			local new_dps = base_stat and after and stat_value(after, base_stat) or nil
 			slots[#slots + 1] = {
 				slot = slot.slotName,
 				replacing = worn and worn.name or nil,
@@ -3012,7 +3071,7 @@ function ops.passives(req)
 					stats = stats,
 					points = points,
 					via = via,
-					dps_after = base_stat and after and after[base_stat] or nil,
+					dps_after = base_stat and after and stat_value(after, base_stat) or nil,
 					life_after = output.Life,
 					energy_shield_after = output.EnergyShield,
 					ehp_after = output.TotalEHP,
@@ -3059,7 +3118,7 @@ local function outcome(b, calcBase, output, base_stat, minion, power, base_stats
 		end
 	end
 	return {
-		dps_after = base_stat and after and after[base_stat] or nil,
+		dps_after = base_stat and after and stat_value(after, base_stat) or nil,
 		life_after = output.Life,
 		energy_shield_after = output.EnergyShield,
 		ehp_after = output.TotalEHP,
@@ -3357,7 +3416,7 @@ function ops.optimize(req)
 	end
 	local function dps_of(output)
 		local out = minion and output.Minion or output
-		return out and base_stat and tonumber(out[base_stat]) or 0
+		return out and base_stat and tonumber(stat_value(out, base_stat)) or 0
 	end
 	local function ehp_of(output)
 		return tonumber(output.TotalEHP) or ((tonumber(output.Life) or 0) + (tonumber(output.EnergyShield) or 0))
