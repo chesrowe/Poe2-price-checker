@@ -1219,14 +1219,26 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `optimizer_inventory`) A search of uniques alone shows the
       fixture build's gear in the game's inventory panel, the picked
       unique lit green in its slot. Needs PoB and the game.
+- [ ] (Harness, `optimizer`) Once a search runs the set-up folds to one
+      line, the progress line names what it's trying, Stop's banner says
+      it was stopped, each change shows what it added "of start", the
+      Passives tab lists the passives alone, unticking the passives makes
+      it "Put 0 changes in plan", and after "Put in plan" Save plan and
+      Drop plan show by the results. Needs PoB.
+- [ ] On your own character: the set-up is easy to read without help
+      (goal sentence, toggles, Rules folded to a true one-line summary);
+      a search left to finish says "Finished" and the round it ended on;
+      the step numbers add up to the whole gain; untick a unique, put the
+      rest in plan, and the Character window shows the build without it.
 - [ ] (Harness, `optimizer_rares`) A search of rares alone on the fixture
-      build lists a rare with its mods, lit in its slot; its "Price check"
-      sends the panel's search. Needs PoB.
+      build lists a rare with its mods, lit in its slot; its card's "Find
+      similar on trade" sends the panel's search at once, and "Open on
+      trade site" opens it. Needs PoB.
 - [ ] On your own character: a search of rares alone. Each rare's mods
       could roll together in game (three prefixes, three suffixes at
       most, none of one family twice) and its level requirement is yours
-      or less; "Price check" opens the panel with a search the trade site
-      shows rares like it for; "Put in plan" gives the DPS the search said.
+      or less; "Find similar on trade" with a mod or two unticked opens
+      the panel with a search for rares like it without those mods; "Put in plan" gives the DPS the search said.
 - [ ] On your own character: the inventory matches the game's (same
       slots, same pictures), sockets show the runes and soul cores you
       have in them, and hovering a lit slot names the unique, its price

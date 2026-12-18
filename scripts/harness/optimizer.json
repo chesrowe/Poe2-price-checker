@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer on the fixture build: its goals and PoB's count of unspent points; a search started (passives only, Stop pressed while its best so far shows), its best so far shown while it runs and still running while another window shows, stopped with that kept (its passives' rows with their icons); shown on the passive tree (the build's own tree back after); its changes put in the plan (the fixture is never saved), then the plan dropped.",
+  "about": "The build optimizer on the fixture build: its goals and PoB's count of unspent points; a search started (passives only, Stop pressed while its best so far shows), its best so far shown while it runs and still running while another window shows, stopped with that kept (its passives' rows with their icons); shown on the passive tree (the build's own tree back after); its changes put in the plan (the fixture is never saved), then the plan dropped; the redesign: the set-up folded to a line once it runs, the progress line naming what's tried, the banner saying it was stopped, each change's gain against the start, the results' tabs, the passives' one tick, and Save plan / Drop plan by the results.",
   "needs": [
     "pob"
   ],
@@ -34,6 +34,21 @@
     },
     {
       "expect_text": "Get the most"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/rules_open",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/setup_open",
+        "equals": true
+      }
+    },
+    {
+      "expect_text": "Stops when nothing more gains"
     },
     {
       "shot": "optimizer-settings.png"
@@ -130,10 +145,14 @@
       }
     },
     {
-      "click": "Start"
+      "click": {
+        "label": "Find improvements",
+        "role": "Button",
+        "exact": true
+      }
     },
     {
-      "wait_for": "Searching; best so far"
+      "wait_for": "Best so far"
     },
     {
       "expect_state": {
@@ -146,6 +165,21 @@
         "path": "/optimizer/moves/0/kind",
         "exists": true
       }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/phase",
+        "equals": "passives"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/setup_open",
+        "equals": false
+      }
+    },
+    {
+      "expect_text": "Searching passives"
     },
     {
       "shot": "optimizer-running.png"
@@ -165,7 +199,7 @@
     },
     "optimizer",
     {
-      "wait_for": "Searching; best so far"
+      "wait_for": "Best so far"
     },
     {
       "expect_state": {
@@ -175,7 +209,7 @@
     },
     {
       "click": {
-        "label": "Stop",
+        "label": "Stop and keep the best so far",
         "role": "Button",
         "exact": true
       }
@@ -202,7 +236,19 @@
       }
     },
     {
-      "expect_text": "Stopped; this is the best found so far."
+      "expect_text": "Stopped by you"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/ending",
+        "equals": "Stopped"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/step_gains/0",
+        "exists": true
+      }
     },
     {
       "shot": "optimizer-stopped.png"
@@ -261,7 +307,58 @@
       "wait": "ready"
     },
     {
-      "click": "Put in plan"
+      "expect_text": "of start"
+    },
+    {
+      "click": {
+        "label": "Passives",
+        "role": "Button"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/tab",
+        "equals": "Passives"
+      }
+    },
+    {
+      "click": {
+        "label": "All",
+        "role": "Button"
+      }
+    },
+    {
+      "click": {
+        "role": "CheckBox",
+        "nth": 0
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/tree_left_out",
+        "equals": true
+      }
+    },
+    {
+      "expect_text": "Put 0 changes in plan"
+    },
+    {
+      "click": {
+        "role": "CheckBox",
+        "nth": 0
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/tree_left_out",
+        "equals": false
+      }
+    },
+    {
+      "click": {
+        "label": "in plan",
+        "role": "Button"
+      }
     },
     {
       "expect_log": "the build's plan changed"
@@ -276,7 +373,10 @@
       }
     },
     {
-      "expect_text": "Put in the plan."
+      "expect_text": "In your plan, not saved yet."
+    },
+    {
+      "expect_text": "Drop plan"
     },
     {
       "pob_plan": "drop"

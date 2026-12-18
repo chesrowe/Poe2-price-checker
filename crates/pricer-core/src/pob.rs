@@ -788,6 +788,16 @@ impl CalcBuild {
             .or(self.skill.as_deref())
             .filter(|s| !s.is_empty())
     }
+
+    /// What its number is called: `DPS`, or `damage` for a skill PoB gives
+    /// no DPS for (as [`CalcAnswer::dps_word`]); the optimizer's results
+    /// say their gains in it.
+    pub fn dps_label(&self) -> &'static str {
+        match self.dps_stat.as_deref() {
+            Some("CombinedAvg" | "AverageDamage") => "damage",
+            _ => "DPS",
+        }
+    }
 }
 
 /// Path of Building's answer for one slot the item could go in: what

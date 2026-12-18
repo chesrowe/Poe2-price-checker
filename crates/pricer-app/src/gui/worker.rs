@@ -315,6 +315,14 @@ impl Worker {
 
     /// Prices an item, cancelling the check before it if it is still running.
     pub fn check(self: &Arc<Self>, item: ParsedItem, anchor: Anchor) {
+        self.check_with(item, anchor, false);
+    }
+
+    /// [`Worker::check`], with the trade search sent at once when `now`
+    /// even for an item whose search waits for Search (a rare, by
+    /// default): asked from the build optimizer's "Find similar on trade",
+    /// the search is what was asked for.
+    pub fn check_with(self: &Arc<Self>, item: ParsedItem, anchor: Anchor, now: bool) {
         let pricer = match self.pricer() {
             Ok(p) => p,
             Err(message) => return self.fail(anchor, message),
@@ -338,7 +346,7 @@ impl Worker {
         let socketables: Vec<String> = pricer_core::socketables::identify(&item)
             .map(|s| s.filled.into_iter().map(|(name, _)| name).collect())
             .unwrap_or_default();
-        if pricer.config().wait_for_search && pricer_core::route::waits_for_search(&item) {
+        if !now && pricer.config().wait_for_search && pricer_core::route::waits_for_search(&item) {
             self.spawn(async move {
                 let plan = Box::new(pricer.plan(&item).await);
                 if listed.is_none() {
