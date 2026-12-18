@@ -45,18 +45,41 @@ pub fn keep_backup(dir: &Path, build: &Path, text: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Writes `text` to `path` whole or not at all: a file beside it, then
-/// renamed over it.
+/// Writes `text` to `path` whole or not at all: a file beside it, flushed
+/// to the disk, then renamed over it.
+///
+/// The file beside it has a name of its own to this write (the process
+/// and a counter): with one fixed name (until the 2026-12-18 audit) two
+/// writes at once, a save and an import, wrote into the same file and the
+/// second's rename found it gone. It is flushed (`sync_all`) before the
+/// rename, so a crash or power cut can't leave the build replaced by a file
+/// whose text never reached the disk. A failed write removes its file.
 pub fn write_replacing(path: &Path, text: &str) -> Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().context("no folder")?;
     let tmp = dir.join(format!(
-        ".{}.poe2-pricer.tmp",
+        ".{}.{}-{}.poe2-pricer.tmp",
         path.file_name()
             .map(|n| n.to_string_lossy())
-            .unwrap_or_default()
+            .unwrap_or_default(),
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
+    let written = (|| {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("writing {}", tmp.display()));
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("replacing {}", path.display()));
+    }
     Ok(())
 }
 
@@ -81,6 +104,30 @@ mod tests {
             keep_backup(&backups, &build, "old").unwrap();
         }
         assert!(std::fs::read_dir(&backups).unwrap().count() <= BACKUPS);
+    }
+
+    /// Audit (2026-12-18): every write went through one fixed temporary
+    /// name, so two writers at once (a save and an import) wrote into the
+    /// same file and the second's rename found it gone.
+    #[test]
+    fn writers_at_once_each_replace_the_file_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = dir.path().join("My Build.xml");
+        for _ in 0..50 {
+            let a = std::thread::spawn({
+                let b = build.clone();
+                move || write_replacing(&b, &"a".repeat(200_000))
+            });
+            let b = std::thread::spawn({
+                let b = build.clone();
+                move || write_replacing(&b, &"b".repeat(200_000))
+            });
+            a.join().unwrap().unwrap();
+            b.join().unwrap().unwrap();
+            let text = std::fs::read_to_string(&build).unwrap();
+            assert!(text == "a".repeat(200_000) || text == "b".repeat(200_000));
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

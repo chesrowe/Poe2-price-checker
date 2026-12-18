@@ -479,18 +479,23 @@ impl Step {
                 }
                 _ if lower.starts_with("then=") => {
                     let (setting, lasts) = w[5..].split_once('/').unwrap_or((&w[5..], "next"));
-                    let lasts = match lasts.trim() {
-                        "next" => Lasts::NextAttack,
-                        l if l.starts_with("after") => Lasts::AfterNextAttack(
-                            l[5..]
-                                .parse()
-                                .map_err(|_| format!("{w:?}: after<seconds>"))?,
-                        ),
-                        l => Lasts::Seconds(
-                            l.parse()
-                                .map_err(|_| format!("{w:?}: next, <seconds> or after<seconds>"))?,
-                        ),
-                    };
+                    // Seconds are a finite number, 0 or more: Rust reads
+                    // "inf" and "NaN" as numbers too, and a step lasting
+                    // forever was kept as JSON `null`, which made the whole
+                    // kept file unreadable, every build's rotations lost on
+                    // the next save (audit 2026-12-18).
+                    let seconds =
+                        |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0);
+                    let lasts =
+                        match lasts.trim() {
+                            "next" => Lasts::NextAttack,
+                            l if l.starts_with("after") => Lasts::AfterNextAttack(
+                                seconds(&l[5..]).ok_or_else(|| format!("{w:?}: after<seconds>"))?,
+                            ),
+                            l => Lasts::Seconds(seconds(l).ok_or_else(|| {
+                                format!("{w:?}: next, <seconds> or after<seconds>")
+                            })?),
+                        };
                     let setting = setting.trim();
                     let setting = EFFECT_CHOICES
                         .iter()
@@ -1690,9 +1695,14 @@ impl Play<'_> {
             // while it does (it may build none) and at most so many uses:
             // a step whose Glory never comes is then left out (see next).
             let mut fills = 0;
+            // "Ready" within a nanosecond: times are sums of floats, so a
+            // cooldown an exact multiple of the filler's use time (6 s, ten
+            // 0.6 s uses) came out a hair short and an eleventh use went in
+            // (audit 2026-12-18). A real gap is never that small.
+            const TICK: f64 = 1e-9;
             while takes
-                && (self.ready_at(i) > self.now || self.glory_short(i))
-                && self.ready_at(f) <= self.now
+                && (self.ready_at(i) > self.now + TICK || self.glory_short(i))
+                && self.ready_at(f) <= self.now + TICK
                 && !self.glory_short(f)
                 && fills < 1000
             {
@@ -1715,7 +1725,10 @@ impl Play<'_> {
             }
         }
         let at = self.ready_at(i);
-        self.wait_until(at);
+        // A hair's wait (float rounding, as above) isn't a wait.
+        if at > self.now + 1e-9 {
+            self.wait_until(at);
+        }
     }
 
     /// The main target's strongest regular poison spreads to `to` other
@@ -2527,6 +2540,19 @@ mod tests {
         assert_eq!(rot.played().1, None);
     }
 
+    /// Audit (2026-12-18): a cooldown an exact multiple of the filler's
+    /// use time (6 s, 0.6 s uses) left the step "not ready" by a float's
+    /// rounding after ten fills, so an eleventh went in: a 6.375 s cycle.
+    #[test]
+    fn a_cooldown_a_multiple_of_the_fillers_time_takes_no_extra_use() {
+        let mut a = numbers(0.6, 100.0, vec![]);
+        a.cooldown = Some(6.0);
+        let b = numbers(0.6, 10.0, vec![]);
+        let r = sim(&[step("A"), step("B")], &[one(a), one(b)], Some(1)).unwrap();
+        assert!(close(r.cycle_seconds, 6.0), "{}", r.cycle_seconds);
+        assert!(close(r.waiting, 0.0), "{}", r.waiting);
+    }
+
     /// A filler whose numbers under the settings it's used with take no
     /// time (PoB had no use time for that variant) fills nothing: the
     /// cooldown is waited out. Before, the filler was used over and over
@@ -2836,6 +2862,13 @@ mod tests {
         assert_eq!(shroud.effects.len(), 1);
         assert_eq!(shroud.effects[0].lasts, Lasts::NextAttack);
         assert!(Step::parse("A+then=x/soon").is_err());
+        // Audit (2026-12-18): "inf" and "NaN" read as numbers, and a step
+        // lasting forever was kept as `null`, which made the whole kept
+        // file unreadable (every build's rotations lost on the next save).
+        for bad in ["inf", "NaN", "-3", "afterinf", "after-1"] {
+            assert!(Step::parse(&format!("A+then=x/{bad}")).is_err(), "{bad}");
+        }
+        assert!(Step::parse("A+then=x/0").is_ok());
     }
 
     #[test]

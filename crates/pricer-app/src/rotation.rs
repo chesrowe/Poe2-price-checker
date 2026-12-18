@@ -24,12 +24,31 @@ pub fn read_kept(path: &Path) -> Kept {
         .unwrap_or_default()
 }
 
+/// Keeps every build's rotations: written whole or not at all (a file
+/// beside it, renamed over it). A kept file that can't be read (a newer
+/// app's, or damaged) is read as no rotations; before it is written over it
+/// is set aside as `rotations.unreadable-<time>.json`, never lost: until
+/// the 2026-12-18 audit it was written over in place with only the rotation
+/// just changed, every other build's gone.
 pub fn write_kept(path: &Path, kept: &Kept) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    if let Ok(old) = std::fs::read_to_string(path)
+        && Kept::read(&old).is_none()
+    {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let aside = path.with_file_name(format!("rotations.unreadable-{ms}.json"));
+        std::fs::rename(path, &aside)
+            .with_context(|| format!("setting aside {}", path.display()))?;
+        tracing::warn!(kept = %aside.display(), "the rotations kept couldn't be read; set aside");
+    }
     let text = serde_json::to_string_pretty(kept)?;
-    std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+    crate::pob_calc::files::write_replacing(path, &text)
+        .with_context(|| format!("writing {}", path.display()))
 }
 
 /// The key a build's rotation is kept under.
@@ -293,4 +312,39 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Audit (2026-12-18): a kept file that couldn't be read was read as
+    /// no rotations and written over, every build's rotations lost. It is
+    /// set aside first.
+    #[test]
+    fn an_unreadable_kept_file_is_set_aside_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = store(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"builds": {"a": {"steps": [{"lasts": null"#).unwrap();
+        assert!(read_kept(&path).builds.is_empty());
+        write_kept(&path, &Kept::default()).unwrap();
+        let aside: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("rotations.unreadable-")
+            })
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert!(
+            std::fs::read_to_string(aside[0].path())
+                .unwrap()
+                .contains("lasts")
+        );
+        // The new one reads.
+        assert!(Kept::read(&std::fs::read_to_string(&path).unwrap()).is_some());
+    }
 }
