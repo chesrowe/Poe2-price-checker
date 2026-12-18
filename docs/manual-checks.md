@@ -1043,6 +1043,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Shroud's cooldown), Necrotic stacks and re-inflicted poisons, and
       how many enemies Pestilent Volley's gas spreads poison to (and for
       how long).
+- [ ] Not yet checked against the game (skill rotation audit,
+      2026-12-18): with the Assassin's "Cannot inflict non-Necrotic Poison
+      on targets already inflicted with non-Necrotic Poison", each poison
+      (and each re-inflicted Necrotic one) deals one poison's average
+      damage, not the strongest of many (Viper Strike's poison DPS on the
+      Character window fell by about half). A dummy's damage over a minute
+      of Viper Strike alone should be near the rotation's "used alone".
 - [ ] On your own character with a rotation kept: the Skills window's
       support list offers "Skill rotation DPS" under "Rank by" for a skill
       the rotation uses, and its order matches `poe2-pricer gems --by

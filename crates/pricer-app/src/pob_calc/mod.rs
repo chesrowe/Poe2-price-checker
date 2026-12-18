@@ -4266,6 +4266,128 @@ mod tests {
         assert!((off - plain).abs() < 0.01, "{plain} {off}");
     }
 
+    /// The skill rotation audit (2026-12-18): PoB's poison DPS for a skill
+    /// used over and over is the strongest of the poisons overlapping (past
+    /// the limit, PoB shifts each one's roll towards the top), but a poison
+    /// that always counts (Necrotic) is one application at the average
+    /// roll. The rotation's numbers carry that one application
+    /// (`single_dps`): it must be what PoB itself gives each poison once
+    /// they are all Necrotic. And the necrotic patch's re-inflicted poisons
+    /// add that much each, not the top-shifted number (they added ~1.5x).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_gives_one_poisons_own_damage() {
+        use pricer_core::pob::{Change, CustomModGroup};
+        use pricer_core::rotation::{Settings, StepAsk};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // Poisons that last long enough to overlap past the limit of 1.
+        let poison = "100% chance to Poison on Hit\n300% increased Poison Duration";
+        let start = |extra: &str| {
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            let e = calc
+                .edit(
+                    &Change::CustomMods {
+                        groups: vec![CustomModGroup {
+                            title: "Poison".into(),
+                            enabled: true,
+                            text: format!("{poison}{extra}"),
+                        }],
+                    },
+                    None,
+                )
+                .unwrap();
+            (calc, e.build, cache)
+        };
+        let (mut calc, plain, _keep) = start("");
+        let at = plain.skill_named(plain.skill.as_deref().unwrap()).unwrap();
+        let mut necrotic = Settings::new();
+        necrotic.insert("necroticFromVipersBite".into(), true.into());
+        let ask = StepAsk {
+            group: at.group,
+            active: at.active,
+            part: None,
+            variants: vec![Settings::new(), necrotic],
+        };
+        let answer = calc.rotation(&[ask], None, None).unwrap();
+        let poison_of = |v: usize| {
+            answer.steps[0].variants[v]
+                .ailments
+                .iter()
+                .find(|a| a.kind == "Poison")
+                .cloned()
+                .unwrap()
+        };
+        let (regular, all_count) = (poison_of(0), poison_of(1));
+        println!("regular {regular:?}\nNecrotic {all_count:?}");
+        let stacks = regular.stacks.unwrap();
+        let single = regular.single_dps.unwrap();
+        assert!(stacks > 1.5, "the poisons overlap past the limit: {stacks}");
+        assert!(
+            regular.each_dps > single * 1.05,
+            "PoB's top-shifted {} vs one application {single}",
+            regular.each_dps
+        );
+        assert!(
+            (all_count.each_dps - single).abs() <= 0.01 * single,
+            "PoB's own Necrotic poison {} vs one application {single}",
+            all_count.each_dps
+        );
+        // Re-inflicted as Necrotic (50%, 16 s): the poisons that expire each
+        // second (one counted, the limit) x 0.5 x 16 s more, each one
+        // application.
+        let (_calc, again, _keep2) = start(
+            "\nNon-Necrotic Poison you inflict has 50% chance to be re-inflicted as \
+             Necrotic Poison after expiring, with an unscalable duration of 16 seconds",
+        );
+        let added = again.dps.unwrap() - plain.dps.unwrap();
+        let expected = stacks.min(1.0) / regular.duration * 0.5 * 16.0 * single;
+        assert!(
+            (added - expected).abs() <= 0.02 * expected,
+            "re-inflicted poisons added {added}, one application each is {expected}"
+        );
+        // The Assassin's "Cannot inflict non-Necrotic Poison on targets
+        // already inflicted with non-Necrotic Poison": a second regular
+        // poison never lands while one is on, so none is ever the strongest
+        // of an overlap. PoB still shifted the one poison's roll towards
+        // the top as if ten overlapped (Ches's Viper Strike: 2.2x).
+        let (mut calc, one_rule, _keep3) = start(
+            "\nCannot inflict non-Necrotic Poison on targets already inflicted with \
+             non-Necrotic Poison",
+        );
+        let at = one_rule
+            .skill_named(one_rule.skill.as_deref().unwrap())
+            .unwrap();
+        let answer = calc
+            .rotation(
+                &[StepAsk {
+                    group: at.group,
+                    active: at.active,
+                    part: None,
+                    variants: vec![Settings::new()],
+                }],
+                None,
+                None,
+            )
+            .unwrap();
+        let p = answer.steps[0].variants[0]
+            .ailments
+            .iter()
+            .find(|a| a.kind == "Poison")
+            .cloned()
+            .unwrap();
+        println!("one at a time {p:?}");
+        assert!(
+            (p.each_dps - single).abs() <= 0.01 * single,
+            "one regular poison at a time: PoB's {} vs one application {single}",
+            p.each_dps
+        );
+    }
+
     /// An item that can't be worn where asked is refused whole. Audit: it
     /// was added to the build's items first, so the refused edit still
     /// left a stray item behind (and no undo step for it).

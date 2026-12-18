@@ -288,13 +288,6 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             let _ = writeln!(out, "  {} leaves: {}", step.skill, then.join("; "));
         }
     }
-    if !r.missing.is_empty() {
-        let _ = writeln!(
-            out,
-            "  note: {} step settings weren't worked out by PoB in time; those uses count as the step's first numbers",
-            r.missing.len()
-        );
-    }
     for note in &r.notes {
         let _ = writeln!(out, "  note: {note}");
     }

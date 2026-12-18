@@ -725,7 +725,12 @@ impl Rotation {
 
     /// The step used while another waits for its cooldown, as its own
     /// step: the named step's skill (none: the last step's), used once at
-    /// a time, never Ambushing. None if told to wait.
+    /// a time, never Ambushing, leaving no conditions of its own (a filler
+    /// Shroud would make every next step Ambush). What the skill does on
+    /// every use stays: Viper's Bite still turns poisons Necrotic and
+    /// Pestilent Volley still leaves its gas (the filler dropped the
+    /// spread until the skill rotation audit, 2026-12-18, so a Volley
+    /// filler spread nothing). None if told to wait.
     pub fn filler_step(&self) -> Option<Step> {
         if self.wait {
             return None;
@@ -734,14 +739,16 @@ impl Rotation {
             Some(name) => self.steps.iter().position(|s| s.skill == *name),
             None => self.steps.iter().rposition(|s| !s.free),
         }?;
-        Some(Step {
+        let mut filler = Step {
             times: 1,
             ambush: false,
             free: false,
-            spread: None,
             effects: Vec::new(),
             ..self.steps[at].clone()
-        })
+        };
+        // "Never Ambushing" holds for a step whose own settings tick it too.
+        filler.settings.remove(AMBUSHING);
+        Some(filler)
     }
 
     /// The steps PoB works out: the rotation's, then the filler's (its
@@ -858,8 +865,23 @@ pub struct AilmentNumbers {
     /// How many one use inflicts, on average (hits, chance to hit and to
     /// inflict counted).
     pub per_use: f64,
-    /// Each one's damage per second.
+    /// Each one's damage per second, as PoB has it for the skill used
+    /// over and over: past the limit, PoB shifts each one's roll (and
+    /// crit chance) towards the top, as only the strongest of the
+    /// overlapping ones count (CalcOffence's ailmentRollAverage). So this
+    /// is the strongest of [`AilmentNumbers::stacks`] overlapping ones.
     pub each_dps: f64,
+    /// One application's own damage per second, at the average roll (PoB's
+    /// applicationVal: `<kind>UnmitigatedDamage` / duration x `EffMult`).
+    /// What an ailment that always counts deals (Necrotic, turned or
+    /// re-inflicted); none from an older helper: `each_dps` is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub single_dps: Option<f64>,
+    /// How many PoB has overlapping when the skill is used over and over
+    /// (its `<kind>StackPotential` x the limit): the overlap `each_dps` is
+    /// the strongest of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stacks: Option<f64>,
     /// Seconds each lasts.
     pub duration: f64,
     /// How many can affect the target at once (the strongest count);
@@ -998,6 +1020,37 @@ impl StepAnswer {
             .position(|a| a == settings)
             .and_then(|i| self.variants.get(i))
     }
+
+    /// The numbers for these settings, else those of the worked-out
+    /// settings closest to them: the fewest settings that differ (one
+    /// missing from either side counts as differing), the first asked on a
+    /// tie. Until the skill rotation audit (2026-12-18) a use under
+    /// settings not yet worked out took the step's first numbers (the
+    /// enemy not Poisoned, nothing Ambushing) whatever they were: between
+    /// rounds that steered the play-out wrong, and the optimizer, which
+    /// works every try out under the settings asked once, counted an
+    /// Ambushing step as a plain one whenever a try changed what it was
+    /// used under. Panics only on an answer with no numbers, which
+    /// [`simulate_with`] refuses first.
+    fn closest(&self, settings: &Settings) -> &StepNumbers {
+        if let Some(n) = self.under(settings) {
+            return n;
+        }
+        let differ = |asked: &Settings| {
+            let theirs = asked
+                .iter()
+                .filter(|(k, v)| settings.get(*k) != Some(*v))
+                .count();
+            let ours = settings.keys().filter(|k| !asked.contains_key(*k)).count();
+            theirs + ours
+        };
+        self.asked
+            .iter()
+            .zip(&self.variants)
+            .min_by_key(|(asked, _)| differ(asked))
+            .map(|(_, n)| n)
+            .unwrap_or(&self.variants[0])
+    }
 }
 
 /// Adds PoB's answer to `asks` to what is known (`known[i]` for step i).
@@ -1085,7 +1138,18 @@ impl RotationWorked {
             rotation.pack(),
             &played.triggered,
         ) {
-            Ok(r) => {
+            Ok(mut r) => {
+                // PoB's rounds ran out before every setting a step was used
+                // under was worked out. Said here, so the window says it
+                // too (only the command line did, until the skill rotation
+                // audit, 2026-12-18).
+                if !r.missing.is_empty() {
+                    r.notes.push(format!(
+                        "{} step setting{} weren't worked out by Path of Building in time: those uses count the closest settings' numbers.",
+                        r.missing.len(),
+                        if r.missing.len() == 1 { "" } else { "s" }
+                    ));
+                }
                 worked.result = Some(r);
                 worked.alone = alone(&played.steps, known, rotation.pack());
             }
@@ -1163,7 +1227,15 @@ struct Instance {
     kind: String,
     /// How many (averages make fractions).
     weight: f64,
+    /// PoB's damage per second for one, as the strongest of `pob_stacks`
+    /// overlapping ([`AilmentNumbers::each_dps`]).
     each_dps: f64,
+    /// One application's own, at the average roll
+    /// ([`AilmentNumbers::single_dps`]; `each_dps` if PoB had none).
+    single_dps: f64,
+    /// The overlap PoB's `each_dps` is for (0: none known, `each_dps` is
+    /// one application's).
+    pob_stacks: f64,
     duration: f64,
     ends: f64,
     necrotic: bool,
@@ -1190,6 +1262,32 @@ fn kind_name(i: &Instance) -> String {
     } else {
         i.kind.clone()
     }
+}
+
+/// How far up its roll range the strongest of `n` overlapping ailments
+/// is, with `limit` of them counted (PoB's ailmentRollAverage, as a share):
+/// the middle unless more overlap than count.
+fn roll_up(n: f64, limit: f64) -> f64 {
+    if n > limit && limit.is_finite() {
+        (n - (limit - 1.0) / 2.0) / (n + 1.0)
+    } else {
+        0.5
+    }
+}
+
+/// `i`'s damage per second as one of the `n` overlapping that `limit`
+/// counts the strongest of ([`Target::rates`]); PoB's number is for its
+/// `pob_stacks` overlapping under the limit `pob_limit` (the same, but
+/// for a gas cloud's spread: the single strongest of the overlap).
+fn strongest_of(i: &Instance, n: f64, limit: f64, pob_limit: f64) -> f64 {
+    let pob = roll_up(i.pob_stacks, pob_limit) - 0.5;
+    if pob <= 1e-9 {
+        // PoB's number is one application's (no overlap past the limit
+        // when used over and over): nothing to move along.
+        return i.each_dps;
+    }
+    let here = roll_up(n, limit) - 0.5;
+    (i.single_dps + (i.each_dps - i.single_dps) * here / pob).max(0.0)
 }
 
 impl Target {
@@ -1219,6 +1317,39 @@ impl Target {
         share
     }
 
+    /// Each instance's damage per second for one of it, now. One that
+    /// always counts (Necrotic: turned, re-inflicted, spread) is one
+    /// application at the average roll. One the limit picks from is the
+    /// strongest of those overlapping, as PoB has it: PoB shifts the roll
+    /// towards the top by how many overlap ("only top applications
+    /// apply", CalcOffence's ailmentRollAverage: (n - (limit - 1) / 2) /
+    /// (n + 1) of the way up past the limit, the middle at or under it).
+    /// PoB's number is for the skill used over and over (`pob_stacks`
+    /// overlapping); the overlap here is what the rotation plays out, so
+    /// the number is moved along that same line from one application
+    /// (the middle) to PoB's (its overlap). The damage is linear in the
+    /// roll, so this is PoB's own rule at the rotation's overlap. Until the
+    /// skill rotation audit (2026-12-18) every instance counted PoB's
+    /// strongest-of-the-overlap number, Necrotic ones too, all of which
+    /// count: about 1.5x too much for each of Ches's Necrotic poisons.
+    fn rates(&self) -> Vec<f64> {
+        let mut overlap: BTreeMap<&str, f64> = BTreeMap::new();
+        for i in self.on.iter().filter(|i| !i.necrotic) {
+            *overlap.entry(i.kind.as_str()).or_insert(0.0) += i.weight;
+        }
+        self.on
+            .iter()
+            .map(|i| {
+                if i.necrotic {
+                    return i.single_dps;
+                }
+                let limit = self.limits.get(&i.kind).copied().unwrap_or(f64::INFINITY);
+                let n = overlap.get(i.kind.as_str()).copied().unwrap_or(0.0);
+                strongest_of(i, n, limit, limit)
+            })
+            .collect()
+    }
+
     fn regular_poison(&self) -> f64 {
         self.on
             .iter()
@@ -1227,11 +1358,22 @@ impl Target {
             .sum()
     }
 
+    /// Whether the enemy counts as Poisoned now: more likely than not.
+    /// Weights are averages (a 10% chance leaves a tenth of a poison), so
+    /// each instance is taken as its chance of being there, and the enemy
+    /// is Poisoned when at least one more likely than not is. Until the
+    /// skill rotation audit (2026-12-18) any trace counted: one use of a
+    /// 10% poison chance made every later use "on a Poisoned enemy". The
+    /// same "more likely than not" flips [`Play::ailment_lately`].
     fn poisoned(&mut self, now: f64) -> bool {
         self.expire(now);
-        self.on
+        let none: f64 = self
+            .on
             .iter()
-            .any(|i| i.kind == "Poison" && i.weight > 1e-9)
+            .filter(|i| i.kind == "Poison")
+            .map(|i| 1.0 - i.weight.clamp(0.0, 1.0))
+            .product();
+        1.0 - none >= 0.5
     }
 
     /// Ailments that have run out by `now` go, some coming back as
@@ -1274,9 +1416,10 @@ impl Target {
                 .filter(|&e| e > now && e < until)
                 .fold(until, f64::min);
             let share = self.counted();
+            let rates = self.rates();
             let dt = next - now;
-            for (inst, s) in self.on.iter().zip(share) {
-                let dealt = inst.each_dps * s * dt;
+            for ((inst, s), rate) in self.on.iter().zip(share).zip(rates) {
+                let dealt = rate * s * dt;
                 if dealt > 0.0 {
                     self.by_step[inst.source] += dealt;
                     *self.by_kind.entry(kind_name(inst)).or_insert(0.0) += dealt;
@@ -1315,6 +1458,8 @@ impl Target {
                     kind: a.kind.clone(),
                     weight,
                     each_dps: a.each_dps,
+                    single_dps: a.single_dps.filter(|d| *d > 0.0).unwrap_or(a.each_dps),
+                    pob_stacks: a.stacks.unwrap_or(0.0),
                     duration: a.duration,
                     ends: now + a.duration,
                     necrotic,
@@ -1416,6 +1561,9 @@ struct Play<'a> {
     glory_from_enemy: BTreeMap<(String, usize), f64>,
     /// Each step's uses left out for want of Glory.
     skipped: Vec<u32>,
+    /// Triggered uses to come, at their time (step, when): a gas cloud's
+    /// vipers bite over the cloud's whole duration ([`Play::pass`]).
+    later: Vec<(f64, usize)>,
 }
 
 impl Play<'_> {
@@ -1535,9 +1683,32 @@ impl Play<'_> {
             .unwrap_or(0.0)
     }
 
+    /// Time passes from `from` to `until`: the enemies' ailments tick,
+    /// and the uses scheduled meanwhile ([`Play::later`]: a gas cloud's
+    /// vipers) happen in turn, each at its own time. `self.now` is the
+    /// same after as before: the callers move it on.
     fn pass(&mut self, from: f64, until: f64) {
+        let mut at = from;
+        // The earliest use due before `until` (one due exactly then
+        // happens in the pass after, from `until` on).
+        while let Some(k) = (0..self.later.len())
+            .filter(|&k| self.later[k].0 < until)
+            .min_by(|&a, &b| self.later[a].0.total_cmp(&self.later[b].0))
+        {
+            let (when, step) = self.later.remove(k);
+            let when = when.max(at);
+            for e in &mut self.enemies {
+                e.pass(at, when);
+            }
+            at = when;
+            let was = self.now;
+            self.now = when;
+            // A triggered step: it takes no time.
+            self.use_step(step);
+            self.now = was;
+        }
         for e in &mut self.enemies {
-            e.pass(from, until);
+            e.pass(at, until);
         }
     }
 
@@ -1572,19 +1743,15 @@ impl Play<'_> {
         }
         let settings = step.settings_with(&active, poisoned);
         let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
-        let n = match answer.under(&settings) {
-            Some(n) => n,
-            None => {
-                if !self
-                    .missing
-                    .iter()
-                    .any(|(at, s)| *at == i && *s == settings)
-                {
-                    self.missing.push((i, settings.clone()));
-                }
-                &answer.variants[0]
-            }
-        };
+        if answer.under(&settings).is_none()
+            && !self
+                .missing
+                .iter()
+                .any(|(at, s)| *at == i && *s == settings)
+        {
+            self.missing.push((i, settings.clone()));
+        }
+        let n = answer.closest(&settings);
         let key = serde_json::to_string(&settings).unwrap_or_default();
         self.used_under[i].entry(key).or_insert((0, settings)).0 += 1;
         if poisoned {
@@ -1660,7 +1827,18 @@ impl Play<'_> {
                         .and_then(|v| v.use_time)
                         .filter(|u| u.is_finite() && *u > 0.0);
                     if let (true, true, Some(every)) = (by, poisoned, every) {
-                        fire.push((t.step, (seconds / every).round() as u32));
+                        // One bite every use time while the cloud lasts, the
+                        // first as it forms. Scheduled, not all used now:
+                        // until the skill rotation audit (2026-12-18) the
+                        // cloud's 16 bites all landed the moment the Volley
+                        // did, so their poisons overlapped and ran out
+                        // together, and the poison limit counted one of
+                        // them for its duration instead of one after
+                        // another for the cloud's 8 s.
+                        let times = (seconds / every).round() as u32;
+                        for b in 0..times {
+                            self.later.push((self.now + b as f64 * every, t.step));
+                        }
                     }
                 }
             }
@@ -1702,10 +1880,21 @@ impl Play<'_> {
             const TICK: f64 = 1e-9;
             while takes
                 && (self.ready_at(i) > self.now + TICK || self.glory_short(i))
-                && self.ready_at(f) <= self.now + TICK
                 && !self.glory_short(f)
                 && fills < 1000
             {
+                // The filler's own cooldown runs: wait for it if it is up
+                // before step i is, then fill again (until the skill
+                // rotation audit, 2026-12-18, the rest of step i's cooldown
+                // was waited out whole). Up no sooner: step i comes first.
+                let filler_ready = self.ready_at(f);
+                if filler_ready > self.now + TICK {
+                    if filler_ready + TICK < self.ready_at(i) {
+                        self.wait_until(filler_ready);
+                        continue;
+                    }
+                    break;
+                }
                 let before = self.now;
                 let key = step_key(&self.steps[i]);
                 let had = self.glory.get(&key).copied().unwrap_or(0.0);
@@ -1747,6 +1936,16 @@ impl Play<'_> {
         else {
             return;
         };
+        // The strongest of the main target's overlapping poisons, as one:
+        // PoB's top-shifted number at the overlap there, one counted
+        // (Target::rates). It counts whole on the others (Necrotic).
+        let overlap = self.enemies[0].regular_poison();
+        let limit = self.enemies[0]
+            .limits
+            .get("Poison")
+            .copied()
+            .unwrap_or(f64::INFINITY);
+        let dps = strongest_of(&strongest, overlap, 1.0, limit);
         let others = self.enemies.len() - 1;
         let to = match to as usize {
             0 => others,
@@ -1758,6 +1957,9 @@ impl Play<'_> {
             e.on.push(Instance {
                 weight: strongest.weight.min(1.0),
                 ends: now + strongest.duration,
+                each_dps: dps,
+                single_dps: dps,
+                pob_stacks: 0.0,
                 necrotic: true,
                 source,
                 reinflict: None,
@@ -1877,6 +2079,7 @@ pub fn simulate_with(
         glory: BTreeMap::new(),
         glory_from_enemy: BTreeMap::new(),
         skipped: vec![0; steps.len()],
+        later: Vec::new(),
     };
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
@@ -1967,7 +2170,7 @@ pub fn simulate_with(
         let share = (p1[i] - p0[i]) as f64 / used as f64;
         let (most, conditions) = match play.used_under[i].values().max_by_key(|(n, _)| *n) {
             Some((_, settings)) => (
-                answer.under(settings).unwrap_or(&answer.variants[0]),
+                answer.closest(settings),
                 settings
                     .iter()
                     .filter(|(_, v)| **v == serde_json::Value::Bool(true))
@@ -2279,6 +2482,8 @@ mod tests {
             kind: "Poison".into(),
             per_use,
             each_dps,
+            single_dps: None,
+            stacks: None,
             duration,
             limit,
             necrotic: None,
@@ -3148,6 +3353,208 @@ mod tests {
             r.missing
                 .iter()
                 .all(|(_, s)| s.get(HIT_PROJECTILE_RECENTLY) != Some(&true.into()))
+        );
+    }
+
+    // The skill rotation audit (Ches asked, 2026-12-18): each test below
+    // failed before its fix.
+
+    /// PoB's poison DPS for a skill used over and over is the strongest of
+    /// the poisons overlapping then (its roll shifted towards the top),
+    /// which is right for the one the limit counts while the skill is used
+    /// that often. A poison that always counts (turned Necrotic, or
+    /// re-inflicted) is one application at the average roll, and a skill
+    /// used less often overlaps fewer: each counted the top-shifted number
+    /// (Ches's Viper Strike: about 1.5x for every Necrotic poison).
+    #[test]
+    fn poisons_that_all_count_deal_one_applications_damage() {
+        // PoB: 3 overlapping (used every 0.5 s, 1.5 s each), the strongest
+        // of them 150 a second; one on its own 100.
+        let mut p = poison(1.0, 150.0, 1.5, Some(1.0));
+        p.single_dps = Some(100.0);
+        p.stacks = Some(3.0);
+        let every = |t: f64| one(numbers(t, 0.0, vec![p.clone()]));
+        // Used as PoB assumes, the limit counting the strongest: PoB's own.
+        let r = sim(&[step("A")], &[every(0.5)], None).unwrap();
+        assert!(close(r.dps, 150.0), "{}", r.dps);
+        // Each turned Necrotic as it lands: all three count, each one
+        // application (not 3 x 150).
+        let turned = Step {
+            necrotic: true,
+            ..step("A")
+        };
+        let r = sim(&[turned], &[every(0.5)], None).unwrap();
+        assert!(close(r.dps, 300.0), "{}", r.dps);
+        // Used every 1.5 s: never more than one on, so no stronger than one.
+        let r = sim(&[step("A")], &[every(1.5)], None).unwrap();
+        assert!(close(r.dps, 100.0), "{}", r.dps);
+    }
+
+    /// A 10% poison chance leaves a tenth of a poison on average: the enemy
+    /// is not "Poisoned" for every use after the first, as it was (any
+    /// trace counted). More likely than not, as for an ailment inflicted
+    /// lately.
+    #[test]
+    fn a_rarely_poisoned_enemy_isnt_counted_as_poisoned() {
+        let mut s = step("A");
+        s.poisoned = Poisoned::Auto;
+        let p = vec![poison(0.1, 10.0, 2.0, Some(1.0))];
+        let answer = StepAnswer {
+            variants: vec![numbers(1.0, 10.0, p.clone()), numbers(1.0, 1000.0, p)],
+            asked: s.variants(),
+        };
+        let r = sim(&[s], &[answer], None).unwrap();
+        assert!(
+            r.steps[0].poisoned_share < 0.01,
+            "{}",
+            r.steps[0].poisoned_share
+        );
+        assert!(close(r.hit_dps, 10.0), "{}", r.hit_dps);
+    }
+
+    /// Cloud of Vipers' vipers bite once every use time while the cloud
+    /// lasts, not all at once when the Volley lands: with a poison limit
+    /// of 1, eight bites at once counted one poison for its 1 s, where
+    /// eight a second apart keep one on the whole 8 s.
+    #[test]
+    fn a_clouds_vipers_bite_over_its_whole_duration() {
+        let steps = [
+            Step {
+                poisoned: Poisoned::Auto,
+                ..step("Pestilent Volley")
+            },
+            triggered("Cloud of Vipers (Attack)"),
+        ];
+        // The Volley keeps the enemy Poisoned (a weak poison of 100 s).
+        let answers = [
+            one(numbers(
+                8.0,
+                0.0,
+                vec![poison(1.0, 0.001, 100.0, Some(1.0))],
+            )),
+            one(numbers(1.0, 0.0, vec![poison(1.0, 100.0, 1.0, Some(1.0))])),
+        ];
+        let trig = [Triggered {
+            step: 1,
+            by: vec!["Pestilent Volley".into()],
+            kind: TriggerKind::InCloud { seconds: 8.0 },
+        }];
+        let r = simulate_with(&steps, &answers, 1, None, 1, &trig).unwrap();
+        let vipers = r
+            .steps
+            .iter()
+            .find(|s| s.name.starts_with("Cloud"))
+            .unwrap();
+        assert!(
+            close(vipers.uses_per_cycle, 8.0),
+            "{}",
+            vipers.uses_per_cycle
+        );
+        assert!(vipers.ailment_dps > 99.0, "{}", vipers.ailment_dps);
+    }
+
+    /// Pestilent Volley used while a cooldown runs still leaves its gas:
+    /// the filler kept the step's skill but dropped its spread.
+    #[test]
+    fn a_pestilent_volley_filler_spreads_its_gas_too() {
+        let rot = Rotation {
+            steps: vec![Step::new("Viper Strike"), Step::new("Pestilent Volley")],
+            filler: Some("Pestilent Volley".into()),
+            ..Rotation::default()
+        };
+        assert_eq!(rot.filler_step().unwrap().spread, Some(0));
+    }
+
+    /// A filler with a cooldown of its own is used again once that is up,
+    /// rather than the rest of the other step's cooldown waited out.
+    #[test]
+    fn a_filler_with_a_cooldown_is_used_again_when_ready() {
+        let a = StepNumbers {
+            cooldown: Some(5.0),
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let b = StepNumbers {
+            cooldown: Some(1.0),
+            ..numbers(0.5, 10.0, vec![])
+        };
+        let r = simulate(&[step("A"), step("B")], &[one(a), one(b)], 1, Some(1), 1).unwrap();
+        assert!(close(r.cycle_seconds, 5.0), "{}", r.cycle_seconds);
+        let filler = r.steps.iter().find(|s| s.label.starts_with("B")).unwrap();
+        // B at 1, 2, 3 and 4 s (not only at 1 s, then a wait to 5).
+        assert!(
+            close(filler.uses_per_cycle, 4.0),
+            "{}",
+            filler.uses_per_cycle
+        );
+    }
+
+    /// A use under settings PoB hasn't worked out yet takes the numbers of
+    /// the settings closest to them, not the step's first (the Ambushing
+    /// Viper Strike counted as a plain one): the optimizer works every try
+    /// out under the settings asked once, so this is its answer too.
+    #[test]
+    fn settings_not_worked_out_take_the_closest_numbers() {
+        let mut shroud = Step::new("Shroud");
+        shroud.effects.push(Effect {
+            setting: "conditionEnemyBlinded".into(),
+            lasts: Lasts::NextAttack,
+        });
+        let mut strike = step("Viper Strike");
+        strike.poisoned = Poisoned::Auto;
+        let strike_answer = StepAnswer {
+            variants: vec![
+                numbers(1.0, 10.0, vec![]),
+                numbers(1.0, 20.0, vec![]),
+                numbers(1.0, 100.0, vec![]),
+            ],
+            asked: vec![
+                strike.settings_with(&[], false),
+                strike.settings_with(&[AILMENT_RECENTLY], true),
+                strike.settings_with(&[AMBUSHING, IN_STEALTH], false),
+            ],
+        };
+        let r = sim(
+            &[shroud, strike],
+            &[one(numbers(1.0, 0.0, vec![])), strike_answer],
+            None,
+        )
+        .unwrap();
+        // Ambushing, in Stealth, the enemy Blinded: not worked out, the
+        // Ambushing numbers are closest.
+        assert!(!r.missing.is_empty());
+        assert!(close(r.steps[1].hit, 100.0), "{}", r.steps[1].hit);
+    }
+
+    /// Settings PoB never worked out (its rounds ran out) say so in the
+    /// window too, not only on the command line.
+    #[test]
+    fn a_rotation_with_settings_not_worked_out_notes_it() {
+        let build = calc_build(&[("A", 1, 1)]);
+        let rot = Rotation {
+            steps: vec![step("A")],
+            ..Rotation::default()
+        };
+        let answer = StepAnswer {
+            variants: vec![numbers(1.0, 10.0, vec![])],
+            asked: vec![Settings::new()],
+        };
+        let worked = RotationWorked::from_known(
+            &rot,
+            &[answer.clone(), answer],
+            RotationAnswer {
+                build,
+                steps: Vec::new(),
+                unknown_settings: Vec::new(),
+                skill_parts: Vec::new(),
+            },
+            Vec::new(),
+        );
+        let r = worked.result.unwrap();
+        assert!(!r.missing.is_empty());
+        assert!(
+            r.notes.iter().any(|n| n.contains("worked out")),
+            "{:?}",
+            r.notes
         );
     }
 }
