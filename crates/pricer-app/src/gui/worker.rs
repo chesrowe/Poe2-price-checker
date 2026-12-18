@@ -773,46 +773,52 @@ impl Worker {
         exe: PathBuf,
     ) {
         let worker = Arc::clone(self);
-        self.runtime.spawn(async move {
-            // Settings can change meanwhile: looked at every few minutes,
-            // asked of GitHub only when a check is due.
-            let mut due = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
-            loop {
-                tokio::time::sleep_until(due.min(
-                    tokio::time::Instant::now() + std::time::Duration::from_secs(600),
-                ))
-                .await;
-                let (contact, on) = settings();
-                if tokio::time::Instant::now() < due || !on || contact.is_empty() {
-                    continue;
-                }
-                due = tokio::time::Instant::now() + crate::self_update::CHECK_EVERY;
-                let release =
-                    match pricer_net::update::latest(&contact, pricer_net::update::API_URL).await {
-                        Ok(Some(r)) if pricer_core::update::is_newer(&r.tag_name, pricer_net::VERSION) => r,
-                        Ok(_) => continue,
+        // The schedule (and why it can't spin) is `every_while_allowed`'s.
+        self.runtime.spawn(crate::self_update::every_while_allowed(
+            std::time::Duration::from_secs(60),
+            crate::self_update::CHECK_EVERY,
+            settings,
+            move |contact| {
+                let worker = Arc::clone(&worker);
+                let exe = exe.clone();
+                async move {
+                    let release = match pricer_net::update::latest(
+                        &contact,
+                        pricer_net::update::API_URL,
+                    )
+                    .await
+                    {
+                        Ok(Some(r))
+                            if pricer_core::update::is_newer(&r.tag_name, pricer_net::VERSION) =>
+                        {
+                            r
+                        }
+                        Ok(_) => return true,
                         Err(e) => {
                             tracing::warn!(error = %e, "update check failed");
-                            continue;
+                            return true;
                         }
                     };
-                if pricer_core::update::exe_asset(&release).is_none() {
-                    tracing::info!(version = %release.tag_name, "a newer release has no program to install");
-                    continue;
-                }
-                match install(&contact, &release, exe.clone()).await {
-                    Ok(()) => {
-                        tracing::info!(version = %release.tag_name, "update installed; restarting when idle");
-                        worker.send(ToUi::Installed {
-                            version: release.tag_name,
-                            asked: false,
-                        });
+                    if pricer_core::update::exe_asset(&release).is_none() {
+                        tracing::info!(version = %release.tag_name, "a newer release has no program to install");
+                        return true;
                     }
-                    Err(e) => tracing::warn!(error = %e, version = %release.tag_name, "update not installed"),
+                    match install(&contact, &release, exe).await {
+                        Ok(()) => {
+                            tracing::info!(version = %release.tag_name, "update installed; restarting when idle");
+                            worker.send(ToUi::Installed {
+                                version: release.tag_name,
+                                asked: false,
+                            });
+                        }
+                        Err(e) => tracing::warn!(error = %e, version = %release.tag_name, "update not installed"),
+                    }
+                    // Installed, or couldn't be (it would only be
+                    // downloaded again): either way, no more checks.
+                    false
                 }
-                return;
-            }
-        });
+            },
+        ));
     }
 
     /// Keeps the app's own copy of Path of Building up to date: a check 90 s
@@ -825,21 +831,18 @@ impl Worker {
         settings: impl Fn() -> (String, bool) + Send + 'static,
     ) {
         let worker = Arc::clone(self);
-        self.runtime.spawn(async move {
-            let mut due = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
-            loop {
-                tokio::time::sleep_until(
-                    due.min(tokio::time::Instant::now() + std::time::Duration::from_secs(600)),
-                )
-                .await;
-                let (contact, on) = settings();
-                if tokio::time::Instant::now() < due || !on || contact.is_empty() {
-                    continue;
+        self.runtime.spawn(crate::self_update::every_while_allowed(
+            std::time::Duration::from_secs(90),
+            crate::self_update::CHECK_EVERY,
+            settings,
+            move |contact| {
+                let worker = Arc::clone(&worker);
+                async move {
+                    run_pob_update(&worker, contact, false, false).await;
+                    true
                 }
-                due = tokio::time::Instant::now() + crate::self_update::CHECK_EVERY;
-                run_pob_update(&worker, contact, false, false).await;
-            }
-        });
+            },
+        ));
     }
 
     /// Fetches and checks PoB's newest release now ("Use newest PoB now"),

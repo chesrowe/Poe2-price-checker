@@ -834,12 +834,13 @@ pub fn weapon_dps(item: &ParsedItem) -> Option<(f64, f64)> {
 /// rest, so the value is scaled from the item's quality to 20 (never down;
 /// an item that can't be changed keeps its own).
 ///
-/// The item's own "increased Energy Shield" (or Armour, Evasion) mods are
-/// left out on purpose. In the game quality adds to them, but the trade
-/// site's filter value (`extended.es`) is the shown value x 1.2 / (1 + q)
-/// regardless: checked live on 2026-12-14 (`defences_at_quality_20`), e.g.
-/// 302 ES at 5% with 101% increased is 345 on the site, not 324. The
-/// filter must match the site's number.
+/// The item's own "increased Energy Shield" (or Armour, Evasion) mods don't
+/// come into it: quality multiplies the rest rather than adding to those
+/// increases, so the trade site's filter value (`extended.es`) is the shown
+/// value x 1.2 / (1 + q). Checked live on 2026-12-14
+/// (`defences_at_quality_20`), e.g. 302 ES at 5% with 101% increased is 345
+/// on the site, not the 324 an additive quality would give. (The crafting
+/// simulator's `craft::priced::again` works the same way.)
 pub fn at_quality_20(value: f64, quality: u32, modifiable: bool) -> f64 {
     let q = f64::from(quality);
     let target = if modifiable { q.max(20.0) } else { q };

@@ -38,6 +38,49 @@ pub const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(20);
 /// pointer is on it, a little longer each time).
 pub const NOTES_FOR: std::time::Duration = std::time::Duration::from_secs(90);
 
+/// How often a due check that isn't allowed yet (no contact email,
+/// `auto_update` off) looks at the settings again.
+pub const RECHECK_SETTINGS: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Runs `check` once `first` has passed and then every `every`, while
+/// `settings()` (the contact email, and whether the check is on) allow it.
+/// `check` gets the contact and answers whether to go on (`false` ends the
+/// loop, e.g. once an update is installed). Settings can change while the
+/// app runs, so they are looked at every [`RECHECK_SETTINGS`] and the
+/// network is asked only when a check is due.
+pub async fn every_while_allowed<F>(
+    first: std::time::Duration,
+    every: std::time::Duration,
+    settings: impl Fn() -> (String, bool),
+    mut check: impl FnMut(String) -> F,
+) where
+    F: std::future::Future<Output = bool>,
+{
+    let mut due = tokio::time::Instant::now() + first;
+    loop {
+        // Before `due`: sleep to it (or to the next look at the settings,
+        // if sooner). Once it has passed and the check wasn't allowed,
+        // `due` stays in the past, so the wait must come from the recheck
+        // interval alone: sleeping "until `due`" would return at once and
+        // spin a core (audit 2026-12-18, finding 1).
+        let now = tokio::time::Instant::now();
+        let wake = if due > now {
+            due.min(now + RECHECK_SETTINGS)
+        } else {
+            now + RECHECK_SETTINGS
+        };
+        tokio::time::sleep_until(wake).await;
+        let (contact, on) = settings();
+        if tokio::time::Instant::now() < due || !on || contact.is_empty() {
+            continue;
+        }
+        due = tokio::time::Instant::now() + every;
+        if !check(contact).await {
+            return;
+        }
+    }
+}
+
 /// Where the release notes are asked for: GitHub's API, or a stand-in
 /// (`POE2_PRICER_GITHUB_URL`, for the harness).
 pub fn github_url() -> String {
@@ -177,6 +220,68 @@ pub fn restart_args(
 
 #[cfg(test)]
 mod tests {
+    /// Audit (2026-12-18), finding 1: once the first check was due but not
+    /// allowed (no email yet, `auto_update` off), nothing moved `due`, so
+    /// `sleep_until` returned at once forever and the loop spun a core.
+    /// Over a paused hour the settings must be looked at a handful of times.
+    #[tokio::test(start_paused = true)]
+    async fn a_due_check_not_allowed_waits_instead_of_spinning() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let looks = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&looks);
+        let task = tokio::spawn(super::every_while_allowed(
+            std::time::Duration::from_secs(60),
+            super::CHECK_EVERY,
+            move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                (String::new(), true)
+            },
+            |_| async { true },
+        ));
+        // Let the spawned loop run; with real spinning it would yield to
+        // the scheduler only on tokio's co-op budget, so give it a few turns.
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        task.abort();
+        let n = looks.load(Ordering::SeqCst);
+        assert!(n <= 10, "settings looked at {n} times in an hour");
+    }
+
+    /// The loop still checks once allowed: an email saved later is picked
+    /// up within [`super::RECHECK_SETTINGS`], and then every `every`.
+    #[tokio::test(start_paused = true)]
+    async fn checks_start_once_allowed_and_repeat() {
+        use std::sync::{Arc, Mutex};
+        let start = tokio::time::Instant::now();
+        let allowed = Arc::new(Mutex::new(false));
+        let checks = Arc::new(Mutex::new(Vec::new()));
+        let (a, c) = (Arc::clone(&allowed), Arc::clone(&checks));
+        let task = tokio::spawn(super::every_while_allowed(
+            std::time::Duration::from_secs(60),
+            super::CHECK_EVERY,
+            move || {
+                let on = *a.lock().unwrap();
+                (if on { "me@example.com".into() } else { String::new() }, true)
+            },
+            move |_| {
+                c.lock().unwrap().push(tokio::time::Instant::now() - start);
+                async { true }
+            },
+        ));
+        tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        assert!(checks.lock().unwrap().is_empty());
+        *allowed.lock().unwrap() = true;
+        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        task.abort();
+        let checks = checks.lock().unwrap();
+        assert!(checks.len() >= 2, "{checks:?}");
+        assert!(checks[0] <= std::time::Duration::from_secs(120) + super::RECHECK_SETTINGS);
+        assert_eq!(checks[1] - checks[0], super::CHECK_EVERY);
+    }
+
     use super::*;
 
     #[test]

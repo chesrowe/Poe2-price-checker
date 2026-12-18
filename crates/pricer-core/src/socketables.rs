@@ -60,17 +60,11 @@ pub struct Effect {
 }
 
 impl Effect {
-    /// The line it adds, numbers filled in.
+    /// The line it adds, numbers filled in, as the game writes it: a
+    /// negative "#% increased" is "reduced" (and "more" is "less") with the
+    /// number shown without its sign; a negative "to" keeps its minus.
     pub fn text(&self) -> String {
-        let mut out = String::new();
-        let mut values = self.values.iter();
-        for c in self.template.chars() {
-            match (c, if c == '#' { values.next() } else { None }) {
-                (_, Some(v)) => out.push_str(&number(*v)),
-                (c, None) => out.push(c),
-            }
-        }
-        out
+        filled(&self.template, &self.values)
     }
 
     /// The value its line shows: the mean of two numbers (`Adds # to #`),
@@ -81,8 +75,83 @@ impl Effect {
     }
 
     pub fn fits(&self, category: &str) -> bool {
-        self.categories.iter().any(|c| c == category)
+        self.categories.iter().any(|c| applies_to(c, category))
     }
+}
+
+/// `template` with each `#` replaced by the next of `values`, worded as
+/// the game words a negative "increased" or "more" (see [`Effect::text`]).
+fn filled(template: &str, values: &[f64]) -> String {
+    let negative = values.first().is_some_and(|v| *v < 0.0);
+    let flipped = if !negative {
+        None
+    } else if template.contains("% increased") {
+        Some(template.replacen("% increased", "% reduced", 1))
+    } else if template.contains("% more") {
+        Some(template.replacen("% more", "% less", 1))
+    } else {
+        None
+    };
+    let (template, sign) = match &flipped {
+        Some(t) => (t.as_str(), -1.0),
+        None => (template, 1.0),
+    };
+    let mut out = String::new();
+    let mut values = values.iter();
+    for c in template.chars() {
+        match (c, if c == '#' { values.next() } else { None }) {
+            (_, Some(v)) => out.push_str(&number(*v * sign)),
+            (c, None) => out.push(c),
+        }
+    }
+    out
+}
+
+/// Each effect's own numbers. EE2's list gives the effects of one
+/// socketable in the same item classes ONE values array between them, each
+/// effect taking its share in turn (one number per `#`, or one for a line
+/// with none, e.g. Rune of the Prism's `[20, -10]` is +20% resistances and
+/// -10% maximum resistances). It is told apart from effects with arrays of
+/// their own by length: shared, every array in the group is as long as all
+/// the group's shares together. Read as its own, every effect took the
+/// first number (audit 2026-12-18, finding 3).
+fn own_values(raw: &[RawEffect]) -> Vec<Vec<f64>> {
+    let share = |e: &RawEffect| e.string.matches('#').count().max(1);
+    raw.iter()
+        .map(|e| {
+            let group: Vec<&RawEffect> = raw
+                .iter()
+                .filter(|o| o.categories == e.categories)
+                .collect();
+            let total: usize = group.iter().map(|o| share(o)).sum();
+            if group.len() < 2 || group.iter().any(|o| o.values.len() != total) {
+                return e.values.clone();
+            }
+            let offset: usize = group
+                .iter()
+                .take_while(|o| !std::ptr::eq(**o, e))
+                .map(|o| share(o))
+                .sum();
+            let n = e.string.matches('#').count();
+            e.values[offset..offset + n].to_vec()
+        })
+        .collect()
+}
+
+/// Whether an effect listed for `listed` (a socketables-list category)
+/// applies to an item of base category `base` (EE2's craftable category).
+/// The two lists name shields differently: bases are `Shield` (tower and
+/// crest shields), `Targe` or `Buckler`, while most socketables say
+/// `Shield` for every shield but bucklers, and a few say `TowerShield`,
+/// `CrestShield` and `Targe` instead. Matched by name alone, a rune in a
+/// targe was never found (audit 2026-12-18, finding 3).
+fn applies_to(listed: &str, base: &str) -> bool {
+    listed == base
+        || match base {
+            "Shield" => matches!(listed, "TowerShield" | "CrestShield"),
+            "Targe" => listed == "Shield",
+            _ => false,
+        }
 }
 
 /// A number as the game writes it: `18`, `1.5`.
@@ -152,15 +221,17 @@ fn from_ndjson(ndjson: &str) -> Vec<Socketable> {
                 Some("abyssal_eye") => Kind::AbyssalEye,
                 _ => Kind::Other,
             };
+            let values = own_values(&effects);
             Some(Socketable {
                 name: raw.name?,
                 kind,
                 effects: effects
                     .into_iter()
-                    .map(|e| Effect {
+                    .zip(values)
+                    .map(|(e, values)| Effect {
                         categories: e.categories,
                         template: e.string,
-                        values: e.values,
+                        values,
                         trade_id: e.trade_id.and_then(|ids| ids.into_iter().next()),
                         bonded: e.socket_bound,
                     })
@@ -261,16 +332,14 @@ pub fn lines<'a>(names: impl IntoIterator<Item = &'a str>, category: &str) -> Ve
                 return worded.string.clone();
             }
             let to = template.starts_with("#% to ") || template.starts_with("# to ");
-            let effect = Effect {
-                categories: Vec::new(),
-                template,
-                values,
-                trade_id: None,
-                bonded: false,
-            };
-            let text = effect.text();
-            // "+13% to Chaos Resistance", as the game writes a "to" stat.
-            if to { format!("+{text}") } else { text }
+            let text = filled(&template, &values);
+            // "+13% to Chaos Resistance", as the game writes a "to" stat
+            // (a negative one already has its "-").
+            if to && !text.starts_with('-') {
+                format!("+{text}")
+            } else {
+                text
+            }
         })
         .collect()
 }
@@ -320,7 +389,10 @@ pub fn identify(item: &ParsedItem) -> Option<Socketed> {
         match s.trade_ids.iter().find(|i| i.starts_with("rune.")) {
             Some(id) => lines.push(RuneLine {
                 id: id.clone(),
-                value: s.value.map(f64::abs),
+                // As matched, sign and all: socketables' values are signed
+                // ("15% reduced" is -15), so an absolute value never matched
+                // a negative effect (audit 2026-12-18, finding 3).
+                value: s.value,
                 text: s.text.clone(),
             }),
             None => unmatched.push(s.text.clone()),
@@ -614,6 +686,89 @@ mod tests {
         assert_eq!(max_sockets("Bows"), 2);
         assert_eq!(max_sockets("Helmets"), 1);
         assert_eq!(max_sockets("Rings"), 0);
+    }
+
+    /// Audit (2026-12-18), finding 3a: targes are their own base category
+    /// in EE2's list, but 73 socketables name only `Shield` (and
+    /// `Buckler`) for every shield, so a rune in a targe was never found.
+    #[test]
+    fn a_rune_in_a_targe_is_named() {
+        let s = identify(&item(
+            "Item Class: Shields\nRarity: Rare\nGale Thirst\nAureate Targe\n--------\n\
+             Sockets: S \n--------\nItem Level: 80\n--------\n\
+             18% increased Armour, Evasion and Energy Shield (rune)\n",
+        ))
+        .unwrap();
+        assert_eq!(s.filled, [("Greater Iron Rune".to_owned(), 1)], "{s:?}");
+        // And the tower and crest shields (EE2's `Shield` base) take the
+        // effects listed as `TowerShield` / `CrestShield`.
+        // (Legacy of Svalinn's effects are bonded, so `fits` says no.)
+        let svalinn = find("Legacy of Svalinn").unwrap();
+        assert_eq!(svalinn.effects_in("Shield").count(), 2);
+        assert_eq!(svalinn.effects_in("Targe").count(), 2);
+        assert!(find("Greater Iron Rune").unwrap().fits("Targe"));
+    }
+
+    /// Audit (2026-12-18), finding 3b: the effects of one socketable in the
+    /// same item classes share one values array, each taking its own
+    /// numbers in turn; each read the whole array as its own.
+    #[test]
+    fn effects_sharing_a_values_array_take_their_own_numbers() {
+        let prism = find("Rune of the Prism").unwrap();
+        let texts: Vec<String> = prism.effects_in("Body Armour").map(Effect::text).collect();
+        assert_eq!(
+            texts,
+            [
+                "20% to all Elemental Resistances",
+                "-10% to all Maximum Elemental Resistances"
+            ]
+        );
+        let accumulation = find("Rune of Accumulation").unwrap();
+        let texts: Vec<String> = accumulation.effects_in("Gloves").map(Effect::text).collect();
+        assert_eq!(
+            texts,
+            [
+                "Gain 3 Life per Enemy Hit with Attacks",
+                "Gain 1 Mana per Enemy Hit with Attacks"
+            ]
+        );
+        // An effect of its own (another item class) keeps its own array.
+        assert!(accumulation.effects_in("Bow").next().unwrap().text().ends_with("total of 32"));
+        assert_eq!(
+            lines(["Rune of the Prism"], "Body Armour"),
+            [
+                "+20% to all Elemental Resistances",
+                "-10% to all Maximum Elemental Resistances"
+            ]
+        );
+    }
+
+    /// Audit (2026-12-18), finding 3c: a negative "increased" effect is
+    /// written "reduced" by the game, and the item's value (negative) must
+    /// be compared as it is, not made absolute.
+    #[test]
+    fn a_negative_effect_reads_and_matches_as_the_game_shows_it() {
+        let quipolatl = find("Soul Core of Quipolatl").unwrap();
+        assert_eq!(
+            quipolatl.effects_in("Boots").next().unwrap().text(),
+            "15% reduced Slowing Potency of Debuffs on You"
+        );
+        let s = identify(&item(
+            "Item Class: Boots\nRarity: Rare\nGale Thirst\nAdherent Leggings\n--------\n\
+             Sockets: S \n--------\nItem Level: 80\n--------\n\
+             15% reduced Slowing Potency of Debuffs on You (rune)\n",
+        ))
+        .unwrap();
+        assert_eq!(s.filled, [("Soul Core of Quipolatl".to_owned(), 1)], "{s:?}");
+        let s = identify(&item(
+            "Item Class: Body Armours\nRarity: Rare\nGale Thirst\nGarment\n--------\n\
+             Sockets: S \n--------\nItem Level: 80\n--------\n\
+             +20% to all Elemental Resistances (rune)\n\
+             -10% to all Maximum Elemental Resistances (rune)\n",
+        ))
+        .unwrap();
+        assert_eq!(s.filled, [("Rune of the Prism".to_owned(), 1)], "{s:?}");
+        assert!(s.unexplained.is_empty(), "{s:?}");
     }
 
     #[test]

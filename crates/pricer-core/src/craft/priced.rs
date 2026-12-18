@@ -292,11 +292,20 @@ fn add(to: &mut (f64, f64), a: f64, b: f64) {
     to.1 += b;
 }
 
-/// A value the copy showed as `(base + flat) * (1 + inc%)`, again with the
-/// new flat and increase.
-fn again(shown: f64, flat: f64, inc: f64, new_flat: f64, new_inc: f64) -> f64 {
-    let base = shown / (1.0 + inc / 100.0) - flat;
-    ((base + new_flat) * (1.0 + new_inc / 100.0)).max(0.0)
+/// A value the copy showed as `(base + flat) * (1 + inc%) * (1 + quality%)`,
+/// again with the new flat and increase.
+///
+/// Quality multiplies the local increases rather than adding to them: the
+/// copied numbers only come out of a whole-number base that way (e.g.
+/// `ee2_high_damage_rare_item.txt`'s 414-1,043 is exactly 29-115 plus
+/// 54-94, x 3.87 x 1.29), and the trade site's own "at 20% quality" value
+/// scales by `1.2 / (1 + q)` alone (`query::at_quality_20`, checked live).
+/// Adding quality to the increases (as this did until the 2026-12-18 audit)
+/// put a removed "% increased" mod's damage 5% too high.
+fn again(shown: f64, flat: f64, inc: f64, new_flat: f64, new_inc: f64, quality: f64) -> f64 {
+    let q = 1.0 + quality / 100.0;
+    let base = shown / (1.0 + inc / 100.0) / q - flat;
+    ((base + new_flat) * (1.0 + new_inc / 100.0) * q).max(0.0)
 }
 
 fn whole(v: f64) -> u32 {
@@ -316,10 +325,10 @@ fn restate_properties(out: &mut ParsedItem, found: &ParsedItem) {
     let quality = f64::from(found.quality.as_ref().map_or(0, |q| q.value));
     let p = &mut out.properties;
     if p.attacks_per_second.is_some() {
-        let (inc, new_inc) = (old.phys_inc + quality, new.phys_inc + quality);
+        let (inc, new_inc) = (old.phys_inc, new.phys_inc);
         let shown = p.physical_damage.unwrap_or(DamageRange { min: 0, max: 0 });
-        let min = again(f64::from(shown.min), old.phys.0, inc, new.phys.0, new_inc);
-        let max = again(f64::from(shown.max), old.phys.1, inc, new.phys.1, new_inc);
+        let min = again(f64::from(shown.min), old.phys.0, inc, new.phys.0, new_inc, quality);
+        let max = again(f64::from(shown.max), old.phys.1, inc, new.phys.1, new_inc, quality);
         p.physical_damage = (max > 0.0).then(|| DamageRange {
             min: whole(min),
             max: whole(max),
@@ -350,8 +359,8 @@ fn restate_properties(out: &mut ParsedItem, found: &ParsedItem) {
     let defences = [&mut p.armour, &mut p.evasion, &mut p.energy_shield];
     for (i, shown) in defences.into_iter().enumerate() {
         if let Some(v) = shown {
-            let (inc, new_inc) = (old.inc[i] + quality, new.inc[i] + quality);
-            *v = whole(again(f64::from(*v), old.flat[i], inc, new.flat[i], new_inc));
+            let (inc, new_inc) = (old.inc[i], new.inc[i]);
+            *v = whole(again(f64::from(*v), old.flat[i], inc, new.flat[i], new_inc, quality));
         }
     }
 }
@@ -466,13 +475,16 @@ mod tests {
 
     #[test]
     fn a_removed_defence_mod_lowers_the_shown_defence() {
-        // 310 ES at 5% quality, 18% (rune) + 62% increased: a base of
-        // 310 / 1.85 = 167.6. Without the 62%: 167.6 * 1.23 = 206.
+        // 310 ES at 5% quality, 18% (rune) + 62% increased. Quality
+        // multiplies the rest (audit 2026-12-18, finding 2: it was added
+        // to the increases, giving 206): a base of 310 / 1.80 / 1.05 =
+        // 164.0, a whole number as a base must be. Without the 62%:
+        // 164 * 1.18 * 1.05 = 203.
         let found = fixture("rare_es_chest_low_quality.txt");
         let mut c = held(&found);
         c.mods.retain(|m| m.name != "Seraphim's");
         let out = as_checked(&found, &c, |_| None);
-        assert_eq!(out.properties.energy_shield, Some(206));
+        assert_eq!(out.properties.energy_shield, Some(203));
         assert!(
             out.mods
                 .iter()
@@ -485,8 +497,10 @@ mod tests {
     #[test]
     fn a_weapons_damage_and_speed_follow_its_mods() {
         // 414-1,043 at 29% quality, 36% (rune) + 173% + 78% increased and
-        // 54-94 added: a base of 45.5-156.7. Without the 173%: x 2.43,
-        // 54-94 added: 242-609.
+        // 54-94 added. Quality multiplies: (29-115 + 54-94) x 3.87 x 1.29
+        // gives 414-1,043 exactly, a whole-number base (adding quality to
+        // the increases needed 45.5-156.7). Without the 173%: x 2.14 x
+        // 1.29, 229-577.
         let found = fixture("ee2_high_damage_rare_item.txt");
         let mut c = held(&found);
         c.mods.retain(|m| m.name != "Merciless");
@@ -499,7 +513,7 @@ mod tests {
         c.mods.retain(|m| m.name != "of Infamy");
         let out = as_checked(&found, &c, |_| None);
         let p = &out.properties;
-        assert_eq!(p.physical_damage, Some(DamageRange { min: 242, max: 609 }));
+        assert_eq!(p.physical_damage, Some(DamageRange { min: 229, max: 577 }));
         assert_eq!(
             p.elemental_damage,
             vec![ElementalDamage {
