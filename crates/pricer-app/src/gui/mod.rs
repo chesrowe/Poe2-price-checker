@@ -2827,8 +2827,13 @@ impl App {
             ctx.request_repaint();
         }
         if let Some(window) = win::find(rotation::WINDOW_TITLE) {
-            // A click in it leaves the game in front, with the keyboard.
-            win::set_styles(window, true);
+            // A click in it leaves the game in front, with the keyboard,
+            // but while the rotation's name box is typed in: then the
+            // window takes the keyboard (and gives it back after), or the
+            // keys would go to the game and the box couldn't be renamed.
+            self.keyboard_while_typing(window, self.rotation.typing, |me| {
+                &mut me.rotation.keyboard
+            });
             if !self.rotation_iconed {
                 self.rotation_iconed = win::use_exe_icon(window);
             }
