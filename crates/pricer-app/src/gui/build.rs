@@ -105,8 +105,16 @@ impl BuildWindow {
     }
 
     /// The build was saved, switched, or its plan changed: the notes are
-    /// asked again; a code made before is the old build's.
-    pub fn build_changed(&mut self) {
+    /// asked again; a code made before is the old build's. For another
+    /// build (`other_build`), notes typed and not saved go too: they were
+    /// the old build's. (Audit: they stayed in the box, and "Save notes"
+    /// then wrote them into the build switched to.)
+    pub fn build_changed(&mut self, other_build: bool) {
+        if other_build {
+            self.draft.clear();
+            self.held.clear();
+            self.sets.clear();
+        }
         self.stale = self.asking.is_some();
         self.code = None;
         self.link = None;
@@ -424,4 +432,42 @@ pub fn contents(ui: &mut Ui, b: &mut BuildWindow, height: f32) {
                 });
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pricer_core::pob::NotesInfo;
+
+    fn notes(text: &str) -> Result<TraderAnswer, String> {
+        Ok(TraderAnswer::Notes(NotesInfo {
+            text: text.into(),
+            edits: Default::default(),
+        }))
+    }
+
+    /// Answers the notes asked for last.
+    fn answer(b: &mut BuildWindow, text: &str) {
+        let (id, _) = b.take_asks().pop().expect("the notes asked for");
+        b.answered(id, notes(text));
+    }
+
+    // Audit: notes typed for one build stayed in the box after switching
+    // builds, and saving them wrote them into the other build.
+    #[test]
+    fn notes_typed_for_one_build_dont_follow_to_another() {
+        let mut b = BuildWindow::new();
+        b.open = true;
+        b.refresh();
+        answer(&mut b, "build A's notes");
+        b.draft = "typed for A".into();
+        // The same build saved: what's typed stays.
+        b.build_changed(false);
+        answer(&mut b, "build A's notes, saved");
+        assert_eq!(b.draft, "typed for A");
+        // Another build: its own notes.
+        b.build_changed(true);
+        answer(&mut b, "build B's notes");
+        assert_eq!(b.draft, "build B's notes");
+    }
 }

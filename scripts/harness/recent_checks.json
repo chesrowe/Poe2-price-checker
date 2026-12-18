@@ -77,12 +77,6 @@
         "path": "/market/recent_saved",
         "exists": true
       }
-    },
-    {
-      "expect_requests": {
-        "path": "/economy/",
-        "min": 0
-      }
     }
   ]
 }

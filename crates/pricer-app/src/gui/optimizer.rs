@@ -188,6 +188,15 @@ pub struct Optimizer {
     pub failed: Option<String>,
     /// The changes were put in the plan.
     pub put_in: bool,
+    /// The build's plan changed (another window's edit, an undo, a save
+    /// elsewhere) since the search started, and not by this window's own
+    /// put-in: the search's changes were worked out against the plan as it
+    /// was, so they aren't put in now (audit 2026-12-18; only a switch to
+    /// another build was caught).
+    plan_moved: bool,
+    /// This window's own plan edits answered and not yet seen come back as
+    /// a build change (each answer is followed by one `build_changed`).
+    own_answers: u32,
     /// poe.ninja's unique prices (none: not asked yet).
     prices: Option<Result<UniquePrices, String>>,
     prices_asked: bool,
@@ -293,6 +302,8 @@ impl Optimizer {
             editing: 0,
             failed: None,
             put_in: false,
+            plan_moved: false,
+            own_answers: 0,
             prices: None,
             prices_asked: false,
             budget_on: false,
@@ -450,7 +461,16 @@ impl Optimizer {
             && let Some(p) = self.priced_ok()
         {
             ask.prices = p.prices.clone();
-            ask.budget = if self.budget_on { self.budget } else { 0.0 };
+            // The helper reads a budget of 0 as "any price" (as the CLI's
+            // default has it), so a budget ticked on and set to 0 tried
+            // every unique, however dear (audit 2026-12-18). Ticked on, it
+            // goes as at least a hair above nothing: only uniques priced
+            // at 0.
+            ask.budget = if self.budget_on {
+                self.budget.max(f64::MIN_POSITIVE)
+            } else {
+                0.0
+            };
             // Bought rares are priced in the same currency, under the
             // same budget (the app puts the display currency in when
             // there are no prices).
@@ -500,6 +520,11 @@ impl Optimizer {
     /// points are asked again. A search running goes on with the build
     /// as it was when it started.
     pub fn build_changed(&mut self) {
+        if self.own_answers > 0 {
+            self.own_answers -= 1;
+        } else if self.run.is_some() && !self.put_in {
+            self.plan_moved = true;
+        }
         self.stale = self.asking.is_some();
         self.gear_stale = self.asking_gear.is_some();
         if self.open {
@@ -527,6 +552,7 @@ impl Optimizer {
 
     pub fn edit_answered(&mut self, answer: &Result<TraderAnswer, String>) {
         self.editing = self.editing.saturating_sub(1);
+        self.own_answers += 1;
         if let Err(e) = answer {
             self.failed = Some(e.clone());
         }
@@ -598,7 +624,26 @@ impl Optimizer {
                     *best = Some(info);
                 }
             }
-            OptimizeEvent::Done(result) => self.run = Some(Run::Done(result)),
+            OptimizeEvent::Done(result) => {
+                // A search that ends in an error keeps the best it had
+                // found: until the 2026-12-18 audit a long search's whole
+                // result went with one late error. The error is said
+                // beside it.
+                let found = match &mut self.run {
+                    Some(Run::Running { best, .. }) => best.take(),
+                    _ => None,
+                };
+                self.run = Some(Run::Done(match (result, found) {
+                    (Err(e), Some(mut best)) => {
+                        best.stopped = true;
+                        self.failed = Some(format!(
+                            "{e} (the search stopped there: its best so far is shown)"
+                        ));
+                        Ok(best)
+                    }
+                    (result, _) => result,
+                }));
+            }
         }
     }
 
@@ -616,6 +661,7 @@ impl Optimizer {
         self.run_whose = whose;
         self.run_gear = self.gear.clone();
         self.put_in = false;
+        self.plan_moved = false;
         self.failed = None;
         // A new search's results start whole: nothing ticked off, every tab.
         self.setup_open = false;
@@ -1843,7 +1889,7 @@ fn headline(ui: &mut Ui, best: &OptimizeInfo) {
 /// right here (Ches couldn't find Drop plan: it was only in other windows).
 fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) {
     let running = o.running();
-    let other_build = o.run_build.is_some() && o.run_build != o.build_now;
+    let other_build = (o.run_build.is_some() && o.run_build != o.build_now) || o.plan_moved;
     let kept = best.changes_kept(&o.left_out, !o.tree_left_out).len();
     card(
         ui,
@@ -2557,6 +2603,69 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, g: &mut super::gems::Gems, heigh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit (2026-12-18): "Put N changes in plan" applied a long
+    /// search's result to a plan another window had changed meanwhile. A
+    /// change not of this window's own making stops it; its own don't.
+    #[test]
+    fn a_plan_changed_elsewhere_since_the_search_isnt_put_in_to() {
+        let mut o = Optimizer::new();
+        o.started(PathBuf::from("b.xml"), None);
+        o.event(OptimizeEvent::Done(Ok(OptimizeInfo::default())));
+        // Its own edit, answered, then the build change it makes.
+        o.edit_answered(&Err("x".into()));
+        o.build_changed();
+        assert!(!o.plan_moved);
+        // Another window's edit.
+        o.build_changed();
+        assert!(o.plan_moved);
+        // A new search starts afresh.
+        o.started(PathBuf::from("b.xml"), None);
+        assert!(!o.plan_moved);
+    }
+
+    /// Audit (2026-12-18): a unique budget ticked on and set to 0 went to
+    /// the helper as 0, its "any price".
+    #[test]
+    fn a_budget_of_nothing_isnt_any_price() {
+        let mut o = Optimizer::new();
+        o.priced(Ok(UniquePrices {
+            currency: "exalted".into(),
+            per_divine: Some(400.0),
+            ..UniquePrices::default()
+        }));
+        o.budget_on = true;
+        o.budget = 0.0;
+        assert!(o.request().budget > 0.0);
+        o.budget_on = false;
+        assert_eq!(o.request().budget, 0.0);
+    }
+
+    /// Audit (2026-12-18): a search that ended in an error dropped the
+    /// best it had found so far.
+    #[test]
+    fn a_search_ending_in_an_error_keeps_its_best() {
+        let mut o = Optimizer::new();
+        o.started(PathBuf::from("b.xml"), None);
+        let best = OptimizeInfo {
+            round: 3,
+            ..OptimizeInfo::default()
+        };
+        o.event(OptimizeEvent::Progress(best));
+        o.event(OptimizeEvent::Done(Err("the helper stopped".into())));
+        assert_eq!(o.best().map(|b| b.round), Some(3));
+        assert!(
+            o.failed
+                .as_deref()
+                .is_some_and(|f| f.contains("the helper stopped"))
+        );
+        // With nothing found, the error stands alone.
+        let mut o = Optimizer::new();
+        o.started(PathBuf::from("b.xml"), None);
+        o.event(OptimizeEvent::Done(Err("no".into())));
+        assert!(o.best().is_none());
+        assert!(matches!(o.run, Some(Run::Done(Err(_)))));
+    }
 
     /// A budget kept as 50 exalted, and prices that come in divines (the
     /// display currency changed since): the window must ask for 50

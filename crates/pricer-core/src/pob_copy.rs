@@ -54,6 +54,8 @@ pub enum ManifestError {
     NoFiles,
     #[error("PoB's manifest has an unsafe file name: {0}")]
     BadName(String),
+    #[error("PoB's manifest has a version that can't name a folder: {0:?}")]
+    BadVersion(String),
 }
 
 /// Reads PoB's `manifest.xml`.
@@ -107,6 +109,18 @@ pub fn parse(xml: &str) -> Result<Manifest, ManifestError> {
     let version = version
         .filter(|v| !v.trim().is_empty())
         .ok_or(ManifestError::NoVersion)?;
+    // The version names the copy's folder (`pob/<version>`), which is later
+    // removed whole: only a plain name, digits, letters, `.`, `-`, `_`, and
+    // not `.` or `..` (audit 2026-12-18: `../..` was taken as it came, and
+    // a hostile manifest could have had a folder outside the cache
+    // removed).
+    let plain = version
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && !version.starts_with('.');
+    if !plain {
+        return Err(ManifestError::BadVersion(version));
+    }
     if files.is_empty() {
         return Err(ManifestError::NoFiles);
     }
@@ -215,29 +229,44 @@ pub fn tag(version: &str) -> String {
 }
 
 /// Versions compared part by part, as numbers where they are numbers
-/// (`0.26.0` < `0.26.10`).
+/// (`0.26.0` < `0.26.10`). A pre-release (`0.27.0-beta`) comes before its
+/// release, as semver has it: compared as parts, "beta" against the
+/// release's nothing made it newer (audit 2026-12-18).
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    let parts = |s: &str| -> Vec<String> {
-        s.trim_start_matches('v')
-            .split(['.', '-'])
-            .map(str::to_owned)
-            .collect()
-    };
-    let (pa, pb) = (parts(a), parts(b));
-    for i in 0..pa.len().max(pb.len()) {
-        let (x, y) = (
-            pa.get(i).map_or("0", String::as_str),
-            pb.get(i).map_or("0", String::as_str),
-        );
-        let o = match (x.parse::<u64>(), y.parse::<u64>()) {
-            (Ok(x), Ok(y)) => x.cmp(&y),
-            _ => x.cmp(y),
+    let split = |s: &str| -> (Vec<String>, Option<Vec<String>>) {
+        let s = s.trim_start_matches('v');
+        let (core, pre) = match s.split_once('-') {
+            Some((core, pre)) => (core, Some(pre)),
+            None => (s, None),
         };
-        if o != Ordering::Equal {
-            return o;
+        let parts = |t: &str| t.split(['.', '-']).map(str::to_owned).collect::<Vec<_>>();
+        (parts(core), pre.map(parts))
+    };
+    let by_parts = |pa: &[String], pb: &[String], missing: &str| {
+        for i in 0..pa.len().max(pb.len()) {
+            let (x, y) = (
+                pa.get(i).map_or(missing, String::as_str),
+                pb.get(i).map_or(missing, String::as_str),
+            );
+            let o = match (x.parse::<u64>(), y.parse::<u64>()) {
+                (Ok(x), Ok(y)) => x.cmp(&y),
+                _ => x.cmp(y),
+            };
+            if o != Ordering::Equal {
+                return o;
+            }
         }
-    }
-    Ordering::Equal
+        Ordering::Equal
+    };
+    let ((ca, pa), (cb, pb)) = (split(a), split(b));
+    by_parts(&ca, &cb, "0").then_with(|| match (pa, pb) {
+        (None, None) => Ordering::Equal,
+        // The release is newer than any of its pre-releases.
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        // `beta` < `beta.2`: a missing part sorts first.
+        (Some(pa), Some(pb)) => by_parts(&pa, &pb, ""),
+    })
 }
 
 /// What the app keeps about its copies (`pob/state.json` in the cache).
@@ -398,11 +427,43 @@ mod tests {
         );
     }
 
+    /// Audit (2026-12-18): the manifest's version is the copy's folder name
+    /// and is later removed whole: `../..` was taken as it came.
+    #[test]
+    fn a_version_that_isnt_a_plain_folder_name_is_refused() {
+        let with = |v: &str| {
+            parse(&format!(
+                "<PoBVersion><Version number=\"{v}\"/><File name=\"a\" part=\"program\" sha1=\"b\"/></PoBVersion>"
+            ))
+        };
+        for bad in [
+            "../..", "..", ".", "a/b", "a\\b", "C:x", " 0.26.0", "0.26.0 ",
+        ] {
+            assert!(
+                matches!(with(bad), Err(ManifestError::BadVersion(_))),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(with("0.26.0").unwrap().version, "0.26.0");
+        assert_eq!(with("0.27.0-beta").unwrap().version, "0.27.0-beta");
+    }
+
     #[test]
     fn versions_compare_as_numbers() {
         assert_eq!(compare_versions("0.26.0", "0.26.10"), Ordering::Less);
         assert_eq!(compare_versions("v0.27.0", "0.26.9"), Ordering::Greater);
         assert_eq!(compare_versions("0.26", "0.26.0"), Ordering::Equal);
+        // Audit (2026-12-18): a pre-release came out newer than its release.
+        assert_eq!(compare_versions("0.27.0-beta", "0.27.0"), Ordering::Less);
+        assert_eq!(compare_versions("0.27.0-beta", "0.26.9"), Ordering::Greater);
+        assert_eq!(
+            compare_versions("0.27.0-beta.2", "0.27.0-beta.10"),
+            Ordering::Less
+        );
+        assert_eq!(
+            compare_versions("0.27.0-alpha", "0.27.0-beta"),
+            Ordering::Less
+        );
         assert_eq!(tag("0.26.0"), "v0.26.0");
         assert_eq!(
             raw_url(

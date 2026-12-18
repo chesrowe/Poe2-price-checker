@@ -92,7 +92,7 @@ impl PobConfig {
     pub fn configure(&mut self, config: &pricer_core::Config) {
         let skill = config.pob_skill.trim().to_owned();
         if self.skill.as_ref().is_some_and(|s| *s != skill) {
-            self.build_changed();
+            self.build_changed(false);
         }
         self.skill = Some(skill);
     }
@@ -113,7 +113,16 @@ impl PobConfig {
 
     /// The build was saved, switched, or its plan changed. The old
     /// options stay shown until the new ones come.
-    pub fn build_changed(&mut self) {
+    /// The build was saved, switched, or its plan changed: asked again.
+    /// For another build (`other_build`), custom modifiers typed and not
+    /// yet sent go: they were the old build's. (Audit: they stayed, and
+    /// were sent into the build switched to.)
+    pub fn build_changed(&mut self, other_build: bool) {
+        if other_build {
+            self.custom.clear();
+            self.custom_held.clear();
+            self.sets.clear();
+        }
         self.stale = self.asking.is_some();
         if self.open {
             self.refresh();

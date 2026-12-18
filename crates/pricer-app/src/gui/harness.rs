@@ -730,10 +730,19 @@ pub fn parse_script_live(text: &str) -> Result<(Vec<Step>, bool)> {
         }
         if let Step::ExpectRequests(c) = step
             && c.count.is_none()
-            && c.min.is_none()
+            && c.min.unwrap_or(0) == 0
             && c.max.is_none()
         {
-            bail!("step {i}: the request check needs count, min or max");
+            // `min: 0` alone holds for any requests at all (audit: a check
+            // that could never fail).
+            bail!("step {i}: the request check needs count, min (above 0) or max");
+        }
+        if let Step::ExpectRequests(c) = step
+            && [&c.method, &c.path, &c.contains]
+                .iter()
+                .any(|t| t.as_deref().is_some_and(|t| t.trim().is_empty()))
+        {
+            bail!("step {i}: an empty method, path or contains matches every request");
         }
         if let Step::Config(keys) = step {
             if keys.is_empty() {
@@ -764,6 +773,14 @@ pub fn parse_script_live(text: &str) -> Result<(Vec<Step>, bool)> {
             }
             if c.equals.is_none() && c.contains.is_none() && c.exists.is_none() {
                 bail!("step {i}: the state check needs equals, contains or exists");
+            }
+            // Every value's text holds "", even a path with nothing there
+            // (audit: such a check could never fail).
+            if c.contains.as_deref().is_some_and(|t| t.is_empty()) {
+                bail!("step {i}: contains \"\" holds for anything");
+            }
+            if c.exists == Some(false) && (c.equals.is_some() || c.contains.is_some()) {
+                bail!("step {i}: a value can't be checked where nothing must be");
             }
         }
         let target = match step {
@@ -2511,6 +2528,15 @@ mod tests {
         assert!(parse_script(r#"[{"expect_requests": {"path": "/search"}}]"#).is_err());
         assert!(parse_script(r#"[{"expect_requests": {"pth": "/s", "max": 1}}]"#).is_err());
         assert!(parse_script(r#"[{"expect_requests": {"path": "/s", "max": 3}}]"#).is_ok());
+        // Audit: checks that could never fail.
+        assert!(parse_script(r#"[{"expect_requests": {"path": "/s", "min": 0}}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_requests": {"path": "", "max": 3}}]"#).is_err());
+        assert!(parse_script(r#"[{"expect_state": {"path": "/a", "contains": ""}}]"#).is_err());
+        assert!(
+            parse_script(r#"[{"expect_state": {"path": "/a", "exists": false, "equals": 1}}]"#)
+                .is_err()
+        );
+        assert!(parse_script(r#"[{"expect_state": {"path": "/a", "exists": false}}]"#).is_ok());
         assert!(parse_script(r#"[{"config": {}}]"#).is_err());
         assert!(parse_script(r#"[{"config": {"league": {"a": 1}}}]"#).is_err());
         assert!(parse_script(r#"[{"config": {"league": "Standard"}}]"#).is_ok());

@@ -437,7 +437,7 @@ impl HttpTradeClient {
         })?;
         let limiters = shared_limiters(&base, disk.as_ref());
         Ok(Self {
-            http: http::client(contact_email)?,
+            http: http::limited_client(contact_email)?,
             base,
             limiters,
             searches: Mutex::new(TtlCache::new(RESULT_TTL)),

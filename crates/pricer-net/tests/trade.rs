@@ -753,3 +753,33 @@ async fn a_data_list_from_the_future_is_asked_for_again() {
     let leagues = trade.leagues().await.unwrap();
     assert!(leagues.iter().all(|l| l.id != "Old League"), "{leagues:?}");
 }
+
+/// Audit (2026-12-18), rule 4: the client followed redirects, so a
+/// redirected request was sent without being counted and its limit
+/// headers never read. A redirect is not followed: it comes back as an
+/// answer, and nothing else goes out.
+#[tokio::test]
+async fn a_redirect_is_not_followed() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(
+            with_limits(ResponseTemplate::new(307), "trade-search-request-limit")
+                .insert_header("Location", format!("{}/elsewhere", server.uri())),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/elsewhere"))
+        .respond_with(json("search.json"))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let trade = client(&server);
+    let err = trade
+        .search("Standard", &request("Recurve Bow"))
+        .await
+        .unwrap_err();
+    assert!(!matches!(err, NetError::Penalized { .. }), "{err:?}");
+    assert_eq!(trade.requests_sent(), 1);
+}

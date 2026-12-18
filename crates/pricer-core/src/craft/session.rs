@@ -127,8 +127,11 @@ struct EssenceUse {
 #[derive(Debug, Clone)]
 struct Before {
     item: CraftItem,
-    omens: Vec<OmenKind>,
     used: Vec<(String, u32)>,
+    /// The omens the orb used up: what undo gives back. Undo once put back
+    /// the toggles as they were before the orb, whole, so a toggle changed
+    /// since was changed back too (audit 2026-12-18).
+    spent: Vec<OmenKind>,
 }
 
 #[derive(Debug, Clone)]
@@ -244,8 +247,8 @@ impl Session {
         }
         self.undo.push(Before {
             item: self.item.clone(),
-            omens: self.omens.clone(),
             used: self.used.clone(),
+            spent: Vec::new(),
         });
         self.orb = Some(orb);
         self.rule = rule;
@@ -270,6 +273,15 @@ impl Session {
     /// As [`Session::spend`]; `count` false for what costs nothing (a
     /// reveal at the Well of Souls).
     fn spend_counting(&mut self, what: String, count: bool, omens: &[OmenKind], data: &CraftData) {
+        let spent: Vec<OmenKind> = self
+            .omens
+            .iter()
+            .copied()
+            .filter(|o| omens.contains(o))
+            .collect();
+        if let Some(before) = self.undo.last_mut() {
+            before.spent.extend(spent);
+        }
         self.omens.retain(|o| !omens.contains(o));
         let mut names = vec![what];
         names.extend(omens.iter().filter_map(|&o| omen_name(o, data)));
@@ -388,8 +400,8 @@ impl Session {
         }
         self.undo.push(Before {
             item: self.item.clone(),
-            omens: self.omens.clone(),
             used: self.used.clone(),
+            spent: Vec::new(),
         });
         self.essence = Some(def.name.clone());
         self.rule = rule;
@@ -849,7 +861,15 @@ impl Session {
             return false;
         };
         self.item = before.item;
-        self.omens = before.omens;
+        // The omens the orb used up come back; the toggles changed since
+        // stay as they are (a returned one's rivals give way to it, as a
+        // toggle's do).
+        for omen in before.spent {
+            if !self.omens.contains(&omen) {
+                self.omens.retain(|o| !o.rivals(omen));
+                self.omens.push(omen);
+            }
+        }
         self.used = before.used;
         self.orb = None;
         self.essence = None;
@@ -865,8 +885,8 @@ impl Session {
     fn keep_for_undo(&mut self) {
         self.undo.push(Before {
             item: self.item.clone(),
-            omens: self.omens.clone(),
             used: self.used.clone(),
+            spent: Vec::new(),
         });
     }
 
@@ -2099,6 +2119,28 @@ mod tests {
         assert_eq!(s.omens.len(), 3);
         assert_eq!(s.used, []);
         assert_eq!(s.item.mods.len(), 2);
+    }
+
+    /// Audit (2026-12-18): undo put back the omen toggles as they were
+    /// before the orb, so an omen turned off (or on) since was changed back
+    /// too. Undo gives back the omens the orb used up, and leaves the rest
+    /// as they are now.
+    #[test]
+    fn undo_gives_back_the_used_omens_and_keeps_the_toggles_since() {
+        let (data, coe, d, item) = omen_setup(&["Life1", "Str1"]);
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut dice = Dice::new(5);
+        let mut s = Session::new(item, data.bases[0].clone());
+        s.toggle_omen(OmenKind::SinistralExaltation, &data);
+        s.toggle_omen(OmenKind::Whittling, &data);
+        s.use_orb(Orb::new(OrbKind::Exalted, Tier::Normal), &data, &pool)
+            .unwrap();
+        s.roll_add(&data, &pool, &d, &mut dice).unwrap();
+        assert_eq!(s.omens, [OmenKind::Whittling]);
+        // Changed after the orb: Whittling off.
+        s.toggle_omen(OmenKind::Whittling, &data);
+        assert!(s.undo());
+        assert_eq!(s.omens, [OmenKind::SinistralExaltation]);
     }
 
     #[test]

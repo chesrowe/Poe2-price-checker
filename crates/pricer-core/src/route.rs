@@ -41,6 +41,9 @@ const BY_NAME: &[(&[&str], &[&str])] = &[
     (&["'s Saga"], &["Ritual"]),
     (&["Idol"], &["Idols"]),
     (&["Soul Core"], &["SoulCores"]),
+    // Alloys before runes: "The Runefather's Alloy" and "The Runebinder's
+    // Alloy" hold "Rune" (audit 2026-12-18).
+    (&["Verisium", "Alloy", "Crest of"], &["Verisium"]),
     (&["Rune", "'s Legacy"], &["Runes", "SoulCores"]),
     // Before "Splinter" (Breach's).
     (&["Simulacrum Splinter"], &["Delirium"]),
@@ -48,7 +51,6 @@ const BY_NAME: &[(&[&str], &[&str])] = &[
         &["Catalyst", "Splinter", "Breachstone"],
         &["Breach", "Fragments"],
     ),
-    (&["Verisium", "Alloy", "Crest of"], &["Verisium"]),
     // Forgemarks & Bloodmarks: the trade site's list of them has these.
     (
         &[
@@ -253,7 +255,11 @@ pub fn waits_for_search(item: &ParsedItem) -> bool {
         None => false,
         // A normal base is priced at once (good-base detection,
         // `crate::base`): its search has nothing to choose.
-        Some(c) if item.rarity == Rarity::Normal => c.starts_with("map.") || c.starts_with("flask"),
+        // A normal charm doesn't wait either: a charm's search never does
+        // (it matched "flask" here until the 2026-12-18 audit).
+        Some(c) if item.rarity == Rarity::Normal => {
+            c.starts_with("map.") || (c.starts_with("flask") && c != "flask.charm")
+        }
         Some(c) => c != "flask.charm",
     }
 }
@@ -384,6 +390,25 @@ mod tests {
         ] {
             assert!(!waits_for_search(&fixture(name)), "{name} doesn't wait");
         }
+    }
+
+    /// Audit (2026-12-18): a Normal charm waited for Search though a
+    /// charm's search never does; and two alloys whose names hold "Rune"
+    /// were guessed to be runes.
+    #[test]
+    fn a_normal_charm_doesnt_wait_and_alloys_are_alloys() {
+        let charm =
+            item("Item Class: Charms\nRarity: Normal\nRuby Charm\n--------\nItem Level: 80\n");
+        assert_eq!(category::trade_category(&charm), Some("flask.charm"));
+        assert!(!waits_for_search(&charm));
+        for name in [
+            "The Runefather's Alloy",
+            "The Runebinder's Alloy",
+            "Runic Alloy",
+        ] {
+            assert_eq!(guessed_types(name), ["Verisium"], "{name}");
+        }
+        assert_eq!(guessed_types("Greater Iron Rune")[0], "Runes");
     }
 
     #[test]

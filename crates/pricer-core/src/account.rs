@@ -158,11 +158,16 @@ pub fn read_redirect(request_line: &str, state: &str) -> Result<String, AccountE
             _ => {}
         }
     }
-    if let Some(e) = error {
-        return Err(AccountError::Refused(error_text.unwrap_or(e)));
-    }
+    // The state first, for an error too: GGG sends it back with either,
+    // and a request without it isn't the sign-in's. (Audit: any page could
+    // end a sign-in under way with a request to `localhost:<port>/?error=x`,
+    // and a stray `/?` request with no state ended it too; the app now
+    // keeps waiting for the sign-in's own answer.)
     if got_state.as_deref() != Some(state) {
         return Err(AccountError::StateMismatch);
+    }
+    if let Some(e) = error {
+        return Err(AccountError::Refused(error_text.unwrap_or(e)));
     }
     code.filter(|c| !c.is_empty()).ok_or(AccountError::NoCode)
 }
@@ -370,6 +375,11 @@ mod tests {
                 "s1"
             ),
             Err(AccountError::Refused("The user said no".into()))
+        );
+        // Not the sign-in's: no state, or another one.
+        assert_eq!(
+            read_redirect("GET /?error=access_denied HTTP/1.1", "s1"),
+            Err(AccountError::StateMismatch)
         );
     }
 

@@ -433,11 +433,35 @@ impl Calc {
                 None => std::fs::read_to_string(path)
                     .with_context(|| format!("reading {}", path.display()))?,
             };
-            let v = self.ask(
-                json!({ "op": "load", "path": plain(path), "xml": xml, "name": name, "planned": planned }),
-                LOAD_TIMEOUT,
-            )?;
-            self.build = Some(serde_json::from_value(v).context("PoB's build answer")?);
+            let answer = self
+                .ask(
+                    json!({ "op": "load", "path": plain(path), "xml": xml, "name": name, "planned": planned }),
+                    LOAD_TIMEOUT,
+                )
+                .and_then(|v| serde_json::from_value(v).context("PoB's build answer"));
+            let build = match answer {
+                Ok(build) => build,
+                // PoB itself refused the kept plan (the helper still runs:
+                // a stopped or timed-out helper says nothing about the
+                // plan, which is then left alone). The plan is set aside,
+                // kept to look at, and the build loads from its file.
+                // Audit: the load failed every time, and dropping the
+                // plan needs a loaded build, so the build could never be
+                // opened again until the plan was removed by hand.
+                Err(e) if planned && self.alive() => {
+                    let file = self.plan_file(path);
+                    let aside = files::set_aside(&file, "unreadable")?;
+                    let _ = std::fs::remove_file(file.with_extension("base"));
+                    tracing::warn!(
+                        error = format!("{e:#}"),
+                        kept = %aside.display(),
+                        "PoB couldn't load the plan kept for this build; set it aside"
+                    );
+                    return self.load(path);
+                }
+                Err(e) => return Err(e),
+            };
+            self.build = Some(build);
             self.loaded = Some((path.to_owned(), base.unwrap_or(modified)));
             self.edits = Edits {
                 unsaved: planned,
@@ -3982,6 +4006,39 @@ mod tests {
         assert!((off - plain).abs() < 0.01, "{plain} {off}");
     }
 
+    /// An item that can't be worn where asked is refused whole. Audit: it
+    /// was added to the build's items first, so the refused edit still
+    /// left a stray item behind (and no undo step for it).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_adds_nothing_when_the_item_cant_be_worn_there() {
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let before = calc.items(None).unwrap();
+        let amulet = "Rarity: RARE\nDoom Charm\nCrimson Amulet\n--------\nItem Level: 80\n--------\n+50 to maximum Life\n";
+        let refused = calc.edit(
+            &Change::AddItem {
+                item: NewItem::Text {
+                    item: amulet.into(),
+                },
+                wear: true,
+                slot: Some("Helmet".into()),
+                active: false,
+            },
+            None,
+        );
+        assert!(refused.is_err(), "{refused:?}");
+        let after = calc.items(None).unwrap();
+        assert_eq!(after.items.len(), before.items.len(), "no stray item");
+        assert_eq!(after.edits, before.edits, "no edit made");
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_reads_ailments_inflicted_lately_with_the_patch() {
@@ -4036,6 +4093,134 @@ mod tests {
         let (_, off) = dps(&["ailment_recently"], true);
         set_patches_off(&[]);
         assert!(off.is_nan());
+    }
+
+    /// Audit (2026-12-18), finding 4: the optimizer's tree change
+    /// (`set_tree`) had no undo tab, so its history entry held no PoB undo
+    /// state and Undo did nothing while saying it had. Undone, the tree is
+    /// as it was; redone, as the change made it. The fixture's build has no
+    /// tree, so this takes a build that has one:
+    /// POE2_PRICER_AUDIT_BUILD=<a copy of a build> (e.g. Ches's).
+    /// A kept plan PoB can't load is set aside (kept, not deleted) and the
+    /// build loads from its file. Audit: the load failed every time, and
+    /// "Drop the plan" needs a loaded build, so the build could never be
+    /// opened again until the plan file was found and removed by hand.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_sets_aside_a_plan_it_cant_load() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml"),
+            &build,
+        )
+        .unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        let plan = calc.plan_file(&build);
+        std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
+        std::fs::write(&plan, "<PathOfBuilding2><Build").unwrap();
+        let loaded = calc.load(&build).map(|b| b.dps);
+        assert!(loaded.is_ok(), "{loaded:?}");
+        assert!(!plan.exists(), "the plan is out of the way");
+        let aside: Vec<_> = std::fs::read_dir(plan.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("unreadable"))
+            .collect();
+        assert_eq!(aside.len(), 1, "and kept beside it");
+        assert!(!calc.edits.unsaved, "the file's build, no plan");
+    }
+
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_undoes_a_tree_put_in_at_once() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = std::path::PathBuf::from(
+            std::env::var("POE2_PRICER_AUDIT_BUILD")
+                .expect("POE2_PRICER_AUDIT_BUILD: a copy of a build with a tree"),
+        );
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let mut before = calc.tree_alloc(None).unwrap().alloc;
+        before.sort_unstable();
+        assert!(before.len() > 10, "{before:?}");
+        // A smaller tree: the last few passives dropped.
+        let fewer: Vec<u32> = before[..before.len() - 5].to_vec();
+        calc.edit(
+            &Change::SetTree {
+                nodes: fewer.clone(),
+                chosen: Default::default(),
+            },
+            None,
+        )
+        .unwrap();
+        let mut now = calc.tree_alloc(None).unwrap().alloc;
+        now.sort_unstable();
+        assert!(
+            now.len() < before.len(),
+            "{} vs {}",
+            now.len(),
+            before.len()
+        );
+        let changed = now.clone();
+        calc.undo(None).unwrap();
+        let mut undone = calc.tree_alloc(None).unwrap().alloc;
+        undone.sort_unstable();
+        assert_eq!(undone, before, "undo put the tree back");
+        calc.redo(None).unwrap();
+        let mut redone = calc.tree_alloc(None).unwrap().alloc;
+        redone.sort_unstable();
+        assert_eq!(redone, changed);
+    }
+
+    /// Audit (2026-12-18), finding 5: removing a skill group before the
+    /// build's own main one shifted PoB's main group but not the driver's
+    /// note of it (`own_main`), so the next edit, and the save, picked the
+    /// group after it.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_keeps_the_main_skill_when_an_earlier_group_goes() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // The fixture with its second group (High Velocity Rounds) as main.
+        let text = std::fs::read_to_string(&fixture).unwrap().replacen(
+            "mainSocketGroup=\"1\"",
+            "mainSocketGroup=\"2\"",
+            1,
+        );
+        let a = builds.path().join("A.xml");
+        std::fs::write(&a, text).unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        let loaded = calc.load(&a).unwrap().clone();
+        assert_eq!(loaded.skill.as_deref(), Some("High Velocity Rounds"));
+        let edited = calc.edit(&Change::RemoveGroup { group: 1 }, None).unwrap();
+        assert_eq!(edited.build.skill.as_deref(), Some("High Velocity Rounds"));
+        // The next edit works the build out for its own main skill again.
+        let next = calc.edit(&Change::Level { level: 89 }, None).unwrap();
+        assert_eq!(next.build.skill.as_deref(), Some("High Velocity Rounds"));
+        // Undone, the group is back and the main skill still the same.
+        calc.undo(None).unwrap();
+        let undone = calc.undo(None).unwrap();
+        assert_eq!(undone.build.skill.as_deref(), Some("High Velocity Rounds"));
+        let again = calc.edit(&Change::Level { level: 88 }, None).unwrap();
+        assert_eq!(again.build.skill.as_deref(), Some("High Velocity Rounds"));
+        // Removed again and saved: the file names the same skill's group.
+        calc.edit(&Change::RemoveGroup { group: 1 }, None).unwrap();
+        calc.save(true).unwrap();
+        let saved = std::fs::read_to_string(&a).unwrap();
+        assert!(saved.contains("mainSocketGroup=\"1\""), "{}", &saved[..400]);
     }
 
     #[test]

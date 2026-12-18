@@ -1082,10 +1082,14 @@ impl App {
 
     /// Nothing the user is looking at or waiting on: a restart loses nothing.
     fn idle(&self) -> bool {
-        self.open.is_none()
-            && self.settings.is_none()
-            && !self.market.open
-            && !self.market.live.iter().any(market::LiveAlert::running)
+        restart_waits_for(
+            &self.menu_rows(),
+            self.open.is_some(),
+            self.market.live.iter().any(market::LiveAlert::running),
+            self.optimizer_run.is_some(),
+            self.importer.busy(),
+        )
+        .is_none()
     }
 
     /// Starts the installed release and quits; it waits for this process
@@ -1673,10 +1677,11 @@ impl App {
         // row, whose tooltip wants other room, and the window would swing
         // between the two every frame. So the room is kept while the
         // pointer is over the window, and only grows.
-        let over_window = ctx.input(|i| i.pointer.hover_pos().is_some());
-        let kept = if over_window { open.room } else { None };
+        let hover = ctx.input(|i| i.pointer.hover_pos());
+        let keep = keeps_room(hover, panel_rect, needed.is_some());
+        let kept = if keep { open.room } else { None };
         let (above, height) = tooltip_room(needed, panel_size.1, y, area, kept);
-        open.room = over_window.then_some((above, height));
+        open.room = keep.then_some((above, height));
         let pad = above as f32 / ppp;
         if (pad - open.pad).abs() > 0.5 {
             // Draw this frame again with the panel where it belongs.
@@ -1968,6 +1973,48 @@ fn tooltip_room(
         None => (up, down),
     };
     (up, up + down)
+}
+
+/// Whether a config change saved over the file brought in keys edited
+/// there by hand (the merged config isn't just the change made).
+fn brings_hand_edits(intended: &Config, saved: &Config) -> bool {
+    intended != saved
+}
+
+/// Whether a Save registers the hotkey again (on top of a changed one,
+/// registered before saving): the file had another one (edited by hand),
+/// or none is in place, while global hotkeys can be used at all.
+fn retries_hotkey(file_differs: bool, in_place: bool, hotkeys: bool) -> bool {
+    hotkeys && (file_differs || !in_place)
+}
+
+/// Which window gets the keyboard when typing in `window` starts or
+/// stops: the window itself while typing; the game after, but only while
+/// `window` is still the one in front. Audit: the game was brought to the
+/// front whenever a text box lost focus, also when that was because the
+/// user had clicked into another program (a browser, Discord), pulling
+/// them out of it.
+fn hand_keyboard(
+    typing: bool,
+    window: win::Window,
+    game: Option<win::Window>,
+    in_front: Option<win::Window>,
+) -> Option<win::Window> {
+    match (typing, game) {
+        (true, _) => Some(window),
+        (false, Some(game)) if in_front == Some(window) => Some(game),
+        (false, _) => None,
+    }
+}
+
+/// Whether the room grown for a tooltip is kept this frame: while a
+/// tooltip is drawn, or the pointer is over the panel itself (where the
+/// window's growing up can make egui see the wrong row for a frame).
+/// Audit: it was kept while the pointer was anywhere over the window, so
+/// with the tooltip gone the empty room above or below the panel stayed,
+/// an invisible strip catching the clicks meant for the game under it.
+fn keeps_room(hover: Option<egui::Pos2>, panel: egui::Rect, tooltip: bool) -> bool {
+    tooltip || hover.is_some_and(|p| panel.contains(p))
 }
 
 /// "Live alert" pressed again on a search already watched.
@@ -2420,9 +2467,13 @@ impl App {
                     let now = Some((path, self.pob.saved()));
                     if self.trader_build != now {
                         let first = self.trader_build.is_none();
+                        // Another file (not the same one saved again):
+                        // the Trader's results for the old build go.
+                        let other = self.trader_build.as_ref().map(|(p, _)| p)
+                            != now.as_ref().map(|(p, _)| p);
                         self.trader_build = now;
                         if !first {
-                            self.trader.build_changed();
+                            self.trader.build_changed(other);
                         }
                     }
                     if self.trader.wants_info() {
@@ -2854,10 +2905,9 @@ impl App {
             return;
         }
         *given(self) = typing;
-        match (typing, self.game) {
-            (true, _) => win::activate(window),
-            (false, Some(game)) => win::activate(game),
-            (false, None) => {}
+        let in_front = win::foreground().map(|(w, _)| w);
+        if let Some(to) = hand_keyboard(typing, window, self.game, in_front) {
+            win::activate(to);
         }
     }
 
@@ -2866,12 +2916,12 @@ impl App {
         self.sheet.build_changed();
         self.calcs.build_changed();
         self.rotation.build_changed();
-        self.pob_config.build_changed();
-        self.skills.build_changed();
+        self.pob_config.build_changed(false);
+        self.skills.build_changed(false);
         self.gems.build_changed();
         self.items.build_changed();
         self.pob_tree.build_changed();
-        self.build_win.build_changed();
+        self.build_win.build_changed(false);
         self.optimizer.build_changed();
     }
 
@@ -2922,9 +2972,13 @@ impl App {
                     let now = Some((path, self.pob.saved()));
                     if self.pob_config_build != now {
                         let first = self.pob_config_build.is_none();
+                        // Another file (not the same one saved again):
+                        // what was typed for the old build goes with it.
+                        let other = self.pob_config_build.as_ref().map(|(p, _)| p)
+                            != now.as_ref().map(|(p, _)| p);
                         self.pob_config_build = now;
                         if !first {
-                            self.pob_config.build_changed();
+                            self.pob_config.build_changed(other);
                         }
                     }
                     if self.pob_config.wants_info() {
@@ -3040,9 +3094,13 @@ impl App {
                     let now = Some((path, self.pob.saved()));
                     if self.skills_build != now {
                         let first = self.skills_build.is_none();
+                        // Another file (not the same one saved again):
+                        // what was typed for the old build goes with it.
+                        let other = self.skills_build.as_ref().map(|(p, _)| p)
+                            != now.as_ref().map(|(p, _)| p);
                         self.skills_build = now;
                         if !first {
-                            self.skills.build_changed();
+                            self.skills.build_changed(other);
                         }
                     }
                     if self.skills.wants_info() {
@@ -3508,9 +3566,13 @@ impl App {
                     let now = Some((path, self.pob.saved()));
                     if self.build_win_build != now {
                         let first = self.build_win_build.is_none();
+                        // Another file (not the same one saved again):
+                        // what was typed for the old build goes with it.
+                        let other = self.build_win_build.as_ref().map(|(p, _)| p)
+                            != now.as_ref().map(|(p, _)| p);
                         self.build_win_build = now;
                         if !first {
-                            self.build_win.build_changed();
+                            self.build_win.build_changed(other);
                         }
                     }
                     if self.build_win.wants_info() {
@@ -4317,6 +4379,7 @@ impl App {
         let before = self.config();
         let mut config = before.clone();
         change(&mut config);
+        let intended = config.clone();
         // Over the file as it is: a key edited by hand meanwhile stays.
         // (Not at all in a preview or harness run on the user's own config.)
         if !self.paths.config_read_only {
@@ -4329,7 +4392,17 @@ impl App {
             change(&mut settings.config);
         }
         crate::pob_calc::set_patches_off(&config.pob_patches_off);
-        *self.shared.config.lock().unwrap() = config;
+        *self.shared.config.lock().unwrap() = config.clone();
+        if brings_hand_edits(&intended, &config) {
+            // The file had keys edited by hand (a league, say): the worker's
+            // pricer is made again with them, as a Save does. Audit: only
+            // the app's copy took them, so the Market asked for the new
+            // league's boards but the pricer answered for the old one, its
+            // answers were dropped as another league's, and the tabs spun
+            // for ever.
+            self.worker.reload(&config);
+            self.market.pricer_rebuilt();
+        }
     }
 
     /// Sets the fonts and loads the tooltip art for `game_look`, from what
@@ -4482,7 +4555,16 @@ impl App {
                             // A hotkey edited by hand in the file meanwhile
                             // (and not here) is the one saved: register it,
                             // so the status says what is really in place.
-                            if saved.hotkey != config.hotkey && self.hotkeys.is_some() {
+                            // And one not in place (another program held it
+                            // when the app started) is tried again: Save is
+                            // the user's way to retry it. (Audit: an
+                            // unchanged hotkey was never registered again,
+                            // so the app stayed without one until restarted.)
+                            if retries_hotkey(
+                                saved.hotkey != config.hotkey,
+                                self.hotkey.is_some(),
+                                self.hotkeys.is_some(),
+                            ) {
                                 self.register_hotkey(&saved.hotkey);
                             }
                             let look_changed = saved.game_look != before.game_look;
@@ -4925,9 +5007,69 @@ fn clipboard_text() -> Option<String> {
     arboard::Clipboard::new().ok()?.get_text().ok()
 }
 
+/// What an installed update's restart waits for, if anything: the panel,
+/// any window the menu lists (the Settings and the Market among them), a
+/// live alert running, an optimizer search, an import. Until the 2026-12-18
+/// audit (finding 8) only the panel, Settings and Market were looked at,
+/// so a restart closed a PoB window mid-edit and killed an optimizer
+/// search, a craft session, the Trader or an import.
+fn restart_waits_for(
+    windows: &[menu::Row],
+    panel: bool,
+    live: bool,
+    optimizing: bool,
+    importing: bool,
+) -> Option<&'static str> {
+    if panel {
+        return Some("the panel");
+    }
+    if let Some(row) = windows.iter().find(|r| r.open) {
+        return Some(row.entry.label());
+    }
+    [
+        (live, "a live alert"),
+        (optimizing, "an optimizer search"),
+        (importing, "an import"),
+    ]
+    .into_iter()
+    .find_map(|(busy, what)| busy.then_some(what))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit (2026-12-18), finding 8: an update restarted the app under
+    /// any window but the panel, Settings and Market.
+    #[test]
+    fn an_update_waits_for_every_window_and_background_work() {
+        let rows = |open: Option<menu::Entry>| {
+            menu::Entry::ALL
+                .into_iter()
+                .map(|entry| menu::Row {
+                    entry,
+                    open: Some(entry) == open,
+                    enabled: true,
+                    news: 0,
+                    keys: String::new(),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            restart_waits_for(&rows(None), false, false, false, false),
+            None
+        );
+        for entry in menu::Entry::ALL {
+            assert_eq!(
+                restart_waits_for(&rows(Some(entry)), false, false, false, false),
+                Some(entry.label())
+            );
+        }
+        assert!(restart_waits_for(&rows(None), true, false, false, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, true, false, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, false, true, false).is_some());
+        assert!(restart_waits_for(&rows(None), false, false, false, true).is_some());
+    }
 
     fn item(name: &str) -> ParsedItem {
         let path = format!("{}/../../fixtures/items/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -4971,6 +5113,58 @@ mod tests {
         assert!(asks_for_session(false, false));
         assert!(!asks_for_session(false, true), "refused anyway: don't ask");
         assert!(!asks_for_session(true, false));
+    }
+
+    #[test]
+    fn a_league_edited_by_hand_reaches_the_pricer_with_the_next_change() {
+        let before = Config::default();
+        let mut intended = before.clone();
+        intended.market_favourites.push("currency:divine".into());
+        assert!(!brings_hand_edits(&intended, &intended.clone()));
+        let mut saved = intended.clone();
+        saved.league = "Hardcore".into();
+        assert!(brings_hand_edits(&intended, &saved));
+    }
+
+    #[test]
+    fn a_save_tries_a_hotkey_not_in_place_again() {
+        assert!(
+            retries_hotkey(false, false, true),
+            "none in place: tried again"
+        );
+        assert!(retries_hotkey(true, true, true), "edited by hand: that one");
+        assert!(!retries_hotkey(false, true, true), "in place: left alone");
+        assert!(
+            !retries_hotkey(false, false, false),
+            "no global hotkeys at all"
+        );
+    }
+
+    #[test]
+    fn the_game_gets_the_keyboard_back_only_from_the_app() {
+        let (ours, game, other) = (win::Window(1), win::Window(2), win::Window(3));
+        assert_eq!(
+            hand_keyboard(true, ours, Some(game), Some(game)),
+            Some(ours)
+        );
+        assert_eq!(
+            hand_keyboard(false, ours, Some(game), Some(ours)),
+            Some(game)
+        );
+        // Focus left the box for another program: it stays in front.
+        assert_eq!(hand_keyboard(false, ours, Some(game), Some(other)), None);
+        assert_eq!(hand_keyboard(false, ours, None, Some(ours)), None);
+    }
+
+    #[test]
+    fn the_tooltips_room_goes_once_the_pointer_leaves_the_panel() {
+        let panel = egui::Rect::from_min_size(egui::pos2(0.0, 100.0), egui::vec2(300.0, 200.0));
+        assert!(keeps_room(None, panel, true), "a tooltip drawn keeps it");
+        assert!(keeps_room(Some(egui::pos2(10.0, 150.0)), panel, false));
+        // Over the empty room above the panel, no tooltip: it goes, and
+        // with it the strip that caught the game's clicks.
+        assert!(!keeps_room(Some(egui::pos2(10.0, 50.0)), panel, false));
+        assert!(!keeps_room(None, panel, false));
     }
 
     #[test]

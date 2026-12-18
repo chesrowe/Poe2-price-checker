@@ -110,7 +110,7 @@ impl Skills {
     pub fn configure(&mut self, config: &pricer_core::Config) {
         let skill = config.pob_skill.trim().to_owned();
         if self.skill.as_ref().is_some_and(|s| *s != skill) {
-            self.build_changed();
+            self.build_changed(false);
         }
         self.skill = Some(skill);
     }
@@ -131,7 +131,20 @@ impl Skills {
 
     /// The build was saved, switched, or its plan changed. The old groups
     /// stay shown until the new ones come.
-    pub fn build_changed(&mut self) {
+    /// The build was saved, switched, or its plan changed: asked again.
+    /// A label being typed is dropped either way: its text was the group's
+    /// as it was, and the box keeps it, so focus leaving it would write it
+    /// over whatever group is in that place now. For another build
+    /// (`other_build`), the group shown goes back to the main skill's.
+    /// (Audit: a label typed on one build was written into the build
+    /// switched to.)
+    pub fn build_changed(&mut self, other_build: bool) {
+        self.label = None;
+        if other_build {
+            self.picked = false;
+            self.opened.clear();
+            self.opened_once = false;
+        }
         self.stale = self.asking.is_some();
         if self.open {
             self.refresh();
@@ -845,17 +858,44 @@ pub fn contents(ui: &mut Ui, s: &mut Skills, height: f32) {
     if let Some(p) = plan {
         edits.push(p);
     }
-    // A group taken out moves the ones after it up a place: what's open,
-    // shown and being labelled follows them (not the group that comes
-    // into its place).
-    for e in &edits {
-        if let TraderAsk::Edit(Change::RemoveGroup { group }) = e {
-            s.group_removed((*group as usize).saturating_sub(1));
+    s.accept(edits, working);
+}
+
+impl Skills {
+    /// The window's clicks this frame, queued for PoB, unless `working`
+    /// (an edit of this window's is on its way, or the groups shown are
+    /// being asked for again).
+    ///
+    /// Every change names its group and gem by position, as the groups
+    /// were shown. Until PoB's answer and the groups read again, those
+    /// positions may be out of date: a second click on a gem's "x" before
+    /// PoB answered removed the gem that had moved into that place (audit
+    /// 2026-12-18, finding 6). So, as the Support gems tab's `hold` does,
+    /// nothing more is sent until the window shows the build as it now is;
+    /// the click is refused with a line saying why, rather than queued
+    /// against positions that may have moved.
+    fn accept(&mut self, edits: Vec<TraderAsk>, working: bool) {
+        if edits.is_empty() {
+            return;
         }
-    }
-    if !edits.is_empty() {
-        s.failed = None;
-        s.edits.extend(edits);
+        if working || self.stale {
+            self.failed = Some(
+                "Path of Building is still making the last change: try again once \
+                 it's done"
+                    .into(),
+            );
+            return;
+        }
+        // A group taken out moves the ones after it up a place: what's
+        // open, shown and being labelled follows them (not the group that
+        // comes into its place).
+        for e in &edits {
+            if let TraderAsk::Edit(Change::RemoveGroup { group }) = e {
+                self.group_removed((*group as usize).saturating_sub(1));
+            }
+        }
+        self.failed = None;
+        self.edits.extend(edits);
     }
 }
 
@@ -1065,4 +1105,45 @@ fn gem_search(ui: &mut Ui, find: &mut String, info: &SkillsInfo, title: &str) ->
         find.clear();
     }
     picked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Audit: a label being typed was kept across a build change, and
+    // focus leaving the box wrote it into the group now in that place.
+    #[test]
+    fn a_label_being_typed_goes_when_the_build_changes() {
+        let mut s = Skills::new();
+        s.label = Some((0, "typed for the old build".into()));
+        s.build_changed(false);
+        assert_eq!(s.label, None);
+        s.label = Some((0, "typed".into()));
+        s.opened.insert(3);
+        s.build_changed(true);
+        assert_eq!(s.label, None);
+        assert!(s.opened.is_empty(), "another build's groups start closed");
+    }
+
+    /// Audit (2026-12-18), finding 6: while an edit is on its way the
+    /// groups shown may be out of date, so a second click (by position)
+    /// is held back, not sent to land on the gem that moved into place.
+    #[test]
+    fn a_click_while_an_edit_is_on_its_way_is_held_back() {
+        let mut s = Skills::new();
+        let remove = || vec![TraderAsk::Edit(Change::RemoveGem { group: 1, gem: 2 })];
+        s.accept(remove(), false);
+        assert_eq!(s.take_edits().len(), 1);
+        // The app counts it as sent.
+        s.editing = 1;
+        s.accept(remove(), s.editing > 0);
+        assert!(s.take_edits().is_empty());
+        assert!(s.failed.is_some());
+        // Answered and the groups read again: clicks go through again.
+        s.editing = 0;
+        s.accept(remove(), false);
+        assert_eq!(s.take_edits().len(), 1);
+        assert!(s.failed.is_none());
+    }
 }

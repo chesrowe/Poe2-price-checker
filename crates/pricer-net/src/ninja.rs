@@ -145,18 +145,6 @@ impl NinjaClient {
         Some(entry)
     }
 
-    /// Keeps an answer on disk and in memory (memory alone if the disk
-    /// can't take it: it is still not asked for again for the hour).
-    fn keep(&self, key: &str, entry: &DiskEntry) {
-        if let Err(e) = self.disk.put(key, entry) {
-            tracing::warn!(key, error = %e, "could not cache a poe.ninja answer");
-        }
-        self.memory
-            .lock()
-            .unwrap()
-            .insert(key.to_owned(), entry.clone());
-    }
-
     /// How long until `key` may be asked for again, if it failed lately.
     fn failed_wait(&self, key: &str) -> Option<Duration> {
         let failed_at = *self.failures().get(key)?;
@@ -346,54 +334,114 @@ impl NinjaClient {
             request = request.header(reqwest::header::IF_NONE_MATCH, etag);
         }
         self.sent.fetch_add(1, Ordering::Relaxed);
-        let response = match request.send().await {
-            Ok(response) => response,
+        // The request, its answer and keeping it run as a task of their
+        // own: a check stopped by the next hotkey press drops this future,
+        // and with it (before the 2026-12-18 audit) a request already sent
+        // and counted against the hour, its answer never kept, so it was
+        // asked for again (rule 6). The task finishes and keeps the answer
+        // on disk whether or not anyone still waits for it.
+        let disk = self.disk.clone();
+        let owned_key = key.to_owned();
+        let cached_entry = cached.cloned();
+        let task = tokio::spawn(async move {
+            fetch_and_keep::<T>(request, &owned_key, cached_entry.as_ref(), &disk).await
+        });
+        let fetched = match task.await {
+            Ok(fetched) => fetched,
+            Err(e) => {
+                return Err(NetError::Unexpected {
+                    service: SERVICE,
+                    message: format!("the request's task failed: {e}"),
+                });
+            }
+        };
+        let entry = match fetched {
+            Ok(entry) => entry,
             // No connection opened (the network is down): nothing reached
             // poe.ninja, so it doesn't count against the hour.
-            Err(e) if e.is_connect() => {
+            Err(Fetch::Unreachable(message)) => {
                 self.budget.lock().unwrap().cancel(reserved_at);
                 let _ = self.keep_budget();
                 return Err(NetError::Unreachable {
                     service: SERVICE,
-                    message: e.without_url().to_string(),
+                    message,
                 });
             }
-            Err(e) => return Err(network(SERVICE)(e)),
+            Err(Fetch::Failed(e)) => return Err(e),
         };
-
-        if response.status() == StatusCode::NOT_MODIFIED
-            && let Some(cached) = cached
-        {
-            let fresh = DiskEntry {
-                fetched_at: SystemTime::now(),
-                ..cached.clone()
-            };
-            self.keep(key, &fresh);
-            return read(&fresh);
-        }
-        let etag = response
-            .headers()
-            .get(reqwest::header::ETAG)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        let (status, body) = http::read_body(SERVICE, response).await?;
-        if !status.is_success() {
-            return Err(NetError::Status {
-                service: SERVICE,
-                status: status.as_u16(),
-            });
-        }
-        let entry = DiskEntry {
-            body,
-            etag,
-            fetched_at: SystemTime::now(),
-        };
-        // Keep only what reads as the answer asked for, so a broken one (or
-        // JSON of another shape) never replaces a good one.
-        let value = read(&entry)?;
-        self.keep(key, &entry);
-        Ok(value)
+        // Kept on disk by the task; this run's memory too.
+        self.memory
+            .lock()
+            .unwrap()
+            .insert(key.to_owned(), entry.clone());
+        read(&entry)
     }
+}
+
+/// Why a request to poe.ninja got no answer to keep.
+enum Fetch {
+    /// No connection opened: nothing reached poe.ninja.
+    Unreachable(String),
+    Failed(NetError),
+}
+
+/// Sends `request` and keeps its answer on `disk` under `key`, if it reads
+/// as `T` (a 304 keeps `cached` again, as fetched now). Run as a task of
+/// its own by [`NinjaClient::refresh`], so it finishes even if the check
+/// that asked was stopped.
+async fn fetch_and_keep<T: Answer>(
+    request: reqwest::RequestBuilder,
+    key: &str,
+    cached: Option<&DiskEntry>,
+    disk: &DiskCache,
+) -> Result<DiskEntry, Fetch> {
+    let response = match request.send().await {
+        Ok(response) => response,
+        Err(e) if e.is_connect() => {
+            return Err(Fetch::Unreachable(e.without_url().to_string()));
+        }
+        Err(e) => return Err(Fetch::Failed(network(SERVICE)(e))),
+    };
+    let keep = |entry: &DiskEntry| {
+        if let Err(e) = disk.put(key, entry) {
+            tracing::warn!(key, error = %e, "could not cache a poe.ninja answer");
+        }
+    };
+    if response.status() == StatusCode::NOT_MODIFIED
+        && let Some(cached) = cached
+    {
+        let fresh = DiskEntry {
+            fetched_at: SystemTime::now(),
+            ..cached.clone()
+        };
+        read::<T>(&fresh).map_err(Fetch::Failed)?;
+        keep(&fresh);
+        return Ok(fresh);
+    }
+    let etag = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let (status, body) = http::read_body(SERVICE, response)
+        .await
+        .map_err(Fetch::Failed)?;
+    if !status.is_success() {
+        return Err(Fetch::Failed(NetError::Status {
+            service: SERVICE,
+            status: status.as_u16(),
+        }));
+    }
+    let entry = DiskEntry {
+        body,
+        etag,
+        fetched_at: SystemTime::now(),
+    };
+    // Keep only what reads as the answer asked for, so a broken one (or
+    // JSON of another shape) never replaces a good one.
+    read::<T>(&entry).map_err(Fetch::Failed)?;
+    keep(&entry);
+    Ok(entry)
 }
 
 /// What poe.ninja answers: its types read leniently (every field has a

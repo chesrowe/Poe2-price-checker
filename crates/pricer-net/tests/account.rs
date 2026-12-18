@@ -1,5 +1,9 @@
 //! GGG's account API (the PoB import's sign-in and character requests)
 //! against wiremock, never pathofexile.com itself (rule 9).
+//!
+//! Each test starts a server of its own (`MockServer::builder()`, not
+//! wiremock's pool): a block the server sets is kept process-wide by its
+//! address, so a pooled server reused by the next test would carry it over.
 
 use pricer_core::account::Token;
 use pricer_net::NetError;
@@ -37,7 +41,7 @@ fn nothing_is_set_up_without_a_contact() {
 
 #[tokio::test]
 async fn the_code_is_traded_as_pob_with_the_verifier() {
-    let ggg = MockServer::start().await;
+    let ggg = MockServer::builder().start().await;
     let sign_in = SignIn::new(&[7u8; 48]);
     Mock::given(method("POST"))
         .and(path("/oauth/token"))
@@ -63,7 +67,7 @@ async fn the_code_is_traded_as_pob_with_the_verifier() {
 
 #[tokio::test]
 async fn a_refresh_keeps_the_account_and_a_refused_one_says_sign_in_again() {
-    let ggg = MockServer::start().await;
+    let ggg = MockServer::builder().start().await;
     Mock::given(method("POST"))
         .and(path("/oauth/token"))
         .and(body_string_contains(
@@ -85,7 +89,7 @@ async fn a_refresh_keeps_the_account_and_a_refused_one_says_sign_in_again() {
     );
     assert_eq!(t.account.as_deref(), Some("Tester#1234"));
 
-    let refused = MockServer::start().await;
+    let refused = MockServer::builder().start().await;
     Mock::given(method("POST"))
         .respond_with(ResponseTemplate::new(400).set_body_raw(
             r#"{"error":"invalid_grant","error_description":"The refresh token is invalid."}"#,
@@ -102,7 +106,7 @@ async fn a_refresh_keeps_the_account_and_a_refused_one_says_sign_in_again() {
 
 #[tokio::test]
 async fn the_characters_and_one_character_are_asked_with_the_token() {
-    let ggg = MockServer::start().await;
+    let ggg = MockServer::builder().start().await;
     Mock::given(method("GET"))
         .and(path("/character/poe2"))
         .and(header("authorization", "Bearer at-1"))
@@ -134,7 +138,7 @@ async fn the_characters_and_one_character_are_asked_with_the_token() {
 
 #[tokio::test]
 async fn a_429_stops_every_request_until_its_wait_ends() {
-    let ggg = MockServer::start().await;
+    let ggg = MockServer::builder().start().await;
     Mock::given(method("GET"))
         .respond_with(
             ResponseTemplate::new(429)
@@ -162,9 +166,56 @@ async fn a_429_stops_every_request_until_its_wait_ends() {
     }
 }
 
+/// Audit (2026-12-18), finding 7: the app makes a new client (and a new
+/// runtime) for every import, so a block kept in one client was forgotten
+/// by the next, and the campaign tracker asked again every 90 s through
+/// the penalty. A block is the server's, whatever client asks next.
+#[test]
+fn a_429_blocks_the_next_client_too() {
+    let server = std::thread::spawn(|| {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let ggg = MockServer::builder().start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "120"))
+                .expect(1)
+                .mount(&ggg)
+                .await;
+            let uri = ggg.uri();
+            // Each ask in a runtime of its own, as `pob_import` does.
+            let ask = |uri: String| {
+                std::thread::spawn(move || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(async {
+                            AccountClient::new("tester@example.com", &uri, &uri)
+                                .unwrap()
+                                .characters(&token())
+                                .await
+                        })
+                })
+                .join()
+                .unwrap()
+            };
+            for _ in 0..2 {
+                let uri = uri.clone();
+                let answer = tokio::task::spawn_blocking(move || ask(uri)).await.unwrap();
+                assert!(
+                    matches!(answer, Err(NetError::Penalized { .. })),
+                    "{answer:?}"
+                );
+            }
+            // Dropping the server checks the one request it expects.
+            drop(ggg);
+        })
+    });
+    server.join().unwrap();
+}
+
 #[tokio::test]
 async fn a_penalty_reported_on_a_good_answer_blocks_the_next_request() {
-    let ggg = MockServer::start().await;
+    let ggg = MockServer::builder().start().await;
     Mock::given(method("GET"))
         .respond_with(
             ResponseTemplate::new(200)
@@ -186,7 +237,7 @@ async fn a_penalty_reported_on_a_good_answer_blocks_the_next_request() {
 
 #[tokio::test]
 async fn a_refused_token_says_sign_in_again() {
-    let ggg = MockServer::start().await;
+    let ggg = MockServer::builder().start().await;
     Mock::given(method("GET"))
         .respond_with(ResponseTemplate::new(401))
         .mount(&ggg)

@@ -173,6 +173,15 @@ pub struct Trader {
     uses: Vec<TraderUse>,
     /// Why the build can't be used (no PoB build...), from the app.
     pub problem: Option<String>,
+    /// The weights or augments changed while a slider or drag was still
+    /// held: the rows' scores are asked again once it's let go. (Audit:
+    /// asking on every frame of a drag queued a PoB job per frame per
+    /// row, each answer overwriting the next, and saved the config on
+    /// every frame too; waiting for the release asks once.)
+    rescore_due: bool,
+    /// The weights, listings or "Must have" changed: kept in the config
+    /// once the pointer is let go (as above).
+    keep_due: bool,
 }
 
 impl Trader {
@@ -208,6 +217,8 @@ impl Trader {
             searches: Vec::new(),
             uses: Vec::new(),
             problem: None,
+            rescore_due: false,
+            keep_due: false,
         }
     }
 
@@ -249,6 +260,25 @@ impl Trader {
                 let worn = row.worn.take();
                 *row = Row::new(row.slot.clone(), worn);
             }
+        }
+    }
+
+    /// The options shown changed this frame (`rescore`: the weights or
+    /// augments, which change PoB's scores; `keep`: what the config keeps),
+    /// and whether a pointer is still held down. What a change needs is
+    /// done once nothing is held, so a slider dragged across a hundred
+    /// frames asks PoB, and writes the config, once.
+    fn options_changed(&mut self, rescore: bool, keep: bool, held: bool) {
+        self.rescore_due |= rescore;
+        self.keep_due |= keep;
+        if held {
+            return;
+        }
+        if std::mem::take(&mut self.rescore_due) {
+            self.rescore();
+        }
+        if std::mem::take(&mut self.keep_due) {
+            self.keep();
         }
     }
 
@@ -349,12 +379,14 @@ impl Trader {
     }
 
     /// PoB's scores asked again for what each row found (the weights or
-    /// augments changed).
+    /// augments changed). A row still being scored is asked again too:
+    /// its answer on the way was worked out with the old weights, and is
+    /// dropped when it comes (see `answered`).
     fn rescore(&mut self) {
         let slots: Vec<String> = self
             .rows
             .iter()
-            .filter(|r| r.step == Step::Done && !r.found.is_empty())
+            .filter(|r| matches!(r.step, Step::Done | Step::Scoring) && !r.found.is_empty())
             .map(|r| r.slot.clone())
             .collect();
         for slot in slots {
@@ -384,6 +416,16 @@ impl Trader {
     }
 
     fn equip(&mut self, slot: &str) {
+        // One "Put in build" per slot at a time: a double-click would
+        // otherwise put the item in twice, the second time backing up
+        // (and replacing) the build the first one already changed.
+        if self
+            .pending
+            .values()
+            .any(|p| matches!(p, Pending::Equip(s) if s == slot))
+        {
+            return;
+        }
         let Some(row) = self.row(slot) else { return };
         let Some(text) = row
             .picked
@@ -434,6 +476,16 @@ impl Trader {
                 }
             }
             (Pending::Score(slot), answer) => {
+                // A newer scoring of this slot is on its way (the weights
+                // changed since this one was asked): this answer is stale,
+                // and only the newest is shown.
+                if self
+                    .pending
+                    .values()
+                    .any(|p| matches!(p, Pending::Score(s) if *s == slot))
+                {
+                    return true;
+                }
                 let sort = self.sort;
                 let Some(row) = self.row(&slot) else {
                     return true;
@@ -570,8 +622,21 @@ impl Trader {
         self.info = Some(Ok(info));
     }
 
-    /// The build changed (another file, or saved): asked again.
-    pub fn build_changed(&mut self) {
+    /// The build changed (`other_build`: another file, not just saved):
+    /// asked again. For another build, every slot's results go, and what
+    /// was on its way for the old one is forgotten: its listings were
+    /// scored against, and would be put into, a build no longer in use.
+    /// (Audit: they survived the switch, and "Put in build" then put the
+    /// old build's pick into the new one.)
+    pub fn build_changed(&mut self, other_build: bool) {
+        if other_build {
+            self.rows.clear();
+            self.pending.clear();
+            self.asks.clear();
+            self.searches.clear();
+            self.asking_info = false;
+            self.rescore_due = false;
+        }
         self.info = None;
         if self.open {
             self.refresh();
@@ -881,12 +946,12 @@ fn options(ui: &mut Ui, t: &mut Trader) {
         egui::Frame::group(ui.style()).show(ui, |ui| required(ui, t));
     }
     let changed_weights = before.0 != t.weights;
-    if changed_weights || before.1 != t.augments {
-        t.rescore();
-    }
-    if changed_weights || before.2 != t.listings || required_before != t.required {
-        t.keep();
-    }
+    let held = ui.input(|i| i.pointer.any_down());
+    t.options_changed(
+        changed_weights || before.1 != t.augments,
+        changed_weights || before.2 != t.listings || required_before != t.required,
+        held,
+    );
 }
 
 /// "Must have...": mods every search must have, each with its least value.
@@ -1478,6 +1543,117 @@ mod tests {
         assert_eq!(t.rows[0].step, Step::Idle);
         assert_eq!(t.rows[0].worn.as_deref(), Some("Old"));
         assert_eq!(t.rows[1].step, Step::Searching);
+    }
+
+    /// A Trader with `slots`, each found two listings and scored once.
+    fn scored(slots: &[&str]) -> Trader {
+        let mut t = Trader::new();
+        t.open = true;
+        t.refresh();
+        let [(info_id, TraderAsk::Info)] = t.take_asks()[..] else {
+            panic!("the build's facts first");
+        };
+        t.answered(info_id, Ok(info(slots)));
+        for slot in slots {
+            t.find_best(slot);
+            let asks = t.take_asks();
+            let (qid, TraderAsk::Query { .. }) = &asks[0] else {
+                panic!("PoB's search");
+            };
+            t.answered(*qid, Ok(TraderAnswer::Query(json!({"stats": []}))));
+            let searches = t.take_searches();
+            t.found(searches[0].0, Ok(found(&["a", "b"])));
+            let asks = t.take_asks();
+            let (sid, TraderAsk::Score { .. }) = &asks[0] else {
+                panic!("PoB's scores");
+            };
+            t.answered(*sid, Ok(TraderAnswer::Scores(vec![Score::default(); 2])));
+        }
+        assert!(t.settled());
+        t
+    }
+
+    fn score_of(gain: f64) -> Vec<Score> {
+        vec![
+            Score {
+                score: Some(gain),
+                ..Score::default()
+            },
+            Score {
+                score: Some(gain / 2.0),
+                ..Score::default()
+            },
+        ]
+    }
+
+    // Audit: a slider dragged across frames asked PoB to score every row
+    // on every frame, and wrote the config on every frame.
+    #[test]
+    fn a_dragged_weight_asks_once_when_let_go() {
+        let mut t = scored(&["Helmet"]);
+        for _ in 0..5 {
+            t.weights[0].weight -= 0.01;
+            t.options_changed(true, true, true);
+        }
+        assert!(t.take_asks().is_empty(), "nothing while held");
+        assert!(t.take_uses().is_empty(), "nothing kept while held");
+        t.options_changed(false, false, false);
+        assert_eq!(t.take_asks().len(), 1, "one scoring once let go");
+        assert_eq!(t.take_uses().len(), 1, "kept once");
+    }
+
+    // Audit: a row still being scored wasn't scored again for new weights,
+    // and the old weights' answer was shown as if current.
+    #[test]
+    fn only_the_newest_scoring_is_shown() {
+        let mut t = scored(&["Helmet"]);
+        t.options_changed(true, false, false);
+        let asks = t.take_asks();
+        let (old, TraderAsk::Score { .. }) = &asks[0] else {
+            panic!("scored again");
+        };
+        // The weights change again before the first answer.
+        t.options_changed(true, false, false);
+        let asks = t.take_asks();
+        let (new, TraderAsk::Score { .. }) = &asks[0] else {
+            panic!("a row being scored is scored again for the new weights");
+        };
+        t.answered(*old, Ok(TraderAnswer::Scores(score_of(1.0))));
+        assert_eq!(t.rows[0].step, Step::Scoring, "the stale answer is dropped");
+        t.answered(*new, Ok(TraderAnswer::Scores(score_of(9.0))));
+        assert_eq!(t.rows[0].step, Step::Done);
+        assert_eq!(t.state()["rows"][0]["found"][0]["score"], 9.0);
+    }
+
+    // Audit: listings survived switching to another build, and a pick
+    // could be put into the new build.
+    #[test]
+    fn another_build_clears_what_was_found_for_the_old_one() {
+        let mut t = scored(&["Helmet"]);
+        t.find_best("Helmet");
+        let stale = t.take_asks()[0].0;
+        t.build_changed(false);
+        assert_eq!(t.rows[0].found.len(), 2, "the same build saved keeps them");
+        t.build_changed(true);
+        assert!(
+            t.rows.is_empty(),
+            "another build's slots come with its facts"
+        );
+        assert!(!t.answered(stale, Ok(TraderAnswer::Query(json!({})))));
+        // The new build's facts are asked for afresh.
+        assert!(matches!(t.take_asks()[..], [(_, TraderAsk::Info)]));
+    }
+
+    // Audit: a double-click on "Put in build" put the item in twice.
+    #[test]
+    fn put_in_build_goes_once_at_a_time() {
+        let mut t = scored(&["Helmet"]);
+        t.rows[0].picked = Some(0);
+        t.equip("Helmet");
+        t.equip("Helmet");
+        let asks = t.take_asks();
+        assert_eq!(asks.len(), 1, "{asks:?}");
+        assert!(matches!(asks[0].1, TraderAsk::Equip { .. }));
     }
 
     #[test]

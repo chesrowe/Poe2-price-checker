@@ -15,11 +15,38 @@ pub fn client(contact_email: &str) -> Result<reqwest::Client, NetError> {
     client_with_timeout(contact_email, TIMEOUT)
 }
 
+/// [`client`] that never follows a redirect: for the servers whose rate
+/// limits are read from every answer (the trade site, GGG's account API,
+/// rule 4). A followed redirect is a request of its own that the limiter
+/// never counted and whose `X-Rate-Limit-*` headers were never read (and
+/// reqwest would strip a bearer token across hosts, but not within one).
+/// A redirect comes back as the answer instead, and is an error there.
+/// (Audit 2026-12-18.) GitHub's and poe.ninja's clients keep following
+/// them: a release's download is a redirect to its storage.
+pub fn limited_client(contact_email: &str) -> Result<reqwest::Client, NetError> {
+    builder(contact_email, TIMEOUT)?
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| NetError::Network {
+            service: "client setup",
+            message: e.to_string(),
+        })
+}
+
 /// [`client`], for a request that may take longer (a download).
 pub fn client_with_timeout(
     contact_email: &str,
     timeout: Duration,
 ) -> Result<reqwest::Client, NetError> {
+    builder(contact_email, timeout)?
+        .build()
+        .map_err(|e| NetError::Network {
+            service: "client setup",
+            message: e.to_string(),
+        })
+}
+
+fn builder(contact_email: &str, timeout: Duration) -> Result<reqwest::ClientBuilder, NetError> {
     static PROVIDER: Once = Once::new();
     PROVIDER.call_once(|| {
         // reqwest is built without a crypto provider; ring needs no C toolchain
@@ -28,14 +55,9 @@ pub fn client_with_timeout(
         let provider = rustls::crypto::ring::default_provider();
         let _ = provider.install_default();
     });
-    reqwest::Client::builder()
+    Ok(reqwest::Client::builder()
         .user_agent(user_agent(contact_email)?)
-        .timeout(timeout)
-        .build()
-        .map_err(|e| NetError::Network {
-            service: "client setup",
-            message: e.to_string(),
-        })
+        .timeout(timeout))
 }
 
 /// What a response's body is, before it is read as the JSON expected.

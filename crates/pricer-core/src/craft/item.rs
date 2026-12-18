@@ -254,12 +254,7 @@ fn rolls_of(m: &ModDef, lines: &[String], d: &Descriptions) -> Option<Vec<i64>> 
         .collect();
     if numbers.len() >= m.stats.len() {
         let direct: Vec<i64> = numbers[..m.stats.len()].to_vec();
-        if m.stats
-            .iter()
-            .zip(&direct)
-            .all(|(s, &v)| (s.min..=s.max).contains(&v))
-            && shows(&direct)
-        {
+        if m.stats.iter().zip(&direct).all(|(s, &v)| s.holds(v)) && shows(&direct) {
             return Some(direct);
         }
     }

@@ -192,7 +192,11 @@ fn block(text: &str) -> Option<UniqueDef> {
     }
     let variant = selected.unwrap_or(variants);
     let mut kept = Vec::new();
-    for line in mods {
+    // The implicits come first (the base's, which the copy has): the first
+    // `implicits` lines as written, every variant's, are left out. Skipped
+    // after the other variants' lines were dropped (until the 2026-12-18
+    // audit), an implicit per variant took the first explicit with it.
+    for line in mods.into_iter().skip(implicits) {
         let (tags, text) = tags(line);
         let current = |key: &str, now: usize| {
             tags.iter()
@@ -203,8 +207,7 @@ fn block(text: &str) -> Option<UniqueDef> {
             kept.push(text);
         }
     }
-    // The implicits come first (the base's, which the copy has).
-    let lines = kept.into_iter().skip(implicits).map(line_def).collect();
+    let lines = kept.into_iter().map(line_def).collect();
     Some(UniqueDef { name, base, lines })
 }
 
@@ -303,6 +306,20 @@ Leeches (0.5-1.25)% of damage as Life
 {version:1}Old line
 ]],
 }"#;
+
+    /// Audit (2026-12-18): the implicits were skipped after the other
+    /// variants' lines were dropped, so with an implicit per variant the
+    /// first explicit went too.
+    #[test]
+    fn variant_implicits_dont_take_an_explicit_with_them() {
+        let text = "return {\n[[\nTwo Faces\nGold Ring\nVariant: Old\nVariant: New\nImplicits: 2\n\
+            {variant:1}(6-15)% increased Rarity of Items found\n\
+            {variant:2}(10-20)% increased Rarity of Items found\n\
+            +10 to Dexterity\n+10 to Strength\n]],\n}";
+        let u = parse_pob(text);
+        let texts: Vec<String> = u[0].lines.iter().map(LineDef::range_text).collect();
+        assert_eq!(texts, ["+10 to Dexterity", "+10 to Strength"]);
+    }
 
     #[test]
     fn the_current_variants_mods_after_the_implicits_are_read() {
