@@ -4,6 +4,7 @@
 mod backtest;
 mod campaign;
 mod check;
+mod compare;
 mod config_file;
 mod craft_data;
 mod exceptional_scan;
@@ -652,6 +653,81 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// For agents: the build and named variants of it, worked out side by
+    /// side by Path of Building, on a scratch copy (the build, its plan and
+    /// the kept rotations are never written; nothing to clean up). Each
+    /// variant is a list of pob-edit changes, and optionally its own
+    /// rotation steps and settings; each starts from the base. Reports PoB
+    /// output stats (default: the headline DPS, Life, EnergyShield,
+    /// TotalEHP) and the rotation's DPS, single target and pack, with
+    /// deltas against the base. --variant 'trap=[{"kind":"add_gem",
+    /// "group":0,"name":"Poison Trap"}]', or a variant object: {"name":
+    /// "trap","changes":[...],"steps":["Poison Trap","Viper Strike"],
+    /// "filler":"..","filler_unpoisoned":"..","wait":false,"pack":5,
+    /// "no_triggers":false,"serpent_targets":"all"}. Exits 1 if a variant
+    /// failed (its error is in the output; the others still run).
+    Compare {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The skill PoB's numbers are for (default: the config's
+        /// pob_skill, else the build's own main skill).
+        #[arg(long, value_name = "NAME")]
+        skill: Option<String>,
+        /// A variant: NAME=JSON, the JSON a list of changes or a variant
+        /// object (repeat for each).
+        #[arg(long, value_name = "NAME=JSON")]
+        variant: Vec<String>,
+        /// A JSON file with a list of variant objects (or {"variants":
+        /// [...]}); `-` reads standard input. Runs before any --variant.
+        #[arg(long, value_name = "PATH")]
+        variants: Option<PathBuf>,
+        /// A PoB output key to report (repeat; e.g. TotalEHP, FireResist,
+        /// PoisonDPS, Minion.TotalDPS). Default: Life, EnergyShield,
+        /// TotalEHP (the headline DPS is always reported, as `dps`).
+        #[arg(long, value_name = "KEY")]
+        stat: Vec<String>,
+        /// Every number PoB has too (in --json; the table adds every stat
+        /// a variant changed). The way to find a stat's key.
+        #[arg(long)]
+        all_stats: bool,
+        /// The base rotation's steps, as `rotation --step` (default: the
+        /// build's kept rotation; none kept: stats only).
+        #[arg(long, value_name = "STEP")]
+        step: Vec<String>,
+        /// Which of the build's kept rotations (default: the picked one).
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// As `rotation --filler`.
+        #[arg(long, value_name = "SKILL")]
+        filler: Option<String>,
+        /// As `rotation --filler-unpoisoned` (`none` for none).
+        #[arg(long, value_name = "SKILL")]
+        filler_unpoisoned: Option<String>,
+        /// Wait out cooldowns, using nothing meanwhile.
+        #[arg(long, conflicts_with_all = ["filler", "filler_unpoisoned"])]
+        wait: bool,
+        /// Enemies in the pack (1 to 50) for the rotation's pack DPS.
+        #[arg(long, value_name = "N")]
+        pack: Option<u32>,
+        /// As `rotation --no-triggers`.
+        #[arg(long)]
+        no_triggers: bool,
+        /// As `rotation --serpent-targets`.
+        #[arg(long, value_name = "N|all")]
+        serpent_targets: Option<String>,
+        /// Only PoB's stats: leave the rotation out (quicker).
+        #[arg(long, conflicts_with_all = ["step", "name"])]
+        no_rotation: bool,
+        /// The base is the build as saved: its plan (edits not saved,
+        /// which every window and this command otherwise include) left out.
+        #[arg(long)]
+        saved: bool,
+        /// Print the answer as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// The app's own copy of Path of Building: fetches PoB's newest
     /// release from its GitHub, checks it by running it, and uses it from
     /// then on (the version before is kept).
@@ -1224,6 +1300,50 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 json,
             })?;
             Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Compare {
+            file,
+            skill,
+            variant,
+            variants,
+            stat,
+            all_stats,
+            step,
+            name,
+            filler,
+            filler_unpoisoned,
+            wait,
+            pack,
+            no_triggers,
+            serpent_targets,
+            no_rotation,
+            saved,
+            json,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            compare::run(compare::Request {
+                config,
+                cache_dir: paths.cache_dir.clone(),
+                file,
+                skill,
+                variants: variant,
+                variants_file: variants,
+                stats: stat,
+                all_stats,
+                steps: step,
+                name,
+                overrides: rotation::Overrides {
+                    filler,
+                    filler_unpoisoned,
+                    wait,
+                    pack,
+                    no_triggers,
+                    serpent_targets,
+                },
+                no_rotation,
+                saved,
+                json,
+            })
         }
         Some(Command::PobUpdate { now, back }) => {
             let config = load_config(&config_path)?.config;

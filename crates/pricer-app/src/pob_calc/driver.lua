@@ -2109,6 +2109,46 @@ function ops.stats(req)
 	})
 end
 
+-- A number JSON can carry: PoB's output holds math.huge now and then (an
+-- EHP nothing can get through) and NaN after a 0/0, and neither is JSON.
+local function json_number(v)
+	if type(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge then return nil end
+	return v
+end
+
+-- PoB's raw numbers (calcsTab.mainOutput, what the sidebar is drawn from)
+-- by their keys, for the skill `main`: for `compare`, which agents use to
+-- weigh build variants against each other. Raw keys rather than the
+-- sidebar's text so the caller can work out deltas without parsing PoB's
+-- formatting. A dotted key walks into PoB's nested tables
+-- (`Minion.TotalDPS`, `MainHand.Accuracy`). `all`: every top-level number
+-- and flag (an agent's way to find the key it wants, or to see everything
+-- an edit moved). A key PoB doesn't have is left out of the answer, not an
+-- error: a variant may well lack a stat its base had (a minion's).
+function ops.output(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local out = b.calcsTab.mainOutput or {}
+	-- An object even when empty (dkjson would write an empty table as []).
+	local values = setmetatable({}, { __jsontype = "object" })
+	if req.all then
+		for k, v in pairs(out) do
+			if type(k) == "string" then
+				if type(v) == "boolean" then values[k] = v else values[k] = json_number(v) end
+			end
+		end
+	end
+	for _, key in ipairs(type(req.keys) == "table" and req.keys or {}) do
+		local v = out
+		for part in tostring(key):gmatch("[^%.]+") do
+			if type(v) ~= "table" then v = nil break end
+			v = v[part]
+		end
+		if type(v) == "boolean" then values[key] = v else values[key] = json_number(v) end
+	end
+	return build_facts(b, { ok = true, values = values })
+end
+
 -- A breakdown control's sections, as PoB lays them out: text lines, and
 -- tables with the columns some row has text in.
 local function breakdown_sections(control)

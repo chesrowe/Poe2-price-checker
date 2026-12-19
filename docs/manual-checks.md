@@ -1127,6 +1127,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the rotation uses, and its order matches `poe2-pricer gems --by
       RotationDPS`.
 
+### `compare` (command line, for agents)
+
+- [x] (Linux, a clone of PoB's source, 2026-12-19) Ignored test
+      `variants_on_a_copy_of_pobs_source_leave_nothing_behind`: a variant's
+      edits show, the next starts from the base, nothing is written (build,
+      plan, backup). By hand: a plan on the build is included (and left as
+      it was), `--saved` leaves it out, `--variants -` reads stdin.
+- [ ] On Ches's PC, his build: a variant's rotation DPS matches what
+      `pob-edit` on a copy, then `rotation` on that copy, gave before.
+
 ### Configuration window (PoB's Configuration tab)
 
 - [ ] (Harness, `pob_config`) On the fixture build with a plan open:

@@ -24,6 +24,8 @@ serde.workspace = true
 sha1.workspace = true
 serde_json.workspace = true
 image-webp.workspace = true
+# `compare`'s scratch copy of the build, removed when it ends.
+tempfile.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -43,7 +45,6 @@ embed-resource.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-log = "0.2"
 wiremock.workspace = true

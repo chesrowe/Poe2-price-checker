@@ -949,6 +949,25 @@ the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--pack 5`; `--serpent-targets 3` (or `all`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
 
+**Comparing build variants (command line, for agents):** `poe2-pricer
+compare` works out the build and named variants of it side by side, each a
+list of `pob-edit` changes (and, if it needs one, its own rotation steps),
+each starting from the build as it is (its plan included; `--saved` leaves
+the plan out). PoB runs them on a scratch copy in a temporary folder, so
+the build, its plan, the kept rotations and the backups folder are never
+touched, and there's nothing to clean up. It prints PoB's stats (the
+headline DPS, Life, EnergyShield, TotalEHP; any of PoB's output keys with
+`--stat`, every one with `--all-stats`) and the rotation's DPS, single
+target and pack (`--pack 5`), with each variant's change against the base;
+`--json` for the same as JSON. For example: `poe2-pricer compare --pack 5
+--variant 'lvl50=[{"kind":"level","level":50}]' --variant
+'trap={"changes":[{"kind":"add_gem","group":0,"name":"Poison Trap"}],"steps":["Poison
+Trap","Viper Strike","Viper's Bite"]}'`, or `--variants variants.json` (`-`
+for standard input) with a list of `{"name", "changes", "steps", "filler",
+"filler_unpoisoned", "wait", "pack", "no_triggers", "serpent_targets"}`.
+A variant that fails (a change PoB refuses) says why; the rest still run,
+and the command exits 1.
+
 **Configuration (PoB's Configuration tab):** "Configuration (PoB)" in the
 menu button's list or the tray opens Path of Building's Configuration
 for the character you're playing: every option PoB shows for your build
