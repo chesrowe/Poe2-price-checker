@@ -5434,9 +5434,17 @@ rotation_numbers_of = function(env, out)
 			-- (PoB combines no hand's into the whole): read globally it
 			-- was missing, and the fan counted one knife (found on
 			-- Ches's PC, 2026-12-19: 126 a use, one knife's hit).
-			local hands = num(out.ProjectileCount)
-				or num(out.MainHand and out.MainHand.ProjectileCount)
-				or num(out.OffHand and out.OffHand.ProjectileCount)
+			-- Not found there either on Ches's PC (the knives still
+			-- counted one), so the count is also worked out as PoB's
+			-- CalcOffence does it (ProjectileCount BASE x MORE; the gem's
+			-- base_number_of_projectiles maps to BASE, less 1), and the
+			-- most of these is taken.
+			local worked = mods:Sum("BASE", cfg, "ProjectileCount") * mods:More(cfg, "ProjectileCount")
+			local hands = math.max(num(out.ProjectileCount) or 0,
+				num(out.MainHand and out.MainHand.ProjectileCount) or 0,
+				num(out.OffHand and out.OffHand.ProjectileCount) or 0,
+				num(worked) or 0)
+			if hands <= 0 then hands = nil end
 			shotgun = mods:Override(cfg, "ImpaleProjectilesOnTarget") or hands or 1
 			shotgun = math.max(shotgun, 1)
 			if facts.hit then facts.hit = facts.hit * shotgun end
