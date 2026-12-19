@@ -192,7 +192,14 @@ pub struct Pricer {
     /// The Trader's GGG sign-in goes to a stand-in too: only for tests
     /// ([`Self::with_sign_in_anywhere`]).
     sign_in_anywhere: bool,
+    /// Where listings this pricer fetched for rares are kept for the
+    /// backtest (`<cache>/backtest/observed`), or `None` (tests, stand-ins).
+    observed: Option<std::path::PathBuf>,
 }
+
+/// The most the observed listings file may grow to: past it, nothing more
+/// is added (a backtest needs thousands of listings, not an endless log).
+const OBSERVED_MAX_BYTES: u64 = 50 * 1024 * 1024;
 
 impl Pricer {
     /// A pricer with the config's contact, league and search settings,
@@ -217,6 +224,9 @@ impl Pricer {
             live_base: trade::BASE_URL.to_owned(),
             trader_mods: Mutex::new(None),
             sign_in_anywhere: false,
+            // Only listings from the real site are worth a backtest.
+            observed: is_real(&endpoints.trade)
+                .then(|| cache_dir.join("backtest").join("observed")),
         })
     }
 
@@ -614,6 +624,7 @@ impl Pricer {
                 relaxed: !dropped.is_empty(),
             },
         );
+        self.observe(league, &plan, &results, rates.as_ref());
         let base =
             pricer_core::base::verdict(&plan, &summary, rates.as_ref(), self.config.good_base_min);
         Ok(TradeQuote {
@@ -628,6 +639,73 @@ impl Pricer {
             widened,
             note,
         })
+    }
+
+    /// Keeps the rare listings a check fetched, for the backtest
+    /// (`poe2-pricer backtest run --sample <cache>/backtest/observed`): a
+    /// sample that grows from the user's own checks and costs the trade
+    /// site nothing more. The site penalised a collector that fetched more
+    /// than about 20 times in a few minutes (2026-12-19), so this passive
+    /// way is the only one with no risk to the user's limits. Best effort:
+    /// a failure to write is logged and the check goes on.
+    fn observe(
+        &self,
+        league: &str,
+        plan: &QueryPlan,
+        results: &[FetchResult],
+        rates: Option<&Rates>,
+    ) {
+        let Some(dir) = &self.observed else { return };
+        let Some(category) = plan.category.as_deref() else {
+            return;
+        };
+        let rares: Vec<&FetchResult> = results
+            .iter()
+            .filter(|r| r.item.rarity.as_deref() == Some("Rare") && r.listing.price.is_some())
+            .collect();
+        if rares.is_empty() {
+            return;
+        }
+        let write = || -> std::io::Result<()> {
+            std::fs::create_dir_all(dir)?;
+            let path = dir.join(pricer_core::backtest::OBSERVED_FILE);
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() > OBSERVED_MAX_BYTES) {
+                return Ok(());
+            }
+            let mut text = String::new();
+            for r in rares {
+                let entry = pricer_core::backtest::Entry {
+                    category: category.to_owned(),
+                    result: (*r).clone(),
+                };
+                text.push_str(&serde_json::to_string(&entry)?);
+                text.push('\n');
+            }
+            use std::io::Write as _;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)?
+                .write_all(text.as_bytes())?;
+            // The latest rates and time: a replay converts every price with
+            // them (rates move slowly against a sample's spread of prices).
+            let meta = pricer_core::backtest::Sample {
+                league: league.to_owned(),
+                taken_at: SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs()),
+                rates: rates.cloned(),
+                entries: Vec::new(),
+                done: Vec::new(),
+            };
+            std::fs::write(
+                dir.join(pricer_core::backtest::SAMPLE_FILE),
+                serde_json::to_vec(&meta)?,
+            )
+        };
+        if let Err(e) = write() {
+            tracing::warn!(error = %e, "could not keep the listings for the backtest");
+        }
     }
 
     /// The bulk exchange's offers for a stackable: one request, sent only

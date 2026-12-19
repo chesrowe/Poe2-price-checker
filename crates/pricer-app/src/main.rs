@@ -71,8 +71,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum BacktestAction {
-    /// Take a sample of rare listings into a folder (about 55 searches and
-    /// 330 fetches, slowly paced: some 50 minutes). Run again to carry on.
+    /// Take a sample of rare listings into a folder: per category, ten
+    /// listings in each of 18 price brackets, one search and one fetch a
+    /// minute (about 3 hours for the default 11 categories). Run again to
+    /// carry on. The overlay also keeps every rare listing its own checks
+    /// fetch in `<cache>/backtest/observed`, a sample `run` reads too.
     Collect {
         /// The folder for the sample.
         #[arg(long)]
@@ -81,8 +84,8 @@ enum BacktestAction {
         /// the meta's weapons).
         #[arg(long, value_delimiter = ',')]
         categories: Vec<String>,
-        /// Listings kept a category and price bracket (at most 100).
-        #[arg(long, default_value_t = 60)]
+        /// Listings kept a category and price bracket (at most 10: one fetch).
+        #[arg(long, default_value_t = 10)]
         per_bracket: usize,
         /// Trade league (default: the config's, else the current challenge league).
         #[arg(long)]
@@ -731,7 +734,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         &paths.cache_dir,
                         &out,
                         &categories,
-                        per_bracket.min(100),
+                        per_bracket.min(10),
                         league,
                     )?;
                 }

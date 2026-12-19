@@ -66,6 +66,38 @@ pub struct Sample {
     pub done: Vec<String>,
 }
 
+/// A sample folder's files: the sample (or, for observed listings, only
+/// its league, time and rates), and listings kept one a line by the
+/// overlay's own checks (`Pricer::observe`).
+pub const SAMPLE_FILE: &str = "sample.json";
+pub const OBSERVED_FILE: &str = "observed.jsonl";
+
+impl Sample {
+    /// Adds listings kept one a line (`observed.jsonl`), each once: a
+    /// listing seen by several checks, or seen again after a change of
+    /// price, counts once, at its latest.
+    pub fn add_lines(&mut self, text: &str) {
+        let mut at: HashMap<String, usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.result.id.clone(), i))
+            .collect();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let Ok(entry) = serde_json::from_str::<Entry>(line) else {
+                continue;
+            };
+            match at.get(&entry.result.id) {
+                Some(&i) => self.entries[i] = entry,
+                None => {
+                    at.insert(entry.result.id.clone(), self.entries.len());
+                    self.entries.push(entry);
+                }
+            }
+        }
+    }
+}
+
 /// One listing of the sample, with the trade category it was searched as
 /// (the fetch answer doesn't say the item's class).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -870,6 +902,25 @@ mod tests {
         let back: Sample = serde_json::from_str(&text).unwrap();
         assert_eq!(back.entries[0].result, sample.entries[0].result);
         assert_eq!(back.rates, sample.rates);
+    }
+
+    #[test]
+    fn observed_lines_count_each_listing_once_at_its_latest() {
+        let line = |e: &Entry| serde_json::to_string(e).unwrap();
+        let text = [
+            line(&gloves("a", "A#1", 5.0, 80, 15)),
+            "not json".to_owned(),
+            line(&gloves("b", "B#1", 6.0, 80, 15)),
+            line(&gloves("a", "A#1", 4.0, 80, 15)),
+        ]
+        .join("\n");
+        let mut s = sample(Vec::new());
+        s.add_lines(&text);
+        assert_eq!(s.entries.len(), 2);
+        assert_eq!(
+            s.entries[0].result.listing.price.as_ref().unwrap().amount,
+            4.0
+        );
     }
 
     #[test]

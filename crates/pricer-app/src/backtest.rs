@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use pricer_core::Config;
-use pricer_core::backtest::{self, Entry, Mode, Outcome, Sample};
+use pricer_core::backtest::{self, Entry, Mode, OBSERVED_FILE, Outcome, SAMPLE_FILE, Sample};
 use pricer_core::trade::{
     Choice, Filters, Group, Num, PriceFilter, Query, Sort, StatGroup, StatGroupKind, TradeFilters,
     TradeRequest, TradeStatList, TypeFilters,
@@ -48,34 +48,48 @@ pub const CATEGORIES: &[&str] = &[
     "weapon.warstaff",
 ];
 
-/// Price brackets, in exalted orbs (the site's default price unit): a
-/// search sorted by price returns only its cheapest hundred, so one search
-/// a category would sample nothing but the cheapest rares. A search a
-/// bracket spreads the sample over every price level.
+/// Price brackets, in exalted orbs (the site's default price unit), each
+/// half again the last: a search sorted by price returns its cheapest
+/// listings, and most sit at a round floor price, so wide brackets gave a
+/// sample priced at 1, 2, 8, 30 and 120 ex and nothing between (the first
+/// run, 2026-12-19). Narrow brackets, ten listings each, spread the sample
+/// evenly over every price level instead.
 const BRACKETS: &[(Option<f64>, Option<f64>)] = &[
-    (None, Some(2.0)),
-    (Some(2.0), Some(8.0)),
-    (Some(8.0), Some(30.0)),
-    (Some(30.0), Some(120.0)),
-    (Some(120.0), None),
+    (None, Some(1.5)),
+    (Some(1.5), Some(2.0)),
+    (Some(2.0), Some(3.0)),
+    (Some(3.0), Some(4.0)),
+    (Some(4.0), Some(6.0)),
+    (Some(6.0), Some(8.0)),
+    (Some(8.0), Some(12.0)),
+    (Some(12.0), Some(16.0)),
+    (Some(16.0), Some(24.0)),
+    (Some(24.0), Some(32.0)),
+    (Some(32.0), Some(48.0)),
+    (Some(48.0), Some(64.0)),
+    (Some(64.0), Some(96.0)),
+    (Some(96.0), Some(128.0)),
+    (Some(128.0), Some(200.0)),
+    (Some(200.0), Some(300.0)),
+    (Some(300.0), Some(500.0)),
+    (Some(500.0), None),
 ];
 
-/// Pauses after each request, on top of the limiter's: the collector is
-/// never in a hurry, and the user's overlay shares the same limits.
-///
-/// Why this slow: GGG's fetch policy (as reported 2026-12-19) is 12 per
-/// 4 s, 16 per 12 s, 50 per 300 s (a 5-minute penalty) and 1000 per 6 h;
-/// search is 5 per 10 s, 15 per 60 s, 30 per 300 s (a 30-minute penalty)
-/// and 600 per 6 h. The first run fetched every 2 s, 150 per 300 s, and
-/// got a 429 (a 10-minute block) after about 20 fetches. One fetch every
-/// 7 s is about 43 per 300 s and a search every 15 s 20 per 300 s, leaving
-/// room for the overlay's own checks, which share the same limits.
-const SEARCH_PAUSE: Duration = Duration::from_secs(15);
-const FETCH_PAUSE: Duration = Duration::from_secs(7);
+/// Pauses after each request, on top of the limiter's. GGG publishes, for
+/// fetches, 12 per 4 s, 16 per 12 s, 50 per 300 s and 1000 per 6 h; for
+/// searches 5 per 10 s, 15 per 60 s, 30 per 300 s and 600 per 6 h
+/// (2026-12-19). Yet two runs, fetching every 2 s and then every 6 s, were
+/// each blocked for 10 minutes (a 429 without limit headers, a penalty
+/// none of those rules has) after 20 to 25 fetches in a few minutes, with
+/// every published rule at half or less. Something unpublished counts
+/// fetches over a few minutes. So the collector now sends one search and
+/// one fetch a minute, a quarter of what tripped it, and stops at the
+/// first block. The user's overlay shares the same limits.
+const SEARCH_PAUSE: Duration = Duration::from_secs(30);
+const FETCH_PAUSE: Duration = Duration::from_secs(30);
 /// The longest the collector waits for its limiter before giving up.
 const LONGEST_WAIT: Duration = Duration::from_secs(600);
 
-const SAMPLE_FILE: &str = "sample.json";
 const STATS_FILE: &str = "stats.json";
 
 /// Takes a sample into `out`: per category and price bracket, the cheapest
@@ -250,11 +264,16 @@ fn save(path: &Path, sample: &Sample) -> Result<()> {
 /// `outcomes` (optional) gets every replayed check as JSON lines.
 pub fn run(config: &Config, dir: &Path, outcomes: Option<&Path>) -> Result<()> {
     let path = dir.join(SAMPLE_FILE);
-    let sample: Sample = serde_json::from_str(
+    let mut sample: Sample = serde_json::from_str(
         &std::fs::read_to_string(&path)
             .with_context(|| format!("can't read {}", path.display()))?,
     )
     .with_context(|| format!("can't read {}", path.display()))?;
+    // Listings the overlay kept from its own checks, when this is that
+    // folder (or a collected sample they were copied beside).
+    if let Ok(text) = std::fs::read_to_string(dir.join(OBSERVED_FILE)) {
+        sample.add_lines(&text);
+    }
     let stats = std::fs::read_to_string(dir.join(STATS_FILE))
         .ok()
         .and_then(|t| TradeStatList::from_json(&t).ok());
