@@ -5430,15 +5430,13 @@ rotation_numbers_of = function(env, out)
 		local no_hit = mods:Flag(cfg, "NoHitDamage")
 		local shotgun = 1
 		if mods:Flag(cfg, "ProjectilesCanShotgun") then
-			-- An attack's ProjectileCount is in each hand's output only
-			-- (PoB combines no hand's into the whole): read globally it
-			-- was missing, and the fan counted one knife (found on
-			-- Ches's PC, 2026-12-19: 126 a use, one knife's hit).
-			-- Not found there either on Ches's PC (the knives still
-			-- counted one), so the count is also worked out as PoB's
-			-- CalcOffence does it (ProjectileCount BASE x MORE; the gem's
-			-- base_number_of_projectiles maps to BASE, less 1), and the
-			-- most of these is taken.
+			-- PoB-PoE2 0.26 leaves this attack's ProjectileCount out of the
+			-- outputs the driver is given (neither the whole's nor either
+			-- hand's has it: checked on Ches's PC, 2026-12-19, where the fan
+			-- counted one knife), so it is worked out as CalcOffence does it
+			-- (ProjectileCount BASE x MORE; the gem's base_number_of_projectiles
+			-- maps to BASE, less 1). An output that does have it, in a later
+			-- PoB, is taken if it is more.
 			local worked = mods:Sum("BASE", cfg, "ProjectileCount") * mods:More(cfg, "ProjectileCount")
 			local hands = math.max(num(out.ProjectileCount) or 0,
 				num(out.MainHand and out.MainHand.ProjectileCount) or 0,
