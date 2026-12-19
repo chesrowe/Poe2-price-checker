@@ -5411,6 +5411,43 @@ rotation_numbers_of = function(env, out)
 		local threshold = num(out.EnemyAilmentThreshold)
 		if share > 0 and threshold then facts.serpent_threshold = share / 100 * threshold end
 	end)
+	-- Impale (patches/impale.lua; PoB-PoE2 has none of its own). A skill
+	-- that Impales: each hit that lands Impales the "X times" its gem
+	-- says, or by its chance to Impale (the tree's), whichever is more;
+	-- each stores 30% of the hit's physical damage before mitigation
+	-- (PoB's own average, crits counted) times the Impale magnitude
+	-- (ImpaleEffect: the gem's "more", the build's "increased"). A
+	-- projectile skill that can shotgun (Ethereal Knives' fan) lands that
+	-- on one enemy for every projectile that hits it: all of them unless
+	-- the Configuration says fewer; its hit damage counts each too. A
+	-- stat set that "does not Hit" (the Stealth throw) deals no hit
+	-- damage, but Impales as though it hit. Any other attack hit
+	-- Extracts Impales (rotation.rs).
+	pcall(function()
+		local no_hit = mods:Flag(cfg, "NoHitDamage")
+		local shotgun = 1
+		if mods:Flag(cfg, "ProjectilesCanShotgun") then
+			shotgun = mods:Override(cfg, "ImpaleProjectilesOnTarget") or num(out.ProjectileCount) or 1
+			shotgun = math.max(shotgun, 1)
+			if facts.hit then facts.hit = facts.hit * shotgun end
+		end
+		if no_hit then facts.hit = 0 end
+		local times = mods:Sum("BASE", cfg, "ImpaleTimesOnHit")
+		local chance = math.min(mods:Sum("BASE", cfg, "ImpaleChance"), 100) / 100
+		local per_hit = math.max(times, chance)
+		local phys = num(out.PhysicalStoredCombinedAvg)
+		if per_hit > 0 and phys and phys > 0 then
+			local landed = (num(out.HitChance) or 100) / 100
+			facts.impales = {
+				per_use = per_hit * shotgun * landed,
+				magnitude = 0.3 * phys * calcLib.mod(mods, cfg, "ImpaleEffect"),
+				spectral = mods:Flag(cfg, "SpectralImpale") or false,
+			}
+		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
+			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit] then
+			facts.attack_hit = true
+		end
+	end)
 	-- Glory (patches/glory.lua): what the skill needs and builds, and what
 	-- one use does that builds Glory, for the rotation to play out.
 	local glory = patch_fn("glory", "rotation_facts")

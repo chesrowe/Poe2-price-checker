@@ -831,7 +831,15 @@ least 10% of the enemy's Ailment Threshold, as PoB has it for the
 enemy's level) lures its serpent: PoB's "Serpent" part of the skill,
 hitting twice (as it emerges and as its jaws shut), each hit leaving a
 Necrotic Poison, on the whole pack unless "Viper's Bite's serpent
-reaches" says fewer. A Viper's Bite step itself is its "Strike" part. It shows
+reaches" says fewer. A Viper's Bite step itself is its "Strike" part. Impale, as
+PoE2 has it (PoB has none): a skill that Impales (Ethereal Knives: every
+knife that hits, all of the fan unless "Projectiles hitting one enemy"
+says fewer) leaves Impales storing 30% of its hit's physical damage
+(times its Impale magnitude), at most 20 on an enemy; each later attack
+hit that can't Impale Extracts the strongest for that damage (counted to
+the Impaling skill). Spectral Impales (Ethereal Knives from Stealth, its
+"Stealth" part) explode for 60% on the pack too, and an Impale Extracted
+from a Poisoned enemy erupts for 20% on the pack. It shows
 the DPS once ailments have built up, the first cycle's, each step's hit
 and ailment DPS and uses per cycle, and each skill used alone for
 comparison. A step can be used several times in a row, or marked

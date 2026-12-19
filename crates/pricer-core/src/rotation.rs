@@ -1137,7 +1137,47 @@ pub struct StepNumbers {
     /// enemy's level). None: any poison turned lures it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serpent_threshold: Option<f64>,
+    /// The Impales one use leaves on each enemy it reaches (Ethereal
+    /// Knives, Impaling Blade...). PoB-PoE2 0.26 has no Impale of its own
+    /// (its code is PoE1's, turned off): the driver works these out from
+    /// the skill's stats and the hit's physical damage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impales: Option<ImpaleNumbers>,
+    /// An attack hit that can Extract Impales: "Attack Hits against
+    /// Impaled targets Extract" one each, "Hits that can inflict Impale
+    /// cannot Extract it" (so never a step with `impales`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub attack_hit: bool,
 }
+
+/// The Impales one use of a skill leaves on an enemy.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImpaleNumbers {
+    /// How many land on each enemy reached, on average (every knife that
+    /// hits, times the Impales a hit inflicts, chance counted).
+    pub per_use: f64,
+    /// Each one's stored damage: 30% of the Impaling hit's physical damage
+    /// before mitigation, times the skill's Impale magnitude (Ethereal
+    /// Knives: 100% more).
+    pub magnitude: f64,
+    /// Spectral Impales (Ethereal Knives from Stealth): Extracting one
+    /// adds its damage as Chaos and "causes an explosion dealing
+    /// unscalable Chaos damage equal to 60% of the stored damage to the
+    /// target and all other targets within 1.5 metres".
+    pub spectral: bool,
+}
+
+/// The most Impales an enemy can have at once (the game's default; PoB's
+/// `ImpaleMaximumStacks`).
+pub const IMPALE_LIMIT: f64 = 20.0;
+/// A Spectral Impale's explosion, as a share of its stored damage (PoB's
+/// `SpectralImpaleAoEDamagePercentage`).
+pub const SPECTRAL_EXPLOSION: f64 = 0.6;
+/// Extracting an Impale from a Poisoned enemy erupts for this share of
+/// its stored damage on it and every enemy within 1.5 m (PoB's
+/// `PoisonImpaleAoEDamagePercentage`).
+pub const POISON_ERUPTION: f64 = 0.2;
 
 /// PoB's answer for one step: its numbers for each variant asked.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1384,10 +1424,23 @@ struct Instance {
     gas: bool,
 }
 
+/// Impales on an enemy, by the step that inflicted them.
+#[derive(Debug, Clone)]
+struct Impale {
+    /// How many (averages make fractions).
+    weight: f64,
+    magnitude: f64,
+    spectral: bool,
+    source: usize,
+}
+
 /// The target: its ailments, and the limit on each kind.
 #[derive(Default)]
 struct Target {
     on: Vec<Instance>,
+    /// Its Impales, the strongest first. They're taken as lasting until
+    /// Extracted: the game's text gives Impale no duration of its own.
+    impales: Vec<Impale>,
     limits: BTreeMap<String, f64>,
     /// Damage dealt, by source step and by ailment name.
     by_step: Vec<f64>,
@@ -1610,6 +1663,49 @@ impl Target {
         1.0 - missed
     }
 
+    /// A use leaves its Impales; past [`IMPALE_LIMIT`] the weakest go.
+    fn impale(&mut self, n: &ImpaleNumbers, source: usize) {
+        if n.per_use <= 1e-12 || n.magnitude <= 0.0 {
+            return;
+        }
+        self.impales.push(Impale {
+            weight: n.per_use,
+            magnitude: n.magnitude,
+            spectral: n.spectral,
+            source,
+        });
+        self.impales
+            .sort_by(|a, b| b.magnitude.total_cmp(&a.magnitude));
+        let mut room = IMPALE_LIMIT;
+        for i in &mut self.impales {
+            i.weight = i.weight.min(room);
+            room -= i.weight;
+        }
+        self.impales.retain(|i| i.weight > 1e-12);
+    }
+
+    /// `hits` attack hits Extract one Impale each, the strongest first
+    /// ("Each extraction removes one, prioritizing stronger ones"): what
+    /// came off, as Impales of the weight taken.
+    fn extract(&mut self, hits: f64) -> Vec<Impale> {
+        let mut left = hits;
+        let mut out = Vec::new();
+        for i in &mut self.impales {
+            if left <= 1e-12 {
+                break;
+            }
+            let take = i.weight.min(left);
+            left -= take;
+            i.weight -= take;
+            out.push(Impale {
+                weight: take,
+                ..i.clone()
+            });
+        }
+        self.impales.retain(|i| i.weight > 1e-12);
+        out
+    }
+
     /// The target's regular poisons become Necrotic, refreshed. Returns
     /// the damage those turned have still to deal (each at one
     /// application's rate, as a Necrotic one counts: [`Target::rates`],
@@ -1823,6 +1919,50 @@ impl Play<'_> {
         }
     }
 
+    /// A use of step `i` (numbers `n`) on the first `reach` enemies: it
+    /// leaves its Impales on each, or, an attack hit that can't Impale,
+    /// Extracts one from each ("Hits that can inflict Impale cannot
+    /// Extract it"). One hit a use: a dual wielding strike's second hand
+    /// isn't counted. An Extracted Impale's stored damage is dealt to its
+    /// enemy, and is counted to the step that Impaled (what the Impale is
+    /// worth is that skill's), as hit damage: it is added to the
+    /// Extracting hit. A Spectral one explodes for 60% of it on that enemy
+    /// and every other one in reach of 1.5 m; on a Poisoned enemy every
+    /// Extraction erupts for 20% the same way. The pack is taken as
+    /// standing within those 1.5 m, as for the serpent. The stored damage
+    /// is "unscalable" and counted as it is: the enemy's armour and
+    /// resistances aren't taken off.
+    fn impale_or_extract(&mut self, i: usize, n: &StepNumbers, reach: usize, now: f64) {
+        if let Some(imp) = &n.impales {
+            for e in &mut self.enemies[..reach] {
+                e.impale(imp, i);
+            }
+            return;
+        }
+        if !n.attack_hit {
+            return;
+        }
+        let pack = self.enemies.len();
+        for k in 0..reach {
+            let poisoned = self.enemies[k].poisoned(now);
+            for got in self.enemies[k].extract(1.0) {
+                let own = got.magnitude * got.weight;
+                let mut splash = 0.0;
+                if got.spectral {
+                    splash += SPECTRAL_EXPLOSION * own;
+                }
+                if poisoned {
+                    splash += POISON_ERUPTION * own;
+                }
+                // The main target takes its own Impale's damage when it is
+                // the one Extracted from, and every splash.
+                let main = if k == 0 { own } else { 0.0 } + splash;
+                self.hits[got.source] += main;
+                self.pack_hits[got.source] += own + splash * pack as f64;
+            }
+        }
+    }
+
     fn ready_at(&self, i: usize) -> f64 {
         self.ready
             .get(&step_key(&self.steps[i]))
@@ -1931,6 +2071,7 @@ impl Play<'_> {
                 }
             }
         }
+        self.impale_or_extract(i, n, reach, now);
         self.spend_and_build_glory(i, n, reach, now);
         // Only the last 8 seconds' uses count (a long play-out would keep
         // thousands otherwise).
@@ -2463,6 +2604,7 @@ pub fn simulate_fillers(
         if !step.free
             && n.hit.unwrap_or(0.0) <= 0.0
             && n.ailments.is_empty()
+            && n.impales.is_none()
             && n.cooldown.is_none()
         {
             result.notes.push(format!(
@@ -2545,6 +2687,8 @@ mod tests {
             glory: None,
             empowers: None,
             serpent_threshold: None,
+            impales: None,
+            attack_hit: false,
         }
     }
 
@@ -4033,5 +4177,125 @@ mod tests {
             ..rot
         };
         assert!(off.played_with(&build).triggered.is_empty());
+    }
+
+    /// Ethereal Knives' Impales: an attack step that leaves 3 Impales of
+    /// 30 each per use, then a step whose attack hit Extracts one (Viper's
+    /// Bite): 30 a Bite, counted to the knives. PoB-PoE2 0.26 has no
+    /// Impale at all (Ches's 6 Impale nodes counted 0, 2026-12-17).
+    #[test]
+    fn an_attack_hit_extracts_one_impale_a_hit() {
+        let knives = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 3.0,
+                magnitude: 30.0,
+                spectral: false,
+            }),
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let bite = StepNumbers {
+            attack_hit: true,
+            ..numbers(1.0, 10.0, vec![])
+        };
+        let steps = [step("Ethereal Knives"), step("Viper's Bite")];
+        let r = sim(&steps, &[one(knives.clone()), one(bite.clone())], None).unwrap();
+        let k = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Ethereal"))
+            .unwrap();
+        // One Bite a 2 s cycle extracts one Impale of 30.
+        assert!(close(k.hit_dps, 30.0 / 2.0), "{}", k.hit_dps);
+        // Three Bites a cycle extract three, never more than were left.
+        let steps = [
+            step("Ethereal Knives"),
+            Step {
+                times: 5,
+                ..step("Viper's Bite")
+            },
+        ];
+        let r = sim(&steps, &[one(knives.clone()), one(bite)], None).unwrap();
+        let k = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Ethereal"))
+            .unwrap();
+        assert!(close(k.hit_dps, 90.0 / 6.0), "{}", k.hit_dps);
+        // A hit that can Impale can't Extract: knives alone deal nothing.
+        let r = sim(&[step("Ethereal Knives")], &[one(knives)], None).unwrap();
+        assert!(close(r.dps, 0.0), "{}", r.dps);
+    }
+
+    /// At most 20 Impales on an enemy; each Extraction takes the strongest.
+    #[test]
+    fn impales_stop_at_twenty_and_the_strongest_goes_first() {
+        let mut t = Target::default();
+        t.impale(
+            &ImpaleNumbers {
+                per_use: 15.0,
+                magnitude: 10.0,
+                spectral: false,
+            },
+            0,
+        );
+        t.impale(
+            &ImpaleNumbers {
+                per_use: 15.0,
+                magnitude: 50.0,
+                spectral: false,
+            },
+            1,
+        );
+        assert!(close(t.impales.iter().map(|i| i.weight).sum::<f64>(), 20.0));
+        let got = t.extract(1.0);
+        assert_eq!(got.len(), 1);
+        assert!(close(got[0].magnitude, 50.0) && got[0].source == 1);
+    }
+
+    /// Spectral Impales explode for 60% on the enemy and the pack; any
+    /// Impale Extracted from a Poisoned enemy erupts for 20% on them all.
+    #[test]
+    fn spectral_impales_explode_and_poisoned_ones_erupt_on_the_pack() {
+        let knives = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 1.0,
+                magnitude: 100.0,
+                spectral: true,
+            }),
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let bite = StepNumbers {
+            attack_hit: true,
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let steps = [step("Ethereal Knives"), step("Viper's Bite")];
+        let answers = [one(knives), one(bite)];
+        // One target: 100 + 60 a 2 s cycle.
+        let r = sim(&steps, &answers, None).unwrap();
+        assert!(close(r.dps, 160.0 / 2.0), "{}", r.dps);
+        // A pack of 3, the Bite on the main target: the explosion's 60 on
+        // each of the three.
+        let r = simulate(&steps, &answers, 2, None, 3).unwrap();
+        assert!(
+            close(r.pack_dps, (100.0 + 3.0 * 60.0) / 2.0),
+            "{}",
+            r.pack_dps
+        );
+        // Poisoned: the eruption adds 20 on each.
+        let poisoner = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 1.0,
+                magnitude: 100.0,
+                spectral: false,
+            }),
+            ..numbers(1.0, 0.0, vec![poison(1.0, 0.0001, 10.0, Some(1.0))])
+        };
+        let answers = [one(poisoner), answers[1].clone()];
+        let r = simulate(&steps, &answers, 2, None, 3).unwrap();
+        assert!(
+            close(r.pack_dps, (100.0 + 3.0 * 20.0) / 2.0 + 0.0001),
+            "{}",
+            r.pack_dps
+        );
     }
 }
