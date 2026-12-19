@@ -4527,6 +4527,14 @@ function ops.optimize(req)
 	-- worked out once per move made, not per try, so it costs a few
 	-- lookups beside a calculation's thousands. A field of W, not a
 	-- local: ops.optimize is near Lua's 200-locals limit (see long_fns).
+	-- A unique's text as PoB holds it (its mods at the variant PoB
+	-- picked): the move names the unique only, and the tooltip lists its
+	-- mods beside those of the item it replaces (the app has no text for
+	-- a unique by name). Nil if PoB can't write it.
+	function W.raw_of(item)
+		local ok, raw = pcall(function() return item:BuildRaw() end)
+		return ok and raw or nil
+	end
 	function W.item_lines(change, before_out, after_out)
 		local k = change and change.kind
 		if k ~= "add_item" and k ~= "edit_item" and k ~= "equip" then return nil end
@@ -4967,6 +4975,7 @@ function ops.optimize(req)
 				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name,
 					active = kept_up or nil }, best_out)
 			moves[#moves].price = tonumber(prices[unique_title(best.u)])
+			moves[#moves].item_text = W.raw_of(item)
 			spent[name] = moves[#moves].price or 0
 			if shortlist[name] then
 				for i, u in ipairs(shortlist[name]) do
@@ -6740,6 +6749,7 @@ function ops.optimize(req)
 			record("item", string.format("%s in %s", unique_title(u), name),
 				{ kind = "add_item", source = "unique", name = u.name, wear = true, slot = name }, out, true)
 			moves[#moves].price = tonumber(prices[unique_title(u)])
+			moves[#moves].item_text = W.raw_of(u.item)
 			spent[name] = moves[#moves].price or 0
 			locked[name] = true
 		end

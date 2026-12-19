@@ -2982,7 +2982,7 @@ fn row(
     // what's worn there too).
     let item = slot
         .and_then(|s| s.new.clone())
-        .or_else(|| pricer_core::inventory::change_item(&m.change));
+        .or_else(|| pricer_core::inventory::move_item(m));
     let worn = slot.and_then(|s| s.worn.as_ref());
     let slot_name = slot.map_or("", |s| s.place.slot);
     ui.horizontal_top(|ui| {

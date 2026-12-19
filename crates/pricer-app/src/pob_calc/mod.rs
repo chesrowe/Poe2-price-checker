@@ -3328,6 +3328,17 @@ mod tests {
         assert!(!items.is_empty(), "{:#?}", info.moves);
         for m in &items {
             assert!(!m.lines.is_empty(), "{m:?}");
+            // A unique's mods come with it (the change names it only).
+            if matches!(
+                &m.change,
+                Change::AddItem {
+                    item: pricer_core::pob::NewItem::Unique { .. },
+                    ..
+                }
+            ) {
+                let shown = pricer_core::inventory::move_item(m).unwrap();
+                assert!(!shown.mods.is_empty(), "{m:?}");
+            }
         }
         // Neither on a passive's move.
         for m in info.moves.iter().filter(|m| m.is_passive()) {

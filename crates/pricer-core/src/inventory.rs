@@ -208,7 +208,7 @@ pub fn slots(gear: Option<&ItemsInfo>, moves: &[Move]) -> Vec<Slot> {
         })
         .collect();
     for (at, m) in moves.iter().enumerate() {
-        let Some(new) = change_item(&m.change) else {
+        let Some(new) = move_item(m) else {
             continue;
         };
         let slot = match &m.change {
@@ -251,6 +251,19 @@ pub fn change_item(change: &Change) -> Option<Shown> {
         Change::Equip { item, .. } | Change::EditItem { item, .. } => Some(shown_text(item)),
         _ => None,
     }
+}
+
+/// The item a move puts on ([`change_item`]), with a unique's mods from
+/// the text PoB sent with the move (`item_text`): the change itself names
+/// the unique only.
+pub fn move_item(m: &Move) -> Option<Shown> {
+    let mut item = change_item(&m.change)?;
+    if item.mods.is_empty()
+        && let Some(text) = &m.item_text
+    {
+        item.mods = item_mods(text);
+    }
+    Some(item)
 }
 
 /// An item the search adds.
@@ -403,6 +416,7 @@ mod tests {
             listing: None,
             lines: Vec::new(),
             tip: Vec::new(),
+            item_text: None,
         }
     }
 
@@ -502,6 +516,7 @@ mod tests {
             listing: None,
             lines: Vec::new(),
             tip: Vec::new(),
+            item_text: None,
         };
         let s = slots(Some(&gear), &[edit(1)]);
         assert_eq!(s[0].move_at, Some(0));
@@ -595,5 +610,19 @@ mod tests {
         assert_eq!(item.name, "Andvarius");
         assert!(item.art.is_some());
         assert!(change_item(&Change::Dealloc { node: 1 }).is_none());
+        // A unique's mods come with the move, as PoB's text.
+        assert!(move_item(&m).unwrap().mods.is_empty());
+        let mut m = m;
+        m.item_text = Some(
+            "Rarity: UNIQUE\nAndvarius\nGold Ring\nImplicits: 1\n\
+             {tags:drop}12% increased Rarity of Items found\n+(50-70)% increased Rarity of Items found\n"
+                .into(),
+        );
+        let item = move_item(&m).unwrap();
+        assert_eq!(item.mods.len(), 2, "{:?}", item.mods);
+        assert_eq!(item.mods[0].kind, ModKind::Implicit);
+        let slots = slots(None, &[m]);
+        let ring = slots.iter().find(|s| s.place.slot == "Ring 1").unwrap();
+        assert_eq!(ring.new.as_ref().unwrap().mods.len(), 2);
     }
 }

@@ -441,7 +441,11 @@ pub fn compare(
             ui.label(RichText::new("The search's pick").color(MUTED).small());
             describe(ui, new, worn.map(|w| (w, true)));
         });
-        ui.separator();
+        // A gap, not a separator: in a row, egui's separator is a
+        // vertical line as tall as the room below, and a tooltip's room
+        // is the whole screen's, so it pushed everything under the
+        // columns some 20,000 points down (seen on Ches's PC).
+        ui.add_space(16.0);
         ui.vertical(|ui| {
             ui.set_width(COLUMN_W);
             ui.label(RichText::new("Instead of").color(MUTED).small());

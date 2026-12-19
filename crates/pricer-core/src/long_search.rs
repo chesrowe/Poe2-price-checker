@@ -465,6 +465,7 @@ mod tests {
             listing: None,
             lines: Vec::new(),
             tip: Vec::new(),
+            item_text: None,
         }
     }
 

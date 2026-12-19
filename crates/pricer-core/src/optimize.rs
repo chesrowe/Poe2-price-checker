@@ -737,6 +737,10 @@ pub struct Move {
     /// game shows a gem's text (Ches asked, 2026-12-19).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tip: Vec<String>,
+    /// A unique's move: the unique's text as PoB holds it, for its mod
+    /// lines in the tooltip (the change names the unique only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_text: Option<String>,
 }
 
 /// A listing the search picked: what the trade site said of it, and the
@@ -1351,6 +1355,7 @@ mod tests {
             listing: None,
             lines: Vec::new(),
             tip: Vec::new(),
+            item_text: None,
         };
         let mut info = OptimizeInfo {
             moves: vec![
@@ -1752,6 +1757,7 @@ mod tests {
                 listing: None,
                 lines: Vec::new(),
                 tip: Vec::new(),
+                item_text: None,
             }],
             ..Default::default()
         };
