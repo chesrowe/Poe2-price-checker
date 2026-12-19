@@ -238,6 +238,8 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
         before,
         calc,
         main,
+        spare_points: facts.spare_points,
+        used_points: facts.used_points,
     }))
 }
 
@@ -385,6 +387,10 @@ pub(crate) struct Prepared {
     /// A helper with the build loaded (the CLI's search runs on it).
     pub calc: crate::pob_calc::Calc,
     pub main: Option<pricer_core::pob::SkillAt>,
+    /// PoB's count of the build's passive points not spent, and spent
+    /// (a long search follows them as the character levels).
+    pub spare_points: Option<u32>,
+    pub used_points: Option<u32>,
 }
 
 pub fn run(req: Request) -> Result<()> {

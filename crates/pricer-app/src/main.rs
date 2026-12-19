@@ -1133,6 +1133,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         hours,
                         fresh,
                         pause: !no_pause,
+                        ..long_search::LongRun::default()
                     },
                 )?;
             } else {

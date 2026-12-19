@@ -339,10 +339,18 @@ fn search_card(
             }
         }
         if older_build {
+            // A running search follows the build by itself (once it's
+            // stayed the same a while: see long_search::SETTLE); a stopped
+            // one moves to it when continued.
             ui.colored_label(
                 BAD,
-                "The build changed since these were found: they're tried again on it when the \
-                 search starts again (Continue).",
+                if alive {
+                    "The build changed since these were found: the search moves to it by itself \
+                     once it has stayed the same for a few minutes, and tries them again on it."
+                } else {
+                    "The build changed since these were found: they're tried again on it when the \
+                     search starts again (Continue)."
+                },
             );
         }
         match &state.seed {

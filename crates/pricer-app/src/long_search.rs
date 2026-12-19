@@ -21,6 +21,14 @@
 //!   [`REFRESH_HOURS`]: the workers start again then (from their cursors),
 //!   as the prices go to the helper with its request. Far below
 //!   poe.ninja's hourly limit (rule 6).
+//! * It follows the build while it runs (Ches asked: he levels, unlocks
+//!   sockets and takes passives over the week it runs, and the app imports
+//!   the character every 15 minutes). The workers look at the build's
+//!   hash every [`LOOK_BUILD`]; a change that stays [`SETTLE`] ends them,
+//!   the build is prepared again (PoB's numbers, points, prices) and they
+//!   start again from their cursors with the finds to try again. Not at
+//!   once: a find tried in the plan and dropped, or a run of saves while
+//!   passives are taken, would each cost a new seed.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,6 +50,15 @@ const REFRESH_HOURS: u64 = 12;
 const SAVE_EVERY: Duration = Duration::from_secs(20);
 /// How often a paused worker looks whether the game is still in front.
 const PAUSE_LOOK: Duration = Duration::from_secs(5);
+/// How often the workers look whether the build changed (Ches levels up
+/// and takes passives while it runs; the app imports the character every
+/// 15 minutes by default).
+pub const LOOK_BUILD: Duration = Duration::from_secs(60);
+/// How long a changed build must stay as it is before the search moves to
+/// it: a find tried in the plan for a few minutes, or a string of saves
+/// while passives are being taken, shouldn't each start the seed again
+/// (the seed, the greedy optimizer, is the costliest part of a restart).
+pub const SETTLE: Duration = Duration::from_secs(10 * 60);
 
 /// The long searches' folder.
 pub fn dir(cache_dir: &Path) -> PathBuf {
@@ -70,13 +87,18 @@ pub fn hash_text(text: &str) -> String {
         .collect()
 }
 
-/// The build's hash: its file's text, and the plan kept for it (the
-/// helper loads that with it). None: it can't be read. A change to either
-/// means the finds are of another build.
+/// The build's hash: its file's text (only what says which build it is:
+/// [`pricer_core::long_search::build_fingerprint`], so a save or an import
+/// that changes nothing of the character isn't a new build), and the plan
+/// kept for it (the helper loads that with it). None: it can't be read. A
+/// change to either means the finds are of another build.
 pub fn build_hash(cache_dir: &Path, path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let plan = crate::pob_calc::plan_text(&cache_dir.join("pob-calc"), path).unwrap_or_default();
-    Some(hash_text(&format!("{text}\n{plan}")))
+    Some(hash_text(&format!(
+        "{}\n{plan}",
+        pricer_core::long_search::build_fingerprint(&text)
+    )))
 }
 
 pub fn now() -> u64 {
@@ -130,6 +152,11 @@ fn plain_ask(ask: &OptimizeRequest) -> String {
     r.rares_from = RareSource::Craft;
     r.currency.clear();
     r.trade_status.clear();
+    // The points to spend and to swap follow the character as it levels
+    // (see `follow_points`): a set-up asked again after a level up is the
+    // same search, not a new one beside it.
+    r.points = 0;
+    r.respec = 0;
     serde_json::to_string(&r).unwrap_or_default()
 }
 
@@ -148,6 +175,26 @@ pub struct LongRun {
     pub fresh: bool,
     /// Pause while the game is in front.
     pub pause: bool,
+    /// How often the build is looked at, and how long a change must stay
+    /// (the defaults: [`LOOK_BUILD`], [`SETTLE`]; a test makes them short).
+    pub look: Duration,
+    pub settle: Duration,
+    /// CPU seconds between a helper's ticks (none: driver.lua's 10).
+    pub tick_seconds: Option<f64>,
+}
+
+impl Default for LongRun {
+    fn default() -> LongRun {
+        LongRun {
+            workers: None,
+            hours: None,
+            fresh: false,
+            pause: true,
+            look: LOOK_BUILD,
+            settle: SETTLE,
+            tick_seconds: None,
+        }
+    }
 }
 
 fn default_workers() -> u32 {
@@ -166,6 +213,13 @@ struct Shared {
     /// When seconds were last added (only while not paused).
     counted: Instant,
     paused: u32,
+    /// When the build was last looked at, the changed hash seen and since
+    /// when (it must stay [`SETTLE`]), the hash the workers are ending
+    /// for, and one that couldn't be loaded (not tried again).
+    looked: Instant,
+    seen: Option<(String, Instant)>,
+    rebuild: Option<String>,
+    refused: Option<String>,
 }
 
 impl Shared {
@@ -214,22 +268,40 @@ enum Ending {
     Stop,
     /// Time to fetch the prices again and go on.
     Refresh,
+    /// The build changed (and stayed changed): load it, try the finds
+    /// again on it, and go on.
+    Rebuild,
 }
 
-pub fn run(req: Request, long: LongRun) -> Result<()> {
+/// The points to spend and to swap after the build changed: ones asked as
+/// "all of them" (as many as the build had, or more) follow the build's
+/// new count; a smaller number set by hand stays.
+fn follow_points(asked: u32, had: Option<u32>, now: Option<u32>) -> u32 {
+    match (had, now) {
+        (Some(had), Some(now)) if asked >= had => now,
+        _ => asked,
+    }
+}
+
+pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     let Some(Prepared {
         path,
-        pob,
+        mut pob,
         mut ask,
         priced,
-        goal_label,
+        mut goal_label,
         before,
         calc,
-        main,
+        mut main,
+        mut spare_points,
+        mut used_points,
     }) = crate::optimize::prepare(&req)?
     else {
         return Ok(());
     };
+    // The same build file from now on, whatever character is played: the
+    // search follows changes to this build, never another one.
+    req.file = Some(path.clone());
     // The workers each start their own helper.
     drop(calc);
     // Rares are crafted, never bought (the long search's rule; the driver
@@ -265,6 +337,12 @@ pub fn run(req: Request, long: LongRun) -> Result<()> {
             }
             let mut s = s;
             if s.build_hash != hash {
+                // Points asked as "all of them" follow the build's new
+                // count (it levelled while stopped).
+                if let Some([had_spare, had_used]) = s.points {
+                    ask.points = follow_points(ask.points, Some(had_spare), spare_points);
+                    ask.respec = follow_points(ask.respec, Some(had_used), used_points);
+                }
                 rescore = s.build_changed(hash.clone(), started_at);
                 eprintln!(
                     "the build changed since the last run: its {} finds are tried again on it",
@@ -301,6 +379,7 @@ pub fn run(req: Request, long: LongRun) -> Result<()> {
     };
     state.ask = ask.clone();
     state.goal_label = goal_label.clone();
+    state.points = spare_points.zip(used_points).map(|(a, b)| [a, b]);
     if before.is_some() {
         state.before = before;
     }
@@ -329,6 +408,10 @@ pub fn run(req: Request, long: LongRun) -> Result<()> {
         tried_before,
         counted: Instant::now(),
         paused: 0,
+        looked: Instant::now(),
+        seen: None,
+        rebuild: None,
+        refused: None,
     }));
     let deadline = long
         .hours
@@ -361,18 +444,19 @@ pub fn run(req: Request, long: LongRun) -> Result<()> {
                     .filter(|(i, _)| *i as u32 % workers == w)
                     .map(|(_, c)| c.clone())
                     .collect(),
-                tick_seconds: None,
+                tick_seconds: long.tick_seconds,
             };
             let shared = Arc::clone(&shared);
-            let (pob, calc_dir, path, ask, stop, title) = (
+            let (pob, calc_dir, path, ask, stop, title, cache_dir) = (
                 pob.clone(),
                 calc_dir.clone(),
                 path.clone(),
                 ask.clone(),
                 stop.clone(),
                 title.clone(),
+                req.cache_dir.clone(),
             );
-            let pause = long.pause;
+            let (pause, look, settle) = (long.pause, long.look, long.settle);
             let handle = std::thread::Builder::new()
                 .name(format!("long-search-{w}"))
                 .spawn(move || -> Result<Ending> {
@@ -432,6 +516,36 @@ pub fn run(req: Request, long: LongRun) -> Result<()> {
                                     ending = Ending::Refresh;
                                     return false;
                                 }
+                                // Another worker saw the build change: all end.
+                                if sh.rebuild.is_some() {
+                                    ending = Ending::Rebuild;
+                                    return false;
+                                }
+                                if sh.looked.elapsed() >= look {
+                                    sh.looked = Instant::now();
+                                    match build_hash(&cache_dir, &path) {
+                                        Some(h)
+                                            if h != sh.state.build_hash
+                                                && sh.refused.as_ref() != Some(&h) =>
+                                        {
+                                            let settled =
+                                                sh.seen.as_ref().is_some_and(|(s, at)| {
+                                                    *s == h && at.elapsed() >= settle
+                                                });
+                                            if settled {
+                                                sh.rebuild = Some(h);
+                                                ending = Ending::Rebuild;
+                                                return false;
+                                            }
+                                            if sh.seen.as_ref().is_none_or(|(s, _)| *s != h) {
+                                                sh.seen = Some((h, Instant::now()));
+                                            }
+                                        }
+                                        // Back as it was (a plan tried and
+                                        // dropped), or unreadable mid-save.
+                                        _ => sh.seen = None,
+                                    }
+                                }
                                 if pause && game_in_front(&title) {
                                     sh.paused += 1;
                                     sh.set_status();
@@ -479,10 +593,11 @@ pub fn run(req: Request, long: LongRun) -> Result<()> {
                 .context("starting a long search worker")?;
             handles.push(handle);
         }
-        let mut refresh = false;
+        let (mut refresh, mut rebuild) = (false, false);
         for h in handles {
             match h.join() {
                 Ok(Ok(Ending::Refresh)) => refresh = true,
+                Ok(Ok(Ending::Rebuild)) => rebuild = true,
                 Ok(Ok(Ending::Stop)) => {}
                 Ok(Err(e)) => errors.push(format!("{e:#}")),
                 Err(_) => errors.push("a worker panicked".into()),
@@ -502,11 +617,80 @@ pub fn run(req: Request, long: LongRun) -> Result<()> {
         }
         rescore.clear();
         let stopped = stop.exists() || deadline.is_some_and(|d| Instant::now() >= d);
-        if !refresh || stopped || errors.len() as u32 >= workers {
+        if !(refresh || rebuild) || stopped || errors.len() as u32 >= workers {
             break;
         }
-        // Fresh prices, then on from the cursors.
-        if ask.tries_uniques()
+        if rebuild {
+            // The build as it is now: PoB's numbers, the points it has,
+            // the main skill's place (a socket unlocked can move it), and
+            // the prices (fetched again with it). The finds are tried
+            // again on it; the workers go on from their places.
+            let target = {
+                let mut sh = shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                sh.seen = None;
+                sh.rebuild.take()
+            };
+            match crate::optimize::prepare(&req) {
+                Ok(Some(p)) => {
+                    drop(p.calc);
+                    let hash = build_hash(&req.cache_dir, &path).or(target);
+                    let mut new_ask = p.ask;
+                    new_ask.rares_from = RareSource::Craft;
+                    new_ask.seconds = 0;
+                    new_ask.currency = ask.currency.clone();
+                    new_ask.points = follow_points(ask.points, spare_points, p.spare_points);
+                    new_ask.respec = follow_points(ask.respec, used_points, p.used_points);
+                    if !new_ask.tries_uniques() || p.priced.is_none() {
+                        new_ask.prices = std::mem::take(&mut ask.prices);
+                    }
+                    ask = new_ask;
+                    (pob, main, goal_label) = (p.pob, p.main, p.goal_label);
+                    (spare_points, used_points) = (p.spare_points, p.used_points);
+                    let mut sh = shared
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Some(hash) = hash {
+                        rescore = sh.state.build_changed(hash, now());
+                    }
+                    sh.state.ask = ask.clone();
+                    sh.state.goal_label = goal_label.clone();
+                    sh.state.points = spare_points.zip(used_points).map(|(a, b)| [a, b]);
+                    if p.before.is_some() {
+                        sh.state.before = p.before;
+                    }
+                    sh.save(true);
+                    println!(
+                        "{}  the build changed: on with it ({} points to spend, {} to swap); its {} finds tried again",
+                        clock(sh.state.seconds as u64),
+                        ask.points,
+                        ask.respec,
+                        rescore.len()
+                    );
+                }
+                // Only passives listed: can't happen here (no
+                // --find-passive with --long); go on as it was.
+                Ok(None) => {}
+                Err(e) => {
+                    // The build as saved can't be searched (PoB refused
+                    // it, its main skill is gone...): the search goes on
+                    // with the build it had, and doesn't try this one
+                    // again until it changes once more.
+                    eprintln!(
+                        "the build changed but can't be searched now ({e:#}); going on with the one before"
+                    );
+                    let mut sh = shared
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    sh.refused = build_hash(&req.cache_dir, &path);
+                }
+            }
+        }
+        // Fresh prices, then on from the cursors (a rebuild fetched them).
+        if refresh
+            && !rebuild
+            && ask.tries_uniques()
             && let Ok(Some(p)) = crate::optimize::unique_prices(&req)
         {
             ask.prices = p.prices;
@@ -703,6 +887,118 @@ mod tests {
         assert_ne!(a, state_path(cache, Path::new("/b/x.xml"), &budget));
         assert!(a.starts_with(dir(cache)));
         assert_eq!(stop_path(&a).extension().unwrap(), "stop");
+    }
+
+    /// Points asked as "all of them" follow the build as it levels; a
+    /// smaller number set by hand stays; and neither makes another search.
+    #[test]
+    fn points_follow_the_character() {
+        assert_eq!(follow_points(3, Some(3), Some(5)), 5);
+        assert_eq!(follow_points(9, Some(3), Some(5)), 5);
+        assert_eq!(follow_points(2, Some(3), Some(5)), 2);
+        assert_eq!(follow_points(2, None, Some(5)), 2);
+        let a = OptimizeRequest::default();
+        let mut b = a.clone();
+        b.points = 7;
+        b.respec = 40;
+        assert!(same_ask(&a, &b));
+    }
+
+    /// A running long search follows its build: changed (a level, a
+    /// passive) and left so, the search moves to it, tries its finds
+    /// again, and keeps going. Run by hand against a clone of PoB's
+    /// source: `cargo build -p pricer-app && POE2_PRICER_POB_DIR=<clone>
+    /// cargo test -p pricer-app --bin poe2-pricer
+    /// a_running_long_search_follows_its_build -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn a_running_long_search_follows_its_build() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let text = std::fs::read_to_string(&fixture).unwrap();
+        std::fs::write(&build, &text).unwrap();
+        let config = pricer_core::config::Config {
+            pob_dir: dir,
+            ..Default::default()
+        };
+        // Quick: no passives, no rares (they make a polish slow).
+        let ask = OptimizeRequest {
+            passives: false,
+            rares: false,
+            ..OptimizeRequest::default()
+        };
+        let req = Request {
+            config,
+            cache_dir: cache.path().to_owned(),
+            file: Some(build.clone()),
+            ask: ask.clone(),
+            prices: None,
+            save_prices: None,
+            always: Vec::new(),
+            find_passive: None,
+            rotation: None,
+            pack: None,
+            ask_file: None,
+            json: false,
+        };
+        let file = state_path(cache.path(), &build, &ask);
+        let first = build_hash(cache.path(), &build).unwrap();
+        let runner = std::thread::spawn(move || {
+            run(
+                req,
+                LongRun {
+                    workers: Some(1),
+                    fresh: true,
+                    pause: false,
+                    look: Duration::from_secs(1),
+                    settle: Duration::from_secs(3),
+                    tick_seconds: Some(1.0),
+                    ..LongRun::default()
+                },
+            )
+        });
+        let wait = |what: &str, f: &dyn Fn(&LongState) -> bool| {
+            let started = Instant::now();
+            loop {
+                if let Some(s) = read(&file)
+                    && f(&s)
+                {
+                    return s;
+                }
+                assert!(started.elapsed() < Duration::from_secs(600), "{what}");
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        };
+        let s = wait("a find past the seed", &|s| {
+            s.top.iter().any(|f| f.stage != "seed")
+        });
+        assert_eq!(s.build_hash, first);
+        // A save that changes nothing of the character isn't a change.
+        std::fs::write(&build, text.replace("value=\"2450\"", "value=\"2451\"")).unwrap();
+        assert_eq!(build_hash(cache.path(), &build).unwrap(), first);
+        // A level up is.
+        std::fs::write(&build, text.replace("level=\"90\"", "level=\"91\"")).unwrap();
+        let second = build_hash(cache.path(), &build).unwrap();
+        assert_ne!(second, first);
+        let s = wait("the search moved to the new build", &|s| {
+            s.build_hash == second
+        });
+        assert!(
+            s.tally.iter().any(|t| t.note.is_some()),
+            "the tally says so: {:?}",
+            s.tally
+        );
+        // It goes on: a seed again on the new build, still running.
+        let s = wait("a seed on the new build", &|s| s.seed.is_some());
+        assert!(s.alive(now()));
+        ask_stop(&file).unwrap();
+        runner.join().unwrap().unwrap();
+        let s = read(&file).unwrap();
+        assert_eq!(s.status, Status::Stopped);
+        assert_eq!(s.build_hash, second);
     }
 
     /// The prices (fetched each run) and the rares' source don't make

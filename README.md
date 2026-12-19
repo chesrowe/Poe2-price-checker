@@ -1140,8 +1140,15 @@ was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best
 ten builds found (each against the optimizer's own answer, with "Put in
 plan" to try it and "Show on tree"; the search goes on meanwhile), and
-the tally of each find that beat the best before it. A change to the
-build (a save) has the finds tried again on it when it next starts. Each
+the tally of each find that beat the best before it. It follows the
+character as it's played: when the build changes (a level, passives,
+sockets or gear, from the app's import or a save) and stays so for 10
+minutes, the search moves to it by itself, runs the optimizer's own
+answer again, tries its best finds again on it, and goes on from where it
+was (its unique combinations start again only when a level lets new
+uniques into a slot). Passive points asked as "all of them" follow the
+new count. A save or import that changes nothing of the character doesn't
+count. Each
 set-up (goal, slots and budgets, what may change) is its own long search,
 kept beside the others: going back to a set-up goes on with its search.
 From the command line: `poe2-pricer optimize --long` (the same options as

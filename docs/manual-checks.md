@@ -1255,6 +1255,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       alt-tab out. Leave it overnight: the tab shows hours searched, finds
       above the optimizer's own answer, and the tally. Restart the PC,
       Continue: it goes on with the same stage and counts.
+- [ ] On your own character: with a long search running, level up (or
+      take a passive) and let the app import the character: about 10
+      minutes later the tab's tally says the build changed, the
+      optimizer's own answer is the new build's, and the search keeps
+      running (no Continue needed).
 - [ ] On your own character: a long search's find put in the plan shows,
       in the Character window, the number the tab said for it.
 - [ ] (Harness, `optimizer_always`) A notable found by its words goes on

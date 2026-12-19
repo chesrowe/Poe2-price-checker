@@ -5253,6 +5253,11 @@ function ops.optimize(req)
 	local L = {
 		stage = "seed", k = nil, index = nil, counter = 0, done = 0, total = nil,
 		anneal = nil, best = nil, best_combo = nil, seed_score = nil,
+		-- The uniques the stages go through, as a signature: the index
+		-- tuples point into that list, so a resume over another list (the
+		-- build changed: a level up lets more uniques in, gear worn changed)
+		-- starts the stages again rather than skip or repeat combinations.
+		pool_sig = nil,
 		rng = 1, last_tick = os.clock(), tops = {},
 		-- What it's doing now (L.stage is where a resume goes on from: a
 		-- resumed search runs its seed first, while L.stage says "pairs").
@@ -5266,7 +5271,7 @@ function ops.optimize(req)
 	L.rng = 12345 + worker * 7919
 	local resumed = long_req and type(long_req.resume) == "table" and long_req.resume or nil
 	if resumed then
-		for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng" }) do
+		for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng", "pool_sig" }) do
 			if resumed[k] ~= nil then L[k] = resumed[k] end
 		end
 	end
@@ -5299,7 +5304,7 @@ function ops.optimize(req)
 		return {
 			stage = L.stage, k = L.k, index = L.index, counter = L.counter, done = L.done, total = L.total,
 			anneal = L.anneal, best = L.best, best_combo = L.best_combo, rng = L.rng,
-			doing = L.doing, seed_score = L.seed_score,
+			doing = L.doing, seed_score = L.seed_score, pool_sig = L.pool_sig,
 		}
 	end
 	-- time_up's hook: every `tick_every` CPU seconds, where it stands
@@ -5657,6 +5662,19 @@ function ops.optimize(req)
 			L.anneal = a
 		end
 		a.combo = copy_combo(a.combo)
+		-- A walk kept from before the build changed may hold uniques this
+		-- build can't take now (or slots it doesn't search): they're
+		-- dropped, else every step from it would fail to apply.
+		local searched_slot = {}
+		for _, sl in ipairs(slots_list) do searched_slot[sl.name] = true end
+		for name, uname in pairs(copy_combo(a.combo)) do
+			if not searched_slot[name] or not by_name[uname] then a.combo[name] = nil end
+		end
+		if L.best_combo then
+			for name, uname in pairs(L.best_combo) do
+				if not searched_slot[name] or not by_name[uname] then L.best_combo = nil break end
+			end
+		end
 		a.temp = tonumber(a.temp) or 0.05
 		local tried_keys, kept = {}, 0
 		while not time_up() do
@@ -5715,6 +5733,21 @@ function ops.optimize(req)
 		end
 		local jewelry_slots = 0
 		for _, sl in ipairs(slots_list) do if sl.jewelry then jewelry_slots = jewelry_slots + 1 end end
+		-- The pool's signature (see L.pool_sig): a short hash of every
+		-- slot and unique in order, exact in doubles (kept under 2^31).
+		local sig = 5381
+		for _, e in ipairs(pool) do
+			local text = e.slot.name .. "=" .. e.u.name .. ";"
+			for i = 1, #text do sig = (sig * 33 + text:byte(i)) % 2147483647 end
+		end
+		sig = tostring(sig)
+		if L.pool_sig ~= nil and L.pool_sig ~= sig and (STAGE_ORDER[L.stage] or 0) <= 3 then
+			-- Another list since the cursor was kept: the exhaustive stages
+			-- start again from the jewelry (the finds and the annealing
+			-- are kept; explore never points into the list).
+			L.stage, L.k, L.index, L.counter, L.done, L.total = "jewelry", nil, nil, 0, 0, nil
+		end
+		L.pool_sig = sig
 		local at = STAGE_ORDER[L.stage] or 0
 		-- Each stage, when done, moves L.stage on at once: a resume after it
 		-- must not start it again.

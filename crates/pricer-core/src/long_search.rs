@@ -214,6 +214,11 @@ pub struct LongState {
     /// the stop file; this is shown).
     #[serde(default)]
     pub pid: Option<u32>,
+    /// PoB's count of the build's passive points not spent and spent, as
+    /// the search last had it: points asked as "all of them" follow the
+    /// build's new count when it changes (a level up), also across a stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<[u32; 2]>,
 }
 
 /// How long without a word before a running search counts as ended.
@@ -311,10 +316,17 @@ impl LongState {
         });
     }
 
-    /// The build changed since the finds were made: they're kept aside
-    /// to be tried again on it (their combinations, returned), the best
-    /// and the cursors start again, and the tally says so (its history
-    /// stays: what beat what, then).
+    /// The build changed since the finds were made (Ches levels up, takes
+    /// passives, unlocks sockets while it runs, and the app imports the
+    /// character): the finds are kept aside to be tried again on it (their
+    /// combinations, returned), the best starts again, and the tally says
+    /// so (its history stays: what beat what, then). The workers' places
+    /// in the stages are kept: the helper starts a stage again only if its
+    /// list of uniques changed (a level that unlocks one, a slot worn
+    /// with another), so a week of level-ups doesn't keep sending the
+    /// search back to the start. What a cursor holds of the old build's
+    /// scores (the best, the annealing's score) goes: they'd be measured
+    /// against a build that's gone.
     pub fn build_changed(&mut self, hash: String, now: u64) -> Vec<Combo> {
         let combos: Vec<Combo> = self
             .top
@@ -324,7 +336,16 @@ impl LongState {
             .collect();
         self.top.clear();
         self.seed = None;
-        self.workers.clear();
+        for w in self.workers.values_mut() {
+            if let Some(c) = w.cursor.as_object_mut() {
+                c.remove("best");
+                c.remove("best_combo");
+                c.remove("seed_score");
+                if let Some(a) = c.get_mut("anneal").and_then(|a| a.as_object_mut()) {
+                    a.remove("score");
+                }
+            }
+        }
         self.build_hash = hash;
         self.tally.push(TallyEntry {
             at: now,
@@ -346,6 +367,36 @@ impl LongState {
         }
         Some(format!("{:+.1}%", (score / seed - 1.0) * 100.0))
     }
+}
+
+/// What of a build's file says which build it is, for telling a changed
+/// build: its text without what PoB or an import rewrites while the
+/// character stays the same (PoB's sidebar numbers, `<PlayerStat>`, saved
+/// with each save; the import's `<Import>` line; the notes). The app
+/// imports the character every 15 minutes by default, and a search that
+/// started over on every import would never get past its first stage.
+pub fn build_fingerprint(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut in_notes = false;
+    for line in xml.lines() {
+        let t = line.trim_start();
+        if in_notes {
+            if t.contains("</Notes>") {
+                in_notes = false;
+            }
+            continue;
+        }
+        if t.starts_with("<Notes") {
+            in_notes = !t.contains("</Notes>") && !t.ends_with("/>");
+            continue;
+        }
+        if t.starts_with("<PlayerStat") || t.starts_with("<Import") {
+            continue;
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
 }
 
 /// A difference too small to call better (as driver.lua's `better`).
@@ -467,19 +518,52 @@ mod tests {
     }
 
     /// A changed build: the finds' combinations come back to be tried
-    /// again, the tally keeps its history with a note.
+    /// again, the tally keeps its history with a note, the workers keep
+    /// their places.
     #[test]
     fn a_changed_build_sends_the_finds_back_to_be_tried() {
         let mut s = state();
         s.add_find(find("seed", 100.0, &[]), 1);
         s.add_find(find("pairs", 120.0, &["C in Gloves"]), 2);
-        s.workers.insert(0, WorkerState::default());
+        s.workers.insert(
+            0,
+            WorkerState {
+                cursor: serde_json::json!({
+                    "stage": "triples", "counter": 40, "best": 120.0,
+                    "best_combo": {"Gloves": "C"}, "anneal": {"score": 3.0, "temp": 0.01},
+                }),
+                tried: 9,
+            },
+        );
         let combos = s.build_changed("h2".into(), 3);
         assert_eq!(combos.len(), 1);
-        assert!(s.top.is_empty() && s.seed.is_none() && s.workers.is_empty());
+        assert!(s.top.is_empty() && s.seed.is_none());
+        // Its place kept, the old build's scores gone.
+        let c = &s.workers[&0].cursor;
+        assert_eq!(c["stage"], "triples");
+        assert_eq!(c["counter"], 40);
+        assert!(c.get("best").is_none() && c.get("best_combo").is_none());
+        assert!(c["anneal"].get("score").is_none());
+        assert_eq!(c["anneal"]["temp"], 0.01);
         assert_eq!(s.tally.len(), 3);
         assert!(s.tally[2].note.is_some());
         assert_eq!(s.build_hash, "h2");
+    }
+
+    /// A save that only rewrites PoB's sidebar numbers, the import's line
+    /// or the notes is the same build; a level or a passive isn't.
+    #[test]
+    fn a_resave_is_the_same_build_a_level_up_isnt() {
+        let xml = "<PathOfBuilding2>\n\t<Build level=\"45\">\n\t\t<PlayerStat stat=\"Life\" value=\"1\"/>\n\t</Build>\n\t<Import lastCharacterHash=\"a\"/>\n\t<Notes>\nhi\n\t</Notes>\n\t<Spec nodes=\"1,2\"/>\n</PathOfBuilding2>\n";
+        let resaved = xml
+            .replace("value=\"1\"", "value=\"2\"")
+            .replace("lastCharacterHash=\"a\"", "lastCharacterHash=\"b\"")
+            .replace("hi", "notes");
+        assert_eq!(build_fingerprint(xml), build_fingerprint(&resaved));
+        let levelled = xml.replace("level=\"45\"", "level=\"46\"");
+        assert_ne!(build_fingerprint(xml), build_fingerprint(&levelled));
+        let passive = xml.replace("1,2", "1,2,3");
+        assert_ne!(build_fingerprint(xml), build_fingerprint(&passive));
     }
 
     /// Kept on disk and read back the same; a running search with an old
