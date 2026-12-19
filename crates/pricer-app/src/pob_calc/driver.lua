@@ -3981,6 +3981,44 @@ function ops.optimize(req)
 		end
 		return total
 	end
+	-- The notable an anoint allocates, by its name ("Allocates <name>").
+	local anoint_nodes = nil
+	local function anoint_node(dn)
+		if not anoint_nodes then
+			anoint_nodes = {}
+			for _, node in ipairs(anointable_notables(b)) do
+				anoint_nodes[node.dn] = anoint_nodes[node.dn] or node
+			end
+		end
+		return anoint_nodes[dn]
+	end
+	-- What copying the worn item's runes and anoint onto a bought one
+	-- (`before` -> `after`) costs: each socket now holding a socketable it
+	-- didn't, and an anoint it didn't have, at poe.ninja's prices. nil when
+	-- one of them isn't priced. A rune the listing already had in that
+	-- socket costs nothing more: its price is in the listing's.
+	local function copied_cost(before, after)
+		local cost = 0
+		local had = before.runes or {}
+		for i, rune in ipairs(after.runes or {}) do
+			if rune ~= "None" and rune ~= had[i] then
+				local price = tonumber(prices[rune])
+				if price == nil then return nil end
+				cost = cost + price
+			end
+		end
+		local anointed = {}
+		for _, n in ipairs(itemsTab:getAnoint(before)) do anointed[n] = true end
+		for _, n in ipairs(itemsTab:getAnoint(after)) do
+			if not anointed[n] then
+				local node = anoint_node(n)
+				local price = node and anoint_price(node)
+				if price == nil then return nil end
+				cost = cost + price
+			end
+		end
+		return cost
+	end
 	-- An anoint may go on the item in `slot_name` at its price, on top of
 	-- what's spent there (with a budget, one not priced isn't tried).
 	local function anoint_fits(slot_name, node)
@@ -4778,22 +4816,40 @@ function ops.optimize(req)
 			return nil
 		end
 		local list = {}
+		local most = budget_of(name)
 		for _, l in ipairs(type(got.listings) == "table" and got.listings or {}) do
 			local made, item = pcall(new_item, b, { source = "text", item = l.text })
+			local listed = tonumber(l.price)
+			local price = listed
 			if made and item and item.base and itemsTab:IsItemValidForSlot(item, name) then
 				-- "Copy Current": the worn item's anoint and augments go on
 				-- the listing, as the Trader (and PoB's own) does by default.
 				-- Not onto a Bejewelled item: it takes no augments.
+				-- In the game what's copied must be bought again (a rune
+				-- can't be moved, an anoint is new emotions), so its price
+				-- counts with the listing's (Ches, 2026-12-19). Copied onto
+				-- a fresh copy, so the listing as it comes stays at hand:
+				-- when the two together are over the slot's budget, or what's
+				-- copied can't be priced under one, the listing is tried bare.
 				if itemsTab.CopyAnointsAndAugments and not bejewelled(item) then
 					local worn = itemsTab.items[slots_saved[name] or slot.selItemId or 0]
-					if worn then
-						pcall(itemsTab.CopyAnointsAndAugments, itemsTab, item, true, true, name)
-						local again, copied = pcall(new_item, b, { source = "text", item = item:BuildRaw() })
-						if again and copied and copied.base then item = copied end
+					local fresh_ok, fresh = pcall(new_item, b, { source = "text", item = l.text })
+					if worn and fresh_ok and fresh then
+						pcall(itemsTab.CopyAnointsAndAugments, itemsTab, fresh, true, true, name)
+						local again, copied = pcall(new_item, b, { source = "text", item = fresh:BuildRaw() })
+						if again and copied and copied.base then
+							local extra = copied_cost(item, copied)
+							local fits = most <= 0
+								or (extra ~= nil and listed ~= nil and listed + extra <= most)
+							if fits then
+								item = copied
+								if listed and extra then price = listed + extra end
+							end
+						end
 					end
 				end
 				list[#list + 1] = {
-					ref = l.ref, id = tostring(l.id or l.ref), item = item, price = tonumber(l.price), title = l.title,
+					ref = l.ref, id = tostring(l.id or l.ref), item = item, price = price, title = l.title,
 				}
 			end
 		end

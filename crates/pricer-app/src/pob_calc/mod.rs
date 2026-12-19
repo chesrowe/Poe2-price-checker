@@ -2692,6 +2692,96 @@ mod tests {
         );
     }
 
+    /// A bought item gets the worn one's runes and anoint copied onto it
+    /// (PoB's Trader's "Copy Current"), but in the game they'd have to be
+    /// bought again: their price counts with the listing's against the
+    /// slot's budget (Ches, 2026-12-19), and when the two together are
+    /// over it, the listing is tried as it comes, without the copies.
+    #[test]
+    #[ignore]
+    fn the_optimizer_counts_what_it_copies_onto_a_bought_item() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::Change;
+        use pricer_core::trade::FetchResult;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        // A crossbow far better than the worn one (which has two Greater
+        // Iron Runes), its two sockets empty, at 40 exalted.
+        let bow: FetchResult = serde_json::from_value(json!({
+            "id": "bow",
+            "listing": {
+                "account": { "name": "seller" },
+                "price": { "amount": 40.0, "currency": "exalted", "type": "~price" },
+            },
+            "item": {
+                "name": "Listing bow", "typeLine": "Elegant Crossbow",
+                "baseType": "Elegant Crossbow", "rarity": "Rare", "ilvl": 80,
+                "identified": true, "sockets": [{"group": 0}, {"group": 1}],
+                "explicitMods": ["Adds 80 to 140 Physical Damage",
+                                 "300% increased Physical Damage"],
+            },
+        }))
+        .unwrap();
+        let ask = |budget: Option<f64>| OptimizeRequest {
+            gems: false,
+            items: false,
+            rares: true,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            passives: false,
+            prices: [("Greater Iron Rune".to_owned(), 5.0)].into(),
+            slot_budgets: budget
+                .map(|b| [("Weapon 1".to_owned(), b)].into())
+                .unwrap_or_default(),
+            ..OptimizeRequest::default()
+        };
+        let mut run = |ask: &OptimizeRequest| {
+            let mut search = |_: &Value, _: Option<f64>| {
+                Ok(RareListings {
+                    listings: vec![(bow.clone(), Some(40.0))],
+                    url: "https://example.invalid/search".into(),
+                })
+            };
+            let info = calc
+                .optimize_with(ask, None, &mut |_| {}, Some(&mut search))
+                .unwrap();
+            println!("{:#?}", info.moves);
+            let m = info
+                .moves
+                .iter()
+                .find(|m| m.kind == "rare")
+                .cloned()
+                .expect("the crossbow bought");
+            let Change::AddItem {
+                item: pricer_core::pob::NewItem::Text { item },
+                ..
+            } = &m.change
+            else {
+                panic!("{:?}", m.change)
+            };
+            (m.price, item.clone())
+        };
+        // No budget: the worn runes copied on, and their price counted.
+        let (price, text) = run(&ask(None));
+        assert!(text.contains("Rune: Greater Iron Rune"), "{text}");
+        assert_eq!(price, Some(50.0));
+        // 45 for the slot: 40 + 10 is over, so the crossbow as it comes.
+        let (price, text) = run(&ask(Some(45.0)));
+        assert!(!text.contains("Greater Iron Rune"), "{text}");
+        assert_eq!(price, Some(40.0));
+        // 60: room for both.
+        let (price, text) = run(&ask(Some(60.0)));
+        assert!(text.contains("Rune: Greater Iron Rune"), "{text}");
+        assert_eq!(price, Some(50.0));
+    }
+
     /// Bought rares (the default): every slot's search goes to the app
     /// once a run, whatever the rounds; the best listing is bought, said
     /// with its listing; one listing (found by both rings' searches) goes
