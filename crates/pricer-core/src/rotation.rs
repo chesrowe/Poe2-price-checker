@@ -200,18 +200,33 @@ pub enum TriggerKind {
     /// in once every use time, for `seconds` (Cloud of Vipers: vipers
     /// bite in Pestilent Volley's gas cloud, which lasts 8 s).
     InCloud { seconds: f64 },
+    /// A use of `by` that turns enough poison Necrotic on the target lures
+    /// a serpent, which hits `hits` times (Viper's Bite: "Inflicting
+    /// Necrotic Poison with total predicted damage of at least 10% of
+    /// target's Ailment Threshold lures a serpent"; "The serpent deals
+    /// damage when it emerges and again when its jaws slam shut"). The
+    /// triggered step is `by`'s own skill at its serpent part
+    /// ([`SERPENT_PARTS`]), reaching [`Rotation::serpent_targets`].
+    Serpent { hits: u32 },
 }
 
 impl TriggerKind {
     fn label(&self, by: &[String]) -> String {
         let by = by.join(" or ");
         match self {
-            TriggerKind::AfterAmbush { attacks } => {
-                format!("triggered by the {attacks} melee attacks after an Ambushing {by}")
+            // Not the count: the ambushing skill's gem says how many
+            // (StepNumbers::empowers), and `attacks` is only the fallback
+            // (the label said "the 3 melee attacks" beside 4 uses, found
+            // on Ches's PC, 2026-12-19).
+            TriggerKind::AfterAmbush { .. } => {
+                format!("triggered by the melee attacks an Ambushing {by} Empowers")
             }
             TriggerKind::OnHit => format!("triggered by {by}'s hits"),
             TriggerKind::InCloud { seconds } => {
                 format!("triggered in {by}'s gas cloud, {seconds} s")
+            }
+            TriggerKind::Serpent { hits } => {
+                format!("its serpent, lured when {by} turns enough poison Necrotic: {hits} hits")
             }
         }
     }
@@ -223,6 +238,18 @@ pub const GAS_CLOUD_SECONDS: f64 = 8.0;
 /// Viper Strike's "Ambushing an enemy Empowers your next 3 Melee Attacks"
 /// (3 at every gem level).
 pub const EMPOWERED_ATTACKS: u32 = 3;
+
+/// Skills that lure a serpent ([`TriggerKind::Serpent`]) and the part of
+/// the skill in PoB that is the serpent (PoB-PoE2 0.26's Viper's Bite has
+/// two: 1 "Strike", 2 "Serpent"; the serpent's own numbers, 100% poison
+/// chance, 50% more poison magnitude, poisons that stack without limit,
+/// are on that part). A step of the skill itself is worked out as its
+/// first part, the strike, whatever part the build has picked in PoB.
+pub const SERPENT_PARTS: &[(&str, u32)] = &[("Viper's Bite", 2)];
+/// The serpent hits twice: "The serpent deals damage when it emerges and
+/// again when its jaws slam shut" (the gem's description). Its part in
+/// PoB is one hit's numbers. Not yet checked against the game.
+pub const SERPENT_HITS: u32 = 2;
 
 /// The skills a rotation uses by themselves, by their name in PoB's list.
 pub fn trigger_of(skill: &str) -> Option<TriggerKind> {
@@ -702,6 +729,16 @@ pub struct Rotation {
     /// Burst, Impaling Blade, Cloud of Vipers: [`trigger_of`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_triggers: bool,
+    /// How many enemies of the pack Viper's Bite's serpent reaches (0: the
+    /// whole pack, as it hits in an area around the bitten enemy; its area
+    /// grows by 5% for each enemy it kills there, up to 50%, which only
+    /// makes it more likely to reach them all).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub serpent_targets: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 fn is_le_one(n: &u32) -> bool {
@@ -826,15 +863,58 @@ impl Rotation {
                 {
                     continue;
                 }
+                // Virulent Burst "explodes in an area" (1.5 m) around the
+                // enemy an Empowered attack hits, poisoning everything it
+                // hits: the whole pack, as the serpent. Until 2026-12-19 it
+                // reached one enemy, so a pack of 10 got barely more of its
+                // poison than one target (found on Ches's PC).
+                let targets = match kind {
+                    TriggerKind::AfterAmbush { .. } => 0,
+                    _ => 1,
+                };
                 steps.push(Step {
                     skill: s.name.clone(),
                     free: true,
+                    targets,
                     ..Step::default()
                 });
                 triggered.push(Triggered {
                     step: steps.len() - 1,
                     by,
                     kind,
+                });
+            }
+        }
+        if !self.no_triggers {
+            // Viper's Bite's serpent: its own part of the skill, used by
+            // itself when a Bite turns enough poison (TriggerKind::Serpent).
+            // PoB has the part but nothing in PoB uses it, so a rotation
+            // without it had Viper's Bite only turning poison, and Viper
+            // Strike alone beat every Bite rotation, where Ches finds the
+            // opposite in game (2026-12-19).
+            for (skill, part) in SERPENT_PARTS {
+                let lures = self
+                    .steps
+                    .iter()
+                    .any(|s| s.skill == *skill && s.necrotic && s.part != Some(*part));
+                let own = self
+                    .steps
+                    .iter()
+                    .any(|s| s.skill == *skill && s.part == Some(*part));
+                if !lures || own || build.skill_named(skill).is_none() {
+                    continue;
+                }
+                steps.push(Step {
+                    skill: (*skill).to_owned(),
+                    part: Some(*part),
+                    free: true,
+                    targets: self.serpent_targets,
+                    ..Step::default()
+                });
+                triggered.push(Triggered {
+                    step: steps.len() - 1,
+                    by: vec![(*skill).to_owned()],
+                    kind: TriggerKind::Serpent { hits: SERPENT_HITS },
                 });
             }
         }
@@ -881,10 +961,20 @@ impl Rotation {
                 let at: SkillAt = build
                     .skill_named(&step.skill)
                     .ok_or_else(|| format!("the build has no skill {:?}", step.skill))?;
+                // A skill with a serpent part is worked out as its strike
+                // (part 1) unless the step names a part: the build's own
+                // pick in PoB may be the serpent, which would count the
+                // serpent's hit and poison as every Bite's.
+                let part = step.part.or_else(|| {
+                    SERPENT_PARTS
+                        .iter()
+                        .any(|(s, _)| *s == step.skill)
+                        .then_some(1)
+                });
                 Ok(StepAsk {
                     group: at.group,
                     active: at.active,
-                    part: step.part,
+                    part,
                     variants: variants(i, step),
                 })
             })
@@ -1035,6 +1125,18 @@ pub struct StepNumbers {
     pub projectile: bool,
     /// Its Glory (the `glory` patch); none with the patch off.
     pub glory: Option<GloryFacts>,
+    /// The melee attacks an Ambushing use Empowers to trigger Virulent
+    /// Burst (Viper Strike's gem stat, by its level: 3, 4 from gem level
+    /// 10, 5 from 20; the app's `vipers` patch maps it). None: the
+    /// trigger's own count ([`EMPOWERED_ATTACKS`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empowers: Option<f64>,
+    /// The Necrotic Poison damage still to come that one use has to
+    /// inflict (turning poisons Necrotic) to lure its serpent: the gem's
+    /// share (10%) of the enemy's Ailment Threshold, as PoB has it (by the
+    /// enemy's level). None: any poison turned lures it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serpent_threshold: Option<f64>,
 }
 
 /// PoB's answer for one step: its numbers for each variant asked.
@@ -1508,14 +1610,21 @@ impl Target {
         1.0 - missed
     }
 
-    /// The target's regular poisons become Necrotic, refreshed.
-    fn turn_necrotic(&mut self, now: f64) {
+    /// The target's regular poisons become Necrotic, refreshed. Returns
+    /// the damage those turned have still to deal (each at one
+    /// application's rate, as a Necrotic one counts: [`Target::rates`],
+    /// over its refreshed duration): the "total predicted damage" of the
+    /// Necrotic Poison inflicted, which Viper's Bite's serpent asks for.
+    fn turn_necrotic(&mut self, now: f64) -> f64 {
+        let mut predicted = 0.0;
         for i in &mut self.on {
             if i.kind == "Poison" && !i.necrotic {
                 i.necrotic = true;
                 i.ends = now + i.duration;
+                predicted += i.single_dps * i.weight * i.duration;
             }
         }
+        predicted
     }
 }
 
@@ -1807,13 +1916,19 @@ impl Play<'_> {
         if let Some(to) = step.spread {
             self.spread(i, to, now);
         }
+        // The Necrotic Poison damage this use turned on the main target
+        // (the one it stabs): what lures Viper's Bite's serpent.
+        let mut turned = 0.0;
         for (k, e) in self.enemies[..reach].iter_mut().enumerate() {
             let chance = e.inflict(n, i, now);
             if k == 0 && chance > 1e-9 {
                 self.ailments_landed.push((now, chance));
             }
             if step.necrotic {
-                e.turn_necrotic(now);
+                let t = e.turn_necrotic(now);
+                if k == 0 {
+                    turned = t;
+                }
             }
         }
         self.spend_and_build_glory(i, n, reach, now);
@@ -1826,14 +1941,15 @@ impl Play<'_> {
         }
         let t = use_time(n, step);
         self.after_use(step, now);
-        self.trigger(i, n, ambushing, poisoned);
+        self.trigger(i, n, ambushing, poisoned, turned);
         self.pass(now, now + t);
         self.now += t;
     }
 
     /// What a use of step `i` triggers, used at once: Empowered attacks
-    /// after an Ambush, hits when a cooldown is up, a gas cloud's uses.
-    fn trigger(&mut self, i: usize, n: &StepNumbers, ambushing: bool, poisoned: bool) {
+    /// after an Ambush, hits when a cooldown is up, a gas cloud's uses, a
+    /// serpent lured by the `turned` Necrotic Poison damage.
+    fn trigger(&mut self, i: usize, n: &StepNumbers, ambushing: bool, poisoned: bool, turned: f64) {
         let triggered = self.triggered;
         if triggered.iter().any(|t| t.step == i) {
             return;
@@ -1850,7 +1966,15 @@ impl Play<'_> {
                         fire.push((t.step, 1));
                     }
                     if by && ambushing {
-                        self.empowered[k] = *attacks;
+                        // The ambushing skill's own count, from its gem's
+                        // level (PoB, through the `vipers` patch): 3, 4
+                        // from gem level 10, 5 from 20. Until 2026-12-19
+                        // always 3, where Ches saw 4 in game.
+                        self.empowered[k] = n
+                            .empowers
+                            .filter(|e| e.is_finite() && *e >= 0.0)
+                            .map(|e| e.round() as u32)
+                            .unwrap_or(*attacks);
                     }
                 }
                 TriggerKind::OnHit => {
@@ -1877,6 +2001,20 @@ impl Play<'_> {
                         for b in 0..times {
                             self.later.push((self.now + b as f64 * every, t.step));
                         }
+                    }
+                }
+                TriggerKind::Serpent { hits } => {
+                    // Only a use that turns poison: the gem's "Inflicting
+                    // Necrotic Poison with total predicted damage of at
+                    // least 10% of target's Ailment Threshold lures a
+                    // serpent". Turning nothing (no regular poison on the
+                    // target) lures none, whatever the threshold. The
+                    // weights are averages, so a poison that is there
+                    // half the time counts half: the serpent comes when
+                    // what is expected to be turned reaches the threshold.
+                    let threshold = n.serpent_threshold.unwrap_or(0.0).max(0.0);
+                    if by && self.steps[i].necrotic && turned > 1e-9 && turned >= threshold {
+                        fire.push((t.step, *hits));
                     }
                 }
             }
@@ -2405,6 +2543,8 @@ mod tests {
             melee: false,
             projectile: false,
             glory: None,
+            empowers: None,
+            serpent_threshold: None,
         }
     }
 
@@ -3218,6 +3358,8 @@ mod tests {
         let burst = r.steps.iter().find(|s| s.name == "Virulent Burst").unwrap();
         assert!(close(burst.uses_per_cycle, 3.0), "{}", burst.uses_per_cycle);
         assert!(burst.label.contains("triggered"), "{}", burst.label);
+        // The count is the gem's, not written into the label.
+        assert!(!burst.label.contains('3'), "{}", burst.label);
         // 4 s a cycle: 30 from the three attacks, 18 from the bursts.
         assert!(close(r.dps, 48.0 / 4.0), "{}", r.dps);
         // Without an ambush, nothing is empowered.
@@ -3330,11 +3472,17 @@ mod tests {
                 "Viper's Bite",
                 "Viper's Bite",
                 "Impaling Blade",
-                "Virulent Burst"
+                "Virulent Burst",
+                "Viper's Bite"
             ]
         );
-        assert!(p.steps[4].free && p.steps[5].free);
-        assert_eq!(p.triggered.len(), 2);
+        assert!(p.steps[4].free && p.steps[5].free && p.steps[6].free);
+        // The last: Viper's Bite's serpent (its own part).
+        assert_eq!(p.steps[6].part, Some(2));
+        // Virulent Burst explodes in an area: the whole pack; Impaling
+        // Blade's single strike one enemy.
+        assert_eq!((p.steps[4].targets, p.steps[5].targets), (1, 0));
+        assert_eq!(p.triggered.len(), 3);
         assert_eq!(p.triggered[0].by, ["Viper's Bite"]);
         assert_eq!(p.triggered[1].kind, TriggerKind::AfterAmbush { attacks: 3 });
         // A triggered skill the user made a step of isn't added again.
@@ -3343,7 +3491,11 @@ mod tests {
             free: true,
             ..Step::new("Virulent Burst")
         });
-        assert_eq!(own.played_with(&build).triggered.len(), 1);
+        assert_eq!(
+            own.played_with(&build).triggered.len(),
+            2,
+            "Impaling Blade and the serpent"
+        );
         // Turned off: none.
         let off = Rotation {
             no_triggers: true,
@@ -3705,5 +3857,181 @@ mod tests {
         rot.filler_unpoisoned = Some("Viper Strike".into());
         rot.wait = true;
         assert_eq!(rot.played_with(&build).filler_unpoisoned, None);
+    }
+
+    /// Viper Strike's gem says how many melee attacks an Ambush Empowers:
+    /// 3 at gem levels 1 to 9, 4 from 10, 5 from 20 (PoB's skill data,
+    /// `viper_strike_on_first_hit_from_stealth_empower_the_next_X_...`).
+    /// Ches saw a 4 over the skill in game (2026-12-19) while the
+    /// rotation always counted 3: the count PoB reads from the gem wins.
+    #[test]
+    fn an_ambush_empowers_as_many_attacks_as_the_gem_says() {
+        let steps = [
+            Step::new("Shroud"),
+            step("Viper Strike"),
+            Step {
+                times: 4,
+                ..step("Viper's Bite")
+            },
+            triggered("Virulent Burst"),
+        ];
+        let strike = StepNumbers {
+            empowers: Some(4.0),
+            ..melee(1.0, 10.0, vec![])
+        };
+        let answers = [
+            one(numbers(1.0, 0.0, vec![])),
+            one(strike),
+            one(melee(1.0, 10.0, vec![])),
+            one(numbers(0.5, 6.0, vec![])),
+        ];
+        let trig = [Triggered {
+            step: 3,
+            by: vec!["Viper Strike".into()],
+            kind: TriggerKind::AfterAmbush {
+                attacks: EMPOWERED_ATTACKS,
+            },
+        }];
+        let r = simulate_with(&steps, &answers, 3, None, 1, &trig).unwrap();
+        let burst = r.steps.iter().find(|s| s.name == "Virulent Burst").unwrap();
+        assert!(close(burst.uses_per_cycle, 4.0), "{}", burst.uses_per_cycle);
+    }
+
+    /// The numbers of Viper's Bite's serpent: a hit of 5 and one Necrotic
+    /// Poison of 6 a second for 2 s per hit.
+    fn serpent_numbers() -> StepNumbers {
+        StepNumbers {
+            name: Some("Viper's Bite".into()),
+            ..numbers(
+                1.0,
+                5.0,
+                vec![AilmentNumbers {
+                    necrotic: Some(true),
+                    limit: None,
+                    ..poison(1.0, 6.0, 2.0, None)
+                }],
+            )
+        }
+    }
+
+    /// A poisons (10 a second for 4 s, one at a time), then Viper's Bite
+    /// turns it Necrotic: 40 damage to come, past the 20 the serpent asks
+    /// for, so the serpent comes and hits twice ("deals damage when it
+    /// emerges and again when its jaws slam shut"), each hit leaving a
+    /// Necrotic Poison. PoB has the serpent as Viper's Bite's second part
+    /// but nothing uses it: until now the rotation left it out, so a Bite
+    /// rotation lost to Viper Strike alone, the other way round from what
+    /// Ches finds in game (2026-12-19).
+    #[test]
+    fn a_bite_that_turns_enough_poison_lures_the_serpent() {
+        let bite = StepNumbers {
+            serpent_threshold: Some(20.0),
+            ..melee(1.0, 0.0, vec![])
+        };
+        let steps = [
+            step("A"),
+            Step {
+                necrotic: true,
+                ..step("Viper's Bite")
+            },
+            Step {
+                part: Some(2),
+                targets: 0,
+                ..triggered("Viper's Bite")
+            },
+        ];
+        let answers = [
+            one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 4.0, Some(1.0))])),
+            one(bite.clone()),
+            one(serpent_numbers()),
+        ];
+        let trig = [Triggered {
+            step: 2,
+            by: vec!["Viper's Bite".into()],
+            kind: TriggerKind::Serpent { hits: SERPENT_HITS },
+        }];
+        let r = simulate_with(&steps, &answers, 2, None, 1, &trig).unwrap();
+        let serpent = r
+            .steps
+            .iter()
+            .find(|s| s.label.contains("serpent"))
+            .expect("the serpent is played");
+        // Two hits of 5 and two poisons of 6 x 2 s each, every 2 s cycle.
+        assert!(
+            close(serpent.uses_per_cycle, 2.0),
+            "{}",
+            serpent.uses_per_cycle
+        );
+        assert!(close(serpent.hit_dps, 10.0 / 2.0), "{}", serpent.hit_dps);
+        assert!(
+            close(serpent.ailment_dps, 24.0 / 2.0),
+            "{}",
+            serpent.ailment_dps
+        );
+        // Its area: on a pack of 3, both hits land on all three.
+        let pack = simulate_with(&steps, &answers, 2, None, 3, &trig).unwrap();
+        let s = pack
+            .steps
+            .iter()
+            .find(|s| s.label.contains("serpent"))
+            .unwrap();
+        assert!(
+            close(s.pack_dps, 3.0 * (10.0 + 24.0) / 2.0),
+            "{}",
+            s.pack_dps
+        );
+        // Too little poison turned: no serpent.
+        let mut weak = answers.clone();
+        weak[1] = one(StepNumbers {
+            serpent_threshold: Some(50.0),
+            ..bite
+        });
+        let r = simulate_with(&steps, &weak, 2, None, 1, &trig).unwrap();
+        assert!(r.steps.iter().all(|s| !s.label.contains("serpent")));
+    }
+
+    /// A rotation with Viper's Bite plays its serpent: the Bite worked out
+    /// as its Strike part, the serpent as its Serpent part, used by itself
+    /// and reaching what the rotation says (the whole pack unless told).
+    #[test]
+    fn a_rotation_with_vipers_bite_has_its_serpent() {
+        let build = calc_build(&[("Viper Strike", 1, 1), ("Viper's Bite", 2, 1)]);
+        let rot = Rotation {
+            steps: vec![Step::new("Viper Strike"), Step::new("Viper's Bite")],
+            ..Rotation::default()
+        };
+        let p = rot.played_with(&build);
+        let serpent = p
+            .triggered
+            .iter()
+            .find(|t| matches!(t.kind, TriggerKind::Serpent { .. }))
+            .expect("the serpent is played");
+        let s = &p.steps[serpent.step];
+        assert_eq!(
+            (s.skill.as_str(), s.part, s.free),
+            ("Viper's Bite", Some(2), true)
+        );
+        assert_eq!(s.targets, 0);
+        assert_eq!(serpent.by, ["Viper's Bite"]);
+        let asks = rot.asks(&build).unwrap();
+        assert_eq!(asks[1].part, Some(1), "the Bite itself is its Strike");
+        assert_eq!(asks[serpent.step].part, Some(2));
+        // Told to reach 2 enemies; told to leave triggers out: none.
+        let two = Rotation {
+            serpent_targets: 2,
+            ..rot.clone()
+        };
+        let p = two.played_with(&build);
+        let t = p
+            .triggered
+            .iter()
+            .find(|t| matches!(t.kind, TriggerKind::Serpent { .. }))
+            .unwrap();
+        assert_eq!(p.steps[t.step].targets, 2);
+        let off = Rotation {
+            no_triggers: true,
+            ..rot
+        };
+        assert!(off.played_with(&build).triggered.is_empty());
     }
 }

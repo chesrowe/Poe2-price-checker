@@ -68,6 +68,8 @@ pub struct Request {
     pub pack: Option<u32>,
     /// Leave out the skills the steps trigger by themselves.
     pub no_triggers: bool,
+    /// Enemies Viper's Bite's serpent reaches: a number, or `all`.
+    pub serpent_targets: Option<String>,
     /// Which of the build's rotations (none: the picked one). With steps
     /// and `save`, a name it hasn't yet makes a new one.
     pub name: Option<String>,
@@ -144,6 +146,21 @@ pub fn run(req: Request) -> Result<()> {
         }
         rotation.pack = n;
     }
+    if let Some(n) = &req.serpent_targets {
+        rotation.serpent_targets = match n.trim() {
+            "all" | "pack" => 0,
+            n => n
+                .parse()
+                .ok()
+                .filter(|n| (1..=pricer_core::rotation::PACK_MAX).contains(n))
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "--serpent-targets: 1 to {} enemies, or all",
+                        pricer_core::rotation::PACK_MAX
+                    )
+                })?,
+        };
+    }
     if let Some(name) = &rotation.filler
         && !rotation.steps.iter().any(|s| s.skill == *name)
     {
@@ -174,6 +191,7 @@ pub fn run(req: Request) -> Result<()> {
         || req.filler_unpoisoned.is_some()
         || req.wait
         || req.pack.is_some()
+        || req.serpent_targets.is_some()
         || req.no_triggers;
     let changed = changed || picked_other;
     if req.save && changed {

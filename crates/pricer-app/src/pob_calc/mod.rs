@@ -60,6 +60,7 @@ pub const PATCHES: &[(&str, &str)] = &[
     ),
     ("glory", include_str!("patches/glory.lua")),
     ("withered", include_str!("patches/withered.lua")),
+    ("vipers", include_str!("patches/vipers.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
