@@ -5659,6 +5659,156 @@ mod tests {
         assert_eq!(lethal, 1.0, "Lethal Venom's one regular poison");
     }
 
+    /// The impale patch's lines (PoB gap scan, 2026-12-19: every Impale
+    /// line on the tree, coins and jewels was unread). With them, Ethereal
+    /// Knives' Impales are 50% stronger and 25 can stay on an enemy, a
+    /// dagger attack hit Extracts 1.5, and Festering Wounds' poison
+    /// magnitude counts per Impale on the enemy; with the patch off the
+    /// lines are unread, as PoB has them.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_impale_lines_with_the_patch() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::rotation::{Settings, StepAsk, StepNumbers};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        let lines = "50% increased Impale Magnitude\n\
+                     You can apply +5 Maximum Impales on targets\n\
+                     50% Surpassing chance to extract an additional Impale\n\
+                     Impales inflicted are Spectral\n\
+                     10% increased Magnitude of Poison you inflict per Impale on target";
+        // The knives' and the strike's rotation numbers, and what PoB's
+        // Configuration window says of the custom lines.
+        let run = |off: &[&str], text: &str| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            for slot in ["Weapon 1", "Weapon 2"] {
+                calc.edit(
+                    &Change::Equip {
+                        slot: slot.into(),
+                        item: dagger.into(),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Impale".into(),
+                        enabled: true,
+                        text: format!("100% chance to Poison on Hit\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            for gem in ["Ethereal Knives", "Viper Strike"] {
+                calc.edit(
+                    &Change::AddGem {
+                        group: 0,
+                        name: gem.into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let b = info.build.clone();
+            let ask = |name: &str| {
+                let at = b.skill_named(name).expect(name);
+                StepAsk {
+                    group: at.group,
+                    active: at.active,
+                    part: None,
+                    variants: vec![Settings::new()],
+                }
+            };
+            let answer = calc
+                .rotation(&[ask("Ethereal Knives"), ask("Viper Strike")], None, None)
+                .unwrap();
+            let first = |i: usize| -> StepNumbers { answer.steps[i].variants[0].clone() };
+            (first(0), first(1), info, calc, cache)
+        };
+        let (plain_k, plain_s, _, _, _) = run(&[], "");
+        // Festering Wounds' line with no Impales set: nothing (PoB's own
+        // count would have taken PoE1's 5).
+        let (_, festering, _, _, _) = run(
+            &[],
+            "10% increased Magnitude of Poison you inflict per Impale on target",
+        );
+        let (k, s, info, mut calc, _keep) = run(&[], lines);
+        let unread: Vec<&str> = info.custom_mods[0].unread().collect();
+        assert!(unread.is_empty(), "{unread:?}");
+        let pk = plain_k.impales.clone().expect("Ethereal Knives Impale");
+        let ik = k.impales.clone().expect("Ethereal Knives Impale");
+        println!("plain {pk:?} / {plain_s:?}\npatched {ik:?} / {s:?}");
+        assert!(
+            (ik.magnitude / pk.magnitude - 1.5).abs() < 0.01,
+            "{} -> {}",
+            pk.magnitude,
+            ik.magnitude
+        );
+        assert_eq!(pk.limit, None);
+        assert_eq!(ik.limit, Some(25.0));
+        assert!(!pk.spectral && ik.spectral);
+        assert!(plain_s.attack_hit && s.attack_hit);
+        assert_eq!(plain_s.extracts, None);
+        assert_eq!(s.extracts, Some(1.5));
+        // Festering Wounds' line: more poison with Impales on the enemy.
+        let poison = |n: &StepNumbers| -> f64 {
+            n.ailments
+                .iter()
+                .find(|a| a.kind == "Poison")
+                .map(|a| a.each_dps)
+                .unwrap_or(0.0)
+        };
+        assert!(
+            (poison(&festering) - poison(&plain_s)).abs() < 1e-9,
+            "no Impales set: {} vs {}",
+            poison(&festering),
+            poison(&plain_s)
+        );
+        let before = poison(&s);
+        calc.edit(
+            &Change::Config {
+                var: "impalesOnEnemyPatched".into(),
+                value: Some(json!(10)),
+            },
+            None,
+        )
+        .unwrap();
+        let b = calc.config(None).unwrap().build;
+        let at = b.skill_named("Viper Strike").unwrap();
+        let again = calc
+            .rotation(
+                &[StepAsk {
+                    group: at.group,
+                    active: at.active,
+                    part: None,
+                    variants: vec![Settings::new()],
+                }],
+                None,
+                None,
+            )
+            .unwrap();
+        let after = poison(&again.steps[0].variants[0]);
+        assert!(
+            after > before * 1.3,
+            "10 Impales x 10% more poison: {before} -> {after}"
+        );
+        // The patch off: the lines unread, as PoB has them.
+        let (_, _, info, _, _) = run(&["impale"], lines);
+        set_patches_off(&[]);
+        assert_eq!(info.custom_mods[0].unread().count(), 5);
+    }
+
     /// The skill rotation audit (2026-12-18): PoB's poison DPS for a skill
     /// used over and over is the strongest of the poisons overlapping (past
     /// the limit, PoB shifts each one's roll towards the top), but a poison

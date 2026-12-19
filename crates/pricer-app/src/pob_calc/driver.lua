@@ -7257,18 +7257,34 @@ rotation_numbers_of = function(env, out)
 		if no_hit then facts.hit = 0 end
 		local times = mods:Sum("BASE", cfg, "ImpaleTimesOnHit")
 		local chance = math.min(mods:Sum("BASE", cfg, "ImpaleChance"), 100) / 100
+		-- "Critical Hits Impale" (the impale patch's line): a hit Impales
+		-- at least as often as it crits (PoB's CritChance, a percentage).
+		if mods:Flag(cfg, "ImpaleOnCrit") then
+			chance = math.max(chance, math.min(num(out.CritChance) or 0, 100) / 100)
+		end
 		local per_hit = math.max(times, chance)
 		local phys = num(out.PhysicalStoredCombinedAvg)
 		if per_hit > 0 and phys and phys > 0 then
 			local landed = (num(out.HitChance) or 100) / 100
+			-- "You can apply +N Maximum Impales on targets": on top of the
+			-- game's 20 (rotation.rs IMPALE_LIMIT). Sent only when raised,
+			-- so a build without such lines answers as before.
+			local more = mods:Sum("BASE", cfg, "ImpaleMaxStacks")
 			facts.impales = {
 				per_use = per_hit * shotgun * landed,
 				magnitude = 0.3 * phys * calcLib.mod(mods, cfg, "ImpaleEffect"),
 				spectral = mods:Flag(cfg, "SpectralImpale") or false,
+				limit = more > 0 and 20 + more or nil,
 			}
 		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
 			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit] then
 			facts.attack_hit = true
+			-- "N% Surpassing chance to extract an additional Impale": each
+			-- hit Extracts 1 + N/100 on average (Surpassing: the hundreds
+			-- certain, the rest a chance; the same average). Sent only when
+			-- more than one.
+			local extra = mods:Sum("BASE", cfg, "ImpaleExtraExtractChance")
+			if extra > 0 then facts.extracts = 1 + extra / 100 end
 		end
 	end)
 	-- Glory (patches/glory.lua): what the skill needs and builds, and what
@@ -7439,6 +7455,7 @@ function ops.rotation(req)
 					got.ailments = set_off.ailments
 					got.impales = set_off.impales
 					got.attack_hit = set_off.attack_hit
+					got.extracts = set_off.extracts
 					got.reinflict = set_off.reinflict
 					got.trap = true
 					got.keeps_stealth = true

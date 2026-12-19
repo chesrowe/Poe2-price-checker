@@ -23,11 +23,73 @@
 --    one enemy, as many as the option below says (all of them unless
 --    set: at point blank, which is how a Stealth throw goes).
 -- With the patch off, no skill Impales and nothing is Extracted.
+--
+-- Lines (added 2026-12-19, after the PoB gap scan found every Impale line
+-- on the tree, Prospero's Coins and jewels unread, Festering Wounds on
+-- Ches's path among them; Ches picked the "Poison Shadow batch"):
+--  * "N% increased Impale Magnitude": PoB's ImpaleEffect INC, which the
+--    driver already multiplies each Impale's stored damage by (PoB reads
+--    "increased Magnitude of Impales inflicted" but not this wording);
+--  * "You can apply +N Maximum Impales on targets": ImpaleMaxStacks, the
+--    driver's limit on top of the game's 20;
+--  * "N% Surpassing chance to extract an additional Impale" and "Extracts
+--    an additional Impale on Hit": ImpaleExtraExtractChance, so an attack
+--    hit Extracts 1 + N/100 on average. Surpassing chance: past 100% the
+--    hundreds are certain and the rest a chance, which on average is the
+--    same N/100, so the average is all the rotation needs;
+--  * "Impales inflicted are Spectral" (the Infiltrator's Maligaro's
+--    Workshop): every Impale explodes when Extracted, as Ethereal Knives'
+--    from Stealth do;
+--  * "Critical Hits Impale" (Dreadfist): a hit Impales at least as often
+--    as it crits;
+--  * "... per Impale on target" (Festering Wounds' 1% increased poison
+--    magnitude): counted from the option below, 0 unless set. Not PoB's
+--    own "per Impale on enemy" count (enemy ImpaleStacks): PoB fills that
+--    with PoE1's maximum (5) whenever it isn't set, so every build would
+--    have been given 5 Impales it may never inflict (a poison build with
+--    no Impaling skill got +5% from Festering Wounds for nothing, found
+--    by this patch's test). The rotation doesn't set it step by step
+--    either (its PoB numbers are asked for before the Impales are played
+--    out, and asking again for every count would multiply the work for
+--    ~1% each): it stays what the option says.
+-- Lines not read: "Hits with Empowered Attacks Impale" (an Empowered
+-- attack is the rotation's, not a PoB condition), Impales on Pinned or
+-- Frozen enemies, cold counted as physical for Impale, Neurotoxin.
 local P = ...
+local function n_of(s) return tonumber(s) end
 return {
 	name = "impale",
 	label = "Impale",
-	about = "For the skill rotation: Impales your skills inflict (Ethereal Knives' and Spectral Impales, Impaling Blade's...), Extracted by later attack hits for their stored damage.",
+	about = "For the skill rotation: Impales your skills inflict (Ethereal Knives' and Spectral Impales, Impaling Blade's...), Extracted by later attack hits for their stored damage; Impale magnitude, maximum Impales, extra Extractions and lines per Impale on the target.",
+	-- No `pob_reads`: PoB reading one Impale line some day wouldn't mean
+	-- it plays Impales out, and standing aside would drop the gems' stats
+	-- the rotation needs. Each line rule is only tried on a line PoB can't
+	-- read, and each stat only mapped while PoB maps nothing to it, so a
+	-- reading of PoB's own wins piece by piece.
+	lines = {
+		P.exact("(%d+)%% increased impale magnitude", function(n)
+			return { P.mod("ImpaleEffect", "INC", n_of(n)) }
+		end),
+		P.exact("(%d+)%% reduced impale magnitude", function(n)
+			return { P.mod("ImpaleEffect", "INC", -n_of(n)) }
+		end),
+		P.exact("you can apply %+?(%d+) maximum impales? on targets", function(n)
+			return { P.mod("ImpaleMaxStacks", "BASE", n_of(n)) }
+		end),
+		P.exact("%+?(%d+)%% surpassing chance to extract an additional impale", function(n)
+			return { P.mod("ImpaleExtraExtractChance", "BASE", n_of(n)) }
+		end),
+		P.exact("extracts an additional impale on hit", function()
+			return { P.mod("ImpaleExtraExtractChance", "BASE", 100) }
+		end),
+		P.exact("impales inflicted are spectral", function()
+			return { P.mod("SpectralImpale", "FLAG", true) }
+		end),
+		P.exact("critical hits impale", function()
+			return { P.mod("ImpaleOnCrit", "FLAG", true) }
+		end),
+		P.suffix(" per impale on target", { type = "Multiplier", var = "ImpalesOnTarget", actor = "enemy" }),
+	},
 	skill_stats = function(mod, flag, skill)
 		return {
 			["inflict_impale_X_times_on_hit"] = { mod("ImpaleTimesOnHit", "BASE", nil) },
@@ -38,6 +100,12 @@ return {
 		}
 	end,
 	config = {
+		{ after = "multiplierImpalesOnEnemy", var = "impalesOnEnemyPatched", type = "count",
+			label = "# of Impales on the enemy:", ifEnemyMult = "ImpalesOnTarget",
+			tooltip = "For lines \"per Impale on target\" (Festering Wounds' poison magnitude).\nEmpty: none. The skill rotation doesn't count them for you.\n(Added by poe2-pricer: Path of Building (PoE2) has no Impale yet.)",
+			apply = function(val, modList, enemyModList)
+				enemyModList:NewMod("Multiplier:ImpalesOnTarget", "BASE", val, "Config", { type = "Condition", var = "Combat" })
+			end },
 		{ after = "conditionAmbushing", var = "impaleProjectilesOnTarget", type = "count",
 			label = "Projectiles hitting one enemy:", ifFlag = "ProjectilesCanShotgun",
 			tooltip = "How many of the skill's projectiles hit the same enemy (Ethereal Knives' fan, thrown at point blank: most of them).\nLeft empty: all of them.\nEach knife that hits Impales.\n(Added by poe2-pricer for the skill rotation's Impales.)",
