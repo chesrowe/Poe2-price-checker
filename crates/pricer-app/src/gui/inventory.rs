@@ -6,7 +6,7 @@
 
 use eframe::egui::{self, Color32, Rect, RichText, Stroke, StrokeKind, Ui, pos2, vec2};
 use pricer_core::inventory::{POTIONS, Shown, Slot, size};
-use pricer_core::item::Rarity;
+use pricer_core::item::{ModKind, Rarity};
 use pricer_core::optimize::{Move, UniquePrices};
 
 use super::panel::{BAD, MUTED, RISING};
@@ -113,7 +113,7 @@ pub fn pick(
         response.on_hover_ui(|ui| {
             ui.label(RichText::new(p.slot).color(MUTED).small());
             match slot.worn.as_ref() {
-                Some(item) => describe(ui, item),
+                Some(item) => describe(ui, item, None),
                 None => {
                     ui.label("Nothing worn.");
                 }
@@ -276,7 +276,26 @@ fn paint_slot(ui: &Ui, slot: &Slot, moves: &[Move], rect: Rect, hovered: bool, f
         }
         return;
     };
-    let inner = rect.shrink(2.0);
+    paint_art(ui, item, rect.shrink(2.0));
+    paint_sockets(ui, item, rect);
+    if let Some(m) = slot.move_at.and_then(|at| moves.get(at)) {
+        let colour = if m.gain.starts_with('-') { BAD } else { RISING };
+        let galley =
+            painter.layout_no_wrap(m.gain.clone(), egui::FontId::proportional(10.0), colour);
+        let at = rect.right_bottom() - galley.size() - vec2(2.0, 1.0);
+        painter.rect_filled(
+            Rect::from_min_size(at - vec2(1.0, 0.0), galley.size() + vec2(2.0, 0.0)),
+            1.0,
+            Color32::from_black_alpha(190),
+        );
+        painter.galley(at, galley, colour);
+    }
+}
+
+/// An item's picture, as big as fits in `inner` and centred there; the
+/// name in its rarity's colour while there's no picture (yet).
+fn paint_art(ui: &Ui, item: &Shown, inner: Rect) {
+    let painter = ui.painter();
     match item
         .art
         .as_deref()
@@ -315,19 +334,23 @@ fn paint_slot(ui: &Ui, slot: &Slot, moves: &[Move], rect: Rect, hovered: bool, f
             painter.galley(at, galley, colour);
         }
     }
-    paint_sockets(ui, item, rect);
-    if let Some(m) = slot.move_at.and_then(|at| moves.get(at)) {
-        let colour = if m.gain.starts_with('-') { BAD } else { RISING };
-        let galley =
-            painter.layout_no_wrap(m.gain.clone(), egui::FontId::proportional(10.0), colour);
-        let at = rect.right_bottom() - galley.size() - vec2(2.0, 1.0);
-        painter.rect_filled(
-            Rect::from_min_size(at - vec2(1.0, 0.0), galley.size() + vec2(2.0, 0.0)),
-            1.0,
-            Color32::from_black_alpha(190),
-        );
-        painter.galley(at, galley, colour);
+}
+
+/// An item's picture in a `side` square (the optimizer's change list
+/// shows one on each item row, as it does a gem's or a passive's: Ches
+/// asked, 2026-12-19). Without a picture the square stays empty rather
+/// than squeezing the name into it: the row's text names the item.
+pub fn picture(ui: &mut Ui, item: &Shown, side: f32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
+    if item
+        .art
+        .as_deref()
+        .and_then(|a| super::gem_icons::art_texture(ui.ctx(), a))
+        .is_some()
+    {
+        paint_art(ui, item, rect);
     }
+    response
 }
 
 /// The item's sockets down its middle, as the game shows them: the
@@ -372,39 +395,113 @@ fn paint_sockets(ui: &Ui, item: &Shown, rect: Rect) {
 }
 
 fn tooltip(ui: &mut Ui, slot: &Slot, moves: &[Move], priced: Option<&UniquePrices>) {
-    ui.label(RichText::new(slot.place.slot).color(MUTED).small());
     let Some(item) = slot.shown() else {
+        ui.label(RichText::new(slot.place.slot).color(MUTED).small());
         ui.label("Nothing worn.");
         return;
     };
-    describe(ui, item);
-    if let Some(m) = slot.move_at.and_then(|at| moves.get(at)) {
-        if let Some(rare) = &m.rare {
-            for line in rare.lines() {
-                ui.label(RichText::new(line).color(MOD_TEXT));
-            }
-        }
-        let colour = if m.gain.starts_with('-') { BAD } else { RISING };
-        ui.label(RichText::new(format!("The search puts it on: {}", m.gain)).color(colour));
-        if let (Some(p), Some(v)) = (priced, m.price) {
-            ui.label(format!("About {}", p.show(v)));
-        } else if priced.is_some() && m.kind == "item" {
-            ui.label(RichText::new("No price").color(MUTED));
-        }
-        match &slot.worn {
-            Some(worn) => {
-                ui.add_space(4.0);
-                ui.label(RichText::new("Instead of:").color(MUTED));
-                describe(ui, worn);
-            }
-            None => {
-                ui.label(RichText::new("The slot is empty now.").color(MUTED));
-            }
+    match (slot.new.as_ref(), slot.move_at.and_then(|at| moves.get(at))) {
+        (Some(new), Some(m)) => compare(ui, slot.place.slot, new, slot.worn.as_ref(), m, priced),
+        _ => {
+            ui.label(RichText::new(slot.place.slot).color(MUTED).small());
+            describe(ui, item, None);
         }
     }
 }
 
-fn describe(ui: &mut Ui, item: &Shown) {
+/// A column of the comparison: the room for an item's longest mod lines
+/// without each wrapping onto three.
+const COLUMN_W: f32 = 270.0;
+
+/// What a change of item does, as the inventory's slot and the change
+/// list's row both show it on hover: the new item and the one it replaces
+/// side by side, each mod the other lacks marked (green "+" on the new
+/// one, red "-" on the old one: what it gives, what it gives up), then
+/// what the search gains by it and its price, then PoB's own comparison
+/// of the build with it and without, which is what makes it better on
+/// this build (Ches, 2026-12-19: "I should see a comparison of the items
+/// and what makes that one better"). A unique PoB adds by name has no
+/// mod lines here (PoB knows them, the app doesn't), so its column names
+/// it alone and PoB's lines carry the comparison.
+pub fn compare(
+    ui: &mut Ui,
+    slot: &str,
+    new: &Shown,
+    worn: Option<&Shown>,
+    m: &Move,
+    priced: Option<&UniquePrices>,
+) {
+    ui.label(RichText::new(slot).color(MUTED).small());
+    // Two columns, each its own width, side by side: a tooltip's default
+    // width wraps every mod line, and egui's `columns` would split the
+    // tooltip's (narrow) width rather than grow it.
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(COLUMN_W);
+            ui.label(RichText::new("The search's pick").color(MUTED).small());
+            describe(ui, new, worn.map(|w| (w, true)));
+        });
+        ui.separator();
+        ui.vertical(|ui| {
+            ui.set_width(COLUMN_W);
+            ui.label(RichText::new("Instead of").color(MUTED).small());
+            match worn {
+                Some(w) => describe(ui, w, Some((new, false))),
+                None => {
+                    ui.label(RichText::new("Nothing: the slot is empty now.").color(MUTED));
+                }
+            }
+        });
+    });
+    if !new.mods.is_empty() && worn.is_some_and(|w| !w.mods.is_empty()) {
+        ui.label(
+            RichText::new("+ a mod the old item hasn't got; - one the pick hasn't")
+                .color(MUTED)
+                .small(),
+        );
+    }
+    ui.add_space(4.0);
+    let colour = if m.gain.starts_with('-') { BAD } else { RISING };
+    ui.label(RichText::new(format!("The search puts it on: {}", m.gain)).color(colour));
+    // A bought rare's price is its listing's asking price; a unique's,
+    // poe.ninja's.
+    if let Some(asking) = m.listing.as_ref().and_then(|b| b.asking()) {
+        ui.label(format!("Listed at {asking}"));
+    } else if let (Some(p), Some(v)) = (priced, m.price) {
+        ui.label(format!("About {}", p.show(v)));
+    } else if priced.is_some() && m.kind == "item" {
+        ui.label(RichText::new("No price").color(MUTED));
+    }
+    let lines: Vec<(String, bool)> = m
+        .lines
+        .iter()
+        .filter_map(|l| Some((pricer_core::optimize::tidy_line(&l.text)?, l.good)))
+        .collect();
+    if !lines.is_empty() {
+        ui.add_space(4.0);
+        ui.label(RichText::new("What it changes, by Path of Building:").color(MUTED));
+        for (text, good) in lines {
+            ui.label(RichText::new(text).color(if good { RISING } else { BAD }));
+        }
+    }
+}
+
+/// The colour of a mod line, by its kind, as the game's tooltips use:
+/// the blue of a mod, the lighter one of a rune's or an enchant's.
+fn mod_colour(kind: ModKind) -> Color32 {
+    match kind {
+        ModKind::Rune | ModKind::Enchant => Color32::from_rgb(180, 180, 255),
+        ModKind::Desecrated => Color32::from_rgb(200, 120, 220),
+        _ => MOD_TEXT,
+    }
+}
+
+/// An item: its name and base in its rarity's colour, its sockets, then
+/// its mod lines, implicits first and set off by a line. With `against`
+/// (the other item, and whether this is the new one), each line the other
+/// item hasn't got (by its words, not its numbers) is marked: a green
+/// "+" on the new item, a red "-" on the old.
+fn describe(ui: &mut Ui, item: &Shown, against: Option<(&Shown, bool)>) {
     let colour = super::look::dress(&rarity(item.rarity.as_deref())).colour;
     ui.label(RichText::new(&item.name).color(colour).strong());
     if let Some(base) = item.base.as_deref().filter(|b| *b != item.name) {
@@ -417,5 +514,27 @@ fn describe(ui: &mut Ui, item: &Shown) {
                 .color(MUTED)
                 .small(),
         );
+    }
+    let implicits = item
+        .mods
+        .iter()
+        .filter(|m| m.kind == ModKind::Implicit)
+        .count();
+    for (i, m) in item.mods.iter().enumerate() {
+        if i == implicits && implicits > 0 {
+            ui.separator();
+        }
+        // Only when the other item's mods are known: a unique added by
+        // name has none, and every line would read as missing from it.
+        let mark = against
+            .filter(|(other, _)| !other.mods.is_empty() && !m.on(&other.mods))
+            .map(|(_, is_new)| if is_new { ("+ ", RISING) } else { ("- ", BAD) });
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            if let Some((sign, c)) = mark {
+                ui.label(RichText::new(sign).color(c).strong());
+            }
+            ui.label(RichText::new(&m.text).color(mod_colour(m.kind)));
+        });
     }
 }

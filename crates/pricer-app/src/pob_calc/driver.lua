@@ -907,6 +907,42 @@ local function compare_lines(b, base, output)
 	return lines
 end
 
+-- PoB's own tooltip for a gem (Classes/GemTooltip, as its Skills tab
+-- and gem lists show it): its lines with PoB's colour codes, "" for a
+-- separator, one gap between parts. The optimizer's change list shows it
+-- when a gem's row is hovered (Ches, 2026-12-19: "hovering over a support
+-- gem in the change list should show its item text"). PoB's key hints
+-- (build planner notes) aren't the app's, so they're left out. Nil when
+-- PoB can't draw it (a gem without its data): the row keeps its name.
+local function gem_tip_lines(b, gem)
+	if not (gem and gem.gemData and gem.gemData.grantedEffect) then return nil end
+	local tip = setmetatable({ lines = {} }, {
+		-- Any other tooltip method PoB calls (its icon, a note): nothing.
+		__index = function(_, k)
+			if type(k) == "string" and k:match("^%u") then return function() end end
+		end,
+	})
+	function tip:AddLine(_, text) self.lines[#self.lines + 1] = tostring(text) end
+	function tip:AddSeparator() self.lines[#self.lines + 1] = "" end
+	local ok = pcall(function()
+		LoadModule("Classes/GemTooltip").AddGemTooltip(tip, b, gem, {})
+	end)
+	if not ok then return nil end
+	local lines = setmetatable({}, { __jsontype = "array" })
+	for _, line in ipairs(tip.lines) do
+		-- PoB indents the name and type past its gem icon: not here.
+		local plain = StripEscapes(line):match("^%s*(.-)%s*$")
+		if plain:match("Right%-Click") or plain:match("^Tip: ") then
+		elseif plain == "" then
+			if #lines > 0 and lines[#lines] ~= "" then lines[#lines + 1] = "" end
+		else
+			lines[#lines + 1] = (line:gsub("^(%^x%x%x%x%x%x%x)%s+", "%1"):gsub("^(%^%d)%s+", "%1"):gsub("^%s+", ""))
+		end
+	end
+	while lines[#lines] == "" do lines[#lines] = nil end
+	return #lines > 0 and lines or nil
+end
+
 -- An item from its text. PoB 0.25 builds objects as new("Item"):Item(raw)
 -- and refuses the older new("Item", raw), which earlier versions need.
 local function new_item(raw)
@@ -4481,6 +4517,22 @@ function ops.optimize(req)
 	end
 	-- Where each move started from (its gain is against it).
 	local move_from = {}
+	-- An item's move: PoB's own comparison of the build with it and
+	-- without, as PoB's item tooltips show it ("Equipping this item will
+	-- give you"). Ches (2026-12-19) asked the optimizer's item tooltips
+	-- to say what makes the new item better than the one it replaces:
+	-- the mods alone don't (a lower-tier mod may win on this build), and
+	-- the move's gain is only the goal's number. Kept only for items (a
+	-- gem's or a passive's row has its own picture and short text), and
+	-- worked out once per move made, not per try, so it costs a few
+	-- lookups beside a calculation's thousands. A field of W, not a
+	-- local: ops.optimize is near Lua's 200-locals limit (see long_fns).
+	function W.item_lines(change, before_out, after_out)
+		local k = change and change.kind
+		if k ~= "add_item" and k ~= "edit_item" and k ~= "equip" then return nil end
+		local ok, lines = pcall(compare_lines, b, before_out, after_out)
+		return ok and lines or nil
+	end
 	local function record(kind, text, change, output, quiet, back)
 		local s = score(output)
 		-- A gem's place or a slot filled again: the earlier change is
@@ -4504,6 +4556,7 @@ function ops.optimize(req)
 			kind = kind, text = text, change = change,
 			gain = gain_text(current, output),
 			score_after = s,
+			lines = W.item_lines(change, current, output),
 		}
 		move_from[moves[#moves]] = current
 		current, current_score = output, s
@@ -4830,6 +4883,12 @@ function ops.optimize(req)
 			record("gem", string.format("%s in place of %s", best.c.data.name, was),
 				{ kind = "add_gem", group = gi, name = best.c.data.name, replace = best.t }, best_out,
 				nil, best.c.data.name == was)
+			-- The gem's own text, for its row's tooltip (the move just
+			-- made is the last; none when it put back what was there).
+			local made = moves[#moves]
+			if best.c.data.name ~= was and made and made.change.kind == "add_gem" then
+				made.tip = gem_tip_lines(b, gemList[best.t])
+			end
 			improved = true
 		end
 		return improved
@@ -5185,6 +5244,7 @@ function ops.optimize(req)
 			put_in.text = put_in.text .. added
 			put_in.gain = gain_text(move_from[put_in] or current, output)
 			put_in.score_after = score(output)
+			put_in.lines = W.item_lines(c, move_from[put_in] or current, output)
 			current, current_score = output, score(output)
 			committed()
 			return put_in

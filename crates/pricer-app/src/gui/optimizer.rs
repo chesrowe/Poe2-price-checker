@@ -978,6 +978,10 @@ impl Optimizer {
                             "mods": m.rare.as_ref().map(|r| r.lines().collect::<Vec<_>>()),
                             "seller": m.listing.as_ref().map(|b| b.seller()),
                             "asking": m.listing.as_ref().and_then(|b| b.asking()).map(|a| a.to_string()),
+                            // PoB's comparison (an item's) and its gem
+                            // text (a gem's), as the rows' tooltips show.
+                            "lines": (!m.lines.is_empty()).then(|| m.lines.iter().map(|l| &l.text).collect::<Vec<_>>()),
+                            "tip": (!m.tip.is_empty()).then_some(&m.tip),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -2787,8 +2791,7 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
             }
             // The header, in the rows' columns.
             ui.horizontal(|ui| {
-                let change_w =
-                    (ui.available_width() - TICK_W - GAIN_W - PRICE_W - 3.0 * 8.0).max(140.0);
+                let change_w = change_width(ui);
                 ui.add_space(TICK_W + 8.0);
                 let head = |t: &str| RichText::new(t).small().strong().color(MUTED);
                 ui.allocate_ui_with_layout(
@@ -2826,6 +2829,9 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
                     continue;
                 }
                 ui.separator();
+                // The slot this change fills, if the inventory lays it
+                // out: the row's tooltip compares with what's worn there.
+                let slot = inventory.iter().find(|s| s.move_at == Some(at));
                 row(
                     ui,
                     o,
@@ -2834,6 +2840,7 @@ fn results(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
                     m,
                     steps[at],
                     priced.as_ref(),
+                    slot,
                     &mut want_icons,
                 );
                 // A rare's card, the list's whole width, under its row.
@@ -2950,6 +2957,7 @@ fn row(
     m: &Move,
     step: f64,
     priced: Option<&UniquePrices>,
+    slot: Option<&pricer_core::inventory::Slot>,
     want_icons: &mut bool,
 ) {
     // The tick: a passive's is the whole tree's (they go in together).
@@ -2967,8 +2975,16 @@ fn row(
     // Fixed widths for the tick, the numbers and the price, the change
     // taking the rest: a grid's columns, sized by their cells, squeezed
     // the change's words to a letter or two a line on Ches's PC.
-    let change_w = (ui.available_width() - TICK_W - GAIN_W - PRICE_W - 3.0 * 8.0).max(140.0);
+    let change_w = change_width(ui);
     let cell = |align| egui::Layout::top_down(align);
+    // An item's change: the item it puts on, for its picture and its
+    // tooltip (the slot's, when the inventory lays the slot out, has
+    // what's worn there too).
+    let item = slot
+        .and_then(|s| s.new.clone())
+        .or_else(|| pricer_core::inventory::change_item(&m.change));
+    let worn = slot.and_then(|s| s.worn.as_ref());
+    let slot_name = slot.map_or("", |s| s.place.slot);
     ui.horizontal_top(|ui| {
         let r = ui
             .allocate_ui_with_layout(egui::vec2(TICK_W, ROW_ICON), cell(egui::Align::Min), |ui| {
@@ -2994,7 +3010,12 @@ fn row(
                 ui.set_width(change_w);
                 match &m.change {
                     pricer_core::pob::Change::AddGem { name, .. } => {
-                        super::gem_icons::show(ui, name, ROW_ICON);
+                        let r = ui
+                            .scope(|ui| super::gem_icons::show(ui, name, ROW_ICON))
+                            .response;
+                        if !m.tip.is_empty() {
+                            r.on_hover_ui(|ui| gem_tip(ui, m));
+                        }
                     }
                     pricer_core::pob::Change::Alloc { node, .. }
                     | pricer_core::pob::Change::Dealloc { node } => match o.icons.as_mut() {
@@ -3004,9 +3025,19 @@ fn row(
                             ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
                         }
                     },
-                    _ => {
-                        ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
-                    }
+                    _ => match &item {
+                        // An item's picture, as the inventory shows it
+                        // (Ches asked for it on the item rows).
+                        Some(new) => {
+                            let r = super::inventory::picture(ui, new, ROW_ICON);
+                            r.on_hover_ui(|ui| {
+                                super::inventory::compare(ui, slot_name, new, worn, m, priced)
+                            });
+                        }
+                        None => {
+                            ui.allocate_space(egui::vec2(ROW_ICON, ROW_ICON));
+                        }
+                    },
                 }
                 ui.vertical(|ui| {
                     ui.set_max_width(change_w - ROW_ICON - 8.0);
@@ -3016,7 +3047,16 @@ fn row(
                             .color(MUTED),
                     );
                     let text = RichText::new(&m.text);
-                    ui.label(if dim { text.color(MUTED) } else { text });
+                    let r = ui.label(if dim { text.color(MUTED) } else { text });
+                    // The item's name too shows the comparison: the
+                    // picture is small to aim at.
+                    if let Some(new) = &item {
+                        r.on_hover_ui(|ui| {
+                            super::inventory::compare(ui, slot_name, new, worn, m, priced)
+                        });
+                    } else if !m.tip.is_empty() {
+                        r.on_hover_ui(|ui| gem_tip(ui, m));
+                    }
                     if let Some(bought) = &m.listing {
                         ui.horizontal_wrapped(|ui| {
                             if !bought.seller().is_empty() {
@@ -3113,7 +3153,36 @@ fn row(
     });
 }
 
-/// The rows' pictures: a gem's, a passive's.
+/// A gem's text, as Path of Building's own gem tooltip has it (its
+/// name, tags, level, what it does), in PoB's colours: shown when a gem's
+/// row in the change list is hovered, its picture or its words (Ches,
+/// 2026-12-19: "hovering over a support gem in the change list should
+/// show its item text"). The driver sends it with the move, so the
+/// tooltip needs no question to PoB while the mouse is over it.
+fn gem_tip(ui: &mut Ui, m: &Move) {
+    ui.set_max_width(420.0);
+    for line in &m.tip {
+        if line.is_empty() {
+            ui.separator();
+        } else {
+            ui.label(super::sheet::coloured(ui, line));
+        }
+    }
+}
+
+/// The change column's width: what's left of the list's after the fixed
+/// columns, the gaps between them, and the room on the right the list's
+/// scroll bar is drawn over. egui's bars float over a scroll area's
+/// content (they take no room of their own), and the price column, right
+/// up against the edge, had its last letters drawn under the bar (Ches's
+/// screenshot, 2026-12-19: "3 c" read "3 C" half hidden, "PRICE" too).
+fn change_width(ui: &Ui) -> f32 {
+    let s = ui.spacing();
+    let gutter = s.scroll.bar_width + s.scroll.bar_inner_margin + s.scroll.bar_outer_margin;
+    (ui.available_width() - TICK_W - GAIN_W - PRICE_W - 3.0 * s.item_spacing.x - gutter).max(140.0)
+}
+
+/// The rows' pictures: a gem's, a passive's, an item's.
 const ROW_ICON: f32 = 28.0;
 /// The rows' fixed columns: the tick, what it added, the price.
 const TICK_W: f32 = 22.0;

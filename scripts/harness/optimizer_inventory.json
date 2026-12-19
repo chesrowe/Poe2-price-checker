@@ -1,5 +1,5 @@
 {
-  "about": "The build optimizer's uniques shown in the game's inventory: a search of uniques alone on the fixture build, left to finish (it takes seconds); the build's gear in its slots with their pictures, the search's unique lit in its slot (and listed under it with the rest), on the game's equipment panel art.",
+  "about": "The build optimizer's uniques shown in the game's inventory: a search of uniques alone on the fixture build, left to finish (it takes seconds); the build's gear in its slots with their pictures, the search's unique lit in its slot (and listed under it with the rest), on the game's equipment panel art; a change's row hovered shows the item picked beside the one it replaces, and what PoB says it changes.",
   "needs": [
     "pob",
     "game"
@@ -26,6 +26,13 @@
     {"expect_state": {"path": "/optimizer/inventory/0/worn", "exists": true}},
     {"expect_state": {"path": "/optimizer/inventory/0/art", "contains": "Art/2DItems/"}},
     {"wait_ms": 1500},
-    {"shot": "optimizer-inventory.png"}
+    {"shot": "optimizer-inventory.png"},
+    {"expect_state": {"path": "/optimizer/moves/0/lines", "exists": true}},
+    {"hover": {"label": " in ", "nth": 0}},
+    {"wait_ms": 800},
+    {"expect_text": "The search's pick"},
+    {"expect_text": "Instead of"},
+    {"expect_text": "What it changes, by Path of Building:"},
+    {"shot": "optimizer-item-compare.png"}
   ]
 }
