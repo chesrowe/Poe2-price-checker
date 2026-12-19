@@ -2259,6 +2259,24 @@ fn planner_button(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, busy: boo
     if o.sending_planner {
         ui.spinner();
     }
+    // Clearable at any time (Ches, 2026-12-19): the optimizer's build comes
+    // off the game's list (only the file the app wrote; "Drop plan" is for
+    // the plan in the app). A plain file delete, done here.
+    if ui
+        .add_enabled(
+            !o.sending_planner,
+            egui::Button::new("Remove from in-game planner"),
+        )
+        .on_hover_text("Take this build's optimizer plan off the game's Build Planner list")
+        .clicked()
+    {
+        let name = optimizer_planner_name(o);
+        o.planner = Some(match crate::planner::remove(&name, None) {
+            Ok(true) => Ok(format!("Removed {name} from the in-game planner.")),
+            Ok(false) => Ok(format!("{name} wasn't in the in-game planner.")),
+            Err(e) => Err(format!("{e:#}")),
+        });
+    }
     if !clicked {
         return;
     }
@@ -2268,17 +2286,23 @@ fn planner_button(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, busy: boo
         o.failed = None;
         o.plan_done = None;
     }
+    o.edits.push(TraderAsk::Planner {
+        name: Some(optimizer_planner_name(o)),
+    });
+    o.sending_planner = true;
+    o.planner = None;
+}
+
+/// The name the optimizer's build goes by in the game's list (and its
+/// file's): "<build> (optimizer)", beside the build's own.
+fn optimizer_planner_name(o: &Optimizer) -> String {
     let stem = o
         .build_now
         .as_deref()
         .and_then(|p| p.file_stem())
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Build".to_owned());
-    o.edits.push(TraderAsk::Planner {
-        name: Some(format!("{stem} (optimizer)")),
-    });
-    o.sending_planner = true;
-    o.planner = None;
+    format!("{stem} (optimizer)")
 }
 
 /// Putting the results in the plan, and then saving or dropping that plan

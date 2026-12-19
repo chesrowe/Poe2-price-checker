@@ -1,5 +1,5 @@
 {
-  "about": "Send to the in-game planner: the optimizer's search on the fixture build (passives only, stopped early) sent with one button, which puts its changes in the plan first and writes '<build> (optimizer).build' (to the stand-in folder, never the game's); the Build window sends the build with that plan as '<build>.build'; dropping the plan clears the Build window's 'Sent' line.",
+  "about": "Send to the in-game planner: the optimizer's search on the fixture build (passives only, stopped early) sent with one button, which puts its changes in the plan first and writes '<build> (optimizer).build' (to the stand-in folder, never the game's); the Build window sends the build with that plan as '<build>.build'; dropping the plan clears the Build window's 'Sent' line. 'Clear from in-game planner' takes every build the app sent off the list (then says there's nothing left), and the optimizer's 'Remove from in-game planner' says when its build isn't there.",
   "needs": [
     "pob"
   ],
@@ -329,6 +329,54 @@
       "shot": "build-window-planner.png"
     },
     {
+      "click": {
+        "label": "Clear from in-game planner",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/build_window/planner",
+        "contains": "Cleared from the in-game planner"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/build_window/planner",
+        "contains": "(optimizer)"
+      }
+    },
+    {
+      "click": {
+        "label": "Clear from in-game planner",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/build_window/planner",
+        "contains": "Nothing of this app's"
+      }
+    },
+    {
+      "click": {
+        "label": "Send to in-game planner",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/build_window/planner",
+        "contains": ".build ("
+      }
+    },
+    {
       "pob_plan": "drop"
     },
     {
@@ -341,6 +389,23 @@
       "expect_state": {
         "path": "/build_window/planner",
         "exists": false
+      }
+    },
+    "optimizer",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "Remove from in-game planner",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/planner",
+        "contains": "wasn't in the in-game planner"
       }
     }
   ]

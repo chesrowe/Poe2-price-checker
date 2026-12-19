@@ -326,6 +326,14 @@ enum Command {
         /// Write to this folder instead of the game's.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
+        /// Take the build (by --name, else the build file's name) off the
+        /// game's list instead: deletes its file, if the app wrote it.
+        #[arg(long)]
+        remove: bool,
+        /// Take every build the app sent off the game's list (files others
+        /// wrote, like poe.ninja's, stay).
+        #[arg(long, conflicts_with_all = ["remove", "name", "file"])]
+        remove_all: bool,
     },
     /// Import your character into the Path of Building build, as PoB's
     /// Import tab does, without opening PoB (Windows): signs in to GGG the
@@ -915,8 +923,36 @@ fn run(cli: Cli) -> Result<ExitCode> {
             )?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::Planner { file, name, out }) => {
+        Some(Command::Planner {
+            file,
+            name,
+            out,
+            remove,
+            remove_all,
+        }) => {
             let config = load_config(&config_path)?.config;
+            if remove_all {
+                let gone = planner::remove_all(out.as_deref())?;
+                println!("removed {} build(s) from the in-game planner", gone.len());
+                for path in gone {
+                    println!("  {}", path.display());
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            if remove {
+                // No PoB needed: the file is named after the build's name,
+                // which is its file's (PoB's own buildName).
+                let name = match name {
+                    Some(n) => n,
+                    None => pob::build_name(&config.pob_build, file.as_deref())?,
+                };
+                if planner::remove(&name, out.as_deref())? {
+                    println!("removed {name} from the in-game planner");
+                } else {
+                    println!("{name} wasn't in the in-game planner");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
             let place = pob::CalcPlace {
                 pob_dir: config.pob_dir.clone(),
                 calc_dir: paths.cache_dir.join("pob-calc"),

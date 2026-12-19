@@ -496,6 +496,34 @@ fn planner_section(ui: &mut Ui, b: &mut BuildWindow, planned: bool) {
         if b.asking_planner.is_some() {
             ui.spinner();
         }
+        // Clearable at any time (Ches, 2026-12-19): every build the app
+        // sent comes off the game's list, the optimizer's too; files the
+        // app didn't write (poe.ninja's) stay. Plain file deletes, done
+        // here: no Path of Building needed, so it works even while the
+        // build can't be read.
+        if ui
+            .button("Clear from in-game planner")
+            .on_hover_text(
+                "Take every build this app sent off the game's Build Planner list \
+                 (builds from elsewhere, like poe.ninja's, stay)",
+            )
+            .clicked()
+        {
+            b.planner = Some(match crate::planner::remove_all(None) {
+                Ok(gone) if gone.is_empty() => {
+                    Ok("Nothing of this app's was in the in-game planner.".to_owned())
+                }
+                Ok(gone) => Ok(format!(
+                    "Cleared from the in-game planner: {}",
+                    gone.iter()
+                        .filter_map(|p| p.file_stem())
+                        .map(|n| n.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+                Err(e) => Err(format!("{e:#}")),
+            });
+        }
     });
     match &b.planner {
         Some(Ok(line)) => {

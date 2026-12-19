@@ -454,6 +454,15 @@ fn build_path(setting: &str, file: Option<&Path>) -> Result<PathBuf> {
     })
 }
 
+/// The build's name as PoB has it (its file's name without `.xml`), which
+/// is the name the in-game planner's file goes by.
+pub fn build_name(setting: &str, file: Option<&Path>) -> Result<String> {
+    let path = build_path(setting, file)?;
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .with_context(|| format!("no build name in {}", path.display()))
+}
+
 /// `planner`: the build, with its plan, written for PoE2's in-game Build
 /// Planner (to `out`, or the game's folder).
 pub fn planner(

@@ -73,12 +73,71 @@ pub fn write(made: &Made, dir: Option<&Path>) -> Result<Sent> {
         None => self::dir().context("couldn't find the Documents folder for the game's planner")?,
     };
     let path = dir.join(planner::file_name(&build.name));
+    // Marked as the app's: the only kind of file "Remove" will delete.
+    let mut build = build.clone();
+    build.author = Some(planner::AUTHOR.to_owned());
     write_atomically(&path, build.to_json().as_bytes())?;
     Ok(Sent {
         path,
         summary: build.summary(),
         missing: made.missing,
     })
+}
+
+/// Takes a build the app sent off the game's list: its file (in `dir`, the
+/// game's folder when `None`), named as [`write`] names it. Ches's ask
+/// (2026-12-19): the plan in game must be clearable at any time. Only a
+/// file the app wrote is deleted ([`planner::written_by_app`]): one of the
+/// same name from elsewhere (poe.ninja's export, the player's own) is
+/// refused, not removed. `Ok(false)`: there was nothing to remove.
+pub fn remove(name: &str, dir: Option<&Path>) -> Result<bool> {
+    let dir = match dir {
+        Some(d) => d.to_owned(),
+        None => self::dir().context("couldn't find the Documents folder for the game's planner")?,
+    };
+    let path = dir.join(planner::file_name(name));
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    if !planner::written_by_app(&text) {
+        bail!(
+            "{} wasn't written by this app, so it's left alone",
+            path.display()
+        );
+    }
+    std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+    Ok(true)
+}
+
+/// Takes every build the app sent off the game's list (in `dir`, the game's
+/// folder when `None`): each `.build` file there that the app wrote. Others
+/// stay. Returns the files removed.
+pub fn remove_all(dir: Option<&Path>) -> Result<Vec<PathBuf>> {
+    let dir = match dir {
+        Some(d) => d.to_owned(),
+        None => self::dir().context("couldn't find the Documents folder for the game's planner")?,
+    };
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        // No folder: the game has no planner builds, so nothing to remove.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", dir.display())),
+    };
+    let mut removed = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        let is_build = path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case(planner::EXTENSION));
+        if is_build && std::fs::read_to_string(&path).is_ok_and(|t| planner::written_by_app(&t)) {
+            std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+            removed.push(path);
+        }
+    }
+    removed.sort();
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -113,6 +172,44 @@ mod tests {
         write(&made("Poison Shadow"), Some(dir.path())).unwrap();
         let files: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
         assert_eq!(files.len(), 1, "{files:?}");
+    }
+
+    #[test]
+    fn only_the_apps_own_files_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = write(&made("Poison Shadow"), Some(dir.path())).unwrap();
+        write(&made("Poison Shadow (optimizer)"), Some(dir.path())).unwrap();
+        // poe.ninja's export (no author of ours), and one by the same name
+        // as a build of ours.
+        let ninja = r#"{"name":"Ninja","author":"poe.ninja","passives":["melee17"]}"#;
+        std::fs::write(dir.path().join("Ninja.build"), ninja).unwrap();
+        std::fs::write(dir.path().join("Mine.build"), ninja).unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
+
+        assert!(remove("Poison Shadow", Some(dir.path())).unwrap());
+        assert!(!ours.path.exists());
+        // Gone already: nothing to remove, not an error.
+        assert!(!remove("Poison Shadow", Some(dir.path())).unwrap());
+        let err = remove("Mine", Some(dir.path())).unwrap_err();
+        assert!(
+            format!("{err}").contains("wasn't written by this app"),
+            "{err}"
+        );
+
+        let gone = remove_all(Some(dir.path())).unwrap();
+        assert_eq!(gone, [dir.path().join("Poison Shadow (optimizer).build")]);
+        let mut left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["Mine.build", "Ninja.build", "notes.txt"]);
+        // No folder at all: nothing removed.
+        assert!(
+            remove_all(Some(&dir.path().join("none")))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

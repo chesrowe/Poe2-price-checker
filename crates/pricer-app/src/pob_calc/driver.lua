@@ -2070,7 +2070,6 @@ function ops.planner(req)
 		missing = missing,
 		build = {
 			name = req.name or b.buildName or "Build",
-			author = "poe2-pricer",
 			description = "Path of Building's build, as poe2-pricer had it.",
 			ascendancy = asc and asc.internalId or nil,
 			passives = passives,

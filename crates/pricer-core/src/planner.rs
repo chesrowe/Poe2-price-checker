@@ -28,6 +28,19 @@ pub const DIR_NAME: &str = "BuildPlanner";
 /// The file extension the game looks for.
 pub const EXTENSION: &str = "build";
 
+/// The `author` every file the app writes carries. It is how the app
+/// knows a file in the game's folder is its own: "Remove" only ever deletes
+/// a file that says this (a build from poe.ninja, or one the player put
+/// there, is never touched). Set when writing, so no file goes out without
+/// it.
+pub const AUTHOR: &str = "poe2-pricer";
+
+/// Whether a planner file's text is one the app wrote ([`AUTHOR`]). A file
+/// that doesn't read as a build at all isn't the app's either.
+pub fn written_by_app(text: &str) -> bool {
+    serde_json::from_str::<Build>(text).is_ok_and(|b| b.author.as_deref() == Some(AUTHOR))
+}
+
 /// The docs' weapon-set index runs 0 to 2 inclusive.
 const MAX_WEAPON_SET: u8 = 2;
 
@@ -260,6 +273,18 @@ mod tests {
         let mut b = made().build;
         b.inventory_slots[0].inventory_id.clear();
         assert!(b.problem().unwrap().contains("inventory id"));
+    }
+
+    #[test]
+    fn only_the_apps_own_files_are_its_own() {
+        let mut b = made().build;
+        b.author = Some(AUTHOR.into());
+        assert!(written_by_app(&b.to_json()));
+        b.author = Some("poe.ninja".into());
+        assert!(!written_by_app(&b.to_json()));
+        b.author = None;
+        assert!(!written_by_app(&b.to_json()));
+        assert!(!written_by_app("not json"));
     }
 
     #[test]

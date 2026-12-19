@@ -1258,7 +1258,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `optimizer_planner`) "Send to in-game planner" in the
       optimizer puts its changes in the plan and writes "<build>
       (optimizer).build"; the Build window's writes "<build>.build" (both
-      to the stand-in folder). Needs PoB.
+      to the stand-in folder); "Clear from in-game planner" removes both,
+      and the optimizer's "Remove" then finds nothing. Needs PoB.
 - [ ] In game, on your own character: "Send to in-game planner" in the
       Build window, then the passive tree's "Build Planner" (top left)
       lists the build without restarting the game; picked, it highlights
@@ -1270,6 +1271,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "Show on tree" rings in green. Sending again updates it in place
       (no second entry). Weapon-set passives (if the build has any) show
       under their set.
+- [ ] In game: "Remove from in-game planner" (optimizer) and "Clear from
+      in-game planner" (Build window) take the builds off the game's list
+      (with the game running); a poe.ninja build there stays. Note what the
+      game does if the removed build was the one picked.
 
 ### Build optimizer
 
