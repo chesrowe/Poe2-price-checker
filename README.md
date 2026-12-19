@@ -26,7 +26,8 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   trust it. It also marks filler mods, rates rares and bases before any
   search, names the mods that move the price, works out socketed runes and
   soul cores, flags waystone mods to avoid, compares each listing's rolls
-  with yours, and keeps your recent checks.
+  with yours, and keeps your recent checks. "Travel" by an instant-buyout
+  listing takes you to the seller's hideout to buy it.
 - **[Market at a glance](#market-at-a-glance).** Every poe.ninja exchange
   category in tabs, with weekly charts, a search over all of them,
   favourites, a currency converter and alerts when a favourite's price
@@ -229,6 +230,21 @@ listed it three times at that price. When most listings ask a token
 price in some lesser currency, one worth less than a divine (price fixing),
 a red line says so, with a
 button that searches exalted and divine prices only.
+
+**Travel to Hideout:** an instant-buyout listing has a "Travel" button at
+the end of its row (and so do the Trader's picked listing and the build
+optimizer's bought rares). It does what the trade site's own "Travel to
+Hideout" does: your character, in the running game on the same account, is
+sent to the seller's hideout, where you buy the item from their shop. The
+trade site does this only for a logged-in account, so it needs your
+POESESSID, pasted in Settings under "pathofexile.com session" (until then
+the button is greyed out). Each press sends three requests, all with the
+session: a search for that listing alone, a fetch of it (the site gives
+the travel token only to a logged-in fetch) and the press itself. Price
+checks' own searches stay anonymous. When the site says the item is in
+demand, the button turns into "Travel anyway?", as the site's page asks;
+only that second press travels anyway. A listing that has sold meanwhile
+says so ("search again").
 
 An item with rune sockets gets a "Sockets" section: how many it has, how
 many are empty, and which runes, soul cores, idols or abyssal eyes sit in
@@ -1078,7 +1094,8 @@ own weighted search for your goal, as the Trader's "Find best" makes it,
 is sent once a search with the GGG sign-in (Settings > Path of Building
 import, with trade access) and its listings are tried in your build; the
 best one that keeps your rules is listed as "Buy ... for <slot>" with its
-asking price and seller, and "Open on trade site" opens that listing; the
+asking price and seller, "Open on trade site" opens that listing and
+"Travel" (an instant buyout) takes you to the seller's hideout; the
 slot's budget, when set, caps them too; a note says when a slot's
 listings did no better and which rule they broke. "Rares: craft from
 bases" under the kinds makes them instead, which is slower: for
@@ -1244,7 +1261,9 @@ trade site's mods by name, kept as `trader_required`. "Clear all" empties
 every slot's results. "Open" by the picked listing shows that listing
 on the trade site (the site has no page for one listing, so the app
 sends one search, anonymously, for that seller's item of that base, item
-level and price, and opens its page); "Open search" shows the whole
+level and price, and opens its page); "Travel", by an instant-buyout
+listing, takes you to the seller's hideout (see the price panel's Travel
+to Hideout); "Open search" shows the whole
 search; "Put in build" does PoB's Import Item: the
 picked listing is added to your build, worn in that slot, and the build
 saved (the old file is kept in the cache's `pob-calc/backups`). The

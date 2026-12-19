@@ -886,6 +886,40 @@ impl Pricer {
         Ok(trade::search_page_url(&league, &found.id))
     }
 
+    /// "Travel to Hideout" on `result`, an instant-buyout listing any
+    /// window found (a price check's, the Trader's, the optimizer's): the
+    /// listing found again with the user's session for its token, then the
+    /// site's whisper endpoint pressed with it ([`pricer_core::hideout`]).
+    /// At most one search, one fetch and one press per click; `anyway` is
+    /// the user's second press of a listing the site said is in demand.
+    ///
+    /// The session goes only to the real trade site (rule 7): with the
+    /// searches at a stand-in, only a run whose live socket is a stand-in
+    /// too (a scripted run, with a made-up session) may send it there.
+    pub async fn travel_to_hideout(
+        &self,
+        result: &FetchResult,
+        session: &crate::live::Session,
+        anyway: bool,
+    ) -> Result<pricer_core::hideout::Outcome, NetError> {
+        if !is_real(self.trade.base()) && is_real(&self.live_base) {
+            return Err(NetError::NotReady(
+                "Travel to Hideout needs the real trade site, not a stand-in".into(),
+            ));
+        }
+        if !pricer_core::hideout::can_travel(result) {
+            return Err(NetError::NotReady(
+                "only instant-buyout listings can be travelled to".into(),
+            ));
+        }
+        let league = self.league().await?;
+        let Some(token) = self.trade.hideout_token(&league, result, session).await? else {
+            return Ok(pricer_core::hideout::Outcome::Gone);
+        };
+        let answer = self.trade.travel(&token, anyway, session).await?;
+        Ok(pricer_core::hideout::Outcome::of(answer, anyway))
+    }
+
     /// The Trader's "Find best" for one slot: PoB's weighted search (`query`,
     /// as the `pob-calc` helper made it) sent to the trade site, its least
     /// weight moved as PoB moves it when too few or too many match (at most

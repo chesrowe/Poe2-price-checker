@@ -1650,6 +1650,11 @@ fn trade(
                                 if l.left_out.is_some() {
                                     ui.label(RichText::new("not counted").small().color(MUTED));
                                 }
+                                // Last in the row, so the words before it
+                                // stay where they were for listings without.
+                                if let Some(result) = &l.result {
+                                    super::travel::button(ui, result);
+                                }
                                 ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
                             })
                             .response;
@@ -1671,6 +1676,12 @@ fn trade(
                     }
                 });
         });
+    super::travel::note(
+        ui,
+        s.listings
+            .iter()
+            .filter_map(|l| l.result.as_ref().map(|r| r.id.as_str())),
+    );
     action
 }
 
