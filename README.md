@@ -194,7 +194,10 @@ third of each other. Everything else stays listed, unticked. Fewer mods
 find more listings, so the price rests on more of them and the second and
 third searches (below) are needed less often, which keeps clear of the
 trade site's rate limit. "Search all mods" searches again with every mod
-that isn't filler, as before; "Search top mods" goes back. Corrupted,
+that isn't filler, as before; "Search top mods" goes back. Every mod in
+the Search filters shows its worth beside it (gold from 7, grey under 3.5),
+and a line above them, "Searching by:", names what a top-mods search asks
+for, with each mod's worth, so they show without opening the filters. Corrupted,
 mirrored, sanctified, fractured and unidentified items, uniques, waystones,
 flasks and charms keep the full search.
 
