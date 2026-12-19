@@ -1081,7 +1081,9 @@ is the one budget for everything bought for it: a unique there (by
 poe.ninja's price; one it has no price for isn't tried then), a rare
 bought there (by its listing), and the runes, soul cores and idols put in
 it (by poe.ninja's price, added to the item's: with 50 ex on gloves, no
-rune worth a divine goes in them). Uniques have no budget of their own. "Passives to always have":
+rune worth a divine goes in them), and an anoint on the amulet (its three
+Distilled Emotions, by poe.ninja's prices). Uniques have no budget of
+their own. "Passives to always have":
 find a passive by words in its name or text ("movement speed stealth") and
 add it; the search never refunds it, and takes it first (with the way to
 it) if it isn't allocated yet, whatever it adds. The list is kept for each

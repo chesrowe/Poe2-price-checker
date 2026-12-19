@@ -3962,6 +3962,28 @@ function ops.optimize(req)
 		if most <= 0 then return true, price end
 		return price ~= nil and (spent[slot_name] or 0) + price <= most, price
 	end
+	-- An anoint's price: its three Distilled Emotions, by poe.ninja's
+	-- prices ("Distilled Paranoia"; the game's recipes name them
+	-- "Paranoia"), or nil when one isn't priced. Ches (2026-12-19) asked
+	-- that an anoint count against the amulet's budget, as runes do.
+	local function anoint_price(node)
+		local total = 0
+		for _, emotion in ipairs(node.recipe or {}) do
+			local name = emotion:find("^Distilled ") and emotion or ("Distilled " .. emotion)
+			local price = tonumber(prices[name])
+			if price == nil then return nil end
+			total = total + price
+		end
+		return total
+	end
+	-- An anoint may go on the item in `slot_name` at its price, on top of
+	-- what's spent there (with a budget, one not priced isn't tried).
+	local function anoint_fits(slot_name, node)
+		local price = anoint_price(node)
+		local most = budget_of(slot_name)
+		if most <= 0 then return true, price end
+		return price ~= nil and (spent[slot_name] or 0) + price <= most, price
+	end
 
 	-- Support gems: each enabled support's place in the main skill's group.
 	local function gem_phase()
@@ -4272,22 +4294,31 @@ function ops.optimize(req)
 			local best, best_out, best_score
 			for _, node in ipairs(notables) do
 				if time_up() then break end
+				local fits, price = false, nil
 				if not spec.allocNodes[node.id] and not now[node.dn] then
+					fits, price = anoint_fits(slot.slotName, node)
+				end
+				if fits then
 					local item = anointed(worn, node.dn)
 					local output = calc({ repSlotName = slot.slotName, repItem = item })
 					if output and allowed(output) then
 						local s = score(output)
 						if better(s) and (not best_score or s > best_score) then
-							best, best_out, best_score = { node = node, item = item }, output, s
+							best, best_out, best_score = { node = node, item = item, price = price }, output, s
 						end
 					end
 				end
 			end
-			if best and wear_edited(slot, best.item, "anoint",
+			local move = best and wear_edited(slot, best.item, "anoint",
 					string.format("Anoint %s with %s (%s)", worn.name or slot.slotName, best.node.dn,
 						table.concat(best.node.recipe, ", ")),
 					best_out,
-					string.format(", anointed with %s (%s)", best.node.dn, table.concat(best.node.recipe, ", "))) then
+					string.format(", anointed with %s (%s)", best.node.dn, table.concat(best.node.recipe, ", ")))
+			if move then
+				-- Its emotions' price, on its own move or added to the bought
+				-- amulet's, and counted against the slot (as a rune's).
+				if best.price then move.price = (move.price or 0) + best.price end
+				spent[slot.slotName] = (spent[slot.slotName] or 0) + (best.price or 0)
 				improved = true
 			end
 		end
