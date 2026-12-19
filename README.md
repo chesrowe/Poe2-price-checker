@@ -791,7 +791,9 @@ Configuration has ticked (other conditions, such as enemy Maimed, stay as
 the build has them). The result shows what each step was used under. The rotation is then
 played out over time: cooldowns (while one runs, the last step's skill is
 used, or one you pick, or nothing; a filler with a cooldown of its own is
-used again as soon as it's up), the poison limit (the strongest
+used again as soon as it's up; "If the enemy isn't Poisoned" picks another
+skill for when its poisons have run out, say Viper Strike to poison it
+again before more Viper's Bites), the poison limit (the strongest
 count), Necrotic Poison (no limit), poisons re-inflicted as Necrotic when
 they expire, and "can't inflict a second non-Necrotic poison". A poison
 the limit picks from counts as the strongest of those overlapping then
@@ -819,7 +821,7 @@ From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+then=conditionEnemyHindered/4` (`/next`, `/after4`), `+targets=all`,
-`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns; `--pack 5`; `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
+`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--pack 5`; `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
 
 **Configuration (PoB's Configuration tab):** "Configuration (PoB)" in the

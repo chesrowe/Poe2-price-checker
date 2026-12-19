@@ -502,8 +502,13 @@ enum Command {
         /// the last step's).
         #[arg(long, value_name = "SKILL")]
         filler: Option<String>,
+        /// The skill used instead of the filler while the enemy isn't
+        /// Poisoned (Viper Strike, with Viper's Bite the filler); `none`
+        /// for the filler whatever the poison.
+        #[arg(long, value_name = "SKILL")]
+        filler_unpoisoned: Option<String>,
         /// Wait out cooldowns, using nothing meanwhile.
-        #[arg(long, conflicts_with = "filler")]
+        #[arg(long, conflicts_with_all = ["filler", "filler_unpoisoned"])]
         wait: bool,
         /// Enemies in the pack (1 to 50): each step reaches as many as
         /// its targets= says, and the pack's DPS shows beside the main
@@ -979,6 +984,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             file,
             step,
             filler,
+            filler_unpoisoned,
             wait,
             pack,
             no_triggers,
@@ -993,6 +999,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 file,
                 steps: step,
                 filler,
+                filler_unpoisoned,
                 wait,
                 pack,
                 no_triggers,

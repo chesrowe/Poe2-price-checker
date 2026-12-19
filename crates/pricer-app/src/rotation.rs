@@ -59,6 +59,9 @@ pub struct Request {
     /// The skill used while a step waits for its cooldown (none: the last
     /// step's).
     pub filler: Option<String>,
+    /// The skill used instead while the enemy isn't Poisoned (`none`:
+    /// none, the filler whatever the poison).
+    pub filler_unpoisoned: Option<String>,
     /// Wait out cooldowns instead.
     pub wait: bool,
     /// Enemies in the pack (none: as kept, else one).
@@ -125,6 +128,10 @@ pub fn run(req: Request) -> Result<()> {
         rotation.filler = req.filler.clone();
         rotation.wait = false;
     }
+    if let Some(name) = &req.filler_unpoisoned {
+        rotation.filler_unpoisoned = (!name.eq_ignore_ascii_case("none")).then(|| name.clone());
+        rotation.wait = false;
+    }
     if req.wait {
         rotation.wait = true;
     }
@@ -142,6 +149,13 @@ pub fn run(req: Request) -> Result<()> {
     {
         anyhow::bail!("the filler {name:?} isn't one of the rotation's steps");
     }
+    if let Some(name) = &rotation.filler_unpoisoned
+        && !rotation.steps.iter().any(|s| s.skill == *name)
+    {
+        anyhow::bail!(
+            "the filler for an unpoisoned enemy {name:?} isn't one of the rotation's steps"
+        );
+    }
     let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let build = calc.load(&path)?.clone();
@@ -157,6 +171,7 @@ pub fn run(req: Request) -> Result<()> {
     let worked = calc.work_rotation(&build, &rotation, main)?;
     let changed = !req.steps.is_empty()
         || req.filler.is_some()
+        || req.filler_unpoisoned.is_some()
         || req.wait
         || req.pack.is_some()
         || req.no_triggers;
@@ -200,6 +215,16 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
         let _ = writeln!(out, "rotation: {}", labels.join(" -> "));
     } else {
         let _ = writeln!(out, "rotation {:?}: {}", rotation.name, labels.join(" -> "));
+    }
+    if let (false, Some(u)) = (rotation.wait, &rotation.filler_unpoisoned) {
+        let _ = writeln!(
+            out,
+            "  while a cooldown runs: {u} when the enemy isn't Poisoned, else {}",
+            rotation
+                .filler
+                .clone()
+                .unwrap_or_else(|| "the last step's skill".into())
+        );
     }
     if rotation.wait {
         let _ = writeln!(out, "  cooldowns are waited out");

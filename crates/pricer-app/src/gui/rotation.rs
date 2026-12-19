@@ -229,6 +229,7 @@ impl RotationWindow {
             "names": self.names(),
             "steps": self.rotation.steps.iter().map(Step::label).collect::<Vec<_>>(),
             "filler": self.rotation.filler,
+            "filler_unpoisoned": self.rotation.filler_unpoisoned,
             "wait": self.rotation.wait,
             "no_triggers": self.rotation.no_triggers,
             "pack": self.rotation.pack(),
@@ -706,10 +707,13 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                 Some(RowChange::Down(i)) => r.rotation.steps.swap(i, i + 1),
                 Some(RowChange::Remove(i)) => {
                     let gone = r.rotation.steps.remove(i);
-                    if r.rotation.filler.as_deref() == Some(gone.skill.as_str())
-                        && !r.rotation.steps.iter().any(|s| s.skill == gone.skill)
-                    {
-                        r.rotation.filler = None;
+                    if !r.rotation.steps.iter().any(|s| s.skill == gone.skill) {
+                        if r.rotation.filler.as_deref() == Some(gone.skill.as_str()) {
+                            r.rotation.filler = None;
+                        }
+                        if r.rotation.filler_unpoisoned.as_deref() == Some(gone.skill.as_str()) {
+                            r.rotation.filler_unpoisoned = None;
+                        }
                     }
                 }
                 Some(RowChange::Edited) | None => {}
@@ -783,6 +787,52 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                             }
                         });
                 });
+                // A second filler for when the enemy isn't Poisoned (Ches's
+                // play, 2026-12-19: Viper's Bite only on a Poisoned enemy,
+                // Viper Strike when it isn't). Only while a filler is used.
+                if !r.rotation.wait {
+                    ui.horizontal(|ui| {
+                        ui.label("If the enemy isn't Poisoned:").on_hover_text(
+                            "While a cooldown runs, use this skill instead whenever the \
+                             enemy's poisons have run out (say Viper Strike, to poison it \
+                             again for Viper's Bite)",
+                        );
+                        let now = match &r.rotation.filler_unpoisoned {
+                            Some(s) => format!("use {s}"),
+                            None => "the same".to_owned(),
+                        };
+                        egui::ComboBox::from_id_salt("rotation-filler-unpoisoned")
+                            .selected_text(now)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(
+                                        r.rotation.filler_unpoisoned.is_none(),
+                                        "the same",
+                                    )
+                                    .clicked()
+                                {
+                                    r.rotation.filler_unpoisoned = None;
+                                    edited = true;
+                                }
+                                let mut seen: Vec<&str> = Vec::new();
+                                for s in &r.rotation.steps {
+                                    if seen.contains(&s.skill.as_str()) {
+                                        continue;
+                                    }
+                                    seen.push(&s.skill);
+                                    let on = r.rotation.filler_unpoisoned.as_deref()
+                                        == Some(s.skill.as_str());
+                                    if ui
+                                        .selectable_label(on, format!("use {}", s.skill))
+                                        .clicked()
+                                    {
+                                        r.rotation.filler_unpoisoned = Some(s.skill.clone());
+                                        edited = true;
+                                    }
+                                }
+                            });
+                    });
+                }
                 ui.horizontal(|ui| {
                     let n = r.rotation.pack();
                     ui.label("Enemies in the pack:").on_hover_text(
