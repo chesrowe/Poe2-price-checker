@@ -376,7 +376,7 @@ impl Optimizer {
         // what was the most for any unique stays the most for any slot.
         if let Some(b) = self.kept.budget.take() {
             if self.kept.slot_budgets.is_empty() {
-                for slot in BUDGET_SLOTS {
+                for slot in BUDGET_SLOTS.iter() {
                     self.kept.slot_budgets.insert((*slot).to_owned(), b);
                 }
             }
