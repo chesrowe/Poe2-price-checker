@@ -283,7 +283,7 @@ enum Command {
     /// plan, here and in the overlay, until saved or dropped (--drop). A change is JSON: {"kind":"alloc","node":N},
     /// {"kind":"dealloc","node":N}, {"kind":"config","var":"enemyIsBoss",
     /// "value":"Uber"}, {"kind":"gem","group":1,"gem":2,"level":20},
-    /// {"kind":"group","group":1,"enabled":false}, {"kind":"equip","slot":
+    /// {"kind":"group","group":1,"enabled":false} (or "weapon_sets":[2]), {"kind":"equip","slot":
     /// "Ring 1","item":"<item text>"}, {"kind":"unequip","slot":"Gloves"},
     /// {"kind":"level","level":90}, or "undo" / "redo".
     PobEdit {

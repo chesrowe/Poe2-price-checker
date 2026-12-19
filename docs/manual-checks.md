@@ -1101,6 +1101,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       (Shroud, ambushing Viper Strike, then Viper Strike / Viper's Bite
       pairs) every Bite lures the serpent (Ches, from play): check that
       the serpent row has 2 uses per Bite.
+- [ ] Trap swap (2026-12-19): with a trap in weapon set 2 and a Poison Trap
+      socketed for set 2 (`pob-edit` `{"kind":"group","group":N,
+      "weapon_sets":[2]}`), a rotation Shroud, Poison Trap (or Shrapnel
+      Trap), Viper Strike+ambush, ... shows the trap row under "in
+      Stealth", a note on weapon swapping, and the trap's damage. Not yet
+      checked against the game: the weapon swap time, that stored trap
+      uses come back one at a time, that traps go off when Stealth ends,
+      Poison Trap's gas poison (one per enemy, held for the 8 s cloud),
+      and Shrapnel Trap's Impales Extracted by the Viper Strikes and Bites.
 - [ ] Impale (2026-12-19): not yet checked against the game: how many
       of Ethereal Knives' fan hit one enemy, that each attack hit
       Extracts one Impale, Spectral Impales' 60% explosion and the 20%

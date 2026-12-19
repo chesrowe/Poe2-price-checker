@@ -680,21 +680,80 @@ end
 
 -- The skills the build can be told by, as PoB's sidebar lists them: each
 -- enabled socket group's active skills, by group and place in it.
+-- The skills of the groups that are only in another weapon set than the
+-- one in use (a trap in weapon set 2, its Shrapnel Trap and a Poison Trap
+-- socketed for it), each found once per group as it stands: PoB fills a
+-- group's displaySkillList only for the weapon set it works out (CalcSetup
+-- builds the list for groups with usingSkillSet == env.weaponSet), and it
+-- works out the set of the main skill's group. So such a group's skills
+-- are seen by making it the main group for a moment. Kept by group (its
+-- gems and the item in its slot), as every answer lists the skills and a
+-- rebuild for each would slow every request down.
+local other_set_names = setmetatable({}, { __mode = "k" })
+
+local function group_key(b, group)
+	local parts = { tostring(group.slot or ""), tostring(group.source or "") }
+	for _, gem in ipairs(group.gemList or {}) do
+		parts[#parts + 1] = tostring(gem.skillId or gem.nameSpec) .. ":" .. tostring(gem.enabled)
+	end
+	local slot = group.slot and b.itemsTab.slots[group.slot]
+	parts[#parts + 1] = tostring(slot and slot.selItemId or "")
+	return table.concat(parts, "|")
+end
+
+local function display_name(calcs, active)
+	local ok, name = pcall(calcs.getActiveSkillDisplayName, active)
+	if not ok or type(name) ~= "string" then
+		ok, name = pcall(function() return active.activeEffect.grantedEffect.name end)
+	end
+	if ok and type(name) == "string" and name ~= "" then return StripEscapes(name) end
+end
+
 local function skill_list(b)
 	local list = setmetatable({}, { __jsontype = "array" })
 	local calcs = b.calcsTab.calcs
+	local in_use = tonumber(b.itemsTab.activeItemSet and b.itemsTab.activeItemSet.weaponSet) or 1
+	local main_was, looked = b.mainSocketGroup, false
 	for g, group in ipairs(b.skillsTab.socketGroupList or {}) do
 		-- A group turned off in PoB isn't one the character uses.
-		local skills = group.enabled ~= false and group.displaySkillList or {}
-		for a, active in ipairs(skills) do
-			local ok, name = pcall(calcs.getActiveSkillDisplayName, active)
-			if not ok or type(name) ~= "string" then
-				ok, name = pcall(function() return active.activeEffect.grantedEffect.name end)
-			end
-			if ok and type(name) == "string" and name ~= "" then
-				list[#list + 1] = { name = StripEscapes(name), group = g, active = a }
+		if group.enabled ~= false then
+			local set = b.skillsTab:GetSocketGroupWeaponSet(group)
+			local skills = group.displaySkillList or {}
+			if set ~= in_use and #skills == 0 then
+				local key = group_key(b, group)
+				local kept = other_set_names[group]
+				if not kept or kept.key ~= key then
+					b.mainSocketGroup = g
+					b.buildFlag = true
+					runCallback("OnFrame")
+					looked = true
+					local names = {}
+					for a, active in ipairs(group.displaySkillList or {}) do
+						names[a] = display_name(calcs, active) or false
+					end
+					kept = { key = key, names = names }
+					other_set_names[group] = kept
+				end
+				for a, name in ipairs(kept.names) do
+					if name then
+						list[#list + 1] = { name = name, group = g, active = a, weapon_set = set }
+					end
+				end
+			else
+				for a, active in ipairs(skills) do
+					local name = display_name(calcs, active)
+					if name then
+						list[#list + 1] = { name = name, group = g, active = a,
+							weapon_set = set ~= in_use and set or nil }
+					end
+				end
 			end
 		end
+	end
+	if looked then
+		b.mainSocketGroup = main_was
+		b.buildFlag = true
+		runCallback("OnFrame")
 	end
 	return list
 end
@@ -1508,6 +1567,17 @@ function changes.group(b, c)
 	if c.enabled ~= nil then group.enabled = c.enabled and true or false end
 	if c.full_dps ~= nil then group.includeInFullDPS = c.full_dps and true or false end
 	if type(c.label) == "string" then group.label = c.label end
+	-- The weapon sets it is used in (PoB keeps set1..set3, false for a set
+	-- left out); at least one, as PoB's own choice always has.
+	if type(c.weapon_sets) == "table" and #c.weapon_sets > 0 then
+		local on = {}
+		for _, set in ipairs(c.weapon_sets) do
+			set = tonumber(set)
+			if not set or set < 1 or set > 3 then error("weapon sets are 1 to 3", 0) end
+			on[set] = true
+		end
+		for set = 1, 3 do group["set" .. set] = on[set] or false end
+	end
 	b.skillsTab:ProcessSocketGroup(group)
 	b.skillsTab:AddUndoState()
 	return "skills"
@@ -5421,7 +5491,20 @@ rotation_numbers_of = function(env, out)
 	local cast = skill.activeEffect and skill.activeEffect.grantedEffect and num(skill.activeEffect.grantedEffect.castTime)
 	facts.speed = speed
 	facts.use_time = (rate and rate > 0) and 1 / rate or cast
-	facts.cooldown = num(out.Cooldown)
+	-- A thrown trap's cooldown is PoB's TrapCooldown (Cooldown stays
+	-- empty for it), and its stored uses (Shrapnel Trap 4, Poison Trap 3)
+	-- are StoredUses: the rotation counts both (one use comes back at a
+	-- time).
+	facts.cooldown = num(out.Cooldown) or num(out.TrapCooldown)
+	local stored = num(out.StoredUses)
+	if stored and stored > 1 then facts.stored_uses = stored end
+	-- The weapon set PoB worked the skill out with (the set its group is
+	-- in), and how long a weapon swap takes (PoB's WeaponSwapSpeed, in ms:
+	-- 250 ms base, sped up by "increased Weapon Swap Speed"): the rotation
+	-- swaps between steps of different sets.
+	facts.weapon_set = num(env.weaponSet)
+	local swap = num(out.WeaponSwapSpeed)
+	if swap and swap > 0 then facts.swap_time = swap / 1000 end
 	local avg = num(out.AverageDamage)
 	if avg and avg > 0 then
 		facts.hit = avg * (num(out.DpsMultiplier) or 1)
@@ -5490,6 +5573,18 @@ rotation_numbers_of = function(env, out)
 					limit = not (kind == "Poison" and necrotic) and max or nil,
 					necrotic = (kind == "Poison" and necrotic) or nil,
 				}
+				-- A trap's gas cloud's poison (the gas_traps patch): one on
+				-- each enemy in the cloud, every time (not PoB's stacks for
+				-- a skill used at its speed), held up while the cloud lasts
+				-- (its skill duration, PoB's Duration: 8 s for Poison Trap).
+				local gas = false
+				pcall(function() gas = mods:Flag(cfg, "GasCloudPoison") and true or false end)
+				if gas and kind == "Poison" then
+					local a = facts.ailments[#facts.ailments]
+					a.per_use = 1
+					a.gas = true
+					a.cloud = num(out.Duration)
+				end
 			end
 		end
 	end
@@ -5697,6 +5792,46 @@ function ops.rotation(req)
 				recalc(b)
 				local got = rotation_numbers(b)
 				got.name = main_skill_name(b)
+				-- A thrown trap: the throw is a skill of its own (its time,
+				-- cooldown and stored uses) and what the trap does when it
+				-- is set off is another of the same gem, TriggeredByTrap
+				-- (Poison Trap's gas cloud, Shrapnel Trap's shards). The
+				-- step takes the throw's time and the triggered skill's
+				-- damage. A trap is thrown without breaking Stealth (the
+				-- game's Stealth rules), and set off only once Stealth ends
+				-- (trap: the rotation holds its damage until then).
+				-- A trap: the throw and what it sets off are two skills of
+				-- the one gem (Poison Trap: PoisonTrapThrowPlayer throws,
+				-- PoisonTrapPlayer is its gas cloud; Shrapnel Trap the
+				-- same), either of which the step may name. The step takes
+				-- the throw's time, cooldown and stored uses, and the
+				-- damage of what it sets off. A trap is thrown without
+				-- breaking Stealth and goes off only once Stealth ends (the
+				-- game's "Traps cannot be triggered while you are in
+				-- Stealth"): `trap`, which the rotation plays out.
+				local throw_at, off_at
+				for t, other in ipairs(group.displaySkillList or {}) do
+					local types = other.activeEffect and other.activeEffect.grantedEffect.skillTypes or {}
+					if types[SkillType.ThrowsTrap] then throw_at = throw_at or t
+					elseif types[SkillType.TriggeredByTrap] then off_at = off_at or t end
+				end
+				if (active == throw_at or active == off_at) and throw_at and off_at then
+					local name = got.name
+					pick_main(b, { group = tonumber(step.group), active = throw_at })
+					local throw = rotation_numbers(b)
+					pick_main(b, { group = tonumber(step.group), active = off_at })
+					local set_off = rotation_numbers(b)
+					pick_main(b, { group = tonumber(step.group), active = active })
+					got = throw
+					got.name = name
+					got.hit = set_off.hit
+					got.ailments = set_off.ailments
+					got.impales = set_off.impales
+					got.attack_hit = set_off.attack_hit
+					got.reinflict = set_off.reinflict
+					got.trap = true
+					got.keeps_stealth = true
+				end
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
 			end
