@@ -3,3 +3,5 @@
 *.txt    text eol=lf
 *.snap   text eol=lf
 *.ndjson text eol=lf
+*.filter text eol=lf
+*.json   text eol=lf
