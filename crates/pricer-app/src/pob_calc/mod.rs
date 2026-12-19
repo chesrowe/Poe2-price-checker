@@ -261,6 +261,8 @@ pub struct Calc {
     edits: Edits,
     /// The patches turned off when it started.
     patches_off: String,
+    /// Edits are never kept as a plan on disk ([`Calc::scratch`]).
+    scratch: bool,
 }
 
 impl Calc {
@@ -345,6 +347,7 @@ impl Calc {
             pob_dir: std::fs::canonicalize(pob_dir).unwrap_or_else(|_| pob_dir.to_owned()),
             edits: Edits::default(),
             patches_off: patches_off.clone(),
+            scratch: false,
         };
         calc.answer(START_TIMEOUT)
             .context("Path of Building didn't start")?;
@@ -1314,6 +1317,44 @@ impl Calc {
             .context("PoB wrote no build")
     }
 
+    /// From now on, edits live only in PoB's memory: none is kept as a
+    /// plan on disk (`plans/`), so nothing the overlay or a later run sees
+    /// changes. For `compare`, which edits scratch copies of a build:
+    /// without this, each edit would leave a plan keyed by the scratch
+    /// file's path in the cache, never cleaned up.
+    pub fn scratch(&mut self) {
+        self.scratch = true;
+    }
+
+    /// Loads the build file afresh, dropping the edits held in memory (a
+    /// plan kept on disk for it still comes back, as with [`Calc::load`]).
+    /// `compare` starts each variant this way, from the same base.
+    pub fn reload(&mut self, path: &Path) -> Result<&CalcBuild> {
+        self.loaded = None;
+        self.build = None;
+        self.edits = Edits::default();
+        self.load(path)
+    }
+
+    /// PoB's raw output numbers (`mainOutput`) by key for the skill `main`
+    /// (`None`: the build's own main skill), with the build's facts; `all`
+    /// adds every top-level number and flag. Keys PoB lacks are left out.
+    pub fn output(
+        &mut self,
+        keys: &[String],
+        all: bool,
+        main: Option<SkillAt>,
+    ) -> Result<(CalcBuild, std::collections::BTreeMap<String, Value>)> {
+        let mut request = json!({ "op": "output", "keys": keys, "all": all });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let mut v = self.ask(request, COMPARE_TIMEOUT)?;
+        let values = serde_json::from_value(v["values"].take()).unwrap_or_default();
+        let build = serde_json::from_value(v).context("PoB's output answer")?;
+        Ok((build, values))
+    }
+
     /// The edits held in PoB's copy of the loaded build.
     pub fn edits(&self) -> Edits {
         self.edits
@@ -1404,6 +1445,9 @@ impl Calc {
     /// Keeps the loaded build's plan (PoB's text of it as edited) for the
     /// next time `path` is loaded.
     fn keep_plan(&mut self, path: &Path) -> Result<()> {
+        if self.scratch {
+            return Ok(());
+        }
         let v = self.ask(
             json!({ "op": "save", "name": "plan", "plan": true }),
             LOAD_TIMEOUT,
@@ -2580,6 +2624,7 @@ mod tests {
             pob_dir: install.to_owned(),
             edits: Edits::default(),
             patches_off: String::new(),
+            scratch: false,
         }
     }
 

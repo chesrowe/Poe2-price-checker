@@ -195,6 +195,8 @@ crates/
                                        in cache pob-calc/long/), `--status`, `--stop`
     rotation.rs                        `rotation`: the skill rotation from the command line;
                                        each build's rotation kept (cache pob-calc/rotations.json)
+    compare.rs                         `compare`: the build and named variants (pob-edit changes,
+                                       own rotation) side by side, on a scratch copy; for agents
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market window; sheet.rs: the Character window
