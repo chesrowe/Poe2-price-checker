@@ -1955,6 +1955,12 @@ impl OptimizeRun {
                     let mut calc = Calc::start(&pob, &dir)?;
                     let loaded = calc.load(&build)?.clone();
                     let main = loaded.skill_named(&skill);
+                    // Weapon set 2's skill, found by name in the build as
+                    // loaded (the window keeps it by name, as the main one).
+                    let mut ask = ask;
+                    if let Some(sets) = ask.weapon_sets.as_mut() {
+                        sets.main = Some(crate::optimize::set2_skill(&loaded, &sets.skill)?);
+                    }
                     calc.optimize_with(
                         &ask,
                         main,
@@ -2718,6 +2724,156 @@ mod tests {
         assert_eq!(v["again"], true);
         assert_eq!(v["error"], "rate limited, try again in 30s");
         assert_eq!(kept.len(), 3);
+    }
+
+    /// Both weapon sets searched together (Ches, 2026-12-19: set 1 for
+    /// mapping, set 2 for single target), on a clone of PoB's source: each
+    /// set is worked out and reported, the weapon set point rule holds
+    /// (each set at most its cap; a set 1 passive and a set 2 one share a
+    /// point), the changes put in as edits give set 1's numbers, and the
+    /// build is left as it was. Run by hand (`cargo build`, then
+    /// `--ignored`, with `POE2_PRICER_POB_DIR`).
+    #[test]
+    #[ignore]
+    fn the_optimizer_over_both_weapon_sets() {
+        use pricer_core::optimize::{OptimizeRequest, WeaponSets};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let calc_dir = cache.path().join("pob-calc");
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &calc_dir).unwrap();
+        let loaded = calc.load(&build).unwrap().clone();
+        let set1 = loaded.skill_named("Fragmentation Rounds");
+        let set2 = loaded.skill_named("High Velocity Rounds").unwrap();
+        let before = calc.optimize_facts(set1).unwrap();
+        let ask = OptimizeRequest {
+            points: 6,
+            respec: 4,
+            rares: false,
+            weapon_sets: Some(WeaponSets {
+                skill: "High Velocity Rounds".into(),
+                main: Some(set2),
+                goal: "damage".into(),
+                weight: 0.5,
+            }),
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, set1, &mut |_| {}).unwrap();
+        for m in &info.moves {
+            println!("{:<10} {:<60} {}", m.kind, m.text, m.gain);
+        }
+        for line in info.summary() {
+            println!("{line}");
+        }
+        let (b, a) = (info.before.clone().unwrap(), info.after.clone().unwrap());
+        let (b2, a2) = (b.set2.clone().unwrap(), a.set2.clone().unwrap());
+        assert!(b2.dps.unwrap() > 0.0, "set 2 has damage: {b2:?}");
+        let w = info.weapon_set2.clone().unwrap();
+        assert_eq!(w.goal.as_deref(), Some("damage"));
+        // Better overall: each set against its start, half each.
+        let gain = 0.5 * a.score / b.score + 0.5 * a2.score / b2.score;
+        assert!(gain > 1.0 + 1e-9, "{gain}");
+        // Each move says what it did for each set.
+        assert!(
+            info.moves
+                .iter()
+                .filter(|m| m.kind != "skill")
+                .all(|m| m.gain.starts_with("set 1 ")),
+            "{:?}",
+            info.moves
+        );
+        // The weapon set point rule.
+        let sets = info.tree_weapon_sets.clone().unwrap();
+        let n = |s: u8| sets.values().filter(|v| **v == s).count();
+        println!("set 1 passives {}, set 2 passives {}", n(1), n(2));
+        assert!(n(1) <= 24 && n(2) <= 24);
+        // Left as it was.
+        let again = calc.optimize_facts(set1).unwrap();
+        assert_eq!(again.build.dps, before.build.dps);
+        assert_eq!(again.spare_points, before.spare_points);
+        // Put in as edits: set 1's numbers as the search had them, and the
+        // set passives where it put them.
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, set1).unwrap());
+        }
+        let planned = last.unwrap().build.dps.unwrap();
+        let after = a.dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+        let tree = calc.tree_alloc(None).unwrap();
+        assert_eq!(tree.weapon_sets, sets);
+        drop(calc);
+        // Sets that want different passives (set 2 told by Evasion): each
+        // set gets its own, a set 1 passive and a set 2 one sharing a
+        // point, rather than shared passives half of which do nothing
+        // for one set.
+        let mut calc = Calc::start(&pob, &calc_dir).unwrap();
+        calc.load(&build).unwrap();
+        let start = calc.tree_alloc(None).unwrap().alloc.len();
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 4,
+            respec: 0,
+            keep: 0.0,
+            weapon_sets: Some(WeaponSets {
+                skill: "High Velocity Rounds".into(),
+                main: Some(set2),
+                goal: "Evasion".into(),
+                weight: 0.5,
+            }),
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, set1, &mut |_| {}).unwrap();
+        for n in &info.notes {
+            println!("{n}");
+        }
+        for m in &info.moves {
+            println!("{:<10} {:<60} {}", m.kind, m.text, m.gain);
+        }
+        for line in info.summary() {
+            println!("{line}");
+        }
+        let sets = info.tree_weapon_sets.clone().unwrap();
+        let n = |s: u8| sets.values().filter(|v| **v == s).count();
+        println!("set 1 passives {}, set 2 passives {}", n(1), n(2));
+        assert!(n(1) > 0 && n(2) > 0, "{sets:?}");
+        // No more points spent than it had: shared passives, plus the
+        // bigger set's count.
+        let shared = info.tree_alloc.len() - sets.len();
+        let spent = shared + n(1).max(n(2));
+        assert!(spent <= start + 4, "{spent} of {start} + 4");
+        let moved = info.moves.iter().any(|m| {
+            matches!(
+                m.change,
+                pricer_core::pob::Change::Alloc {
+                    weapon_set: Some(_),
+                    ..
+                }
+            )
+        });
+        assert!(moved, "{:?}", info.moves);
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, set1).unwrap());
+        }
+        let planned = last.unwrap().build.dps.unwrap();
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+        assert_eq!(calc.tree_alloc(None).unwrap().weapon_sets, sets);
     }
 
     /// PoB's own source (a clone of its repository, `POE2_PRICER_POB_DIR`)
@@ -3936,6 +4092,7 @@ mod tests {
             &Change::Alloc {
                 node: 60735,
                 attribute: None,
+                weapon_set: None,
             },
             None,
         )
@@ -4210,6 +4367,7 @@ mod tests {
             &Change::Alloc {
                 node: 60735,
                 attribute: None,
+                weapon_set: None,
             },
             None,
         )
@@ -4773,6 +4931,7 @@ mod tests {
         let alloc_want = pricer_core::pob::Change::Alloc {
             node: want.id,
             attribute: None,
+            weapon_set: None,
         };
         assert_eq!(first.change, alloc_want);
         for m in &info.moves {
@@ -5636,6 +5795,7 @@ mod tests {
             &Change::SetTree {
                 nodes: fewer.clone(),
                 chosen: Default::default(),
+                weapon_sets: None,
             },
             None,
         )
@@ -6220,6 +6380,7 @@ mod tests {
                 &Change::Alloc {
                     node: 55,
                     attribute: None,
+                    weapon_set: None,
                 },
                 None,
             )
@@ -6247,6 +6408,7 @@ mod tests {
             &Change::Alloc {
                 node: attr,
                 attribute: Some("Dexterity".into()),
+                weapon_set: None,
             },
             None,
         )
@@ -6262,6 +6424,7 @@ mod tests {
             &Change::Alloc {
                 node: attr,
                 attribute: Some("Intelligence".into()),
+                weapon_set: None,
             },
             None,
         )
@@ -6279,6 +6442,7 @@ mod tests {
             &Change::Alloc {
                 node: socket,
                 attribute: None,
+                weapon_set: None,
             },
             None,
         )
@@ -6534,6 +6698,7 @@ mod tests {
                 &Change::Alloc {
                     node,
                     attribute: None,
+                    weapon_set: None,
                 },
                 None,
             )

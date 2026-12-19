@@ -1404,7 +1404,15 @@ function changes.alloc(b, c)
 	end
 	if node.alloc then error((node.dn or "that passive") .. " is already allocated", 0) end
 	-- Attribute passives on the way get spec.attributeIndex, as in PoB.
-	b.spec:AllocNode(node)
+	-- `weapon_set` (1, 2): allocated to that weapon set, as PoB's tree
+	-- does with its weapon set picked (spec.allocMode), and put back.
+	local set = tonumber(c.weapon_set) or 0
+	if set < 0 or set > 2 then error("no weapon set " .. tostring(c.weapon_set), 0) end
+	local was_mode = spec.allocMode
+	spec.allocMode = set
+	local ok, err = pcall(spec.AllocNode, spec, node)
+	spec.allocMode = was_mode
+	if not ok then error(err, 0) end
 	if not node.alloc then error((node.dn or "that passive") .. " can't be reached", 0) end
 	b.spec:AddUndoState()
 	return "tree"
@@ -1437,11 +1445,24 @@ function changes.set_tree(b, c)
 		end
 	end
 	local chosen = c.chosen or {}
+	-- Each passive's weapon set (1, 2; shared if not named), when given:
+	-- the optimizer's tree with both weapon sets searched names every
+	-- passive's. Not given (an older plan, another window): new passives
+	-- are shared, allocated ones keep theirs.
+	local sets = type(c.weapon_sets) == "table" and c.weapon_sets or nil
 	for id, node in pairs(want) do
 		if not node.alloc then
 			node.alloc = true
 			node.allocMode = 0
 			spec.allocNodes[id] = node
+		end
+		if sets then
+			local m = tonumber(sets[tostring(id)]) or 0
+			-- As PoB's AllocNode: these are never one set's.
+			if node.ascendancyName or node.type == "Keystone" or node.type == "Socket" or node.containJewelSocket then
+				m = 0
+			end
+			node.allocMode = m
 		end
 		if node.isAttribute then
 			local name = chosen[tostring(id)]
@@ -2468,12 +2489,20 @@ local function tree_alloc_facts(b)
 		local over = spec.hashOverrides and spec.hashOverrides[id]
 		if node.isAttribute and over and over.dn then chosen[tostring(id)] = StripEscapes(tostring(over.dn)) end
 	end
+	-- The passives allocated to one weapon set, by node id (PoB's
+	-- allocMode: 1 or 2; a shared passive isn't listed).
+	local sets = setmetatable({}, { __jsontype = "object" })
+	for id, node in pairs(spec.allocNodes or {}) do
+		local m = tonumber(node.allocMode) or 0
+		if m > 0 then sets[tostring(id)] = m end
+	end
 	local used, ascUsed = spec:CountAllocNodes()
 	local points = b.controls.pointDisplay or {}
 	local sockets, jewels = jewel_sockets(b)
 	return {
 		alloc = alloc,
 		chosen = chosen,
+		weapon_sets = sets,
 		sockets = sockets,
 		jewels = jewels,
 		used = used,
@@ -3672,6 +3701,83 @@ function ops.optimize(req)
 		return facts
 	end
 
+	-- Both weapon sets at once (Ches, 2026-12-19: "set one for mapping,
+	-- set two for single target"). Weapon set 1 keeps the goal and main
+	-- skill asked for; `weapon_sets` names set 2's skill ({group, active}),
+	-- its goal, and how much set 1 counts (`weight`, 0 to 1; set 2 gets
+	-- the rest). Every try is then worked out twice, once per set, by
+	-- PoB's own calculator: its initEnv takes `weaponSet` and
+	-- `mainSocketGroup` in the override, so set 2's weapons, its main
+	-- skill and the passives marked for it (PoB's node.allocMode, which
+	-- turns a passive's mods into "Condition: WeaponSet2") come in as the
+	-- game has them, with nothing put in the build.
+	-- Why two calculations and not PoB's FullDPS over both: FullDPS adds
+	-- up skills of the set in use only, and a sum would let one set's
+	-- big numbers drown the other's; each set is scored against its own
+	-- start instead (see `score`), so a 20% gain counts the same in
+	-- either.
+	-- Weapon sets' state and helpers live in this one table: a Lua
+	-- function holds at most 200 locals, and optimize() was near that already.
+	local W = {}
+	W.dual = type(req.weapon_sets) == "table" and req.weapon_sets or nil
+	W.groups_all = b.skillsTab.socketGroupList or {}
+	W.g1 = main_of(b).group
+	-- (W.g2, W.group2, W.active2, W.minion2, W.base_stat2, W.skill2_name: kept in W)
+	-- Set 2's group was turned off for set 2 in the build (its Skills tab
+	-- "II" box): the search works it out in set 2 all the same (the
+	-- override names the group), and adds the edit that turns it on.
+	W.group2_off = false
+	if W.dual then
+		local want2 = type(W.dual.main) == "table" and W.dual.main or {}
+		W.g2 = tonumber(want2.group) or 0
+		W.group2 = W.groups_all[W.g2]
+		if not W.group2 then
+			error("the build has no skill group " .. tostring(want2.group) .. " for weapon set 2", 0)
+		end
+		local group1 = W.groups_all[W.g1]
+		if group1 and group1.set1 == false then
+			error("the main skill isn't used in weapon set 1 (its group is off for set 1 in the Skills tab)", 0)
+		end
+		-- One group, one main skill in it: PoB keeps a group's pick in
+		-- the group, so the same group in both sets uses the same skill.
+		W.active2 = W.g2 == W.g1 and (tonumber(group1 and group1.mainActiveSkill) or 1) or (tonumber(want2.active) or 1)
+		W.group2_off = W.group2.set2 == false
+		-- PoB's main view worked out in set 2 with that skill, once: which
+		-- damage number tells set 2 (headline reads PoB's main skill: an
+		-- attack's per-second DPS, a minion's), and the skill's name. Put
+		-- back right after, whatever happens: the helper keeps the build
+		-- loaded between requests.
+		local itemSet = b.itemsTab.activeItemSet
+		local was = {
+			set2 = W.group2.set2, active = W.group2.mainActiveSkill,
+			weapon_set = itemSet.weaponSet, main = b.mainSocketGroup,
+		}
+		local ok_probe, err_probe = pcall(function()
+			W.group2.set2 = true
+			W.group2.mainActiveSkill = W.active2
+			itemSet.weaponSet = 2
+			b.mainSocketGroup = W.g2
+			b.buildFlag = true
+			runCallback("OnFrame")
+			W.minion2 = is_minion(b)
+			W.base_stat2 = headline(b.calcsTab.mainOutput, W.minion2, b)
+			W.skill2_name = main_skill_name(b)
+		end)
+		W.group2.set2, W.group2.mainActiveSkill = was.set2, was.active
+		itemSet.weaponSet, b.mainSocketGroup = was.weapon_set, was.main
+		b.buildFlag = true
+		runCallback("OnFrame")
+		if not ok_probe then error(err_probe, 0) end
+		-- A fresh calculator on the build as it was (the old one's cached
+		-- base pass was made before the probe; same build, but no reason
+		-- to lean on that).
+		calcFunc, calcBase = b.calcsTab:GetMiscCalculator()
+		-- Set 1's start, worked out as set 1 whatever set the build's item
+		-- set has in use (the search always tells set 1 by set 1).
+		local ok1, out1 = pcall(calcFunc, { weaponSet = 1 }, base_stat == "FullDPS")
+		if ok1 and type(out1) == "table" then calcBase = out1 end
+	end
+
 	local goal = tostring(req.goal or "damage")
 	local entry = power_of[goal]
 	-- The skill rotation's DPS: each step's skill worked out as the
@@ -3707,7 +3813,9 @@ function ops.optimize(req)
 		end
 		return nil
 	end
-	local function score(output)
+	-- Set 1's score (the only one, with one weapon set): see `score`
+	-- below for both.
+	function W.score_one(output)
 		if goal == "damage" then return dps_of(output) end
 		if goal == "rotation" then
 			local v = rot_of[output]
@@ -3751,11 +3859,18 @@ function ops.optimize(req)
 		if net >= 0 then return nil end
 		return math.max(0, tonumber(output.ManaUnreserved) or tonumber(output.Mana) or 0) / -net
 	end
-	local mana_net0, mana_seconds0 = mana_net(calcBase), mana_seconds(calcBase)
-	local speed0 = tonumber(calcBase.EffectiveMovementSpeedMod)
+	-- The guards, against `base` (where that weapon set started): each
+	-- weapon set has its own start (set 2's weapons give their own
+	-- resistances, attributes, speed), and you'll wear either, so each
+	-- must hold against its own. `goal_of` is the set's goal (what `keep`
+	-- guards depends on it), `dps_fn` its damage.
+	function W.guard_for(base, goal_of, dps_fn)
+	local dps0, ehp0 = dps_fn(base), ehp_of(base)
+	local mana_net0, mana_seconds0 = mana_net(base), mana_seconds(base)
+	local speed0 = tonumber(base.EffectiveMovementSpeedMod)
 	local short0, resist0 = {}, {}
-	for _, a in ipairs(OPT_ATTRS) do short0[a] = short(calcBase, a) end
-	for _, r in ipairs(OPT_RESISTS) do resist0[r] = tonumber(calcBase[r]) or 0 end
+	for _, a in ipairs(OPT_ATTRS) do short0[a] = short(base, a) end
+	for _, r in ipairs(OPT_RESISTS) do resist0[r] = tonumber(base[r]) or 0 end
 	local function allowed(output)
 		for _, a in ipairs(OPT_ATTRS) do
 			if short(output, a) > short0[a] + 1e-9 then return false, "attributes" end
@@ -3779,11 +3894,144 @@ function ops.optimize(req)
 			end
 		end
 		if keep > 0 then
-			if goal == "defence" then
-				if dps0 > 0 and dps_of(output) < dps0 * keep then return false, "damage" end
-			elseif goal ~= "both" then
+			if goal_of == "defence" then
+				if dps0 > 0 and dps_fn(output) < dps0 * keep then return false, "damage" end
+			elseif goal_of ~= "both" then
 				if ehp0 > 0 and ehp_of(output) < ehp0 * keep then return false, "defence" end
 			end
+		end
+		return true
+	end
+	-- How far a build is from what mustn't get worse (0: nowhere). A rare
+	-- is built from a blank base, which at first loses whatever the worn
+	-- item gave (resistances above all), so `allowed` would refuse every
+	-- partial rare; this measures how far off it is instead, so the
+	-- greedy fill can close that gap first and then go after the goal.
+	local function shortfall(output)
+		local v = 0
+		for _, a in ipairs(OPT_ATTRS) do v = v + math.max(0, short(output, a) - short0[a]) end
+		if keep_resists then
+			for _, r in ipairs(OPT_RESISTS) do v = v + math.max(0, resist0[r] - 0.5 - (tonumber(output[r]) or 0)) end
+		end
+		if keep_speed and speed0 then
+			v = v + 100 * math.max(0, speed0 - 1e-6 - (tonumber(output.EffectiveMovementSpeedMod) or speed0))
+		end
+		if keep_mana then
+			local secs = mana_seconds(output)
+			if mana_seconds0 == nil then
+				if secs ~= nil then v = v + 1 + -mana_net(output) end
+			elseif secs ~= nil then
+				v = v + math.max(0, mana_seconds0 - 0.05 - secs)
+			end
+		end
+		if keep > 0 then
+			if goal_of == "defence" then
+				if dps0 > 0 then v = v + 100 * math.max(0, keep - dps_fn(output) / dps0) end
+			elseif goal_of ~= "both" and ehp0 > 0 then
+				v = v + 100 * math.max(0, keep - ehp_of(output) / ehp0)
+			end
+		end
+		return v
+	end
+	return allowed, shortfall
+	end
+	W.allowed_one, W.shortfall_one = W.guard_for(calcBase, goal, dps_of)
+	-- Set 2's guards: set below, once set 2's start is known.
+	W.allowed_two, W.shortfall_two = nil, nil
+	-- Weapon set 2's calculation of each output set 1's is (see `calc`).
+	-- A side table like rot_of: weak keys, so old outputs go.
+	W.pair_of = setmetatable({}, { __mode = "k" })
+
+	-- Weapon set 2's goal: damage (its skill's own number, as headline
+	-- picked it in the probe above) or one of PoB's power stats. Not the
+	-- rotation: a rotation is kept per build for its main skill, set 1's.
+	W.goal2 = W.dual and tostring(W.dual.goal or "damage") or nil
+	W.entry2 = nil
+	if W.dual then
+		if W.goal2 ~= "damage" then
+			for _, e in ipairs(data.powerStatList) do
+				if e.stat == W.goal2 and not e.combinedOffDef then W.entry2 = e break end
+			end
+			if not W.entry2 then error("Path of Building has no " .. W.goal2 .. " to search weapon set 2 for", 0) end
+		elseif not W.base_stat2 then
+			error("Path of Building shows no damage for weapon set 2's skill"
+				.. (W.skill2_name and (" (" .. W.skill2_name .. ")") or ""), 0)
+		end
+	end
+	W.useFull2 = W.base_stat2 == "FullDPS"
+	function W.dps2_of(output)
+		local out = W.minion2 and output.Minion or output
+		return out and W.base_stat2 and tonumber(stat_value(out, W.base_stat2)) or 0
+	end
+	-- Set 2's goal value as is (score_two adds the tie-break).
+	function W.raw_two(output)
+		if W.entry2 then
+			local ok, v = pcall(data.powerStatList.GetFromOutput, output, W.entry2)
+			if ok and type(v) == "number" and v == v and v ~= math.huge then return v end
+			return 0
+		end
+		return W.dps2_of(output)
+	end
+	W.dps2_0 = 0
+	function W.score_two(output)
+		if not W.entry2 then return W.dps2_of(output) end
+		local ok, v = pcall(data.powerStatList.GetFromOutput, output, W.entry2)
+		if ok and type(v) == "number" and v == v and v ~= math.huge then
+			-- As for set 1: damage breaks ties, so a stat that's nothing
+			-- yet has a way to grow.
+			if W.dps2_0 > 0 then v = v + 1e-6 * W.dps2_of(output) / W.dps2_0 end
+			return v
+		end
+		return -math.huge
+	end
+	-- A try worked out as weapon set 2: set 2's weapons and passives, its
+	-- skill the main one. The skill picked in its group is set for the
+	-- calculation only (PoB's initEnv reads the group's mainActiveSkill),
+	-- and the group's gem display list put back, as calc does for set 1's.
+	function W.calc_two(override)
+		local o = {}
+		for k, v in pairs(override or {}) do o[k] = v end
+		o.weaponSet, o.mainSocketGroup = 2, W.g2
+		local was, display = W.group2.mainActiveSkill, W.group2.displayGemList
+		W.group2.mainActiveSkill = W.active2
+		local ok, output = pcall(calcFunc, o, W.useFull2)
+		W.group2.mainActiveSkill, W.group2.displayGemList = was, display
+		if ok and type(output) == "table" then return output end
+		return nil
+	end
+	W.base2 = nil
+	-- Said in the answer's notes (set below, once the notes exist).
+	W.set2_empty = false
+	if W.dual then
+		W.base2 = W.calc_two(nil)
+		if not W.base2 then error("Path of Building couldn't work out weapon set 2", 0) end
+		W.dps2_0 = W.dps2_of(W.base2)
+		-- Set 2 deals nothing as it stands: most likely no weapon there
+		-- (Ches's Poison Shadow has none in set 2; the PC run scored half
+		-- of every change on a set that could only ever be 0). Only a
+		-- weapon can change that, so without uniques or rares to try
+		-- the search would be set 1's at half weight: refused, saying
+		-- why. With them, it goes on and says so.
+		if W.dps2_0 <= 0 and W.raw_two(W.base2) <= 0 then
+			local weapon = b.itemsTab.items[(b.itemsTab.slots["Weapon 1 Swap"] or {}).selItemId or 0]
+			if not (req.items or req.rares) then
+				error("Weapon set 2 deals no damage as it stands"
+					.. (weapon and "" or " (it has no weapon)")
+					.. ": tick Uniques or Rares so the search can find it one, or put one in it in Path of Building", 0)
+			end
+			W.set2_empty = not weapon
+		end
+		W.pair_of[calcBase] = W.base2
+		W.allowed_two, W.shortfall_two = W.guard_for(W.base2, W.goal2, W.dps2_of)
+	end
+	local function allowed(output)
+		local ok, why = W.allowed_one(output)
+		if not ok then return false, why end
+		if W.dual then
+			local o2 = W.pair_of[output]
+			if not o2 then return false, "weapon set 2" end
+			ok, why = W.allowed_two(o2)
+			if not ok then return false, why .. " (weapon set 2)" end
 		end
 		return true
 	end
@@ -3979,36 +4227,112 @@ function ops.optimize(req)
 		local got = line and json.decode(line)
 		return tonumber(type(got) == "table" and got.dps) or 0
 	end
-	local function calc(override)
+	-- Where the search stands: its output (set 1's, with set 2's in
+	-- pair_of when both are searched) and score (set below).
+	local current
+	-- A try worked out: set 1's output, set 2's beside it in pair_of.
+	-- `only` (1 or 2), for a passive marked for one weapon set: the other
+	-- set can't see it (its mods are "Condition: WeaponSet<n>"), so that
+	-- set's calculation is the current one's, not done again. It halves
+	-- the cost of trying every passive as each set's.
+	function W.shallow_copy(t)
+		local c = {}
+		for k, v in pairs(t) do c[k] = v end
+		return c
+	end
+	local function calc(override, only)
 		local display = group and group.displayGemList
 		tried = tried + 1
-		local ok, output = pcall(calcFunc, override, useFull)
+		local o1 = override
+		if W.dual then
+			o1 = {}
+			for k, v in pairs(override or {}) do o1[k] = v end
+			o1.weaponSet = 1
+		end
+		local ok, output
+		if W.dual and only == 2 then
+			-- A fresh table, not `current` itself: pair_of and rot_of are
+			-- keyed by output, and this one pairs with a new set 2.
+			ok, output = true, W.shallow_copy(current)
+			rot_of[output] = rot_of[current]
+		else
+			ok, output = pcall(calcFunc, o1, useFull)
+		end
+		if ok and type(output) == "table" and W.dual then
+			local o2
+			if only == 1 then
+				o2 = W.pair_of[current]
+			else
+				tried = tried + 1
+				o2 = W.calc_two(override)
+			end
+			if o2 then W.pair_of[output] = o2 else ok = false end
+		end
 		-- Only tries the guards allow get the rotation worked out: each is
 		-- a calculation per step and setting (10 or more for a real
 		-- rotation), and one the guards refuse is never taken anyway.
 		-- It's done here, inside calc, because the gem search puts its
 		-- gem back right after calling calc: later would see the old gem.
-		if ok and type(output) == "table" and rot_steps and allowed(output) then
-			local ok_rot, dps = pcall(rotation_dps, override)
+		if ok and type(output) == "table" and rot_steps and not (W.dual and only == 2) and allowed(output) then
+			local ok_rot, dps = pcall(rotation_dps, o1)
 			if ok_rot then rot_of[output] = dps end
 		end
 		if group then group.displayGemList = display end
 		if ok and type(output) == "table" then return output end
 		return nil
 	end
-	if rot_steps then rot_of[calcBase] = rotation_dps(nil) end
-	-- Where the search stands: its output and score.
-	local current = calcBase
+	if rot_steps then rot_of[calcBase] = rotation_dps(W.dual and { weaponSet = 1 } or nil) end
+	-- With both weapon sets, each set's score is taken against its own
+	-- start and the two added by their weights: a 20% gain counts the
+	-- same in either set, whatever its numbers (a mapping skill's DPS and
+	-- a boss skill's poison can be worlds apart). A goal that starts at
+	-- nothing (poison with no chance to poison yet) is taken against the
+	-- set's damage instead, so it still counts for something.
+	W.w1, W.norm1, W.norm2 = 1, 1, 1
+	if W.dual then
+		W.w1 = math.max(0, math.min(1, tonumber(W.dual.weight) or 0.5))
+		local v1 = raw(calcBase) or W.score_one(calcBase)
+		W.norm1 = (v1 and v1 > 0 and v1) or (dps0 > 0 and dps0) or 1
+		local v2 = W.raw_two(W.base2)
+		-- Set 2 at nothing, not even damage (no weapon in set 2: Ches's
+		-- build, tried on his PC 2026-12-19): taken against set 1's
+		-- start, so a weapon found for it counts as much as the same
+		-- number in set 1, not as raw DPS that would drown set 1.
+		W.norm2 = (v2 > 0 and v2) or (W.dps2_0 > 0 and W.dps2_0) or W.norm1
+	end
+	local function score(output)
+		local s1 = W.score_one(output)
+		if not W.dual then return s1 end
+		local o2 = W.pair_of[output]
+		if not o2 then return -math.huge end
+		return W.w1 * s1 / W.norm1 + (1 - W.w1) * W.score_two(o2) / W.norm2
+	end
+	current = calcBase
 	local current_score = score(calcBase)
 	local start_score = current_score
 	local moves = setmetatable({}, { __jsontype = "array" })
+	-- Set 2's skill turned on for set 2, when the build has it off there
+	-- (its group's "II" in PoB's Skills tab): the first change, so the
+	-- plan has the skill where the search worked it out. Its other sets
+	-- stay as they were.
+	if W.dual and W.group2_off then
+		local sets = setmetatable({}, { __jsontype = "array" })
+		for i = 1, 3 do
+			if i == 2 or W.group2["set" .. i] ~= false then sets[#sets + 1] = i end
+		end
+		moves[1] = {
+			kind = "skill", text = "Use " .. (W.skill2_name or "the skill") .. " in weapon set 2",
+			change = { kind = "group", group = W.g2, weapon_sets = sets },
+			gain = "", score_after = current_score,
+		}
+	end
 	local function pct_text(before, after)
 		if before > 0 then return string.format("%+.1f%%", (after / before - 1) * 100) end
 		return string.format("%+.4g", after - before)
 	end
-	local function gain_text(before_out, after_out)
+	function W.gain_one(before_out, after_out)
 		if goal == "both" then
-			return string.format("%+.1f%%", (score(after_out) - score(before_out)) * 100 / 2)
+			return string.format("%+.1f%%", (W.score_one(after_out) - W.score_one(before_out)) * 100 / 2)
 		end
 		if entry then
 			local b, a = raw(before_out), raw(after_out)
@@ -4023,16 +4347,50 @@ function ops.optimize(req)
 			end
 			return pct_text(b, a)
 		end
-		return pct_text(score(before_out), score(after_out))
+		return pct_text(W.score_one(before_out), W.score_one(after_out))
 	end
-	local function numbers(output)
+	-- Set 2's gain, as gain_one tells set 1's.
+	function W.gain_two(before_out, after_out)
+		if W.entry2 then
+			local b, a = W.raw_two(before_out), W.raw_two(after_out)
+			if math.abs(a - b) <= 1e-9 * math.max(1, math.abs(b)) then
+				local db, da = W.dps2_of(before_out), W.dps2_of(after_out)
+				if db > 0 and math.abs(da / db - 1) >= 0.0005 then
+					return pct_text(db, da) .. " damage"
+				end
+				return "±0"
+			end
+			return pct_text(b, a)
+		end
+		return pct_text(W.dps2_of(before_out), W.dps2_of(after_out))
+	end
+	-- What a move gained: with both weapon sets, each set's own ("set 1
+	-- +4.2%, set 2 ±0"), so a change that serves one set at the other's
+	-- cost reads as that.
+	local function gain_text(before_out, after_out)
+		local one = W.gain_one(before_out, after_out)
+		if not W.dual then return one end
+		local b2, a2 = W.pair_of[before_out], W.pair_of[after_out]
+		local two = (b2 and a2) and W.gain_two(b2, a2) or "?"
+		return "set 1 " .. one .. ", set 2 " .. two
+	end
+	function W.numbers_of(output, raw_fn, score_fn, dps_fn, stat)
 		local o = {
-			score = raw(output) or score(output), dps = base_stat and dps_of(output) or nil,
+			score = raw_fn(output) or score_fn(output), dps = stat and dps_fn(output) or nil,
 			life = output.Life, energy_shield = output.EnergyShield, ehp = output.TotalEHP,
 		}
 		for _, r in ipairs(OPT_RESISTS) do o[r] = output[r] end
 		o.mana_net = mana_net(output)
 		o.mana_seconds = mana_seconds(output)
+		return o
+	end
+	-- An output's numbers for the window; with both weapon sets, set 2's
+	-- in `set2` (its own goal's value, damage, defences: its weapons give
+	-- their own).
+	local function numbers(output)
+		local o = W.numbers_of(output, raw, W.score_one, dps_of, base_stat)
+		local o2 = W.dual and W.pair_of[output]
+		if o2 then o.set2 = W.numbers_of(o2, W.raw_two, W.score_two, W.dps2_of, W.base_stat2) end
 		return o
 	end
 	local before = numbers(calcBase)
@@ -4062,7 +4420,8 @@ function ops.optimize(req)
 		-- superseded (the later one's gain counts from where it stood).
 		for i = #moves, 1, -1 do
 			local c = moves[i].change
-			if (c.kind == change.kind and ((c.kind == "add_gem" and c.replace == change.replace)
+			if (c.kind == change.kind and ((c.kind == "add_gem" and c.replace == change.replace
+					and c.group == change.group)
 				or (c.kind == "add_item" and c.slot == change.slot)))
 				or (c.kind == "edit_item" and change.kind == "add_item" and c.slot == change.slot) then
 				table.remove(moves, i)
@@ -4091,6 +4450,14 @@ function ops.optimize(req)
 	local gemList = group and group.gemList or nil
 	local gems_saved = {}
 	if gemList then for i, g in ipairs(gemList) do gems_saved[i] = g end end
+	-- Weapon set 2's skill's group, when it's another group: its supports
+	-- are searched too (judged on both sets' scores, like everything:
+	-- a group used in set 1 as well counts there too), and put back.
+	W.gemList2, W.gems_saved2 = nil, {}
+	if W.dual and W.g2 ~= at.group and W.group2 and W.group2.gemList then
+		W.gemList2 = W.group2.gemList
+		for i, g in ipairs(W.gemList2) do W.gems_saved2[i] = g end
+	end
 	-- Each place's gem at the start: what a change there takes out.
 	local function gem_name(g)
 		return g and ((g.gemData and g.gemData.name) or g.nameSpec) or "a gem"
@@ -4107,6 +4474,10 @@ function ops.optimize(req)
 			for i = #gemList, 1, -1 do gemList[i] = nil end
 			for i, g in ipairs(gems_saved) do gemList[i] = g end
 		end
+		if W.gemList2 then
+			for i = #W.gemList2, 1, -1 do W.gemList2[i] = nil end
+			for i, g in ipairs(W.gems_saved2) do W.gemList2[i] = g end
+		end
 		for name, id in pairs(slots_saved) do itemsTab.slots[name].selItemId = id end
 		for name, active in pairs(actives_saved) do itemsTab.slots[name].active = active end
 		for id in pairs(temp_items) do itemsTab.items[id] = nil end
@@ -4116,6 +4487,10 @@ function ops.optimize(req)
 		end
 	end
 	local notes = setmetatable({}, { __jsontype = "array" })
+	if W.set2_empty then
+		notes[#notes + 1] = "Weapon set 2 has no weapon: the search looks for one among the uniques"
+			.. (req.rares and " and rares" or "") .. ", judged on set 2's goal."
+	end
 	local character = tonumber(b.characterLevel) or 100
 	local allow_higher = req.higher_level and true or false
 	-- The kinds a weapon slot may take (req.slot_kinds, Ches 2026-12-19:
@@ -4183,10 +4558,28 @@ function ops.optimize(req)
 	-- leave them alone while the try is polished. The rest still may
 	-- change the item (a rune in its sockets, an anoint on its amulet).
 	local locked = {}
+	-- A weapon set 2 slot ("Weapon 1 Swap") with no budget of its own
+	-- takes its set 1 twin's ("Weapon 1"): a budget set for "the weapon"
+	-- before set 2 was searched shouldn't leave set 2's weapon unlimited.
 	local function budget_of(name)
 		local own = tonumber(slot_budgets[slot_key(name)])
 		if own and own > 0 then return own end
+		local twin = name:match("^(Weapon %d) Swap$")
+		local theirs = twin and tonumber(slot_budgets[twin])
+		if theirs and theirs > 0 then return theirs end
 		return budget
+	end
+	-- Whether a slot is in play: shown in PoB as the build stands, or,
+	-- with both weapon sets searched, weapon set 2's own weapon slots
+	-- ("Weapon 1 Swap", "Weapon 2 Swap"), which PoB shows only while set
+	-- 2 is the set in use. An item there counts in set 2's calculation
+	-- only (PoB's initEnv skips a slot of another weapon set), so it is
+	-- judged on set 2's goal, while armour and jewellery count in both.
+	function W.in_play(slot)
+		if slot.inactive then return false end
+		if W.dual and slot.weaponSet then return slot.weaponSet == 1 or slot.weaponSet == 2 end
+		if slot.slotName:match("Swap") then return false end
+		return not slot.shown or slot.shown()
 	end
 	-- A unique may go in `name` at its price (with a budget, a unique
 	-- poe.ninja has no price for isn't tried: it may be dear).
@@ -4274,14 +4667,15 @@ function ops.optimize(req)
 		return price ~= nil and (spent[slot_name] or 0) + price <= most, price
 	end
 
-	-- Support gems: each enabled support's place in the main skill's group.
-	local function gem_phase()
+	-- Support gems: each enabled support's place in a skill's group (the
+	-- main skill's; with both weapon sets, set 2's skill's too).
+	function W.gem_phase_for(group, gi, gemList, gems_saved)
 		if not req.gems or not gemList or group.noSupports or group.source then return false end
 		local actives = group.displaySkillList or {}
 		if not actives[1] then return false end
 		local elsewhere = {}
 		for g, other in ipairs(b.skillsTab.socketGroupList or {}) do
-			if g ~= at.group and other.enabled ~= false then
+			if g ~= gi and other.enabled ~= false then
 				for _, gem in ipairs(other.gemList or {}) do
 					local gd = gem.gemData
 					if gem.enabled and gd and gd.grantedEffect and gd.grantedEffect.isLineage then
@@ -4367,9 +4761,16 @@ function ops.optimize(req)
 			local was = gem_name(gems_saved[best.t])
 			gemList[best.t] = new_gem(best.c)
 			record("gem", string.format("%s in place of %s", best.c.data.name, was),
-				{ kind = "add_gem", group = at.group, name = best.c.data.name, replace = best.t }, best_out,
+				{ kind = "add_gem", group = gi, name = best.c.data.name, replace = best.t }, best_out,
 				nil, best.c.data.name == was)
 			improved = true
+		end
+		return improved
+	end
+	local function gem_phase()
+		local improved = W.gem_phase_for(group, at.group, gemList, gems_saved)
+		if W.gemList2 and not time_up() then
+			improved = W.gem_phase_for(W.group2, W.g2, W.gemList2, W.gems_saved2) or improved
 		end
 		return improved
 	end
@@ -4456,15 +4857,18 @@ function ops.optimize(req)
 		local slots = {}
 		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 			local name = slot.slotName
-			local visible = not slot.inactive and (not slot.shown or slot.shown())
 			local kind = name:match("^(%a+)")
-			if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
-				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") and searched(name)
-				and not locked[name] then
+			if W.in_play(slot) and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
+				and not OPT_SKIP_SLOTS[kind] and searched(name) and not locked[name] then
 				slots[#slots + 1] = slot
 			end
 		end
-		return unique_phase(slots, "item")
+		-- Weapon set 2's slots named as the window shows them.
+		local labels = {
+			["Weapon 1 Swap"] = "weapon set 2's main hand",
+			["Weapon 2 Swap"] = "weapon set 2's off hand",
+		}
+		return unique_phase(slots, "item", labels)
 	end
 
 	-- PoB's unique flasks and charms in their slots, each counted as kept
@@ -4727,11 +5131,10 @@ function ops.optimize(req)
 		local list = {}
 		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 			local name = slot.slotName
-			local visible = not slot.inactive and (not slot.shown or slot.shown())
 			local worn = itemsTab.items[slot.selItemId or 0]
 			local ours = own_item(slot) or temp_items[slot.selItemId]
 			-- A slot left alone keeps its item as it is (no anoint, no rune).
-			if visible and worn and not name:match("Swap") and ours and searched(name) and fits(worn, slot) then
+			if W.in_play(slot) and worn and ours and searched(name) and fits(worn, slot) then
 				list[#list + 1] = slot
 			end
 		end
@@ -4909,28 +5312,11 @@ function ops.optimize(req)
 	-- partial rare; this measures how far off it is instead, so the
 	-- greedy fill can close that gap first and then go after the goal.
 	local function shortfall(output)
-		local v = 0
-		for _, a in ipairs(OPT_ATTRS) do v = v + math.max(0, short(output, a) - short0[a]) end
-		if keep_resists then
-			for _, r in ipairs(OPT_RESISTS) do v = v + math.max(0, resist0[r] - 0.5 - (tonumber(output[r]) or 0)) end
-		end
-		if keep_speed and speed0 then
-			v = v + 100 * math.max(0, speed0 - 1e-6 - (tonumber(output.EffectiveMovementSpeedMod) or speed0))
-		end
-		if keep_mana then
-			local secs = mana_seconds(output)
-			if mana_seconds0 == nil then
-				if secs ~= nil then v = v + 1 + -mana_net(output) end
-			elseif secs ~= nil then
-				v = v + math.max(0, mana_seconds0 - 0.05 - secs)
-			end
-		end
-		if keep > 0 then
-			if goal == "defence" then
-				if dps0 > 0 then v = v + 100 * math.max(0, keep - dps_of(output) / dps0) end
-			elseif goal ~= "both" and ehp0 > 0 then
-				v = v + 100 * math.max(0, keep - ehp_of(output) / ehp0)
-			end
+		local v = W.shortfall_one(output)
+		if W.dual then
+			local o2 = W.pair_of[output]
+			if not o2 then return math.huge end
+			v = v + W.shortfall_two(o2)
 		end
 		return v
 	end
@@ -5146,11 +5532,10 @@ function ops.optimize(req)
 			for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 				if time_up() then break end
 				local name = slot.slotName
-				local visible = not slot.inactive and (not slot.shown or slot.shown())
 				local kind = name:match("^(%a+)")
-				if visible and not done[name] and not name:match("^Jewel") and not slot.parentSlot
-					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap")
-					and searched(name) and not locked[name] then
+				if W.in_play(slot) and not done[name] and not name:match("^Jewel") and not slot.parentSlot
+					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and searched(name)
+					and not locked[name] then
 					local worn = itemsTab.items[slot.selItemId or 0]
 					-- After the first look, a slot's best two bases only: later
 					-- rounds (after gems, passives... changed) rebuild the rare,
@@ -5400,6 +5785,77 @@ function ops.optimize(req)
 	local respecing = false
 	-- Each passive move's nodes (its own and the path's), by move.
 	local passive_taken = setmetatable({}, { __mode = "k" })
+	-- Each passive move's weapon set (0: shared), and each refund's
+	-- passive's, by move (side tables: the moves go to the app as JSON).
+	W.passive_mode = setmetatable({}, { __mode = "k" })
+	W.refund_mode = setmetatable({}, { __mode = "k" })
+	-- Weapon set passives. In PoE2 a passive can be allocated to one
+	-- weapon set only: its mods then count only while that set is in use
+	-- (PoB: node.allocMode 1 or 2, its mods made "Condition: WeaponSet<n>").
+	-- The game's rule for points, as PoB's Build.lua reckons it: each
+	-- weapon set may have up to the quest books' points (24 in 0.26, plus
+	-- "passive points become weapon set points"), and a set 1 passive and
+	-- a set 2 passive share one point: what the tree costs is the shared
+	-- passives plus the bigger of the two sets' counts. So set 2's first
+	-- passives are free up to as many as set 1 has, and the other way
+	-- round: that's where searching both sets at once finds most.
+	-- Keystones, jewel sockets and ascendancy passives are never one
+	-- set's (PoB's AllocNode makes them shared; the game too).
+	W.ws_cap = (tonumber(b.maxWeaponSets) or 24) + (tonumber(calcBase.PassivePointsToWeaponSetPoints) or 0)
+	function W.set_counts()
+		local _, _, _, _, ws1, ws2 = spec:CountAllocNodes()
+		return ws1 or 0, ws2 or 0
+	end
+	-- The points allocating `k` passives in weapon set `mode` costs (0:
+	-- shared, a point each), from counts n1, n2; nil past the set's cap.
+	function W.set_cost(mode, k, n1, n2)
+		if mode == 0 then return k end
+		local a1 = n1 + (mode == 1 and k or 0)
+		local a2 = n2 + (mode == 2 and k or 0)
+		if (mode == 1 and a1 or a2) > W.ws_cap then return nil end
+		return math.max(a1, a2) - math.max(n1, n2)
+	end
+	-- The points refunding an allocated passive gives back.
+	function W.refund_value(node, n1, n2)
+		local m = node.allocMode or 0
+		if m == 0 then return 1 end
+		local a1 = n1 - (m == 1 and 1 or 0)
+		local a2 = n2 - (m == 2 and 1 or 0)
+		return math.max(n1, n2) - math.max(a1, a2)
+	end
+	-- The weapon sets a new path (its passives not yet allocated) may be
+	-- allocated as: the game joins a shared passive only to shared ones,
+	-- and a set's passive to shared ones or its own set's. PoB's paths
+	-- don't heed that (they run to the nearest allocated passive of any
+	-- set), so it's checked here by what the path joins on to. Without
+	-- both sets searched, shared only (and a build with no set passives,
+	-- as every build the search made before, joins only shared ones, so
+	-- nothing changes there).
+	function W.modes_for(new_nodes)
+		local joins = {}
+		for _, p in ipairs(new_nodes) do
+			for _, l in ipairs(p.linked or {}) do
+				if l.alloc then joins[l.allocMode or 0] = true end
+			end
+		end
+		local list = {}
+		if joins[0] then list[#list + 1] = 0 end
+		if W.dual then
+			for _, p in ipairs(new_nodes) do
+				if p.type == "Keystone" or p.type == "Socket" or p.containJewelSocket or p.ascendancyName then
+					return list
+				end
+			end
+			for m = 1, 2 do
+				if joins[0] or joins[m] then list[#list + 1] = m end
+			end
+		end
+		return list
+	end
+	function W.set_note(mode)
+		if mode == 1 or mode == 2 then return " (weapon set " .. mode .. ")" end
+		return ""
+	end
 	-- What a socket's passive row says after its name ("for the jewel
 	-- below"), kept when restate_respec writes the row's text again.
 	local alloc_suffix = setmetatable({}, { __mode = "k" })
@@ -5457,19 +5913,23 @@ function ops.optimize(req)
 					remove[spec.nodes[tonumber(c.node)]] = true
 				else
 					local extra = 0
+					local mode = W.passive_mode[m] or 0
 					for n in pairs(passive_taken[m] or {}) do
 						-- Already in the tree before the batch (a refund
 						-- bought back on the way): not part of this move.
 						if not n.alloc and not add[n] then
 							add[n] = true
+							-- As it was taken: shared or one weapon set's.
+							n.allocMode = mode
 							if tonumber(n.id) ~= tonumber(c.node) then extra = extra + 1 end
 						end
 					end
 					if c.kind == "alloc" then
 						local node = spec.nodes[tonumber(c.node)]
 						local name = node and node.dn or "?"
-						m.text = string.format("Allocate %s%s%s", name,
-							extra > 0 and string.format(" (+%d on the way)", extra) or "", alloc_suffix[m] or "")
+						m.text = string.format("Allocate %s%s%s%s", name,
+							extra > 0 and string.format(" (+%d on the way)", extra) or "", alloc_suffix[m] or "",
+							W.set_note(mode))
 					end
 				end
 				-- A jewel the batch put in or moved: in its socket from
@@ -5498,32 +5958,109 @@ function ops.optimize(req)
 			if m.change.kind ~= "dealloc" then moves[#moves + 1] = m end
 		end
 	end
+	-- Spends up to `points` passive points, a passive (and the way to it)
+	-- at a time, the one gaining most per point first. With both weapon
+	-- sets searched, each passive is tried shared and as each set's own:
+	-- a set's passive is worked out in that set only (calc's `only`), and
+	-- the one picked worked out again in both before it's taken. One that
+	-- costs nothing (set 2's while set 1 has more) is tried even with no
+	-- points left.
 	local function spend(points, depth_cap)
 		local spent = 0
-		while spent < points and not time_up() do
+		-- One set's passives the exact check turned down, by node and set.
+		local refused = {}
+		while not time_up() do
 			local left = points - spent
-			local depth = math.min(left, depth_cap)
-			local best, best_out, best_gain, best_cost, best_set
+			local n1, n2 = W.set_counts()
+			local best, best_out, best_per, best_cost, best_set, best_mode, best_new
+			-- The two best tries of each weapon set's own, for pairs (below).
+			local tops = { [1] = {}, [2] = {} }
+			local function keep_top(mode, t)
+				local list = tops[mode]
+				list[#list + 1] = t
+				table.sort(list, function(x, y) return x.gain > y.gain end)
+				list[3] = nil
+			end
 			for id, node in pairs(spec.nodes) do
 				if time_up() then break end
 				local path = node.path
 				if not node.alloc and PASSIVE_KINDS[node.type] and not node.ascendancyName
 					and not node.isAttribute and node.modKey and node.modKey ~= "" and type(path) == "table"
-					and #path > 0 and #path <= depth then
-					local set, cost = {}, 0
+					and #path > 0 and #path <= depth_cap then
+					local set, new = {}, {}
 					for _, p in ipairs(path) do
-						if not p.alloc then set[p] = true cost = cost + 1 end
+						if not p.alloc then set[p] = true new[#new + 1] = p end
 					end
-					if cost > 0 and cost <= left then
-						local output = calc({ addNodes = set })
-						if output and allowed(output) then
-							local gain = (score(output) - current_score) / cost
-							if gain > 1e-9 * math.max(1, math.abs(current_score))
-								and (not best_gain or gain > best_gain) then
-								best, best_out, best_gain, best_cost, best_set = node, output, gain, cost, set
+					if #new > 0 then
+						for _, mode in ipairs(W.modes_for(new)) do
+							local cost = W.set_cost(mode, #new, n1, n2)
+							if cost and cost <= left and not (refused[node] and refused[node][mode]) then
+								-- Every new passive marked as this try has it: an
+								-- unallocated passive keeps whatever mode it last
+								-- had (PoB doesn't clear it on a refund).
+								for _, p in ipairs(new) do p.allocMode = mode end
+								local output = calc({ addNodes = set }, mode ~= 0 and mode or nil)
+								if output and allowed(output) then
+									local gain = score(output) - current_score
+									if gain > 1e-9 * math.max(1, math.abs(current_score)) then
+										-- Per point; a free one as if half a point,
+										-- so it comes first among equals.
+										local per = gain / math.max(cost, 0.5)
+										if not best_per or per > best_per then
+											best, best_out, best_per, best_cost = node, output, per, cost
+											best_set, best_mode, best_new = set, mode, new
+										end
+										if mode ~= 0 then
+											keep_top(mode, { node = node, gain = gain, out = output, cost = cost,
+												set = set, new = new })
+										end
+									end
+								end
+							end
+						end
+						for _, p in ipairs(new) do p.allocMode = 0 end
+					end
+				end
+			end
+			-- A pair: set 1's best passive and set 2's best, for the points
+			-- the two cost together. With as many passives in each set, one
+			-- of them costs a point and the other nothing, so the pair's
+			-- gain is both sets' best for one point: more than a shared
+			-- passive gives, whenever each set wants a different one. The
+			-- greedy can't see that one move at a time (a set 1 passive
+			-- alone gains less than a shared one), so pairs are weighed
+			-- here: the one that costs is taken now, and its twin comes
+			-- free next time round (its gain then counts at half a point).
+			-- Its gains are added as if apart: each was worked out in its
+			-- own set, which the other's passive doesn't reach.
+			if W.dual then
+				local pick
+				for _, a in ipairs(tops[1]) do
+					for _, b2 in ipairs(tops[2]) do
+						if a.node ~= b2.node then
+							local overlap = false
+							for p in pairs(a.set) do
+								if b2.set[p] then overlap = true break end
+							end
+							local a1, a2 = n1 + #a.new, n2 + #b2.new
+							if not overlap and a1 <= W.ws_cap and a2 <= W.ws_cap then
+								local cost = math.max(a1, a2) - math.max(n1, n2)
+								if cost > 0 and cost <= left then
+									local per = (a.gain + b2.gain) / cost
+									if (not best_per or per > best_per) and (not pick or per > pick.per) then
+										pick = { a = a, b = b2, per = per }
+									end
+								end
 							end
 						end
 					end
+				end
+				if pick then
+					-- The one of the two that costs points goes first.
+					local first, mode = pick.a, 1
+					if (W.set_cost(1, #pick.a.new, n1, n2) or 0) == 0 then first, mode = pick.b, 2 end
+					best, best_out, best_per, best_cost = first.node, first.out, pick.per, first.cost
+					best_set, best_mode, best_new = first.set, mode, first.new
 				end
 			end
 			-- Jewel sockets not yet allocated, each with every jewel that
@@ -5554,8 +6091,13 @@ function ops.optimize(req)
 								if output and allowed(output) then
 									local gain = (score(output) - current_score) / cost
 									if gain > 1e-9 * math.max(1, math.abs(current_score))
-										and (not best_gain or gain > best_gain) then
-										best, best_out, best_gain, best_cost, best_set = node, output, gain, cost, set
+										and (not best_per or gain > best_per) then
+										best, best_out, best_per, best_cost, best_set = node, output, gain, cost, set
+										-- Shared (a socket's way too): the
+										-- passives' one-set tries don't
+										-- reach sockets.
+										best_mode, best_new = 0, {}
+										for p in pairs(set) do best_new[#best_new + 1] = p end
 										best_spot = { slot = slot, cand = cand }
 									end
 								end
@@ -5565,31 +6107,55 @@ function ops.optimize(req)
 				end
 			end
 			if not best then break end
-			spec:AllocNode(best)
-			if not best.alloc then break end
-			tree_changed = true
-			if best_spot then
-				-- The socket (and the way) as a passive row of its own, the
-				-- socket empty (what a plan replays: alloc, then the jewel),
-				-- then the jewel's row with the gain.
-				local via = best_cost > 1 and string.format(" (+%d on the way)", best_cost - 1) or ""
-				local bare = calc({})
-				record("passive", string.format("Allocate %s %s%s, for the jewel below", best.dn or "Jewel Socket",
-					best.id, via), { kind = "alloc", node = tonumber(best.id) or best.id }, bare or best_out, true)
-				alloc_suffix[moves[#moves]] = ", for the jewel below"
-				passive_taken[moves[#moves]] = best_set
-				place_jewel(best_spot.slot, best_spot.cand, best_out, respecing,
-					"a new jewel socket " .. best_spot.slot.nodeId)
-				spent = spent + best_cost
-			else
-				local via = best_cost > 1 and string.format(" (+%d on the way)", best_cost - 1) or ""
-				record("passive", string.format("Allocate %s%s", best.dn or "?", via),
-					{ kind = "alloc", node = tonumber(best.id) or best.id }, best_out, respecing)
-				-- The nodes this move took (the node and its path): a kept
-				-- respec batch works each row out again from them (see
-				-- restate_respec).
-				passive_taken[moves[#moves]] = best_set
-				spent = spent + best_cost
+			local take = true
+			if best_mode ~= 0 then
+				-- Worked out in both sets now: the one-set try took the
+				-- other set's numbers as they stood, which a passive
+				-- counting allocated passives (not their mods) could move.
+				for _, p in ipairs(best_new) do p.allocMode = best_mode end
+				local exact = calc({ addNodes = best_set })
+				for _, p in ipairs(best_new) do p.allocMode = 0 end
+				if exact and allowed(exact) and better(score(exact)) then
+					best_out = exact
+				else
+					refused[best] = refused[best] or {}
+					refused[best][best_mode] = true
+					take = false
+				end
+			end
+			if take then
+				local was_mode = spec.allocMode
+				spec.allocMode = best_mode
+				spec:AllocNode(best)
+				spec.allocMode = was_mode
+				if not best.alloc then break end
+				tree_changed = true
+				if best_spot then
+					-- The socket (and the way) as a passive row of its own, the
+					-- socket empty (what a plan replays: alloc, then the jewel),
+					-- then the jewel's row with the gain. (A socket is always
+					-- shared: PoB's AllocNode makes it so in any weapon set.)
+					local via = best_cost > 1 and string.format(" (+%d on the way)", best_cost - 1) or ""
+					local bare = calc({})
+					record("passive", string.format("Allocate %s %s%s, for the jewel below", best.dn or "Jewel Socket",
+						best.id, via), { kind = "alloc", node = tonumber(best.id) or best.id }, bare or best_out, true)
+					alloc_suffix[moves[#moves]] = ", for the jewel below"
+					passive_taken[moves[#moves]] = best_set
+					place_jewel(best_spot.slot, best_spot.cand, best_out, respecing,
+						"a new jewel socket " .. best_spot.slot.nodeId)
+					spent = spent + best_cost
+				else
+					local via = #best_new > 1 and string.format(" (+%d on the way)", #best_new - 1) or ""
+					record("passive", string.format("Allocate %s%s%s", best.dn or "?", via, W.set_note(best_mode)),
+						{ kind = "alloc", node = tonumber(best.id) or best.id,
+							weapon_set = best_mode ~= 0 and best_mode or nil }, best_out, respecing)
+					-- The nodes this move took (the node and its path): a kept
+					-- respec batch works each row out again from them (see
+					-- restate_respec).
+					passive_taken[moves[#moves]] = best_set
+					W.passive_mode[moves[#moves]] = best_mode
+					spent = spent + best_cost
+				end
 			end
 		end
 		return spent
@@ -5705,24 +6271,30 @@ function ops.optimize(req)
 			n = math.min(n, respec)
 			local snapshot = spec:CreateUndoState()
 			local before_score, before_out, before_moves = current_score, current, #moves
-			local refunded = 0
+			local refunded, freed = 0, 0
 			for _ = 1, n do
 				local node, output = cheapest_leaf()
 				if not node then break end
+				-- The points it gives back: a weapon set's passive may give
+				-- none (the other set has as many or more).
+				local n1, n2 = W.set_counts()
+				freed = freed + W.refund_value(node, n1, n2)
+				local mode = node.allocMode or 0
 				spec:DeallocNode(node)
 				tree_changed = true
 				-- The search's standing while points are out.
 				moves[#moves + 1] = {
-					kind = "respec", text = "Refund " .. (node.dn or "?"),
+					kind = "respec", text = "Refund " .. (node.dn or "?") .. W.set_note(mode),
 					change = { kind = "dealloc", node = tonumber(node.id) or node.id },
 					gain = gain_text(current, output), score_after = score(output),
 				}
+				W.refund_mode[moves[#moves]] = mode
 				current, current_score = output, score(output)
 				refunded = refunded + 1
 			end
 			if refunded == 0 then break end
 			respecing = true
-			spend(refunded, depth_cap)
+			spend(freed, depth_cap)
 			respecing = false
 			if current_score > before_score + 1e-9 * math.max(1, math.abs(before_score)) then
 				-- A passive refunded and then bought back is no change:
@@ -5736,7 +6308,11 @@ function ops.optimize(req)
 				for i = before_moves + 1, #moves do
 					local c = moves[i].change
 					local j = c.kind == "dealloc" and bought[c.node]
-					if j and j > i then drop[i], drop[j] = true, true end
+					-- Bought back as another weapon set's (shared to set
+					-- 1's, say) is a change: both moves stay.
+					if j and j > i and (W.refund_mode[moves[i]] or 0) == (moves[j].change.weapon_set or 0) then
+						drop[i], drop[j] = true, true
+					end
 				end
 				for i = #moves, before_moves + 1, -1 do
 					if drop[i] then table.remove(moves, i) end
@@ -6365,6 +6941,7 @@ function ops.optimize(req)
 	-- The tree it ended with, for the app to show beside the build's.
 	local final_facts = ok and tree_alloc_facts(b) or {}
 	local final_tree, final_chosen = final_facts.alloc, final_facts.chosen
+	W.final_sets = final_facts.weapon_sets
 	restore()
 	if not ok then error(err, 0) end
 	if stopped then
@@ -6392,6 +6969,11 @@ function ops.optimize(req)
 	facts.notes = notes
 	facts.tree_alloc = final_tree
 	facts.tree_chosen = final_chosen
+	facts.tree_weapon_sets = W.final_sets
+	-- What set 2 was searched for, for the window's numbers.
+	if W.dual then
+		facts.weapon_set2 = { skill = W.skill2_name, goal = W.goal2, dps_stat = W.base_stat2, weight = W.w1 }
+	end
 	return facts
 end
 

@@ -1222,6 +1222,20 @@ the game's inventory does, on the game's own equipment panel: each item's
 picture in its slot, its sockets with their runes and soul cores, and the
 slots the search would change lit green with the new unique and what it
 gains (hover a slot for the item, its price and what it replaces).
+"Weapon set 2 too" searches both weapon sets together (set 1 for mapping,
+set 2 for single target, say): the goal above is weapon set 1's, and set 2
+gets its own goal and skill, with a slider for how much each set counts.
+Each set is measured against where it starts, so a 20% gain counts the
+same in either. Set 2's weapons are judged on set 2 (the set-up lists set
+2's main and off hand beside the inventory, each with its own budget, else
+set 1's weapon's), armour and jewellery must serve both, and the guards
+(resistances, attributes, speed, mana, EHP) hold in both sets. A passive
+can go to one set when that's worth more: a set 1 passive and a set 2 one
+share a point (up to 24 each, as in game), so two sets that want different
+passives get each its own for one point. Each change says what it did for
+each set ("set 1 +4.2%, set 2 ±0"), and set 2's numbers have a line of
+their own. Kept for each build. The skill picked for set 2 is turned on
+for set 2 in the plan if the build has it off there.
 Optional
 hotkey: `optimizer_hotkey`.
 
@@ -1481,6 +1495,7 @@ poe2-pricer optimize --slot-budget "Gloves=20" --skip-slot "Ring 2"  # a slot's 
 poe2-pricer optimize --slot-kind "Weapon 1=Dagger" --slot-kind "Weapon 2=any"  # main hand daggers only, any off-hand
 poe2-pricer optimize --goal PoisonDPS --long     # the long search: runs until stopped, resumes where it was
 poe2-pricer optimize --long --status             # where every long search is, its best finds and tally
+poe2-pricer optimize --set2-skill "Viper Strike" --set2-goal PoisonDPS --set1-weight 40  # both weapon sets: set 2 told by its own skill and goal
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)

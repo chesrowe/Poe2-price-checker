@@ -1362,6 +1362,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       run out sooner" ticked the after is no shorter than the before.
 - [ ] (Harness, `optimizer`) "Show on tree" shows the search's tree in the
       passive tree window; "Back to your build" shows the build's again.
+- [ ] (Harness, `optimizer_weapon_sets`) "Weapon set 2 too" shows set 2's
+      goal, skill and the share slider; a search reports each change for
+      both sets and set 2's numbers on their own line. Needs PoB.
+- [ ] On your own character with "Weapon set 2 too" (set 1 your mapping
+      skill, set 2 your boss skill): passives marked "(weapon set 1)" or
+      "(weapon set 2)" after "Put in plan" show in PoB's tree in that set's
+      colour, and the points PoB counts aren't over what you have. Swap
+      weapons in game after making the changes: each set's DPS matches
+      what the optimizer said for it.
 - [ ] On your own character: after a search with refunds, "Show on tree"
       rings the passives to take in green and to refund in red, matching
       the moves listed; clicking a passive there changes nothing. Put it

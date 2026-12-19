@@ -130,6 +130,10 @@ pub struct TreeAlloc {
     /// What each allocated attribute passive gives (`Strength`...).
     #[serde(default)]
     pub chosen: std::collections::BTreeMap<u32, String>,
+    /// The passives allocated to one weapon set (1 or 2), by node id; the
+    /// rest are shared.
+    #[serde(default)]
+    pub weapon_sets: std::collections::BTreeMap<String, u8>,
     #[serde(default)]
     pub used: u32,
     #[serde(default)]

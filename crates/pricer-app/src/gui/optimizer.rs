@@ -102,6 +102,10 @@ pub struct Kept {
     /// Where the rares come from, as last picked (none: bought, the
     /// default). Kept so a choice of crafting isn't lost on the next run.
     pub rares_from: Option<pricer_core::optimize::RareSource>,
+    /// Weapon set 2's side, for builds searched over both weapon sets, by
+    /// the build file's path (its skill is the build's own). Per build,
+    /// unlike the slots: a skill is a build's.
+    pub weapon_sets: BTreeMap<String, pricer_core::optimize::WeaponSets>,
 }
 
 impl Kept {
@@ -215,6 +219,9 @@ pub struct Optimizer {
     pub run_whose: Option<String>,
     /// The build in use now (from the app).
     pub build_now: Option<PathBuf>,
+    /// The build whose weapon set 2 settings are in `ask` (they're read
+    /// from `kept` when the build in use changes).
+    weapon_sets_for: Option<String>,
     edits: Vec<TraderAsk>,
     pub editing: usize,
     pub failed: Option<String>,
@@ -338,6 +345,7 @@ impl Optimizer {
             run_build: None,
             run_whose: None,
             build_now: None,
+            weapon_sets_for: None,
             edits: Vec::new(),
             editing: 0,
             failed: None,
@@ -458,6 +466,36 @@ impl Optimizer {
             .unwrap_or_default()
     }
 
+    /// Weapon set 2's settings for the build in use, read from what's
+    /// kept when the build changed since they were last read.
+    fn sync_weapon_sets(&mut self) {
+        let key = self.build_key();
+        if key == self.weapon_sets_for {
+            return;
+        }
+        self.ask.weapon_sets = key
+            .as_ref()
+            .and_then(|k| self.kept.weapon_sets.get(k).cloned());
+        self.weapon_sets_for = key;
+    }
+
+    /// Keeps weapon set 2's settings (or that it's off) for the build in
+    /// use.
+    fn keep_weapon_sets(&mut self) {
+        let Some(key) = self.build_key() else {
+            return;
+        };
+        match &self.ask.weapon_sets {
+            Some(ws) => {
+                self.kept.weapon_sets.insert(key, ws.clone());
+            }
+            None => {
+                self.kept.weapon_sets.remove(&key);
+            }
+        }
+        self.keep();
+    }
+
     fn set_always(&mut self, ids: Vec<u32>) {
         let Some(key) = self.build_key() else {
             return;
@@ -566,6 +604,12 @@ impl Optimizer {
     fn request(&self) -> OptimizeRequest {
         let mut ask = self.ask.clone();
         ask.always = self.always();
+        // Weapon set 2's side as kept for the build in use (what the
+        // set-up shows once drawn; read here so a search started before
+        // the set-up was drawn for this build has it too).
+        ask.weapon_sets = self
+            .build_key()
+            .and_then(|k| self.kept.weapon_sets.get(&k).cloned());
         if ask.goal == ROTATION_GOAL {
             ask.rotation = self.rotation.clone();
             if let Some(r) = ask.rotation.as_mut()
@@ -883,6 +927,7 @@ impl Optimizer {
             "priced": self.priced_ok().map(|p| p.prices.len()),
             "rotation": self.rotation.as_ref().map(Rotation::shown_name),
             "pack": self.pack_shown(),
+            "weapon_sets": self.ask.weapon_sets,
         });
         if let Some(Ok(f)) = &self.facts {
             v["spare_points"] = json!(f.spare_points);
@@ -920,6 +965,10 @@ impl Optimizer {
             v["ending"] = json!(format!("{:?}", best.ending()));
             v["step_gains"] = json!(best.step_gains());
             v["summary"] = json!(best.summary());
+            // What weapon set 2 was searched for, and the passives the
+            // search gave one set (by node id), when both sets were.
+            v["weapon_set2"] = json!(best.weapon_set2);
+            v["tree_weapon_sets"] = json!(best.tree_weapon_sets);
             v["inventory"] = json!(
                 self.inventory(best)
                     .iter()
@@ -1300,10 +1349,108 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                 );
             });
         }
+        weapon_sets_line(ui, o, facts);
         if let Some(now) = now_line(facts) {
             ui.label(RichText::new(now).color(MUTED));
         }
     });
+}
+
+/// Both weapon sets searched together (Ches, 2026-12-19: "set one for
+/// mapping, set two for single target"): a tick, then weapon set 2's goal
+/// and skill, and how much each set counts. Kept for each build.
+fn weapon_sets_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
+    o.sync_weapon_sets();
+    let was = o.ask.weapon_sets.clone();
+    let mut on = was.is_some();
+    let tick = ui.checkbox(&mut on, "Weapon set 2 too").on_hover_text(
+        "Search both weapon sets together: the goal above is weapon set 1's, and set 2 gets          its own. Set 2's weapons are judged on set 2, armour and jewellery must serve both,          and a passive can go to one set when that's worth more (a set 1 passive and a set 2          one share a point, up to 24 each).",
+    );
+    if tick.changed() {
+        o.ask.weapon_sets = on.then(|| pricer_core::optimize::WeaponSets {
+            // The skill picked above to start with: the same skill with
+            // set 2's weapons is the likeliest second set.
+            skill: facts
+                .build
+                .main_name()
+                .map(str::to_owned)
+                .or_else(|| facts.build.skills.first().map(|s| s.name.clone()))
+                .unwrap_or_default(),
+            ..Default::default()
+        });
+    }
+    if let Some(ws) = o.ask.weapon_sets.as_mut() {
+        // Set 2's goals: damage or one of PoB's stats. Not defence or
+        // "both" (each set is one goal; the guards keep EHP), nor the
+        // rotation (kept for the main skill).
+        let choices: Vec<(String, String)> = goal_choices(facts, None)
+            .into_iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "defence" | "both"))
+            .collect();
+        let shown = choices
+            .iter()
+            .find(|(k, _)| *k == ws.goal)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| ws.goal.clone());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Weapon set 2: the most").size(15.0));
+            super::dropdown::combo(
+                ui,
+                "optimizer-set2-goal",
+                choices.len(),
+                |c| {
+                    c.selected_text(RichText::new(shown).size(14.0))
+                        .height(400.0)
+                },
+                |ui, search| {
+                    for (key, label) in &choices {
+                        search.value(ui, &mut ws.goal, key.clone(), label);
+                    }
+                },
+            );
+            ui.label(RichText::new("for").size(15.0));
+            let skill_shown = if ws.skill.is_empty() {
+                "(pick a skill)".to_owned()
+            } else {
+                ws.skill.clone()
+            };
+            let mut names: Vec<&str> = Vec::new();
+            for s in &facts.build.skills {
+                if !names.contains(&s.name.as_str()) {
+                    names.push(&s.name);
+                }
+            }
+            super::dropdown::combo(
+                ui,
+                "optimizer-set2-skill",
+                names.len(),
+                |c| c.selected_text(RichText::new(skill_shown).size(14.0)),
+                |ui, search| {
+                    for name in &names {
+                        search.value(ui, &mut ws.skill, (*name).to_owned(), *name);
+                    }
+                },
+            );
+        });
+        ui.horizontal(|ui| {
+            let (one, _) = ws.shares();
+            let mut pct = one;
+            ui.label("Set 1 counts");
+            if ui
+                .add(egui::Slider::new(&mut pct, 0..=100).suffix("%"))
+                .on_hover_text(
+                    "How much each set's gain counts. Each set is measured against where it                      starts, so a 20% gain counts the same in either.",
+                )
+                .changed()
+            {
+                ws.weight = f64::from(pct) / 100.0;
+            }
+            ui.label(format!("set 2 counts {}%", 100 - pct));
+        });
+    }
+    if o.ask.weapon_sets != was {
+        o.keep_weapon_sets();
+    }
 }
 
 /// "Right now: 1,013 Poison DPS · 4,820 EHP": the build's numbers the
@@ -1627,6 +1774,21 @@ fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
             .inner;
         if let Some(slot) = clicked {
             o.slot_picked = Some(slot.to_owned());
+        }
+        // Weapon set 2's weapons, when both sets are searched: the
+        // inventory shows set 1's. With no budget of their own they take
+        // set 1's weapon's (the helper falls back on it).
+        if o.ask.weapon_sets.is_some() {
+            for (slot, label) in [
+                ("Weapon 1 Swap", "Weapon set 2's main hand"),
+                ("Weapon 2 Swap", "Weapon set 2's off hand"),
+            ] {
+                let picked = o.slot_picked.as_deref() == Some(slot);
+                let text = format!("{label}: {}", slot_summary(o, slot));
+                if ui.selectable_label(picked, text).clicked() {
+                    o.slot_picked = Some(slot.to_owned());
+                }
+            }
         }
         if o.ask.jewels {
             let picked = o.slot_picked.as_deref() == Some(JEWELS);
@@ -2336,17 +2498,39 @@ fn headline(ui: &mut Ui, best: &OptimizeInfo) {
             // The first summary line is the goal's own: shown above.
             let skip = usize::from(!matches!(goal, "damage" | "defence"));
             let rest: Vec<&String> = summary.iter().skip(skip).collect();
-            // "Damage 1 to 2" for the damage goal is the headline already.
+            // "Damage 1 to 2" for the damage goal is the headline already
+            // (with both weapon sets, "Set 1: Damage ...": the headline is
+            // set 1's).
             let rest: Vec<&str> = rest
                 .into_iter()
                 .filter(|l| {
+                    let l = l.strip_prefix("Set 1: ").unwrap_or(l);
                     !((goal == "damage" && l.starts_with("Damage "))
                         || (goal == "defence" && l.starts_with("EHP ")))
                 })
                 .map(String::as_str)
                 .collect();
-            if !rest.is_empty() {
-                ui.label(RichText::new(rest.join(" · ")).small().color(MUTED));
+            // Weapon set 2's numbers on a line of their own.
+            let (two, one): (Vec<&str>, Vec<&str>) =
+                rest.into_iter().partition(|l| l.starts_with("Set 2: "));
+            if !one.is_empty() {
+                ui.label(RichText::new(one.join(" · ")).small().color(MUTED));
+            }
+            if !two.is_empty() {
+                let two: Vec<&str> = two
+                    .iter()
+                    .map(|l| l.trim_start_matches("Set 2: "))
+                    .collect();
+                let skill = best
+                    .weapon_set2
+                    .as_ref()
+                    .and_then(|w| w.skill.as_deref())
+                    .map(|s| format!(" ({s})"))
+                    .unwrap_or_default();
+                ui.label(
+                    RichText::new(format!("Weapon set 2{skill}: {}", two.join(" · ")))
+                        .color(RISING),
+                );
             }
         }
         None => {

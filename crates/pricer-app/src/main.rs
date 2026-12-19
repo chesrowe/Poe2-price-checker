@@ -540,6 +540,24 @@ enum Command {
         /// (for --always), and stop.
         #[arg(long, value_name = "WORDS")]
         find_passive: Option<String>,
+        /// Search both weapon sets together: weapon set 2 is told by this
+        /// skill (set 1 by --skill and --goal). Set 2's weapons count for
+        /// set 2 only, armour and jewellery for both, and passives may go
+        /// to one set.
+        #[arg(long, value_name = "SKILL")]
+        set2_skill: Option<String>,
+        /// Weapon set 2's goal: damage or one of Path of Building's stats.
+        #[arg(
+            long,
+            value_name = "GOAL",
+            default_value = "damage",
+            requires = "set2_skill"
+        )]
+        set2_goal: String,
+        /// How much weapon set 1 counts, in percent (set 2 counts the rest).
+        #[arg(long, value_name = "PERCENT", default_value_t = 50, requires = "set2_skill",
+            value_parser = clap::value_parser!(u32).range(0..=100))]
+        set1_weight: u32,
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
@@ -1083,6 +1101,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             save_prices,
             always,
             find_passive,
+            set2_skill,
+            set2_goal,
+            set1_weight,
             json,
             long,
             workers,
@@ -1105,6 +1126,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             if let Some(skill) = skill {
                 config.pob_skill = skill;
             }
+            let weapon_sets = set2_skill.map(|skill| pricer_core::optimize::WeaponSets {
+                skill,
+                main: None,
+                goal: set2_goal,
+                weight: f64::from(set1_weight) / 100.0,
+            });
             let kind = |k: &str| only.is_empty() || only.iter().any(|o| o == k);
             let ask = pricer_core::optimize::OptimizeRequest {
                 goal,
@@ -1134,6 +1161,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 slot_budgets: slot_budget.into_iter().collect(),
                 slot_kinds: slot_kind.into_iter().collect(),
                 skip_slots: skip_slot,
+                weapon_sets,
                 ..Default::default()
             };
             let request = optimize::Request {

@@ -875,6 +875,12 @@ pub enum Change {
         node: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attribute: Option<String>,
+        /// Allocated to one weapon set (1 or 2), as PoB's tree does with a
+        /// weapon set picked: its mods count only while that set is in
+        /// use. None: shared, as every passive was before the optimizer
+        /// searched both weapon sets (Ches, 2026-12-19).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        weapon_set: Option<u8>,
     },
     /// Unallocate a passive and the passives that hang from it.
     Dealloc { node: u32 },
@@ -884,6 +890,12 @@ pub enum Change {
         nodes: Vec<u32>,
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         chosen: BTreeMap<String, String>,
+        /// Each passive's weapon set (1 or 2) by node id, the rest shared;
+        /// `None` keeps the sets of passives already allocated (and makes
+        /// new ones shared). Optional, not an empty map, so a tree with no
+        /// set passives can still say so (and undo any the build had).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        weapon_sets: Option<BTreeMap<String, u8>>,
     },
     /// The build's notes (PoB's Notes tab), its colour codes kept.
     Notes { text: String },
@@ -1150,6 +1162,7 @@ mod tests {
         let alloc = serde_json::to_value(Change::Alloc {
             node: 5,
             attribute: None,
+            weapon_set: None,
         })
         .unwrap();
         assert_eq!(alloc, serde_json::json!({ "kind": "alloc", "node": 5 }));

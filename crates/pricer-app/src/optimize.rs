@@ -103,6 +103,20 @@ fn kept_rotation(
         .context("no skill rotation is kept for this build: make one with `poe2-pricer rotation --step ... --save` or in the Skill rotation window")
 }
 
+/// Where weapon set 2's skill, named `name`, sits in the build.
+pub(crate) fn set2_skill(
+    build: &pricer_core::pob::CalcBuild,
+    name: &str,
+) -> Result<pricer_core::pob::SkillAt> {
+    build.skill_named(name).with_context(|| {
+        let names: Vec<&str> = build.skills.iter().map(|s| s.name.as_str()).collect();
+        format!(
+            "the build has no skill {name:?} for weapon set 2; it has: {}",
+            names.join(", ")
+        )
+    })
+}
+
 fn passive_line(p: &PassiveChoice) -> String {
     format!(
         "{:>6}  {:<32} {:<8} {}{}",
@@ -170,6 +184,21 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
     if ask.points == u32::MAX {
         ask.points = facts.spare_points.unwrap_or(0);
     }
+    // Weapon set 2's skill, found in the build as the main one is, and its
+    // goal checked against what PoB shows (a rotation is set 1's alone).
+    if let Some(sets) = ask.weapon_sets.as_mut() {
+        sets.main = Some(set2_skill(&build, &sets.skill)?);
+        let known = ["damage"];
+        if !known.contains(&sets.goal.as_str()) && !facts.goals.iter().any(|g| g.stat == sets.goal)
+        {
+            let stats: Vec<&str> = facts.goals.iter().map(|g| g.stat.as_str()).collect();
+            anyhow::bail!(
+                "weapon set 2 can't be searched for {}; goals: damage, {}",
+                sets.goal,
+                stats.join(", ")
+            );
+        }
+    }
     if let Some(words) = &req.find_passive {
         let found: Vec<&PassiveChoice> =
             facts.passives.iter().filter(|p| p.matches(words)).collect();
@@ -230,6 +259,14 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
         if ask.passives { ask.points } else { 0 },
         if ask.passives { ask.respec } else { 0 },
     );
+    if let Some(sets) = &ask.weapon_sets {
+        let (one, two) = sets.shares();
+        eprintln!(
+            "weapon set 2: {} for {}; set 1 counts {one}%, set 2 {two}%",
+            facts.goal_label(&sets.goal),
+            sets.skill
+        );
+    }
     let goal_label = facts.goal_label(&ask.goal).to_string();
     let before = facts.before.clone();
     Ok(Some(Prepared {
@@ -464,7 +501,13 @@ pub fn run(req: Request) -> Result<()> {
         &mut |p| {
             if !json {
                 for m in p.moves.iter().skip(shown) {
-                    eprintln!("  … {} ({})", m.text, m.gain);
+                    // A move with no gain of its own (set 2's skill
+                    // turned on for set 2) has nothing in brackets.
+                    if m.gain.is_empty() {
+                        eprintln!("  … {}", m.text);
+                    } else {
+                        eprintln!("  … {} ({})", m.text, m.gain);
+                    }
                 }
                 shown = p.moves.len();
             }
