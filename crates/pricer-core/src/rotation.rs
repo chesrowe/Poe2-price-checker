@@ -1285,6 +1285,15 @@ pub struct RotationWorked {
     pub alone: Vec<(String, f64, f64)>,
     pub unknown_settings: Vec<String>,
     pub skill_parts: Vec<SkillParts>,
+    /// PoB's numbers for each step played (the rotation's, the filler's,
+    /// the triggered ones), as the play-out used them. Only in the
+    /// command line's `--json`: with them and the rotation, a play-out can
+    /// be run again anywhere (a test, a machine without PoB), which is how
+    /// a wrong count of a triggered step is traced without the build's PoB
+    /// at hand (added 2026-12-19, chasing the serpent's count in Shroud
+    /// cycles). Left out of the window's state, so empty by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<StepAnswer>,
 }
 
 impl RotationWorked {
@@ -1297,6 +1306,7 @@ impl RotationWorked {
             alone: Vec::new(),
             unknown_settings: Vec::new(),
             skill_parts: Vec::new(),
+            numbers: Vec::new(),
         }
     }
 
@@ -1336,6 +1346,7 @@ impl RotationWorked {
                 }
                 worked.result = Some(r);
                 worked.alone = alone(&played.steps, known, rotation.pack());
+                worked.numbers = known.to_vec();
             }
             Err(e) => worked.problem = Some(e),
         }
