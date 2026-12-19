@@ -824,7 +824,14 @@ the limit picks from counts as the strongest of those overlapping then
 counts (Necrotic, re-inflicted, or the only one allowed on) counts one
 poison's average damage. The enemy counts as Poisoned when it more likely
 than not is, and Cloud of Vipers' vipers bite one after another while
-the gas cloud lasts. It shows
+the gas cloud lasts. An Ambushing Viper Strike Empowers as many melee
+attacks to trigger Virulent Burst as its gem says (3, 4 from gem level
+10, 5 from 20). A Viper's Bite that turns enough poison Necrotic (at
+least 10% of the enemy's Ailment Threshold, as PoB has it for the
+enemy's level) lures its serpent: PoB's "Serpent" part of the skill,
+hitting twice (as it emerges and as its jaws shut), each hit leaving a
+Necrotic Poison, on the whole pack unless "Viper's Bite's serpent
+reaches" says fewer. A Viper's Bite step itself is its "Strike" part. It shows
 the DPS once ailments have built up, the first cycle's, each step's hit
 and ailment DPS and uses per cycle, and each skill used alone for
 comparison. A step can be used several times in a row, or marked
@@ -844,7 +851,7 @@ From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+then=conditionEnemyHindered/4` (`/next`, `/after4`), `+targets=all`,
-`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--pack 5`; `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
+`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--pack 5`; `--serpent-targets 3` (or `all`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
 
 **Configuration (PoB's Configuration tab):** "Configuration (PoB)" in the
@@ -892,7 +899,10 @@ Withered stacks on the enemy (5% increased Damage over Time taken each:
 its duration over how often it Withers, at most 10) while "# of Withered
 Stacks" is empty; a number typed there wins. Grim Bargain: "Skills count as
 consuming X% more Darkness" makes an Ambushing hit's Darkness count that
-much more (its Darkness regeneration after a crit isn't counted). The Configuration window lists them at the
+much more (its Darkness regeneration after a crit isn't counted). Viper
+Strike and Viper's Bite: the gems' Empowered attack count and the
+serpent's poison threshold are read for the skill rotation (they change
+no number PoB shows). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a

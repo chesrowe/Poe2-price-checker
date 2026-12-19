@@ -3395,6 +3395,8 @@ end
 -- One skill's rotation numbers from a calculation (set with the skill
 -- rotation's op, below).
 local rotation_numbers_of
+-- Whether a skill has a part (set with the skill rotation's op, below).
+local has_part
 local parsed_uniques = nil
 local function optimizer_uniques()
 	if parsed_uniques then return parsed_uniques end
@@ -3690,6 +3692,10 @@ function ops.optimize(req)
 			local display = g and g.displaySkillList and g.displaySkillList[tonumber(step.active) or 1]
 			if not display then error("the rotation's step " .. i .. " has no skill in the build", 0) end
 			rot_expect[i] = display.activeEffect.grantedEffect.name
+			-- A part the skill doesn't have (the rotation asks for Viper's
+			-- Bite's serpent, part 2, whatever PoB's version): no name
+			-- matches, so the step counts as dealing nothing.
+			if not has_part(display.activeEffect.grantedEffect, step.part) then rot_expect[i] = false end
 			rot_src[i] = display.activeEffect.srcInstance
 		end
 	end
@@ -5123,6 +5129,16 @@ end
 -- state). Nothing is kept: the settings, skill part and main skill go
 -- back as they were.
 local ROTATION_AILMENTS = { "Poison", "Bleed", "Ignite" }
+-- Whether a skill has part `part` (none asked: yes). The rotation asks
+-- for Viper's Bite's serpent as part 2 (rotation.rs SERPENT_PARTS); a PoB
+-- whose Bite had one part would be set to a part it doesn't have, which
+-- PoB's calculations don't expect: such a step is answered with nothing.
+has_part = function(grantedEffect, part)
+	part = tonumber(part)
+	if not part or part == 1 then return true end
+	local parts = grantedEffect and grantedEffect.parts
+	return parts ~= nil and parts[part] ~= nil
+end
 local function num(v)
 	v = tonumber(v)
 	if not v or v ~= v or v == math.huge or v == -math.huge then return nil end
@@ -5228,6 +5244,18 @@ rotation_numbers_of = function(env, out)
 		end
 		if mods:Flag(cfg, "Condition:OneNonNecroticPoison") then facts.one_regular_poison = true end
 	end)
+	-- Viper Strike's Empowered attacks and Viper's Bite's serpent
+	-- (patches/vipers.lua maps the gems' stats to these): how many melee
+	-- attacks an Ambush Empowers, by the gem's level, and the Necrotic
+	-- Poison damage a Bite must inflict to lure the serpent, the gem's
+	-- share of the enemy's Ailment Threshold (PoB's, by the enemy's level).
+	pcall(function()
+		local empowers = mods:Sum("BASE", cfg, "VirulentBurstEmpoweredAttacks")
+		if empowers > 0 then facts.empowers = empowers end
+		local share = mods:Sum("BASE", cfg, "SerpentAilmentThresholdPercent")
+		local threshold = num(out.EnemyAilmentThreshold)
+		if share > 0 and threshold then facts.serpent_threshold = share / 100 * threshold end
+	end)
 	-- Glory (patches/glory.lua): what the skill needs and builds, and what
 	-- one use does that builds Glory, for the rotation to play out.
 	local glory = patch_fn("glory", "rotation_facts")
@@ -5326,6 +5354,15 @@ function ops.rotation(req)
 			-- settings the rotation was missing).
 			if type(step.variants) == "table" and #step.variants == 0 then
 				answers[i] = { variants = setmetatable({}, { __jsontype = "array" }) }
+				goto next_step
+			end
+			if not has_part(display.activeEffect.grantedEffect, step.part) then
+				local none = setmetatable({}, { __jsontype = "array" })
+				for v = 1, math.max(1, #(step.variants or {})) do
+					none[v] = { name = "(no such part)", use_time = 0, hit = 0,
+						ailments = setmetatable({}, { __jsontype = "array" }) }
+				end
+				answers[i] = { variants = none }
 				goto next_step
 			end
 			local src = display.activeEffect.srcInstance

@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, RichText, Ui};
 use pricer_core::pob::dps_number;
 use pricer_core::rotation::{
-    EFFECT_CHOICES, Effect, Kept, Lasts, PACK_MAX, Poisoned, Rotation, RotationWorked, Step,
-    setting_label,
+    EFFECT_CHOICES, Effect, Kept, Lasts, PACK_MAX, Poisoned, Rotation, RotationWorked,
+    SERPENT_PARTS, Step, setting_label,
 };
 use serde_json::{Value, json};
 
@@ -233,6 +233,7 @@ impl RotationWindow {
             "wait": self.rotation.wait,
             "no_triggers": self.rotation.no_triggers,
             "pack": self.rotation.pack(),
+            "serpent_targets": self.rotation.serpent_targets,
             "typing": self.typing,
         });
         match &self.info {
@@ -849,11 +850,48 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                         edited = true;
                     }
                 });
+                // Viper's Bite's serpent hits in an area around the bitten
+                // enemy: shown with a pack and a Bite step, for the rare
+                // pack spread too wide for it to reach every enemy.
+                let bites = r
+                    .rotation
+                    .steps
+                    .iter()
+                    .any(|s| SERPENT_PARTS.iter().any(|(k, _)| *k == s.skill));
+                let pack = r.rotation.pack();
+                if pack > 1 && bites {
+                    ui.horizontal(|ui| {
+                        ui.label("Viper's Bite's serpent reaches").on_hover_text(
+                            "The serpent a Viper's Bite lures hits in an area around the \
+                             bitten enemy (its area grows 5% for each enemy it kills there, \
+                             up to 50%): how many of the pack it hits",
+                        );
+                        egui::ComboBox::from_id_salt("rotation-serpent-targets")
+                            .selected_text(enemies_label(
+                                r.rotation.serpent_targets,
+                                "the whole pack",
+                            ))
+                            .show_ui(ui, |ui| {
+                                for n in (1..pack).chain([0]) {
+                                    let label = enemies_label(n, "the whole pack");
+                                    if ui
+                                        .selectable_label(r.rotation.serpent_targets == n, label)
+                                        .clicked()
+                                    {
+                                        r.rotation.serpent_targets = n;
+                                        edited = true;
+                                    }
+                                }
+                            });
+                    });
+                }
                 let mut on = !r.rotation.no_triggers;
                 if ui
                     .checkbox(&mut on, "Count skills the steps trigger by themselves")
                     .on_hover_text(
-                        "Virulent Burst on the 3 melee attacks after an Ambushing Viper Strike, \
+                        "Virulent Burst on the melee attacks after an Ambushing Viper Strike \
+                         (3, 4 from gem level 10, 5 from 20), Viper's Bite's serpent (two \
+                         hits) when a Bite turns enough poison Necrotic, \
                          Impaling Blade on its strike's hits when its cooldown is up, Cloud of \
                          Vipers biting in Pestilent Volley's gas cloud on a Poisoned target",
                     )

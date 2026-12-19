@@ -1050,6 +1050,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       damage, not the strongest of many (Viper Strike's poison DPS on the
       Character window fell by about half). A dummy's damage over a minute
       of Viper Strike alone should be near the rotation's "used alone".
+- [ ] Viper's Bite's serpent (2026-12-19): on your own character, a
+      rotation with Viper Strike then Viper's Bite has a row "Viper's Bite
+      (its serpent, ...: 2 hits)"; with a pack, "Viper's Bite's serpent
+      reaches" shows and changes the pack DPS. Not yet checked against
+      the game: that the serpent hits twice, that its poisons are
+      Necrotic, how often it comes (10% of the enemy's Ailment Threshold
+      by PoB's table), and how many of a pack it reaches. The Virulent
+      Burst row has 4 uses after an Ambush with Viper Strike at gem level
+      10 to 19 (the 4 shown over the skill in game).
 - [ ] On your own character with a rotation kept: the Skills window's
       support list offers "Skill rotation DPS" under "Rank by" for a skill
       the rotation uses, and its order matches `poe2-pricer gems --by
