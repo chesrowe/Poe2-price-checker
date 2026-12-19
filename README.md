@@ -989,8 +989,10 @@ Optional hotkey: `pob_config_hotkey`.
 
 **The app's patches to PoB:** some PoE2 lines Path of Building doesn't
 read yet, the app reads itself until PoB does: "with Ambushing Skills"
-damage and critical hit lines and Lucky Ambushing Hits (with an "Is the
-hit Ambushing?" option among PoB's), Darkness (an Ambushing Attack's 2%
+damage and critical hit lines, Lucky Ambushing Hits and Ambushing Hits
+that inflict Bleeding (dagger bases' implicits; with an "Is the hit
+Ambushing?" option among PoB's), Lucky damage making the hit's Poison,
+Bleeding and Ignite stronger too (PoB made only the hit Lucky), Darkness (an Ambushing Attack's 2%
 more damage per Darkness expended, "+N to Maximum Darkness", "per
 Darkness spent in the last 8 seconds"), lines "per Shade you have"
 (with a Shades count), and Necrotic Poison: poison that is Necrotic

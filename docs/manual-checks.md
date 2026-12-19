@@ -1134,6 +1134,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Skill Speed at 250, taken from community pages); Jagged Edge's
       shards (one per Impale extracted, damage per shard); Ghost Dance's
       ES regeneration (2% of Evasion a second after losing a shroud).
+- [ ] Dagger implicits (2026-12-19), checked against a clone of PoB 0.26
+      by an ignored test only: with "Damage of Ambushing Hits with this
+      weapon is Lucky" (Engraved Knife, Ornate Knife), an ambush Viper
+      Strike's poison is stronger, not only its hit (the debuff's damage
+      after an ambush vs a Mail Breaker of similar damage); "Ambushing Hits
+      with this weapon inflict Bleeding" (Obsidian Dagger, Midnight Dirk)
+      Bleeds on every ambush, and whether the Assassin's poison lines let
+      it. Corrupted Blood on ambush (Bloodletting Dagger) and Armour Break
+      on ambush (Mail Breaker) are still not read.
 - [ ] On your own character with a rotation kept: the Skills window's
       support list offers "Skill rotation DPS" under "Rank by" for a skill
       the rotation uses, and its order matches `poe2-pricer gems --by

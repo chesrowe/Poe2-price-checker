@@ -73,6 +73,7 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("killstreak", include_str!("patches/killstreak.lua")),
     ("jagged_edge", include_str!("patches/jagged_edge.lua")),
     ("ghost_dance", include_str!("patches/ghost_dance.lua")),
+    ("lucky_ailments", include_str!("patches/lucky_ailments.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -3176,8 +3177,17 @@ mod tests {
         let first = first.unwrap();
         println!("resumed at {first}");
         assert_eq!(first["stage"], last["stage"]);
+        // Where it goes on from: the counter it stopped at, unless the
+        // uniques' list changed since (the find put in makes another seed,
+        // so another pool signature): then the exhaustive stages start
+        // again from the jewelry by design (driver.lua, L.pool_sig), and
+        // the first tick shows however far that got in a second. Until
+        // 2026-12-19 this asserted the counter alone, which held only when
+        // the restarted jewelry batch finished within the first tick (it
+        // didn't on a slower run).
         assert!(
-            first["counter"].as_u64() >= last["counter"].as_u64(),
+            first["counter"].as_u64() >= last["counter"].as_u64()
+                || first["pool_sig"] != last["pool_sig"],
             "{first} vs {last}"
         );
     }
@@ -6016,6 +6026,155 @@ mod tests {
         set_patches_off(&[]);
         println!("Withering Presence: {plain} -> infinite {infinite}");
         assert!(infinite > plain * 1.02, "{plain} -> {infinite}");
+    }
+
+    /// Lucky damage feeds the poison (the lucky_ailments patch; Ches asked
+    /// 2026-12-19 while comparing dagger bases, the Engraved Knife's
+    /// "Damage of Ambushing Hits with this weapon is Lucky" against his
+    /// Mail Breaker). PoB-PoE2 0.26 makes the hit's average Lucky but
+    /// works ailments out from the unchanged min and max, so a Lucky hit's
+    /// poison was no stronger. In the game the poison's magnitude comes
+    /// from the hit's damage, Lucky roll included.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_makes_lucky_hits_poison_harder() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::rotation::{Settings, StepAsk};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // Viper Strike's hit (PoB's average hit) and its poison (one
+        // application's DPS, as the rotation counts one poison), with a dagger base, the
+        // lines, and the hit Ambushing or not.
+        let run = |off: &[&str], base: &str, text: &str, ambushing: bool| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::Equip {
+                    slot: "Weapon 1".into(),
+                    item: format!("Rarity: NORMAL\n{base}\n--------\nItem Level: 80\n"),
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lucky".into(),
+                        enabled: true,
+                        text: format!("100% chance to Poison on Hit\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Viper Strike".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            // (The option is the ambush patch's: gone with it off.)
+            if ambushing && !off.contains(&"ambush") {
+                calc.edit(
+                    &Change::Config {
+                        var: "conditionAmbushing".into(),
+                        value: Some(json!(true)),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let unread: Vec<&str> = info.custom_mods[0].unread().collect();
+            assert!(unread.is_empty(), "{unread:?}");
+            let b = info.build;
+            let at = b.skill_named("Viper Strike").unwrap();
+            let answer = calc
+                .rotation(
+                    &[StepAsk {
+                        group: at.group,
+                        active: at.active,
+                        part: None,
+                        variants: vec![Settings::new()],
+                    }],
+                    None,
+                    None,
+                )
+                .unwrap();
+            let n = answer.steps[0].variants[0].clone();
+            let poison = n
+                .ailments
+                .iter()
+                .find(|a| a.kind == "Poison")
+                .and_then(|a| a.single_dps)
+                .expect("Viper Strike poisons");
+            let bleed = n
+                .ailments
+                .iter()
+                .find(|a| a.kind == "Bleed")
+                .map(|a| a.each_dps);
+            (n.hit.expect("Viper Strike hits"), poison, bleed)
+        };
+        // Every hit Lucky: the hit and its poison both go up, by the same
+        // share for a dagger that deals only physical damage (Glass Shank
+        // 4-7: (4/3 + 14/3) / 5.5 = 1.09 on the weapon's own damage).
+        let (hit, poison, _) = run(&[], "Glass Shank", "", false);
+        let (lucky_hit, lucky_poison, _) = run(
+            &[],
+            "Glass Shank",
+            "100% chance for Damage with Hits to be Lucky",
+            false,
+        );
+        println!("hit {hit} -> {lucky_hit}, poison {poison} -> {lucky_poison}");
+        assert!(lucky_hit > hit * 1.02, "{hit} -> {lucky_hit}");
+        assert!(
+            lucky_poison > poison * 1.02,
+            "Lucky hits poison harder: {poison} -> {lucky_poison}"
+        );
+        // PoB as it is: the hit Lucky, the poison not.
+        let (off_hit, off_poison, _) = run(
+            &["lucky_ailments"],
+            "Glass Shank",
+            "100% chance for Damage with Hits to be Lucky",
+            false,
+        );
+        assert!((off_hit - lucky_hit).abs() < 1e-6 * lucky_hit.max(1.0));
+        assert!(
+            (off_poison - poison).abs() < 1e-6 * poison.max(1.0),
+            "PoB's own: {poison} vs {off_poison}"
+        );
+        // The Engraved Knife's implicit (the ambush patch reads it): its
+        // Ambushing poison goes up with this patch, and only when Ambushing.
+        // (Pasted item text carries its implicit only with "Implicits:".)
+        let knife_base =
+            "Engraved Knife\nImplicits: 1\nDamage of Ambushing Hits with this weapon is Lucky";
+        let (_, knife, _) = run(&["lucky_ailments"], knife_base, "", true);
+        let (_, knife_lucky, _) = run(&[], knife_base, "", true);
+        let (_, knife_plain, _) = run(&[], knife_base, "", false);
+        let (_, knife_plain_off, _) = run(&["lucky_ailments"], knife_base, "", false);
+        set_patches_off(&[]);
+        println!("Engraved Knife ambushing poison {knife} -> {knife_lucky}");
+        assert!(knife_lucky > knife * 1.05, "{knife} -> {knife_lucky}");
+        assert!((knife_plain - knife_plain_off).abs() < 1e-6 * knife_plain.max(1.0));
+        // The Obsidian Dagger's implicit: Ambushing Hits Bleed (the ambush
+        // patch reads it), only while Ambushing.
+        let obsidian =
+            "Obsidian Dagger\nImplicits: 1\nAmbushing Hits with this weapon inflict Bleeding";
+        let (_, _, bleed) = run(&[], obsidian, "", true);
+        let (_, _, no_ambush) = run(&[], obsidian, "", false);
+        let (_, _, unread) = run(&["ambush"], obsidian, "", true);
+        set_patches_off(&[]);
+        println!("Obsidian Dagger ambushing bleed {bleed:?}");
+        assert!(bleed.is_some_and(|b| b > 0.0), "{bleed:?}");
+        assert_eq!(no_ambush, None);
+        assert_eq!(unread, None);
     }
 
     /// The Assassin's nodes PoB doesn't read (PoB gap scan, 2026-12-19):
