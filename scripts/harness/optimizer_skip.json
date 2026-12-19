@@ -1,0 +1,153 @@
+{
+  "about": "Skip in the build optimizer (Ches, 2026-12-19): support gems and passives searched; Skip support gems pressed while gems run (named after the phase it skips) goes on to the passives without stopping, the gems shown struck out as skipped for the rest of the search; then Stop, and the ending banner names what was skipped.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "Uniques",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Rares",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Anoints",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Jewels",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Socketables",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Flasks and charms",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/gems",
+        "equals": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/passives",
+        "equals": true
+      }
+    },
+    {
+      "click": {
+        "label": "Find improvements",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "Skip support gems"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/phase",
+        "equals": "gems"
+      }
+    },
+    {
+      "shot": "optimizer-skip-before.png"
+    },
+    {
+      "click": {
+        "label": "Skip support gems",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "Support gems (skipped)"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/running",
+        "equals": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/skipped/0",
+        "equals": "gems"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/stopped",
+        "equals": false
+      }
+    },
+    {
+      "wait_for": "Skip passives"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/phase",
+        "equals": "passives"
+      }
+    },
+    {
+      "shot": "optimizer-skip-after.png"
+    },
+    {
+      "click": {
+        "label": "Stop and keep the best so far",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/running",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/skipped/0",
+        "equals": "gems"
+      }
+    },
+    {
+      "expect_text": "Skipped by you: support gems"
+    },
+    {
+      "shot": "optimizer-skip-ended.png"
+    }
+  ]
+}

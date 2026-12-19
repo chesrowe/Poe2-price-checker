@@ -1197,6 +1197,9 @@ impl Calc {
                 progress(info);
             } else {
                 let _ = std::fs::remove_file(stop_file(&self.calc_dir));
+                // Skips belong to the search that just ended: one left
+                // over would skip that phase from the next search's start.
+                let _ = std::fs::remove_file(skip_file(&self.calc_dir));
                 return Ok(info);
             }
         }
@@ -1698,6 +1701,15 @@ pub fn stop_file(calc_dir: &Path) -> PathBuf {
     calc_dir.join("optimize.stop")
 }
 
+/// Where the app asks a running optimizer to skip a phase: the phases'
+/// names (`passives`), one a line, which the driver reads with the stop
+/// file and skips for the rest of that search. A name, not a bare "skip",
+/// so a press landing just as the search moves on skips the phase Ches
+/// saw running, not the next one.
+pub fn skip_file(calc_dir: &Path) -> PathBuf {
+    calc_dir.join("optimize.skip")
+}
+
 /// What a running optimizer tells the app.
 #[derive(Debug)]
 pub enum OptimizeEvent {
@@ -1822,6 +1834,7 @@ impl OptimizeRun {
         let (tx, events) = channel();
         let dir = calc_dir.clone();
         let _ = std::fs::remove_file(stop_file(&calc_dir));
+        let _ = std::fs::remove_file(skip_file(&calc_dir));
         std::thread::Builder::new()
             .name("pob-optimize".into())
             .spawn(move || {
@@ -1852,6 +1865,31 @@ impl OptimizeRun {
     pub fn stop(&self) {
         if let Err(e) = files::write_replacing(&stop_file(&self.calc_dir), "stop") {
             tracing::warn!(error = format!("{e:#}"), "asking the optimizer to stop");
+        }
+    }
+
+    /// Asks the search to skip `phase` (the one the window shows running):
+    /// it returns with what that phase found so far and goes on to the
+    /// next, and doesn't try it again this search. Added to the file's
+    /// list (an earlier skip stays skipped), rewritten whole rather than
+    /// appended so the driver never reads half a line.
+    pub fn skip(&self, phase: &str) {
+        let path = skip_file(&self.calc_dir);
+        let mut names: Vec<String> = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if !names.iter().any(|n| n == phase) {
+            names.push(phase.to_owned());
+        }
+        if let Err(e) = files::write_replacing(&path, &(names.join("\n") + "\n")) {
+            tracing::warn!(
+                error = format!("{e:#}"),
+                phase,
+                "asking the optimizer to skip"
+            );
         }
     }
 }
@@ -2635,6 +2673,57 @@ mod tests {
             }
         };
         assert!(stopped && done.stopped, "{:?}", done.notes);
+        // Skip (Ches, 2026-12-19): the phase the window shows running is
+        // cut short and the search goes on to the next, not stopped; the
+        // skipped one isn't run again in later rounds (no progress line
+        // names it after the skip was seen), and the answer lists it.
+        let (wake_tx, wake_rx) = channel();
+        let run = OptimizeRun::start(
+            pob.to_string_lossy().into_owned(),
+            cache.path().join("pob-calc"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml"),
+            String::new(),
+            OptimizeRequest {
+                points: 20,
+                respec: 10,
+                ..OptimizeRequest::default()
+            },
+            None,
+            move || {
+                let _ = wake_tx.send(());
+            },
+        );
+        let mut skipped: Option<String> = None;
+        let mut seen_after = Vec::new();
+        loop {
+            wake_rx.recv_timeout(Duration::from_secs(600)).unwrap();
+            while let Ok(event) = run.events.try_recv() {
+                match event {
+                    OptimizeEvent::Progress(p) => match (&skipped, p.phase) {
+                        (None, Some(phase)) => {
+                            run.skip(&phase);
+                            skipped = Some(phase);
+                        }
+                        (Some(s), Some(phase)) if p.skipped.contains(s) => {
+                            seen_after.push(phase);
+                        }
+                        _ => {}
+                    },
+                    OptimizeEvent::Done(r) => {
+                        let done = r.unwrap();
+                        let s = skipped.clone().expect("a phase was announced");
+                        assert!(!done.stopped && !done.out_of_time, "{:?}", done.notes);
+                        assert_eq!(done.skipped, vec![s.clone()]);
+                        assert!(!seen_after.contains(&s), "{s} ran again: {seen_after:?}");
+                        // The search went on past the skipped phase.
+                        assert!(!seen_after.is_empty(), "nothing ran after the skip");
+                        // The skip list is cleared with the search.
+                        assert!(!skip_file(&cache.path().join("pob-calc")).exists());
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     /// Rares: rares alone on the fixture's build. Each rare has at most
