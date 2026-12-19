@@ -116,6 +116,8 @@ crates/
     optimize.rs                        the build optimizer: what's asked, its answer, its numbers
     rotation.rs                        the skill rotation: steps, PoB's numbers per step,
                                        played out over time (cooldowns, poison limit, Necrotic)
+    planner.rs                         PoE2's in-game Build Planner file (`*.build`, GGG's
+                                       documented JSON): its shape, checks, file name
     trader.rs                          PoB's "Trade for these items": listings as PoB text,
                                        the weighted search's least weight, sort orders
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
@@ -173,6 +175,8 @@ crates/
                                        patches/*.lua: lines PoB doesn't read yet
                                        (ambush, Darkness, Shades, Necrotic Poison), each stepping aside
                                        once PoB reads them (`pob_patches_off`)
+    planner.rs                         the build (plan included) sent to the game's
+                                       Documents\...\BuildPlanner folder; `planner`
     trader.rs                          `trader`: the Trader from the command line
     optimize.rs                        `optimize`: the build optimizer from the command line
     rotation.rs                        `rotation`: the skill rotation from the command line;

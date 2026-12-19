@@ -1255,6 +1255,21 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Import (Import from code) gives the same build; Share on pobb.in and
       on poe.ninja each give a link that opens the build there; notes
       saved show in PoB's Notes tab.
+- [ ] (Harness, `optimizer_planner`) "Send to in-game planner" in the
+      optimizer puts its changes in the plan and writes "<build>
+      (optimizer).build"; the Build window's writes "<build>.build" (both
+      to the stand-in folder). Needs PoB.
+- [ ] In game, on your own character: "Send to in-game planner" in the
+      Build window, then the passive tree's "Build Planner" (top left)
+      lists the build without restarting the game; picked, it highlights
+      the build's passives (ascendancy too), and attribute passives say
+      which attribute. Its skills list your gems with their supports, and
+      each gear slot shows its unique (or the rare's base and mods).
+- [ ] In game: after an optimizer search, "Send to in-game planner" there;
+      "<build> (optimizer)" in the Build Planner highlights the passives
+      "Show on tree" rings in green. Sending again updates it in place
+      (no second entry). Weapon-set passives (if the build has any) show
+      under their set.
 
 ### Build optimizer
 

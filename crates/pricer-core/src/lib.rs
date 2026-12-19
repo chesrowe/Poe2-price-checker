@@ -34,6 +34,7 @@ pub mod numbers;
 pub mod optimize;
 pub mod parse;
 pub mod passives;
+pub mod planner;
 pub mod pob;
 pub mod pob_config;
 pub mod pob_copy;

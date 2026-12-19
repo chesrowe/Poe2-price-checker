@@ -438,6 +438,51 @@ pub fn run(
     Ok(())
 }
 
+/// The build file a command works on: `--file`, else the one the overlay
+/// would use (the config's `pob_build`, else PoB's newest).
+fn build_path(setting: &str, file: Option<&Path>) -> Result<PathBuf> {
+    Ok(match file {
+        Some(f) => f.to_owned(),
+        None => {
+            let mut watched = Watched::default();
+            watched.current(setting).with_context(|| {
+                watched.problem.clone().unwrap_or_default()
+                    + ": save a build in PoB, or set pob_build (or --file)"
+            })?;
+            watched.path().unwrap_or(Path::new("")).to_owned()
+        }
+    })
+}
+
+/// `planner`: the build, with its plan, written for PoE2's in-game Build
+/// Planner (to `out`, or the game's folder).
+pub fn planner(
+    setting: &str,
+    file: Option<&Path>,
+    place: &CalcPlace,
+    name: Option<&str>,
+    out: Option<&Path>,
+) -> Result<()> {
+    let path = build_path(setting, file)?;
+    let dir = crate::pob_calc::resolve(
+        &place.pob_dir,
+        place.calc_dir.parent().unwrap_or(&place.calc_dir),
+    )?;
+    let mut calc = crate::pob_calc::Calc::start(&dir, &place.calc_dir)?;
+    calc.load(&path)?;
+    println!("build: {}", path.display());
+    if calc.edits().unsaved {
+        // The plan is what's sent: that's how an optimizer result (put in
+        // the plan) reaches the game without touching the build's file.
+        println!("  with its plan (edits not saved)");
+    }
+    let made = calc.planner(name)?;
+    let sent = crate::planner::write(&made, out)?;
+    println!("{}", sent.line());
+    println!("  {}", sent.path.display());
+    Ok(())
+}
+
 /// `pob-edit`: the changes made in turn to the build in PoB's memory, each
 /// with PoB's lines for what it does; then saved if `save` (`Some(anyway)`).
 pub fn edit(
@@ -448,17 +493,7 @@ pub fn edit(
     save: Option<bool>,
     drop: bool,
 ) -> Result<()> {
-    let path = match file {
-        Some(f) => f.to_owned(),
-        None => {
-            let mut watched = Watched::default();
-            watched.current(setting).with_context(|| {
-                watched.problem.clone().unwrap_or_default()
-                    + ": save a build in PoB, or set pob_build (or --file)"
-            })?;
-            watched.path().unwrap_or(Path::new("")).to_owned()
-        }
-    };
+    let path = build_path(setting, file)?;
     // Every change read before PoB starts: a typo costs nothing.
     let steps = changes
         .iter()
