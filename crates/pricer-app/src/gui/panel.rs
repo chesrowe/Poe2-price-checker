@@ -1705,6 +1705,16 @@ fn versus_details(ui: &mut Ui, v: &Versus) {
                 .small(),
         );
     }
+    // A grid lays itself out from the left: centred as one block with the
+    // game's look, as the lines above it are (Ches, 2026-12-19: the text at
+    // the bottom of a listing's tooltip wasn't centred).
+    super::look::line(ui, |ui| {
+        versus_grid(ui, v);
+    });
+}
+
+/// Each compared stat: its name, the listing's roll, yours.
+fn versus_grid(ui: &mut Ui, v: &Versus) {
     egui::Grid::new("versus")
         .num_columns(3)
         .spacing([10.0, 1.0])
@@ -1787,9 +1797,15 @@ fn listing_details(ui: &mut Ui, l: &Listing) {
             } else {
                 vec![d.name.as_str(), d.base_type.as_str()]
             };
-            let width = tooltip_width(ui, d);
+            // As wide as the tooltip: the separators and the comparison
+            // below take its whole width, so a narrower bar sat at the
+            // left (Ches, 2026-12-19: "the title header ... not centered").
+            let width = ui.available_width();
             super::look::title_bar(ui, &lines, width);
-            ui.vertical_centered(|ui| listing_lines(ui, l));
+            ui.vertical_centered(|ui| {
+                listing_picture(ui, d.art.as_deref());
+                listing_lines(ui, l)
+            });
         }
         None => {
             ui.label(RichText::new(&d.title).strong());
@@ -1806,24 +1822,31 @@ fn listing_details(ui: &mut Ui, l: &Listing) {
 /// The widest a listing's tooltip gets: longer lines wrap.
 const TOOLTIP_WIDTH: f32 = 380.0;
 
-/// How wide a listing's game-look tooltip is: its widest line and some
-/// room, as the game sizes an item's tooltip to its text, but never
-/// narrower than a header bar with room for a name between its ornaments.
-fn tooltip_width(ui: &Ui, d: &pricer_core::trade::ItemDetails) -> f32 {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let widest = d
-        .properties
-        .iter()
-        .chain(d.mods.iter().map(|m| &m.text))
-        .chain([&d.name, &d.base_type])
-        .map(|t| {
-            ui.painter()
-                .layout_no_wrap(t.clone(), font.clone(), Color32::PLACEHOLDER)
-                .size()
-                .x
-        })
-        .fold(0.0, f32::max);
-    (widest + 60.0).clamp(280.0, TOOLTIP_WIDTH)
+/// The tallest a listing's picture is drawn, in points: a body armour's
+/// art (2x3 cells) at about the size the game's inventory shows it,
+/// without the tooltip growing past the screen.
+const LISTING_PICTURE: f32 = 104.0;
+
+/// The listing's item picture, centred under its header (Ches asked,
+/// 2026-12-19, for the tooltips to show the item's image as the game's
+/// do). The picture comes from the game's files through the same store the
+/// gem pictures use (`gem_icons::art_texture`): asked of the worker the
+/// first time it's wanted, so the first hover over a new base may show
+/// none until it is extracted. Nothing (no room kept) without one.
+fn listing_picture(ui: &mut Ui, art: Option<&str>) {
+    let Some(texture) = art.and_then(|a| super::gem_icons::art_texture(ui.ctx(), a)) else {
+        return;
+    };
+    let [w, h] = texture.resolution().map(|v| v as f32);
+    // Item art is drawn at 78 pixels a cell: two thirds of that a cell,
+    // capped, keeps a ring small and a chest piece from towering.
+    let scale = (LISTING_PICTURE / h).min(52.0 / 78.0);
+    let size = egui::vec2(w * scale, h * scale);
+    ui.add_space(4.0);
+    let (rect, _) = ui.allocate_exact_size(size + egui::vec2(12.0, 12.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, CELL);
+    egui::Image::new(&texture).paint_at(ui, egui::Rect::from_center_size(rect.center(), size));
+    ui.add_space(2.0);
 }
 
 /// A property as the game writes it: the label grey, the value after its
