@@ -110,6 +110,9 @@ impl LongPage {
             })).collect::<Vec<_>>(),
             "problem": self.problem,
             "put_in": self.put_in,
+            // Searches asked to stop and not yet ended (their Stop greyed
+            // out): the harness sees its Stop click was taken.
+            "stopping": self.stopping.len(),
         })
     }
 }
