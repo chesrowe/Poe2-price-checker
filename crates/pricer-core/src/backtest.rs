@@ -401,7 +401,7 @@ fn matches(plan: &QueryPlan, c: &Candidate) -> bool {
     {
         return false;
     }
-    if let Some(d) = plan.dps.filter(|d| d.enabled) {
+    for d in plan.dps.iter().filter(|d| d.enabled) {
         let theirs = match d.kind {
             DpsKind::Pdps => c.details.pdps,
             DpsKind::Edps => c.details.edps,
@@ -554,7 +554,7 @@ pub fn replay(
                 .iter()
                 .filter(|s| s.enabled && s.searchable())
                 .count()
-                + usize::from(plan.dps.is_some_and(|d| d.enabled))
+                + plan.dps.iter().filter(|d| d.enabled).count()
                 + plan.defences.iter().filter(|d| d.enabled).count(),
         });
     }
