@@ -150,7 +150,7 @@ pub fn compare(plan: &QueryPlan, listing: &ItemDetails) -> Versus {
     };
 
     let mut stats = Vec::new();
-    if let Some(d) = plan.dps.as_ref().filter(|d| d.enabled) {
+    for d in plan.dps.iter().filter(|d| d.enabled) {
         let (name, value) = match d.kind {
             DpsKind::Pdps => ("Physical DPS at 20% quality", listing.pdps),
             DpsKind::Edps => ("Elemental DPS", listing.edps),
@@ -313,7 +313,7 @@ mod tests {
             let options = QueryOptions::from_config(&crate::Config::default(), None);
             let mut plan = build(&item, &options);
             let listing = result.as_ref().unwrap().item.details();
-            let dps = plan.dps.as_mut().unwrap();
+            let dps = &mut plan.dps[0];
             assert_eq!(dps.kind, DpsKind::Pdps);
             dps.enabled = true;
             plan.stats.iter_mut().for_each(|s| s.enabled = false);
@@ -438,7 +438,7 @@ mod tests {
         assert_eq!(cold.theirs, None);
         assert_eq!(v.verdict, Some(Verdict::Same));
         let mut off = plan();
-        off.dps = None;
+        off.dps.clear();
         off.stats.iter_mut().for_each(|s| s.enabled = false);
         let nothing = compare(&off, &listing(&SAME, 1.0));
         assert_eq!(nothing.verdict, None);

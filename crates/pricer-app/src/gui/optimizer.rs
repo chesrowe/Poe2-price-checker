@@ -64,15 +64,27 @@ pub const OPTIMIZER: u64 = 1 << 50;
 pub const MIN_SIZE: [f32; 2] = [420.0, 360.0];
 
 /// What the window keeps between runs (`<cache>/pob-calc/optimizer.json`):
-/// each build's passives to always have, and the unique budget.
+/// each build's passives to always have, the slots searched and each
+/// slot's budget.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
     /// Node ids, by the build file's path.
     pub always: BTreeMap<String, Vec<u32>>,
-    /// The most a unique may cost (none: any), in `budget_currency`.
+    /// The old unique budget (none: any), in `budget_currency`: read from
+    /// files written before slots had budgets, and put on every slot (it
+    /// is never written again). Uniques have no budget of their own now
+    /// (Ches, 2026-12-19): a slot's budget is the one budget.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub budget: Option<f64>,
-    /// The trade site's id of the currency the budget was set in. Kept
+    /// The most anything bought for a slot may cost, by PoB's slot name
+    /// (`Jewels` for the tree's jewel sockets), in `budget_currency`. A
+    /// slot not here: any price. Not per build: the slots are the game's,
+    /// the same for every character, and so is what Ches will pay.
+    pub slot_budgets: BTreeMap<String, f64>,
+    /// Slots the search leaves alone (PoB's names, and `Jewels`).
+    pub skip_slots: BTreeSet<String>,
+    /// The trade site's id of the currency the budgets were set in. Kept
     /// because poe.ninja's prices come in the display currency, which can
     /// change between runs: a bare number set as 50 exalted was read as 50
     /// divines after a switch (build-math audit). None in files from before it,
@@ -200,9 +212,11 @@ pub struct Optimizer {
     /// poe.ninja's unique prices (none: not asked yet).
     prices: Option<Result<UniquePrices, String>>,
     prices_asked: bool,
-    /// The unique budget is on, and what it is.
-    budget_on: bool,
-    budget: f64,
+    /// The slot whose settings show under the set-up's inventory (PoB's
+    /// name, or `Jewels`): the one last clicked.
+    slot_picked: Option<String>,
+    /// The amount the "every slot" button puts on every searched slot.
+    every_budget: f64,
     /// Where [`Kept`] is, and what it holds.
     store: Option<PathBuf>,
     kept: Kept,
@@ -306,8 +320,8 @@ impl Optimizer {
             own_answers: 0,
             prices: None,
             prices_asked: false,
-            budget_on: false,
-            budget: 50.0,
+            slot_picked: None,
+            every_budget: 50.0,
             store: None,
             kept: Kept::default(),
             find: String::new(),
@@ -357,9 +371,16 @@ impl Optimizer {
             return;
         }
         self.kept = Kept::read(&path);
-        if let Some(b) = self.kept.budget {
-            self.budget_on = true;
-            self.budget = b;
+        // The old unique budget becomes every slot's (Ches asked that
+        // uniques be held to their slot's budget, not one of their own):
+        // what was the most for any unique stays the most for any slot.
+        if let Some(b) = self.kept.budget.take() {
+            if self.kept.slot_budgets.is_empty() {
+                for slot in BUDGET_SLOTS.iter() {
+                    self.kept.slot_budgets.insert((*slot).to_owned(), b);
+                }
+            }
+            self.kept.write(&path);
         }
         if let Some(from) = self.kept.rares_from {
             self.ask.rares_from = from;
@@ -398,7 +419,7 @@ impl Optimizer {
 
     /// Whether poe.ninja's unique prices are to be asked for now.
     pub fn take_prices_ask(&mut self) -> bool {
-        if self.open && self.ask.items && self.prices.is_none() && !self.prices_asked {
+        if self.open && self.ask.tries_uniques() && self.prices.is_none() && !self.prices_asked {
             self.prices_asked = true;
             return true;
         }
@@ -413,31 +434,74 @@ impl Optimizer {
         self.prices = Some(prices);
     }
 
-    /// The budget (`self.budget`, in `kept.budget_currency`) put in the
-    /// currency of prices just come: the window shows and asks for it in
-    /// theirs. A budget nothing converts is turned off, not kept as a
-    /// number that now means something else.
+    /// The slots' budgets (in `kept.budget_currency`) put in the currency
+    /// of prices just come: the window shows and asks for them in theirs.
+    /// A budget nothing converts is taken off (the slot goes to any
+    /// price), not kept as a number that now means something else.
     fn budget_to(&mut self, p: &UniquePrices) {
         let from = self.kept.budget_currency.clone();
         if from.as_deref() == Some(p.currency.as_str()) {
             return;
         }
-        if self.kept.budget.is_some() || from.is_some() {
-            match p.budget_from(self.budget, from.as_deref()) {
-                Some(v) => self.budget = v,
+        let budgets = std::mem::take(&mut self.kept.slot_budgets);
+        for (slot, b) in budgets {
+            match p.budget_from(b, from.as_deref()) {
+                Some(v) => {
+                    self.kept.slot_budgets.insert(slot, v);
+                }
                 None => {
                     tracing::warn!(
+                        slot = %slot,
                         from = ?from,
                         to = %p.currency,
-                        "the optimizer's unique budget can't be converted: turned off"
+                        "the optimizer's slot budget can't be converted: taken off"
                     );
-                    self.budget_on = false;
                 }
             }
         }
-        self.kept.budget = self.budget_on.then_some(self.budget);
+        if let Some(e) = p.budget_from(self.every_budget, from.as_deref()) {
+            self.every_budget = e;
+        }
         self.kept.budget_currency = Some(p.currency.clone());
         self.keep();
+    }
+
+    /// The currency the budgets are in: the prices', once come, else the
+    /// one they were set in, else exalted (what the trade site counts in).
+    fn budget_currency(&self) -> String {
+        self.priced_ok()
+            .map(|p| p.currency.clone())
+            .or_else(|| self.kept.budget_currency.clone())
+            .unwrap_or_else(|| "exalted".into())
+    }
+
+    /// A slot's budget, as the picker writes it on the slot (`50 ex`).
+    fn budget_shown(&self, amount: f64) -> String {
+        match self.priced_ok() {
+            Some(p) => p.show(amount),
+            None => pricer_core::price::Money {
+                amount,
+                currency: self.budget_currency(),
+            }
+            .to_string(),
+        }
+    }
+
+    /// Whether the search changes anything in `slot` (or, for `Jewels`,
+    /// in the tree's jewel sockets).
+    fn slot_searched(&self, slot: &str) -> bool {
+        !self.kept.skip_slots.contains(slot)
+    }
+
+    /// A slot's budget (none: any price).
+    fn slot_budget(&self, slot: &str) -> Option<f64> {
+        self.kept.slot_budgets.get(slot).copied()
+    }
+
+    /// Whether any item change is ticked: the slots matter then.
+    fn changes_items(&self) -> bool {
+        let a = &self.ask;
+        a.items || a.rares || a.anoints || a.socketables || a.flasks || a.jewels
     }
 
     fn priced_ok(&self) -> Option<&UniquePrices> {
@@ -457,24 +521,31 @@ impl Optimizer {
                 r.pack = self.pack;
             }
         }
-        if ask.items
+        // The slots left alone, and each slot's budget. No overall
+        // budget: the slots' are the only ones (Ches, 2026-12-19).
+        ask.skip_slots = self.kept.skip_slots.iter().cloned().collect();
+        ask.budget = 0.0;
+        // The helper reads a budget of 0 as "any price" (as the CLI's
+        // default has it), so a budget set to 0 would try everything,
+        // however dear (audit 2026-12-18). Set, it goes as at least a hair
+        // above nothing: only what's priced at 0. A slot left alone needs
+        // none.
+        ask.slot_budgets = self
+            .kept
+            .slot_budgets
+            .iter()
+            .filter(|(slot, _)| self.slot_searched(slot))
+            .map(|(slot, b)| (slot.clone(), b.max(f64::MIN_POSITIVE)))
+            .collect();
+        if ask.tries_uniques()
             && let Some(p) = self.priced_ok()
         {
             ask.prices = p.prices.clone();
-            // The helper reads a budget of 0 as "any price" (as the CLI's
-            // default has it), so a budget ticked on and set to 0 tried
-            // every unique, however dear (audit 2026-12-18). Ticked on, it
-            // goes as at least a hair above nothing: only uniques priced
-            // at 0.
-            ask.budget = if self.budget_on {
-                self.budget.max(f64::MIN_POSITIVE)
-            } else {
-                0.0
-            };
-            // Bought rares are priced in the same currency, under the
-            // same budget (the app puts the display currency in when
-            // there are no prices).
-            ask.currency = p.currency.clone();
+        }
+        // Bought rares are priced in the budgets' currency (the app puts
+        // the display currency in when none is known).
+        if self.priced_ok().is_some() || !ask.slot_budgets.is_empty() {
+            ask.currency = self.budget_currency();
         }
         ask
     }
@@ -739,7 +810,9 @@ impl Optimizer {
             "always": self.always(),
             "typing": self.typing,
             "passive_icons": self.icons.as_ref().map(super::tree::Icons::len),
-            "budget": if self.budget_on { Some(self.budget) } else { None },
+            "slot_budgets": self.kept.slot_budgets,
+            "skip_slots": self.kept.skip_slots,
+            "slot_picked": self.slot_picked,
             "priced": self.priced_ok().map(|p| p.prices.len()),
             "rotation": self.rotation.as_ref().map(Rotation::shown_name),
             "pack": self.pack_shown(),
@@ -918,14 +991,11 @@ struct Kind {
 }
 
 fn kinds(o: &Optimizer, facts: &OptimizeInfo) -> Vec<Kind> {
-    let currency = o
-        .priced_ok()
-        .map(|p| p.currency.clone())
-        .unwrap_or_else(|| "exalted".into());
-    let uniques = if o.budget_on {
-        format!("up to {} {currency} each", o.budget)
-    } else {
+    // Uniques have no budget of their own: each slot's holds (Ches).
+    let uniques = if o.kept.slot_budgets.is_empty() {
         "any price".to_owned()
+    } else {
+        "within each slot's budget".to_owned()
     };
     let passives = match (o.ask.points, o.ask.respec) {
         (0, 0) => "nothing to spend or swap".to_owned(),
@@ -957,8 +1027,8 @@ fn kinds(o: &Optimizer, facts: &OptimizeInfo) -> Vec<Kind> {
                 detail: "bought on the trade site".into(),
                 hover: "Listings on the trade site for each slot: Path of Building's own weighted \
                         search (the Trader's Find best), one search a slot, each listing tried in \
-                        the build. Needs the GGG sign-in with trade access; under the unique \
-                        budget when one is set",
+                        the build. Needs the GGG sign-in with trade access; under each slot's \
+                        budget",
             },
             RareSource::Craft => Kind {
                 title: "Rares",
@@ -1229,12 +1299,12 @@ fn rare_source(ui: &mut Ui, o: &mut Optimizer) {
     }
 }
 
-/// "3 · Rules": folded to one line saying what holds (Ches: a long wall of
+/// "4 · Rules": folded to one line saying what holds (Ches: a long wall of
 /// settings above the results), unfolded on a click.
 fn rules_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
     card(ui, CARD_FILL, edge(ui), |ui| {
         ui.horizontal(|ui| {
-            heading(ui, "3 · Rules");
+            heading(ui, "4 · Rules");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Words, not arrows: the app's fonts have no ▾.
                 let label = if o.rules_open {
@@ -1244,7 +1314,7 @@ fn rules_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                 };
                 if ui
                     .small_button(label)
-                    .on_hover_text("Passives, what must not drop, money and time")
+                    .on_hover_text("Passives, what must not drop, and time")
                     .clicked()
                 {
                     o.rules_open = !o.rules_open;
@@ -1264,10 +1334,7 @@ fn rules_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         ui.label(RichText::new("Keep safe").strong());
         keep_rules(ui, o);
         super::look::separator(ui);
-        ui.label(RichText::new("Money and time").strong());
-        if o.ask.items {
-            unique_prices(ui, o);
-        }
+        ui.label(RichText::new("Time").strong());
         ui.horizontal(|ui| {
             ui.label("Stop after");
             ui.add(
@@ -1311,13 +1378,6 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
         } else {
             format!("keeps {} and {last}", keeps.join(", "))
         });
-    }
-    if o.ask.items && o.budget_on {
-        let currency = o
-            .priced_ok()
-            .map(|p| p.currency.clone())
-            .unwrap_or_else(|| "exalted".into());
-        parts.push(format!("uniques up to {} {currency}", o.budget));
     }
     if o.ask.passives {
         let kept = o.always().len();
@@ -1401,61 +1461,242 @@ fn keep_rules(ui: &mut Ui, o: &mut Optimizer) {
     }
 }
 
-/// poe.ninja's prices for the uniques, and the budget.
-fn unique_prices(ui: &mut Ui, o: &mut Optimizer) {
-    ui.horizontal(|ui| {
-        let was = (o.budget_on, o.budget);
-        ui.checkbox(&mut o.budget_on, "Uniques up to")
-            .on_hover_text(
-                "Only uniques poe.ninja prices at this or less each (one it has no \
-                 price for isn't tried)",
+/// poe.ninja's prices for the uniques: coming, how many, or why none
+/// (with a way to ask again). They hold uniques to the slots' budgets.
+fn prices_line(ui: &mut Ui, o: &mut Optimizer) {
+    ui.horizontal_wrapped(|ui| match &o.prices {
+        None => {
+            ui.spinner();
+            ui.label(
+                RichText::new("Unique prices from poe.ninja...")
+                    .small()
+                    .color(MUTED),
             );
-        let currency = o
-            .priced_ok()
-            .map(|p| p.currency.clone())
-            .unwrap_or_else(|| "exalted".into());
-        ui.add_enabled(
-            o.budget_on,
-            egui::DragValue::new(&mut o.budget)
+        }
+        Some(Ok(p)) => {
+            ui.label(
+                RichText::new(format!(
+                    "{} uniques priced by poe.ninja; one it has no price for isn't \
+                         tried in a slot with a budget.",
+                    p.prices.len()
+                ))
+                .small()
+                .color(MUTED),
+            );
+        }
+        Some(Err(e)) => {
+            ui.label(
+                RichText::new("No unique prices from poe.ninja")
+                    .small()
+                    .color(BAD),
+            )
+            .on_hover_text(e.as_str());
+            if stable(ui, "optimizer-prices-again", |ui| {
+                ui.small_button("Try again")
+            })
+            .clicked()
+            {
+                o.prices = None;
+            }
+        }
+    });
+}
+
+/// The tree's jewel sockets, as one "slot" of the picker: they aren't in
+/// the inventory, and a build can have many (the driver reads `Jewels`
+/// for every `Jewel <node>` slot).
+const JEWELS: &str = "Jewels";
+
+/// Every slot a budget can be set on: the inventory's, and the jewels.
+static BUDGET_SLOTS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    pricer_core::inventory::LAYOUT
+        .iter()
+        .map(|p| p.slot)
+        .chain([JEWELS])
+        .collect()
+});
+
+/// "3 · Which slots, and how much?": the build's inventory, as the
+/// results show it (Ches, 2026-12-19: "an in-game inventory view like the
+/// results page"), to pick the slots the search may change and the most
+/// anything bought for each may cost. One budget a slot, for whatever is
+/// bought for it: uniques have none of their own (Ches asked). A click
+/// on a slot shows its settings under the inventory; the jewel sockets,
+/// not in the inventory, have a button of their own.
+fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
+    card(ui, CARD_FILL, edge(ui), |ui| {
+        heading(ui, "3 · Which slots, and how much?");
+        ui.label(
+            RichText::new(
+                "Click a slot to leave it alone, or to set the most anything bought for it \
+                 may cost: a unique (by poe.ninja's price) or a rare from the trade site.",
+            )
+            .small()
+            .color(MUTED),
+        );
+        let slots = pricer_core::inventory::slots(o.gear.as_ref(), &[]);
+        let clicked = ui
+            .vertical_centered(|ui| {
+                super::inventory::pick(
+                    ui,
+                    &slots,
+                    |slot| super::inventory::Mark {
+                        searched: o.slot_searched(slot),
+                        budget: o.slot_budget(slot).map(|b| o.budget_shown(b)),
+                    },
+                    o.slot_picked.as_deref(),
+                )
+            })
+            .inner;
+        if let Some(slot) = clicked {
+            o.slot_picked = Some(slot.to_owned());
+        }
+        if o.ask.jewels {
+            let picked = o.slot_picked.as_deref() == Some(JEWELS);
+            let text = format!("Jewel sockets: {}", slot_summary(o, JEWELS));
+            if ui
+                .selectable_label(picked, text)
+                .on_hover_text(
+                    "PoB's unique jewels in your tree's allocated jewel sockets: one setting \
+                     for them all",
+                )
+                .clicked()
+            {
+                o.slot_picked = Some(JEWELS.to_owned());
+            }
+        }
+        if let Some(slot) = o.slot_picked.clone() {
+            super::look::separator(ui);
+            slot_editor(ui, o, &slot);
+        }
+        super::look::separator(ui);
+        every_slot(ui, o);
+        if o.ask.tries_uniques() {
+            prices_line(ui, o);
+        }
+    });
+}
+
+/// A slot's settings in words: "any price", "up to 50 ex", "left alone".
+fn slot_summary(o: &Optimizer, slot: &str) -> String {
+    if !o.slot_searched(slot) {
+        return "left alone".into();
+    }
+    match o.slot_budget(slot) {
+        Some(b) => format!("up to {}", o.budget_shown(b)),
+        None => "any price".into(),
+    }
+}
+
+/// The picked slot's settings: searched or left alone, and its budget.
+fn slot_editor(ui: &mut Ui, o: &mut Optimizer, slot: &str) {
+    let label = if slot == JEWELS {
+        "Jewel sockets"
+    } else {
+        slot
+    };
+    let was_on = o.slot_searched(slot);
+    let was_budget = o.slot_budget(slot);
+    let mut on = was_on;
+    let mut capped = was_budget.is_some();
+    // Unset, the box offers the "every slot" amount to start from.
+    let mut amount = was_budget.unwrap_or(o.every_budget);
+    let currency = o.budget_currency();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(label).strong());
+        ui.checkbox(&mut on, "Search this slot").on_hover_text(
+            "Off: the search leaves this slot as it is (no unique, rare, anoint or rune \
+             for it)",
+        );
+        ui.add_enabled_ui(on, |ui| {
+            ui.checkbox(&mut capped, "Up to").on_hover_text(
+                "The most anything bought for this slot may cost: a unique by poe.ninja's \
+                 price (one it has no price for isn't tried), a rare by its listing's",
+            );
+            ui.add_enabled(
+                capped,
+                egui::DragValue::new(&mut amount)
+                    .range(0.0..=1_000_000.0)
+                    .speed(1.0)
+                    .suffix(format!(" {currency}")),
+            );
+            if !capped {
+                ui.label(RichText::new("(any price)").small().color(MUTED));
+            }
+        });
+    });
+    let budget = capped.then_some(amount);
+    if (on, budget) != (was_on, was_budget) {
+        if on {
+            o.kept.skip_slots.remove(slot);
+        } else {
+            o.kept.skip_slots.insert(slot.to_owned());
+        }
+        match budget {
+            Some(b) => {
+                o.kept.slot_budgets.insert(slot.to_owned(), b);
+            }
+            None => {
+                o.kept.slot_budgets.remove(slot);
+            }
+        }
+        // Set in the currency the box shows (the prices', once come).
+        o.kept.budget_currency = Some(currency);
+        o.keep();
+    }
+}
+
+/// Every slot at once: all searched again, one budget for all, or none.
+fn every_slot(ui: &mut Ui, o: &mut Optimizer) {
+    let currency = o.budget_currency();
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Every slot:");
+        if ui
+            .add_enabled(
+                !o.kept.skip_slots.is_empty(),
+                egui::Button::new("Search all"),
+            )
+            .on_hover_text("Every slot searched again")
+            .clicked()
+        {
+            o.kept.skip_slots.clear();
+            changed = true;
+        }
+        ui.add(
+            egui::DragValue::new(&mut o.every_budget)
                 .range(0.0..=1_000_000.0)
                 .speed(1.0)
                 .suffix(format!(" {currency}")),
         );
-        if was != (o.budget_on, o.budget) {
-            o.kept.budget = o.budget_on.then_some(o.budget);
-            // Set in the currency the box shows (the prices', once come).
+        if ui
+            .button("Up to this each")
+            .on_hover_text("This budget on every slot (and the jewel sockets)")
+            .clicked()
+        {
+            for slot in BUDGET_SLOTS.iter() {
+                o.kept
+                    .slot_budgets
+                    .insert((*slot).to_owned(), o.every_budget);
+            }
             o.kept.budget_currency = Some(currency.clone());
-            o.keep();
+            changed = true;
         }
-        match &o.prices {
-            None => {
-                ui.spinner();
-                ui.label(
-                    RichText::new("prices from poe.ninja...")
-                        .small()
-                        .color(MUTED),
-                );
-            }
-            Some(Ok(p)) => {
-                ui.label(
-                    RichText::new(format!("{} uniques priced by poe.ninja", p.prices.len()))
-                        .small()
-                        .color(MUTED),
-                );
-            }
-            Some(Err(e)) => {
-                ui.label(RichText::new("no prices").small().color(BAD))
-                    .on_hover_text(e.as_str());
-                if stable(ui, "optimizer-prices-again", |ui| {
-                    ui.small_button("Try again")
-                })
-                .clicked()
-                {
-                    o.prices = None;
-                }
-            }
+        if ui
+            .add_enabled(
+                !o.kept.slot_budgets.is_empty(),
+                egui::Button::new("Any price"),
+            )
+            .on_hover_text("No budget on any slot")
+            .clicked()
+        {
+            o.kept.slot_budgets.clear();
+            changed = true;
         }
     });
+    if changed {
+        o.keep();
+    }
 }
 
 /// The passives to always have: kept from refunds, taken first. The
@@ -1555,13 +1796,20 @@ fn setup(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo, height: f32) {
             ui.add_space(6.0);
             change_card(ui, o, facts);
             ui.add_space(6.0);
+            if o.changes_items() {
+                slots_card(ui, o);
+                ui.add_space(6.0);
+            }
             rules_card(ui, o, facts);
         });
     o.ask.keep = f64::from(o.keep_pct) / 100.0;
     o.ask.seconds = o.minutes * 60;
     super::look::separator(ui);
     ui.horizontal(|ui| {
-        let waiting_prices = o.ask.items && o.budget_on && o.priced_ok().is_none();
+        // A slot's budget holds uniques by poe.ninja's price: without the
+        // prices, every unique would be skipped as unpriced.
+        let waiting_prices =
+            o.ask.tries_uniques() && !o.kept.slot_budgets.is_empty() && o.priced_ok().is_none();
         let start = egui::Button::new(
             RichText::new("Find improvements")
                 .size(15.0)
@@ -2632,7 +2880,7 @@ mod tests {
     }
 
     /// Audit (2026-12-18): a unique budget ticked on and set to 0 went to
-    /// the helper as 0, its "any price".
+    /// the helper as 0, its "any price". The same holds for a slot's.
     #[test]
     fn a_budget_of_nothing_isnt_any_price() {
         let mut o = Optimizer::new();
@@ -2641,11 +2889,57 @@ mod tests {
             per_divine: Some(400.0),
             ..UniquePrices::default()
         }));
-        o.budget_on = true;
-        o.budget = 0.0;
-        assert!(o.request().budget > 0.0);
-        o.budget_on = false;
+        o.kept.slot_budgets.insert("Helmet".into(), 0.0);
+        assert!(o.request().slot_budgets["Helmet"] > 0.0);
+        o.kept.slot_budgets.clear();
+        assert!(o.request().slot_budgets.is_empty());
+        // No overall budget: the slots' are the only ones.
         assert_eq!(o.request().budget, 0.0);
+    }
+
+    /// Ches (2026-12-19): the slots picked on the inventory go to the
+    /// search, left-alone ones without a budget (they need none), and
+    /// the budgets in the currency they were set in.
+    #[test]
+    fn the_slots_picked_go_to_the_search() {
+        let mut o = Optimizer::new();
+        o.kept.skip_slots.insert("Ring 2".into());
+        o.kept.slot_budgets.insert("Ring 2".into(), 5.0);
+        o.kept.slot_budgets.insert("Helmet".into(), 30.0);
+        o.kept.budget_currency = Some("exalted".into());
+        let ask = o.request();
+        assert_eq!(ask.skip_slots, vec!["Ring 2".to_owned()]);
+        assert_eq!(
+            ask.slot_budgets,
+            BTreeMap::from([("Helmet".to_owned(), 30.0)])
+        );
+        assert_eq!(ask.currency, "exalted");
+        assert_eq!(slot_summary(&o, "Ring 2"), "left alone");
+        assert_eq!(slot_summary(&o, "Belt"), "any price");
+        assert!(slot_summary(&o, "Helmet").starts_with("up to 30"));
+    }
+
+    /// A unique budget kept from before slots had budgets becomes every
+    /// slot's (uniques have no budget of their own now), and isn't
+    /// written again.
+    #[test]
+    fn an_old_unique_budget_becomes_every_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("optimizer.json");
+        std::fs::write(&path, r#"{"budget": 40.0, "budget_currency": "exalted"}"#).unwrap();
+        let mut o = Optimizer::new();
+        o.set_store(path.clone());
+        assert_eq!(o.slot_budget("Helmet"), Some(40.0));
+        assert_eq!(o.slot_budget("Flask 1"), Some(40.0));
+        assert_eq!(o.slot_budget(JEWELS), Some(40.0));
+        let kept = Kept::read(&path);
+        assert_eq!(kept.budget, None);
+        assert_eq!(kept.slot_budgets.get("Ring 1"), Some(&40.0));
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("\"budget\"")
+        );
     }
 
     /// Audit (2026-12-18): a search that ended in an error dropped the
@@ -2681,12 +2975,12 @@ mod tests {
     fn a_kept_budget_is_read_in_its_own_currency() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("optimizer.json");
-        Kept {
-            budget: Some(50.0),
+        let kept = || Kept {
+            slot_budgets: BTreeMap::from([("Helmet".to_owned(), 50.0)]),
             budget_currency: Some("exalted".into()),
             ..Kept::default()
-        }
-        .write(&path);
+        };
+        kept().write(&path);
         let mut o = Optimizer::new();
         o.set_store(path.clone());
         o.priced(Ok(UniquePrices {
@@ -2695,19 +2989,14 @@ mod tests {
             ..UniquePrices::default()
         }));
         // A price file has no rates: exalted -> divine can't be converted,
-        // so the budget goes off rather than turning into 50 divines.
-        assert!(!o.budget_on);
-        assert_eq!(o.request().budget, 0.0);
-        let kept = Kept::read(&path);
-        assert_eq!(kept.budget, None);
+        // so the budget comes off rather than turning into 50 divines.
+        assert_eq!(o.slot_budget("Helmet"), None);
+        assert!(o.request().slot_budgets.is_empty());
+        let read = Kept::read(&path);
+        assert!(read.slot_budgets.is_empty());
 
         // With rates, 50 exalted at 400 a divine is 0.125 divine.
-        Kept {
-            budget: Some(50.0),
-            budget_currency: Some("exalted".into()),
-            ..Kept::default()
-        }
-        .write(&path);
+        kept().write(&path);
         let rates: pricer_core::ninja::ExchangeOverview = serde_json::from_str(
             r#"{"core": {"primary": "divine", "secondary": "exalted", "items": [],
                          "rates": {"exalted": 400}},
@@ -2723,9 +3012,8 @@ mod tests {
             Some(&rates),
             "divine",
         )));
-        assert!(o.budget_on);
-        assert!((o.request().budget - 0.125).abs() < 1e-9);
-        let kept = Kept::read(&path);
-        assert_eq!(kept.budget_currency.as_deref(), Some("divine"));
+        assert!((o.request().slot_budgets["Helmet"] - 0.125).abs() < 1e-9);
+        let read = Kept::read(&path);
+        assert_eq!(read.budget_currency.as_deref(), Some("divine"));
     }
 }

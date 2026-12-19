@@ -1323,9 +1323,32 @@ async fn the_optimizers_uniques_are_priced_in_the_display_currency() {
             .mount(&sites.ninja)
             .await;
     }
+    // The socketables, counted against a slot's budget: a rune priced
+    // in divines comes in exalted; a category that fails is only missing.
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .and(query_param("type", "Runes"))
+        .respond_with(json(
+            r#"{"core": {"primary": "divine", "secondary": "exalted", "items": [], "rates": {}},
+                "items": [{"id": "greater-iron-rune", "name": "Greater Iron Rune"}],
+                "lines": [{"id": "greater-iron-rune", "primaryValue": 0.01}]}"#,
+        ))
+        .expect(1)
+        .mount(&sites.ninja)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(EXCHANGE))
+        .and(query_param("type", "SoulCores"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&sites.ninja)
+        .await;
     let pricer = sites.pricer().with_league("Early Access");
     let prices = pricer.unique_prices().await.unwrap();
     assert_eq!(prices.currency, "exalted");
+    assert!(
+        (prices.prices["Greater Iron Rune"] - 9.08).abs() < 0.01,
+        "{prices:?}"
+    );
     assert!(
         (prices.prices["Plaguefinger"] - 9.08).abs() < 0.01,
         "{prices:?}"
