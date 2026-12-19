@@ -1148,6 +1148,12 @@ pub struct StepNumbers {
     /// cannot Extract it" (so never a step with `impales`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub attack_hit: bool,
+    /// An attack that doesn't break Stealth (Ethereal Knives: "Using this
+    /// Skill from Stealth does not break Stealth"; PoB's skill type
+    /// DoesNotBreakStealth): what lasts "until the next attack" (Shroud's
+    /// Stealth, Ambushing) lasts past it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keeps_stealth: bool,
 }
 
 /// The Impales one use of a skill leaves on an enemy.
@@ -1834,10 +1840,11 @@ impl Play<'_> {
     }
 
     /// After a use of `step`: an attack ends what lasts until it and
-    /// starts what lasts from it; then the step's own conditions.
-    fn after_use(&mut self, step: &Step, at: f64) {
+    /// starts what lasts from it (unless it keeps Stealth: `keeps`); then
+    /// the step's own conditions.
+    fn after_use(&mut self, step: &Step, at: f64, keeps: bool) {
         let this = self.uses_made;
-        if !step.free {
+        if !step.free && !keeps {
             self.left.retain_mut(|l| {
                 if l.by_use == this {
                     return true;
@@ -2081,7 +2088,7 @@ impl Play<'_> {
             self.ready.insert(step_key(step), now + cd);
         }
         let t = use_time(n, step);
-        self.after_use(step, now);
+        self.after_use(step, now, n.keeps_stealth);
         self.trigger(i, n, ambushing, poisoned, turned);
         self.pass(now, now + t);
         self.now += t;
@@ -2689,6 +2696,7 @@ mod tests {
             serpent_threshold: None,
             impales: None,
             attack_hit: false,
+            keeps_stealth: false,
         }
     }
 
@@ -4296,6 +4304,45 @@ mod tests {
             close(r.pack_dps, (100.0 + 3.0 * 20.0) / 2.0 + 0.0001),
             "{}",
             r.pack_dps
+        );
+    }
+
+    /// Ethereal Knives "Using this Skill from Stealth does not break
+    /// Stealth" (PoB's skill type DoesNotBreakStealth): Shroud, the
+    /// knives, then Viper Strike still Ambushes from Stealth. Until
+    /// 2026-12-19 any attack ended what Shroud left "until the next
+    /// attack", so the strike after the knives counted Stealth as broken
+    /// (found on Ches's PC: its poison 3,987 -> 3,492).
+    #[test]
+    fn an_attack_that_keeps_stealth_leaves_the_next_one_ambushing() {
+        let knives = StepNumbers {
+            keeps_stealth: true,
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let steps = [
+            Step {
+                poisoned: Poisoned::No,
+                ..Step::new("Shroud")
+            },
+            step("Ethereal Knives"),
+            step("Viper Strike"),
+        ];
+        let answers = [
+            one(numbers(1.0, 0.0, vec![])),
+            one(knives),
+            one(numbers(1.0, 10.0, vec![])),
+        ];
+        let r = sim(&steps, &answers, None).unwrap();
+        let strike = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Viper Strike"))
+            .unwrap();
+        assert!(
+            strike.conditions.contains(&"in Stealth".to_owned())
+                && strike.conditions.contains(&"Ambushing".to_owned()),
+            "{:?}",
+            strike.conditions
         );
     }
 }

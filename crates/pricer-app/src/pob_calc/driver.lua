@@ -5328,6 +5328,9 @@ rotation_numbers_of = function(env, out)
 		facts.hit = num(out.TotalDPS) / speed
 	end
 	facts.mana_cost = num(out.ManaCost)
+	-- An attack that doesn't break Stealth (Ethereal Knives from Stealth):
+	-- the rotation keeps Shroud's Stealth past it.
+	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
 	-- A projectile attack's hits count for "Hit with a Projectile Attack
@@ -5427,7 +5430,14 @@ rotation_numbers_of = function(env, out)
 		local no_hit = mods:Flag(cfg, "NoHitDamage")
 		local shotgun = 1
 		if mods:Flag(cfg, "ProjectilesCanShotgun") then
-			shotgun = mods:Override(cfg, "ImpaleProjectilesOnTarget") or num(out.ProjectileCount) or 1
+			-- An attack's ProjectileCount is in each hand's output only
+			-- (PoB combines no hand's into the whole): read globally it
+			-- was missing, and the fan counted one knife (found on
+			-- Ches's PC, 2026-12-19: 126 a use, one knife's hit).
+			local hands = num(out.ProjectileCount)
+				or num(out.MainHand and out.MainHand.ProjectileCount)
+				or num(out.OffHand and out.OffHand.ProjectileCount)
+			shotgun = mods:Override(cfg, "ImpaleProjectilesOnTarget") or hands or 1
 			shotgun = math.max(shotgun, 1)
 			if facts.hit then facts.hit = facts.hit * shotgun end
 		end
