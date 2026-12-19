@@ -214,8 +214,12 @@ impl TriggerKind {
     fn label(&self, by: &[String]) -> String {
         let by = by.join(" or ");
         match self {
-            TriggerKind::AfterAmbush { attacks } => {
-                format!("triggered by the {attacks} melee attacks after an Ambushing {by}")
+            // Not the count: the ambushing skill's gem says how many
+            // (StepNumbers::empowers), and `attacks` is only the fallback
+            // (the label said "the 3 melee attacks" beside 4 uses, found
+            // on Ches's PC, 2026-12-19).
+            TriggerKind::AfterAmbush { .. } => {
+                format!("triggered by the melee attacks an Ambushing {by} Empowers")
             }
             TriggerKind::OnHit => format!("triggered by {by}'s hits"),
             TriggerKind::InCloud { seconds } => {
@@ -859,9 +863,19 @@ impl Rotation {
                 {
                     continue;
                 }
+                // Virulent Burst "explodes in an area" (1.5 m) around the
+                // enemy an Empowered attack hits, poisoning everything it
+                // hits: the whole pack, as the serpent. Until 2026-12-19 it
+                // reached one enemy, so a pack of 10 got barely more of its
+                // poison than one target (found on Ches's PC).
+                let targets = match kind {
+                    TriggerKind::AfterAmbush { .. } => 0,
+                    _ => 1,
+                };
                 steps.push(Step {
                     skill: s.name.clone(),
                     free: true,
+                    targets,
                     ..Step::default()
                 });
                 triggered.push(Triggered {
@@ -3344,6 +3358,8 @@ mod tests {
         let burst = r.steps.iter().find(|s| s.name == "Virulent Burst").unwrap();
         assert!(close(burst.uses_per_cycle, 3.0), "{}", burst.uses_per_cycle);
         assert!(burst.label.contains("triggered"), "{}", burst.label);
+        // The count is the gem's, not written into the label.
+        assert!(!burst.label.contains('3'), "{}", burst.label);
         // 4 s a cycle: 30 from the three attacks, 18 from the bursts.
         assert!(close(r.dps, 48.0 / 4.0), "{}", r.dps);
         // Without an ambush, nothing is empowered.
@@ -3463,6 +3479,9 @@ mod tests {
         assert!(p.steps[4].free && p.steps[5].free && p.steps[6].free);
         // The last: Viper's Bite's serpent (its own part).
         assert_eq!(p.steps[6].part, Some(2));
+        // Virulent Burst explodes in an area: the whole pack; Impaling
+        // Blade's single strike one enemy.
+        assert_eq!((p.steps[4].targets, p.steps[5].targets), (1, 0));
         assert_eq!(p.triggered.len(), 3);
         assert_eq!(p.triggered[0].by, ["Viper's Bite"]);
         assert_eq!(p.triggered[1].kind, TriggerKind::AfterAmbush { attacks: 3 });
