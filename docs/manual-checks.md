@@ -1216,7 +1216,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       takes it off; Save plans it, Drop plan takes it back. Needs PoB and
       the game.
 - [ ] On your own character: the optimizer with only Jewels ticked
-      tries unique jewels in your sockets; with only Socketables ticked it
+      tries unique jewels in your sockets; with Jewels and Passives ticked
+      and points to spend, a radius jewel (yours or a unique) can go in a
+      socket the tree doesn't have yet ("Allocate Jewel Socket N (+k on the
+      way), for the jewel below", then the jewel), and Put in plan gives
+      the DPS it said; with only Socketables ticked it
       changes runes or soul cores in your gear, and Put in plan gives the
       DPS it said. A radius jewel's reached passives are ringed on the
       tree in the jewel's colour. With only Flasks and charms ticked, a
