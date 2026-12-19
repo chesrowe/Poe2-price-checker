@@ -69,6 +69,8 @@ pub const PATCHES: &[(&str, &str)] = &[
         "critical_weakness",
         include_str!("patches/critical_weakness.lua"),
     ),
+    ("elusive_shade", include_str!("patches/elusive_shade.lua")),
+    ("killstreak", include_str!("patches/killstreak.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -5903,6 +5905,100 @@ mod tests {
         set_patches_off(&[]);
         println!("Withering Presence: {plain} -> infinite {infinite}");
         assert!(infinite > plain * 1.02, "{plain} -> {infinite}");
+    }
+
+    /// The Assassin's nodes PoB doesn't read (PoB gap scan, 2026-12-19):
+    /// Elusive Shade's "Deflect all Hits while in Stealth" (deflect chance
+    /// 100 once "Are you in Stealth?" is ticked) and Soul Collector's
+    /// Killstreak (its milestones: 25 more Evasion and ES, 250 Skill
+    /// Speed; the option empty counts 250).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_the_assassins_deflect_and_killstreak() {
+        use pricer_core::pob::CustomModGroup;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let lines = "Deflect all Hits while in Stealth\n\
+                     Gain 1 Killstreak per Power of slain enemies";
+        let keys: Vec<String> = ["DeflectChance", "Evasion", "Speed"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // The stats with the lines (or none) and these settings.
+        let run = |off: &[&str], text: &str, config: &[(&str, Value)]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        // Some Evasion, so "more Evasion" shows.
+                        text: format!("+500 to Evasion Rating\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            for (var, value) in config {
+                calc.edit(
+                    &Change::Config {
+                        var: (*var).into(),
+                        value: Some(value.clone()),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let (_, values) = calc.output(&keys, false, None).unwrap();
+            let num = |k: &str| values.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            (
+                info.custom_mods[0].unread().count(),
+                num("DeflectChance"),
+                num("Evasion"),
+                num("Speed"),
+            )
+        };
+        let (unread, plain_deflect, plain_evasion, plain_speed) = run(&[], "", &[]);
+        assert_eq!(unread, 0);
+        // Both lines read; out of Stealth the deflect chance is PoB's own.
+        let (unread, deflect, evasion, speed) = run(&[], lines, &[]);
+        assert_eq!(unread, 0);
+        assert!(
+            (deflect - plain_deflect).abs() < 1e-6,
+            "{plain_deflect} -> {deflect}"
+        );
+        // Killstreak empty: 250 counted, so 15% more Evasion and 8% speed.
+        assert!(
+            (evasion / plain_evasion - 1.15).abs() < 0.01,
+            "{plain_evasion} -> {evasion}"
+        );
+        assert!(
+            (speed / plain_speed - 1.08).abs() < 0.01,
+            "{plain_speed} -> {speed}"
+        );
+        // In Stealth: every hit deflected.
+        let (_, deflect, _, _) = run(&[], lines, &[("conditionInStealth", json!(true))]);
+        assert_eq!(deflect, 100.0);
+        // A streak of 30: only the first milestone.
+        let (_, _, evasion, speed) = run(&[], lines, &[("multiplierKillstreak", json!(30))]);
+        assert!((evasion / plain_evasion - 1.15).abs() < 0.01);
+        assert!(
+            (speed - plain_speed).abs() < 1e-6,
+            "{plain_speed} -> {speed}"
+        );
+        // A streak of 0: nothing.
+        let (_, _, evasion, _) = run(&[], lines, &[("multiplierKillstreak", json!(0))]);
+        assert!((evasion - plain_evasion).abs() < 1e-6);
+        // The patches off: the lines unread, as PoB has them.
+        let (unread, _, _, _) = run(&["elusive_shade", "killstreak"], lines, &[]);
+        set_patches_off(&[]);
+        assert_eq!(unread, 2);
     }
 
     /// The skill rotation audit (2026-12-18): PoB's poison DPS for a skill
