@@ -71,6 +71,16 @@ struct ReloadState {
     last: Option<(SystemTime, Result<(), String>)>,
 }
 
+/// Our own slow scan of exceptional bases (`crate::exceptional_scan`),
+/// shared with its thread.
+#[derive(Default)]
+struct Scan {
+    running: bool,
+    progress: Option<crate::exceptional_scan::Progress>,
+    /// A finished sweep wants the filter written again with its prices.
+    rewrite: bool,
+}
+
 /// What the background update knows, shared with the window.
 #[derive(Default)]
 struct Run {
@@ -107,6 +117,12 @@ pub struct LootFilter {
     may_reload: bool,
     /// The log follower runs (started once, when first needed).
     following: bool,
+    /// Our own exceptional-base scan, and how to stop it.
+    scan: Arc<Mutex<Scan>>,
+    scan_stop: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether our scan may run: never on a harness or preview run (it
+    /// would spend real trade quota for hours).
+    may_scan: bool,
 }
 
 impl LootFilter {
@@ -129,6 +145,9 @@ impl LootFilter {
             reload: Arc::default(),
             may_reload: !scripted,
             following: false,
+            scan: Arc::default(),
+            scan_stop: Arc::default(),
+            may_scan: !scripted,
         }
     }
 
@@ -178,8 +197,11 @@ impl LootFilter {
         }
         if !self.settings.enabled || !self.may_write {
             self.write_at = None;
+            self.scan_stop
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             return;
         }
+        self.tick_scan(ctx, config, cache_dir);
         let now = Instant::now();
         let due = {
             let run = self.run.lock().unwrap();
@@ -208,6 +230,72 @@ impl LootFilter {
         }
     }
 
+    /// Starts our own exceptional-base sweep after an update said it is due
+    /// (MrW's published prices aren't current), and writes the filter
+    /// again once a sweep finishes.
+    fn tick_scan(&mut self, ctx: &egui::Context, config: &Config, cache_dir: &std::path::Path) {
+        if std::mem::take(&mut self.scan.lock().unwrap().rewrite) {
+            self.write_now();
+        }
+        let due = matches!(
+            &self.run.lock().unwrap().last,
+            Some(Ok(w)) if w.scan_due
+        );
+        if !due || !self.may_scan {
+            return;
+        }
+        {
+            let mut scan = self.scan.lock().unwrap();
+            // One sweep per update that asked: a finished or stopped one
+            // waits for the next update to say it's due again.
+            if scan.running || scan.progress.is_some() {
+                return;
+            }
+            scan.running = true;
+        }
+        let Some(neversink) = lf::kept_neversink(cache_dir, &self.settings) else {
+            self.scan.lock().unwrap().running = false;
+            return;
+        };
+        self.scan_stop
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let (scan, stop, ctx) = (
+            Arc::clone(&self.scan),
+            Arc::clone(&self.scan_stop),
+            ctx.clone(),
+        );
+        let (config, cache_dir) = (config.clone(), cache_dir.to_path_buf());
+        let spawned = std::thread::Builder::new()
+            .name("exceptional scan".into())
+            .spawn(move || {
+                let report = |p: &crate::exceptional_scan::Progress| {
+                    scan.lock().unwrap().progress = Some(p.clone());
+                    ctx.request_repaint();
+                };
+                let outcome =
+                    crate::exceptional_scan::sweep(&config, &cache_dir, &neversink, &stop, report);
+                let mut s = scan.lock().unwrap();
+                s.running = false;
+                match outcome {
+                    Ok(p) => {
+                        s.rewrite = p.finished;
+                        s.progress = Some(p);
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = format!("{e:#}"), "the exceptional scan stopped");
+                        let mut p = s.progress.clone().unwrap_or_default();
+                        p.error = Some(format!("{e:#}"));
+                        s.progress = Some(p);
+                    }
+                }
+                ctx.request_repaint();
+            });
+        if let Err(e) = spawned {
+            tracing::warn!(error = %e, "the exceptional scan didn't start");
+            self.scan.lock().unwrap().running = false;
+        }
+    }
+
     /// Starts an update on a thread of its own.
     fn start(&mut self, ctx: &egui::Context, config: &Config, cache_dir: &std::path::Path) {
         {
@@ -217,6 +305,13 @@ impl LootFilter {
             }
             run.running = true;
             run.started = Some(Instant::now());
+        }
+        // A new update may ask for a sweep again (a stopped one resumes).
+        {
+            let mut scan = self.scan.lock().unwrap();
+            if !scan.running {
+                scan.progress = None;
+            }
         }
         let run = Arc::clone(&self.run);
         let reload = Arc::clone(&self.reload);
@@ -275,7 +370,22 @@ impl LootFilter {
             Some(Err(e)) => serde_json::json!({ "ok": false, "error": e }),
         };
         let reload = self.reload.lock().unwrap();
+        let scan = self.scan.lock().unwrap();
+        let (source, exceptional_prices) = match &run.last {
+            Some(Ok(w)) => (
+                serde_json::to_value(w.exceptional_source).unwrap_or_default(),
+                w.exceptional_prices,
+            ),
+            _ => (serde_json::Value::Null, 0),
+        };
         serde_json::json!({
+            "exceptional": {
+                "source": source,
+                "prices": exceptional_prices,
+                "may_scan": self.may_scan,
+                "scan_running": scan.running,
+                "scan": serde_json::to_value(&scan.progress).unwrap_or_default(),
+            },
             "open": self.open,
             "settings": serde_json::to_value(&self.settings).unwrap_or_default(),
             "running": run.running,
@@ -410,7 +520,7 @@ pub fn contents(ui: &mut Ui, lf: &mut LootFilter, height: f32) {
                 RichText::new(
                     "Built on NeverSink's filter (MIT, github.com/NeverSinkDev). The price \
                      rules are ported from MrW Overlay (MIT, github.com/kadircelebi/mrw-overlay-poe2). \
-                     Prices from poe.ninja.",
+                     Prices from poe.ninja; valuable bases' from the scan MrW's servers publish.",
                 )
                 .small()
                 .color(MUTED),
@@ -493,6 +603,7 @@ fn status(ui: &mut Ui, lf: &mut LootFilter) {
                     .color(MUTED),
             );
             ui.label(RichText::new(w.summary()).small());
+            exceptional_line(ui, w, &lf.scan.lock().unwrap());
             for note in w.notes() {
                 ui.label(RichText::new(note).small().color(BAD));
             }
@@ -547,6 +658,53 @@ fn status(ui: &mut Ui, lf: &mut LootFilter) {
         .small()
         .color(MUTED),
     );
+}
+
+/// Where the exceptional bases' prices come from, and our own scan's
+/// progress while it runs.
+fn exceptional_line(ui: &mut Ui, w: &Written, scan: &Scan) {
+    use crate::exceptional_scan::Source;
+    let text = match w.exceptional_source {
+        Source::Shared => format!(
+            "Valuable bases (extra sockets, 21%+ quality): {} prices from MrW's published scan, \
+             no trade searches of ours.",
+            w.exceptional_prices
+        ),
+        Source::Own => format!(
+            "Valuable bases: {} prices from our own weekly scan (MrW's published one isn't current).",
+            w.exceptional_prices
+        ),
+        Source::None => {
+            "Valuable bases: no prices yet, so they are shown, never hidden.".to_owned()
+        }
+    };
+    ui.label(RichText::new(text).small());
+    if let Some(p) = &scan.progress {
+        let line = if scan.running {
+            format!(
+                "Scanning bases on trade: {} of {} (one search a minute, in the background)",
+                p.done, p.total
+            )
+        } else if p.finished {
+            format!(
+                "Our scan priced {} bases; the filter is written again with them.",
+                p.done
+            )
+        } else {
+            format!(
+                "Our scan stopped at {} of {}: it carries on at the next update.",
+                p.done, p.total
+            )
+        };
+        ui.label(RichText::new(line).small().color(MUTED));
+        if let Some(e) = &p.error {
+            ui.label(
+                RichText::new(format!("Last scan error: {e}"))
+                    .small()
+                    .color(BAD),
+            );
+        }
+    }
 }
 
 fn unit_combo(ui: &mut Ui, id: &str, unit: &mut Unit) {

@@ -3,6 +3,7 @@
 //! recorded poe.ninja answers (the whole filter, as the app would write it).
 
 use super::*;
+use crate::loot_filter::exceptional;
 use crate::loot_filter::prices::{CurrencyPrice, UniqueBase, UniquePrice};
 use crate::loot_filter::settings::Unit;
 
@@ -432,4 +433,88 @@ fn the_recorded_filter_and_prices_make_a_whole_filter_the_check_passes() {
         + crate::loot_filter::neversink::BLOCK_END.len()
         + 2;
     assert_eq!(format!("{}{}", &text[..ours], &text[end..]), base);
+}
+
+/// An exceptional price, scanned on 2026-12-19 at 10:00.
+fn exceptional_price(
+    base: &str,
+    kind: Kind,
+    min: u32,
+    value_ex: f64,
+    listings: u32,
+) -> exceptional::Price {
+    exceptional::Price {
+        base: base.into(),
+        class: String::new(),
+        kind,
+        min,
+        min_ilvl: 82,
+        max_ilvl: 0,
+        value_ex,
+        listings,
+        samples: listings.min(8),
+        scanned_at: "2026-12-19T10:00:00Z".into(),
+    }
+}
+
+#[test]
+fn exceptional_bases_are_marked_or_hidden_by_their_price() {
+    let mut k = known();
+    for name in ["Sekhema Sandals", "Vile Robe", "Ancestral Tiara"] {
+        k.bases.insert(name.to_lowercase(), name.into());
+    }
+    let mut p = prices();
+    let at = crate::price::parse_time("2026-12-19T10:00:00Z").unwrap();
+    p.set_exceptional(
+        vec![
+            exceptional_price("Sekhema Sandals", Kind::Sockets, 2, 150.0, 12),
+            exceptional_price("Vile Robe", Kind::Quality, 21, 1.0, 40),
+            // Cheap, but too few listings to trust: left alone.
+            exceptional_price("Ancestral Tiara", Kind::Quality, 21, 1.0, 4),
+        ],
+        at + std::time::Duration::from_secs(3600),
+        exceptional::MAX_AGE_TO_HIDE_SHARED,
+    );
+    let s = Settings {
+        hide_other_gear: true,
+        ..Settings::default()
+    };
+    let (text, st) = generate(&s, &p, &k, "2026-12-19 12:00");
+    assert_eq!((st.valuable_exceptional, st.cheap_exceptional), (1, 1));
+    let valuable = rule_with(&text, "BaseType == \"Sekhema Sandals\"");
+    assert!(valuable.starts_with("Show"), "{valuable}");
+    for line in [
+        "Sockets >= 2",
+        "ItemLevel >= 82",
+        "Corrupted False",
+        "Rarity Normal Magic Rare",
+        "PlayEffect Cyan",
+    ] {
+        assert!(valuable.contains(line), "{line}: {valuable}");
+    }
+    let cheap = rule_with(&text, "BaseType == \"Vile Robe\"");
+    assert!(cheap.starts_with("Hide"), "{cheap}");
+    assert!(
+        cheap.contains("Quality >= 21") && cheap.contains("Rarity Normal Magic\n"),
+        "{cheap}"
+    );
+    assert!(
+        !text.contains("\"Ancestral Tiara\""),
+        "untrusted cheap price hid it"
+    );
+    // The unpriced ones are shown from the lowest priced item level up.
+    let unpriced = rule_with(&text, "Sockets >= 3\n    ItemLevel >= 82");
+    assert!(unpriced.starts_with("Show"), "{unpriced}");
+    // Valuable before the cheap hides and before the blanket gear hide.
+    assert!(position(&text, "\"Sekhema Sandals\"") < position(&text, "\"Vile Robe\""));
+
+    // A stale price no longer hides anything.
+    p.set_exceptional(
+        p.exceptional.clone(),
+        at + std::time::Duration::from_secs(48 * 3600),
+        exceptional::MAX_AGE_TO_HIDE_SHARED,
+    );
+    let (text, st) = generate(&s, &p, &k, "2026-12-21 10:00");
+    assert_eq!(st.cheap_exceptional, 0);
+    assert!(!text.contains("\"Vile Robe\""));
 }

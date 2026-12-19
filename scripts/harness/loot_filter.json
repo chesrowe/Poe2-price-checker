@@ -1,5 +1,5 @@
 {
-  "about": "The Loot filter window: opened from the menu (drawn in the panel), it shows NeverSink's level, the threshold and the drop looks as the game draws them; ticking \"Write the filter\" writes it (to the run's own folder, never the game's) from the stand-in NeverSink and poe.ninja; a change (Dim) is saved and written again a moment later, NeverSink's kept copy reused; a group added shows its own look.",
+  "about": "The Loot filter window: opened from the menu (drawn in the panel), it shows NeverSink's level, the threshold and the drop looks as the game draws them; ticking \"Write the filter\" writes it (to the run's own folder, never the game's) from the stand-in NeverSink and poe.ninja; valuable bases are priced from the stand-in MrW scan (no trade searches); a change (Dim) is saved and written again a moment later, NeverSink's kept copy reused; a group added shows its own look.",
   "steps": [
     "menu",
     {"wait": "ready"},
@@ -25,6 +25,11 @@
     {"expect_state": {"path": "/loot_filter/last/path", "contains": "filters"}},
     {"expect_requests": {"method": "GET", "path": "/neversink/", "count": 1}},
     {"expect_text": "Written"},
+    {"expect_state": {"path": "/loot_filter/exceptional/source", "equals": "shared"}},
+    {"expect_state": {"path": "/loot_filter/exceptional/prices", "equals": 2}},
+    {"expect_state": {"path": "/loot_filter/exceptional/may_scan", "equals": false}},
+    {"expect_requests": {"method": "GET", "path": "/mrw/exceptional-mock.json.gz", "count": 1}},
+    {"expect_text": "from MrW's published scan"},
     {"click": {"label": "Dim", "exact": true}},
     {"wait_ms": 3000},
     {"wait": "ready"},

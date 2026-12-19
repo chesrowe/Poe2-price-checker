@@ -105,7 +105,10 @@ crates/
     history.rs                         recent checks, kept between runs
     loot_filter/                       the loot filter (ported from MrW Overlay, MIT): NeverSink's
                                        file read (neversink.rs), settings, poe.ninja prices, the
-                                       price rules (rules.rs), looks, the self-check (check.rs)
+                                       price rules (rules.rs), looks, the self-check (check.rs),
+                                       exceptional bases' prices (exceptional.rs: MrW's published
+                                       scan read, our own scan's search and sums), the in-game
+                                       reload's timing (reload.rs)
     market.rs                          Market at a glance: tabs, boards, key rates
     alerts.rs                          price-move alerts on favourites
     links.rs                           poe2db and wiki links
@@ -140,6 +143,8 @@ crates/
     pricer.rs                          Pricer: one whole check
     account.rs                         AccountClient: GGG's token and character requests
     neversink.rs                       NeverSink's filter from GitHub (ETag, kept, 6-hourly)
+    exceptional.rs                     MrW's published exceptional-base scan (a GitHub release,
+                                       listed hourly at most, kept)
     coe.rs                             Craft of Exile's data: fetched at most daily,
                                        kept in the cache (never in the repo)
     pob_copy.rs                        PoB's files from raw.githubusercontent.com, SHA-1 checked
@@ -159,6 +164,8 @@ crates/
                                        trace lines (the session) kept out
     game_log.rs                        `log`: the game's log, shown
     loot_filter.rs                     the loot filter written to the game's folder; `loot-filter`
+    exceptional_scan.rs                exceptional bases' prices: MrW's or our own slow weekly
+                                       scan (one search a minute), which to use, when to sweep
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
     game_data.rs                       the game's tables -> cache game/data.json, applied
@@ -308,7 +315,8 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   `POE2_PRICER_NINJA_URL` point `check` at other servers (for tests);
   `POE2_PRICER_COE_URL` points the crafting simulator at a stand-in Craft
   of Exile (`mock_sites.py` serves one at `/coe/`); `POE2_PRICER_GITHUB_URL`
-  points the "Updated to" notice's release notes at a stand-in GitHub API.
+  points the "Updated to" notice's release notes and the loot filter's MrW
+  scan (`/repos/kadircelebi/poe2-filtre-data/...`) at a stand-in GitHub API.
   `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
   raw.githubusercontent.com; `POE2_PRICER_SHARE_URL` points Share at a
   stand-in pobb.in (`mock_sites.py`'s `/share/`). `POE2_PRICER_NEVERSINK_URL`

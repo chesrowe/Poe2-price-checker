@@ -940,6 +940,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       drops) gets the purple look; add a hide group with a base you don't
       want: it is hidden.
 - [ ] Leave the app running past "Update every": the file's time changes.
+- [ ] Valuable bases: after a write the window says "... prices from MrW's
+      published scan". In the filter file, the "VALUABLE EXCEPTIONAL BASES"
+      section lists bases with `Sockets >=` / `Quality >= 21` and item
+      levels. A drop with extra sockets on a listed base gets the cyan look
+      and beam.
+- [ ] Our own scan (only when MrW's is missing or stale; to force it, run
+      `poe2-pricer loot-filter --scan-bases` with the overlay closed): it
+      prints "n/N priced" about once a minute, no rate-limit blocks appear in
+      the log, and price checks still work meanwhile. Stopped (Ctrl+C) and
+      run again, it carries on where it was.
 
 ### The menu button
 

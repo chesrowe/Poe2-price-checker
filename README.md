@@ -506,6 +506,15 @@ app's written on top from poe.ninja's prices. The rules are ported from
   left to NeverSink. Exalted Orbs are never hidden for their price (there's a
   switch for that), and a unique's base is hidden only when every unique on
   it has a few listings on poe.ninja.
+- **Valuable bases:** normal, magic and rare gear with extra sockets or
+  21%+ quality ("exceptional") worth more than the threshold gets a cyan
+  highlight with a beam; cheap ones are hidden or dimmed with the rest (only
+  on a recent price with enough listings), and unpriced ones are shown.
+  Their prices come from the scan MrW Overlay's servers publish every 6 hours
+  (checked at most hourly, no trade searches of yours). When that is
+  missing or days old, the app runs its own scan instead, at most once a
+  week, one trade search and one fetch a minute in the background (a couple
+  of hours), and the window shows its progress.
 - **Drops:** unidentified rares from a tier, rare jewels, waystones from a
   tier, uncut gems and uncut support gems from a level (each "Off" leaves it
   to NeverSink, "Hide all" hides them), gear with quality, pinnacle keys,
@@ -530,17 +539,18 @@ once the next loading screen ends, while the game is in front, it types
 input the app sends the game besides the price check's copy keys; switch it
 off to reload by hand (pick the filter again in the Options).
 
-Unlike MrW Overlay's, the prices come only from poe.ninja (the app's own
-answers, kept an hour), the trade site isn't searched for exceptional bases
-(it would spend the quota price checks need), and there are no colour or
-sound pickers yet. NeverSink's file is fetched from GitHub at most every 6
+Unlike MrW Overlay's, currency and unique prices come only from poe.ninja
+(the app's own answers, kept an hour), and there are no colour or sound
+pickers yet. NeverSink's file is fetched from GitHub at most every 6
 hours (an unchanged one costs a small "not modified" answer), and kept, so
 an update still works if GitHub doesn't answer. Before the file is written,
 every item and class name in the app's rules is checked against NeverSink's
 own (the game refuses a whole filter that names an item it doesn't know),
 and any it wouldn't know is left out and named in the window. The settings
 are kept in `loot_filter.json` beside the config; `poe2-pricer loot-filter`
-writes the filter once from the command line (`--out` to write elsewhere).
+writes the filter once from the command line (`--out` to write elsewhere;
+`--scan-bases` runs the app's own valuable-base scan first, in the
+foreground).
 
 ### Live search alerts
 
@@ -1374,7 +1384,7 @@ poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` rea
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
 poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
-poe2-pricer loot-filter                 # write the loot filter once, as its window sets it (--out elsewhere)
+poe2-pricer loot-filter                 # write the loot filter once, as its window sets it (--out elsewhere, --scan-bases)
 poe2-pricer backtest collect --out dir --categories weapon.dagger  # sample real rare listings (slow: a search and a fetch a minute)
 poe2-pricer backtest run --sample dir   # replay checks against the sample, offline: scores and per-mod evidence
 poe2-pricer icons                       # extract the currency icons, fonts and tooltip art from the game's files
@@ -1601,7 +1611,10 @@ The loot filter is built on
 (MIT, fetched at run time; a recorded copy for the tests is in
 `fixtures/neversink/` with its licence), and its price rules are ported from
 [MrW Overlay](https://github.com/kadircelebi/mrw-overlay-poe2)'s
-(MIT, Copyright (c) 2026 kadircelebi).
+(MIT, Copyright (c) 2026 kadircelebi). Valuable bases' prices are read from
+the scan MrW Overlay's servers publish
+([poe2-filtre-data](https://github.com/kadircelebi/poe2-filtre-data)'s `data`
+release), downloaded at run time, never part of this repository.
 
 The DPS numbers are [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)'s
 own calculation, run from the app's own copy of PoB (fetched from PoB's

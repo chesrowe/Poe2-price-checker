@@ -70,6 +70,9 @@ pub struct LootFilterPrices {
     /// poe.ninja categories that couldn't be had (their items are left to
     /// NeverSink this time).
     pub missing: Vec<String>,
+    /// The Currency overview's rates (our exceptional-base scan converts
+    /// listings' prices with them).
+    pub rates: Rates,
 }
 
 /// What a check found.
@@ -621,6 +624,7 @@ impl Pricer {
             prices,
             league,
             missing,
+            rates,
         })
     }
 
