@@ -3764,6 +3764,163 @@ mod tests {
         );
     }
 
+    /// Radius jewels where they're worth most (Ches, 2026-12-19: "a big
+    /// deal for late game optimization"), on PoB's own source. A radius
+    /// jewel's worth is the passives around its socket, so the search
+    /// tries every socket the points can reach, not only the ones the tree
+    /// has, and moves the build's own radius jewels: here a spare one (in
+    /// the build's items, worn nowhere) with no socket allocated. Before,
+    /// the search tried jewels only in allocated sockets and never the
+    /// build's own, so this found nothing. The plan, replayed as edits,
+    /// gives the DPS the search says.
+    #[test]
+    #[ignore]
+    fn the_optimizer_puts_radius_jewels_in_sockets_it_reaches() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        // A Time-Lost jewel whose radius gives the small passives around
+        // it attack damage: worth something only where the tree has small
+        // passives near a socket.
+        let spark = Change::AddItem {
+                item: pricer_core::pob::NewItem::Text {
+                    item: "Rarity: RARE\nTest Spark\nTime-Lost Emerald\nRadius: Large\n\
+                           Small Passive Skills in Radius also grant 2% increased Attack Damage\n\
+                           Notable Passive Skills in Radius also grant 15% increased Attack Damage\n"
+                        .into(),
+                },
+                wear: false,
+                slot: None,
+                active: false,
+            };
+        calc.edit(&spark, None).unwrap();
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            anoints: false,
+            socketables: false,
+            flasks: false,
+            rares: false,
+            jewels: true,
+            passives: true,
+            points: 60,
+            respec: 0,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        let at = info
+            .moves
+            .iter()
+            .position(|m| m.kind == "jewel" && m.text.contains("in a new jewel socket"))
+            .expect("the jewel in a socket the search allocated");
+        let m = &info.moves[at];
+        assert!(
+            m.text.starts_with("Test Spark (from the build's items)"),
+            "{}",
+            m.text
+        );
+        let Change::Wear { slot, .. } = &m.change else {
+            panic!("{:?}", m.change)
+        };
+        // The socket's own row just before, an allocation of that node.
+        let node: u32 = slot.trim_start_matches("Jewel ").parse().unwrap();
+        let socket = &info.moves[at - 1];
+        assert!(
+            matches!(socket.change, Change::Alloc { node: n, .. } if n == node),
+            "{:?}",
+            socket.change
+        );
+        assert!(
+            socket.text.ends_with("for the jewel below"),
+            "{}",
+            socket.text
+        );
+        assert!(info.tree_alloc.contains(&node), "{:?}", info.tree_alloc);
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, None).unwrap());
+        }
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        let planned = last.unwrap().build.dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+
+        // Swapping passives with the jewel in: refunds and spending again,
+        // sockets and jewels among what's bought (a batch kept is worked
+        // out again row by row, one given up undone, jewels and all). The
+        // plan still gives what the search says.
+        let used = calc.optimize_facts(None).unwrap().used_points.unwrap();
+        let info = calc
+            .optimize(
+                &OptimizeRequest {
+                    points: 0,
+                    respec: used.min(30),
+                    ..ask.clone()
+                },
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, None).unwrap());
+        }
+        if let Some(last) = last {
+            let after = info.after.as_ref().unwrap().dps.unwrap();
+            let planned = last.build.dps.unwrap();
+            assert!(
+                (planned - after).abs() < 1e-6 * after,
+                "{planned} vs {after}"
+            );
+        }
+
+        // A socket the tree has, empty: the spare jewel goes in it without
+        // spending points (jewels asked, passives not), and moves on to a
+        // better socket the tree has when one is allocated empty.
+        calc.load(&build).unwrap();
+        calc.edit(&spark, None).unwrap();
+        calc.edit(
+            &Change::Alloc {
+                node: 60735,
+                attribute: None,
+            },
+            None,
+        )
+        .unwrap();
+        // PoB's uniques kept out (a budget, and no prices: none is tried),
+        // so the socket is left for the build's own jewel.
+        let only_jewels = OptimizeRequest {
+            passives: false,
+            points: 0,
+            slot_budgets: [("Jewels".to_string(), 1.0)].into_iter().collect(),
+            ..ask.clone()
+        };
+        let info = calc.optimize(&only_jewels, None, &mut |_| {}).unwrap();
+        println!("{:#?} {:?}", info.moves, info.notes);
+        let m = info
+            .moves
+            .iter()
+            .find(|m| m.text.starts_with("Test Spark"))
+            .expect("the spare jewel put in");
+        assert_eq!(
+            m.text,
+            "Test Spark (from the build's items) in the jewel socket 60735"
+        );
+        for change in info.changes() {
+            calc.edit(&change, None).unwrap();
+        }
+    }
+
     /// The optimizer aiming at the skill rotation's DPS, on PoB's own
     /// source: it starts from the rotation's own number (as the Skill
     /// rotation window works it out), and its changes, made in the build,

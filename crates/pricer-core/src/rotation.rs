@@ -2313,6 +2313,27 @@ impl Play<'_> {
         }
     }
 
+    /// A melee use spends one Empowered attack of each Ambush trigger
+    /// that has some left, and its burst is used now. Called by a use that
+    /// turns poison Necrotic before the turn (see [`Play::use_step`]); the
+    /// rest spend theirs in [`Play::trigger`]. The ambushing use itself
+    /// isn't Empowered: it sets the count, in [`Play::trigger`].
+    fn fire_empowered(&mut self, n: &StepNumbers) {
+        if !n.melee {
+            return;
+        }
+        let mut fire = Vec::new();
+        for (k, t) in self.triggered.iter().enumerate() {
+            if matches!(t.kind, TriggerKind::AfterAmbush { .. }) && self.empowered[k] > 0 {
+                self.empowered[k] -= 1;
+                fire.push(t.step);
+            }
+        }
+        for step in fire {
+            self.use_step(step);
+        }
+    }
+
     /// What a use of step `i` triggers, used at once: Empowered attacks
     /// after an Ambush, hits when a cooldown is up, a gas cloud's uses, a
     /// serpent lured by the `turned` Necrotic Poison damage. `empowered`:
