@@ -5384,6 +5384,9 @@ rotation_numbers_of = function(env, out)
 		facts.hit = num(out.TotalDPS) / speed
 	end
 	facts.mana_cost = num(out.ManaCost)
+	-- An attack that doesn't break Stealth (Ethereal Knives from Stealth):
+	-- the rotation keeps Shroud's Stealth past it.
+	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
 	-- A projectile attack's hits count for "Hit with a Projectile Attack
@@ -5466,6 +5469,56 @@ rotation_numbers_of = function(env, out)
 		local share = mods:Sum("BASE", cfg, "SerpentAilmentThresholdPercent")
 		local threshold = num(out.EnemyAilmentThreshold)
 		if share > 0 and threshold then facts.serpent_threshold = share / 100 * threshold end
+	end)
+	-- Impale (patches/impale.lua; PoB-PoE2 has none of its own). A skill
+	-- that Impales: each hit that lands Impales the "X times" its gem
+	-- says, or by its chance to Impale (the tree's), whichever is more;
+	-- each stores 30% of the hit's physical damage before mitigation
+	-- (PoB's own average, crits counted) times the Impale magnitude
+	-- (ImpaleEffect: the gem's "more", the build's "increased"). A
+	-- projectile skill that can shotgun (Ethereal Knives' fan) lands that
+	-- on one enemy for every projectile that hits it: all of them unless
+	-- the Configuration says fewer; its hit damage counts each too. A
+	-- stat set that "does not Hit" (the Stealth throw) deals no hit
+	-- damage, but Impales as though it hit. Any other attack hit
+	-- Extracts Impales (rotation.rs).
+	pcall(function()
+		local no_hit = mods:Flag(cfg, "NoHitDamage")
+		local shotgun = 1
+		if mods:Flag(cfg, "ProjectilesCanShotgun") then
+			-- PoB-PoE2 0.26 leaves this attack's ProjectileCount out of the
+			-- outputs the driver is given (neither the whole's nor either
+			-- hand's has it: checked on Ches's PC, 2026-12-19, where the fan
+			-- counted one knife), so it is worked out as CalcOffence does it
+			-- (ProjectileCount BASE x MORE; the gem's base_number_of_projectiles
+			-- maps to BASE, less 1). An output that does have it, in a later
+			-- PoB, is taken if it is more.
+			local worked = mods:Sum("BASE", cfg, "ProjectileCount") * mods:More(cfg, "ProjectileCount")
+			local hands = math.max(num(out.ProjectileCount) or 0,
+				num(out.MainHand and out.MainHand.ProjectileCount) or 0,
+				num(out.OffHand and out.OffHand.ProjectileCount) or 0,
+				num(worked) or 0)
+			if hands <= 0 then hands = nil end
+			shotgun = mods:Override(cfg, "ImpaleProjectilesOnTarget") or hands or 1
+			shotgun = math.max(shotgun, 1)
+			if facts.hit then facts.hit = facts.hit * shotgun end
+		end
+		if no_hit then facts.hit = 0 end
+		local times = mods:Sum("BASE", cfg, "ImpaleTimesOnHit")
+		local chance = math.min(mods:Sum("BASE", cfg, "ImpaleChance"), 100) / 100
+		local per_hit = math.max(times, chance)
+		local phys = num(out.PhysicalStoredCombinedAvg)
+		if per_hit > 0 and phys and phys > 0 then
+			local landed = (num(out.HitChance) or 100) / 100
+			facts.impales = {
+				per_use = per_hit * shotgun * landed,
+				magnitude = 0.3 * phys * calcLib.mod(mods, cfg, "ImpaleEffect"),
+				spectral = mods:Flag(cfg, "SpectralImpale") or false,
+			}
+		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
+			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit] then
+			facts.attack_hit = true
+		end
 	end)
 	-- Glory (patches/glory.lua): what the skill needs and builds, and what
 	-- one use does that builds Glory, for the rotation to play out.

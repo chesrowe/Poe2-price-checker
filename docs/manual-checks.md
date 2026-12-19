@@ -1081,6 +1081,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       by PoB's table), and how many of a pack it reaches. The Virulent
       Burst row has 4 uses after an Ambush with Viper Strike at gem level
       10 to 19 (the 4 shown over the skill in game).
+- [ ] Impale (2026-12-19): not yet checked against the game: how many
+      of Ethereal Knives' fan hit one enemy, that each attack hit
+      Extracts one Impale, Spectral Impales' 60% explosion and the 20%
+      poison eruption on the pack, and how long an Impale lasts (taken
+      as until Extracted).
 - [ ] On your own character with a rotation kept: the Skills window's
       support list offers "Skill rotation DPS" under "Rank by" for a skill
       the rotation uses, and its order matches `poe2-pricer gems --by
