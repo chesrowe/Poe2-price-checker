@@ -79,6 +79,34 @@ impl Search {
         Some(Row { response, picked })
     }
 
+    /// A row that may be greyed out: `why_not` is the reason it can't be
+    /// picked (shown on hover), or `None` when it can. A greyed row is
+    /// never picked, by a click or by Enter (Enter goes on to the next row
+    /// that can be): a limited jewel or socketable past its limit
+    /// (Ches, 2026-12-19) mustn't be picked by pressing Enter in the box.
+    pub fn row_unless(
+        &self,
+        ui: &mut Ui,
+        selected: bool,
+        text: impl Into<WidgetText>,
+        why_not: Option<&str>,
+    ) -> Option<Row> {
+        let text = text.into();
+        if !self.shows(text.text()) {
+            return None;
+        }
+        let response = ui.add_enabled(why_not.is_none(), egui::Button::selectable(selected, text));
+        let Some(why) = why_not else {
+            let picked = self.pick(&response);
+            return Some(Row { response, picked });
+        };
+        let response = response.on_disabled_hover_text(why);
+        Some(Row {
+            response,
+            picked: false,
+        })
+    }
+
     /// As [`Ui::selectable_value`]: a row that sets `current` to `value`
     /// when picked. Hidden rows return `None`.
     pub fn value<V: PartialEq>(

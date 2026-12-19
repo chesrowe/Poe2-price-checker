@@ -287,6 +287,7 @@ impl Items {
                 id,
                 TraderAsk::ItemRunes {
                     item: ed.text.trim().to_owned(),
+                    id: Some(ed.id),
                 },
             ));
             self.asking_runes = Some((id, ed.id));
@@ -1492,15 +1493,26 @@ fn sockets(ui: &mut Ui, ed: &mut Editor) -> bool {
                         if !search.shows(&words) {
                             continue;
                         }
-                        let row =
-                            ui.selectable_label(r.name == *name, &r.label)
-                                .on_hover_ui(|ui| {
-                                    ui.label(RichText::new(&r.name).strong());
-                                    for line in &r.lines {
-                                        ui.label(line);
-                                    }
-                                });
-                        if search.pick(&row) && r.name != *name {
+                        let full = limit_reached(runes, &current, i, r);
+                        let enabled = r.name == *name || !full;
+                        let row = ui
+                            .add_enabled(
+                                enabled,
+                                egui::Button::selectable(r.name == *name, &r.label),
+                            )
+                            .on_hover_ui(|ui| {
+                                ui.label(RichText::new(&r.name).strong());
+                                if r.limit.is_some() {
+                                    ui.label(RichText::new(limit_text(r)).color(MUTED));
+                                }
+                                for line in &r.lines {
+                                    ui.label(line);
+                                }
+                            })
+                            .on_disabled_hover_text(limit_text(r));
+                        // A greyed row isn't offered to Enter either
+                        // (`pick` is what hands it the first Enter).
+                        if enabled && search.pick(&row) && r.name != *name {
                             current[i] = r.name.clone();
                             changed = true;
                         }
@@ -1513,6 +1525,48 @@ fn sockets(ui: &mut Ui, ed: &mut Editor) -> bool {
         ed.text = pricer_core::pob_items::set_sockets(&ed.text, &current);
     }
     changed
+}
+
+/// A limited socketable's limit as the game words it ("Limited to 1 per
+/// character", "Limited to 1 Ancient Augment per character"): PoB's count
+/// (`r.limit`) with the wording pricer-core gives its own copy of the
+/// same data, or plainly when that copy doesn't know it (a newer PoB).
+fn limit_text(r: &pricer_core::pob_items::Rune) -> String {
+    match pricer_core::socketables::limit(&r.name) {
+        Some(l) if Some(l.most) == r.limit => l.text(),
+        _ => format!("Limited to {} per character", r.limit.unwrap_or(1)),
+    }
+}
+
+/// Whether socketable `r` can't go in socket `at` of the item being edited
+/// because its limit is reached: the game's "Limited to: 1" counts
+/// across everything the character wears (not per item), so it's what the
+/// build's other worn items hold (`elsewhere`, from PoB) plus the item's
+/// own other sockets as edited so far. The one in `at` itself doesn't
+/// count: it would be replaced. Socketables sharing a limit (PoB's
+/// `limitId`, e.g. every Ancient Augment) count together.
+fn limit_reached(
+    runes: &ItemRunes,
+    current: &[String],
+    at: usize,
+    r: &pricer_core::pob_items::Rune,
+) -> bool {
+    let (Some(key), Some(limit)) = (&r.limit_key, r.limit) else {
+        return false;
+    };
+    let key_of = |name: &str| {
+        runes
+            .runes
+            .iter()
+            .find(|o| o.name == name)
+            .and_then(|o| o.limit_key.as_ref())
+    };
+    let here = current
+        .iter()
+        .enumerate()
+        .filter(|(j, n)| *j != at && key_of(n) == Some(key))
+        .count() as u32;
+    r.elsewhere.unwrap_or(0) + here >= limit
 }
 
 /// A slider per line with a roll range (PoB's range sliders): where in its

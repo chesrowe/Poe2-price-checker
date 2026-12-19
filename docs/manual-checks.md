@@ -808,6 +808,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       (fetched 2026-12-15); a value 1.0 changed would leave its line
       "no socketable adds this". Needs a person (or copies of real items).
 
+- [ ] In game: a socketable marked "Limited to: 1" (Panther Idol) can't
+      be socketed while one is already worn in another item, as the app
+      assumes (one per character, not per item; guides and PoB say so, not
+      yet seen in game). The optimizer (PoB-source test
+      `the_optimizer_keeps_socketables_to_their_limits`), the Items
+      window's socket picker and the crafting simulator keep to it.
+- [ ] The tree window's jewel picker greys out a second Timeless jewel
+      ("Limited to: 1 Historic") and a fourth Grand Spectrum, with the
+      reason on hover (PoB-source test `the_trees_jewels_say_their_limits`;
+      the greying itself not yet in a harness script).
+
 ### The crafting simulator
 
 - [ ] (Harness, `craft_base`) The window opened with no item finds Iron
@@ -1120,6 +1131,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the rotation uses, and its order matches `poe2-pricer gems --by
       RotationDPS`.
 
+### `compare` (command line, for agents)
+
+- [x] (Linux, a clone of PoB's source, 2026-12-19) Ignored test
+      `variants_on_a_copy_of_pobs_source_leave_nothing_behind`: a variant's
+      edits show, the next starts from the base, nothing is written (build,
+      plan, backup). By hand: a plan on the build is included (and left as
+      it was), `--saved` leaves it out, `--variants -` reads stdin.
+- [ ] On Ches's PC, his build: a variant's rotation DPS matches what
+      `pob-edit` on a copy, then `rotation` on that copy, gave before.
+
 ### Configuration window (PoB's Configuration tab)
 
 - [ ] (Harness, `pob_config`) On the fixture build with a plan open:
@@ -1363,6 +1384,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       run out sooner" ticked the after is no shorter than the before.
 - [ ] (Harness, `optimizer`) "Show on tree" shows the search's tree in the
       passive tree window; "Back to your build" shows the build's again.
+- [ ] (Harness, `optimizer_weapon_sets`) "Weapon set 2 too" shows set 2's
+      goal, skill and the share slider; a search reports each change for
+      both sets and set 2's numbers on their own line. Needs PoB.
+- [ ] On your own character with "Weapon set 2 too" (set 1 your mapping
+      skill, set 2 your boss skill): passives marked "(weapon set 1)" or
+      "(weapon set 2)" after "Put in plan" show in PoB's tree in that set's
+      colour, and the points PoB counts aren't over what you have. Swap
+      weapons in game after making the changes: each set's DPS matches
+      what the optimizer said for it.
 - [ ] On your own character: after a search with refunds, "Show on tree"
       rings the passives to take in green and to refund in red, matching
       the moves listed; clicking a passive there changes nothing. Put it

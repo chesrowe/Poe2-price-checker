@@ -261,6 +261,8 @@ pub struct Calc {
     edits: Edits,
     /// The patches turned off when it started.
     patches_off: String,
+    /// Edits are never kept as a plan on disk ([`Calc::scratch`]).
+    scratch: bool,
 }
 
 impl Calc {
@@ -345,6 +347,7 @@ impl Calc {
             pob_dir: std::fs::canonicalize(pob_dir).unwrap_or_else(|_| pob_dir.to_owned()),
             edits: Edits::default(),
             patches_off: patches_off.clone(),
+            scratch: false,
         };
         calc.answer(START_TIMEOUT)
             .context("Path of Building didn't start")?;
@@ -769,8 +772,14 @@ impl Calc {
     }
 
     /// What PoB lets go in the item's sockets, and how many it can have.
-    pub fn item_runes(&mut self, item: &str) -> Result<ItemRunes> {
-        let v = self.ask(json!({ "op": "item_runes", "item": item }), COMPARE_TIMEOUT)?;
+    /// `id`: the build's item being edited, if it is one, whose own
+    /// sockets aren't counted among the limited socketables worn
+    /// elsewhere (the caller counts them as it changes them).
+    pub fn item_runes(&mut self, item: &str, id: Option<u32>) -> Result<ItemRunes> {
+        let v = self.ask(
+            json!({ "op": "item_runes", "item": item, "id": id }),
+            COMPARE_TIMEOUT,
+        )?;
         serde_json::from_value(v).context("PoB's runes for the item")
     }
 
@@ -1308,6 +1317,44 @@ impl Calc {
             .context("PoB wrote no build")
     }
 
+    /// From now on, edits live only in PoB's memory: none is kept as a
+    /// plan on disk (`plans/`), so nothing the overlay or a later run sees
+    /// changes. For `compare`, which edits scratch copies of a build:
+    /// without this, each edit would leave a plan keyed by the scratch
+    /// file's path in the cache, never cleaned up.
+    pub fn scratch(&mut self) {
+        self.scratch = true;
+    }
+
+    /// Loads the build file afresh, dropping the edits held in memory (a
+    /// plan kept on disk for it still comes back, as with [`Calc::load`]).
+    /// `compare` starts each variant this way, from the same base.
+    pub fn reload(&mut self, path: &Path) -> Result<&CalcBuild> {
+        self.loaded = None;
+        self.build = None;
+        self.edits = Edits::default();
+        self.load(path)
+    }
+
+    /// PoB's raw output numbers (`mainOutput`) by key for the skill `main`
+    /// (`None`: the build's own main skill), with the build's facts; `all`
+    /// adds every top-level number and flag. Keys PoB lacks are left out.
+    pub fn output(
+        &mut self,
+        keys: &[String],
+        all: bool,
+        main: Option<SkillAt>,
+    ) -> Result<(CalcBuild, std::collections::BTreeMap<String, Value>)> {
+        let mut request = json!({ "op": "output", "keys": keys, "all": all });
+        if let Some(at) = main {
+            request["main"] = json!(at);
+        }
+        let mut v = self.ask(request, COMPARE_TIMEOUT)?;
+        let values = serde_json::from_value(v["values"].take()).unwrap_or_default();
+        let build = serde_json::from_value(v).context("PoB's output answer")?;
+        Ok((build, values))
+    }
+
     /// The edits held in PoB's copy of the loaded build.
     pub fn edits(&self) -> Edits {
         self.edits
@@ -1398,6 +1445,9 @@ impl Calc {
     /// Keeps the loaded build's plan (PoB's text of it as edited) for the
     /// next time `path` is loaded.
     fn keep_plan(&mut self, path: &Path) -> Result<()> {
+        if self.scratch {
+            return Ok(());
+        }
         let v = self.ask(
             json!({ "op": "save", "name": "plan", "plan": true }),
             LOAD_TIMEOUT,
@@ -1728,7 +1778,7 @@ fn run_trader(
             .new_item_tooltip(item, main)
             .map(TraderAnswer::NewItemTooltip),
         TraderAsk::ItemMods { item } => c.item_mods(item).map(TraderAnswer::ItemMods),
-        TraderAsk::ItemRunes { item } => c.item_runes(item).map(TraderAnswer::ItemRunes),
+        TraderAsk::ItemRunes { item, id } => c.item_runes(item, *id).map(TraderAnswer::ItemRunes),
         TraderAsk::RewriteItem { item } => c.item_text(item).map(TraderAnswer::ItemText),
         TraderAsk::ItemAnoints { item } => c.item_anoints(item).map(TraderAnswer::ItemAnoints),
         TraderAsk::AnointItem { item, notable } => c
@@ -1949,6 +1999,12 @@ impl OptimizeRun {
                     let mut calc = Calc::start(&pob, &dir)?;
                     let loaded = calc.load(&build)?.clone();
                     let main = loaded.skill_named(&skill);
+                    // Weapon set 2's skill, found by name in the build as
+                    // loaded (the window keeps it by name, as the main one).
+                    let mut ask = ask;
+                    if let Some(sets) = ask.weapon_sets.as_mut() {
+                        sets.main = Some(crate::optimize::set2_skill(&loaded, &sets.skill)?);
+                    }
                     calc.optimize_with(
                         &ask,
                         main,
@@ -2062,9 +2118,11 @@ pub enum TraderAsk {
     ItemMods {
         item: String,
     },
-    /// What PoB lets go in the item's sockets.
+    /// What PoB lets go in the item's sockets; `id` the build's item it
+    /// is (its own sockets not counted against socketables' limits).
     ItemRunes {
         item: String,
+        id: Option<u32>,
     },
     /// The item's text as PoB writes it again.
     RewriteItem {
@@ -2566,6 +2624,7 @@ mod tests {
             pob_dir: install.to_owned(),
             edits: Edits::default(),
             patches_off: String::new(),
+            scratch: false,
         }
     }
 
@@ -2710,6 +2769,156 @@ mod tests {
         assert_eq!(v["again"], true);
         assert_eq!(v["error"], "rate limited, try again in 30s");
         assert_eq!(kept.len(), 3);
+    }
+
+    /// Both weapon sets searched together (Ches, 2026-12-19: set 1 for
+    /// mapping, set 2 for single target), on a clone of PoB's source: each
+    /// set is worked out and reported, the weapon set point rule holds
+    /// (each set at most its cap; a set 1 passive and a set 2 one share a
+    /// point), the changes put in as edits give set 1's numbers, and the
+    /// build is left as it was. Run by hand (`cargo build`, then
+    /// `--ignored`, with `POE2_PRICER_POB_DIR`).
+    #[test]
+    #[ignore]
+    fn the_optimizer_over_both_weapon_sets() {
+        use pricer_core::optimize::{OptimizeRequest, WeaponSets};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let calc_dir = cache.path().join("pob-calc");
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &calc_dir).unwrap();
+        let loaded = calc.load(&build).unwrap().clone();
+        let set1 = loaded.skill_named("Fragmentation Rounds");
+        let set2 = loaded.skill_named("High Velocity Rounds").unwrap();
+        let before = calc.optimize_facts(set1).unwrap();
+        let ask = OptimizeRequest {
+            points: 6,
+            respec: 4,
+            rares: false,
+            weapon_sets: Some(WeaponSets {
+                skill: "High Velocity Rounds".into(),
+                main: Some(set2),
+                goal: "damage".into(),
+                weight: 0.5,
+            }),
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, set1, &mut |_| {}).unwrap();
+        for m in &info.moves {
+            println!("{:<10} {:<60} {}", m.kind, m.text, m.gain);
+        }
+        for line in info.summary() {
+            println!("{line}");
+        }
+        let (b, a) = (info.before.clone().unwrap(), info.after.clone().unwrap());
+        let (b2, a2) = (b.set2.clone().unwrap(), a.set2.clone().unwrap());
+        assert!(b2.dps.unwrap() > 0.0, "set 2 has damage: {b2:?}");
+        let w = info.weapon_set2.clone().unwrap();
+        assert_eq!(w.goal.as_deref(), Some("damage"));
+        // Better overall: each set against its start, half each.
+        let gain = 0.5 * a.score / b.score + 0.5 * a2.score / b2.score;
+        assert!(gain > 1.0 + 1e-9, "{gain}");
+        // Each move says what it did for each set.
+        assert!(
+            info.moves
+                .iter()
+                .filter(|m| m.kind != "skill")
+                .all(|m| m.gain.starts_with("set 1 ")),
+            "{:?}",
+            info.moves
+        );
+        // The weapon set point rule.
+        let sets = info.tree_weapon_sets.clone().unwrap();
+        let n = |s: u8| sets.values().filter(|v| **v == s).count();
+        println!("set 1 passives {}, set 2 passives {}", n(1), n(2));
+        assert!(n(1) <= 24 && n(2) <= 24);
+        // Left as it was.
+        let again = calc.optimize_facts(set1).unwrap();
+        assert_eq!(again.build.dps, before.build.dps);
+        assert_eq!(again.spare_points, before.spare_points);
+        // Put in as edits: set 1's numbers as the search had them, and the
+        // set passives where it put them.
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, set1).unwrap());
+        }
+        let planned = last.unwrap().build.dps.unwrap();
+        let after = a.dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+        let tree = calc.tree_alloc(None).unwrap();
+        assert_eq!(tree.weapon_sets, sets);
+        drop(calc);
+        // Sets that want different passives (set 2 told by Evasion): each
+        // set gets its own, a set 1 passive and a set 2 one sharing a
+        // point, rather than shared passives half of which do nothing
+        // for one set.
+        let mut calc = Calc::start(&pob, &calc_dir).unwrap();
+        calc.load(&build).unwrap();
+        let start = calc.tree_alloc(None).unwrap().alloc.len();
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 4,
+            respec: 0,
+            keep: 0.0,
+            weapon_sets: Some(WeaponSets {
+                skill: "High Velocity Rounds".into(),
+                main: Some(set2),
+                goal: "Evasion".into(),
+                weight: 0.5,
+            }),
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, set1, &mut |_| {}).unwrap();
+        for n in &info.notes {
+            println!("{n}");
+        }
+        for m in &info.moves {
+            println!("{:<10} {:<60} {}", m.kind, m.text, m.gain);
+        }
+        for line in info.summary() {
+            println!("{line}");
+        }
+        let sets = info.tree_weapon_sets.clone().unwrap();
+        let n = |s: u8| sets.values().filter(|v| **v == s).count();
+        println!("set 1 passives {}, set 2 passives {}", n(1), n(2));
+        assert!(n(1) > 0 && n(2) > 0, "{sets:?}");
+        // No more points spent than it had: shared passives, plus the
+        // bigger set's count.
+        let shared = info.tree_alloc.len() - sets.len();
+        let spent = shared + n(1).max(n(2));
+        assert!(spent <= start + 4, "{spent} of {start} + 4");
+        let moved = info.moves.iter().any(|m| {
+            matches!(
+                m.change,
+                pricer_core::pob::Change::Alloc {
+                    weapon_set: Some(_),
+                    ..
+                }
+            )
+        });
+        assert!(moved, "{:?}", info.moves);
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, set1).unwrap());
+        }
+        let planned = last.unwrap().build.dps.unwrap();
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        assert!(
+            (planned - after).abs() < 1e-6 * after,
+            "{planned} vs {after}"
+        );
+        assert_eq!(calc.tree_alloc(None).unwrap().weapon_sets, sets);
     }
 
     /// PoB's own source (a clone of its repository, `POE2_PRICER_POB_DIR`)
@@ -3928,6 +4137,7 @@ mod tests {
             &Change::Alloc {
                 node: 60735,
                 attribute: None,
+                weapon_set: None,
             },
             None,
         )
@@ -4202,6 +4412,7 @@ mod tests {
             &Change::Alloc {
                 node: 60735,
                 attribute: None,
+                weapon_set: None,
             },
             None,
         )
@@ -4228,6 +4439,174 @@ mod tests {
         for change in info.changes() {
             calc.edit(&change, None).unwrap();
         }
+    }
+
+    /// Socketables with a limit ("Limited to: 1": one per character, across
+    /// everything worn) kept to it by the optimizer, on PoB's own source.
+    /// Found by Ches (2026-12-19): before, the fixture's crossbow got
+    /// Farrul's Rune of the Hunt (limited to 1) in both its sockets. What
+    /// PoB's lists say of each one's limit, and how many the other worn
+    /// items hold, is checked too (the Items window's socket picker goes
+    /// by them).
+    #[test]
+    #[ignore]
+    fn the_optimizer_keeps_socketables_to_their_limits() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::Change;
+        use std::collections::BTreeMap;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        // The gloves' two sockets emptied: more places for a limited one.
+        let items = calc.items(None).unwrap();
+        let gloves = items.items.iter().find(|i| i.id == 11).unwrap();
+        let empty =
+            pricer_core::pob_items::set_sockets(&gloves.raw, &["None".into(), "None".into()]);
+        let empty = calc.item_text(&empty).unwrap();
+        calc.edit(
+            &Change::EditItem {
+                id: 11,
+                item: empty,
+            },
+            None,
+        )
+        .unwrap();
+        let only = OptimizeRequest {
+            gems: false,
+            items: false,
+            anoints: false,
+            passives: false,
+            jewels: false,
+            socketables: true,
+            flasks: false,
+            rares: false,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&only, None, &mut |_| {}).unwrap();
+        println!(
+            "{:#?}",
+            info.moves.iter().map(|m| &m.text).collect::<Vec<_>>()
+        );
+        assert!(!info.moves.is_empty(), "some socketable gains");
+        for change in info.changes() {
+            calc.edit(&change, None).unwrap();
+        }
+        // Every limited socketable worn, counted by what its limit counts.
+        let items = calc.items(None).unwrap();
+        let mut worn: BTreeMap<String, (u32, u32, Vec<String>)> = BTreeMap::new();
+        let mut limited = 0;
+        for slot in &items.slots {
+            let Some(item) = &slot.item else { continue };
+            if slot.slot.contains("Swap") {
+                continue;
+            }
+            let full = items.items.iter().find(|i| i.id == item.id).unwrap();
+            let runes = calc.item_runes(&full.raw, None).unwrap();
+            for name in pricer_core::pob_items::sockets(&full.raw) {
+                let Some(r) = runes.runes.iter().find(|r| r.name == name) else {
+                    continue;
+                };
+                if let (Some(key), Some(limit)) = (&r.limit_key, r.limit) {
+                    limited += 1;
+                    let e = worn.entry(key.clone()).or_insert((0, limit, Vec::new()));
+                    e.0 += 1;
+                    e.2.push(format!("{name} in {}", slot.slot));
+                }
+            }
+        }
+        println!("{worn:#?}");
+        assert!(limited > 0, "the test needs a limited one placed");
+        for (key, (n, limit, where_)) in &worn {
+            assert!(
+                n <= limit,
+                "{key}: {n} worn, limited to {limit}: {where_:?}"
+            );
+        }
+
+        // The Items window's list for the gloves: a limited one worn in
+        // another item says so (`elsewhere`), the gloves' own not counted.
+        let gloves = items.items.iter().find(|i| i.id == 11).unwrap();
+        let runes = calc.item_runes(&gloves.raw, Some(11)).unwrap();
+        for r in &runes.runes {
+            let Some(key) = &r.limit_key else {
+                assert_eq!(r.elsewhere, None, "{r:?}");
+                continue;
+            };
+            let in_gloves = pricer_core::pob_items::sockets(&gloves.raw)
+                .iter()
+                .filter(|n| {
+                    runes
+                        .runes
+                        .iter()
+                        .any(|o| &o.name == *n && o.limit_key.as_ref() == Some(key))
+                })
+                .count() as u32;
+            let total = worn.get(key).map_or(0, |w| w.0);
+            assert_eq!(r.elsewhere, Some(total - in_gloves), "{r:?}");
+        }
+    }
+
+    /// Jewels' "Limited to" reported with the tree's jewels, on PoB's own
+    /// source, so the tree window's socket picker can grey one out past
+    /// its limit (Ches, 2026-12-19): Timeless jewels share "Historic",
+    /// Grand Spectrum counts by name (3), a jewel without a limit has none.
+    #[test]
+    #[ignore]
+    fn the_trees_jewels_say_their_limits() {
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        calc.edit(
+            &Change::Alloc {
+                node: 60735,
+                attribute: None,
+                weapon_set: None,
+            },
+            None,
+        )
+        .unwrap();
+        for text in [
+            "Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nLimited to: 1 Historic\n\
+             Radius: Very Large\nPassives in radius are Conquered by the Kalguur\nHistoric\n",
+            "Rarity: UNIQUE\nGrand Spectrum\nRuby\nLimited to: 3\n\
+             2% increased Maximum Life per socketed Grand Spectrum\n",
+            "Rarity: RARE\nGlowing Eye\nRuby\n+10 to Strength\n",
+        ] {
+            calc.edit(
+                &Change::AddItem {
+                    item: NewItem::Text { item: text.into() },
+                    wear: false,
+                    slot: None,
+                    active: false,
+                },
+                None,
+            )
+            .unwrap();
+        }
+        let tree = calc.tree_alloc(None).unwrap();
+        let of = |name: &str| {
+            let j = tree
+                .jewels
+                .iter()
+                .find(|j| j.name.contains(name))
+                .unwrap_or_else(|| panic!("{name} in {:?}", tree.jewels));
+            (j.limit, j.limit_key.clone())
+        };
+        assert_eq!(of("Heroic Tragedy"), (Some(1), Some("Historic".into())));
+        assert_eq!(
+            of("Grand Spectrum"),
+            (Some(3), Some("Grand Spectrum".into()))
+        );
+        assert_eq!(of("Glowing Eye"), (None, None));
     }
 
     /// The optimizer aiming at the skill rotation's DPS, on PoB's own
@@ -4706,6 +5085,7 @@ mod tests {
         let alloc_want = pricer_core::pob::Change::Alloc {
             node: want.id,
             attribute: None,
+            weapon_set: None,
         };
         assert_eq!(first.change, alloc_want);
         for m in &info.moves {
@@ -5569,6 +5949,7 @@ mod tests {
             &Change::SetTree {
                 nodes: fewer.clone(),
                 chosen: Default::default(),
+                weapon_sets: None,
             },
             None,
         )
@@ -5995,7 +6376,7 @@ mod tests {
             "{plain:?}"
         );
         // Its sockets: what PoB lets go in them; one rune put in.
-        let runes = calc.item_runes(&added).unwrap();
+        let runes = calc.item_runes(&added, None).unwrap();
         assert!(runes.socket_limit > 0, "{runes:?}");
         let rune = runes.runes.first().expect("a rune for gloves");
         let socketed =
@@ -6153,6 +6534,7 @@ mod tests {
                 &Change::Alloc {
                     node: 55,
                     attribute: None,
+                    weapon_set: None,
                 },
                 None,
             )
@@ -6180,6 +6562,7 @@ mod tests {
             &Change::Alloc {
                 node: attr,
                 attribute: Some("Dexterity".into()),
+                weapon_set: None,
             },
             None,
         )
@@ -6195,6 +6578,7 @@ mod tests {
             &Change::Alloc {
                 node: attr,
                 attribute: Some("Intelligence".into()),
+                weapon_set: None,
             },
             None,
         )
@@ -6212,6 +6596,7 @@ mod tests {
             &Change::Alloc {
                 node: socket,
                 attribute: None,
+                weapon_set: None,
             },
             None,
         )
@@ -6467,6 +6852,7 @@ mod tests {
                 &Change::Alloc {
                     node,
                     attribute: None,
+                    weapon_set: None,
                 },
                 None,
             )

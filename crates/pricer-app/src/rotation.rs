@@ -126,53 +126,15 @@ pub fn run(req: Request) -> Result<()> {
         }
     };
     let mut rotation = rotation;
-    if req.filler.is_some() {
-        rotation.filler = req.filler.clone();
-        rotation.wait = false;
+    Overrides {
+        filler: req.filler.clone(),
+        filler_unpoisoned: req.filler_unpoisoned.clone(),
+        wait: req.wait,
+        pack: req.pack,
+        no_triggers: req.no_triggers,
+        serpent_targets: req.serpent_targets.clone(),
     }
-    if let Some(name) = &req.filler_unpoisoned {
-        rotation.filler_unpoisoned = (!name.eq_ignore_ascii_case("none")).then(|| name.clone());
-        rotation.wait = false;
-    }
-    if req.wait {
-        rotation.wait = true;
-    }
-    if req.no_triggers {
-        rotation.no_triggers = true;
-    }
-    if let Some(n) = req.pack {
-        if !(1..=pricer_core::rotation::PACK_MAX).contains(&n) {
-            anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
-        }
-        rotation.pack = n;
-    }
-    if let Some(n) = &req.serpent_targets {
-        rotation.serpent_targets = match n.trim() {
-            "all" | "pack" => 0,
-            n => n
-                .parse()
-                .ok()
-                .filter(|n| (1..=pricer_core::rotation::PACK_MAX).contains(n))
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "--serpent-targets: 1 to {} enemies, or all",
-                        pricer_core::rotation::PACK_MAX
-                    )
-                })?,
-        };
-    }
-    if let Some(name) = &rotation.filler
-        && !rotation.steps.iter().any(|s| s.skill == *name)
-    {
-        anyhow::bail!("the filler {name:?} isn't one of the rotation's steps");
-    }
-    if let Some(name) = &rotation.filler_unpoisoned
-        && !rotation.steps.iter().any(|s| s.skill == *name)
-    {
-        anyhow::bail!(
-            "the filler for an unpoisoned enemy {name:?} isn't one of the rotation's steps"
-        );
-    }
+    .apply(&mut rotation)?;
     let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let build = calc.load(&path)?.clone();
@@ -214,6 +176,76 @@ pub fn run(req: Request) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The command line's changes to a rotation's settings, shared by
+/// `rotation` and `compare` (which applies them to the kept rotation, or
+/// to the steps given, of each variant).
+#[derive(Debug, Clone, Default)]
+pub struct Overrides {
+    pub filler: Option<String>,
+    /// `none`: no filler for an unpoisoned enemy.
+    pub filler_unpoisoned: Option<String>,
+    pub wait: bool,
+    pub pack: Option<u32>,
+    pub no_triggers: bool,
+    /// A number, or `all`.
+    pub serpent_targets: Option<String>,
+}
+
+impl Overrides {
+    /// The settings put on `rotation`, checked (a filler must be one of
+    /// its steps, a pack 1 to PACK_MAX enemies).
+    pub fn apply(&self, rotation: &mut Rotation) -> Result<()> {
+        if self.filler.is_some() {
+            rotation.filler = self.filler.clone();
+            rotation.wait = false;
+        }
+        if let Some(name) = &self.filler_unpoisoned {
+            rotation.filler_unpoisoned = (!name.eq_ignore_ascii_case("none")).then(|| name.clone());
+            rotation.wait = false;
+        }
+        if self.wait {
+            rotation.wait = true;
+        }
+        if self.no_triggers {
+            rotation.no_triggers = true;
+        }
+        if let Some(n) = self.pack {
+            if !(1..=pricer_core::rotation::PACK_MAX).contains(&n) {
+                anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
+            }
+            rotation.pack = n;
+        }
+        if let Some(n) = &self.serpent_targets {
+            rotation.serpent_targets = match n.trim() {
+                "all" | "pack" => 0,
+                n => n
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=pricer_core::rotation::PACK_MAX).contains(n))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "--serpent-targets: 1 to {} enemies, or all",
+                            pricer_core::rotation::PACK_MAX
+                        )
+                    })?,
+            };
+        }
+        if let Some(name) = &rotation.filler
+            && !rotation.steps.iter().any(|s| s.skill == *name)
+        {
+            anyhow::bail!("the filler {name:?} isn't one of the rotation's steps");
+        }
+        if let Some(name) = &rotation.filler_unpoisoned
+            && !rotation.steps.iter().any(|s| s.skill == *name)
+        {
+            anyhow::bail!(
+                "the filler for an unpoisoned enemy {name:?} isn't one of the rotation's steps"
+            );
+        }
+        Ok(())
+    }
 }
 
 /// The rotation's outcome as text.

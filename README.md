@@ -236,8 +236,16 @@ them, each with poe.ninja's price of one (hover a name for what it does in
 that item). The game's copy names no socketable, only the lines they add
 (with the same stat from several summed into one), so they are worked out
 from those lines: the fewest socketables that add up to them exactly, the
-same one repeated before a mix ("likely" when another set fits as well).
-Those rune lines' filters start off, since the same socketables can be
+same one repeated before a mix ("likely" when another set fits as well),
+and never more of one than the game allows: most named runes, soul cores
+and idols say "Limited to: 1", which is per character (two Panther Idols
+can't be worn at all), and some share a limit ("1 Ancient Augment"); the
+list is Path of Building's (`data/pob/augment_limits.json`). The build
+optimizer, the Items window's socket picker and the crafting simulator
+keep to the same limits: one already worn elsewhere is greyed out, with
+the reason on hover. The tree window's jewel picker does the same for
+jewels "Limited to" a number (Grand Spectrum's 3; every Timeless jewel
+sharing "1 Historic"), which Path of Building would switch off. Those rune lines' filters start off, since the same socketables can be
 bought and socketed into any listing, and a weapon's physical DPS minimum
 leaves out their "increased Physical Damage" (a listing without them
 lacks it); a rune line no socketable explains is
@@ -943,6 +951,25 @@ the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--pack 5`; `--serpent-targets 3` (or `all`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
 
+**Comparing build variants (command line, for agents):** `poe2-pricer
+compare` works out the build and named variants of it side by side, each a
+list of `pob-edit` changes (and, if it needs one, its own rotation steps),
+each starting from the build as it is (its plan included; `--saved` leaves
+the plan out). PoB runs them on a scratch copy in a temporary folder, so
+the build, its plan, the kept rotations and the backups folder are never
+touched, and there's nothing to clean up. It prints PoB's stats (the
+headline DPS, Life, EnergyShield, TotalEHP; any of PoB's output keys with
+`--stat`, every one with `--all-stats`) and the rotation's DPS, single
+target and pack (`--pack 5`), with each variant's change against the base;
+`--json` for the same as JSON. For example: `poe2-pricer compare --pack 5
+--variant 'lvl50=[{"kind":"level","level":50}]' --variant
+'trap={"changes":[{"kind":"add_gem","group":0,"name":"Poison Trap"}],"steps":["Poison
+Trap","Viper Strike","Viper's Bite"]}'`, or `--variants variants.json` (`-`
+for standard input) with a list of `{"name", "changes", "steps", "filler",
+"filler_unpoisoned", "wait", "pack", "no_triggers", "serpent_targets"}`.
+A variant that fails (a change PoB refuses) says why; the rest still run,
+and the command exits 1.
+
 **Configuration (PoB's Configuration tab):** "Configuration (PoB)" in the
 menu button's list or the tray opens Path of Building's Configuration
 for the character you're playing: every option PoB shows for your build
@@ -1219,6 +1246,20 @@ the game's inventory does, on the game's own equipment panel: each item's
 picture in its slot, its sockets with their runes and soul cores, and the
 slots the search would change lit green with the new unique and what it
 gains (hover a slot for the item, its price and what it replaces).
+"Weapon set 2 too" searches both weapon sets together (set 1 for mapping,
+set 2 for single target, say): the goal above is weapon set 1's, and set 2
+gets its own goal and skill, with a slider for how much each set counts.
+Each set is measured against where it starts, so a 20% gain counts the
+same in either. Set 2's weapons are judged on set 2 (the set-up lists set
+2's main and off hand beside the inventory, each with its own budget, else
+set 1's weapon's), armour and jewellery must serve both, and the guards
+(resistances, attributes, speed, mana, EHP) hold in both sets. A passive
+can go to one set when that's worth more: a set 1 passive and a set 2 one
+share a point (up to 24 each, as in game), so two sets that want different
+passives get each its own for one point. Each change says what it did for
+each set ("set 1 +4.2%, set 2 ±0"), and set 2's numbers have a line of
+their own. Kept for each build. The skill picked for set 2 is turned on
+for set 2 in the plan if the build has it off there.
 Optional
 hotkey: `optimizer_hotkey`.
 
@@ -1481,6 +1522,7 @@ poe2-pricer optimize --slot-kind "Weapon 1=Dagger" --slot-kind "Weapon 2=any"  #
 poe2-pricer optimize --goal PoisonDPS --survival 1.5  # 1% more EHP worth 1.5% more Poison DPS
 poe2-pricer optimize --goal PoisonDPS --long     # the long search: runs until stopped, resumes where it was
 poe2-pricer optimize --long --status             # where every long search is, its best finds and tally
+poe2-pricer optimize --set2-skill "Viper Strike" --set2-goal PoisonDPS --set1-weight 40  # both weapon sets: set 2 told by its own skill and goal
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)

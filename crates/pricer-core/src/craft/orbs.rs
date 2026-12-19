@@ -286,7 +286,32 @@ impl CraftItem {
             return Some(format!("{name} isn't a socketable"));
         };
         let fits = self.sockets.category.as_deref().is_some_and(|c| s.fits(c));
-        (!fits).then(|| format!("{name} does nothing in this item"))
+        if !fits {
+            return Some(format!("{name} does nothing in this item"));
+        }
+        // "Limited to: 1" is per character, across everything worn, so
+        // one item can't hold more either (Ches, 2026-12-19). What's in
+        // socket `i` doesn't count: it would be destroyed.
+        let limit = crate::socketables::limit(name)?;
+        let here = self
+            .sockets
+            .filled
+            .iter()
+            .enumerate()
+            .filter(|(j, n)| {
+                *j != i
+                    && n.as_deref()
+                        .and_then(crate::socketables::limit)
+                        .is_some_and(|l| l.key == limit.key)
+            })
+            .count() as u32;
+        (here >= limit.most).then(|| {
+            let what = if limit.most == 1 { "one" } else { "that many" };
+            format!(
+                "{name} is {}, and this item has {what} already",
+                limit.text().replacen("Limited", "limited", 1)
+            )
+        })
     }
 
     /// Puts `name` into socket `i`; what was there is gone (the game

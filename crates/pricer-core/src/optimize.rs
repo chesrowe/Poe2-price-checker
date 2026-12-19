@@ -176,6 +176,66 @@ pub struct OptimizeRequest {
     /// the build in the Skill rotation window).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<crate::rotation::Rotation>,
+    /// Both weapon sets searched together (Ches, 2026-12-19: "set one for
+    /// mapping, set two for single target"): weapon set 1 is told by
+    /// `goal` and the main skill, set 2 by these. None: set 1 alone, as
+    /// before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon_sets: Option<WeaponSets>,
+}
+
+/// Weapon set 2's side of a search over both weapon sets.
+///
+/// Each try is worked out by PoB as each set (its weapons, its main
+/// skill, the passives allocated to it) and scored as each set's goal
+/// against where that set started, the two added by their weights: a 20%
+/// gain counts the same in either set. Set 2's weapons count for set 2
+/// only, armour and jewellery for both, and a passive may go to one set
+/// when that's worth more (the game's weapon set points: a set 1 passive
+/// and a set 2 passive share a point). The guards (resistances,
+/// attributes, speed, mana, EHP) hold in both sets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WeaponSets {
+    /// Set 2's skill, by its name in the build's skill list.
+    pub skill: String,
+    /// Where that skill sits in the build: filled in by whoever loaded
+    /// the build (the helper is asked by place, as for the main skill).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main: Option<crate::pob::SkillAt>,
+    /// Set 2's goal: `damage` or one of PoB's power stats (`PoisonDPS`).
+    /// Not the skill rotation, which is kept for the main skill.
+    #[serde(default = "damage_goal")]
+    pub goal: String,
+    /// How much set 1 counts, from 0 to 1; set 2 counts the rest.
+    #[serde(default = "half")]
+    pub weight: f64,
+}
+
+fn damage_goal() -> String {
+    "damage".into()
+}
+
+fn half() -> f64 {
+    0.5
+}
+
+impl Default for WeaponSets {
+    fn default() -> WeaponSets {
+        WeaponSets {
+            skill: String::new(),
+            main: None,
+            goal: damage_goal(),
+            weight: half(),
+        }
+    }
+}
+
+impl WeaponSets {
+    /// Set 1's share as a whole percentage, and set 2's (`60`, `40`).
+    pub fn shares(&self) -> (u32, u32) {
+        let one = (self.weight.clamp(0.0, 1.0) * 100.0).round() as u32;
+        (one, 100 - one)
+    }
 }
 
 /// Where the optimizer's rares come from.
@@ -238,6 +298,7 @@ impl Default for OptimizeRequest {
             survival: 0.0,
             always: Vec::new(),
             rotation: None,
+            weapon_sets: None,
         }
     }
 }
@@ -376,8 +437,32 @@ pub struct OptimizeInfo {
     /// What its attribute passives give at the end, by node id.
     #[serde(default)]
     pub tree_chosen: BTreeMap<String, String>,
+    /// The passives allocated to one weapon set at the end (1 or 2), by
+    /// node id; the rest are shared. None from a helper that didn't say
+    /// (then the plan leaves the build's own sets alone).
+    #[serde(default)]
+    pub tree_weapon_sets: Option<BTreeMap<String, u8>>,
+    /// What weapon set 2 was searched for, when both were.
+    #[serde(default)]
+    pub weapon_set2: Option<WeaponSet2>,
     #[serde(flatten)]
     pub build: CalcBuild,
+}
+
+/// What weapon set 2 was searched for, as the helper says it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WeaponSet2 {
+    /// Its skill, as PoB names it.
+    #[serde(default)]
+    pub skill: Option<String>,
+    #[serde(default)]
+    pub goal: Option<String>,
+    /// The damage number set 2's skill is told by (`CombinedDPS`...).
+    #[serde(default)]
+    pub dps_stat: Option<String>,
+    /// How much set 1 counted (0 to 1).
+    #[serde(default)]
+    pub weight: Option<f64>,
 }
 
 /// A passive that can be asked for ([`OptimizeRequest::always`]).
@@ -589,6 +674,11 @@ pub struct Numbers {
     /// How long the mana lasts attacking nonstop (none: it keeps up).
     #[serde(default)]
     pub mana_seconds: Option<f64>,
+    /// Weapon set 2's numbers, when both sets were searched: its goal's
+    /// value, its skill's damage, and its defences (its weapons give
+    /// their own resistances).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set2: Option<Box<Numbers>>,
 }
 
 impl Numbers {
@@ -819,6 +909,8 @@ impl Move {
             "socket" => "Socketable",
             "flask" => "Flask or charm",
             "respec" => "Refund",
+            // Set 2's skill turned on for set 2 (both weapon sets).
+            "skill" => "Skill",
             _ => "Passive",
         }
     }
@@ -934,6 +1026,39 @@ impl OptimizeInfo {
         };
         if let (Some(mb), Some(ma)) = (b.mana_text(), a.mana_text()) {
             lines.push(format!("Mana attacking nonstop: {mb}, then {ma}"));
+        }
+        // Both weapon sets: each set's own lines, named (set 2's goal,
+        // its skill's damage, its EHP: its weapons give their own).
+        if let (Some(b2), Some(a2)) = (&b.set2, &a.set2) {
+            for line in &mut lines {
+                *line = format!("Set 1: {line}");
+            }
+            let goal2 = self
+                .weapon_set2
+                .as_ref()
+                .and_then(|w| w.goal.as_deref())
+                .unwrap_or("damage");
+            if goal2 != "damage" {
+                lines.push(format!(
+                    "Set 2: {} {} to {}{}",
+                    self.goal_label(goal2),
+                    dps_number(b2.score),
+                    dps_number(a2.score),
+                    pct(b2.score, a2.score)
+                ));
+            }
+            lines.push(format!(
+                "Set 2: Damage {} to {}{}",
+                dps_number(dps(b2)),
+                dps_number(dps(a2)),
+                pct(dps(b2), dps(a2))
+            ));
+            lines.push(format!(
+                "Set 2: EHP {} to {}{}",
+                thousands(ehp(b2)),
+                thousands(ehp(a2)),
+                pct(ehp(b2), ehp(a2))
+            ));
         }
         lines
     }
@@ -1059,6 +1184,7 @@ impl OptimizeInfo {
         let mut out = vec![Change::SetTree {
             nodes: self.tree_alloc.clone(),
             chosen: self.tree_chosen.clone(),
+            weapon_sets: self.tree_weapon_sets.clone(),
         }];
         out.extend(
             self.moves
@@ -1140,7 +1266,8 @@ mod tests {
                 Change::Dealloc { node: 7 },
                 Change::Alloc {
                     node: 42,
-                    attribute: None
+                    attribute: None,
+                    weapon_set: None
                 },
             ]
         );
@@ -1216,10 +1343,12 @@ mod tests {
                 mv(Change::Alloc {
                     node: 3,
                     attribute: None,
+                    weapon_set: None,
                 }),
                 mv(Change::Alloc {
                     node: 4,
                     attribute: None,
+                    weapon_set: None,
                 }),
             ],
             ..Default::default()
@@ -1230,6 +1359,7 @@ mod tests {
         info.moves.push(mv(Change::Alloc {
             node: 2,
             attribute: None,
+            weapon_set: None,
         }));
         assert!(info.undone(1) && info.undone(4));
         // Taken, refunded, taken: the last stands.
@@ -1237,6 +1367,7 @@ mod tests {
         info.moves.push(mv(Change::Alloc {
             node: 3,
             attribute: None,
+            weapon_set: None,
         }));
         assert!(info.undone(2) && info.undone(5) && !info.undone(6));
         info.moves.truncate(4);
@@ -1560,5 +1691,89 @@ mod tests {
 
     fn pricer_core_parse_ok(text: &str) -> bool {
         crate::parse(text).is_ok()
+    }
+
+    /// Both weapon sets: each set's numbers named, set 2's from its own
+    /// numbers; the tree's sets go into the plan's tree; a set 2 share is
+    /// what's left of set 1's.
+    #[test]
+    fn both_weapon_sets_read_as_each_sets_own() {
+        let n = |score: f64, dps: f64, ehp: f64| Numbers {
+            score,
+            dps: Some(dps),
+            ehp: Some(ehp),
+            ..Default::default()
+        };
+        let mut before = n(100.0, 100.0, 1000.0);
+        before.set2 = Some(Box::new(n(50.0, 200.0, 900.0)));
+        let mut after = n(120.0, 120.0, 1000.0);
+        after.set2 = Some(Box::new(n(75.0, 210.0, 990.0)));
+        let info = OptimizeInfo {
+            goal: Some("damage".into()),
+            before: Some(before),
+            after: Some(after),
+            weapon_set2: Some(WeaponSet2 {
+                skill: Some("High Velocity Rounds".into()),
+                goal: Some("PoisonDPS".into()),
+                ..Default::default()
+            }),
+            tree_alloc: vec![1, 2, 3],
+            tree_weapon_sets: Some(BTreeMap::from([("2".to_owned(), 1), ("3".to_owned(), 2)])),
+            moves: vec![Move {
+                kind: "passive".into(),
+                text: "Allocate X (weapon set 1)".into(),
+                change: Change::Alloc {
+                    node: 2,
+                    attribute: None,
+                    weapon_set: Some(1),
+                },
+                gain: "set 1 +20.0%, set 2 ±0".into(),
+                score_after: 0.0,
+                price: None,
+                wanted: false,
+                rare: None,
+                trade_ref: None,
+                listing: None,
+            }],
+            ..Default::default()
+        };
+        let lines = info.summary();
+        assert_eq!(lines[0], "Set 1: Damage 100 to 120 (+20.0%)", "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("Set 2: ") && l.contains("50.0 to 75.0 (+50.0%)")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"Set 2: Damage 200 to 210 (+5.0%)".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"Set 2: EHP 900 to 990 (+10.0%)".to_owned()),
+            "{lines:?}"
+        );
+        // The plan's tree names each passive's set.
+        let tree = serde_json::to_value(&info.changes()[0]).unwrap();
+        assert_eq!(tree["weapon_sets"], serde_json::json!({ "2": 1, "3": 2 }));
+        // A helper that didn't say: the build's own sets are left alone.
+        let old = OptimizeInfo {
+            tree_weapon_sets: None,
+            ..info.clone()
+        };
+        assert!(
+            serde_json::to_value(&old.changes()[0])
+                .unwrap()
+                .get("weapon_sets")
+                .is_none()
+        );
+        let ws = WeaponSets {
+            weight: 0.6,
+            ..Default::default()
+        };
+        assert_eq!(ws.shares(), (60, 40));
+        // As the window and CLI send it, and the defaults read back.
+        let back: WeaponSets = serde_json::from_str(r#"{"skill": "Viper Strike"}"#).unwrap();
+        assert_eq!((back.goal.as_str(), back.weight), ("damage", 0.5));
     }
 }

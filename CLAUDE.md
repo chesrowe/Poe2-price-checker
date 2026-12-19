@@ -195,6 +195,8 @@ crates/
                                        in cache pob-calc/long/), `--status`, `--stop`
     rotation.rs                        `rotation`: the skill rotation from the command line;
                                        each build's rotation kept (cache pob-calc/rotations.json)
+    compare.rs                         `compare`: the build and named variants (pob-edit changes,
+                                       own rotation) side by side, on a scratch copy; for agents
     paths.rs, config_file.rs           where files live; config load/save
     gui/ (Windows only)                hotkey, capture, panel, tray, settings,
                                        the Market window; sheet.rs: the Character window
@@ -223,6 +225,8 @@ crates/
                                        Windows asks for; the tray and windows
                                        load it from the exe (icon-32.png if not)
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
+data/pob/         augment_limits.json: socketables' "Limited to" (from PoB's ModRunes.lua,
+                  MIT; scripts/augment_limits.py)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
 fixtures/neversink/ NeverSink's Strict filter (recorded, MIT, its LICENSE beside it)
