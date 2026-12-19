@@ -127,6 +127,19 @@ pub fn trade_category(item: &ParsedItem) -> Option<&'static str> {
         .map(|(_, id)| *id)
 }
 
+/// The `Item Class:` line for a trade category (`armour.gloves` ->
+/// `Gloves`): the first class whose EE2 category maps to it. A backtest
+/// rebuilds a listing's copy text with it (`crate::backtest::game_text`),
+/// since the fetch answer doesn't say the class.
+pub fn class_for(trade_category: &str) -> Option<&'static str> {
+    BY_CLASS.iter().find_map(|(class, cat)| {
+        BY_CATEGORY
+            .iter()
+            .any(|(c, id)| c == cat && *id == trade_category)
+            .then_some(*class)
+    })
+}
+
 /// Which of a stat's local and global ids an item's mods are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalStats {

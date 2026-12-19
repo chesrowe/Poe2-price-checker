@@ -1306,6 +1306,8 @@ poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` rea
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
 poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
+poe2-pricer backtest collect --out dir --categories weapon.dagger  # sample real rare listings (slow: a search and a fetch a minute)
+poe2-pricer backtest run --sample dir   # replay checks against the sample, offline: scores and per-mod evidence
 poe2-pricer icons                       # extract the currency icons, fonts and tooltip art from the game's files
 poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
 poe2-pricer campaign                    # the campaign's rewards you can miss, and which your character has
@@ -1325,6 +1327,24 @@ poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
 poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
 ```
+
+**Backtest.** `backtest collect` takes ten rare listings in each of 18
+price brackets (under 1.5 ex to over 500 ex) for each trade category
+given, at one search and one fetch a minute: the trade site blocked a
+faster collector for 10 minutes, twice, though its published limits were
+only half used. Run it again on the same folder to carry on. `backtest run`
+then prices every item of the sample as a check would, against the rest of
+the sample (never its own listing or its seller's others), with top mods
+and with all mods, and prints how far the estimates land from the asks
+(in doublings: 1.00 is off by 2x), how often within 2x, the bias, and how
+well they order items by worth, beside a plain "category median" guess.
+It then lists each mod's evidence per category: how much more items with
+it ask (lift), whether its top tiers ask more, and its rating in the
+top-mods pick, to tune the ratings by hand. The overlay also keeps every
+rare listing its own checks fetch in `<cache>\backtest\observed`, a sample
+`backtest run --sample` reads as it grows. Asking prices aren't sales: read
+the scores against each other (before and after a change, top against
+all), not as the market's.
 
 Pass `--config <path>` to any command to use another config file, and
 `--cache-dir <path>` to keep downloaded data elsewhere. The cache folder must
