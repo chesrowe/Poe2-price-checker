@@ -1257,7 +1257,9 @@ answer again, tries its best finds again on it, and goes on from where it
 was (its unique combinations start again only when a level lets new
 uniques into a slot). Passive points asked as "all of them" follow the
 new count. A save or import that changes nothing of the character doesn't
-count. Each
+count. It runs from its own copy of the program (in
+`<cache>/pob-calc/long/bin/`), so the overlay updating itself, closing or
+restarting never stops it. Each
 set-up (goal, slots and budgets, what may change) is its own long search,
 kept beside the others: going back to a set-up goes on with its search.
 From the command line: `poe2-pricer optimize --long` (the same options as

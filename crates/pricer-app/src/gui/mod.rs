@@ -5167,7 +5167,7 @@ fn start_long_search(
     // that runs for days (found on Ches's PC). The overlay needs no child
     // to inherit them: its helpers get pipes of their own.
     keep_our_stdio_to_ourselves();
-    let exe = std::env::current_exe().context("finding poe2-pricer")?;
+    let exe = long_search_exe(&paths.cache_dir)?;
     std::process::Command::new(exe)
         .arg("--config")
         .arg(&paths.config_file)
@@ -5190,6 +5190,51 @@ fn start_long_search(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(state);
     Ok(())
+}
+
+/// The program a long search runs from: a copy of this one, kept in the
+/// long searches' folder (`bin/poe2-pricer-<version>.exe`), not the
+/// overlay's own file. Ches (2026-12-19): an update stopped his
+/// optimizer, and a long search must run on through the overlay's
+/// self-updates and restarts. The overlay's own exe is renamed and
+/// replaced by an update (and its old file deleted at the next one), and
+/// the search starts helpers from its own program again every 12 hours
+/// and when the build changes; its own copy is never touched by an
+/// update. Copies of other versions are deleted when nothing runs them
+/// (Windows refuses to delete a running program, which keeps those).
+fn long_search_exe(cache_dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    use anyhow::Context;
+    let ours = std::env::current_exe().context("finding poe2-pricer")?;
+    let bin = crate::long_search::dir(cache_dir).join("bin");
+    std::fs::create_dir_all(&bin).with_context(|| format!("creating {}", bin.display()))?;
+    let name = format!("poe2-pricer-{}.exe", env!("CARGO_PKG_VERSION"));
+    let copy = bin.join(&name);
+    if let Ok(list) = std::fs::read_dir(&bin) {
+        for entry in list.flatten() {
+            if entry.file_name().to_string_lossy() != name {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    // The same size as ours: copied whole (a copy cut short by a crash
+    // would be the wrong size and is made again).
+    let same = |a: &std::path::Path, b: &std::path::Path| matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(x), Ok(y)) if x.len() == y.len());
+    if !same(&ours, &copy) {
+        // Written beside, then renamed in: never a half-written program
+        // under the name a search starts.
+        let part = bin.join(format!("{name}.part"));
+        std::fs::copy(&ours, &part)
+            .with_context(|| format!("copying poe2-pricer to {}", part.display()))?;
+        if let Err(e) = std::fs::rename(&part, &copy) {
+            // A copy of this version running already (same name, can't be
+            // replaced): it's the same program, use it.
+            let _ = std::fs::remove_file(&part);
+            if !copy.exists() {
+                return Err(e).with_context(|| format!("putting {} in place", copy.display()));
+            }
+        }
+    }
+    Ok(copy)
 }
 
 /// The long searches this run of the app started (their state files),

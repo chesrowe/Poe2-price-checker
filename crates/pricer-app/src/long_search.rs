@@ -687,6 +687,16 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                 }
             }
         }
+        // PoB's copy as the app has it now: the overlay updates its copy
+        // of PoB while a search runs for days, and may delete the folder
+        // the search started on (it keeps only the copy in use and the one
+        // before). A rebuild found it again already, in prepare.
+        if refresh
+            && !rebuild
+            && let Ok(dir) = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)
+        {
+            pob = dir;
+        }
         // Fresh prices, then on from the cursors (a rebuild fetched them).
         if refresh
             && !rebuild
