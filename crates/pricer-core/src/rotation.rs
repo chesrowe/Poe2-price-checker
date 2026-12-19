@@ -72,6 +72,10 @@ pub const EFFECT_CHOICES: &[(&str, &str)] = &[
     ("conditionEnemyDazed", "enemy Dazed"),
     ("conditionEnemyIntimidated", "enemy Intimidated"),
     ("conditionEnemyArmourBroken", "enemy Armour Broken"),
+    // PoB's "Is the enemy Critically Weak" (Find Weakness: a full-life
+    // hit inflicts it, so the steps after the opener can be given it; the
+    // critical_weakness patch makes PoB count it).
+    ("conditionEnemyCriticalWeakness", "enemy Critically Weak"),
     ("conditionEnemyCursed", "enemy Cursed"),
     ("conditionEnemyStunned", "enemy Stunned"),
     ("conditionEnemyPinned", "enemy Pinned"),
@@ -1162,6 +1166,11 @@ pub struct StepNumbers {
     /// cannot Extract it" (so never a step with `impales`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub attack_hit: bool,
+    /// Impales an attack hit Extracts on average, past one ("N% Surpassing
+    /// chance to extract an additional Impale": 1 + N/100; the impale
+    /// patch's lines). None: one, the game's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extracts: Option<f64>,
     /// An attack that doesn't break Stealth (Ethereal Knives: "Using this
     /// Skill from Stealth does not break Stealth"; PoB's skill type
     /// DoesNotBreakStealth): what lasts "until the next attack" (Shroud's
@@ -1205,6 +1214,11 @@ pub struct ImpaleNumbers {
     /// unscalable Chaos damage equal to 60% of the stored damage to the
     /// target and all other targets within 1.5 metres".
     pub spectral: bool,
+    /// The most Impales the skill's user can have on an enemy, when lines
+    /// raise it ("You can apply +N Maximum Impales on targets"). None: the
+    /// game's [`IMPALE_LIMIT`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<f64>,
 }
 
 /// The most Impales an enemy can have at once (the game's default; PoB's
@@ -1726,7 +1740,8 @@ impl Target {
         1.0 - missed
     }
 
-    /// A use leaves its Impales; past [`IMPALE_LIMIT`] the weakest go.
+    /// A use leaves its Impales; past the limit ([`IMPALE_LIMIT`], or the
+    /// use's own when lines raise it) the weakest go.
     fn impale(&mut self, n: &ImpaleNumbers, source: usize) {
         if n.per_use <= 1e-12 || n.magnitude <= 0.0 {
             return;
@@ -1739,7 +1754,9 @@ impl Target {
         });
         self.impales
             .sort_by(|a, b| b.magnitude.total_cmp(&a.magnitude));
-        let mut room = IMPALE_LIMIT;
+        // The newest use's limit stands for the user's: one build's
+        // Impales, so every use has the same, the lines being global.
+        let mut room = n.limit.unwrap_or(IMPALE_LIMIT).max(1.0);
         for i in &mut self.impales {
             i.weight = i.weight.min(room);
             room -= i.weight;
@@ -1993,8 +2010,8 @@ impl Play<'_> {
 
     /// A use of step `i` (numbers `n`) on the first `reach` enemies: it
     /// leaves its Impales on each, or, an attack hit that can't Impale,
-    /// Extracts one from each ("Hits that can inflict Impale cannot
-    /// Extract it"). One hit a use: a dual wielding strike's second hand
+    /// Extracts one from each (or [`StepNumbers::extracts`], when lines
+    /// add more: "Hits that can inflict Impale cannot Extract it"). One hit a use: a dual wielding strike's second hand
     /// isn't counted. An Extracted Impale's stored damage is dealt to its
     /// enemy, and is counted to the step that Impaled (what the Impale is
     /// worth is that skill's), as hit damage: it is added to the
@@ -2017,7 +2034,7 @@ impl Play<'_> {
         let pack = self.enemies.len();
         for k in 0..reach {
             let poisoned = self.enemies[k].poisoned(now);
-            for got in self.enemies[k].extract(1.0) {
+            for got in self.enemies[k].extract(n.extracts.unwrap_or(1.0)) {
                 let own = got.magnitude * got.weight;
                 let mut splash = 0.0;
                 if got.spectral {
@@ -2946,6 +2963,7 @@ mod tests {
             serpent_threshold: None,
             impales: None,
             attack_hit: false,
+            extracts: None,
             keeps_stealth: false,
             stored_uses: None,
             weapon_set: None,
@@ -4700,6 +4718,7 @@ mod tests {
                 per_use: 3.0,
                 magnitude: 30.0,
                 spectral: false,
+                limit: None,
             }),
             ..numbers(1.0, 0.0, vec![])
         };
@@ -4745,6 +4764,7 @@ mod tests {
                 per_use: 15.0,
                 magnitude: 10.0,
                 spectral: false,
+                limit: None,
             },
             0,
         );
@@ -4753,6 +4773,7 @@ mod tests {
                 per_use: 15.0,
                 magnitude: 50.0,
                 spectral: false,
+                limit: None,
             },
             1,
         );
@@ -4760,6 +4781,48 @@ mod tests {
         let got = t.extract(1.0);
         assert_eq!(got.len(), 1);
         assert!(close(got[0].magnitude, 50.0) && got[0].source == 1);
+    }
+
+    /// "You can apply +N Maximum Impales on targets" raises the limit;
+    /// "N% Surpassing chance to extract an additional Impale" makes each
+    /// attack hit Extract 1 + N/100 on average (the impale patch's lines,
+    /// found unread by the PoB gap scan, 2026-12-19).
+    #[test]
+    fn impale_lines_raise_the_limit_and_extract_more() {
+        let mut t = Target::default();
+        t.impale(
+            &ImpaleNumbers {
+                per_use: 30.0,
+                magnitude: 10.0,
+                spectral: false,
+                limit: Some(25.0),
+            },
+            0,
+        );
+        assert!(close(t.impales.iter().map(|i| i.weight).sum::<f64>(), 25.0));
+        let knives = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 3.0,
+                magnitude: 30.0,
+                spectral: false,
+                limit: None,
+            }),
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let bite = StepNumbers {
+            attack_hit: true,
+            extracts: Some(1.5),
+            ..numbers(1.0, 10.0, vec![])
+        };
+        let steps = [step("Ethereal Knives"), step("Viper's Bite")];
+        let r = sim(&steps, &[one(knives), one(bite)], None).unwrap();
+        let k = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Ethereal"))
+            .unwrap();
+        // One Bite a 2 s cycle extracts 1.5 Impales of 30 (was 1).
+        assert!(close(k.hit_dps, 45.0 / 2.0), "{}", k.hit_dps);
     }
 
     /// Spectral Impales explode for 60% on the enemy and the pack; any
@@ -4771,6 +4834,7 @@ mod tests {
                 per_use: 1.0,
                 magnitude: 100.0,
                 spectral: true,
+                limit: None,
             }),
             ..numbers(1.0, 0.0, vec![])
         };
@@ -4797,6 +4861,7 @@ mod tests {
                 per_use: 1.0,
                 magnitude: 100.0,
                 spectral: false,
+                limit: None,
             }),
             ..numbers(1.0, 0.0, vec![poison(1.0, 0.0001, 10.0, Some(1.0))])
         };

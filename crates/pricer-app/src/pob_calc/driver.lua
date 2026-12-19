@@ -7247,8 +7247,24 @@ rotation_numbers_of = function(env, out)
 	-- Extracts Impales (rotation.rs).
 	pcall(function()
 		local no_hit = mods:Flag(cfg, "NoHitDamage")
+		local times = mods:Sum("BASE", cfg, "ImpaleTimesOnHit")
+		local chance = math.min(mods:Sum("BASE", cfg, "ImpaleChance"), 100) / 100
+		-- "Critical Hits Impale" (the impale patch's line): a hit Impales
+		-- at least as often as it crits (PoB's CritChance, a percentage).
+		if mods:Flag(cfg, "ImpaleOnCrit") then
+			chance = math.max(chance, math.min(num(out.CritChance) or 0, 100) / 100)
+		end
+		local per_hit = math.max(times, chance)
 		local shotgun = 1
-		if mods:Flag(cfg, "ProjectilesCanShotgun") then
+		-- Every projectile counted only for a skill that Impales (Ethereal
+		-- Knives' fan, what this was written for) or when the Configuration
+		-- says how many hit. Any other shotgun skill keeps PoB's own one
+		-- projectile, so the rotation of that skill alone is PoB's number:
+		-- counting all ten of Fragmentation Rounds' bolts made the fixture
+		-- build's rotation 10x PoB's (test
+		-- a_copy_of_pobs_source_answers_on_any_system, found 2026-12-19).
+		local said = mods:Override(cfg, "ImpaleProjectilesOnTarget")
+		if mods:Flag(cfg, "ProjectilesCanShotgun") and (per_hit > 0 or said) then
 			-- PoB-PoE2 0.26 leaves this attack's ProjectileCount out of the
 			-- outputs the driver is given (neither the whole's nor either
 			-- hand's has it: checked on Ches's PC, 2026-12-19, where the fan
@@ -7262,25 +7278,33 @@ rotation_numbers_of = function(env, out)
 				num(out.OffHand and out.OffHand.ProjectileCount) or 0,
 				num(worked) or 0)
 			if hands <= 0 then hands = nil end
-			shotgun = mods:Override(cfg, "ImpaleProjectilesOnTarget") or hands or 1
+			shotgun = said or hands or 1
 			shotgun = math.max(shotgun, 1)
 			if facts.hit then facts.hit = facts.hit * shotgun end
 		end
 		if no_hit then facts.hit = 0 end
-		local times = mods:Sum("BASE", cfg, "ImpaleTimesOnHit")
-		local chance = math.min(mods:Sum("BASE", cfg, "ImpaleChance"), 100) / 100
-		local per_hit = math.max(times, chance)
 		local phys = num(out.PhysicalStoredCombinedAvg)
 		if per_hit > 0 and phys and phys > 0 then
 			local landed = (num(out.HitChance) or 100) / 100
+			-- "You can apply +N Maximum Impales on targets": on top of the
+			-- game's 20 (rotation.rs IMPALE_LIMIT). Sent only when raised,
+			-- so a build without such lines answers as before.
+			local more = mods:Sum("BASE", cfg, "ImpaleMaxStacks")
 			facts.impales = {
 				per_use = per_hit * shotgun * landed,
 				magnitude = 0.3 * phys * calcLib.mod(mods, cfg, "ImpaleEffect"),
 				spectral = mods:Flag(cfg, "SpectralImpale") or false,
+				limit = more > 0 and 20 + more or nil,
 			}
 		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
 			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit] then
 			facts.attack_hit = true
+			-- "N% Surpassing chance to extract an additional Impale": each
+			-- hit Extracts 1 + N/100 on average (Surpassing: the hundreds
+			-- certain, the rest a chance; the same average). Sent only when
+			-- more than one.
+			local extra = mods:Sum("BASE", cfg, "ImpaleExtraExtractChance")
+			if extra > 0 then facts.extracts = 1 + extra / 100 end
 		end
 	end)
 	-- Glory (patches/glory.lua): what the skill needs and builds, and what
@@ -7451,6 +7475,7 @@ function ops.rotation(req)
 					got.ailments = set_off.ailments
 					got.impales = set_off.impales
 					got.attack_hit = set_off.attack_hit
+					got.extracts = set_off.extracts
 					got.reinflict = set_off.reinflict
 					got.trap = true
 					got.keeps_stealth = true

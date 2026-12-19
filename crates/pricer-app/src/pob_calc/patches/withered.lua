@@ -18,6 +18,16 @@
 -- An enemy out of your Presence isn't Withered in the game; PoB has no
 -- distance, so the main target is taken as in it (melee, or close).
 -- A number typed in the option wins: it's the player's own count.
+--
+-- Cospri's Will (added 2026-12-19, PoB gap scan, Ches's "Poison Shadow
+-- batch"): "Withered you inflict has infinite Duration". PoB doesn't read
+-- it. With it, Withered never runs out, so the aura's stacks build to the
+-- cap of 10 however slowly it Withers: the hook takes 10. (Withered on
+-- hit, such as Blighted Blade's "chance to Wither on Hit ... with
+-- Ambushing Dagger Skills" or Instilled Venom's, is still not read: its
+-- stacks depend on how often you hit, which PoB doesn't know yet where
+-- the stacks are set. Blighted Blade's on Ches's ambush, ~one hit in 7 s
+-- at 50% for 4 s, would average under half a stack anyway.)
 local P = ...
 
 -- The stat whose value is how often the aura Withers, in ms.
@@ -45,7 +55,12 @@ end
 return {
 	name = "withered",
 	label = "Withered (Withering Presence)",
-	about = "Withering Presence keeps Withered stacks on the enemy (its duration over how often it Withers, at most 10) while \"# of Withered Stacks\" is empty.",
+	about = "Withering Presence keeps Withered stacks on the enemy (its duration over how often it Withers, at most 10; all 10 with \"Withered you inflict has infinite Duration\") while \"# of Withered Stacks\" is empty.",
+	lines = {
+		P.exact("withered you inflict has infinite duration", function()
+			return { P.mod("WitheredInfiniteDuration", "FLAG", true) }
+		end),
+	},
 	source = {
 		["Modules/CalcPerform.lua"] = {
 			{ find = [[
@@ -75,6 +90,9 @@ return {
 							activeSkill.skillData, env, enemyDB)
 						if ok and tonumber(d) and d > 0 then duration = d end
 					end
+					-- Infinite Withered (Cospri's Will): every application
+					-- stays, so the cap is reached.
+					if modDB:Flag(nil, "WitheredInfiniteDuration") then duration = math.huge end
 					stacks = math.max(stacks, math.min(10, duration / every))
 				end
 			end

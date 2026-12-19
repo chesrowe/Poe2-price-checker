@@ -63,6 +63,16 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("vipers", include_str!("patches/vipers.lua")),
     ("impale", include_str!("patches/impale.lua")),
     ("gas_traps", include_str!("patches/gas_traps.lua")),
+    ("viper_dual", include_str!("patches/viper_dual.lua")),
+    ("cooldown_uses", include_str!("patches/cooldown_uses.lua")),
+    (
+        "critical_weakness",
+        include_str!("patches/critical_weakness.lua"),
+    ),
+    ("elusive_shade", include_str!("patches/elusive_shade.lua")),
+    ("killstreak", include_str!("patches/killstreak.lua")),
+    ("jagged_edge", include_str!("patches/jagged_edge.lua")),
+    ("ghost_dance", include_str!("patches/ghost_dance.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -5624,6 +5634,560 @@ mod tests {
         let off = dps(&["necrotic"], "\nPoison you inflict is Necrotic");
         set_patches_off(&[]);
         assert!((off - plain).abs() < 0.01, "{plain} {off}");
+    }
+
+    /// Viper Strike's "+1 Poisons from this Skill at the same time while
+    /// you are Dual Wielding" (the viper_dual patch; PoB-PoE2 0.26 maps
+    /// only the gem's 30% less while dual wielding). Two daggers: its
+    /// poison limit is 2 with the patch, PoB's 1 without; one dagger: 1
+    /// either way; Lethal Venom's one regular poison: 1 even dual wielding.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_gives_viper_strike_a_second_poison_dual_wielding() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::rotation::{Settings, StepAsk};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        // Viper Strike's poison limit, as the rotation is given it.
+        let limit = |off: &[&str], daggers: usize, extra: &str| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            for slot in ["Weapon 1", "Weapon 2"].iter().take(daggers) {
+                calc.edit(
+                    &Change::Equip {
+                        slot: (*slot).into(),
+                        item: dagger.into(),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            // One dagger: the fixture's Weapon 2 is empty (its crossbow
+            // takes both hands), so Weapon 1's dagger is wielded alone.
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Poison".into(),
+                        enabled: true,
+                        text: format!("100% chance to Poison on Hit{extra}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let e = calc
+                .edit(
+                    &Change::AddGem {
+                        group: 0,
+                        name: "Viper Strike".into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            let at = e.build.skill_named("Viper Strike").expect("Viper Strike");
+            let answer = calc
+                .rotation(
+                    &[StepAsk {
+                        group: at.group,
+                        active: at.active,
+                        part: None,
+                        variants: vec![Settings::new()],
+                    }],
+                    None,
+                    None,
+                )
+                .unwrap();
+            let poison = answer.steps[0].variants[0]
+                .ailments
+                .iter()
+                .find(|a| a.kind == "Poison")
+                .cloned()
+                .expect("a poison");
+            poison.limit.unwrap_or(f64::INFINITY)
+        };
+        let dual = limit(&[], 2, "");
+        let dual_pob = limit(&["viper_dual"], 2, "");
+        let one = limit(&[], 1, "");
+        let lethal = limit(
+            &[],
+            2,
+            "\nCannot inflict non-Necrotic Poison on targets already inflicted with \
+             non-Necrotic Poison",
+        );
+        set_patches_off(&[]);
+        assert_eq!(dual, 2.0, "two daggers, patched");
+        assert_eq!(dual_pob, 1.0, "two daggers, PoB as it is");
+        assert_eq!(one, 1.0, "one dagger");
+        assert_eq!(lethal, 1.0, "Lethal Venom's one regular poison");
+    }
+
+    /// The impale patch's lines (PoB gap scan, 2026-12-19: every Impale
+    /// line on the tree, coins and jewels was unread). With them, Ethereal
+    /// Knives' Impales are 50% stronger and 25 can stay on an enemy, a
+    /// dagger attack hit Extracts 1.5, and Festering Wounds' poison
+    /// magnitude counts per Impale on the enemy; with the patch off the
+    /// lines are unread, as PoB has them.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_impale_lines_with_the_patch() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::rotation::{Settings, StepAsk, StepNumbers};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        let lines = "50% increased Impale Magnitude\n\
+                     You can apply +5 Maximum Impales on targets\n\
+                     50% Surpassing chance to extract an additional Impale\n\
+                     Impales inflicted are Spectral\n\
+                     10% increased Magnitude of Poison you inflict per Impale on target";
+        // The knives' and the strike's rotation numbers, and what PoB's
+        // Configuration window says of the custom lines.
+        let run = |off: &[&str], text: &str| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            for slot in ["Weapon 1", "Weapon 2"] {
+                calc.edit(
+                    &Change::Equip {
+                        slot: slot.into(),
+                        item: dagger.into(),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Impale".into(),
+                        enabled: true,
+                        text: format!("100% chance to Poison on Hit\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            for gem in ["Ethereal Knives", "Viper Strike"] {
+                calc.edit(
+                    &Change::AddGem {
+                        group: 0,
+                        name: gem.into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let b = info.build.clone();
+            let ask = |name: &str| {
+                let at = b.skill_named(name).expect(name);
+                StepAsk {
+                    group: at.group,
+                    active: at.active,
+                    part: None,
+                    variants: vec![Settings::new()],
+                }
+            };
+            let answer = calc
+                .rotation(&[ask("Ethereal Knives"), ask("Viper Strike")], None, None)
+                .unwrap();
+            let first = |i: usize| -> StepNumbers { answer.steps[i].variants[0].clone() };
+            (first(0), first(1), info, calc, cache)
+        };
+        let (plain_k, plain_s, _, _, _) = run(&[], "");
+        // Festering Wounds' line with no Impales set: nothing (PoB's own
+        // count would have taken PoE1's 5).
+        let (_, festering, _, _, _) = run(
+            &[],
+            "10% increased Magnitude of Poison you inflict per Impale on target",
+        );
+        let (k, s, info, mut calc, _keep) = run(&[], lines);
+        let unread: Vec<&str> = info.custom_mods[0].unread().collect();
+        assert!(unread.is_empty(), "{unread:?}");
+        let pk = plain_k.impales.clone().expect("Ethereal Knives Impale");
+        let ik = k.impales.clone().expect("Ethereal Knives Impale");
+        println!("plain {pk:?} / {plain_s:?}\npatched {ik:?} / {s:?}");
+        assert!(
+            (ik.magnitude / pk.magnitude - 1.5).abs() < 0.01,
+            "{} -> {}",
+            pk.magnitude,
+            ik.magnitude
+        );
+        assert_eq!(pk.limit, None);
+        assert_eq!(ik.limit, Some(25.0));
+        assert!(!pk.spectral && ik.spectral);
+        assert!(plain_s.attack_hit && s.attack_hit);
+        assert_eq!(plain_s.extracts, None);
+        assert_eq!(s.extracts, Some(1.5));
+        // Festering Wounds' line: more poison with Impales on the enemy.
+        let poison = |n: &StepNumbers| -> f64 {
+            n.ailments
+                .iter()
+                .find(|a| a.kind == "Poison")
+                .map(|a| a.each_dps)
+                .unwrap_or(0.0)
+        };
+        assert!(
+            (poison(&festering) - poison(&plain_s)).abs() < 1e-9,
+            "no Impales set: {} vs {}",
+            poison(&festering),
+            poison(&plain_s)
+        );
+        let before = poison(&s);
+        calc.edit(
+            &Change::Config {
+                var: "impalesOnEnemyPatched".into(),
+                value: Some(json!(10)),
+            },
+            None,
+        )
+        .unwrap();
+        let b = calc.config(None).unwrap().build;
+        let at = b.skill_named("Viper Strike").unwrap();
+        let again = calc
+            .rotation(
+                &[StepAsk {
+                    group: at.group,
+                    active: at.active,
+                    part: None,
+                    variants: vec![Settings::new()],
+                }],
+                None,
+                None,
+            )
+            .unwrap();
+        let after = poison(&again.steps[0].variants[0]);
+        assert!(
+            after > before * 1.3,
+            "10 Impales x 10% more poison: {before} -> {after}"
+        );
+        // The patch off: the lines unread, as PoB has them.
+        let (_, _, info, _, _) = run(&["impale"], lines);
+        set_patches_off(&[]);
+        assert_eq!(info.custom_mods[0].unread().count(), 5);
+    }
+
+    /// The cooldown_uses, critical_weakness and withered patches' new
+    /// pieces (PoB gap scan, 2026-12-19): Expert Planning's and
+    /// Engineering Enigma's cooldown uses, Find Weakness showing PoB's
+    /// "Is the enemy Critically Weak", Cospri's infinite Withered.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_cooldown_weakness_and_withered_lines() {
+        use pricer_core::pob::CustomModGroup;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let lines = "Non-Instant Skills with Cooldowns have +1 Cooldown Use\n\
+                     Skills which Throw Traps have +1 Cooldown Use\n\
+                     Parrying applies 10 Stacks of Critical Weakness\n\
+                     Withered you inflict has infinite Duration";
+        let start = |off: &[&str], text: &str, gems: &[&str]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            let base = calc.load(&build).unwrap().clone();
+            let main = base.skill_named(base.skill.as_deref().unwrap()).unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        text: format!("100% chance to Poison on Hit\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            for gem in gems {
+                // Supports go in the main skill's group; others alone.
+                let group = if gem.contains("Weakness") {
+                    main.group
+                } else {
+                    0
+                };
+                calc.edit(
+                    &Change::AddGem {
+                        group,
+                        name: (*gem).into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            (calc.config(None).unwrap(), calc, cache)
+        };
+        let vars = |info: &ConfigInfo| -> Vec<String> {
+            info.sections
+                .iter()
+                .flat_map(|s| s.options.iter().map(|o| o.var.clone()))
+                .collect()
+        };
+        // Every line read.
+        let (info, _, _) = start(&[], lines, &[]);
+        let unread: Vec<&str> = info.custom_mods[0].unread().collect();
+        assert!(unread.is_empty(), "{unread:?}");
+        // Find Weakness: PoB's Critical Weakness option shows (it didn't).
+        let (info, _, _) = start(&[], "", &["Find Weakness"]);
+        assert!(
+            vars(&info)
+                .iter()
+                .any(|v| v == "conditionEnemyCriticalWeakness"),
+            "patched: the option shows"
+        );
+        let (info, _, _) = start(&["critical_weakness"], "", &["Find Weakness"]);
+        assert!(
+            !vars(&info)
+                .iter()
+                .any(|v| v == "conditionEnemyCriticalWeakness"),
+            "PoB as it is: no option"
+        );
+        // Cospri's: Withering Presence's stacks at the cap of 10, so the
+        // poison (damage over time) build does more than with the aura's
+        // own few stacks.
+        let dot = |text: &str| {
+            let (info, _, _keep) = start(&[], text, &["Withering Presence"]);
+            info.build.dps.unwrap()
+        };
+        let plain = dot("");
+        let infinite = dot("Withered you inflict has infinite Duration");
+        set_patches_off(&[]);
+        println!("Withering Presence: {plain} -> infinite {infinite}");
+        assert!(infinite > plain * 1.02, "{plain} -> {infinite}");
+    }
+
+    /// The Assassin's nodes PoB doesn't read (PoB gap scan, 2026-12-19):
+    /// Elusive Shade's "Deflect all Hits while in Stealth" (deflect chance
+    /// 100 once "Are you in Stealth?" is ticked) and Soul Collector's
+    /// Killstreak (its milestones: 25 more Evasion and ES, 250 Skill
+    /// Speed; the option empty counts 250).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_the_assassins_deflect_and_killstreak() {
+        use pricer_core::pob::CustomModGroup;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let lines = "Deflect all Hits while in Stealth\n\
+                     Gain 1 Killstreak per Power of slain enemies";
+        let keys: Vec<String> = ["DeflectChance", "Evasion", "Speed"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // The stats with the lines (or none) and these settings.
+        let run = |off: &[&str], text: &str, config: &[(&str, Value)]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        // Some Evasion, so "more Evasion" shows.
+                        text: format!("+500 to Evasion Rating\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            for (var, value) in config {
+                calc.edit(
+                    &Change::Config {
+                        var: (*var).into(),
+                        value: Some(value.clone()),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let (_, values) = calc.output(&keys, false, None).unwrap();
+            let num = |k: &str| values.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            (
+                info.custom_mods[0].unread().count(),
+                num("DeflectChance"),
+                num("Evasion"),
+                num("Speed"),
+            )
+        };
+        let (unread, plain_deflect, plain_evasion, plain_speed) = run(&[], "", &[]);
+        assert_eq!(unread, 0);
+        // Both lines read; out of Stealth the deflect chance is PoB's own.
+        let (unread, deflect, evasion, speed) = run(&[], lines, &[]);
+        assert_eq!(unread, 0);
+        assert!(
+            (deflect - plain_deflect).abs() < 1e-6,
+            "{plain_deflect} -> {deflect}"
+        );
+        // Killstreak empty: 250 counted, so 15% more Evasion and 8% speed.
+        assert!(
+            (evasion / plain_evasion - 1.15).abs() < 0.01,
+            "{plain_evasion} -> {evasion}"
+        );
+        assert!(
+            (speed / plain_speed - 1.08).abs() < 0.01,
+            "{plain_speed} -> {speed}"
+        );
+        // In Stealth: every hit deflected.
+        let (_, deflect, _, _) = run(&[], lines, &[("conditionInStealth", json!(true))]);
+        assert_eq!(deflect, 100.0);
+        // A streak of 30: only the first milestone.
+        let (_, _, evasion, speed) = run(&[], lines, &[("multiplierKillstreak", json!(30))]);
+        assert!((evasion / plain_evasion - 1.15).abs() < 0.01);
+        assert!(
+            (speed - plain_speed).abs() < 1e-6,
+            "{plain_speed} -> {speed}"
+        );
+        // A streak of 0: nothing.
+        let (_, _, evasion, _) = run(&[], lines, &[("multiplierKillstreak", json!(0))]);
+        assert!((evasion - plain_evasion).abs() < 1e-6);
+        // The patches off: the lines unread, as PoB has them.
+        let (unread, _, _, _) = run(&["elusive_shade", "killstreak"], lines, &[]);
+        set_patches_off(&[]);
+        assert_eq!(unread, 2);
+    }
+
+    /// Jagged Edge and Ghost Dance (PoB gap scan, 2026-12-19: PoB maps
+    /// none of their stats). Jagged Edge's shards add damage to a dagger's
+    /// Viper Strike only once the build can Impale (the shards come from
+    /// extracting Impales), or as many as the option says; Ghost Dance
+    /// regenerates Energy Shield from Evasion once you've been Hit
+    /// Recently.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_counts_jagged_edge_and_ghost_dance() {
+        use pricer_core::pob::{CustomModGroup, SkillAt};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        let keys: Vec<String> = ["TotalDPS", "EnergyShieldRegenRecovery"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // Viper Strike's average hit and the ES regeneration, with these
+        // lines, the Spirit gem (or none) and these settings.
+        let run = |off: &[&str], text: &str, gem: Option<&str>, config: &[(&str, Value)]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::Equip {
+                    slot: "Weapon 1".into(),
+                    item: dagger.into(),
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        text: format!("+2000 to Evasion Rating\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let mut e = calc
+                .edit(
+                    &Change::AddGem {
+                        group: 0,
+                        name: "Viper Strike".into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            if let Some(gem) = gem {
+                e = calc
+                    .edit(
+                        &Change::AddGem {
+                            group: 0,
+                            name: gem.into(),
+                            replace: None,
+                        },
+                        None,
+                    )
+                    .unwrap();
+            }
+            for (var, value) in config {
+                calc.edit(
+                    &Change::Config {
+                        var: (*var).into(),
+                        value: Some(value.clone()),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let at = e.build.skill_named("Viper Strike").expect("Viper Strike");
+            let main = SkillAt {
+                group: at.group,
+                active: at.active,
+            };
+            let (_, values) = calc.output(&keys, false, Some(main)).unwrap();
+            let num = |k: &str| values.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            (num("TotalDPS"), num("EnergyShieldRegenRecovery"))
+        };
+        let impale = "25% chance to Impale Enemies on Hit";
+        let (plain, _) = run(&[], impale, None, &[]);
+        let (no_impale, _) = run(&[], "", None, &[]);
+        let (jagged_no_impale, _) = run(&[], "", Some("Jagged Edge"), &[]);
+        let (jagged, _) = run(&[], impale, Some("Jagged Edge"), &[]);
+        let (jagged_none, _) = run(
+            &[],
+            impale,
+            Some("Jagged Edge"),
+            &[("jaggedEdgeShards", json!(0))],
+        );
+        let (jagged_off, _) = run(&["jagged_edge"], impale, Some("Jagged Edge"), &[]);
+        let (_, regen_plain) = run(&[], "", Some("Ghost Dance"), &[]);
+        let (_, regen_hit) = run(
+            &[],
+            "",
+            Some("Ghost Dance"),
+            &[("conditionBeenHitRecently", json!(true))],
+        );
+        let (_, regen_off) = run(
+            &["ghost_dance"],
+            "",
+            Some("Ghost Dance"),
+            &[("conditionBeenHitRecently", json!(true))],
+        );
+        set_patches_off(&[]);
+        println!(
+            "Jagged Edge: {plain} -> {jagged} (no impale {no_impale} -> {jagged_no_impale}); \
+             Ghost Dance regen {regen_plain} -> {regen_hit} (off {regen_off})"
+        );
+        assert!(jagged > plain * 1.05, "{plain} -> {jagged}");
+        assert!((jagged_no_impale - no_impale).abs() < 1e-6);
+        assert!((jagged_none - plain).abs() < 1e-6);
+        assert!((jagged_off - plain).abs() < 1e-6);
+        // 2% of 2000+ Evasion a second, at least.
+        assert!(
+            regen_hit >= regen_plain + 40.0,
+            "{regen_plain} -> {regen_hit}"
+        );
+        assert!((regen_off - regen_plain).abs() < 1e-6);
     }
 
     /// The skill rotation audit (2026-12-18): PoB's poison DPS for a skill
