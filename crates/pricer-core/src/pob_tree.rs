@@ -271,8 +271,93 @@ pub fn arc_points(from: [f32; 2], to: [f32; 2], arc: [f32; 3], steps: usize) -> 
         .collect()
 }
 
+impl TreeAlloc {
+    /// Why the jewel `id` can't go in the socket at `node`, or `None`
+    /// when it can: a jewel "Limited to: N" (or "1 Historic") whose limit
+    /// the other allocated sockets' jewels have reached. PoB switches off
+    /// a jewel past its limit (it does nothing in the build), so the tree
+    /// window greys it out instead of letting it be picked (Ches,
+    /// 2026-12-19). The jewel in `node` itself doesn't count: it would be
+    /// taken out.
+    pub fn jewel_refused(&self, node: u32, id: u32) -> Option<String> {
+        let jewel = |id: u32| self.jewels.iter().find(|j| j.id == id);
+        let candidate = jewel(id)?;
+        let (Some(limit), Some(key)) = (candidate.limit, candidate.limit_key.as_deref()) else {
+            return None;
+        };
+        let elsewhere = self
+            .sockets
+            .iter()
+            .filter(|(n, _)| **n != node)
+            .filter_map(|(_, s)| s.jewel.and_then(jewel))
+            .filter(|j| j.limit_key.as_deref() == Some(key))
+            .count() as u32;
+        if elsewhere < limit {
+            return None;
+        }
+        let what = if key == "Historic" {
+            format!("Limited to {limit} Historic jewel")
+        } else {
+            format!("Limited to {limit}")
+        };
+        Some(format!(
+            "{what}, and your other sockets have {} already: Path of Building would switch it off",
+            if limit == 1 { "one" } else { "that many" }
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// Ches (2026-12-19): a jewel past its "Limited to" is greyed out in
+    /// the tree's socket picker. Timeless jewels share "1 Historic";
+    /// Grand Spectrum counts by name, up to 3.
+    #[test]
+    fn a_jewel_past_its_limit_is_refused() {
+        use crate::pob_items::BuildItem;
+        let jewel = |id: u32, name: &str, limit: Option<u32>, key: Option<&str>| BuildItem {
+            id,
+            name: name.into(),
+            limit,
+            limit_key: key.map(Into::into),
+            ..BuildItem::default()
+        };
+        let socket = |jewel: Option<u32>| Socket {
+            jewel,
+            ..Socket::default()
+        };
+        let alloc = TreeAlloc {
+            jewels: vec![
+                jewel(1, "Heroic Tragedy", Some(1), Some("Historic")),
+                jewel(2, "Undying Hate", Some(1), Some("Historic")),
+                jewel(3, "Grand Spectrum", Some(3), Some("Grand Spectrum")),
+                jewel(4, "Grand Spectrum", Some(3), Some("Grand Spectrum")),
+                jewel(5, "Grand Spectrum", Some(3), Some("Grand Spectrum")),
+                jewel(6, "Grand Spectrum", Some(3), Some("Grand Spectrum")),
+                jewel(7, "Rare jewel", None, None),
+            ],
+            sockets: [
+                (10, socket(Some(1))),
+                (11, socket(Some(3))),
+                (12, socket(Some(4))),
+                (13, socket(Some(5))),
+                (14, socket(None)),
+            ]
+            .into(),
+            ..TreeAlloc::default()
+        };
+        // A second Timeless jewel: refused; in place of the first: fine.
+        let why = alloc.jewel_refused(14, 2).expect("a second Historic");
+        assert!(why.starts_with("Limited to 1 Historic jewel"), "{why}");
+        assert_eq!(alloc.jewel_refused(10, 2), None);
+        // A fourth Grand Spectrum: refused; swapping one of the three: fine.
+        assert!(alloc.jewel_refused(14, 6).is_some());
+        assert_eq!(alloc.jewel_refused(11, 6), None);
+        // No limit: always fine.
+        assert_eq!(alloc.jewel_refused(14, 7), None);
+    }
+
     use super::*;
 
     fn layout() -> TreeLayout {

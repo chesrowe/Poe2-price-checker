@@ -1494,9 +1494,10 @@ fn sockets(ui: &mut Ui, ed: &mut Editor) -> bool {
                             continue;
                         }
                         let full = limit_reached(runes, &current, i, r);
+                        let enabled = r.name == *name || !full;
                         let row = ui
                             .add_enabled(
-                                r.name == *name || !full,
+                                enabled,
                                 egui::Button::selectable(r.name == *name, &r.label),
                             )
                             .on_hover_ui(|ui| {
@@ -1509,7 +1510,9 @@ fn sockets(ui: &mut Ui, ed: &mut Editor) -> bool {
                                 }
                             })
                             .on_disabled_hover_text(limit_text(r));
-                        if search.pick(&row) && r.name != *name {
+                        // A greyed row isn't offered to Enter either
+                        // (`pick` is what hands it the first Enter).
+                        if enabled && search.pick(&row) && r.name != *name {
                             current[i] = r.name.clone();
                             changed = true;
                         }
