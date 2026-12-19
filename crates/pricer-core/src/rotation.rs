@@ -59,6 +59,20 @@ pub const HIT_PROJECTILE_SECONDS: f64 = 8.0;
 /// "Recently", in the game: the last 4 seconds.
 pub const RECENTLY: f64 = 4.0;
 
+/// You've dealt a Critical Hit in the last 4 seconds ([`RECENTLY`]): PoB's
+/// "Have you Crit Recently?" (which also implies its "Have your Skills
+/// Crit Recently?"). PoB has no play-out of it: it's a Configuration tick,
+/// off unless ticked, so "if you haven't dealt a Critical Hit Recently"
+/// (Moment of Truth: 40% increased Critical Damage Bonus) counted on
+/// every hit of a build that never ticked it, however often it crits.
+/// The optimizer then offered Moment of Truth as +21% rotation DPS on
+/// Ches's Viper Strike build (2026-12-19), where it does next to nothing
+/// in the game: a skill that crits on a fair share of its uses has
+/// nearly always crit in the last 4 seconds. The rotation plays it out
+/// from each use's crit chance ([`StepNumbers::crit_chance`]), as it does
+/// [`AILMENT_RECENTLY`].
+pub const CRIT_RECENTLY: &str = "conditionCritRecently";
+
 /// The conditions a step can leave for the steps after it: PoB's setting
 /// and how the window names it.
 pub const EFFECT_CHOICES: &[(&str, &str)] = &[
@@ -100,6 +114,7 @@ pub const MODELLED: &[&str] = &[
     AILMENT_RECENTLY,
     HIT_PROJECTILE_RECENTLY,
     NECROTIC_ALL,
+    CRIT_RECENTLY,
 ];
 
 /// A setting's name in the window ("enemy Hindered (slowed)"), PoB's own
@@ -1196,6 +1211,12 @@ pub struct StepNumbers {
     /// driver puts the two of PoB's skills together).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub trap: bool,
+    /// The chance one use deals a Critical Hit to the main target (PoB's
+    /// CritChance, as a share, times its chance to hit): what plays out
+    /// "Have you Crit Recently?" ([`CRIT_RECENTLY`]). None: it can't crit
+    /// (no hit), or an answer from before the app read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crit_chance: Option<f64>,
 }
 
 /// The Impales one use of a skill leaves on an enemy.
@@ -1881,6 +1902,9 @@ struct Play<'a> {
     ailments_landed: Vec<(f64, f64)>,
     /// When a projectile attack last hit.
     last_projectile_hit: f64,
+    /// The main target's hits of the last 4 seconds that could crit: when,
+    /// and each one's chance to have crit ([`Play::crit_lately`]).
+    crits_landed: Vec<(f64, f64)>,
     /// Each Glory skill (by its step key) the rotation plays out: what it
     /// needs and builds, and the Glory it has now.
     glory_skills: BTreeMap<String, GloryFacts>,
@@ -1912,6 +1936,25 @@ impl Play<'_> {
             .product();
         1.0 - missed >= 0.5
     }
+
+    /// Whether you've dealt a Critical Hit in the last 4 seconds ([`CRIT_RECENTLY`]):
+    /// more likely than not, over every use that hit the main target in
+    /// that time, as [`Play::ailment_lately`]. A blend of the two answers
+    /// by the chance would be closer for a build near the middle, but PoB
+    /// is asked for the condition on or off, and every other condition the
+    /// rotation plays out flips the same way; what matters most is that a
+    /// build that crits often isn't credited "haven't crit recently" all
+    /// the time, nor one that never crits "have".
+    fn crit_lately(&self, now: f64) -> bool {
+        let missed: f64 = self
+            .crits_landed
+            .iter()
+            .filter(|(at, _)| now - at <= RECENTLY)
+            .map(|(_, chance)| 1.0 - chance)
+            .product();
+        1.0 - missed >= 0.5
+    }
+
     /// The conditions on now.
     fn active(&self) -> Vec<&str> {
         self.left
@@ -2168,6 +2211,9 @@ impl Play<'_> {
         if now - self.last_projectile_hit <= HIT_PROJECTILE_SECONDS {
             active.push(HIT_PROJECTILE_RECENTLY);
         }
+        if self.crit_lately(now) {
+            active.push(CRIT_RECENTLY);
+        }
         let settings = step.settings_with(&active, poisoned);
         if self.numbers[i].under(&settings).is_none()
             && !self
@@ -2198,6 +2244,14 @@ impl Play<'_> {
         if n.projectile && hit > 0.0 {
             self.last_projectile_hit = now;
         }
+        // A use that hits can crit: its chance counts for "crit recently"
+        // on the uses after it (triggered ones too: a Virulent Burst or a
+        // serpent's crit is yours as much as the attack's). Only the last
+        // 4 seconds' are kept.
+        if let Some(c) = n.crit_chance.filter(|c| hit > 0.0 && *c > 0.0) {
+            self.crits_landed.push((now, c.min(1.0)));
+        }
+        self.crits_landed.retain(|(at, _)| now - at <= RECENTLY);
         self.hits[i] += hit;
         self.pack_hits[i] += hit * reach as f64;
         // The gas spreads what the main target has before this use's own.
@@ -2677,6 +2731,7 @@ pub fn simulate_fillers(
         empowered: vec![0; triggered.len()],
         ailments_landed: Vec::new(),
         last_projectile_hit: f64::NEG_INFINITY,
+        crits_landed: Vec::new(),
         glory_skills: glory_skills(steps, numbers),
         glory: BTreeMap::new(),
         glory_from_enemy: BTreeMap::new(),
@@ -2969,6 +3024,7 @@ mod tests {
             weapon_set: None,
             swap_time: None,
             trap: false,
+            crit_chance: None,
         }
     }
 
@@ -3974,6 +4030,72 @@ mod tests {
             r.steps[0].conditions,
             r.missing
         );
+    }
+
+    /// (Ches, 2026-12-19: "Why is it telling me Moment of Truth will give
+    /// me 11k dps?") PoB has no play-out of "Have you Crit Recently?": it
+    /// is a Configuration tick, off by default, so "40% increased Critical
+    /// Damage Bonus if you haven't dealt a Critical Hit Recently" (Moment
+    /// of Truth) counted on every hit of a skill that crits most uses,
+    /// and the optimizer offered it as +21% rotation DPS. The rotation
+    /// plays it out instead, as it does an ailment inflicted lately: a
+    /// skill critting on half its uses, twice a second, has almost surely
+    /// crit in the last 4 seconds, so its uses are worked out with the
+    /// condition on.
+    #[test]
+    fn hits_after_likely_crits_count_as_crit_recently() {
+        let steps = [step("A")];
+        let crit = "conditionCritRecently";
+        let mut answer = by_conditions(100.0, &[(crit, -90.0)], &steps[0], &[&[], &[crit]]);
+        for n in &mut answer.variants {
+            n.use_time = Some(0.5);
+            n.crit_chance = Some(0.5);
+        }
+        let r = sim(&steps, &[answer], None).unwrap();
+        assert!(
+            r.steps[0].conditions.contains(&"crit recently".to_owned()),
+            "never under the condition: {:?}; missing {:?}",
+            r.steps[0].conditions,
+            r.missing
+        );
+        // The steady state is the crit-recently numbers (10 a hit, twice a
+        // second), the first use's 100 aside.
+        assert!(r.steps[0].hit_dps < 25.0, "{}", r.steps[0].hit_dps);
+    }
+
+    /// The other side: a step that can't crit is worked out with "crit
+    /// recently" off, said outright, even when the build's Configuration
+    /// has it ticked (as with Ambushing: the build's tick can't leak into
+    /// a step the rotation plays out itself).
+    #[test]
+    fn steps_that_cant_crit_never_count_as_crit_recently() {
+        let a = step("A");
+        let v = a.variants();
+        assert_eq!(
+            v[0].get("conditionCritRecently"),
+            Some(&serde_json::Value::Bool(false)),
+            "{:?}",
+            v[0]
+        );
+    }
+
+    /// A rare crit (5% a use, one use a second: about 19% to have crit in
+    /// any 4 seconds) leaves "haven't crit recently" mostly true: off.
+    #[test]
+    fn rare_crits_dont_count_as_crit_recently() {
+        let steps = [step("A")];
+        let crit = "conditionCritRecently";
+        let mut answer = by_conditions(100.0, &[(crit, -90.0)], &steps[0], &[&[], &[crit]]);
+        for n in &mut answer.variants {
+            n.crit_chance = Some(0.05);
+        }
+        let r = sim(&steps, &[answer], None).unwrap();
+        assert!(
+            !r.steps[0].conditions.contains(&"crit recently".to_owned()),
+            "{:?}",
+            r.steps[0].conditions
+        );
+        assert!(close(r.steps[0].hit_dps, 100.0), "{}", r.steps[0].hit_dps);
     }
 
     #[test]

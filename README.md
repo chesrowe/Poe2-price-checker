@@ -883,8 +883,11 @@ for some seconds, or from the next attack on). Path of Building works
 out each use under the conditions on at that moment, and whether the
 enemy is Poisoned then (or always, or never); Viper's Bite turns
 poisons Necrotic. Ambushing, Stealth, Stealth broken recently, "a
-Damaging Ailment inflicted in the past 8 seconds" and Necrotic poisons
-are the rotation's to decide: each step is worked out with them off unless
+Damaging Ailment inflicted in the past 8 seconds", "crit recently" (a
+Critical Hit in the last 4 seconds is more likely than not, from each
+hit's crit chance: so "if you haven't dealt a Critical Hit Recently",
+like Moment of Truth, counts only for a build that rarely crits) and
+Necrotic poisons are the rotation's to decide: each step is worked out with them off unless
 the step or an earlier one turns them on, whatever your build's
 Configuration has ticked (other conditions, such as enemy Maimed, stay as
 the build has them). The result shows what each step was used under. The rotation is then

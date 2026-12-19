@@ -7216,6 +7216,19 @@ rotation_numbers_of = function(env, out)
 		facts.hit = num(out.TotalDPS) / speed
 	end
 	facts.mana_cost = num(out.ManaCost)
+	-- The chance one use crits the main target: PoB's CritChance (a
+	-- percentage, both hands combined when dual wielding) times its chance
+	-- to hit. The rotation plays out "Have you Crit Recently?" from it
+	-- (rotation.rs CRIT_RECENTLY): PoB only has the Configuration tick, off
+	-- by default, which credited "if you haven't dealt a Critical Hit
+	-- Recently" (Moment of Truth) to builds that crit all the time (Ches's
+	-- optimizer, 2026-12-19). One hit a use is counted: a use that hits
+	-- several times crits more often than this, so a build near the middle
+	-- is, if anything, still given "haven't" a little too often.
+	local crit = num(out.CritChance)
+	if crit and crit > 0 and facts.hit and facts.hit > 0 then
+		facts.crit_chance = math.min(crit, 100) / 100 * math.min(num(out.HitChance) or 100, 100) / 100
+	end
 	-- An attack that doesn't break Stealth (Ethereal Knives from Stealth):
 	-- the rotation keeps Shroud's Stealth past it.
 	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
@@ -7557,6 +7570,7 @@ function ops.rotation(req)
 					got.impales = set_off.impales
 					got.attack_hit = set_off.attack_hit
 					got.extracts = set_off.extracts
+					got.crit_chance = set_off.crit_chance
 					got.reinflict = set_off.reinflict
 					got.trap = true
 					got.keeps_stealth = true
