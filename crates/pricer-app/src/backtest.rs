@@ -63,14 +63,15 @@ const BRACKETS: &[(Option<f64>, Option<f64>)] = &[
 /// Pauses after each request, on top of the limiter's: the collector is
 /// never in a hurry, and the user's overlay shares the same limits.
 ///
-/// Why this slow: the first run (2026-12-19) fetched every 2 s and got a
-/// 429 on the fetch policy after about 20 fetches, a 10-minute penalty on
-/// Ches's IP, though the limiter had followed every answer's headers. The
-/// site evidently counts more than it advertises (or the overlay's own
-/// checks shared the budget), so the collector now stays far under any
-/// limit GGG has published: about 10 fetches and 4 searches a minute.
+/// Why this slow: GGG's fetch policy (as reported 2026-12-19) is 12 per
+/// 4 s, 16 per 12 s, 50 per 300 s (a 5-minute penalty) and 1000 per 6 h;
+/// search is 5 per 10 s, 15 per 60 s, 30 per 300 s (a 30-minute penalty)
+/// and 600 per 6 h. The first run fetched every 2 s, 150 per 300 s, and
+/// got a 429 (a 10-minute block) after about 20 fetches. One fetch every
+/// 7 s is about 43 per 300 s and a search every 15 s 20 per 300 s, leaving
+/// room for the overlay's own checks, which share the same limits.
 const SEARCH_PAUSE: Duration = Duration::from_secs(15);
-const FETCH_PAUSE: Duration = Duration::from_secs(6);
+const FETCH_PAUSE: Duration = Duration::from_secs(7);
 /// The longest the collector waits for its limiter before giving up.
 const LONGEST_WAIT: Duration = Duration::from_secs(600);
 
