@@ -563,6 +563,24 @@ static DEFENCE_LINE: LazyLock<Regex> = LazyLock::new(|| {
 static AFFIX_COUNT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\.stat_(?:3182714256|718638445)$").unwrap());
 
+/// A mod's worth at its best tier on an item of `category` (a trade
+/// category, e.g. `weapon.dagger`), as the rating table gives it: for the
+/// backtest's per-mod evidence (`crate::backtest::mod_evidence`), which
+/// sets each rating beside what the mod does to asking prices.
+pub fn base_worth(line: &str, category: &str) -> f64 {
+    mod_worth(line, Class::of(Some(category)))
+}
+
+/// A mod's lines with their rolls taken out, one wording a line, joined by
+/// " / ": how the backtest groups a mod across items.
+pub fn mod_wording(lines: &[&str]) -> String {
+    lines
+        .iter()
+        .map(|l| wording(l))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
 /// A line's worth at its best tier, for this kind of item.
 fn mod_worth(line: &str, class: Class) -> f64 {
     // A mod of several lines is worth its best line.

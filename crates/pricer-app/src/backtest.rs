@@ -297,6 +297,21 @@ pub fn run(config: &Config, dir: &Path, outcomes: Option<&Path>) -> Result<()> {
             (Mode::All.name(), &all),
         ])
     );
+    println!(
+        "\nWhat each mod does to asks (lift: median ask with it / without it; T1-2 vs: \
+         its tier 1-2 items / lower tiers; median in {}):",
+        sample
+            .rates
+            .as_ref()
+            .map_or("the listed currency", |r| r.primary())
+    );
+    print!(
+        "{}",
+        backtest::evidence_report(
+            &backtest::signals(&sample),
+            &backtest::mod_evidence(&sample)
+        )
+    );
     if let Some(file) = outcomes {
         let mut text = String::new();
         for (mode, list) in [(Mode::Top, &top), (Mode::All, &all)] {

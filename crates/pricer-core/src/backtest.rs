@@ -610,6 +610,234 @@ fn fetch<'p, 'a>(found: &[&'p Candidate<'a>], collapse: bool) -> Vec<&'p Candida
     out
 }
 
+/// What one mod wording does to asking prices in one category, beside
+/// the rating the top-mods pick gives it ([`crate::quick`]). The ratings
+/// are the user's to tune (Ches, 2026-12-19: never changed automatically),
+/// so this is evidence to read, not a fit: a mod whose items ask far more
+/// than the rest but rates low (or the reverse) is worth a look.
+#[derive(Debug, Clone, Serialize)]
+pub struct ModEvidence {
+    pub category: String,
+    /// The mod's lines without their rolls: "+# to maximum Life".
+    pub wording: String,
+    /// Priced items of the category with the mod.
+    pub items: usize,
+    /// Median ask with it and without it, in the primary currency.
+    pub with: f64,
+    pub without: f64,
+    /// `with / without`: above 1, items with the mod ask more.
+    pub lift: f64,
+    /// Median ask with it at tier 1 or 2 over with it at a lower tier,
+    /// when both have at least [`TIER_MIN`] items: does the tier matter?
+    pub top_tier_lift: Option<f64>,
+    /// The rating table's worth for it at its best tier, 0 to 10.
+    pub rating: f64,
+}
+
+/// The fewest items a mod needs for its evidence to be listed.
+pub const EVIDENCE_MIN: usize = 8;
+/// The fewest items on each side of a tier comparison.
+const TIER_MIN: usize = 4;
+
+/// A sampled item, parsed, with its ask: what the evidence is drawn from.
+struct Priced {
+    category: String,
+    ask: f64,
+    item: crate::ParsedItem,
+}
+
+fn priced_items(sample: &Sample) -> Vec<Priced> {
+    let rates = sample.rates.as_ref();
+    sample
+        .entries
+        .iter()
+        .filter_map(|e| {
+            let p = e.result.listing.price.as_ref()?;
+            let ask = rates?.to_primary(p.amount, &p.currency)?;
+            let item = crate::parse(&game_text(&e.category, &e.result.item)?).ok()?;
+            Some(Priced {
+                category: e.category.clone(),
+                ask,
+                item,
+            })
+        })
+        .collect()
+}
+
+/// An item's ask and the tier of one of its mods.
+type AskAndTier = (f64, Option<u32>);
+
+/// Every rolled mod's evidence, per category, highest lift first. Only
+/// explicit mods (fractured and desecrated ones too): implicits come with
+/// the base, runes are socketed.
+pub fn mod_evidence(sample: &Sample) -> Vec<ModEvidence> {
+    use crate::item::ModKind;
+    let items = priced_items(sample);
+    // category -> wording -> (ask, tier) of each item with it
+    let mut seen: HashMap<&str, HashMap<String, Vec<AskAndTier>>> = HashMap::new();
+    let mut asks: HashMap<&str, Vec<f64>> = HashMap::new();
+    for p in &items {
+        asks.entry(&p.category).or_default().push(p.ask);
+        let mut on_item = HashSet::new();
+        for m in &p.item.mods {
+            if !matches!(
+                m.kind,
+                ModKind::Explicit | ModKind::Fractured | ModKind::Desecrated
+            ) {
+                continue;
+            }
+            let lines: Vec<&str> = m.lines.iter().map(|l| l.text.as_str()).collect();
+            let wording = crate::quick::mod_wording(&lines);
+            // An item with the mod twice counts once.
+            if on_item.insert(wording.clone()) {
+                seen.entry(&p.category)
+                    .or_default()
+                    .entry(wording)
+                    .or_default()
+                    .push((p.ask, m.tier));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (category, mods) in seen {
+        let all = &asks[category];
+        for (wording, with) in mods {
+            if with.len() < EVIDENCE_MIN || with.len() == all.len() {
+                continue;
+            }
+            // The asks without: all of the category's, less those with
+            // (by value: removing one equal ask per item with is exact for
+            // the median).
+            let mut without = all.clone();
+            for (ask, _) in &with {
+                if let Some(i) = without.iter().position(|a| a == ask) {
+                    without.swap_remove(i);
+                }
+            }
+            let with_asks: Vec<f64> = with.iter().map(|(a, _)| *a).collect();
+            let (m_with, m_without) = (median(&with_asks), median(&without));
+            let top: Vec<f64> = with
+                .iter()
+                .filter(|(_, t)| t.is_some_and(|t| t <= 2))
+                .map(|(a, _)| *a)
+                .collect();
+            let lower: Vec<f64> = with
+                .iter()
+                .filter(|(_, t)| t.is_some_and(|t| t > 2))
+                .map(|(a, _)| *a)
+                .collect();
+            let top_tier_lift = (top.len() >= TIER_MIN && lower.len() >= TIER_MIN)
+                .then(|| median(&top) / median(&lower));
+            let rating = crate::quick::base_worth(&wording.replace(" / ", "\n"), category);
+            out.push(ModEvidence {
+                category: category.to_owned(),
+                items: with.len(),
+                with: m_with,
+                without: m_without,
+                lift: if m_without > 0.0 {
+                    m_with / m_without
+                } else {
+                    0.0
+                },
+                top_tier_lift,
+                rating,
+                wording,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.category.cmp(&b.category).then(b.lift.total_cmp(&a.lift)));
+    out
+}
+
+/// How well single numbers order a category's items by ask (Spearman):
+/// the sum of the top-mods ratings (`quick::rated`, the best four), and a
+/// weapon's physical and elemental DPS. A rating table that values the
+/// right mods orders items about as well as their asks do.
+#[derive(Debug, Clone, Serialize)]
+pub struct Signals {
+    pub category: String,
+    pub items: usize,
+    /// The best four ratings summed, against the ask.
+    pub rating_sum: f64,
+    pub pdps: Option<f64>,
+    pub edps: Option<f64>,
+}
+
+pub fn signals(sample: &Sample) -> Vec<Signals> {
+    let items = priced_items(sample);
+    let mut categories: Vec<&str> = items.iter().map(|p| p.category.as_str()).collect();
+    categories.sort_unstable();
+    categories.dedup();
+    categories
+        .into_iter()
+        .map(|category| {
+            let of: Vec<&Priced> = items.iter().filter(|p| p.category == category).collect();
+            let rating: Vec<(f64, f64)> = of
+                .iter()
+                .map(|p| {
+                    let sum: f64 = crate::quick::rated(&p.item)
+                        .iter()
+                        .take(4)
+                        .map(|r| r.worth)
+                        .sum();
+                    (sum, p.ask)
+                })
+                .collect();
+            let dps = |pick: fn((f64, f64)) -> f64| -> Option<f64> {
+                let pairs: Vec<(f64, f64)> = of
+                    .iter()
+                    .filter_map(|p| Some((pick(query::weapon_dps(&p.item)?), p.ask)))
+                    .collect();
+                (pairs.len() >= 3).then(|| spearman(&pairs))
+            };
+            Signals {
+                category: category.to_owned(),
+                items: of.len(),
+                rating_sum: spearman(&rating),
+                pdps: dps(|(p, _)| p),
+                edps: dps(|(_, e)| e),
+            }
+        })
+        .collect()
+}
+
+/// The evidence as plain text: each category's signals, then its mods.
+pub fn evidence_report(signals: &[Signals], mods: &[ModEvidence]) -> String {
+    let mut out = String::new();
+    for s in signals {
+        let opt = |v: Option<f64>| v.map_or("-".to_owned(), |v| format!("{v:.2}"));
+        out.push_str(&format!(
+            "\n{} ({} items): ordering by ask (Spearman) - rating sum {:.2}, pDPS {}, eDPS {}\n",
+            s.category,
+            s.items,
+            s.rating_sum,
+            opt(s.pdps),
+            opt(s.edps)
+        ));
+        out.push_str(&format!(
+            "  {:<60} {:>5} {:>6} {:>8} {:>8} {:>8}\n",
+            "mod", "items", "rating", "lift", "T1-2 vs", "median"
+        ));
+        for m in mods.iter().filter(|m| m.category == s.category) {
+            let mut wording = m.wording.clone();
+            if wording.chars().count() > 60 {
+                wording = wording.chars().take(59).collect::<String>() + "…";
+            }
+            out.push_str(&format!(
+                "  {:<60} {:>5} {:>6.1} {:>7.2}x {:>8} {:>8.3}\n",
+                wording,
+                m.items,
+                m.rating,
+                m.lift,
+                m.top_tier_lift
+                    .map_or("-".to_owned(), |l| format!("{l:.2}x")),
+                m.with,
+            ));
+        }
+    }
+    out
+}
+
 /// How close a set of estimates came to the asks.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Score {
@@ -921,6 +1149,40 @@ mod tests {
             s.entries[0].result.listing.price.as_ref().unwrap().amount,
             4.0
         );
+    }
+
+    #[test]
+    fn a_mod_on_the_dearer_items_shows_a_lift() {
+        let mut entries = Vec::new();
+        for i in 0..10 {
+            // Life on the dear ones only.
+            entries.push(gloves(
+                &format!("d{i}"),
+                &format!("D#{i}"),
+                40.0 + f64::from(i),
+                90,
+                20,
+            ));
+            let mut cheap = gloves(
+                &format!("c{i}"),
+                &format!("C#{i}"),
+                2.0 + f64::from(i),
+                90,
+                20,
+            );
+            cheap.result.item.explicit_mods.remove(0);
+            entries.push(cheap);
+        }
+        let evidence = mod_evidence(&sample(entries));
+        let life = evidence
+            .iter()
+            .find(|m| m.wording == "+# to maximum Life")
+            .unwrap();
+        assert_eq!(life.items, 10);
+        assert!(life.lift > 5.0, "{}", life.lift);
+        assert!((life.rating - 6.5).abs() < 1e-9);
+        // On every item: nothing to compare it with, so not listed.
+        assert!(!evidence.iter().any(|m| m.wording.contains("Cold")));
     }
 
     #[test]
