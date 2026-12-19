@@ -6969,35 +6969,75 @@ function ops.optimize(req)
 
 	local ok, err = pcall(function()
 		local changed_tree = false
-		if #wanted_list > 0 then take_wanted() end
-		-- Round after round, every kind of change again (what's worth
-		-- most moves as the rest changes), until a round gains nothing.
-		-- Each phase asked for is announced as it starts (a progress line
-		-- with the best so far, which stands between phases), so the
-		-- window can say what's being tried; one not asked for is skipped
-		-- without a word (its own check returns at once).
-		-- A phase skipped (above) isn't run again, nor announced.
-		local function run_phase(name, asked, f)
-			if skipped_phases[name] then return false end
-			if asked then
-				phase = name
-				committed()
+		-- A long search's worker given the seed another worker found
+		-- (long_req.seed: its edits, as "Put in plan" makes them, and its
+		-- moves): put in as it was found, instead of the greedy search run
+		-- again. The seed is the slowest part on a big set-up (an hour on
+		-- Ches's build), and every worker ran it, and again at each start.
+		local seed = long_req and type(long_req.seed) == "table" and long_req.seed or nil
+		if seed and type(seed.changes) == "table" and #seed.changes > 0 then
+			local spec = b.spec
+			local had = {}
+			for id in pairs(spec.allocNodes or {}) do had[id] = true end
+			local used_before = spec:CountAllocNodes()
+			for _, c in ipairs(seed.changes) do
+				local apply = type(c) == "table" and changes[c.kind]
+				if not apply then error("the seed has a change PoB can't make: " .. tostring(c and c.kind), 0) end
+				apply(b, c)
 			end
-			return f()
-		end
-		for n = 1, 12 do
-			if halted() then break end
-			round = n
-			local g = run_phase("gems", req.gems, gem_phase)
-			local i = run_phase("uniques", req.items, item_phase)
-			local x = run_phase("rares", req.rares, rare_phase)
-			local j = run_phase("jewels", req.jewels, jewel_phase)
-			local f = run_phase("flasks", req.flasks, flask_phase)
-			local a = run_phase("anoints", req.anoints, anoint_phase)
-			local r = run_phase("socketables", req.socketables, socket_phase)
-			local p = run_phase("passives", req.passives, passive_phase)
-			changed_tree = changed_tree or p
-			if not (g or i or x or j or f or a or r or p) then break end
+			b.itemsTab:PopulateSlots()
+			-- The points the seed spent, and the passives it refunded,
+			-- come off what's left to the polish (as after the greedy).
+			local refunded = 0
+			for id in pairs(had) do
+				if not (spec.allocNodes or {})[id] then refunded = refunded + 1 end
+			end
+			points = math.max(0, points - math.max(0, spec:CountAllocNodes() - used_before) - refunded)
+			respec = math.max(0, respec - refunded)
+			-- The seed's moves are the whole list (a move made before the
+			-- search, set 2's skill turned on, is among them already).
+			for i = #moves, 1, -1 do moves[i] = nil end
+			for _, m in ipairs(type(seed.moves) == "table" and seed.moves or {}) do
+				moves[#moves + 1] = m
+				local c = m.change or {}
+				if c.kind == "add_item" and c.slot and tonumber(m.price) then
+					spent[c.slot] = (spent[c.slot] or 0) + tonumber(m.price)
+				end
+			end
+			local out = calc({})
+			if not out then error("PoB couldn't work out the seed", 0) end
+			current, current_score = out, score(out)
+		else
+			if #wanted_list > 0 then take_wanted() end
+			-- Round after round, every kind of change again (what's worth
+			-- most moves as the rest changes), until a round gains nothing.
+			-- Each phase asked for is announced as it starts (a progress line
+			-- with the best so far, which stands between phases), so the
+			-- window can say what's being tried; one not asked for is skipped
+			-- without a word (its own check returns at once).
+			-- A phase skipped (above) isn't run again, nor announced.
+			local function run_phase(name, asked, f)
+				if skipped_phases[name] then return false end
+				if asked then
+					phase = name
+					committed()
+				end
+				return f()
+			end
+			for n = 1, 12 do
+				if halted() then break end
+				round = n
+				local g = run_phase("gems", req.gems, gem_phase)
+				local i = run_phase("uniques", req.items, item_phase)
+				local x = run_phase("rares", req.rares, rare_phase)
+				local j = run_phase("jewels", req.jewels, jewel_phase)
+				local f = run_phase("flasks", req.flasks, flask_phase)
+				local a = run_phase("anoints", req.anoints, anoint_phase)
+				local r = run_phase("socketables", req.socketables, socket_phase)
+				local p = run_phase("passives", req.passives, passive_phase)
+				changed_tree = changed_tree or p
+				if not (g or i or x or j or f or a or r or p) then break end
+			end
 		end
 		-- The long search goes on from the greedy's answer, for as long as
 		-- the app lets it (a stop during the seed ends it there).

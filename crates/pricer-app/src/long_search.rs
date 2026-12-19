@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use pricer_core::long_search::{Combo, LongAsk, LongState, Status, VERSION, WorkerState};
+use pricer_core::long_search::{Combo, LongAsk, LongSeed, LongState, Status, VERSION, WorkerState};
 use pricer_core::optimize::{OptimizeRequest, RareSource};
 
 use crate::optimize::{Prepared, Request};
@@ -48,6 +48,8 @@ const REFRESH_HOURS: u64 = 12;
 /// The state is written at most this often on ticks (a find or a pause is
 /// written at once).
 const SAVE_EVERY: Duration = Duration::from_secs(20);
+/// How often the other workers look whether the first one's seed is in.
+const SEED_LOOK: Duration = Duration::from_secs(2);
 /// How often a paused worker looks whether the game is still in front.
 const PAUSE_LOOK: Duration = Duration::from_secs(5);
 /// How often the workers look whether the build changed (Ches levels up
@@ -421,8 +423,11 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     let mut errors: Vec<String> = Vec::new();
     loop {
         let refresh_at = Instant::now() + Duration::from_secs(REFRESH_HOURS * 3600);
-        let mut handles = Vec::new();
-        for w in 0..workers {
+        // One worker, started with what it's to do (and the seed, when
+        // one is known).
+        let spawn = |w: u32,
+                     seed: Option<LongSeed>|
+         -> Result<std::thread::JoinHandle<Result<Ending>>> {
             let resume = {
                 let sh = shared
                     .lock()
@@ -445,6 +450,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                     .map(|(_, c)| c.clone())
                     .collect(),
                 tick_seconds: long.tick_seconds,
+                seed,
             };
             let shared = Arc::clone(&shared);
             let (pob, calc_dir, path, ask, stop, title, cache_dir) = (
@@ -591,7 +597,40 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                     Ok(ending)
                 })
                 .context("starting a long search worker")?;
-            handles.push(handle);
+            Ok(handle)
+        };
+        // The seed found already on this build (none after a change: the
+        // build's first worker works it out again).
+        let seed_now = || {
+            let sh = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            sh.state.seed.as_ref().and_then(LongSeed::of)
+        };
+        let mut handles = Vec::new();
+        let known = seed_now();
+        // Without a seed, the first worker works it out and the others
+        // wait for it, then put it in (rather than each work out the same
+        // answer: an hour on Ches's build).
+        let first = if known.is_some() { workers } else { 1 };
+        for w in 0..first {
+            handles.push(spawn(w, known.clone())?);
+        }
+        if first < workers {
+            loop {
+                std::thread::sleep(SEED_LOOK);
+                if let Some(seed) = seed_now() {
+                    for w in first..workers {
+                        handles.push(spawn(w, Some(seed.clone()))?);
+                    }
+                    break;
+                }
+                // The first one ended before its seed (stopped, failed):
+                // the others aren't started; the loop below sees why.
+                if handles.iter().all(|h| h.is_finished()) {
+                    break;
+                }
+            }
         }
         let (mut refresh, mut rebuild) = (false, false);
         for h in handles {

@@ -3157,11 +3157,20 @@ mod tests {
         let said = best.after.as_ref().unwrap().dps.unwrap();
         assert!((planned - said).abs() < 1e-6 * said, "{planned} vs {said}");
         drop(calc);
-        // Resumed: the first tick after the seed is where it stopped.
-        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        // Resumed: the first tick after the seed is where it stopped. The
+        // app resumes with the seed it kept (state.seed) put in, not
+        // searched again: the greedy isn't deterministic across processes,
+        // and a different seed would give a different pool of uniques
+        // (pool_sig), which rightly restarts the exhaustive stages.
+        // In a cache of its own: the edits above are kept as the build's
+        // plan in the first one, and a build with the best find already
+        // worn (its boots, say) is another build, with another pool.
+        let cache2 = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache2.path().join("pob-calc")).unwrap();
         calc.load(&build).unwrap();
         let resumed = LongAsk {
             resume: Some(last.clone()),
+            seed: pricer_core::long_search::LongSeed::of(&finds[0]),
             ..long
         };
         let mut first = None;
@@ -4691,6 +4700,75 @@ mod tests {
         let worked = calc.work_rotation(&edited, &rotation, None).unwrap();
         let dps = worked.result.unwrap().dps;
         assert!((dps - after).abs() <= 1e-3 * after, "{dps} vs {after}");
+    }
+
+    /// A seed found once and put in by another worker (LongAsk::seed) is
+    /// the same answer, at a fraction of the calculations. Run as the
+    /// tests below.
+    #[test]
+    #[ignore]
+    fn a_long_search_seed_is_put_in_not_searched_again() {
+        use pricer_core::long_search::{LongAsk, LongSeed};
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // Gems, uniques and passives (a few points and one swap: the
+        // fixture has 113 to spend, and everything on takes the greedy
+        // most of an hour in a debug build): the seed's tree goes in as
+        // one edit.
+        let ask = OptimizeRequest {
+            rares: false,
+            jewels: false,
+            anoints: false,
+            socketables: false,
+            flasks: false,
+            points: 4,
+            respec: 1,
+            ..OptimizeRequest::default()
+        };
+        let seed_of = |long: LongAsk| {
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+            calc.load(&fixture).unwrap();
+            let mut seed = None;
+            // A find's answer isn't read: the next tick's stops it.
+            calc.optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+                LongEvent::Find(f) if f.stage == "seed" => {
+                    seed = Some(*f);
+                    true
+                }
+                LongEvent::Find(_) => true,
+                LongEvent::Tick { .. } => seed.is_none(),
+            })
+            .unwrap();
+            seed.expect("a seed")
+        };
+        let quick = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        let searched = seed_of(quick.clone());
+        let given = LongSeed::of(&searched).expect("the seed changes something");
+        let put_in = seed_of(LongAsk {
+            seed: Some(given),
+            ..quick
+        });
+        println!(
+            "searched: {} in {} calculations; put in: {} in {}",
+            searched.score, searched.tried, put_in.score, put_in.tried
+        );
+        let off = (put_in.score - searched.score).abs() / searched.score.abs().max(1.0);
+        assert!(off < 0.01, "{} vs {}", put_in.score, searched.score);
+        assert!(
+            put_in.tried * 10 < searched.tried.max(10),
+            "{} calculations",
+            put_in.tried
+        );
+        assert_eq!(put_in.moves.len(), searched.moves.len());
     }
 
     /// The survival weight (Ches, 2026-12-19): turned up, the search
