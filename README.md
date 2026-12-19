@@ -31,6 +31,10 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   category in tabs, with weekly charts, a search over all of them,
   favourites, a currency converter and alerts when a favourite's price
   moves.
+- **[Loot filter](#loot-filter).** NeverSink's filter with poe.ninja's
+  prices on top: drops worth your threshold stand out, cheaper ones are
+  hidden or dimmed, with your own show/hide groups and value tiers, kept
+  up to date while the app runs.
 - **[Crafting simulator](#crafting-simulator).** Open any normal, magic or
   rare item from its price check, or start from any base, and craft on it: orbs of every tier,
   omens, essences, corruption, sockets and desecration, with the game's own
@@ -418,7 +422,7 @@ own windows is), the overlay shows one small button on top of the game, the
 game's own menu button (three bars); it hides when you switch to another
 program. Drag it anywhere (where it is left is saved in the config). It
 doesn't take the keyboard from the game. A click opens a list of the app's
-windows: Market at a glance, Campaign tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer and support gems (PoB), Trade for items (PoB),
+windows: Market at a glance, Loot filter, Campaign tracker, Character (PoB), Calcs (PoB), Skill rotation (PoB), Configuration (PoB), Skills (PoB), Items (PoB), Passive tree and next passives (PoB), Build (PoB), Build optimizer and support gems (PoB), Trade for items (PoB),
 Crafting simulator and Settings. A row opens its window, or closes it when it is open (the row is
 lit then); a click anywhere else closes the list. Untick "Show the menu
 button" in Settings (`menu_button`) to hide it. Each window can also have
@@ -483,6 +487,58 @@ newly starred row starts from its price then. Prices are measured in your
 display currency, so the divine's own moves don't flag every favourite, and
 a new league starts every mark again (so does the first run of this
 version: marks saved before it had no currency).
+
+### Loot filter
+
+The menu's **Loot filter** window sets up a loot filter for the game:
+[NeverSink's filter](https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2)
+at the level you pick (Soft to Uber Plus Strict), with price rules of the
+app's written on top from poe.ninja's prices. The rules are ported from
+[MrW Overlay](https://github.com/kadircelebi/mrw-overlay-poe2)'s loot filter.
+
+- **Worth at least** (default 10 ex, or in chaos or divines): currency,
+  omens, runes, soul cores, essences and every other stackable worth that
+  much get a strong highlight in their category's colours (a gold border and
+  star for anything worth a divine), as do unidentified uniques whose base
+  can be a unique worth it. A stack of something cheap is highlighted once
+  the stack is worth it (20 splinters). Divine Orbs always get their own
+  spotlight. Cheaper drops are **hidden**, **dimmed** (small and grey), or
+  left to NeverSink. Exalted Orbs are never hidden for their price (there's a
+  switch for that), and a unique's base is hidden only when every unique on
+  it has a few listings on poe.ninja.
+- **Drops:** unidentified rares from a tier, rare jewels, waystones from a
+  tier, uncut gems and uncut support gems from a level (each "Off" leaves it
+  to NeverSink, "Hide all" hides them), gear with quality, pinnacle keys,
+  NeverSink's exotic bases and mods kept above every hide, and a strict
+  "hide every other normal, magic and rare equipment" (exceptional bases with
+  extra sockets or quality are still shown).
+- **Your groups** (up to 12): show or hide items by name (a base, a unique,
+  `Utility Belt|nonunique` to leave Mageblood alone, `Simulacrum
+  Splinter|x15` for stacks of 15), or "Worth at least" a second, higher
+  threshold with a look of its own (1 divine and up, say).
+- **Lists:** always show (plainly, never hidden) and chance bases (normal
+  ones shown, for an Orb of Chance).
+
+Each look is shown as the game would draw that drop's label. Tick **Write
+the filter** and it is written to `Documents\My Games\Path of Exile 2\
+<name>.filter` (default `poe2-pricer`), and again every few hours (Update
+every, default 4) and a moment after any change, while the app runs. Then,
+in the game, pick it in Options > Game > Item Filter; after an update, pick
+it again (or use the reload button there) for the game to read the new
+prices. The app never does that for you: it sends the game nothing but the
+price check's copy keys.
+
+Unlike MrW Overlay's, the prices come only from poe.ninja (the app's own
+answers, kept an hour), the trade site isn't searched for exceptional bases
+(it would spend the quota price checks need), and there are no colour or
+sound pickers yet. NeverSink's file is fetched from GitHub at most every 6
+hours (an unchanged one costs a small "not modified" answer), and kept, so
+an update still works if GitHub doesn't answer. Before the file is written,
+every item and class name in the app's rules is checked against NeverSink's
+own (the game refuses a whole filter that names an item it doesn't know),
+and any it wouldn't know is left out and named in the window. The settings
+are kept in `loot_filter.json` beside the config; `poe2-pricer loot-filter`
+writes the filter once from the command line (`--out` to write elsewhere).
 
 ### Live search alerts
 
@@ -1304,6 +1360,7 @@ poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` rea
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
 poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
+poe2-pricer loot-filter                 # write the loot filter once, as its window sets it (--out elsewhere)
 poe2-pricer icons                       # extract the currency icons, fonts and tooltip art from the game's files
 poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
 poe2-pricer campaign                    # the campaign's rewards you can miss, and which your character has
@@ -1382,7 +1439,7 @@ key (`alert_move_pct: invalid type …`).
 | `pob_import_minutes` | `15` | Once signed in, import the character into the PoB build at start and, on a price check, this often; 0 = only "Import now" |
 | `pob_character` | `""` | The character to import; empty = the one playing (each into their own build, made when missing), else the one the build was imported from, else the last one played |
 | `pob_skill` | `""` | The skill Path of Building's DPS numbers are for (picked in the panel's dropdown); empty = the build's own main skill |
-| `market_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
+| `market_hotkey`, `loot_filter_hotkey`, `campaign_hotkey`, `sheet_hotkey`, `calcs_hotkey`, `rotation_hotkey`, `pob_config_hotkey`, `skills_hotkey`, `items_hotkey`, `pob_tree_hotkey`, `build_hotkey`, `optimizer_hotkey`, `trader_hotkey`, `craft_hotkey`, `settings_hotkey` | `""` | A hotkey that opens and closes that window (as its row in the menu button's list), taken only while the game or one of the app's windows is in front; set in Settings' "Window hotkeys"; empty = none |
 | `passives_rank` | `""` | What Next passives (beside the passive tree) ranks by: `both`, `damage`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = both |
 | `gems_rank` | `""` | What the build optimizer's Support gems tab ranks by: `damage`, `both`, `defence` or a Path of Building stat such as `PoisonDPS` (picked in its window); empty = damage |
 | `campaign_hide_done` | `false` | The Campaign window's "Hide done" box: show only what's still to get (ticked there) |
@@ -1504,6 +1561,13 @@ Apache-2.0) reads it; the Oodle decompression is
 [oozextract](https://github.com/lvlvllvlvllvlvl/oozextract) (MIT) and the
 texture decoding [texture2ddecoder](https://github.com/UniversalGameExtraction/texture2ddecoder)
 (MIT or Apache-2.0).
+
+The loot filter is built on
+[NeverSink's filter for PoE2](https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2)
+(MIT, fetched at run time; a recorded copy for the tests is in
+`fixtures/neversink/` with its licence), and its price rules are ported from
+[MrW Overlay](https://github.com/kadircelebi/mrw-overlay-poe2)'s
+(MIT, Copyright (c) 2026 kadircelebi).
 
 The DPS numbers are [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)'s
 own calculation, run from the app's own copy of PoB (fetched from PoB's

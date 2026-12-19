@@ -14,6 +14,7 @@ mod gui;
 mod icons;
 mod log_capture;
 mod logging;
+mod loot_filter;
 mod optimize;
 mod passives;
 mod paths;
@@ -586,6 +587,16 @@ enum Command {
         #[arg(long)]
         ask: bool,
     },
+    /// Write the loot filter once: NeverSink's filter with price rules from
+    /// poe.ninja on top, as the Loot filter window sets them
+    /// (`loot_filter.json` beside the config), to the game's filter folder
+    /// (Documents\My Games\Path of Exile 2). The game loads it when it is
+    /// picked (or reloaded) in its Options.
+    LootFilter {
+        /// Write here instead of the game's folder.
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+    },
     /// Extract the currency icons, and the fonts and tooltip art the panel
     /// draws with, from the game's files into the cache folder. The overlay
     /// does this by itself; this shows what happens.
@@ -1079,6 +1090,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 )?;
             }
             campaign::run(&config.game_dir, &paths.cache_dir, file, character, json)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::LootFilter { out }) => {
+            let config = load_config(&config_path)?.config;
+            loot_filter::run(&config, &config_path, &paths.cache_dir, out)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Icons) => {
