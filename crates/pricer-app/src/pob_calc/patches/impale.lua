@@ -108,7 +108,7 @@ return {
 			end },
 		{ after = "conditionAmbushing", var = "impaleProjectilesOnTarget", type = "count",
 			label = "Projectiles hitting one enemy:", ifFlag = "ProjectilesCanShotgun",
-			tooltip = "How many of the skill's projectiles hit the same enemy (Ethereal Knives' fan, thrown at point blank: most of them).\nLeft empty: all of them.\nEach knife that hits Impales.\n(Added by poe2-pricer for the skill rotation's Impales.)",
+			tooltip = "How many of the skill's projectiles hit the same enemy (Ethereal Knives' fan, thrown at point blank: most of them).\nLeft empty: all of them for a skill that Impales; one (Path of Building's own) for any other.\nEach knife that hits Impales.\n(Added by poe2-pricer for the skill rotation's Impales.)",
 			apply = function(val, modList, enemyModList)
 				modList:NewMod("ImpaleProjectilesOnTarget", "OVERRIDE", val, "Config")
 			end },
