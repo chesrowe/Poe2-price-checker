@@ -227,6 +227,13 @@ impl Pricer {
         self
     }
 
+    /// The trade client itself, for the backtest's collector
+    /// (`poe2-pricer backtest collect`), which sends searches of its own
+    /// through the same limiter and contact as every check.
+    pub fn trade_client(&self) -> &HttpTradeClient {
+        &self.trade
+    }
+
     /// The trade site's stat list (kept on disk a day): the mods the
     /// Trader's searches can require.
     pub async fn trade_stats(&self) -> Result<pricer_core::trade::TradeStatList, NetError> {

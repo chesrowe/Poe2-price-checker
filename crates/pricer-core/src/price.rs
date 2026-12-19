@@ -13,7 +13,9 @@ use crate::trade::{FetchResult, ItemDetails};
 
 /// What every currency is worth, from poe.ninja's `Currency` overview: the
 /// one table that converts a listing's price into the display currency.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+// Deserialize too: a backtest sample keeps the rates it was taken under
+// (`crate::backtest::Sample`), so a replay converts prices as they were then.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rates {
     /// The currency values are given in (`divine`).
     primary: String,

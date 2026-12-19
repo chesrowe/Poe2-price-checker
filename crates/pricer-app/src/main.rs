@@ -1,6 +1,7 @@
 //! `poe2-pricer`: the price-check overlay on Windows, and a CLI that runs the
 //! same pipeline from a saved item text on any OS.
 
+mod backtest;
 mod campaign;
 mod check;
 mod config_file;
@@ -66,6 +67,36 @@ struct Cli {
 
     #[command(subcommand)]
     command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum BacktestAction {
+    /// Take a sample of rare listings into a folder (about 55 searches and
+    /// 550 fetches, paced: some 30 minutes). Run again to carry on.
+    Collect {
+        /// The folder for the sample.
+        #[arg(long)]
+        out: PathBuf,
+        /// Trade categories, comma-separated (default: every gear slot and
+        /// the meta's weapons).
+        #[arg(long, value_delimiter = ',')]
+        categories: Vec<String>,
+        /// Listings kept a category and price bracket (at most 100).
+        #[arg(long, default_value_t = 100)]
+        per_bracket: usize,
+        /// Trade league (default: the config's, else the current challenge league).
+        #[arg(long)]
+        league: Option<String>,
+    },
+    /// Replay checks against a sample and print the scores (offline).
+    Run {
+        /// The folder `collect` made.
+        #[arg(long)]
+        sample: PathBuf,
+        /// Also write every replayed check here, as JSON lines.
+        #[arg(long)]
+        outcomes: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -164,6 +195,13 @@ enum Command {
         /// is read as if on the main monitor either way.
         #[arg(long, value_enum, default_value_t)]
         screen: screen::Screen,
+    },
+    /// How well the pricer prices real rares: take a sample of listings
+    /// from the trade site once (`collect`), then replay a check for each
+    /// against the rest, offline, and score the estimates (`run`).
+    Backtest {
+        #[command(subcommand)]
+        action: BacktestAction,
     },
     /// "Market at a glance": what poe.ninja says each item of a category is
     /// worth, and the rates between divine, exalted and chaos.
@@ -670,6 +708,38 @@ fn run(cli: Cli) -> Result<ExitCode> {
             } else {
                 ExitCode::FAILURE
             })
+        }
+        Some(Command::Backtest { action }) => {
+            let config = load_config(&config_path)?.config;
+            match action {
+                BacktestAction::Collect {
+                    out,
+                    categories,
+                    per_bracket,
+                    league,
+                } => {
+                    let categories = if categories.is_empty() {
+                        backtest::CATEGORIES
+                            .iter()
+                            .map(|c| (*c).to_owned())
+                            .collect()
+                    } else {
+                        categories
+                    };
+                    backtest::collect(
+                        &config,
+                        &paths.cache_dir,
+                        &out,
+                        &categories,
+                        per_bracket.min(100),
+                        league,
+                    )?;
+                }
+                BacktestAction::Run { sample, outcomes } => {
+                    backtest::run(&config, &sample, outcomes.as_deref())?;
+                }
+            }
+            Ok(ExitCode::SUCCESS)
         }
         Some(Command::Market {
             tab,
