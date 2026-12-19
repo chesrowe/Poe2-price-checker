@@ -60,6 +60,7 @@ pub const PATCHES: &[(&str, &str)] = &[
     ),
     ("glory", include_str!("patches/glory.lua")),
     ("withered", include_str!("patches/withered.lua")),
+    ("vipers", include_str!("patches/vipers.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -3172,6 +3173,37 @@ mod tests {
         assert!(item.contains("Allocates "), "{item}");
         let after = info.after.as_ref().unwrap().dps.unwrap();
         assert!(after > before, "{after} vs {before}");
+        // The anoint's emotions count against the amulet's budget (Ches,
+        // 2026-12-19), by poe.ninja's "Distilled ..." prices: three at 20
+        // is over 50, three at 10 isn't, and unpriced isn't tried.
+        let emotions = |each: f64| -> std::collections::BTreeMap<String, f64> {
+            ["Distilled Ire", "Distilled Guilt", "Distilled Greed"]
+                .iter()
+                .map(|n| ((*n).to_owned(), each))
+                .collect()
+        };
+        let budget = || [("Amulet".to_owned(), 50.0)].into();
+        let dear = OptimizeRequest {
+            prices: emotions(20.0),
+            slot_budgets: budget(),
+            ..ask.clone()
+        };
+        let out = calc.optimize(&dear, None, &mut |_| {}).unwrap();
+        assert!(out.moves.is_empty(), "{:#?}", out.moves);
+        let cheap = OptimizeRequest {
+            prices: emotions(10.0),
+            slot_budgets: budget(),
+            ..ask.clone()
+        };
+        let out = calc.optimize(&cheap, None, &mut |_| {}).unwrap();
+        assert_eq!(out.moves.len(), 1, "{:#?}", out.moves);
+        assert_eq!(out.moves[0].price, Some(30.0));
+        let unpriced = OptimizeRequest {
+            slot_budgets: budget(),
+            ..ask.clone()
+        };
+        let out = calc.optimize(&unpriced, None, &mut |_| {}).unwrap();
+        assert!(out.moves.is_empty(), "{:#?}", out.moves);
         let planned = calc.edit(&m.change, None).unwrap().build.dps.unwrap();
         assert!(
             (planned - after).abs() < 1e-6 * after,

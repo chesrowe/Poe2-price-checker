@@ -3395,6 +3395,9 @@ end
 -- One skill's rotation numbers from a calculation (set with the skill
 -- rotation's op, below).
 local rotation_numbers_of
+-- Whether a skill has a part, and setting one for a while (set with the
+-- skill rotation's op, below).
+local has_part, use_part
 local parsed_uniques = nil
 local function optimizer_uniques()
 	if parsed_uniques then return parsed_uniques end
@@ -3698,7 +3701,7 @@ function ops.optimize(req)
 	--   took a skill away (its granting support replaced) the step would
 	--   quietly work out the group's first skill instead. The name check
 	--   below catches that and counts the step as dealing nothing.
-	local rot_input, rot_expect, rot_src = nil, {}, {}
+	local rot_input, rot_expect, rot_effect = nil, {}, {}
 	if rot_steps then
 		local tab = b.configTab
 		rot_input = tab.configSets[tab.activeConfigSetId].input
@@ -3707,7 +3710,11 @@ function ops.optimize(req)
 			local display = g and g.displaySkillList and g.displaySkillList[tonumber(step.active) or 1]
 			if not display then error("the rotation's step " .. i .. " has no skill in the build", 0) end
 			rot_expect[i] = display.activeEffect.grantedEffect.name
-			rot_src[i] = display.activeEffect.srcInstance
+			-- A part the skill doesn't have (the rotation asks for Viper's
+			-- Bite's serpent, part 2, whatever PoB's version): no name
+			-- matches, so the step counts as dealing nothing.
+			if not has_part(display.activeEffect.grantedEffect, step.part) then rot_expect[i] = false end
+			rot_effect[i] = display.activeEffect
 		end
 	end
 	local function rotation_dps(override)
@@ -3725,9 +3732,7 @@ function ops.optimize(req)
 				local g = tonumber(step.group) or 0
 				local grp = groups[g]
 				local variants = setmetatable({}, { __jsontype = "array" })
-				local src = rot_src[i]
-				local part_was = src and src.skillPart
-				if src and tonumber(step.part) then src.skillPart = tonumber(step.part) end
+				local put_back = use_part(rot_effect[i], step.part)
 				if grp and actives_were[g] == nil then actives_were[g] = grp.mainActiveSkill or false end
 				if grp then grp.mainActiveSkill = tonumber(step.active) or 1 end
 				local list = step.variants
@@ -3759,7 +3764,7 @@ function ops.optimize(req)
 					for var, old in pairs(was) do rot_input[var] = old.value end
 					if changed then tab:BuildModList() end
 				end
-				if src then src.skillPart = part_was end
+				put_back()
 				answers[i] = { variants = variants }
 			end
 		end)
@@ -3958,6 +3963,28 @@ function ops.optimize(req)
 	-- has no price for isn't tried, as for a unique). Its price back too.
 	local function socketable_fits(slot_name, name)
 		local price = tonumber(prices[name])
+		local most = budget_of(slot_name)
+		if most <= 0 then return true, price end
+		return price ~= nil and (spent[slot_name] or 0) + price <= most, price
+	end
+	-- An anoint's price: its three Distilled Emotions, by poe.ninja's
+	-- prices ("Distilled Paranoia"; the game's recipes name them
+	-- "Paranoia"), or nil when one isn't priced. Ches (2026-12-19) asked
+	-- that an anoint count against the amulet's budget, as runes do.
+	local function anoint_price(node)
+		local total = 0
+		for _, emotion in ipairs(node.recipe or {}) do
+			local name = emotion:find("^Distilled ") and emotion or ("Distilled " .. emotion)
+			local price = tonumber(prices[name])
+			if price == nil then return nil end
+			total = total + price
+		end
+		return total
+	end
+	-- An anoint may go on the item in `slot_name` at its price, on top of
+	-- what's spent there (with a budget, one not priced isn't tried).
+	local function anoint_fits(slot_name, node)
+		local price = anoint_price(node)
 		local most = budget_of(slot_name)
 		if most <= 0 then return true, price end
 		return price ~= nil and (spent[slot_name] or 0) + price <= most, price
@@ -4272,22 +4299,31 @@ function ops.optimize(req)
 			local best, best_out, best_score
 			for _, node in ipairs(notables) do
 				if time_up() then break end
+				local fits, price = false, nil
 				if not spec.allocNodes[node.id] and not now[node.dn] then
+					fits, price = anoint_fits(slot.slotName, node)
+				end
+				if fits then
 					local item = anointed(worn, node.dn)
 					local output = calc({ repSlotName = slot.slotName, repItem = item })
 					if output and allowed(output) then
 						local s = score(output)
 						if better(s) and (not best_score or s > best_score) then
-							best, best_out, best_score = { node = node, item = item }, output, s
+							best, best_out, best_score = { node = node, item = item, price = price }, output, s
 						end
 					end
 				end
 			end
-			if best and wear_edited(slot, best.item, "anoint",
+			local move = best and wear_edited(slot, best.item, "anoint",
 					string.format("Anoint %s with %s (%s)", worn.name or slot.slotName, best.node.dn,
 						table.concat(best.node.recipe, ", ")),
 					best_out,
-					string.format(", anointed with %s (%s)", best.node.dn, table.concat(best.node.recipe, ", "))) then
+					string.format(", anointed with %s (%s)", best.node.dn, table.concat(best.node.recipe, ", ")))
+			if move then
+				-- Its emotions' price, on its own move or added to the bought
+				-- amulet's, and counted against the slot (as a rune's).
+				if best.price then move.price = (move.price or 0) + best.price end
+				spent[slot.slotName] = (spent[slot.slotName] or 0) + (best.price or 0)
 				improved = true
 			end
 		end
@@ -5208,6 +5244,56 @@ end
 -- state). Nothing is kept: the settings, skill part and main skill go
 -- back as they were.
 local ROTATION_AILMENTS = { "Poison", "Bleed", "Ignite" }
+-- A skill's parts: PoE1-style `parts` where a skill has them, else its
+-- stat sets. PoB-PoE2 splits most skills by stat set (Viper's Bite: 1
+-- "Strike", 2 "Serpent"; its gem's "Stat Set" picker), which `parts`
+-- doesn't list: until 2026-12-19 the rotation looked at `parts` alone, so
+-- Viper's Bite had one part and its serpent, asked for as part 2, was
+-- answered with nothing (found on Ches's PC: the serpent row all zeros).
+local function skill_parts(grantedEffect)
+	if not grantedEffect then return nil, nil end
+	if grantedEffect.parts and #grantedEffect.parts > 1 then return grantedEffect.parts, "parts" end
+	if grantedEffect.statSets and #grantedEffect.statSets > 1 then return grantedEffect.statSets, "statSets" end
+	return nil, nil
+end
+-- Whether a skill has part `part` (none asked, or 1: yes). A part a skill
+-- doesn't have (a PoB without the serpent's stat set) would set PoB to a
+-- part its calculations don't expect: such a step is answered with nothing.
+has_part = function(grantedEffect, part)
+	part = tonumber(part)
+	if not part or part == 1 then return true end
+	local list = skill_parts(grantedEffect)
+	return list ~= nil and list[part] ~= nil
+end
+-- Sets the skill of `activeEffect` to part `part` (none: as it is) for a
+-- calculation; returns a function that puts it back. A `parts` skill keeps
+-- its pick in the gem's skillPart; a stat set skill in the gem's statSet
+-- (and statSetCalcs, the Calcs tab's), maps from the granted skill's id to
+-- the set's index (CalcSetup's resolveStatSetIndex reads them so).
+use_part = function(activeEffect, part)
+	part = tonumber(part)
+	local src = activeEffect and activeEffect.srcInstance
+	local ge = activeEffect and activeEffect.grantedEffect
+	local _, kind = skill_parts(ge)
+	if not part or not src or not kind then return function() end end
+	if kind == "parts" then
+		local was = src.skillPart
+		src.skillPart = part
+		return function() src.skillPart = was end
+	end
+	local id = ge.id
+	local saved = {}
+	for _, field in ipairs({ "statSet", "statSetCalcs" }) do
+		-- An old build's gem may keep the legacy { index = N } form; a map
+		-- by skill id is what PoB reads now (resolveStatSetIndex).
+		if type(src[field]) ~= "table" then src[field] = {} end
+		saved[field] = src[field][id]
+		src[field][id] = part
+	end
+	return function()
+		for field, old in pairs(saved) do src[field][id] = old end
+	end
+end
 local function num(v)
 	v = tonumber(v)
 	if not v or v ~= v or v == math.huge or v == -math.huge then return nil end
@@ -5313,6 +5399,18 @@ rotation_numbers_of = function(env, out)
 		end
 		if mods:Flag(cfg, "Condition:OneNonNecroticPoison") then facts.one_regular_poison = true end
 	end)
+	-- Viper Strike's Empowered attacks and Viper's Bite's serpent
+	-- (patches/vipers.lua maps the gems' stats to these): how many melee
+	-- attacks an Ambush Empowers, by the gem's level, and the Necrotic
+	-- Poison damage a Bite must inflict to lure the serpent, the gem's
+	-- share of the enemy's Ailment Threshold (PoB's, by the enemy's level).
+	pcall(function()
+		local empowers = mods:Sum("BASE", cfg, "VirulentBurstEmpoweredAttacks")
+		if empowers > 0 then facts.empowers = empowers end
+		local share = mods:Sum("BASE", cfg, "SerpentAilmentThresholdPercent")
+		local threshold = num(out.EnemyAilmentThreshold)
+		if share > 0 and threshold then facts.serpent_threshold = share / 100 * threshold end
+	end)
 	-- Glory (patches/glory.lua): what the skill needs and builds, and what
 	-- one use does that builds Glory, for the rotation to play out.
 	local glory = patch_fn("glory", "rotation_facts")
@@ -5336,10 +5434,10 @@ function ops.rotation(req)
 	for _, s in ipairs(skills) do
 		local group = b.skillsTab.socketGroupList[s.group]
 		local active = group and group.displaySkillList and group.displaySkillList[s.active]
-		local parts = active and active.activeEffect and active.activeEffect.grantedEffect.parts
-		if parts and #parts > 1 then
+		local parts = skill_parts(active and active.activeEffect and active.activeEffect.grantedEffect)
+		if parts then
 			s.parts = setmetatable({}, { __jsontype = "array" })
-			for i, part in ipairs(parts) do s.parts[i] = StripEscapes(part.name or ("Part " .. i)) end
+			for i, part in ipairs(parts) do s.parts[i] = StripEscapes(part.name or part.label or ("Part " .. i)) end
 		end
 	end
 	local answers = setmetatable({}, { __jsontype = "array" })
@@ -5413,9 +5511,16 @@ function ops.rotation(req)
 				answers[i] = { variants = setmetatable({}, { __jsontype = "array" }) }
 				goto next_step
 			end
-			local src = display.activeEffect.srcInstance
-			local part_was = src.skillPart
-			if tonumber(step.part) then src.skillPart = tonumber(step.part) end
+			if not has_part(display.activeEffect.grantedEffect, step.part) then
+				local none = setmetatable({}, { __jsontype = "array" })
+				for v = 1, math.max(1, #(step.variants or {})) do
+					none[v] = { name = "(no such part)", use_time = 0, hit = 0,
+						ailments = setmetatable({}, { __jsontype = "array" }) }
+				end
+				answers[i] = { variants = none }
+				goto next_step
+			end
+			local put_back = use_part(display.activeEffect, step.part)
 			pick_main(b, { group = tonumber(step.group), active = active })
 			local variants = setmetatable({}, { __jsontype = "array" })
 			for v, overrides in ipairs(step.variants or { {} }) do
@@ -5441,7 +5546,7 @@ function ops.rotation(req)
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
 			end
-			src.skillPart = part_was
+			put_back()
 			answers[i] = { variants = variants }
 			::next_step::
 		end
