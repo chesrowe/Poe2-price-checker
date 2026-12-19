@@ -246,6 +246,89 @@ pub fn find(name: &str) -> Option<&'static Socketable> {
     all().iter().find(|s| s.name == name)
 }
 
+/// A socketable's limit: what it counts against and how many a character
+/// may have. The game's tooltip says "Limited to: 1", and it is per
+/// CHARACTER, across everything worn (guides and 0.5's patch notes on the
+/// Fox, Rabbit and Stag Idols; PoB counts it so too), so within one item
+/// it is at least as strict. Most count against their own name; some share
+/// one limit (`group`: every "Ancient Augment" between them, every
+/// Aldur's Legacy rune between them). Read from PoB's data
+/// (`data/pob/augment_limits.json`), since EE2's list doesn't say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limit {
+    /// The name or group counted.
+    pub key: &'static str,
+    pub most: u32,
+    /// Whether `key` is a group several socketables share.
+    pub shared: bool,
+}
+
+impl Limit {
+    /// As the game words it: "Limited to 1" or "Limited to 1 Ancient
+    /// Augment" (a group's id split into words).
+    pub fn text(&self) -> String {
+        if !self.shared {
+            return format!("Limited to {} per character", self.most);
+        }
+        let mut words = String::new();
+        for (i, c) in self.key.chars().enumerate() {
+            if i > 0 && c.is_uppercase() {
+                words.push(' ');
+            }
+            words.push(c);
+        }
+        format!("Limited to {} {words} per character", self.most)
+    }
+}
+
+/// The limit on the socketable `name`, if it has one.
+pub fn limit(name: &str) -> Option<Limit> {
+    #[derive(Deserialize)]
+    struct Raw {
+        limit: u32,
+        group: Option<String>,
+    }
+    static LIMITS: OnceLock<HashMap<String, Limit>> = OnceLock::new();
+    let limits = LIMITS.get_or_init(|| {
+        let raw: HashMap<String, Raw> =
+            serde_json::from_str(data::AUGMENT_LIMITS_JSON).unwrap_or_default();
+        raw.into_iter()
+            .map(|(name, r)| {
+                // Leaked once, for the program's life: a few hundred short
+                // strings, so a `Limit` can be `Copy` and compared cheaply.
+                let shared = r.group.is_some();
+                let key: &'static str = Box::leak(r.group.unwrap_or_else(|| name.clone()).into());
+                (
+                    name,
+                    Limit {
+                        key,
+                        most: r.limit,
+                        shared,
+                    },
+                )
+            })
+            .collect()
+    });
+    limits.get(name).copied()
+}
+
+/// The first socketable of `names` that goes past its limit (counting
+/// those sharing it), if any: one item (or one character's gear) can't
+/// hold them all.
+pub fn over_limit<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let mut counts: HashMap<&'static str, u32> = HashMap::new();
+    for name in names {
+        if let Some(l) = limit(name) {
+            let n = counts.entry(l.key).or_insert(0);
+            *n += 1;
+            if *n > l.most {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
 /// The socketables that do something in an item of `category`.
 pub fn for_category(category: &str) -> Vec<&'static Socketable> {
     all().iter().filter(|s| s.fits(category)).collect()
@@ -472,6 +555,11 @@ fn solve(
     let mut best: Option<Best> = None;
     let mut pick = Vec::new();
     search(&candidates, 0, limit, &mut pick, &mut |pick| {
+        // No more of a limited one than the game lets a character have:
+        // two Panther Idols can't explain a doubled line.
+        if over_limit(pick.iter().map(|&i| candidates[i].name.as_str())).is_some() {
+            return;
+        }
         let Some(explained) = adds_up(pick.iter().map(|&i| candidates[i]), lines, category) else {
             return;
         };
@@ -678,6 +766,57 @@ mod tests {
             lines(["Countess Seske's Rune of Archery"], "Bow"),
             ["Bow Attacks fire an additional Arrow"]
         );
+    }
+
+    /// Ches (2026-12-19): "Limited to: 1" socketables (his Panther Idol)
+    /// can't be in an item twice, so a doubled line isn't two of them.
+    #[test]
+    fn a_limited_socketable_is_never_found_twice() {
+        let one = identify(&item(
+            "Item Class: Body Armours\nRarity: Rare\nGale Shell\nAbyssal Cuirass\n--------\n\
+             Sockets: S S \n--------\nItem Level: 80\n--------\n\
+             10% of Armour also applies to Chaos Damage (rune)\n",
+        ))
+        .unwrap();
+        assert_eq!(one.filled, [("Panther Idol".to_owned(), 1)], "{one:?}");
+        let two = identify(&item(
+            "Item Class: Body Armours\nRarity: Rare\nGale Shell\nAbyssal Cuirass\n--------\n\
+             Sockets: S S \n--------\nItem Level: 80\n--------\n\
+             20% of Armour also applies to Chaos Damage (rune)\n",
+        ))
+        .unwrap();
+        assert!(
+            !two.filled.contains(&("Panther Idol".to_owned(), 2)),
+            "{two:?}"
+        );
+    }
+
+    #[test]
+    fn limits_are_per_name_or_shared() {
+        let panther = limit("Panther Idol").unwrap();
+        assert_eq!(
+            (panther.key, panther.most, panther.shared),
+            ("Panther Idol", 1, false)
+        );
+        assert_eq!(panther.text(), "Limited to 1 per character");
+        let gaze = limit("Amanamu's Gaze").unwrap();
+        assert_eq!((gaze.key, gaze.shared), ("AncientAugment", true));
+        assert_eq!(gaze.text(), "Limited to 1 Ancient Augment per character");
+        assert_eq!(limit("Greater Iron Rune"), None);
+        assert_eq!(limit("Cat Idol"), None);
+        assert_eq!(over_limit(["Greater Iron Rune", "Greater Iron Rune"]), None);
+        assert_eq!(
+            over_limit(["Panther Idol", "Panther Idol"]),
+            Some("Panther Idol")
+        );
+        assert_eq!(
+            over_limit(["Amanamu's Gaze", "Kurgal's Gaze"]),
+            Some("Kurgal's Gaze")
+        );
+        // Every limited one PoB lists is in EE2's list too, but one or two
+        // EE2 doesn't have yet: most of them must be found.
+        let found = all().iter().filter(|s| limit(&s.name).is_some()).count();
+        assert!(found > 200, "{found}");
     }
 
     #[test]

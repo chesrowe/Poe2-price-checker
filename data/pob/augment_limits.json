@@ -1,0 +1,766 @@
+{
+ "Amanamu's Gaze": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Ancient Rune of Animosity": {
+  "limit": 1
+ },
+ "Ancient Rune of Blades": {
+  "limit": 1
+ },
+ "Ancient Rune of Control": {
+  "limit": 1
+ },
+ "Ancient Rune of Decay": {
+  "limit": 1
+ },
+ "Ancient Rune of Detonation": {
+  "limit": 1
+ },
+ "Ancient Rune of Discovery": {
+  "limit": 1
+ },
+ "Ancient Rune of Dueling": {
+  "limit": 1
+ },
+ "Ancient Rune of Extraction": {
+  "limit": 1
+ },
+ "Ancient Rune of Mechanism": {
+  "limit": 1
+ },
+ "Ancient Rune of Prowess": {
+  "limit": 1
+ },
+ "Ancient Rune of Retaliation": {
+  "limit": 1
+ },
+ "Ancient Rune of Shattering": {
+  "limit": 1
+ },
+ "Ancient Rune of Splinters": {
+  "limit": 1
+ },
+ "Ancient Rune of Witchcraft": {
+  "limit": 1
+ },
+ "Ancient Rune of the Horde": {
+  "limit": 1
+ },
+ "Ancient Rune of the Titan": {
+  "limit": 1
+ },
+ "Astrid's Creativity": {
+  "limit": 1
+ },
+ "Atmohua's Soul Core of Retreat": {
+  "limit": 1
+ },
+ "Atziri's Soul Core of Alacrity": {
+  "limit": 1
+ },
+ "Atziri's Soul Core of Devotion": {
+  "limit": 1
+ },
+ "Atziri's Soul Core of Inoculation": {
+  "limit": 1
+ },
+ "Atziri's Soul Core of Vitality": {
+  "limit": 1
+ },
+ "Cadigan's Epiphany": {
+  "limit": 1
+ },
+ "Carved Cunning": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Carved Majesty": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Carved Mischief": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Carved Tenacity": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Cholotl's Soul Core of War": {
+  "limit": 1
+ },
+ "Citaqualotl's Soul Core of Foulness": {
+  "limit": 1
+ },
+ "Citaqualotl's Thesis": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Countess Seske's Rune of Archery": {
+  "limit": 1
+ },
+ "Courtesan Mannan's Rune of Cruelty": {
+  "limit": 1
+ },
+ "Craiceann's Rune of Recovery": {
+  "limit": 1
+ },
+ "Craiceann's Rune of Warding": {
+  "limit": 1
+ },
+ "Emergent Instinct": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Emergent Possibility": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Emergent Protection": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Emergent Vigour": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Estazunti's Soul Core of Convalescence": {
+  "limit": 1
+ },
+ "Farrul's Rune of Grace": {
+  "limit": 1
+ },
+ "Farrul's Rune of the Chase": {
+  "limit": 1
+ },
+ "Farrul's Rune of the Hunt": {
+  "limit": 1
+ },
+ "Fenumus' Rune of Agony": {
+  "limit": 1
+ },
+ "Fenumus' Rune of Draining": {
+  "limit": 1
+ },
+ "Fenumus' Rune of Spinning": {
+  "limit": 1
+ },
+ "Fox Idol": {
+  "limit": 1
+ },
+ "Guatelitzi's Soul Core of Endurance": {
+  "limit": 1
+ },
+ "Guatelitzi's Thesis": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Hawk Idol": {
+  "limit": 1
+ },
+ "Hayoxi's Soul Core of Heatproofing": {
+  "limit": 1
+ },
+ "Hedgewitch Assandra's Rune of Wisdom": {
+  "limit": 1
+ },
+ "Idol of Alira": {
+  "limit": 1
+ },
+ "Idol of Eeshta": {
+  "limit": 1
+ },
+ "Idol of Egrin": {
+  "limit": 1
+ },
+ "Idol of Eramir": {
+  "limit": 1
+ },
+ "Idol of Greust": {
+  "limit": 1
+ },
+ "Idol of Grold": {
+  "limit": 1
+ },
+ "Idol of Kraityn": {
+  "limit": 1
+ },
+ "Idol of Maxarius": {
+  "limit": 1
+ },
+ "Idol of Oak": {
+  "limit": 1
+ },
+ "Idol of Ralakesh": {
+  "limit": 1
+ },
+ "Idol of Silk": {
+  "limit": 1
+ },
+ "Idol of Sirrius": {
+  "limit": 1
+ },
+ "Idol of Thruldana": {
+  "limit": 1
+ },
+ "Idol of Yeena": {
+  "limit": 1
+ },
+ "Idol of the Martyr": {
+  "limit": 1
+ },
+ "Idol of the Pharisee": {
+  "limit": 1
+ },
+ "Idol of the Sycophant": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Abundance": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Automation": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Malediction": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Munitions": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Quaking": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Radiance": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Rallying": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Rippling": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Severing": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Snares": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Squalls": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Targeting": {
+  "limit": 1
+ },
+ "Jiquani's Soul Core of Thundering": {
+  "limit": 1
+ },
+ "Jiquani's Thesis": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Katla's Gloom": {
+  "limit": 1
+ },
+ "Kolr's Hunt": {
+  "limit": 1
+ },
+ "Kurgal's Gaze": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Lady Hestra's Rune of Winter": {
+  "limit": 1
+ },
+ "Legacy of Adonia's Ego": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Aegis Aurora": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Alkem Eira": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Amor Mandragora": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Ashrend": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Blackbraid": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Bluetongue": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Brain Rattler": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Bramblejack": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Briarpatch": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Briskwrap": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Bristleboar": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Brynhand's Mark": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Bushwhack": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Candlemaker": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Chernobog's Pillar": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Crown of Thorns": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Cursecarver": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Deathblow": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Deidbell": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Dionadair": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Duality": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Dunkelhalt": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Dusk Vigil": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Edyrn's Tusks": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Elevore": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Erian's Cobble": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Ervig's Cane": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Eyes of the Runefather": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Ezomyte Peak": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Facebreaker": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Foxshade": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Gatecrasher": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Greentusk": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Greymake": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Hoghunt": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Horns of Brynden": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Hrimnor's Hymn": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Ironbound": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Keeper of the Arc": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Kingsguard": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Legionstride": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Lifesprig": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Mjolner": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Northpaw": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Oaksworn": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Obern's Bastion": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Olrovasara": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Quill Rain": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Redbeak": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Rondel de Ezo": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Runeseeker's Call": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Serle's Grit": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Seske's Spoon": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Shiversting": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Spiteful Floret": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Starkonja's Head": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Svalinn": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of The Blood Thorn": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of The Fallen Formation": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of The Knight-errant": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of The Sentry": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of The Smiling Knight": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of The Unleashed": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of The Vile Knight": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Trampletoe": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Trenchtimbre": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Twisted Empyrean": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Tyranny's Grip": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Wanderlust": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Wings of Caelyn": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Winter's Bite": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Legacy of Wulfsbane": {
+  "group": "AldursLegacyLimit1",
+  "limit": 1
+ },
+ "Medved's Tending": {
+  "limit": 1
+ },
+ "Opiloti's Soul Core of Assault": {
+  "limit": 1
+ },
+ "Panther Idol": {
+  "limit": 1
+ },
+ "Quipolatl's Soul Core of Flow": {
+  "limit": 1
+ },
+ "Quipolatl's Thesis": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Rabbit Idol": {
+  "limit": 1
+ },
+ "Raven-Touched Shard": {
+  "limit": 1
+ },
+ "Rune of Accumulation": {
+  "limit": 1
+ },
+ "Rune of Confrontation": {
+  "limit": 1
+ },
+ "Rune of Consistency": {
+  "limit": 1
+ },
+ "Rune of Culmination": {
+  "limit": 1
+ },
+ "Rune of Foundations": {
+  "limit": 1
+ },
+ "Rune of Liberation": {
+  "limit": 1
+ },
+ "Rune of Reach": {
+  "limit": 1
+ },
+ "Rune of Renown": {
+  "limit": 1
+ },
+ "Rune of Vital Flame": {
+  "limit": 1
+ },
+ "Rune of Vitality": {
+  "limit": 1
+ },
+ "Rune of the Blossom": {
+  "limit": 1
+ },
+ "Rune of the Hunt": {
+  "limit": 1
+ },
+ "Rune of the Prism": {
+  "limit": 1
+ },
+ "Saqawal's Rune of Erosion": {
+  "limit": 1
+ },
+ "Saqawal's Rune of Memory": {
+  "limit": 1
+ },
+ "Saqawal's Rune of the Sky": {
+  "limit": 1
+ },
+ "Serle's Triumph": {
+  "limit": 1
+ },
+ "Soul Core of Jiquani": {
+  "limit": 1
+ },
+ "Soul Core of Opiloti": {
+  "limit": 1
+ },
+ "Soul Core of Puhuarte": {
+  "limit": 1
+ },
+ "Soul Core of Quipolatl": {
+  "limit": 1
+ },
+ "Soul Core of Ticaba": {
+  "limit": 1
+ },
+ "Soul Core of Topotante": {
+  "limit": 1
+ },
+ "Soul Core of Tzamoto": {
+  "limit": 1
+ },
+ "Soul Core of Vizoma": {
+  "limit": 1
+ },
+ "Soul Core of Xopec": {
+  "limit": 1
+ },
+ "Soul Core of Zalatl": {
+  "limit": 1
+ },
+ "Stag Idol": {
+  "limit": 1
+ },
+ "Stoat Idol": {
+  "limit": 1
+ },
+ "Tacati's Soul Core of Affliction": {
+  "limit": 1
+ },
+ "Tecrod's Gaze": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Thane Girt's Rune of Wildness": {
+  "limit": 1
+ },
+ "Thane Grannell's Rune of Mastery": {
+  "limit": 1
+ },
+ "Thane Leld's Rune of Spring": {
+  "limit": 1
+ },
+ "Thane Myrk's Rune of Summer": {
+  "limit": 1
+ },
+ "The Greatwolf's Rune of Claws": {
+  "limit": 1
+ },
+ "The Greatwolf's Rune of Willpower": {
+  "limit": 1
+ },
+ "Thrud's Might": {
+  "limit": 1
+ },
+ "Topotante's Soul Core of Dampening": {
+  "limit": 1
+ },
+ "Tzamoto's Soul Core of Ferocity": {
+  "limit": 1
+ },
+ "Uhtred's Sidereus": {
+  "limit": 1
+ },
+ "Ulaman's Gaze": {
+  "group": "AncientAugment",
+  "limit": 1
+ },
+ "Uromoti's Soul Core of Attenuation": {
+  "limit": 1
+ },
+ "Vorana's Carnage": {
+  "limit": 1
+ },
+ "Warding Rune of Annihilation": {
+  "limit": 1
+ },
+ "Warding Rune of Armature": {
+  "limit": 1
+ },
+ "Warding Rune of Bodyguards": {
+  "limit": 1
+ },
+ "Warding Rune of Equinox": {
+  "limit": 1
+ },
+ "Warding Rune of Heart": {
+  "limit": 1
+ },
+ "Warding Rune of Hollowing": {
+  "limit": 1
+ },
+ "Warding Rune of Nourishment": {
+  "limit": 1
+ },
+ "Warding Rune of Obsession": {
+  "limit": 1
+ },
+ "Warding Rune of Protection": {
+  "limit": 1
+ },
+ "Warding Rune of Salvaging": {
+  "limit": 1
+ },
+ "Warding Rune of Symbiosis": {
+  "limit": 1
+ },
+ "Xipocado's Soul Core of Dominion": {
+  "limit": 1
+ },
+ "Xopec's Soul Core of Power": {
+  "limit": 1
+ },
+ "Zalatl's Soul Core of Insulation": {
+  "limit": 1
+ }
+}

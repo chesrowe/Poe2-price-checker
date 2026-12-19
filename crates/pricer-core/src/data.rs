@@ -12,6 +12,11 @@ pub fn lines(ndjson: &str) -> impl Iterator<Item = &str> {
     ndjson.lines().map(str::trim).filter(|l| !l.is_empty())
 }
 
+/// The socketables the game limits per character ("Limited to: 1"), from
+/// Path of Building's data (see `data/SOURCE.md`): name -> its limit, and
+/// the group it shares the limit with, if any.
+pub const AUGMENT_LIMITS_JSON: &str = include_str!("../../../data/pob/augment_limits.json");
+
 #[cfg(test)]
 mod tests {
     use super::*;

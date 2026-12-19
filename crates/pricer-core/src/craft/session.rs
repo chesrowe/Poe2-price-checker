@@ -1776,6 +1776,30 @@ mod tests {
         assert_eq!(s.item.in_socket(0), Some("Iron Rune"));
     }
 
+    /// Ches (2026-12-19): a "Limited to: 1" socketable (per character, so
+    /// per item too) can't go in a second socket of the same item; in
+    /// place of itself it still can.
+    #[test]
+    fn a_limited_socketable_goes_in_one_socket_only() {
+        let (data, coe, _) = setup();
+        let pool = pool_of(&data, &coe, &data.bases[0]);
+        let mut s = bow(&data);
+        for _ in 0..2 {
+            s.use_orb(Orb::new(OrbKind::Artificer, Tier::Normal), &data, &pool)
+                .unwrap();
+        }
+        let seske = "Countess Seske's Rune of Archery";
+        s.socket(0, seske, &data).unwrap();
+        assert_eq!(
+            s.socket(1, seske, &data).unwrap_err(),
+            format!("{seske} is limited to 1 per character, and this item has one already")
+        );
+        s.socket(0, seske, &data).unwrap();
+        // Ones without a limit, twice: fine.
+        s.socket(0, "Greater Iron Rune", &data).unwrap();
+        s.socket(1, "Greater Iron Rune", &data).unwrap();
+    }
+
     #[test]
     fn an_orb_of_chance_makes_a_unique_of_the_base_or_destroys_the_item() {
         let (data, coe, _) = setup();
