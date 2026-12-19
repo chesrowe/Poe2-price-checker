@@ -1288,6 +1288,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                 Change::Alloc {
                     node: n.id,
                     attribute,
+                    weapon_set: None,
                 }
             }));
         } else if right
@@ -1302,6 +1303,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             edits.push(TraderAsk::Edit(Change::Alloc {
                 node: n.id,
                 attribute: Some(ATTRIBUTES[(now + 1) % 3].to_owned()),
+                weapon_set: None,
             }));
         }
         if !t.tips.contains_key(&n.id) {
@@ -1357,6 +1359,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                 t.edits.push(TraderAsk::Edit(Change::Alloc {
                     node: id,
                     attribute: Some(ATTRIBUTES[t.attribute].to_owned()),
+                    weapon_set: None,
                 }));
             }
             None => {}

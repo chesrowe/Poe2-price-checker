@@ -994,6 +994,7 @@ fn group_details(
                     enabled: None,
                     full_dps: None,
                     label: Some(text.clone()),
+                    weapon_sets: None,
                 });
             }
         });
@@ -1009,6 +1010,7 @@ fn group_details(
                     enabled: Some(on),
                     full_dps: None,
                     label: None,
+                    weapon_sets: None,
                 });
             }
             let mut full = g.full_dps;
@@ -1022,6 +1024,7 @@ fn group_details(
                     enabled: None,
                     full_dps: Some(full),
                     label: None,
+                    weapon_sets: None,
                 });
             }
             if ui
