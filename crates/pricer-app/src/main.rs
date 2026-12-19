@@ -68,6 +68,11 @@ struct Cli {
     command: Option<Command>,
 }
 
+// The command is parsed once and lives for the program's whole run, so
+// the size of its biggest variant (`Optimize`, with its many options)
+// costs nothing worth boxing fields for; boxing would only make the
+// options harder to read where they're used.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Parse an item's clipboard text and print it as JSON.
@@ -1154,7 +1159,6 @@ fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
-/// Loads the config, telling the user what they need to know about it.
 /// `--slot-budget`'s `SLOT=AMOUNT` (`"Ring 1=20"`): split at the last `=`,
 /// since PoB's slot names have none, and the amount must be a positive
 /// number (0 would read as "any price" to the search, which is not what
@@ -1177,6 +1181,7 @@ fn slot_budget(s: &str) -> Result<(String, f64), String> {
     Ok((slot.to_owned(), amount))
 }
 
+/// Loads the config, telling the user what they need to know about it.
 fn load_config(path: &std::path::Path) -> Result<config_file::Loaded> {
     let loaded = config_file::load_or_create(path)?;
     pob_calc::set_patches_off(&loaded.config.pob_patches_off);

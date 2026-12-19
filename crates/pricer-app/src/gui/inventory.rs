@@ -106,7 +106,7 @@ pub fn pick(
             egui::WidgetInfo::selected(egui::Role::Button, true, picked == Some(p.slot), p.slot)
         });
         paint_slot(ui, slot, &[], rect, response.hovered(), back.framed(p.slot));
-        paint_mark(ui, &m, rect, picked == Some(p.slot));
+        paint_mark(ui, &m, rect, foot(&back, p), picked == Some(p.slot));
         if response.clicked() {
             clicked = Some(p.slot);
         }
@@ -130,27 +130,55 @@ pub fn pick(
     clicked
 }
 
+/// Where a slot's budget is written: the middle of the bottom edge of
+/// this point, the label's foot. Seen on Ches's PC (2026-12-19): written
+/// inside a ring's or the amulet's small frame it hid half the item, and
+/// in the flask belt the charms' (short cells) and flasks' (tall ones)
+/// labels sat at two heights. So the small slots have theirs just under
+/// the frame (the panel leaves a gap there), every flask and charm at the
+/// foot of its opening in the belt's frame (one line for all five), and
+/// the big slots inside along their foot, where an item's picture is
+/// mostly empty.
+fn foot(back: &Backdrop, p: pricer_core::inventory::Place) -> egui::Pos2 {
+    if is_potion(p.slot) {
+        let opening = back.at(p.x, POTIONS.1 + 12.0, p.w, 204.0);
+        return pos2(opening.center().x, opening.bottom() - 1.0);
+    }
+    let rect = back.at(p.x, p.y, p.w, p.h);
+    if p.w < 150.0 {
+        // Under the frame: the label's top just below it.
+        return pos2(rect.center().x, rect.bottom() + 1.0 + 12.0);
+    }
+    pos2(rect.center().x, rect.bottom() - 1.0)
+}
+
 /// A picker slot's mark: dimmed and "Off" when left alone, its budget
-/// along its foot when it has one, a bright outline while it's picked.
-fn paint_mark(ui: &Ui, m: &Mark, rect: Rect, picked: bool) {
+/// at `foot` (see [`foot`]) when it has one, a bright outline while it's
+/// picked.
+fn paint_mark(ui: &Ui, m: &Mark, rect: Rect, foot: egui::Pos2, picked: bool) {
     let painter = ui.painter();
     let font = egui::FontId::proportional(10.0);
     if !m.searched {
+        // Dimmed, and "Off" on a plate of its own: on Ches's PC the word
+        // alone, grey on the gloves' purple picture, could hardly be read.
         painter.rect_filled(rect, 0.0, Color32::from_black_alpha(170));
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "Off",
-            font.clone(),
-            Color32::from_gray(150),
+        let galley = painter.layout_no_wrap("Off".to_owned(), font, Color32::from_gray(230));
+        let plate = Rect::from_center_size(rect.center(), galley.size() + vec2(8.0, 2.0));
+        painter.rect_filled(plate, 2.0, Color32::from_black_alpha(230));
+        painter.rect_stroke(
+            plate,
+            2.0,
+            Stroke::new(1.0, Color32::from_gray(120)),
+            StrokeKind::Inside,
+        );
+        painter.galley(
+            rect.center() - galley.size() / 2.0,
+            galley,
+            Color32::from_gray(230),
         );
     } else if let Some(b) = &m.budget {
-        // Charms are narrow: the amount alone fits better than "≤ ".
         let galley = painter.layout_no_wrap(b.clone(), font, PRICE_MARK);
-        let at = pos2(
-            rect.center().x - galley.size().x / 2.0,
-            rect.bottom() - galley.size().y - 1.0,
-        );
+        let at = pos2(foot.x - galley.size().x / 2.0, foot.y - galley.size().y);
         painter.rect_filled(
             Rect::from_min_size(at - vec2(2.0, 0.0), galley.size() + vec2(4.0, 0.0)),
             1.0,
