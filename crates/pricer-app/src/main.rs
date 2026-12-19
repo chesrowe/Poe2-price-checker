@@ -72,7 +72,7 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum BacktestAction {
     /// Take a sample of rare listings into a folder (about 55 searches and
-    /// 550 fetches, paced: some 30 minutes). Run again to carry on.
+    /// 330 fetches, slowly paced: some 50 minutes). Run again to carry on.
     Collect {
         /// The folder for the sample.
         #[arg(long)]
@@ -82,7 +82,7 @@ enum BacktestAction {
         #[arg(long, value_delimiter = ',')]
         categories: Vec<String>,
         /// Listings kept a category and price bracket (at most 100).
-        #[arg(long, default_value_t = 100)]
+        #[arg(long, default_value_t = 60)]
         per_bracket: usize,
         /// Trade league (default: the config's, else the current challenge league).
         #[arg(long)]

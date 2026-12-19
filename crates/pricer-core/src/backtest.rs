@@ -794,6 +794,84 @@ mod tests {
         assert_eq!(category::trade_category(&parsed), Some("weapon.dagger"));
     }
 
+    /// Gloves with life and cold resistance, from `seller`, on instant
+    /// buyout for `ex` exalted.
+    fn gloves(id: &str, seller: &str, ex: f64, life: u32, cold: u32) -> Entry {
+        let result = serde_json::json!({
+            "id": id,
+            "listing": {
+                "indexed": "2026-12-18T00:00:00Z",
+                "account": {"name": seller, "online": {"league": "L"}},
+                "price": {"amount": ex, "currency": "exalted", "type": "~price"},
+                "fee": 10
+            },
+            "item": {
+                "name": "Kraken Hold", "typeLine": "Cultist Gauntlets",
+                "baseType": "Cultist Gauntlets", "rarity": "Rare", "ilvl": 81,
+                "properties": [{"name": "[Armour]", "values": [["200", 0]], "displayMode": 0}],
+                "extended": {"ar": 240},
+                "requirements": [{"name": "Level", "values": [["70", 0]], "displayMode": 0}],
+                "explicitMods": [
+                    {"description": format!("+{life} to maximum Life"),
+                     "mods": [{"name": "Hale", "tier": "P3"}]},
+                    {"description": format!("+{cold}% to [Cold|Cold] Resistance"),
+                     "mods": [{"name": "of the Seal", "tier": "S5"}]}
+                ]
+            }
+        });
+        Entry {
+            category: "armour.gloves".into(),
+            result: serde_json::from_value(result).unwrap(),
+        }
+    }
+
+    fn sample(entries: Vec<Entry>) -> Sample {
+        let overview: crate::ninja::ExchangeOverview = serde_json::from_str(
+            r#"{"core":{"primary":"divine","rates":{"exalted":400,"chaos":20},
+                "items":[{"id":"divine","name":"Divine Orb"},{"id":"exalted","name":"Exalted Orb"}]},
+                "lines":[],"items":[]}"#,
+        )
+        .unwrap();
+        Sample {
+            league: "L".into(),
+            taken_at: 1_797_638_400, // 2026-12-19
+            rates: Rates::from_overview(&overview),
+            entries,
+            done: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_replayed_check_prices_from_the_others_and_never_its_own_seller() {
+        let mut entries = vec![gloves("me", "Me#1", 20.0, 90, 20)];
+        // The seller's own twin, cheap: must not count.
+        entries.push(gloves("twin", "Me#1", 1.0, 90, 20));
+        for (i, ex) in [12.0, 15.0, 18.0, 22.0, 25.0, 30.0].into_iter().enumerate() {
+            entries.push(gloves(&format!("o{i}"), &format!("Other#{i}"), ex, 90, 20));
+        }
+        let sample = sample(entries);
+        let outcomes = replay(&sample, None, &Config::default(), Mode::All);
+        let me = outcomes.iter().find(|o| o.id == "me").unwrap();
+        assert_eq!(me.searches, 1, "six instant-buyout matches: no widening");
+        assert_eq!(me.matched, 6, "the item and its seller's twin left out");
+        let fair_ex = me.fair.unwrap() * 400.0;
+        assert!((12.0..=30.0).contains(&fair_ex), "{fair_ex}");
+        // Every priced item is replayed, and the baseline guesses each
+        // from the others' median.
+        assert_eq!(outcomes.len(), 8);
+        let base = baseline(&outcomes);
+        assert!(base.iter().all(|o| o.fair.is_some()));
+    }
+
+    #[test]
+    fn a_sample_reads_back_as_written() {
+        let sample = sample(vec![gloves("a", "A#1", 5.0, 80, 15)]);
+        let text = serde_json::to_string(&sample).unwrap();
+        let back: Sample = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.entries[0].result, sample.entries[0].result);
+        assert_eq!(back.rates, sample.rates);
+    }
+
     #[test]
     fn spearman_orders_and_ties() {
         assert!((spearman(&[(1.0, 2.0), (2.0, 4.0), (3.0, 9.0)]) - 1.0).abs() < 1e-9);
