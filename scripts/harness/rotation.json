@@ -1,5 +1,5 @@
 {
-  "about": "The Skill rotation window on the fixture build: steps added from the build's skills in order, the rotation worked out by PoB and played out, a step used twice in a row, a condition the first step leaves (enemy Hindered) carried to the next step's uses, a pack of 3 enemies with the first step reaching all of them, and a step removed again.",
+  "about": "The Skill rotation window on the fixture build: steps added from the build's skills in order, the rotation worked out by PoB and played out, a step used twice in a row, a condition the first step leaves (enemy Hindered) carried to the next step's uses, a filler picked for when the enemy isn't Poisoned, a pack of 3 enemies with the first step reaching all of them, and a step removed again.",
   "needs": ["pob"],
   "steps": [
     "rotation",
@@ -33,6 +33,11 @@
     {"wait": "ready"},
     {"expect_state": {"path": "/rotation/steps/0", "equals": "High Velocity Rounds (then enemy Hindered (slowed) for 4 s)"}},
     {"expect_state": {"path": "/rotation/rows/1/conditions/0", "equals": "enemy Hindered (slowed)"}},
+    {"click": {"label": "the same", "exact": true}},
+    {"wait_for": "use High Velocity Rounds"},
+    {"click": {"label": "use High Velocity Rounds", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/rotation/filler_unpoisoned", "equals": "High Velocity Rounds"}},
     {"click": {"label": "More", "exact": true}},
     {"wait": "ready"},
     {"click": {"label": "More", "exact": true}},

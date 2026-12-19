@@ -985,7 +985,7 @@ impl Calc {
         pricer_core::rotation::RotationWorked,
         Vec<pricer_core::rotation::StepAsk>,
     )> {
-        use pricer_core::rotation::{RotationWorked, StepAsk, learn, simulate_with};
+        use pricer_core::rotation::{RotationWorked, StepAsk, learn, simulate_fillers};
         if rotation.steps.is_empty() {
             return Ok((RotationWorked::without(build.clone(), None), Vec::new()));
         }
@@ -1014,11 +1014,12 @@ impl Calc {
             }
             last = answer;
             round += 1;
-            let missing = match simulate_with(
+            let missing = match simulate_fillers(
                 &played.steps,
                 &known,
                 rotation.steps.len(),
                 played.filler,
+                played.filler_unpoisoned,
                 rotation.pack(),
                 &played.triggered,
             ) {
@@ -1712,17 +1713,18 @@ fn rotation_dps(
     steps: &[pricer_core::rotation::StepAsk],
     answers: &Value,
 ) -> f64 {
-    use pricer_core::rotation::{StepAnswer, learn, simulate_with};
+    use pricer_core::rotation::{StepAnswer, learn, simulate_fillers};
     let Ok(answers) = serde_json::from_value::<Vec<StepAnswer>>(answers.clone()) else {
         return 0.0;
     };
     let mut known = Vec::new();
     learn(&mut known, steps, answers);
-    match simulate_with(
+    match simulate_fillers(
         &played.steps,
         &known,
         rotation.steps.len(),
         played.filler,
+        played.filler_unpoisoned,
         rotation.pack(),
         &played.triggered,
     ) {

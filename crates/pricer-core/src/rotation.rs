@@ -254,6 +254,9 @@ pub struct Triggered {
 pub struct Played {
     pub steps: Vec<Step>,
     pub filler: Option<usize>,
+    /// The filler used instead while the enemy isn't Poisoned
+    /// ([`Rotation::filler_unpoisoned`]), its place.
+    pub filler_unpoisoned: Option<usize>,
     pub triggered: Vec<Triggered>,
 }
 
@@ -682,6 +685,14 @@ pub struct Rotation {
     /// meanwhile (none: the last step's).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filler: Option<String>,
+    /// While a step waits for its cooldown and the enemy isn't Poisoned:
+    /// the skill used instead of [`Rotation::filler`] (none: the filler
+    /// whatever the poison). Ches plays it so (2026-12-19): "I exclusively
+    /// use Viper's Bite on poisoned enemies, Viper Strike if they aren't"
+    /// (Bite only turns poison that is there; without this, the Bite
+    /// filler kept biting an enemy whose poisons had run out).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filler_unpoisoned: Option<String>,
     /// Wait out cooldowns, using nothing meanwhile.
     pub wait: bool,
     /// Enemies in the pack (0 or 1: one target).
@@ -739,6 +750,24 @@ impl Rotation {
             Some(name) => self.steps.iter().position(|s| s.skill == *name),
             None => self.steps.iter().rposition(|s| !s.free),
         }?;
+        self.filler_from(at)
+    }
+
+    /// The filler used while the enemy isn't Poisoned, as its own step
+    /// (as [`Rotation::filler_step`]); none if unset, told to wait, or the
+    /// same skill as the filler.
+    pub fn filler_unpoisoned_step(&self) -> Option<Step> {
+        let name = self.filler_unpoisoned.as_ref()?;
+        let filler = self.filler_step()?;
+        if filler.skill == *name {
+            return None;
+        }
+        let at = self.steps.iter().position(|s| s.skill == *name)?;
+        self.filler_from(at)
+    }
+
+    /// Step `at` as a filler.
+    fn filler_from(&self, at: usize) -> Option<Step> {
         let mut filler = Step {
             times: 1,
             ambush: false,
@@ -752,13 +781,17 @@ impl Rotation {
     }
 
     /// The steps PoB works out: the rotation's, then the filler's (its
-    /// place in the list, if any).
+    /// place in the list, if any), then the one used instead while the
+    /// enemy isn't Poisoned (it comes right after the filler's).
     pub fn played(&self) -> (Vec<Step>, Option<usize>) {
         let mut steps = self.steps.clone();
         let filler = self.filler_step().map(|f| {
             steps.push(f);
             steps.len() - 1
         });
+        if let Some(u) = self.filler_unpoisoned_step() {
+            steps.push(u);
+        }
         (steps, filler)
     }
 
@@ -768,6 +801,7 @@ impl Rotation {
     /// rotation leaves them out).
     pub fn played_with(&self, build: &CalcBuild) -> Played {
         let (mut steps, filler) = self.played();
+        let filler_unpoisoned = filler.filter(|&f| f + 1 < steps.len()).map(|f| f + 1);
         let mut triggered = Vec::new();
         if !self.no_triggers {
             for s in &build.skills {
@@ -807,6 +841,7 @@ impl Rotation {
         Played {
             steps,
             filler,
+            filler_unpoisoned,
             triggered,
         }
     }
@@ -1130,11 +1165,12 @@ impl RotationWorked {
         let mut worked = RotationWorked::without(last.build, None);
         worked.unknown_settings = unknown_settings;
         worked.skill_parts = last.skill_parts;
-        match simulate_with(
+        match simulate_fillers(
             &played.steps,
             known,
             rotation.steps.len(),
             played.filler,
+            played.filler_unpoisoned,
             rotation.pack(),
             &played.triggered,
         ) {
@@ -1564,6 +1600,8 @@ struct Play<'a> {
     /// Triggered uses to come, at their time (step, when): a gas cloud's
     /// vipers bite over the cloud's whole duration ([`Play::pass`]).
     later: Vec<(f64, usize)>,
+    /// The filler used instead while the main target isn't Poisoned.
+    filler_unpoisoned: Option<usize>,
 }
 
 impl Play<'_> {
@@ -1863,54 +1901,67 @@ impl Play<'_> {
         self.use_step(i);
     }
 
+    /// The filler to use now while step `i` waits: the one for an enemy
+    /// that isn't Poisoned if there is one and the enemy isn't, else the
+    /// filler; one that is step `i`'s own skill, or takes no time, isn't.
+    fn filler_now(&mut self, i: usize, filler: Option<usize>) -> Option<usize> {
+        let unpoisoned = match self.filler_unpoisoned {
+            Some(u) if !self.enemies[0].poisoned(self.now) => Some(u),
+            _ => None,
+        };
+        [unpoisoned, filler].into_iter().flatten().find(|&f| {
+            f != i
+                && step_key(&self.steps[f]) != step_key(&self.steps[i])
+                && use_time(&self.numbers[f].variants[0], &self.steps[f]) > 0.0
+        })
+    }
+
     /// The time until step `i` is ready passes: filled, or waited.
     fn until_ready(&mut self, i: usize, filler: Option<usize>) {
-        if let Some(f) =
-            filler.filter(|&f| f != i && step_key(&self.steps[f]) != step_key(&self.steps[i]))
-        {
-            let takes = use_time(&self.numbers[f].variants[0], &self.steps[f]) > 0.0;
-            // The filler also builds Glory for a step short of it, but only
-            // while it does (it may build none) and at most so many uses:
-            // a step whose Glory never comes is then left out (see next).
-            let mut fills = 0;
-            // "Ready" within a nanosecond: times are sums of floats, so a
-            // cooldown an exact multiple of the filler's use time (6 s, ten
-            // 0.6 s uses) came out a hair short and an eleventh use went in
-            // (audit 2026-12-18). A real gap is never that small.
-            const TICK: f64 = 1e-9;
-            while takes
-                && (self.ready_at(i) > self.now + TICK || self.glory_short(i))
-                && !self.glory_short(f)
-                && fills < 1000
-            {
-                // The filler's own cooldown runs: wait for it if it is up
-                // before step i is, then fill again (until the skill
-                // rotation audit, 2026-12-18, the rest of step i's cooldown
-                // was waited out whole). Up no sooner: step i comes first.
-                let filler_ready = self.ready_at(f);
-                if filler_ready > self.now + TICK {
-                    if filler_ready + TICK < self.ready_at(i) {
-                        self.wait_until(filler_ready);
-                        continue;
-                    }
-                    break;
+        // The filler also builds Glory for a step short of it, but only
+        // while it does (it may build none) and at most so many uses: a
+        // step whose Glory never comes is then left out (see next).
+        let mut fills = 0;
+        // "Ready" within a nanosecond: times are sums of floats, so a
+        // cooldown an exact multiple of the filler's use time (6 s, ten
+        // 0.6 s uses) came out a hair short and an eleventh use went in
+        // (audit 2026-12-18). A real gap is never that small.
+        const TICK: f64 = 1e-9;
+        while (self.ready_at(i) > self.now + TICK || self.glory_short(i)) && fills < 1000 {
+            // Picked again before every use: the poison on the enemy
+            // decides between the two fillers, and it comes and goes.
+            let Some(f) = self.filler_now(i, filler) else {
+                break;
+            };
+            if self.glory_short(f) {
+                break;
+            }
+            // The filler's own cooldown runs: wait for it if it is up
+            // before step i is, then fill again (until the skill rotation
+            // audit, 2026-12-18, the rest of step i's cooldown was waited
+            // out whole). Up no sooner: step i comes first.
+            let filler_ready = self.ready_at(f);
+            if filler_ready > self.now + TICK {
+                if filler_ready + TICK < self.ready_at(i) {
+                    self.wait_until(filler_ready);
+                    continue;
                 }
-                let before = self.now;
-                let key = step_key(&self.steps[i]);
-                let had = self.glory.get(&key).copied().unwrap_or(0.0);
-                let waiting = self.ready_at(i) > self.now;
-                self.use_step(f);
-                fills += 1;
-                // Under the settings it was used with, it took no time
-                // (PoB had none for them): it fills nothing, the rest is
-                // waited out.
-                if self.now <= before {
-                    break;
-                }
-                // Used only for Glory, and it built none: stop.
-                if !waiting && self.glory.get(&key).copied().unwrap_or(0.0) <= had + 1e-12 {
-                    break;
-                }
+                break;
+            }
+            let before = self.now;
+            let key = step_key(&self.steps[i]);
+            let had = self.glory.get(&key).copied().unwrap_or(0.0);
+            let waiting = self.ready_at(i) > self.now;
+            self.use_step(f);
+            fills += 1;
+            // Under the settings it was used with, it took no time (PoB
+            // had none for them): it fills nothing, the rest is waited out.
+            if self.now <= before {
+                break;
+            }
+            // Used only for Glory, and it built none: stop.
+            if !waiting && self.glory.get(&key).copied().unwrap_or(0.0) <= had + 1e-12 {
+                break;
             }
         }
         let at = self.ready_at(i);
@@ -2015,6 +2066,20 @@ pub fn simulate_with(
     pack: u32,
     triggered: &[Triggered],
 ) -> Result<RotationResult, String> {
+    simulate_fillers(steps, numbers, cycle, filler, None, pack, triggered)
+}
+
+/// [`simulate_with`], with step `filler_unpoisoned` used instead of the
+/// filler while the main target isn't Poisoned ([`Played`] has both).
+pub fn simulate_fillers(
+    steps: &[Step],
+    numbers: &[StepAnswer],
+    cycle: usize,
+    filler: Option<usize>,
+    filler_unpoisoned: Option<usize>,
+    pack: u32,
+    triggered: &[Triggered],
+) -> Result<RotationResult, String> {
     let triggered: Vec<Triggered> = triggered
         .iter()
         .filter(|t| t.step >= cycle && t.step < steps.len())
@@ -2038,6 +2103,7 @@ pub fn simulate_with(
         }
     }
     let filler = filler.filter(|&f| f < steps.len());
+    let filler_unpoisoned = filler_unpoisoned.filter(|&f| f < steps.len());
     let cycle_busy: f64 = steps[..cycle]
         .iter()
         .zip(numbers)
@@ -2080,6 +2146,7 @@ pub fn simulate_with(
         glory_from_enemy: BTreeMap::new(),
         skipped: vec![0; steps.len()],
         later: Vec::new(),
+        filler_unpoisoned,
     };
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
@@ -2186,6 +2253,10 @@ pub fn simulate_with(
         let r = StepResult {
             label: match by_itself {
                 Some(t) => format!("{} ({})", step.skill, t.kind.label(&t.by)),
+                None if Some(i) == filler_unpoisoned => format!(
+                    "{}, while a cooldown runs and the enemy isn't Poisoned",
+                    step.label()
+                ),
                 None if i >= cycle => format!("{}, while a cooldown runs", step.label()),
                 None => step.label(),
             },
@@ -3556,5 +3627,83 @@ mod tests {
             "{:?}",
             r.notes
         );
+    }
+
+    /// Ches plays Viper's Bite only on a Poisoned enemy, Viper Strike when
+    /// it isn't (2026-12-19): while a cooldown runs, the filler for an
+    /// unpoisoned enemy takes over whenever the poison has run out.
+    #[test]
+    fn the_filler_for_an_unpoisoned_enemy_poisons_it_again() {
+        let a = StepNumbers {
+            cooldown: Some(5.0),
+            ..numbers(1.0, 0.0, vec![poison(1.0, 10.0, 1.5, Some(1.0))])
+        };
+        let bite = Step {
+            necrotic: true,
+            ..step("Viper's Bite")
+        };
+        let steps = [step("A"), bite, step("Viper Strike")];
+        let answers = [
+            one(a),
+            one(numbers(1.0, 5.0, vec![])),
+            one(numbers(1.0, 7.0, vec![poison(1.0, 10.0, 1.5, Some(1.0))])),
+        ];
+        let rows = |r: &RotationResult| {
+            let uses = |start: &str| {
+                r.steps
+                    .iter()
+                    .filter(|s| s.label.starts_with(start))
+                    .map(|s| s.uses_per_cycle)
+                    .sum::<f64>()
+            };
+            (uses("Viper's Bite"), uses("Viper Strike"))
+        };
+        // Bite alone: bites at 1, 2, 3 and 4 s, the poison gone from 2.5 s.
+        let r = simulate_fillers(&steps, &answers, 1, Some(1), None, 1, &[]).unwrap();
+        assert_eq!(rows(&r), (4.0, 0.0));
+        // A poisons to 1.5 s; Bite at 1 s turns it and refreshes it to
+        // 2.5 s; Bite at 2 s; at 3 s it has run out: Viper Strike; Bite at 4 s.
+        let r = simulate_fillers(&steps, &answers, 1, Some(1), Some(2), 1, &[]).unwrap();
+        assert_eq!(rows(&r), (3.0, 1.0));
+        let strike = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Viper Strike"))
+            .unwrap();
+        assert!(strike.label.contains("isn't Poisoned"), "{}", strike.label);
+    }
+
+    /// The rotation keeps the second filler, and plays it after the first.
+    #[test]
+    fn a_rotation_names_its_filler_for_an_unpoisoned_enemy() {
+        let build = calc_build(&[
+            ("Shroud", 1, 1),
+            ("Viper Strike", 2, 1),
+            ("Viper's Bite", 3, 1),
+        ]);
+        let mut rot = Rotation {
+            steps: vec![
+                Step::new("Shroud"),
+                Step::new("Viper Strike"),
+                Step::new("Viper's Bite"),
+            ],
+            filler_unpoisoned: Some("Viper Strike".into()),
+            ..Rotation::default()
+        };
+        let p = rot.played_with(&build);
+        assert_eq!(p.filler, Some(3));
+        assert_eq!(p.filler_unpoisoned, Some(4));
+        assert_eq!(p.steps[3].skill, "Viper's Bite");
+        assert_eq!(p.steps[4].skill, "Viper Strike");
+        assert!(!p.steps[4].ambush);
+        let text = serde_json::to_string(&rot).unwrap();
+        assert!(text.contains("filler_unpoisoned"));
+        assert_eq!(serde_json::from_str::<Rotation>(&text).unwrap(), rot);
+        // The same skill as the filler, or waiting: no second filler.
+        rot.filler_unpoisoned = Some("Viper's Bite".into());
+        assert_eq!(rot.played_with(&build).filler_unpoisoned, None);
+        rot.filler_unpoisoned = Some("Viper Strike".into());
+        rot.wait = true;
+        assert_eq!(rot.played_with(&build).filler_unpoisoned, None);
     }
 }
