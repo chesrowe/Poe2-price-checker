@@ -1,9 +1,10 @@
 {
-  "about": "Unticking a pseudo total and ticking a mod it sums searches with the mod and without the total.",
+  "about": "Unticking a pseudo total and ticking a mod it sums searches with the mod and without the total. (On the full search, quick_mods = false: the stats it unticks are the ones the full search ticks.)",
   "needs": [
     "lists"
   ],
   "steps": [
+    {"config": {"quick_mods": false}},
     {
       "price": "../../fixtures/items/rare_ruby_ring.txt"
     },

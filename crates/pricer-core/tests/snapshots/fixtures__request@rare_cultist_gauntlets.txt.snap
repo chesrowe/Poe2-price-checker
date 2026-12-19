@@ -38,16 +38,6 @@ input_file: fixtures/items/rare_cultist_gauntlets.txt
           }
         }
       },
-      "equipment_filters": {
-        "filters": {
-          "ar": {
-            "min": 216
-          },
-          "ev": {
-            "min": 158
-          }
-        }
-      },
       "misc_filters": {
         "filters": {
           "corrupted": {

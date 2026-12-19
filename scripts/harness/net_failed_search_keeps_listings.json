@@ -1,9 +1,10 @@
 {
-  "about": "Sixth audit, finding 1: a search again that fails keeps the listings found before and the filters as edited; the next Search sends the edit.",
+  "about": "Sixth audit, finding 1: a search again that fails keeps the listings found before and the filters as edited; the next Search sends the edit. (On the full search, quick_mods = false: the stats it unticks are the ones the full search ticks.)",
   "needs": [
     "lists"
   ],
   "steps": [
+    {"config": {"quick_mods": false}},
     {
       "price": "../../fixtures/items/ee2_rare_item.txt"
     },

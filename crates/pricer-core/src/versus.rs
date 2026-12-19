@@ -257,6 +257,7 @@ mod tests {
                 match_base_type: false,
                 collapse_listings: false,
                 trade_stats: None,
+                quick_mods: false,
             },
         )
     }
@@ -377,6 +378,7 @@ mod tests {
                 match_base_type: false,
                 collapse_listings: false,
                 trade_stats: None,
+                quick_mods: false,
             },
         );
         // The item's own mods, as a listing of it would show them.

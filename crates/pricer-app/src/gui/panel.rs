@@ -1182,6 +1182,9 @@ fn planned(
         {
             action = Some(Action::Search(Box::new(plan.clone())));
         }
+        if let Some(other) = selection_button(ui, plan, searching) {
+            action = Some(other);
+        }
         if magic && let Some(base) = base_button(ui, plan, searching) {
             action = Some(base);
         }
@@ -1190,6 +1193,40 @@ fn planned(
         }
     });
     action
+}
+
+/// "Search all mods" on a search of the top mods, "Search top mods" on one
+/// of all (`pricer_core::quick`): swaps which mods are ticked and searches
+/// at once, a press saving the user ticking them one by one. Only for a
+/// plan that has both (a magic or rare item that can still be changed),
+/// and not once "Price as a base" has made it a base search, whose mods
+/// are off on purpose.
+fn selection_button(ui: &mut Ui, plan: &mut QueryPlan, searching: bool) -> Option<Action> {
+    use pricer_core::quick::Selection;
+    let now = plan.selection?;
+    if pricer_core::base::is_base_search(plan) {
+        return None;
+    }
+    let (other, label, hover) = match now {
+        Selection::Top => (
+            Selection::All,
+            "Search all mods",
+            "Search again with every mod that isn't filler ticked: listings closer to \
+             yours, but fewer (and a second or third search if too few)",
+        ),
+        Selection::All => (
+            Selection::Top,
+            "Search top mods",
+            "Search again with only the mods the price hangs on (at most 4, by what \
+             buyers pay for them and their tiers; a weapon's DPS and armour's best \
+             defence count as one)",
+        ),
+    };
+    let clicked = ui
+        .add_enabled(!searching, egui::Button::new(label))
+        .on_hover_text(hover)
+        .clicked();
+    (clicked && plan.select(other)).then(|| Action::Search(Box::new(plan.clone())))
 }
 
 /// "Price as a base", for a magic item: searches its base by item level,
@@ -1516,6 +1553,9 @@ fn trade(
         {
             action = Some(Action::Search(Box::new(plan.clone())));
         }
+        if let Some(other) = selection_button(ui, plan, searching) {
+            action = Some(other);
+        }
         if searching {
             ui.spinner();
         }
@@ -1817,6 +1857,7 @@ pub fn take_tooltip_bottom(ctx: &egui::Context) -> Option<f32> {
 /// The search's filters (the item's, the listings' and the mods'), in a
 /// section closed at first: most checks are read without them.
 fn search_filters(ui: &mut Ui, plan: &mut QueryPlan, icons: &mut Icons, id: egui::IdSalt) {
+    top_mods_line(ui, plan);
     egui::CollapsingHeader::new("Search filters")
         .id_salt(id)
         .default_open(false)
@@ -1974,6 +2015,9 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan, icons: &mut Icons) {
                 if let Some(f) = &stat.filler {
                     filler_badge(ui, f, icons);
                 }
+                if let Some(worth) = stat.worth {
+                    worth_badge(ui, worth);
+                }
                 if stat.option.is_none() {
                     bound(ui, "min", &mut stat.min, stat.value);
                     bound(ui, "max", &mut stat.max, stat.value);
@@ -1996,6 +2040,70 @@ fn stats(ui: &mut Ui, plan: &mut QueryPlan, icons: &mut Icons) {
         ui.label(RichText::new(line).color(MUTED))
             .on_hover_text("No trade stat matches this line");
     }
+}
+
+/// "Searching by: +241 total maximum Life 6.5 · Armour": what a top-mods
+/// search asks for, each mod with its worth, above the (closed) Search
+/// filters. Ches asked (2026-12-19) to see the ratings while price
+/// checking, and the filters, where every mod's badge is, start closed: this
+/// line shows the ones that decide the price without opening them.
+fn top_mods_line(ui: &mut Ui, plan: &QueryPlan) {
+    if plan.selection != Some(pricer_core::quick::Selection::Top) {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 1.0);
+        ui.label(RichText::new("Searching by:").small().color(MUTED))
+            .on_hover_text(
+                "Top mods: the mods the price hangs on, at most 4, by what buyers pay \
+                 for each (out of 10) at its tier. \"Search all mods\" searches every \
+                 mod that isn't filler",
+            );
+        let mut first = true;
+        let mut sep = |ui: &mut Ui| {
+            if !std::mem::take(&mut first) {
+                ui.label(RichText::new("·").small().color(MUTED));
+            }
+        };
+        if let Some(d) = plan.dps.filter(|d| d.enabled) {
+            sep(ui);
+            let name = match d.kind {
+                pricer_core::query::DpsKind::Pdps => "Physical DPS",
+                pricer_core::query::DpsKind::Edps => "Elemental DPS",
+            };
+            ui.label(RichText::new(name).small());
+        }
+        for d in plan.defences.iter().filter(|d| d.enabled) {
+            sep(ui);
+            ui.label(RichText::new(d.kind.name()).small());
+        }
+        for s in plan.stats.iter().filter(|s| s.enabled) {
+            sep(ui);
+            ui.label(RichText::new(s.text.replace('\n', " / ")).small());
+            if let Some(worth) = s.worth {
+                worth_badge(ui, worth);
+            }
+        }
+    });
+}
+
+/// A mod's worth out of 10 (`pricer_core::quick`): gold from 7 (what
+/// builds chase), plain from 3.5 (enough for top mods to search it),
+/// grey below.
+fn worth_badge(ui: &mut Ui, worth: f64) {
+    let color = if worth >= 7.0 {
+        TIER_TOP
+    } else if worth >= pricer_core::quick::FLOOR {
+        ui.visuals().text_color()
+    } else {
+        MUTED
+    };
+    ui.label(RichText::new(format!("{worth:.1}")).small().color(color))
+        .on_hover_text(format!(
+            "Worth {worth:.1} of 10: what buyers pay for this mod at its tier. Top mods \
+             searches the best 4 worth {:.1} or more",
+            pricer_core::quick::FLOOR
+        ));
 }
 
 /// A muted orange: a warning, softer than BAD.

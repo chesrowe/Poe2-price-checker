@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_wand_rare_item.txt
 ---
@@ -23,12 +22,6 @@ input_file: fixtures/items/ee2_wand_rare_item.txt
             "id": "explicit.stat_2505884597",
             "value": {
               "min": 26
-            }
-          },
-          {
-            "id": "explicit.stat_789117908",
-            "value": {
-              "min": 20
             }
           }
         ]

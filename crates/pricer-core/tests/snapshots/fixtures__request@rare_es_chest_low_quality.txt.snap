@@ -13,21 +13,9 @@ input_file: fixtures/items/rare_es_chest_low_quality.txt
         "type": "and",
         "filters": [
           {
-            "id": "pseudo.pseudo_total_elemental_resistance",
-            "value": {
-              "min": 18
-            }
-          },
-          {
             "id": "pseudo.pseudo_total_life",
             "value": {
               "min": 81
-            }
-          },
-          {
-            "id": "explicit.stat_4015621042",
-            "value": {
-              "min": 56
             }
           }
         ]

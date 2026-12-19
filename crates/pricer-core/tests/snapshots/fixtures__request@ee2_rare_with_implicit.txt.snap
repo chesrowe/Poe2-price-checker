@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_rare_with_implicit.txt
 ---
@@ -12,26 +11,7 @@ input_file: fixtures/items/ee2_rare_with_implicit.txt
     "stats": [
       {
         "type": "and",
-        "filters": [
-          {
-            "id": "pseudo.pseudo_total_elemental_resistance",
-            "value": {
-              "min": 36
-            }
-          },
-          {
-            "id": "explicit.stat_4080418644",
-            "value": {
-              "min": 11
-            }
-          },
-          {
-            "id": "explicit.stat_789117908",
-            "value": {
-              "min": 8
-            }
-          }
-        ]
+        "filters": []
       },
       {
         "type": "count",

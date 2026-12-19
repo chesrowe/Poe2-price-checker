@@ -1,0 +1,155 @@
+---
+source: crates/pricer-core/tests/fixtures.rs
+expression: item
+input_file: fixtures/items/rare_blood_mantle_cuirass.txt
+---
+{
+  "class": "Body Armours",
+  "rarity": "Rare",
+  "name": "Blood Mantle",
+  "base_type": "Abyssal Cuirass",
+  "item_level": 80,
+  "flags": {
+    "corrupted": false,
+    "twice_corrupted": false,
+    "mirrored": false,
+    "unidentified": false,
+    "sanctified": false,
+    "fractured": false,
+    "unmodifiable": false,
+    "cannot_use": false
+  },
+  "properties": {
+    "armour": 1319
+  },
+  "requirements": {
+    "level": 73
+  },
+  "mods": [
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Fortified",
+      "tier": 4,
+      "tags": [
+        "Defences"
+      ],
+      "lines": [
+        {
+          "text": "+220 to Armour",
+          "rolls": [
+            {
+              "value": 220.0,
+              "min": 191.0,
+              "max": 221.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Vigorous",
+      "tier": 1,
+      "tags": [
+        "Life"
+      ],
+      "lines": [
+        {
+          "text": "+241 to maximum Life",
+          "rolls": [
+            {
+              "value": 241.0,
+              "min": 225.0,
+              "max": 250.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "prefix",
+      "name": "Reinforced",
+      "tier": 5,
+      "tags": [
+        "Defences"
+      ],
+      "lines": [
+        {
+          "text": "67% increased Armour",
+          "rolls": [
+            {
+              "value": 67.0,
+              "min": 56.0,
+              "max": 67.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of the Furnace",
+      "tier": 5,
+      "tags": [
+        "Elemental",
+        "Fire",
+        "Resistance"
+      ],
+      "lines": [
+        {
+          "text": "+25% to Fire Resistance",
+          "rolls": [
+            {
+              "value": 25.0,
+              "min": 21.0,
+              "max": 25.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Renewal",
+      "tier": 5,
+      "tags": [
+        "Life"
+      ],
+      "lines": [
+        {
+          "text": "14.6 Life Regeneration per second",
+          "rolls": [
+            {
+              "value": 14.6,
+              "min": 13.1,
+              "max": 18.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "explicit",
+      "affix": "suffix",
+      "name": "of Steadiness",
+      "tier": 5,
+      "lines": [
+        {
+          "text": "+108 to Stun Threshold",
+          "rolls": [
+            {
+              "value": 108.0,
+              "min": 98.0,
+              "max": 124.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

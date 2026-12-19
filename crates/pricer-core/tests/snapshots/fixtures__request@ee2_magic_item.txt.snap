@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_magic_item.txt
 ---
@@ -12,20 +11,7 @@ input_file: fixtures/items/ee2_magic_item.txt
     "stats": [
       {
         "type": "and",
-        "filters": [
-          {
-            "id": "explicit.stat_3336890334",
-            "value": {
-              "min": 23
-            }
-          },
-          {
-            "id": "explicit.stat_4080418644",
-            "value": {
-              "min": 8
-            }
-          }
-        ]
+        "filters": []
       }
     ],
     "filters": {

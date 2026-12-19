@@ -201,6 +201,7 @@ fn default_options(pct: u32) -> pricer_core::query::QueryOptions<'static> {
         // Off, so the snapshots show only what the item decides.
         collapse_listings: false,
         trade_stats: None,
+        quick_mods: true,
     }
 }
 

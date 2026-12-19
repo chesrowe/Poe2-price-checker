@@ -25,66 +25,6 @@ input_file: fixtures/items/ee2_armour_high_value_rare_item.txt
             }
           }
         ]
-      },
-      {
-        "type": "count",
-        "value": {
-          "min": 1
-        },
-        "filters": [
-          {
-            "id": "explicit.stat_1062208444",
-            "value": {
-              "min": 130
-            }
-          },
-          {
-            "id": "explicit.stat_2866361420",
-            "value": {
-              "min": 130
-            }
-          }
-        ]
-      },
-      {
-        "type": "count",
-        "value": {
-          "min": 1
-        },
-        "filters": [
-          {
-            "id": "explicit.stat_3484657501",
-            "value": {
-              "min": 63
-            }
-          },
-          {
-            "id": "explicit.stat_809229260",
-            "value": {
-              "min": 63
-            }
-          }
-        ]
-      },
-      {
-        "type": "count",
-        "value": {
-          "min": 1
-        },
-        "filters": [
-          {
-            "id": "desecrated.stat_3484657501",
-            "value": {
-              "min": 231
-            }
-          },
-          {
-            "id": "desecrated.stat_809229260",
-            "value": {
-              "min": 231
-            }
-          }
-        ]
       }
     ],
     "filters": {

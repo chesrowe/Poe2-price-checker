@@ -1,0 +1,23 @@
+Item Class: Body Armours
+Rarity: Rare
+Blood Mantle
+Abyssal Cuirass
+--------
+Armour: 1319 (augmented)
+--------
+Requires: Level 73
+--------
+Item Level: 80
+--------
+{ Prefix Modifier "Fortified" (Tier: 4) — Defences }
++220(191-221) to Armour
+{ Prefix Modifier "Vigorous" (Tier: 1) — Life }
++241(225-250) to maximum Life
+{ Prefix Modifier "Reinforced" (Tier: 5) — Defences }
+67(56-67)% increased Armour
+{ Suffix Modifier "of the Furnace" (Tier: 5) — Elemental, Fire, Resistance }
++25(21-25)% to Fire Resistance
+{ Suffix Modifier "of Renewal" (Tier: 5) — Life }
+14.6(13.1-18) Life Regeneration per second
+{ Suffix Modifier "of Steadiness" (Tier: 5) }
++108(98-124) to Stun Threshold

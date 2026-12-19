@@ -13,6 +13,7 @@ use crate::filler;
 use crate::item::{Affix, ModKind, ParsedItem, Rarity};
 use crate::matching::{self, MatchedStat, Part};
 use crate::pseudo;
+use crate::quick;
 use crate::socketables;
 use crate::trade::*;
 
@@ -29,6 +30,8 @@ pub struct QueryOptions<'a> {
     /// The live trade stat list, to choose a stat's local or global id.
     /// Without it, a stat with several ids matches any of them.
     pub trade_stats: Option<&'a TradeStatList>,
+    /// Start a magic or rare item on its top mods ([`crate::quick`]).
+    pub quick_mods: bool,
 }
 
 impl<'a> QueryOptions<'a> {
@@ -39,6 +42,7 @@ impl<'a> QueryOptions<'a> {
             match_base_type: config.match_base_type,
             collapse_listings: config.collapse_listings,
             trade_stats,
+            quick_mods: config.quick_mods,
         }
     }
 }
@@ -95,6 +99,18 @@ pub struct QueryPlan {
     #[serde(skip)]
     pub as_base: bool,
     pub stats: Vec<StatFilter>,
+    /// Which selection of mods is on ([`crate::quick`]): `None` for an
+    /// item that has only the one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection: Option<quick::Selection>,
+    /// Both selections' filters, to swap between (`QueryPlan::select`).
+    /// Not part of the request, nor of the panel's state dump.
+    #[serde(skip)]
+    pub selections: Option<quick::Selections>,
+    /// Each pseudo total's place in `stats` with its parts' places
+    /// (`crate::quick` ranks a total by its parts). Not part of the request.
+    #[serde(skip)]
+    pub totals: Vec<(usize, Vec<usize>)>,
     /// Mod lines no stat matched, shown greyed out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unmatched: Vec<String>,
@@ -313,6 +329,10 @@ pub struct StatFilter {
     /// For a stat summed from several mods, each mod's share.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merged: Option<Merged>,
+    /// What buyers pay for this mod, 0 to 10, at its tier
+    /// ([`crate::quick`]): how the top-mods search picks. Gear only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worth: Option<f64>,
 }
 
 /// A filter summed from several mods (`sum_repeats`): each mod's share,
@@ -371,6 +391,9 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
             .iter()
             .map(|s| stat_filter(s, item, options, local))
             .collect(),
+        selection: None,
+        selections: None,
+        totals: Vec::new(),
         unmatched: matched.unmatched.into_iter().map(|u| u.text).collect(),
     };
 
@@ -438,7 +461,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         if category.is_some_and(|c| c.starts_with("armour.")) {
             plan.defences = defence_filters(item, options);
         }
-        add_totals(&mut plan, &matched.stats, options);
+        let totals = add_totals(&mut plan, &matched.stats, options);
         add_empty_affixes(&mut plan, item, category, options);
         socketed_off(&mut plan, item);
         if no_mods {
@@ -457,6 +480,9 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
                 d.enabled = false;
             }
         }
+        // Last, once every filter has its default: each mod's worth, and
+        // the top mods (`crate::quick`) with the full search kept beside.
+        quick::apply(&mut plan, item, &totals, options.quick_mods);
     } else {
         // Currency and the like: the base type is the item.
         plan.base_type = item.base_type.clone();
@@ -565,7 +591,13 @@ fn worst_tier(tiers: impl Iterator<Item = Option<u32>>) -> Option<u32> {
 /// off the stats a total that starts on sums (EE2 drops those; here they
 /// stay, to be chosen by hand). A total that starts off leaves its stats as
 /// they were, so mana or strength is still searched by its own mod.
-fn add_totals(plan: &mut QueryPlan, stats: &[MatchedStat], options: &QueryOptions) {
+/// Returns each total's place in `plan.stats` with its parts' places, for
+/// the top-mods ranking (a total is worth what its parts are).
+fn add_totals(
+    plan: &mut QueryPlan,
+    stats: &[MatchedStat],
+    options: &QueryOptions,
+) -> Vec<(usize, Vec<usize>)> {
     let mut totals: Vec<pseudo::Total> = pseudo::totals(stats)
         .into_iter()
         .filter(|t| options.trade_stats.is_none_or(|list| list.has(t.rule.id)))
@@ -594,9 +626,17 @@ fn add_totals(plan: &mut QueryPlan, stats: &[MatchedStat], options: &QueryOption
             enabled: t.starts_on(stats),
             filler: None,
             merged: None,
+            worth: None,
         }
     });
     plan.stats.splice(0..0, filters);
+    // The totals went in front, so every part moved down by their number.
+    let n = totals.len();
+    totals
+        .iter()
+        .enumerate()
+        .map(|(at, t)| (at, t.parts.iter().map(|&i| i + n).collect()))
+        .collect()
 }
 
 /// The trade site's counts of open affixes (EE2's "has empty prefix/suffix").
@@ -665,6 +705,7 @@ fn add_empty_affixes(
             option: None,
             inverted: false,
             enabled: false,
+            worth: None,
             filler: None,
             merged: None,
         });
@@ -732,6 +773,7 @@ fn stat_filter(
             pct: options.stat_range_pct,
             dp: s.dp,
         }),
+        worth: None,
     }
 }
 
@@ -1114,6 +1156,7 @@ mod tests {
             match_base_type: false,
             collapse_listings: false,
             trade_stats: None,
+            quick_mods: false,
         }
     }
 
@@ -1184,6 +1227,7 @@ mod tests {
         .unwrap();
         let with_list = QueryOptions {
             trade_stats: Some(&list),
+            quick_mods: false,
             ..options()
         };
         let p = build(&parse(&text).unwrap(), &with_list);
@@ -1208,6 +1252,7 @@ mod tests {
         .unwrap();
         let with_list = QueryOptions {
             trade_stats: Some(&list),
+            quick_mods: false,
             ..options()
         };
         let ids = |text: &str| {
@@ -1236,6 +1281,7 @@ mod tests {
         .unwrap();
         let with_list = QueryOptions {
             trade_stats: Some(&list),
+            quick_mods: false,
             ..options()
         };
         let ids = |p: QueryPlan| {
@@ -1398,6 +1444,7 @@ mod tests {
         .unwrap();
         let with_list = QueryOptions {
             trade_stats: Some(&list),
+            quick_mods: false,
             ..options()
         };
         let gloves = "Item Class: Gloves\nRarity: Rare\nX\nPlated Gauntlets\n--------\n\

@@ -28,6 +28,10 @@ pub struct Config {
     pub listing_status: ListingStatus,
     /// Add the item's base type to rare searches.
     pub match_base_type: bool,
+    /// Search a magic or rare item by its few most valuable mods (the top
+    /// mods, `crate::quick`) rather than by all of them; the panel switches
+    /// between the two either way.
+    pub quick_mods: bool,
     /// Currency short id prices are shown in.
     pub display_currency: String,
     /// The game's install folder (holding `Bundles2`), read for currency
@@ -196,6 +200,7 @@ impl Default for Config {
             stat_range_pct: 10,
             listing_status: ListingStatus::Securable,
             match_base_type: false,
+            quick_mods: true,
             display_currency: "exalted".into(),
             game_dir: String::new(),
             collapse_listings: true,
@@ -354,6 +359,10 @@ const KEYS: &[(&str, &str)] = &[
     ("stat_range_pct", ""),
     ("listing_status", "securable | available | online | any"),
     ("match_base_type", ""),
+    (
+        "quick_mods",
+        "search rares by their 4 most valuable mods; false = all mods",
+    ),
     ("display_currency", ""),
     (
         "game_dir",
@@ -923,6 +932,7 @@ mod tests {
             stat_range_pct: 25,
             listing_status: ListingStatus::Online,
             match_base_type: true,
+            quick_mods: false,
             display_currency: "divine".into(),
             game_dir: "D:/Games/Path of Exile 2".into(),
             collapse_listings: false,

@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_rare_item.txt
 ---
@@ -12,46 +11,7 @@ input_file: fixtures/items/ee2_rare_item.txt
     "stats": [
       {
         "type": "and",
-        "filters": [
-          {
-            "id": "explicit.stat_3336890334",
-            "value": {
-              "min": 40
-            }
-          },
-          {
-            "id": "explicit.stat_709508406",
-            "value": {
-              "min": 29
-            }
-          },
-          {
-            "id": "explicit.stat_1037193709",
-            "value": {
-              "min": 10
-            }
-          }
-        ]
-      },
-      {
-        "type": "count",
-        "value": {
-          "min": 1
-        },
-        "filters": [
-          {
-            "id": "explicit.stat_691932474",
-            "value": {
-              "min": 52
-            }
-          },
-          {
-            "id": "explicit.stat_803737631",
-            "value": {
-              "min": 52
-            }
-          }
-        ]
+        "filters": []
       }
     ],
     "filters": {

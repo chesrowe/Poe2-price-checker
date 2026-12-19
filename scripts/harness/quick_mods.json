@@ -1,0 +1,25 @@
+{
+  "about": "Top mods (pricer_core::quick): Ches's Blood Mantle is searched by its life total and armour alone; \"Search all mods\" searches again with every non-filler mod, and \"Search top mods\" goes back.",
+  "needs": [
+    "lists"
+  ],
+  "steps": [
+    {"price": "../../fixtures/items/rare_blood_mantle_cuirass.txt"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/plan/selection", "equals": "top"}},
+    {"click": "Search"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/kind", "equals": "trade"}},
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "pseudo_total_life", "min": 1}},
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "explicit.stat", "max": 0}},
+    {"click": "Search all mods"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/plan/selection", "equals": "all"}},
+    {"expect_requests": {"method": "POST", "path": "/search", "contains": "explicit.stat", "min": 1}},
+    {"expect_text": "Search top mods"},
+    {"click": "Search top mods"},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/panel/content/plan/selection", "equals": "top"}},
+    {"expect_no_log": "ERROR"}
+  ]
+}

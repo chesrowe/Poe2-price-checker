@@ -13,12 +13,6 @@ input_file: fixtures/items/craft_magic_iron_ring.txt
         "type": "and",
         "filters": [
           {
-            "id": "implicit.stat_3032590688",
-            "value": {
-              "min": 2.5
-            }
-          },
-          {
             "id": "explicit.stat_4080418644",
             "value": {
               "min": 6
