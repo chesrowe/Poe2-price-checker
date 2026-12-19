@@ -1051,7 +1051,11 @@ fn kinds(o: &Optimizer, facts: &OptimizeInfo) -> Vec<Kind> {
         Kind {
             title: "Jewels",
             detail: "in your jewel sockets".into(),
-            hover: "PoB's unique jewels (radius ones too) in your tree's allocated jewel sockets",
+            // Sockets not yet allocated cost points, so they're tried only
+            // with Passives ticked (they compete per point with passives).
+            hover: "PoB's unique jewels (radius ones too) in your tree's jewel sockets, and your own \
+                    radius jewels moved to where they give most. With Passives ticked, sockets your \
+                    points can reach are tried too (the socket and the way to it bought with the jewel)",
         },
         Kind {
             title: "Socketables",

@@ -4202,8 +4202,181 @@ function ops.optimize(req)
 		return unique_phase(slots, "flask", nil, true)
 	end
 
+	-- Radius jewels and where they go (Ches, 2026-12-19: "that'll be kind
+	-- of a big deal for late game optimization"). A radius jewel's worth
+	-- is the passives around its socket, so where it sits matters as much
+	-- as which one it is. Until then the search tried PoB's unique jewels
+	-- only in the sockets the tree already had, and never moved the
+	-- build's own: the best place for a jewel may be a socket the tree
+	-- doesn't reach yet, or another one it has. Now:
+	--   * jewel_phase: uniques in allocated sockets (as before), then the
+	--     build's own radius jewels moved to an allocated empty socket;
+	--   * spend (the passives' points): every socket within reach, not yet
+	--     allocated, with each jewel that may go in it (a unique, or one of
+	--     the build's own radius jewels moved there), the socket and the
+	--     way to it bought together, gain per point against the passives'.
+	-- PoB does the radius work itself (CalcSetup: a socket's jewel counts
+	-- only while the socket is allocated, an override's addNodes counting
+	-- as allocated, so one calc gives "this jewel, there, with the way").
+
+	-- Every jewel socket slot of the tree the search may fill. PoB makes a
+	-- slot for each socket node, allocated or not (ItemsTab: an
+	-- unallocated one is `inactive`, and what it holds counts for
+	-- nothing). Ascendancy sockets (containJewelSocket) take only some
+	-- jewels and aren't reached with points: left out.
+	local function tree_sockets()
+		local list = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			local node = slot.nodeId and spec.nodes[slot.nodeId]
+			if node and node.type == "Socket" and not node.ascendancyName and not slot.parentSlot
+				and slot.slotName:match("^Jewel") and searched(slot.slotName) then
+				list[#list + 1] = slot
+			end
+		end
+		return list
+	end
+	-- The build's own radius jewels that may be moved: each worn in an
+	-- allocated socket (`from`), or in the build's items and worn nowhere
+	-- (a spare one; `from` nil). Only the build's own items: a move names
+	-- one by its id in the build, which an item this search added has
+	-- only once the plan is replayed. A jewel without a radius does the
+	-- same in any socket, so moving one would gain nothing.
+	local function own_radius_jewels()
+		local list = {}
+		local worn = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			if (slot.selItemId or 0) ~= 0 then worn[slot.selItemId] = slot end
+		end
+		for _, slot in ipairs(tree_sockets()) do
+			local id = slot.selItemId or 0
+			local item = id ~= 0 and itemsTab.items[id]
+			if item and not temp_items[id] and item.jewelRadiusIndex and spec.allocNodes[slot.nodeId] then
+				list[#list + 1] = { item = item, from = slot }
+			end
+		end
+		for id, item in pairs(itemsTab.items) do
+			if not temp_items[id] and not worn[id] and item.type == "Jewel" and item.jewelRadiusIndex then
+				list[#list + 1] = { item = item }
+			end
+		end
+		return list
+	end
+	-- What may go in a socket not yet allocated: PoB's unique jewels (the
+	-- character's level, the Jewels budget; one already worn left out, as
+	-- PoB's item objects are shared between tries) and the build's own
+	-- radius jewels.
+	local function jewel_candidates()
+		local list = {}
+		local worn = {}
+		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+			if (slot.selItemId or 0) ~= 0 then worn[slot.selItemId] = true end
+		end
+		for _, u in ipairs(optimizer_uniques()) do
+			local item = u.item
+			local level = item.requirements and item.requirements.level or 0
+			if item.type == "Jewel" and not (item.id and worn[item.id] and itemsTab.items[item.id] == item)
+				and (allow_higher or level <= character) and affordable(u, "Jewels") then
+				list[#list + 1] = { u = u, item = item }
+			end
+		end
+		for _, own in ipairs(own_radius_jewels()) do list[#list + 1] = own end
+		return list
+	end
+	-- PoB's numbers with `cand` in `slot` (and the passives `add` allocated
+	-- too): a jewel being moved is taken out of its socket for the try.
+	local function try_jewel(slot, cand, add)
+		local from = cand.from
+		local was = from and from.selItemId
+		if from then from.selItemId = 0 end
+		local output = calc({ repSlotName = slot.slotName, repItem = cand.item, addNodes = add })
+		if from then from.selItemId = was end
+		return output
+	end
+	-- A socket's item changed by the search, kept on the move as an edit
+	-- (slot, before, after, what was spent there): a respec batch the
+	-- search keeps is worked out again row by row (restate_respec), and
+	-- one it gives up is undone; both need the jewels as they were.
+	-- Kept beside the moves, not in them: a move goes to the app as JSON,
+	-- and a slot is one of PoB's objects (functions and all).
+	local slot_edits = setmetatable({}, { __mode = "k" })
+	local function slot_edit(slot, id)
+		local name = slot.slotName
+		if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+		local e = { slot = slot, before = slot.selItemId or 0, after = id, spent = spent[name] }
+		slot.selItemId = id
+		return e
+	end
+	-- Puts `cand` in `slot` and records it (`output`: PoB's numbers then;
+	-- `label`: the socket as the row names it). A unique is added to the
+	-- build as unique_phase adds one; one of the build's own jewels is
+	-- worn there (by its id), taken out of its old socket first as a row
+	-- of its own (that row's loss and this one's gain add up to the move).
+	local function place_jewel(slot, cand, output, quiet, label)
+		if cand.u then
+			local id = 1000000 + #moves + 1
+			while itemsTab.items[id] do id = id + 1 end
+			local item = cand.item
+			item.id = id
+			itemsTab.items[id] = item
+			temp_items[id] = true
+			local e = slot_edit(slot, id)
+			record("jewel", string.format("%s in %s", unique_title(cand.u), label),
+				{ kind = "add_item", source = "unique", name = cand.u.name, wear = true, slot = slot.slotName },
+				output, quiet)
+			moves[#moves].price = tonumber(prices[unique_title(cand.u)])
+			spent[slot.slotName] = moves[#moves].price or 0
+			slot_edits[moves[#moves]] = { e }
+			return
+		end
+		local name = cand.item.title or cand.item.name or "the jewel"
+		if cand.from then
+			local e = slot_edit(cand.from, 0)
+			local bare = calc({})
+			record("jewel", string.format("Take %s out of the jewel socket %s", name, cand.from.nodeId),
+				{ kind = "unequip", slot = cand.from.slotName }, bare or output, true)
+			slot_edits[moves[#moves]] = { e }
+		end
+		local e = slot_edit(slot, cand.item.id)
+		record("jewel", string.format("%s %s %s", name, cand.from and "moved to" or "(from the build's items) in", label),
+			{ kind = "wear", slot = slot.slotName, id = tonumber(cand.item.id) or cand.item.id }, output, quiet)
+		slot_edits[moves[#moves]] = { e }
+	end
+	-- The build's own radius jewels moved to an allocated socket that's
+	-- empty (one worn nowhere put in one), while that gains. A socket
+	-- not yet allocated costs points: `spend` tries those.
+	local function move_own_jewels()
+		local improved = false
+		for _ = 1, 8 do
+			if time_up() then break end
+			local best, best_slot, best_out, best_score
+			local sockets = tree_sockets()
+			for _, cand in ipairs(own_radius_jewels()) do
+				for _, slot in ipairs(sockets) do
+					if slot ~= cand.from and spec.allocNodes[slot.nodeId] and (slot.selItemId or 0) == 0
+						and itemsTab:IsItemValidForSlot(cand.item, slot.slotName) then
+						local output = try_jewel(slot, cand, nil)
+						if output and allowed(output) then
+							local s = score(output)
+							if better(s) and (not best_score or s > best_score) then
+								best, best_slot, best_out, best_score = cand, slot, output, s
+							end
+						end
+					end
+				end
+			end
+			if not best then break end
+			place_jewel(best_slot, best, best_out, false, "the jewel socket " .. best_slot.nodeId)
+			improved = true
+		end
+		return improved
+	end
+
 	-- PoB's unique jewels (radius ones too: PoB works out what they do to
-	-- the passives around) in the tree's allocated jewel sockets.
+	-- the passives around) in the tree's allocated jewel sockets, then the
+	-- build's own radius jewels moved to an allocated socket that's empty
+	-- (see move_own_jewels). Sockets not yet allocated are tried by the
+	-- passives' spending (jewel_spots, in `spend`): reaching one costs
+	-- points, so it competes per point with the passives themselves.
 	local function jewel_phase()
 		if not req.jewels then return false end
 		local slots, labels = {}, {}
@@ -4215,7 +4388,9 @@ function ops.optimize(req)
 			end
 		end
 		if #slots == 0 then return false end
-		return unique_phase(slots, "jewel", labels)
+		local placed = unique_phase(slots, "jewel", labels)
+		local moved = move_own_jewels()
+		return placed or moved
 	end
 
 	-- Changes to an item the build wears (an anoint, socketables): tried
@@ -4890,6 +5065,9 @@ function ops.optimize(req)
 	local respecing = false
 	-- Each passive move's nodes (its own and the path's), by move.
 	local passive_taken = setmetatable({}, { __mode = "k" })
+	-- What a socket's passive row says after its name ("for the jewel
+	-- below"), kept when restate_respec writes the row's text again.
+	local alloc_suffix = setmetatable({}, { __mode = "k" })
 	-- A kept respec batch, worked out again row by row from where it
 	-- started (Ches, 2026-12-18: "Allocate Ambush Damage" showed +13,580,
 	-- +184% of start, for a passive worth +10%). While the search swaps,
@@ -4918,6 +5096,15 @@ function ops.optimize(req)
 		end
 		spec:RestoreUndoState(snapshot)
 		spec:BuildAllDependsAndPaths()
+		-- Jewels the batch put in sockets (or moved), as before the batch:
+		-- each goes back in at its own row, so the socket's row and the
+		-- jewel's each show their own gain (without this, every row would
+		-- be worked out with the batch's jewels already in, and the
+		-- socket's passive row would carry the jewel's whole gain).
+		for i = #kept_rows, 1, -1 do
+			local edits = slot_edits[kept_rows[i]] or {}
+			for j = #edits, 1, -1 do edits[j].slot.selItemId = edits[j].before end
+		end
 		local remove, add = {}, {}
 		local prev = before_out
 		local ok = pcall(function()
@@ -4943,11 +5130,16 @@ function ops.optimize(req)
 							if tonumber(n.id) ~= tonumber(c.node) then extra = extra + 1 end
 						end
 					end
-					local node = spec.nodes[tonumber(c.node)]
-					local name = node and node.dn or "?"
-					m.text = string.format("Allocate %s%s", name,
-						extra > 0 and string.format(" (+%d on the way)", extra) or "")
+					if c.kind == "alloc" then
+						local node = spec.nodes[tonumber(c.node)]
+						local name = node and node.dn or "?"
+						m.text = string.format("Allocate %s%s%s", name,
+							extra > 0 and string.format(" (+%d on the way)", extra) or "", alloc_suffix[m] or "")
+					end
 				end
+				-- A jewel the batch put in or moved: in its socket from
+				-- its own row on (all were taken back out above).
+				for _, e in ipairs(slot_edits[m] or {}) do e.slot.selItemId = e.after end
 				local output = calc({ addNodes = add, removeNodes = remove })
 				if not output then error("no output", 0) end
 				m.gain = gain_text(prev, output)
@@ -4957,6 +5149,10 @@ function ops.optimize(req)
 		end)
 		spec:RestoreUndoState(after_state)
 		spec:BuildAllDependsAndPaths()
+		-- The jewels as the batch left them, whether or not that worked.
+		for _, m in ipairs(kept_rows) do
+			for _, e in ipairs(slot_edits[m] or {}) do e.slot.selItemId = e.after end
+		end
 		if not ok then return end
 		for i = #moves, from, -1 do moves[i] = nil end
 		-- Back in the order worked out: refunds, then passives.
@@ -4995,18 +5191,71 @@ function ops.optimize(req)
 					end
 				end
 			end
+			-- Jewel sockets not yet allocated, each with every jewel that
+			-- may go in it: the socket, the way to it and the jewel in
+			-- one try, its gain per point weighed against the passives'
+			-- (so a radius jewel's socket is bought when the jewel there
+			-- is worth more per point than any passive). A socket gets a
+			-- few more points of reach than a passive (`depth_cap` + 4):
+			-- sockets sit off the main paths, and a radius jewel can be
+			-- worth the walk; the per-point gain keeps that honest.
+			local best_spot
+			if req.jewels then
+				local candidates
+				for _, slot in ipairs(tree_sockets()) do
+					if time_up() then break end
+					local node = spec.nodes[slot.nodeId]
+					local path = node.path
+					if not node.alloc and (slot.selItemId or 0) == 0 and type(path) == "table" and #path > 0
+						and #path <= math.min(left, depth_cap + 4) then
+						local set, cost = {}, 0
+						for _, p in ipairs(path) do
+							if not p.alloc then set[p] = true cost = cost + 1 end
+						end
+						candidates = candidates or jewel_candidates()
+						for _, cand in ipairs(cost > 0 and cost <= left and candidates or {}) do
+							if itemsTab:IsItemValidForSlot(cand.item, slot.slotName) then
+								local output = try_jewel(slot, cand, set)
+								if output and allowed(output) then
+									local gain = (score(output) - current_score) / cost
+									if gain > 1e-9 * math.max(1, math.abs(current_score))
+										and (not best_gain or gain > best_gain) then
+										best, best_out, best_gain, best_cost, best_set = node, output, gain, cost, set
+										best_spot = { slot = slot, cand = cand }
+									end
+								end
+							end
+						end
+					end
+				end
+			end
 			if not best then break end
 			spec:AllocNode(best)
 			if not best.alloc then break end
 			tree_changed = true
-			local via = best_cost > 1 and string.format(" (+%d on the way)", best_cost - 1) or ""
-			record("passive", string.format("Allocate %s%s", best.dn or "?", via),
-				{ kind = "alloc", node = tonumber(best.id) or best.id }, best_out, respecing)
-			-- The nodes this move took (the node and its path): a kept
-			-- respec batch works each row out again from them (see
-			-- restate_respec).
-			passive_taken[moves[#moves]] = best_set
-			spent = spent + best_cost
+			if best_spot then
+				-- The socket (and the way) as a passive row of its own, the
+				-- socket empty (what a plan replays: alloc, then the jewel),
+				-- then the jewel's row with the gain.
+				local via = best_cost > 1 and string.format(" (+%d on the way)", best_cost - 1) or ""
+				local bare = calc({})
+				record("passive", string.format("Allocate %s %s%s, for the jewel below", best.dn or "Jewel Socket",
+					best.id, via), { kind = "alloc", node = tonumber(best.id) or best.id }, bare or best_out, true)
+				alloc_suffix[moves[#moves]] = ", for the jewel below"
+				passive_taken[moves[#moves]] = best_set
+				place_jewel(best_spot.slot, best_spot.cand, best_out, respecing,
+					"a new jewel socket " .. best_spot.slot.nodeId)
+				spent = spent + best_cost
+			else
+				local via = best_cost > 1 and string.format(" (+%d on the way)", best_cost - 1) or ""
+				record("passive", string.format("Allocate %s%s", best.dn or "?", via),
+					{ kind = "alloc", node = tonumber(best.id) or best.id }, best_out, respecing)
+				-- The nodes this move took (the node and its path): a kept
+				-- respec batch works each row out again from them (see
+				-- restate_respec).
+				passive_taken[moves[#moves]] = best_set
+				spent = spent + best_cost
+			end
 		end
 		return spent
 	end
@@ -5165,7 +5414,16 @@ function ops.optimize(req)
 			else
 				spec:RestoreUndoState(snapshot)
 				spec:BuildAllDependsAndPaths()
-				for i = #moves, before_moves + 1, -1 do moves[i] = nil end
+				-- Jewels the batch put in sockets (or moved): back as
+				-- they were, with what was spent on their sockets.
+				for i = #moves, before_moves + 1, -1 do
+					local edits = slot_edits[moves[i]] or {}
+					for j = #edits, 1, -1 do
+						edits[j].slot.selItemId = edits[j].before
+						spent[edits[j].slot.slotName] = edits[j].spent
+					end
+					moves[i] = nil
+				end
 				current, current_score = before_out, before_score
 				n = math.floor(n / 2)
 			end

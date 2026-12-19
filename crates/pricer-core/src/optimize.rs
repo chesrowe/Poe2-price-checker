@@ -48,7 +48,10 @@ pub struct OptimizeRequest {
     /// Anoints on the build's amulet (the game's recipes).
     #[serde(default = "yes")]
     pub anoints: bool,
-    /// PoB's unique jewels in the tree's allocated jewel sockets.
+    /// PoB's unique jewels in the tree's jewel sockets, and the build's own
+    /// radius jewels moved to where they give most. Sockets the tree hasn't
+    /// allocated are tried by the passives' spending (they cost points), so
+    /// only with `passives` too.
     #[serde(default = "yes")]
     pub jewels: bool,
     /// Runes, soul cores and idols in the sockets of the build's items.
