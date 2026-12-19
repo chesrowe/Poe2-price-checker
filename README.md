@@ -1342,7 +1342,7 @@ key (`alert_move_pct: invalid type …`).
 | `stat_range_pct` | `10` | How far below each rolled value a stat filter starts |
 | `listing_status` | `"securable"` | `securable` (instant buyout), `available` (instant buyout and in person), `online` or `any`. A `securable` search finding fewer than 5 is searched again as `available` (if that search is refused, what the first found is kept, with a note) |
 | `match_base_type` | `false` | Add the base type to rare searches |
-| `quick_mods` | `true` | Search a magic or rare item by its 4 most valuable mods ("top mods"); `false` searches every mod that isn't filler. The panel switches either way |
+| `quick_mods` | `true` | Search a magic or rare item by its 4 most valuable mods ("top mods"); `false` searches every mod that isn't filler. The panel switches either way. Set in the config file (not in Settings) |
 | `display_currency` | `"exalted"` | Currency prices are shown in |
 | `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |
 | `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |
