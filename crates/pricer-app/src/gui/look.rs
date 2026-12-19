@@ -375,6 +375,113 @@ pub fn heading(ui: &mut Ui, text: &str) -> egui::Response {
     }
     response
 }
+/// One line of the panel, its widgets left to right (wrapping when they
+/// don't fit), centred across the width as the game centres every line of
+/// its item tooltips. Ches asked (2026-12-19) for the price check to look
+/// more like the game's tooltips, so with the game's look on, the panel's
+/// lines are centred; without it (`game_look` off, or the art not taken
+/// yet) they stay left-aligned as egui lays them out, as before.
+///
+/// egui can't centre a row of several widgets as it lays them out: a
+/// widget is placed before the next one's width is known. So the row's
+/// width is measured as it is drawn and kept, and the row is indented by
+/// half the room it leaves the next time; when the width changes (a new
+/// line, other text), the pass is discarded and drawn again at once
+/// (`request_discard`), so a misplaced line is never shown. A row that
+/// fills the width (it wrapped) is kept as wide as the room, so it isn't
+/// indented and can't flip between wrapping and not.
+pub fn line<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if frame(ui.ctx()).is_none() {
+        return ui.horizontal_wrapped(add).inner;
+    }
+    // The auto id the row is about to get: the same each frame for the
+    // same line, as egui's own widgets rely on.
+    let id = ui.next_auto_id().with("centred line");
+    let room = ui.available_rect_before_wrap();
+    let width = room.width();
+    let known: Option<f32> = ui.ctx().data(|d| d.get_temp(id));
+    // Whole points: a half-point indent blurs the text.
+    let pad = known.map_or(0.0, |w| ((width - w) / 2.0).max(0.0)).floor();
+    let rect = Rect::from_min_max(pos2(room.left() + pad, room.top()), room.max);
+    let out = ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true)),
+        add,
+    );
+    let used = out.response.rect.width();
+    let natural = if pad + used >= width - 1.0 {
+        width
+    } else {
+        used
+    };
+    if known.is_none_or(|k| (k - natural).abs() > 0.5) {
+        ui.ctx().data_mut(|d| d.insert_temp(id, natural));
+        ui.ctx().request_discard("centring a line of the panel");
+    }
+    out.inner
+}
+
+/// The colour a tooltip-style frame's edge is drawn in for `dress`: the
+/// rarity's colour, dimmed, as the game edges an item's tooltip in a
+/// darker shade of its name's colour (a full-strength edge drew the eye
+/// away from the price).
+pub fn edge(dress: Dress) -> Color32 {
+    let dim = |c: u8| (f32::from(c) * 0.55).round() as u8;
+    let [r, g, b, _] = dress.colour.to_array();
+    Color32::from_rgb(dim(r), dim(g), dim(b))
+}
+
+/// A header bar `width` points wide holding `lines` (a name, and its base
+/// type under it) centred in the dress's colour, as the game heads an item's
+/// tooltip: the two-line bar for two lines, else the one-line one. The
+/// listings' hover tooltips use it, so a listing reads as the item would
+/// in the game. False (nothing drawn) without the art.
+pub fn title_bar(ui: &mut Ui, lines: &[&str], width: f32) -> bool {
+    let Some(f) = frame(ui.ctx()) else {
+        return false;
+    };
+    let (bar, height) = if lines.len() > 1 {
+        (f.dress.two_line_bar, 58.0)
+    } else {
+        (f.dress.bar, 40.0)
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+    let one_line = lines.join(", ");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &one_line));
+    let Some(room) = paint_bar(ui, bar, rect) else {
+        return false;
+    };
+    // Shrunk to fit, as the panel's own title: a long name gets smaller
+    // rather than run over the bar's ornaments.
+    let mut size = 17.0;
+    let galleys = loop {
+        let font = egui::FontId::new(size, small_caps());
+        let galleys: Vec<_> = lines
+            .iter()
+            .map(|l| {
+                ui.painter()
+                    .layout_no_wrap((*l).to_owned(), font.clone(), f.dress.colour)
+            })
+            .collect();
+        let widest = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
+        if widest <= room.width() || size <= 11.0 {
+            break galleys;
+        }
+        size -= 1.0;
+    };
+    let total: f32 = galleys.iter().map(|g| g.size().y).sum();
+    let mut y = rect.center().y - total / 2.0;
+    let painter = ui.painter_at(room);
+    for galley in galleys {
+        let h = galley.size().y;
+        let x = room.center().x - galley.size().x / 2.0;
+        painter.galley(pos2(x, y), galley, f.dress.colour);
+        y += h;
+    }
+    true
+}
+
 /// Paints the header bar `kind` across `rect`: its ends at their own
 /// shape, its middle stretched between them. Gives the room between the
 /// ends' ornaments.

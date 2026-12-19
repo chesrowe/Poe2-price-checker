@@ -422,7 +422,7 @@ pub fn draw(
     let filters_id = egui::IdSalt::new(("search filters", item.map(|i| i.copied.as_str())));
     let inner = match content {
         Content::Pricing => {
-            ui.horizontal(|ui| {
+            super::look::line(ui, |ui| {
                 ui.spinner();
                 ui.label("Pricing...");
             });
@@ -795,7 +795,7 @@ pub(super) fn money(
 }
 
 fn price(ui: &mut Ui, label: &str, m: &Money, icons: &mut Icons) {
-    ui.horizontal(|ui| {
+    super::look::line(ui, |ui| {
         ui.label(RichText::new(label).color(MUTED));
         money(ui, icons, m, PRICE, Some(BIG));
     });
@@ -810,9 +810,10 @@ fn ninja(
     item: Option<&ParsedItem>,
     icons: &mut Icons,
 ) -> Option<Action> {
-    price(ui, "each ", &q.each, icons);
+    // "Label: value", as the game writes an item's properties.
+    price(ui, "Each:", &q.each, icons);
     if let Some(stack) = &q.stack {
-        price(ui, &format!("x{}", q.stack_size), stack, icons);
+        price(ui, &format!("Stack of {}:", q.stack_size), stack, icons);
     }
     if let Some(trend) = &q.price.trend {
         week(ui, trend);
@@ -828,7 +829,9 @@ fn ninja(
         facts.push(format!("volume {v}"));
     }
     facts.push(format!("poe.ninja, {}, {}", q.league, age(q.age)));
-    ui.label(RichText::new(facts.join(" · ")).color(MUTED).small());
+    super::look::line(ui, |ui| {
+        ui.label(RichText::new(facts.join(" · ")).color(MUTED).small())
+    });
     let unique = item.is_some_and(|i| i.rarity == Rarity::Unique);
     if let Some(thin) = q.price.thin() {
         let check = if unique {
@@ -836,26 +839,26 @@ fn ninja(
         } else {
             "Bulk offers"
         };
-        ui.label(RichText::new(thin.text()).color(UNSURE))
-            .on_hover_text(format!(
-                "poe.ninja's price is only as good as the trading behind it. \
-                 \"{check}\" shows what sellers ask now."
-            ));
+        super::look::line(ui, |ui| {
+            ui.label(RichText::new(thin.text()).color(UNSURE))
+                .on_hover_text(format!(
+                    "poe.ninja's price is only as good as the trading behind it. \
+                     \"{check}\" shows what sellers ask now."
+                ))
+        });
     }
     if unique {
         failure(ui, exact_failed);
-        let clicked = ui
-            .horizontal(|ui| {
-                let clicked = ui
-                    .add_enabled(!exact_searching, egui::Button::new("Search exact rolls"))
-                    .on_hover_text("A trade search with this item's rolls")
-                    .clicked();
-                if exact_searching {
-                    ui.spinner();
-                }
-                clicked
-            })
-            .inner;
+        let clicked = super::look::line(ui, |ui| {
+            let clicked = ui
+                .add_enabled(!exact_searching, egui::Button::new("Search exact rolls"))
+                .on_hover_text("A trade search with this item's rolls")
+                .clicked();
+            if exact_searching {
+                ui.spinner();
+            }
+            clicked
+        });
         if clicked {
             return Some(Action::SearchExact);
         }
@@ -1052,16 +1055,18 @@ const UNSURE: Color32 = Color32::from_rgb(230, 190, 90);
 /// The headline: what the item would likely sell for, how fast, and how sure
 /// that is (hover for why).
 fn estimate(ui: &mut Ui, icons: &mut Icons, e: &Estimate) {
-    ui.horizontal_wrapped(|ui| {
+    // "Label: value", grey then the value, as the game writes an item's
+    // properties ("Item Level: 80"): the panel reads as a tooltip.
+    super::look::line(ui, |ui| {
         let worth = if e.at_least {
-            "worth at least"
+            "Worth at least:"
         } else {
-            "worth"
+            "Worth:"
         };
         ui.label(RichText::new(worth).color(MUTED));
         money(ui, icons, &e.fair, PRICE, Some(BIG));
         if e.fast != e.fair {
-            ui.label(RichText::new("· sells fast at").color(MUTED));
+            ui.label(RichText::new("· Sells fast at:").color(MUTED));
             money(ui, icons, &e.fast, PRICE, None);
         }
     });
@@ -1071,8 +1076,8 @@ fn estimate(ui: &mut Ui, icons: &mut Icons, e: &Estimate) {
 /// The headline of a worthless item: "worth Trash" in place of a price
 /// (the line below the listings says why), and how sure that is.
 fn worthless(ui: &mut Ui, e: Option<&Estimate>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("worth").color(MUTED));
+    super::look::line(ui, |ui| {
+        ui.label(RichText::new("Worth:").color(MUTED));
         ui.label(RichText::new("Trash").size(BIG).strong().color(UNSURE))
             .on_hover_text("It won't sell for anything worth the trouble: vendor it");
     });
@@ -1104,7 +1109,7 @@ fn confidence(ui: &mut Ui, e: &Estimate) {
     }
     // The seller count shows already: "few sellers" needn't be said again.
     let reason = e.why.iter().find(|&&w| w != "few sellers");
-    ui.horizontal_wrapped(|ui| {
+    super::look::line(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         meter(ui, e.confidence.bars(), color).on_hover_text(&why);
         ui.label(
@@ -1287,7 +1292,7 @@ fn first_look(ui: &mut Ui, t: &Triage, priced: bool) {
         Call::Search => RISING,
         Call::Trash => BAD,
     };
-    ui.horizontal_wrapped(|ui| {
+    super::look::line(ui, |ui| {
         let head = RichText::new(t.text()).color(color);
         let head = if priced { head.small() } else { head.strong() };
         ui.label(head).on_hover_text(
@@ -1302,7 +1307,7 @@ fn first_look(ui: &mut Ui, t: &Triage, priced: bool) {
 /// What sits in the item's sockets, each with poe.ninja's price.
 fn socketed(ui: &mut Ui, s: &Sockets, item: Option<&ParsedItem>, icons: &mut Icons) {
     let found = &s.found;
-    ui.horizontal_wrapped(|ui| {
+    super::look::line(ui, |ui| {
         let head = match found.sockets {
             1 => "1 socket".to_owned(),
             n => format!("{n} sockets"),
@@ -1394,13 +1399,16 @@ fn drivers(
 ) -> Option<Action> {
     let mut action = None;
     ui.add_space(2.0);
-    ui.label(RichText::new("What moves the price").strong().color(PRICE))
-        .on_hover_text(
-            "Mods the dearer listings have and the cheaper ones don't, by their median asking \
-             price. A lead, not a proof: a mod can ride along with what really sets the price.",
-        );
+    super::look::line(ui, |ui| {
+        ui.label(RichText::new("What moves the price").strong().color(PRICE))
+            .on_hover_text(
+                "Mods the dearer listings have and the cheaper ones don't, by their median \
+                 asking price. A lead, not a proof: a mod can ride along with what really sets \
+                 the price.",
+            )
+    });
     for d in drivers {
-        ui.horizontal_wrapped(|ui| {
+        super::look::line(ui, |ui| {
             let (mark, color) = match d.on_item {
                 Some(_) => ("yours", RISING),
                 None => ("not on yours", MUTED),
@@ -1462,10 +1470,10 @@ fn trade(
     }
     // The headline is the estimate, or "Trash", when there is one.
     let headline = s.estimate.is_some() || s.worthless;
-    ui.horizontal_wrapped(|ui| {
+    super::look::line(ui, |ui| {
         match &s.lowest {
             Some(lowest) => {
-                ui.label(RichText::new("lowest").color(MUTED));
+                ui.label(RichText::new("Lowest:").color(MUTED));
                 let size = (!headline).then_some(BIG);
                 let color = if headline { MUTED } else { PRICE };
                 money(ui, icons, lowest, color, size);
@@ -1487,27 +1495,31 @@ fn trade(
         }
     });
     if let Some(note) = &quote.note {
-        ui.label(RichText::new(note).color(MUTED).small());
+        super::look::line(ui, |ui| ui.label(RichText::new(note).color(MUTED).small()));
     }
     if quote.widened {
-        ui.label(
-            RichText::new("Few instant-buyout listings; searched instant buyout and in person")
-                .small()
-                .color(MUTED),
-        );
+        super::look::line(ui, |ui| {
+            ui.label(
+                RichText::new("Few instant-buyout listings; searched instant buyout and in person")
+                    .small()
+                    .color(MUTED),
+            )
+        });
     }
     if s.worthless {
-        ui.label(
-            RichText::new(pricer_core::price::worthless_text(
-                s.worthless_why,
-                Some(plan),
-            ))
-            .small()
-            .color(UNSURE),
-        );
+        super::look::line(ui, |ui| {
+            ui.label(
+                RichText::new(pricer_core::price::worthless_text(
+                    s.worthless_why,
+                    Some(plan),
+                ))
+                .small()
+                .color(UNSURE),
+            )
+        });
     }
     if s.price_fixed && plan.price_in == PriceIn::Any {
-        ui.horizontal_wrapped(|ui| {
+        super::look::line(ui, |ui| {
             ui.label(
                 RichText::new(
                     "Most listings ask a token price in a lesser currency: likely price fixing.",
@@ -1529,14 +1541,16 @@ fn trade(
         });
     }
     if !quote.dropped.is_empty() {
-        ui.label(
-            RichText::new(format!(
-                "Nothing matched every stat; searched without: {}",
-                quote.dropped.join(" / ")
-            ))
-            .small()
-            .color(MUTED),
-        );
+        super::look::line(ui, |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Nothing matched every stat; searched without: {}",
+                    quote.dropped.join(" / ")
+                ))
+                .small()
+                .color(MUTED),
+            )
+        });
     }
     if !s.drivers.is_empty() {
         action = action.or(drivers(ui, &s.drivers, plan, searching));
@@ -1545,7 +1559,7 @@ fn trade(
     ui.add_space(4.0);
     failure(ui, failed);
     search_filters(ui, plan, icons, filters_id);
-    ui.horizontal(|ui| {
+    super::look::line(ui, |ui| {
         if ui
             .add_enabled(!searching, egui::Button::new("Search"))
             .on_hover_text("Search again with these filters")
@@ -1580,7 +1594,9 @@ fn trade(
 
     super::look::separator(ui);
     if s.listings.is_empty() {
-        ui.label(RichText::new("No priced listings.").color(MUTED));
+        super::look::line(ui, |ui| {
+            ui.label(RichText::new("No priced listings.").color(MUTED))
+        });
     }
     egui::ScrollArea::vertical()
         .id_salt("listings")
@@ -1753,13 +1769,98 @@ fn seller_color(seller: Seller) -> Color32 {
 /// A listed item as its tooltip shows it: name, properties, mods with their
 /// tiers, corruption, the seller's note and whether they are online.
 fn listing_details(ui: &mut Ui, l: &Listing) {
+    let d = &l.details;
+    ui.set_max_width(TOOLTIP_WIDTH);
+    match super::look::current(ui.ctx()) {
+        // With the game's look, the listing is shown as the game shows the
+        // item (Ches's ask, 2026-12-19: the price check should look like
+        // the game's tooltips): its name in the rarity's header bar, every
+        // line centred. The listing's own rarity isn't kept, but a search
+        // finds items of the checked item's rarity, whose dress is set.
+        Some(_) => {
+            let lines: Vec<&str> = if d.name.is_empty() {
+                vec![if d.base_type.is_empty() {
+                    d.title.as_str()
+                } else {
+                    d.base_type.as_str()
+                }]
+            } else {
+                vec![d.name.as_str(), d.base_type.as_str()]
+            };
+            let width = tooltip_width(ui, d);
+            super::look::title_bar(ui, &lines, width);
+            ui.vertical_centered(|ui| listing_lines(ui, l));
+        }
+        None => {
+            ui.label(RichText::new(&d.title).strong());
+            listing_lines(ui, l);
+        }
+    }
+    // The window is only as tall as the panel: say how tall this tooltip
+    // is, so the window can grow to hold it.
+    let height = ui.min_rect().height();
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::unique(TOOLTIP_HEIGHT), height));
+}
+
+/// The widest a listing's tooltip gets: longer lines wrap.
+const TOOLTIP_WIDTH: f32 = 380.0;
+
+/// How wide a listing's game-look tooltip is: its widest line and some
+/// room, as the game sizes an item's tooltip to its text, but never
+/// narrower than a header bar with room for a name between its ornaments.
+fn tooltip_width(ui: &Ui, d: &pricer_core::trade::ItemDetails) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let widest = d
+        .properties
+        .iter()
+        .chain(d.mods.iter().map(|m| &m.text))
+        .chain([&d.name, &d.base_type])
+        .map(|t| {
+            ui.painter()
+                .layout_no_wrap(t.clone(), font.clone(), Color32::PLACEHOLDER)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    (widest + 60.0).clamp(280.0, TOOLTIP_WIDTH)
+}
+
+/// A property as the game writes it: the label grey, the value after its
+/// colon white ("Physical Damage: 9-18"); a line with no value (the item's
+/// class, "Dagger") grey alone.
+fn property_line(ui: &mut Ui, property: &str) {
+    let style = ui.style().clone();
+    let mut job = egui::text::LayoutJob::default();
+    let mut add = |text: &str, color: Color32| {
+        RichText::new(text).color(color).small().append_to(
+            &mut job,
+            &style,
+            egui::FontSelection::Default,
+            egui::Align::Center,
+        );
+    };
+    match property.split_once(": ") {
+        Some((label, value)) => {
+            add(&format!("{label}: "), MUTED);
+            add(value, PROPERTY_VALUE);
+        }
+        None => add(property, MUTED),
+    }
+    ui.label(job);
+}
+
+/// The white the game writes a property's value in.
+const PROPERTY_VALUE: Color32 = Color32::from_gray(225);
+
+/// A listing's lines below its name: properties, mods (with their tiers),
+/// and what the panel knows of the seller and the listing.
+fn listing_lines(ui: &mut Ui, l: &Listing) {
     use pricer_core::trade::ModGroup;
 
     let d = &l.details;
-    ui.set_max_width(380.0);
-    ui.label(RichText::new(&d.title).strong());
     for property in &d.properties {
-        ui.label(RichText::new(property).color(MUTED).small());
+        property_line(ui, property);
     }
     if !d.mods.is_empty() {
         super::look::separator(ui);
@@ -1825,11 +1926,6 @@ fn listing_details(ui: &mut Ui, l: &Listing) {
                 .small(),
         );
     }
-    // The window is only as tall as the panel: say how tall this tooltip
-    // is, so the window can grow to hold it.
-    let height = ui.min_rect().height();
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(egui::Id::unique(TOOLTIP_HEIGHT), height));
 }
 
 const TOOLTIP_HEIGHT: &str = "listing tooltip height";
@@ -2051,7 +2147,7 @@ fn top_mods_line(ui: &mut Ui, plan: &QueryPlan) {
     if plan.selection != Some(pricer_core::quick::Selection::Top) {
         return;
     }
-    ui.horizontal_wrapped(|ui| {
+    super::look::line(ui, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 1.0);
         ui.label(RichText::new("Searching by:").small().color(MUTED))
             .on_hover_text(
