@@ -1,0 +1,26 @@
+{
+  "about": "The budgets' currency (Ches, 2026-12-19: 'not just exalted orbs'): a drop-down beside each budget picks exalted, chaos or divine. Budgets set in exalted are converted when divine is picked (worth kept, not 50 divines); the currency is kept and the slots' labels follow it. Prices in exalted (the default display currency).",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"click": {"label": "Helmet", "role": "Button", "exact": true}},
+    {"click": {"label": "Up to", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/budget_currency", "equals": "exalted"}},
+    {"expect_state": {"path": "/optimizer/slot_budgets/Helmet", "equals": 50.0}},
+    {"tree": "optimizer-budget-currency-tree.txt"},
+    {"click": {"role": "ComboBox", "label": "exalted", "nth": 0}},
+    {"wait_ms": 300},
+    {"click": {"label": "divine", "exact": true}},
+    {"expect_state": {"path": "/optimizer/budget_currency", "equals": "divine"}},
+    {"expect_state": {"path": "/optimizer/slot_budgets/Helmet", "exists": true}},
+    {"wait_ms": 500},
+    {"shot": "optimizer-budget-currency.png"},
+    {"click": {"role": "ComboBox", "label": "divine", "nth": 1}},
+    {"wait_ms": 300},
+    {"click": {"label": "exalted", "exact": true}},
+    {"expect_state": {"path": "/optimizer/budget_currency", "equals": "exalted"}}
+  ]
+}

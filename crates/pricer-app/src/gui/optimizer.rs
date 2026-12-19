@@ -980,6 +980,7 @@ impl Optimizer {
             "typing": self.typing,
             "passive_icons": self.icons.as_ref().map(super::tree::Icons::len),
             "slot_budgets": self.kept.slot_budgets,
+            "budget_currency": self.budget_currency(),
             "skip_slots": self.kept.skip_slots,
             "slot_kinds": self.slot_kinds(),
             "survival": self.survival(),
