@@ -34,20 +34,154 @@ fn rarity(r: Option<&str>) -> Rarity {
 
 const FULL: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
 
+/// The panel drawn: where it went, and how to place a slot on it.
+struct Backdrop {
+    area: Rect,
+    scale: f32,
+    /// The game's panel art was drawn (its frames are in it).
+    art: bool,
+    /// The game's flask frame was drawn.
+    potions: bool,
+}
+
+impl Backdrop {
+    fn at(&self, x: f32, y: f32, pw: f32, ph: f32) -> Rect {
+        Rect::from_min_size(
+            self.area.min + vec2(x * self.scale, y * self.scale),
+            vec2(pw * self.scale, ph * self.scale),
+        )
+    }
+
+    /// Whether `slot`'s frame is in the art (else it's drawn plain).
+    fn framed(&self, slot: &str) -> bool {
+        self.art && !is_potion(slot) || self.potions && is_potion(slot)
+    }
+}
+
 /// Draws the inventory on the game's equipment panel (plain frames
 /// without the game's art), at most [`SCALE`].
 pub fn show(ui: &mut Ui, slots: &[Slot], moves: &[Move], priced: Option<&UniquePrices>) {
+    let back = backdrop(ui, slots);
+    for (i, slot) in slots.iter().enumerate() {
+        let p = slot.place;
+        let rect = back.at(p.x, p.y, p.w, p.h);
+        let id = ui.scope_id().with(("inventory-slot", i));
+        let response = ui.interact(rect, id, egui::Sense::hover());
+        let framed = back.framed(p.slot);
+        paint_slot(ui, slot, moves, rect, response.hovered(), framed);
+        response.on_hover_ui(|ui| tooltip(ui, slot, moves, priced));
+    }
+}
+
+/// What the set-up's picker says of a slot: whether the search may change
+/// it, and its budget as shown (`≤ 50 ex`; none: any price).
+pub struct Mark {
+    pub searched: bool,
+    pub budget: Option<String>,
+}
+
+/// The inventory as the optimizer's set-up shows it (Ches, 2026-12-19:
+/// pick the slots to search and each one's budget on the game's own
+/// inventory, as the results show it): each slot with what's worn, dimmed
+/// and marked "Off" when the search leaves it alone, its budget written
+/// along its foot, and the one being edited (`picked`) outlined. A slot
+/// is a button to the harness and to screen readers, named for the slot;
+/// a click picks it (its settings show under the inventory). Returns the
+/// slot clicked.
+pub fn pick(
+    ui: &mut Ui,
+    slots: &[Slot],
+    mark: impl Fn(&str) -> Mark,
+    picked: Option<&str>,
+) -> Option<&'static str> {
+    let back = backdrop(ui, slots);
+    let mut clicked = None;
+    for (i, slot) in slots.iter().enumerate() {
+        let p = slot.place;
+        let rect = back.at(p.x, p.y, p.w, p.h);
+        let id = ui.scope_id().with(("inventory-pick", i));
+        let response = ui.interact(rect, id, egui::Sense::click());
+        let m = mark(p.slot);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::Button, true, picked == Some(p.slot), p.slot)
+        });
+        paint_slot(ui, slot, &[], rect, response.hovered(), back.framed(p.slot));
+        paint_mark(ui, &m, rect, picked == Some(p.slot));
+        if response.clicked() {
+            clicked = Some(p.slot);
+        }
+        response.on_hover_ui(|ui| {
+            ui.label(RichText::new(p.slot).color(MUTED).small());
+            match slot.worn.as_ref() {
+                Some(item) => describe(ui, item),
+                None => {
+                    ui.label("Nothing worn.");
+                }
+            }
+            ui.add_space(4.0);
+            ui.label(match (m.searched, &m.budget) {
+                (false, _) => "Left alone: the search changes nothing here.".to_owned(),
+                (true, Some(b)) => format!("Searched, up to {b}."),
+                (true, None) => "Searched, at any price.".to_owned(),
+            });
+            ui.label(RichText::new("Click to change.").color(MUTED).small());
+        });
+    }
+    clicked
+}
+
+/// A picker slot's mark: dimmed and "Off" when left alone, its budget
+/// along its foot when it has one, a bright outline while it's picked.
+fn paint_mark(ui: &Ui, m: &Mark, rect: Rect, picked: bool) {
+    let painter = ui.painter();
+    let font = egui::FontId::proportional(10.0);
+    if !m.searched {
+        painter.rect_filled(rect, 0.0, Color32::from_black_alpha(170));
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Off",
+            font.clone(),
+            Color32::from_gray(150),
+        );
+    } else if let Some(b) = &m.budget {
+        // Charms are narrow: the amount alone fits better than "≤ ".
+        let galley = painter.layout_no_wrap(b.clone(), font, PRICE_MARK);
+        let at = pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.bottom() - galley.size().y - 1.0,
+        );
+        painter.rect_filled(
+            Rect::from_min_size(at - vec2(2.0, 0.0), galley.size() + vec2(4.0, 0.0)),
+            1.0,
+            Color32::from_black_alpha(200),
+        );
+        painter.galley(at, galley, PRICE_MARK);
+    }
+    if picked {
+        painter.rect_stroke(rect, 0.0, Stroke::new(2.0, PICKED_EDGE), StrokeKind::Inside);
+    }
+}
+
+/// A budget written on a slot: the gold the app prices in.
+const PRICE_MARK: Color32 = Color32::from_rgb(220, 190, 110);
+/// The slot being edited.
+const PICKED_EDGE: Color32 = Color32::from_rgb(240, 210, 120);
+
+/// The panel's background, the game's art if it's there, and the
+/// flasks' openings; the slots go on top.
+fn backdrop(ui: &mut Ui, slots: &[Slot]) -> Backdrop {
     let (w, h) = size();
     let scale = (ui.available_width() / w).min(SCALE);
     let (area, _) = ui.allocate_exact_size(vec2(w * scale, h * scale), egui::Sense::hover());
-    let at = |x: f32, y: f32, pw: f32, ph: f32| {
-        Rect::from_min_size(
-            area.min + vec2(x * scale, y * scale),
-            vec2(pw * scale, ph * scale),
-        )
-    };
     let [panel, potions, _] = super::look::inventory_art(ui.ctx());
-    let art = panel.is_some();
+    let back = Backdrop {
+        area,
+        scale,
+        art: panel.is_some(),
+        potions: potions.is_some(),
+    };
+    let at = |x, y, pw, ph| back.at(x, y, pw, ph);
     {
         let painter = ui.painter();
         match &panel {
@@ -70,16 +204,7 @@ pub fn show(ui: &mut Ui, slots: &[Slot], moves: &[Move], priced: Option<&UniqueP
             painter.image(t.id(), frame, FULL, Color32::WHITE);
         }
     }
-    for (i, slot) in slots.iter().enumerate() {
-        let p = slot.place;
-        let rect = at(p.x, p.y, p.w, p.h);
-        let id = ui.scope_id().with(("inventory-slot", i));
-        let response = ui.interact(rect, id, egui::Sense::hover());
-        // The panel's art has the slots' frames; plain, they're drawn.
-        let framed = art && !is_potion(p.slot) || potions.is_some() && is_potion(p.slot);
-        paint_slot(ui, slot, moves, rect, response.hovered(), framed);
-        response.on_hover_ui(|ui| tooltip(ui, slot, moves, priced));
-    }
+    back
 }
 
 /// A flask's picture: a strip of three (glass, glass, liquid).

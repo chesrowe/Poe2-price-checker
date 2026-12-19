@@ -589,7 +589,6 @@ impl Worker {
         &self,
         config: &pricer_core::Config,
         currency: String,
-        budget: Option<f64>,
     ) -> Result<crate::optimize::RareShop, String> {
         Ok(crate::optimize::RareShop {
             pricer: self.pricer()?,
@@ -598,7 +597,6 @@ impl Worker {
             contact: config.contact_email.clone(),
             want: config.trader_listings as usize,
             currency,
-            budget,
         })
     }
 

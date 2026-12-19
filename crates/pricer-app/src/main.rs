@@ -454,10 +454,21 @@ enum Command {
         /// Stop after this many seconds (0: when nothing more gains).
         #[arg(long, default_value_t = 0)]
         seconds: u32,
-        /// The most a unique may cost, in the display currency (uniques
-        /// poe.ninja has no price for aren't tried then).
+        /// The most anything bought for a slot may cost (a unique by
+        /// poe.ninja's price, a bought rare by its listing's), in the
+        /// display currency, for slots without their own --slot-budget
+        /// (uniques poe.ninja has no price for aren't tried then).
         #[arg(long)]
         budget: Option<f64>,
+        /// A slot's own budget, as `SLOT=AMOUNT` with PoB's slot name
+        /// (`"Ring 1=20"`); repeat for more.
+        #[arg(long, value_name = "SLOT=AMOUNT", value_parser = slot_budget)]
+        slot_budget: Vec<(String, f64)>,
+        /// A slot to leave alone (PoB's name: `Helmet`, `Ring 1`,
+        /// `Flask 2`...): nothing is bought for it, anointed or socketed
+        /// in it; repeat for more.
+        #[arg(long, value_name = "SLOT")]
+        skip_slot: Vec<String>,
         /// poe.ninja's unique prices from a file (as `--save-prices`
         /// writes), instead of asking poe.ninja.
         #[arg(long, value_name = "PATH")]
@@ -927,6 +938,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             higher_level,
             seconds,
             budget,
+            slot_budget,
+            skip_slot,
             prices,
             save_prices,
             always,
@@ -963,6 +976,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 higher_level,
                 seconds,
                 budget: budget.unwrap_or(0.0),
+                slot_budgets: slot_budget.into_iter().collect(),
+                skip_slots: skip_slot,
                 ..Default::default()
             };
             optimize::run(optimize::Request {
@@ -1140,6 +1155,28 @@ fn run(cli: Cli) -> Result<ExitCode> {
 }
 
 /// Loads the config, telling the user what they need to know about it.
+/// `--slot-budget`'s `SLOT=AMOUNT` (`"Ring 1=20"`): split at the last `=`,
+/// since PoB's slot names have none, and the amount must be a positive
+/// number (0 would read as "any price" to the search, which is not what
+/// a budget of nothing says).
+fn slot_budget(s: &str) -> Result<(String, f64), String> {
+    let (slot, amount) = s
+        .rsplit_once('=')
+        .ok_or_else(|| format!("expected SLOT=AMOUNT, got {s:?}"))?;
+    let slot = slot.trim();
+    if slot.is_empty() {
+        return Err(format!("no slot named in {s:?}"));
+    }
+    let amount: f64 = amount
+        .trim()
+        .parse()
+        .map_err(|_| format!("{:?} isn't an amount", amount.trim()))?;
+    if !(amount.is_finite() && amount > 0.0) {
+        return Err(format!("a slot's budget must be above 0, got {amount}"));
+    }
+    Ok((slot.to_owned(), amount))
+}
+
 fn load_config(path: &std::path::Path) -> Result<config_file::Loaded> {
     let loaded = config_file::load_or_create(path)?;
     pob_calc::set_patches_off(&loaded.config.pob_patches_off);
@@ -1330,6 +1367,21 @@ fn ask_passives(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--slot-budget "Ring 1=20"`: PoB's slot name (with its space) and a
+    /// positive amount; 0 isn't a budget (the search reads it as any price).
+    #[test]
+    fn a_slot_budget_reads_as_slot_and_amount() {
+        assert_eq!(slot_budget("Ring 1=20"), Ok(("Ring 1".to_owned(), 20.0)));
+        assert_eq!(
+            slot_budget(" Body Armour = 2.5 "),
+            Ok(("Body Armour".to_owned(), 2.5))
+        );
+        assert!(slot_budget("Gloves").is_err());
+        assert!(slot_budget("=5").is_err());
+        assert!(slot_budget("Gloves=0").is_err());
+        assert!(slot_budget("Gloves=lots").is_err());
+    }
 
     /// The command line is read within the main thread's stack on Windows
     /// (1 MB), in a debug build too. Before, clap's code for the commands

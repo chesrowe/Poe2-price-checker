@@ -3465,6 +3465,23 @@ end
 local OPT_RESISTS = { "FireResist", "ColdResist", "LightningResist", "ChaosResist" }
 local OPT_ATTRS = { "Str", "Dex", "Int" }
 local OPT_SKIP_SLOTS = { Flask = true, Charm = true }
+
+-- A Bejewelled item (some swords: Twilight Longsword, Ornate Longsword...)
+-- has jewel sockets, and can't take augments: no rune, soul core or idol
+-- (Ches, 2026-12-19: "you can't socket normal runes on a bejeweled
+-- item"). PoB 0.26 gives these bases a socketLimit and offers them every
+-- weapon rune all the same, so the search would put runes in sockets the
+-- game doesn't let one fill. Found by the base's implicit ("Bejewelled")
+-- or, on an item read from text, the implicit line itself.
+local function bejewelled(item)
+	if not item then return false end
+	local implicit = item.base and item.base.implicit
+	if type(implicit) == "string" and implicit:find("Bejewelled", 1, true) then return true end
+	for _, line in ipairs(item.implicitModLines or {}) do
+		if line.line == "Bejewelled" then return true end
+	end
+	return false
+end
 local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, TotalDot = true }
 
 function ops.optimize(req)
@@ -3895,10 +3912,55 @@ function ops.optimize(req)
 	local function unique_title(u)
 		return u.item.title or u.name:match("^(.-),") or u.name
 	end
-	local function affordable(u)
-		if budget <= 0 then return true end
+	-- The equipment slots the search may change, and the most an item in
+	-- each may cost (Ches, 2026-12-19: pick them on the inventory in the
+	-- window's set-up). A slot in `skip_slots` is left alone by every kind
+	-- of item change: no unique, no rare, no anoint, no socketable. A
+	-- slot's budget covers whatever is bought for it, a unique (by
+	-- poe.ninja's price) and a bought rare (by its listing's) alike: Ches
+	-- asked that uniques have no budget of their own. A slot with no
+	-- budget of its own falls back on `budget` (what the CLI's --budget
+	-- sets; 0: any price). The tree's jewel sockets aren't slots of the
+	-- inventory and there can be many: they go as one, named "Jewels".
+	local skipped = {}
+	for _, name in ipairs(type(req.skip_slots) == "table" and req.skip_slots or {}) do
+		skipped[tostring(name)] = true
+	end
+	local slot_budgets = type(req.slot_budgets) == "table" and req.slot_budgets or {}
+	local function slot_key(name)
+		if name:match("^Jewel") then return "Jewels" end
+		return name
+	end
+	local function searched(name) return not skipped[slot_key(name)] end
+	local function budget_of(name)
+		local own = tonumber(slot_budgets[slot_key(name)])
+		if own and own > 0 then return own end
+		return budget
+	end
+	-- A unique may go in `name` at its price (with a budget, a unique
+	-- poe.ninja has no price for isn't tried: it may be dear).
+	local function affordable(u, name)
+		local most = budget_of(name)
+		if most <= 0 then return true end
 		local price = tonumber(prices[unique_title(u)])
-		return price ~= nil and price <= budget
+		return price ~= nil and price <= most
+	end
+	-- What's been spent on each slot so far in this search: the item bought
+	-- for it (a unique, a bought rare; its price, or 0 when it has none),
+	-- plus each rune, soul core or idol put in it since. An item bought
+	-- for the slot starts it again (the earlier item, its runes with it,
+	-- is gone). Ches (2026-12-19): "if my budget for gloves is 50ex, it
+	-- shouldn't suggest a rune on it worth divs": socketables count
+	-- against their slot's budget like anything else bought for it.
+	local spent = {}
+	-- A socketable named `name` may go in the slot `slot_name` at its
+	-- price, on top of what's spent there (with a budget, one poe.ninja
+	-- has no price for isn't tried, as for a unique). Its price back too.
+	local function socketable_fits(slot_name, name)
+		local price = tonumber(prices[name])
+		local most = budget_of(slot_name)
+		if most <= 0 then return true, price end
+		return price ~= nil and (spent[slot_name] or 0) + price <= most, price
 	end
 
 	-- Support gems: each enabled support's place in the main skill's group.
@@ -4021,7 +4083,7 @@ function ops.optimize(req)
 					local level = item.requirements and item.requirements.level or 0
 					local weapon_ok = not name:match("^Weapon") or not worn
 						or (worn.base and item.base and worn.base.type == item.base.type)
-					if weapon_ok and (allow_higher or level <= character) and affordable(u)
+					if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
 						and (not worn or worn.name ~= item.name)
 						and itemsTab:IsItemValidForSlot(item, name) then
 						local was_active = slot.active
@@ -4068,6 +4130,7 @@ function ops.optimize(req)
 				{ kind = "add_item", source = "unique", name = best.u.name, wear = true, slot = name,
 					active = kept_up or nil }, best_out)
 			moves[#moves].price = tonumber(prices[unique_title(best.u)])
+			spent[name] = moves[#moves].price or 0
 			if shortlist[name] then
 				for i, u in ipairs(shortlist[name]) do
 					if u == best.u then table.remove(shortlist[name], i) break end
@@ -4086,7 +4149,7 @@ function ops.optimize(req)
 			local visible = not slot.inactive and (not slot.shown or slot.shown())
 			local kind = name:match("^(%a+)")
 			if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
-				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
+				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") and searched(name) then
 				slots[#slots + 1] = slot
 			end
 		end
@@ -4103,7 +4166,8 @@ function ops.optimize(req)
 			local name = slot.slotName
 			local visible = not slot.inactive and (not slot.shown or slot.shown())
 			local kind = name:match("^(%a+)")
-			if visible and OPT_SKIP_SLOTS[kind] and not slot.parentSlot and not name:match("Swap") then
+			if visible and OPT_SKIP_SLOTS[kind] and not slot.parentSlot and not name:match("Swap")
+				and searched(name) then
 				slots[#slots + 1] = slot
 			end
 		end
@@ -4118,7 +4182,7 @@ function ops.optimize(req)
 		local slots, labels = {}, {}
 		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 			if slot.nodeId and spec.allocNodes[slot.nodeId] and slot.slotName:match("^Jewel")
-				and not slot.parentSlot then
+				and not slot.parentSlot and searched(slot.slotName) then
 				slots[#slots + 1] = slot
 				labels[slot.slotName] = "the jewel socket " .. slot.nodeId
 			end
@@ -4166,10 +4230,11 @@ function ops.optimize(req)
 			put_in.score_after = score(output)
 			current, current_score = output, score(output)
 			committed()
-			return true
+			return put_in
 		end
 		record(kind, text, { kind = "edit_item", id = origin, item = item:BuildRaw(), slot = name }, output)
-		return true
+		-- The move made (or changed), for its price.
+		return moves[#moves]
 	end
 	-- The slots worn with an item of the build's own, for `edit`.
 	local function own_slots(fits)
@@ -4179,7 +4244,8 @@ function ops.optimize(req)
 			local visible = not slot.inactive and (not slot.shown or slot.shown())
 			local worn = itemsTab.items[slot.selItemId or 0]
 			local ours = own_item(slot) or temp_items[slot.selItemId]
-			if visible and worn and not name:match("Swap") and ours and fits(worn, slot) then
+			-- A slot left alone keeps its item as it is (no anoint, no rune).
+			if visible and worn and not name:match("Swap") and ours and searched(name) and fits(worn, slot) then
 				list[#list + 1] = slot
 			end
 		end
@@ -4250,6 +4316,7 @@ function ops.optimize(req)
 			local slots = own_slots(function(worn, slot)
 				return (worn.itemSocketCount or 0) > 0 and not slot.nodeId
 					and not OPT_SKIP_SLOTS[slot.slotName:match("^(%a+)") or ""]
+					and not bejewelled(worn)
 			end)
 			for _, slot in ipairs(slots) do
 				local worn = itemsTab.items[slot.selItemId]
@@ -4268,13 +4335,15 @@ function ops.optimize(req)
 						tried_with[now] = true
 						for _, name in ipairs(runes) do
 							if time_up() then break end
-							if name ~= now then
+							local fits, price = false, nil
+							if name ~= now then fits, price = socketable_fits(slot.slotName, name) end
+							if fits then
 								local item = socketed(worn, at, name)
 								local output = calc({ repSlotName = slot.slotName, repItem = item })
 								if output and allowed(output) then
 									local s = score(output)
 									if better(s) and (not best_score or s > best_score) then
-										best = { slot = slot, item = item, name = name, now = now, worn = worn }
+										best = { slot = slot, item = item, name = name, now = now, worn = worn, price = price }
 										best_out, best_score = output, s
 									end
 								end
@@ -4287,11 +4356,19 @@ function ops.optimize(req)
 			local text = best.now == "None"
 				and string.format("%s in an empty socket of %s", best.name, best.worn.name)
 				or string.format("%s in place of %s in %s", best.name, best.now, best.worn.name)
-			if not wear_edited(best.slot, best.item, "socket", text, best_out,
+			local move = wear_edited(best.slot, best.item, "socket", text, best_out,
 				best.now == "None" and string.format(", %s in an empty socket", best.name)
-					or string.format(", %s in place of %s", best.name, best.now)) then
+					or string.format(", %s in place of %s", best.name, best.now))
+			if not move then
 				break
 			end
+			-- Its price: on its own move (an edit of an item worn), or added
+			-- to the bought item's it went in. Counted against the slot.
+			if best.price then
+				move.price = (move.price or 0) + best.price
+			end
+			local slot_name = best.slot.slotName
+			spent[slot_name] = (spent[slot_name] or 0) + (best.price or 0)
 			improved = true
 		end
 		return improved
@@ -4548,7 +4625,8 @@ function ops.optimize(req)
 				local visible = not slot.inactive and (not slot.shown or slot.shown())
 				local kind = name:match("^(%a+)")
 				if visible and not done[name] and not name:match("^Jewel") and not slot.parentSlot
-					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
+					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap")
+					and searched(name) then
 					local worn = itemsTab.items[slot.selItemId or 0]
 					-- After the first look, a slot's best two bases only: later
 					-- rounds (after gems, passives... changed) rebuild the rare,
@@ -4591,6 +4669,8 @@ function ops.optimize(req)
 			record("rare", string.format("A rare %s in %s", r.item.baseName, name),
 				{ kind = "add_item", source = "text", item = r.item:BuildRaw(), wear = true, slot = name }, r.out)
 			moves[#moves].rare = rare_facts(r)
+			-- Crafted: no price known (its runes start the slot's count).
+			spent[name] = 0
 			done[name] = true
 			improved = true
 		end
@@ -4642,7 +4722,9 @@ function ops.optimize(req)
 		end
 		-- The app searches and fetches; this waits on stdin for its answer
 		-- (one line always comes back, as for the rotation's numbers).
-		reply({ ok = true, trade_search = true, slot = name, query = query })
+		-- The slot's own budget goes with it (0: any price): the app caps
+		-- the search's price and leaves out listings over it.
+		reply({ ok = true, trade_search = true, slot = name, query = query, budget = budget_of(name) })
 		local line = io.read("l")
 		local got = line and json.decode(line)
 		if type(got) ~= "table" or not got.ok then
@@ -4665,7 +4747,8 @@ function ops.optimize(req)
 			if made and item and item.base and itemsTab:IsItemValidForSlot(item, name) then
 				-- "Copy Current": the worn item's anoint and augments go on
 				-- the listing, as the Trader (and PoB's own) does by default.
-				if itemsTab.CopyAnointsAndAugments then
+				-- Not onto a Bejewelled item: it takes no augments.
+				if itemsTab.CopyAnointsAndAugments and not bejewelled(item) then
 					local worn = itemsTab.items[slots_saved[name] or slot.selItemId or 0]
 					if worn then
 						pcall(itemsTab.CopyAnointsAndAugments, itemsTab, item, true, true, name)
@@ -4700,7 +4783,8 @@ function ops.optimize(req)
 				-- Only slots PoB's Trader searches (its weighted search
 				-- refuses others, such as 0.26's Arm and Leg slots).
 				if visible and not done[name] and TRADER_SLOT_SET[name] and not slot.parentSlot
-					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") then
+					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap")
+					and searched(name) then
 					local tried, refused = 0, nil
 					for _, l in ipairs(listings_for(slot) or {}) do
 						if time_up() then break end
@@ -4754,6 +4838,7 @@ function ops.optimize(req)
 				{ kind = "add_item", source = "text", item = item:BuildRaw(), wear = true, slot = name }, best.out)
 			moves[#moves].trade_ref = l.ref
 			moves[#moves].price = l.price
+			spent[name] = l.price or 0
 			done[name] = true
 			improved = true
 		end
