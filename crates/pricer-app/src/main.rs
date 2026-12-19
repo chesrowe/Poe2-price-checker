@@ -70,11 +70,6 @@ struct Cli {
     command: Option<Command>,
 }
 
-// The command is parsed once and lives for the program's whole run, so
-// the size of its biggest variant (`Optimize`, with its many options)
-// costs nothing worth boxing fields for; boxing would only make the
-// options harder to read where they're used.
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum BacktestAction {
     /// Take a sample of rare listings into a folder: per category, ten
@@ -108,6 +103,12 @@ enum BacktestAction {
     },
 }
 
+// The command is parsed once and lives for the program's whole run, so
+// the size of its biggest variant (`Optimize`, with its many options)
+// costs nothing worth boxing fields for; boxing would only make the
+// options harder to read where they're used. (A merge had left this on
+// the backtest's actions, put in above it.)
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Parse an item's clipboard text and print it as JSON.
