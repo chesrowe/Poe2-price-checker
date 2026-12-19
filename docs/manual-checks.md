@@ -1122,6 +1122,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Extracts one Impale, Spectral Impales' 60% explosion and the 20%
       poison eruption on the pack, and how long an Impale lasts (taken
       as until Extracted).
+- [ ] PoB gap patches (2026-12-19), checked against a clone of PoB 0.26
+      by ignored tests only. Check in game: Viper Strike's poison count with
+      two daggers (2 stacks); Find Weakness's crit with "Is the enemy
+      Critically Weak" ticked; Elusive Shade's deflect while in Stealth;
+      the Killstreak milestones' numbers (15% more Evasion/ES at 25, 8%
+      Skill Speed at 250, taken from community pages); Jagged Edge's
+      shards (one per Impale extracted, damage per shard); Ghost Dance's
+      ES regeneration (2% of Evasion a second after losing a shroud).
 - [ ] On your own character with a rotation kept: the Skills window's
       support list offers "Skill rotation DPS" under "Rank by" for a skill
       the rotation uses, and its order matches `poe2-pricer gems --by

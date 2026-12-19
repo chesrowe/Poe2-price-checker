@@ -1018,7 +1018,22 @@ Strike and Viper's Bite: the gems' Empowered attack count and the
 serpent's poison threshold are read for the skill rotation (they change
 no number PoB shows). Poison Trap: its gas cloud "Inflicts Necrotic
 Poison on targets within the cloud as though Hitting them", which PoB
-doesn't read (it showed no poison). The Configuration window lists them at the
+doesn't read (it showed no poison). Found by a scan of every line PoB
+can't read (2026-12-19), for a Poison Shadow: Viper Strike's extra poison
+while dual wielding; Impale lines (magnitude, maximum Impales, extra
+Extractions, Spectral, "Critical Hits Impale", lines "per Impale on target"
+with a "# of Impales on the enemy" option); Find Weakness and other lines
+that inflict Critical Weakness (PoB's "Is the enemy Critically Weak" now
+shows); cooldown uses for non-instant skills and traps (Expert Planning,
+Engineering Enigma); Cospri's Will's infinite Withered (always 10 stacks);
+Into the Shadows' Elusive Shade (every hit Deflected while "Are you in
+Stealth?" is ticked); Soul Collector's Killstreak (a "Killstreak" option,
+empty counting 250: 15% more Evasion and Energy Shield from 25, 8% Skill
+Speed from 250, Culling Strike on Unique enemies from 1000); Jagged Edge
+(each shard's added Physical damage to Melee attacks; "# of Jagged Edge
+shards", empty counting the maximum when the build can Impale, else none);
+and Ghost Dance (Energy Shield regeneration of 2% of Evasion a second while
+"Have you been Hit Recently?" is ticked). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
