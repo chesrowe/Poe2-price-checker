@@ -2382,6 +2382,21 @@ fn short(s: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The driver compiles, without PoB (Ches's long search found it
+    /// wouldn't: ops.optimize had passed LuaJIT's 200 locals a function
+    /// after a day of merges, and only the ignored PoB tests ran it).
+    #[test]
+    fn the_driver_compiles() {
+        let lua = mlua::Lua::new();
+        if let Err(e) = lua
+            .load(DRIVER)
+            .set_name("=poe2-pricer-driver")
+            .into_function()
+        {
+            panic!("driver.lua doesn't compile: {e}");
+        }
+    }
+
     /// A plan kept from an earlier run holds the due import back, though
     /// the helper hasn't loaded the build yet (nothing is open in it).
     /// Before, only a plan open in the helper did: just after a restart

@@ -3641,7 +3641,7 @@ function ops.optimize(req)
 		end
 		return nil
 	end
-	local function score(output)
+	local function goal_score(output)
 		if goal == "damage" then return dps_of(output) end
 		if goal == "rotation" then
 			local v = rot_of[output]
@@ -3665,6 +3665,24 @@ function ops.optimize(req)
 		end
 		return -math.huge
 	end
+	-- The survival weight (req.survival, Ches 2026-12-19: damage first
+	-- now, tankier toward level 100): the goal times (EHP / EHP now) to
+	-- that power, so 1 makes 1% more EHP worth 1% more of the goal. A
+	-- product, not a sum: it needs no common unit, and a gain in either is
+	-- measured against where the build is. Not for the goals that hold
+	-- EHP already.
+	-- (Built inside a function: ops.optimize is at LuaJIT's 200 locals.)
+	local score = (function()
+		local survival = math.max(0, math.min(5, tonumber(req.survival) or 0))
+		if goal == "defence" or goal == "both" or ehp0 <= 0 then survival = 0 end
+		return function(output)
+			local g = goal_score(output)
+			if survival == 0 or g <= 0 or g == -math.huge then return g end
+			local e = ehp_of(output)
+			if not e or e <= 0 then return -math.huge end
+			return g * (e / ehp0) ^ survival
+		end
+	end)()
 	-- What mustn't get worse.
 	local keep = tonumber(req.keep) or 0
 	local keep_resists = req.keep_resists ~= false
@@ -3961,7 +3979,9 @@ function ops.optimize(req)
 	end
 	local function numbers(output)
 		local o = {
-			score = raw(output) or score(output), dps = base_stat and dps_of(output) or nil,
+			-- The goal's own value (not blended with survival: what's
+			-- shown is "Poison DPS 164 to 656", EHP beside it).
+			score = raw(output) or goal_score(output), dps = base_stat and dps_of(output) or nil,
 			life = output.Life, energy_shield = output.EnergyShield, ehp = output.TotalEHP,
 		}
 		for _, r in ipairs(OPT_RESISTS) do o[r] = output[r] end
@@ -4059,33 +4079,34 @@ function ops.optimize(req)
 	-- kind worn (a dagger stays a dagger: the build's skills may need it,
 	-- as it always was); "any": whatever PoB lets the slot hold; else the
 	-- set of PoB base types named.
-	local slot_kinds_req = type(req.slot_kinds) == "table" and req.slot_kinds or {}
-	local function kinds_for(name)
-		local hand = name:match("^(Weapon %d)")
-		local list = hand and slot_kinds_req[hand]
-		if type(list) ~= "table" or #list == 0 then return nil end
-		local set = {}
-		for _, k in ipairs(list) do
-			if k == "any" then return "any" end
-			set[k] = true
+	-- (Built inside a function: ops.optimize is at LuaJIT's 200 locals.)
+	local kinds_for, kind_ok = (function()
+		local slot_kinds_req = type(req.slot_kinds) == "table" and req.slot_kinds or {}
+		local function kinds_for(name)
+			local hand = name:match("^(Weapon %d)")
+			local list = hand and slot_kinds_req[hand]
+			if type(list) ~= "table" or #list == 0 then return nil end
+			local set = {}
+			for _, k in ipairs(list) do
+				if k == "any" then return "any" end
+				set[k] = true
+			end
+			return set
 		end
-		return set
-	end
-	-- Whether a base type may go in a weapon slot (with `worn`, what it
-	-- holds now). Whether PoB lets it be held there at all (a shield
-	-- beside a one-handed weapon, a quiver only with a bow, nothing beside
-	-- a two-handed one) is IsItemValidForSlot's to say, checked beside it.
-	local function kind_ok(name, worn_base, base)
-		if not name:match("^Weapon") then return true end
-		local kinds = kinds_for(name)
-		if kinds == "any" then return true end
-		if kinds then return base ~= nil and kinds[base.type] == true end
-		if not worn_base then return true end
-		return base ~= nil and worn_base.type == base.type
-	end
-	local function weapon_kind_ok(name, worn, item)
-		return kind_ok(name, worn and worn.base, item.base)
-	end
+		-- Whether a base type may go in a weapon slot (with `worn`, what it
+		-- holds now). Whether PoB lets it be held there at all (a shield
+		-- beside a one-handed weapon, a quiver only with a bow, nothing beside
+		-- a two-handed one) is IsItemValidForSlot's to say, checked beside it.
+		local function kind_ok(name, worn_base, base)
+			if not name:match("^Weapon") then return true end
+			local kinds = kinds_for(name)
+			if kinds == "any" then return true end
+			if kinds then return base ~= nil and kinds[base.type] == true end
+			if not worn_base then return true end
+			return base ~= nil and worn_base.type == base.type
+		end
+		return kinds_for, kind_ok
+	end)()
 	-- poe.ninja's prices, by unique name, and the most one may cost.
 	local prices = type(req.prices) == "table" and req.prices or {}
 	local budget = tonumber(req.budget) or 0
@@ -4326,7 +4347,7 @@ function ops.optimize(req)
 					if time_up() then break end
 					local item = u.item
 					local level = item.requirements and item.requirements.level or 0
-					local weapon_ok = weapon_kind_ok(name, worn, item)
+					local weapon_ok = kind_ok(name, worn and worn.base, item.base)
 					if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
 						and (not worn or worn.name ~= item.name)
 						and itemsTab:IsItemValidForSlot(item, name) then
@@ -5726,522 +5747,529 @@ function ops.optimize(req)
 	-- given back to resume: the stage, the next combination (its index
 	-- tuple, and the count before it), the annealing's state, the random
 	-- number generator's state, the best score and its combination.
-	local L = {
-		stage = "seed", k = nil, index = nil, counter = 0, done = 0, total = nil,
-		anneal = nil, best = nil, best_combo = nil, seed_score = nil,
-		-- The uniques the stages go through, as a signature: the index
-		-- tuples point into that list, so a resume over another list (the
-		-- build changed: a level up lets more uniques in, gear worn changed)
-		-- starts the stages again rather than skip or repeat combinations.
-		pool_sig = nil,
-		rng = 1, last_tick = os.clock(), tops = {},
-		-- What it's doing now (L.stage is where a resume goes on from: a
-		-- resumed search runs its seed first, while L.stage says "pairs").
-		doing = "seed",
-	}
-	local worker = math.max(0, math.floor(tonumber(long_req and long_req.worker) or 0))
-	local workers = math.max(1, math.floor(tonumber(long_req and long_req.workers) or 1))
-	-- Seconds of the helper's CPU time between ticks (a resume loses no
-	-- more than that, and a pause or stop waits no longer).
-	local tick_every = tonumber(long_req and long_req.tick_seconds) or 10
-	L.rng = 12345 + worker * 7919
-	local resumed = long_req and type(long_req.resume) == "table" and long_req.resume or nil
-	if resumed then
-		for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng", "pool_sig" }) do
-			if resumed[k] ~= nil then L[k] = resumed[k] end
-		end
-	end
-	-- A combination: slot name -> unique name; an object even when empty
-	-- (dkjson writes an empty table as an array).
-	local function new_combo()
-		return setmetatable({}, { __jsontype = "object" })
-	end
-	local function copy_combo(c)
-		local n = new_combo()
-		for k, v in pairs(c or {}) do n[k] = v end
-		return n
-	end
-	local function combo_key(c)
-		local parts = {}
-		for k, v in pairs(c) do parts[#parts + 1] = k .. "=" .. v end
-		table.sort(parts)
-		return table.concat(parts, ";")
-	end
-	-- Park and Miller's generator: its whole state is one number, kept
-	-- in the checkpoint, so a resumed search goes on as it would have
-	-- (math.random's state can't be saved). Exact in doubles: the product
-	-- stays under 2^53.
-	local function rand()
-		L.rng = (L.rng * 48271) % 2147483647
-		if L.rng <= 0 then L.rng = 1 end
-		return (L.rng - 1) / 2147483646
-	end
-	local function cursor()
-		return {
-			stage = L.stage, k = L.k, index = L.index, counter = L.counter, done = L.done, total = L.total,
-			anneal = L.anneal, best = L.best, best_combo = L.best_combo, rng = L.rng,
-			doing = L.doing, seed_score = L.seed_score, pool_sig = L.pool_sig,
+	-- All of it built inside one function, which hands back long_search:
+	-- ops.optimize had reached LuaJIT's limit of 200 locals in a function
+	-- (the driver wouldn't load), and the long search's own helpers are
+	-- its business alone.
+	local long_search = (function()
+		local L = {
+			stage = "seed", k = nil, index = nil, counter = 0, done = 0, total = nil,
+			anneal = nil, best = nil, best_combo = nil, seed_score = nil,
+			-- The uniques the stages go through, as a signature: the index
+			-- tuples point into that list, so a resume over another list (the
+			-- build changed: a level up lets more uniques in, gear worn changed)
+			-- starts the stages again rather than skip or repeat combinations.
+			pool_sig = nil,
+			rng = 1, last_tick = os.clock(), tops = {},
+			-- What it's doing now (L.stage is where a resume goes on from: a
+			-- resumed search runs its seed first, while L.stage says "pairs").
+			doing = "seed",
 		}
-	end
-	-- time_up's hook: every `tick_every` CPU seconds, where it stands
-	-- goes to the app, and the app's answer says whether to go on. The
-	-- helper waits on stdin for it (the app holds it while paused).
-	long_hook = function(now)
-		if now - L.last_tick < tick_every then return false end
-		L.last_tick = now
-		reply({ ok = true, long_tick = true, cursor = cursor(), tried = tried,
-			seconds = now - started })
-		local line = io.read("l")
-		local ok_json, got = pcall(json.decode, line or "")
-		if not line or not ok_json or type(got) ~= "table" or got.stop then return true end
-		return false
-	end
-
-	-- The search's state, to go back to the seed after each try. Slots
-	-- and items the tries change are put back at the very end by
-	-- restore(), through slots_saved and temp_items (never shrunk here).
-	local function deep(t)
-		if type(t) ~= "table" then return t end
-		local c = {}
-		for k, v in pairs(t) do c[k] = deep(v) end
-		return setmetatable(c, getmetatable(t))
-	end
-	local function save_state()
-		local s = {
-			gems = {}, slots = {}, tree = spec:CreateUndoState(), moves = deep(moves),
-			current = current, score = current_score, spent = {}, points = points, respec = respec,
-		}
-		if gemList then for i, g in ipairs(gemList) do s.gems[i] = g end end
-		for name, slot in pairs(itemsTab.slots) do
-			s.slots[name] = { id = slot.selItemId, active = slot.active }
-		end
-		for k, v in pairs(spent) do s.spent[k] = v end
-		return s
-	end
-	local function load_state(s)
-		if gemList then
-			for i = #gemList, 1, -1 do gemList[i] = nil end
-			for i, g in ipairs(s.gems) do gemList[i] = g end
-		end
-		for name, v in pairs(s.slots) do
-			local slot = itemsTab.slots[name]
-			if slot then slot.selItemId, slot.active = v.id, v.active end
-		end
-		spec:RestoreUndoState(s.tree)
-		spec:BuildAllDependsAndPaths()
-		tree_changed = true
-		for i = #moves, 1, -1 do moves[i] = nil end
-		for i, m in ipairs(deep(s.moves)) do moves[i] = m end
-		current, current_score = s.current, s.score
-		for k in pairs(spent) do spent[k] = nil end
-		for k, v in pairs(s.spent) do spent[k] = v end
-		points, respec = s.points, s.respec
-		for k in pairs(locked) do locked[k] = nil end
-	end
-
-	-- The slots a combination may fill (the equipment the greedy's unique
-	-- phase searches; not flasks or jewels) and each slot's uniques, by
-	-- the same rules as unique_phase (level, budget, weapon kind, valid for
-	-- the slot, not what the seed wears there).
-	local by_name = {}
-	local function long_slots()
-		local list = {}
-		local worn_names = {}
-		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
-			local worn = itemsTab.items[slot.selItemId or 0]
-			if worn then worn_names[slot.slotName] = worn.name end
-		end
-		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
-			local name = slot.slotName
-			local visible = not slot.inactive and (not slot.shown or slot.shown())
-			local kind = name:match("^(%a+)")
-			if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
-				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") and searched(name) then
-				local worn = itemsTab.items[slot.selItemId or 0]
-				local us = {}
-				for _, u in ipairs(optimizer_uniques()) do
-					local item = u.item
-					local level = item.requirements and item.requirements.level or 0
-					local weapon_ok = weapon_kind_ok(name, worn, item)
-					if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
-						and (not worn or worn.name ~= item.name)
-						and itemsTab:IsItemValidForSlot(item, name) then
-						us[#us + 1] = u
-						by_name[u.name] = u
-					end
-				end
-				if #us > 0 then
-					list[#list + 1] = {
-						slot = slot, name = name, uniques = us,
-						jewelry = (kind == "Ring" or kind == "Amulet" or kind == "Belt"),
-					}
-				end
+		local worker = math.max(0, math.floor(tonumber(long_req and long_req.worker) or 0))
+		local workers = math.max(1, math.floor(tonumber(long_req and long_req.workers) or 1))
+		-- Seconds of the helper's CPU time between ticks (a resume loses no
+		-- more than that, and a pause or stop waits no longer).
+		local tick_every = tonumber(long_req and long_req.tick_seconds) or 10
+		L.rng = 12345 + worker * 7919
+		local resumed = long_req and type(long_req.resume) == "table" and long_req.resume or nil
+		if resumed then
+			for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng", "pool_sig" }) do
+				if resumed[k] ~= nil then L[k] = resumed[k] end
 			end
 		end
-		return list, worn_names
-	end
-
-	-- A unique worn for a raw calculation: one id per unique, kept.
-	local raw_ids = {}
-	local function raw_id(u)
-		local id = raw_ids[u]
-		if id and itemsTab.items[id] == u.item then return id end
-		id = 2000000
-		while itemsTab.items[id] do id = id + 1 end
-		itemsTab.items[id] = u.item
-		temp_items[id] = true
-		raw_ids[u] = id
-		return id
-	end
-	-- One calculation of the combination in the seed's build (nil: it
-	-- can't be worked out, or a guard refuses it).
-	local function raw_score(combo)
-		local undo = {}
-		for name, uname in pairs(combo) do
-			local slot = itemsTab.slots[name]
-			if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
-			undo[#undo + 1] = { slot = slot, id = slot.selItemId }
-			slot.selItemId = raw_id(by_name[uname])
+		-- A combination: slot name -> unique name; an object even when empty
+		-- (dkjson writes an empty table as an array).
+		local function new_combo()
+			return setmetatable({}, { __jsontype = "object" })
 		end
-		local out = calc({})
-		for i = #undo, 1, -1 do undo[i].slot.selItemId = undo[i].id end
-		if out and allowed(out) then return score(out) end
-		return nil
-	end
-	-- The combination put in for good (from the seed), as moves like the
-	-- unique phase's; its slots locked. False if it can't be worked out.
-	local function apply_combo(combo)
-		local names = {}
-		for name in pairs(combo) do names[#names + 1] = name end
-		table.sort(names)
-		for _, name in ipairs(names) do
-			local slot = itemsTab.slots[name]
-			local u = by_name[combo[name]]
-			if not slot or not u then return false end
-			if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
-			local id = 1000000 + #moves + 1
+		local function copy_combo(c)
+			local n = new_combo()
+			for k, v in pairs(c or {}) do n[k] = v end
+			return n
+		end
+		local function combo_key(c)
+			local parts = {}
+			for k, v in pairs(c) do parts[#parts + 1] = k .. "=" .. v end
+			table.sort(parts)
+			return table.concat(parts, ";")
+		end
+		-- Park and Miller's generator: its whole state is one number, kept
+		-- in the checkpoint, so a resumed search goes on as it would have
+		-- (math.random's state can't be saved). Exact in doubles: the product
+		-- stays under 2^53.
+		local function rand()
+			L.rng = (L.rng * 48271) % 2147483647
+			if L.rng <= 0 then L.rng = 1 end
+			return (L.rng - 1) / 2147483646
+		end
+		local function cursor()
+			return {
+				stage = L.stage, k = L.k, index = L.index, counter = L.counter, done = L.done, total = L.total,
+				anneal = L.anneal, best = L.best, best_combo = L.best_combo, rng = L.rng,
+				doing = L.doing, seed_score = L.seed_score, pool_sig = L.pool_sig,
+			}
+		end
+		-- time_up's hook: every `tick_every` CPU seconds, where it stands
+		-- goes to the app, and the app's answer says whether to go on. The
+		-- helper waits on stdin for it (the app holds it while paused).
+		long_hook = function(now)
+			if now - L.last_tick < tick_every then return false end
+			L.last_tick = now
+			reply({ ok = true, long_tick = true, cursor = cursor(), tried = tried,
+				seconds = now - started })
+			local line = io.read("l")
+			local ok_json, got = pcall(json.decode, line or "")
+			if not line or not ok_json or type(got) ~= "table" or got.stop then return true end
+			return false
+		end
+
+		-- The search's state, to go back to the seed after each try. Slots
+		-- and items the tries change are put back at the very end by
+		-- restore(), through slots_saved and temp_items (never shrunk here).
+		local function deep(t)
+			if type(t) ~= "table" then return t end
+			local c = {}
+			for k, v in pairs(t) do c[k] = deep(v) end
+			return setmetatable(c, getmetatable(t))
+		end
+		local function save_state()
+			local s = {
+				gems = {}, slots = {}, tree = spec:CreateUndoState(), moves = deep(moves),
+				current = current, score = current_score, spent = {}, points = points, respec = respec,
+			}
+			if gemList then for i, g in ipairs(gemList) do s.gems[i] = g end end
+			for name, slot in pairs(itemsTab.slots) do
+				s.slots[name] = { id = slot.selItemId, active = slot.active }
+			end
+			for k, v in pairs(spent) do s.spent[k] = v end
+			return s
+		end
+		local function load_state(s)
+			if gemList then
+				for i = #gemList, 1, -1 do gemList[i] = nil end
+				for i, g in ipairs(s.gems) do gemList[i] = g end
+			end
+			for name, v in pairs(s.slots) do
+				local slot = itemsTab.slots[name]
+				if slot then slot.selItemId, slot.active = v.id, v.active end
+			end
+			spec:RestoreUndoState(s.tree)
+			spec:BuildAllDependsAndPaths()
+			tree_changed = true
+			for i = #moves, 1, -1 do moves[i] = nil end
+			for i, m in ipairs(deep(s.moves)) do moves[i] = m end
+			current, current_score = s.current, s.score
+			for k in pairs(spent) do spent[k] = nil end
+			for k, v in pairs(s.spent) do spent[k] = v end
+			points, respec = s.points, s.respec
+			for k in pairs(locked) do locked[k] = nil end
+		end
+
+		-- The slots a combination may fill (the equipment the greedy's unique
+		-- phase searches; not flasks or jewels) and each slot's uniques, by
+		-- the same rules as unique_phase (level, budget, weapon kind, valid for
+		-- the slot, not what the seed wears there).
+		local by_name = {}
+		local function long_slots()
+			local list = {}
+			local worn_names = {}
+			for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+				local worn = itemsTab.items[slot.selItemId or 0]
+				if worn then worn_names[slot.slotName] = worn.name end
+			end
+			for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+				local name = slot.slotName
+				local visible = not slot.inactive and (not slot.shown or slot.shown())
+				local kind = name:match("^(%a+)")
+				if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
+					and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") and searched(name) then
+					local worn = itemsTab.items[slot.selItemId or 0]
+					local us = {}
+					for _, u in ipairs(optimizer_uniques()) do
+						local item = u.item
+						local level = item.requirements and item.requirements.level or 0
+						local weapon_ok = kind_ok(name, worn and worn.base, item.base)
+						if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
+							and (not worn or worn.name ~= item.name)
+							and itemsTab:IsItemValidForSlot(item, name) then
+							us[#us + 1] = u
+							by_name[u.name] = u
+						end
+					end
+					if #us > 0 then
+						list[#list + 1] = {
+							slot = slot, name = name, uniques = us,
+							jewelry = (kind == "Ring" or kind == "Amulet" or kind == "Belt"),
+						}
+					end
+				end
+			end
+			return list, worn_names
+		end
+
+		-- A unique worn for a raw calculation: one id per unique, kept.
+		local raw_ids = {}
+		local function raw_id(u)
+			local id = raw_ids[u]
+			if id and itemsTab.items[id] == u.item then return id end
+			id = 2000000
 			while itemsTab.items[id] do id = id + 1 end
-			u.item.id = id
 			itemsTab.items[id] = u.item
 			temp_items[id] = true
-			slot.selItemId = id
+			raw_ids[u] = id
+			return id
+		end
+		-- One calculation of the combination in the seed's build (nil: it
+		-- can't be worked out, or a guard refuses it).
+		local function raw_score(combo)
+			local undo = {}
+			for name, uname in pairs(combo) do
+				local slot = itemsTab.slots[name]
+				if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+				undo[#undo + 1] = { slot = slot, id = slot.selItemId }
+				slot.selItemId = raw_id(by_name[uname])
+			end
 			local out = calc({})
-			if not out then return false end
-			record("item", string.format("%s in %s", unique_title(u), name),
-				{ kind = "add_item", source = "unique", name = u.name, wear = true, slot = name }, out, true)
-			moves[#moves].price = tonumber(prices[unique_title(u)])
-			spent[name] = moves[#moves].price or 0
-			locked[name] = true
+			for i = #undo, 1, -1 do undo[i].slot.selItemId = undo[i].id end
+			if out and allowed(out) then return score(out) end
+			return nil
 		end
-		return true
-	end
-	-- The greedy phases again around what's locked, a few rounds, until a
-	-- round gains nothing; `rares` adds crafted rares (minutes a try).
-	local polish_phases = { gem_phase, item_phase, jewel_phase, flask_phase, anoint_phase,
-		socket_phase, passive_phase }
-	local function polish(rares)
-		for _ = 1, 4 do
-			if time_up() then return end
-			local any = false
-			for _, f in ipairs(polish_phases) do
-				if f() then any = true end
+		-- The combination put in for good (from the seed), as moves like the
+		-- unique phase's; its slots locked. False if it can't be worked out.
+		local function apply_combo(combo)
+			local names = {}
+			for name in pairs(combo) do names[#names + 1] = name end
+			table.sort(names)
+			for _, name in ipairs(names) do
+				local slot = itemsTab.slots[name]
+				local u = by_name[combo[name]]
+				if not slot or not u then return false end
+				if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
+				local id = 1000000 + #moves + 1
+				while itemsTab.items[id] do id = id + 1 end
+				u.item.id = id
+				itemsTab.items[id] = u.item
+				temp_items[id] = true
+				slot.selItemId = id
+				local out = calc({})
+				if not out then return false end
+				record("item", string.format("%s in %s", unique_title(u), name),
+					{ kind = "add_item", source = "unique", name = u.name, wear = true, slot = name }, out, true)
+				moves[#moves].price = tonumber(prices[unique_title(u)])
+				spent[name] = moves[#moves].price or 0
+				locked[name] = true
 			end
-			if rares and rare_phase() then any = true end
-			if not any then break end
+			return true
 		end
-	end
-	local function near_best(s)
-		return L.best == nil or s >= L.best - 0.02 * math.abs(L.best)
-	end
-	-- A polished try reported to the app if it's among this worker's ten
-	-- best (the app keeps the overall ten, distinct, and the tally).
-	local function report(combo, stage, s)
-		local tops = L.tops
-		if #tops >= 10 and s <= tops[#tops] then return end
-		tops[#tops + 1] = s
-		table.sort(tops, function(x, y) return x > y end)
-		if #tops > 10 then tops[#tops] = nil end
-		local tree = tree_alloc_facts(b)
-		reply({
-			ok = true, long_find = true,
-			find = {
-				combo = copy_combo(combo), stage = stage, score = s, worker = worker,
-				after = numbers(current), moves = moves, tried = tried,
-				tree_alloc = tree.alloc, tree_chosen = tree.chosen,
-			},
-		})
-	end
-	local seed_state = nil
-	-- One try: the combination, polished, from the seed; its score (or
-	-- nil: refused, or stopped), the seed's state put back after.
-	local function try_combo(combo, stage)
-		local s = nil
-		if apply_combo(combo) then
-			polish(false)
-			if not stopped and allowed(current) then
-				s = current_score
-				if req.rares and near_best(s) then
-					polish(true)
-					if not stopped and allowed(current) then s = math.max(s, current_score) end
+		-- The greedy phases again around what's locked, a few rounds, until a
+		-- round gains nothing; `rares` adds crafted rares (minutes a try).
+		local polish_phases = { gem_phase, item_phase, jewel_phase, flask_phase, anoint_phase,
+			socket_phase, passive_phase }
+		local function polish(rares)
+			for _ = 1, 4 do
+				if time_up() then return end
+				local any = false
+				for _, f in ipairs(polish_phases) do
+					if f() then any = true end
+				end
+				if rares and rare_phase() then any = true end
+				if not any then break end
+			end
+		end
+		local function near_best(s)
+			return L.best == nil or s >= L.best - 0.02 * math.abs(L.best)
+		end
+		-- A polished try reported to the app if it's among this worker's ten
+		-- best (the app keeps the overall ten, distinct, and the tally).
+		local function report(combo, stage, s)
+			local tops = L.tops
+			if #tops >= 10 and s <= tops[#tops] then return end
+			tops[#tops + 1] = s
+			table.sort(tops, function(x, y) return x > y end)
+			if #tops > 10 then tops[#tops] = nil end
+			local tree = tree_alloc_facts(b)
+			reply({
+				ok = true, long_find = true,
+				find = {
+					combo = copy_combo(combo), stage = stage, score = s, worker = worker,
+					after = numbers(current), moves = moves, tried = tried,
+					tree_alloc = tree.alloc, tree_chosen = tree.chosen,
+				},
+			})
+		end
+		local seed_state = nil
+		-- One try: the combination, polished, from the seed; its score (or
+		-- nil: refused, or stopped), the seed's state put back after.
+		local function try_combo(combo, stage)
+			local s = nil
+			if apply_combo(combo) then
+				polish(false)
+				if not stopped and allowed(current) then
+					s = current_score
+					if req.rares and near_best(s) then
+						polish(true)
+						if not stopped and allowed(current) then s = math.max(s, current_score) end
+					end
 				end
 			end
+			if s and not stopped then
+				if L.best == nil or s > L.best then L.best, L.best_combo = s, copy_combo(combo) end
+				report(combo, stage, s)
+			end
+			load_state(seed_state)
+			return s
 		end
-		if s and not stopped then
-			if L.best == nil or s > L.best then L.best, L.best_combo = s, copy_combo(combo) end
-			report(combo, stage, s)
-		end
-		load_state(seed_state)
-		return s
-	end
 
-	-- The combinations of `k` options from `pool` (options: a slot and one
-	-- of its uniques), in order of their index tuples i1 < i2 < ... < ik,
-	-- each slot at most once. Rings are alike: both rings in a combination
-	-- go in name order (A in Ring 1 with B in Ring 2 is B with A), and a
-	-- unique worn in a slot outside the combination isn't put in another.
-	local function next_index(idx, n)
-		local k = #idx
-		for i = k, 1, -1 do
-			if idx[i] < n - (k - i) then
-				idx[i] = idx[i] + 1
-				for j = i + 1, k do idx[j] = idx[j - 1] + 1 end
-				return true
+		-- The combinations of `k` options from `pool` (options: a slot and one
+		-- of its uniques), in order of their index tuples i1 < i2 < ... < ik,
+		-- each slot at most once. Rings are alike: both rings in a combination
+		-- go in name order (A in Ring 1 with B in Ring 2 is B with A), and a
+		-- unique worn in a slot outside the combination isn't put in another.
+		local function next_index(idx, n)
+			local k = #idx
+			for i = k, 1, -1 do
+				if idx[i] < n - (k - i) then
+					idx[i] = idx[i] + 1
+					for j = i + 1, k do idx[j] = idx[j - 1] + 1 end
+					return true
+				end
 			end
+			return false
 		end
-		return false
-	end
-	local worn_names
-	local function valid(pool, idx, only_mixed)
-		local seen_slot, ring_last = {}, nil
-		local all_jewelry = true
-		for _, i in ipairs(idx) do
-			local o = pool[i]
-			if seen_slot[o.slot.name] then return false end
-			seen_slot[o.slot.name] = o.u.name
-			if not o.slot.jewelry then all_jewelry = false end
-			if o.slot.name:match("^Ring") then
-				if ring_last and o.u.name <= ring_last then return false end
-				ring_last = o.u.name
+		local worn_names
+		local function valid(pool, idx, only_mixed)
+			local seen_slot, ring_last = {}, nil
+			local all_jewelry = true
+			for _, i in ipairs(idx) do
+				local o = pool[i]
+				if seen_slot[o.slot.name] then return false end
+				seen_slot[o.slot.name] = o.u.name
+				if not o.slot.jewelry then all_jewelry = false end
+				if o.slot.name:match("^Ring") then
+					if ring_last and o.u.name <= ring_last then return false end
+					ring_last = o.u.name
+				end
 			end
-		end
-		if only_mixed and all_jewelry then return false end
-		for _, i in ipairs(idx) do
-			local o = pool[i]
-			for slot_name, worn in pairs(worn_names) do
-				if worn == o.u.name and not seen_slot[slot_name] then return false end
+			if only_mixed and all_jewelry then return false end
+			for _, i in ipairs(idx) do
+				local o = pool[i]
+				for slot_name, worn in pairs(worn_names) do
+					if worn == o.u.name and not seen_slot[slot_name] then return false end
+				end
 			end
+			return true
 		end
-		return true
-	end
-	local function combo_of(pool, idx)
-		local c = new_combo()
-		for _, i in ipairs(idx) do c[pool[i].slot.name] = pool[i].u.name end
-		return c
-	end
-	-- How many combinations of k this worker gets (shown as progress).
-	local function count(pool, k, only_mixed)
-		local n, idx, total = #pool, {}, 0
-		for i = 1, k do idx[i] = i end
-		repeat
-			if valid(pool, idx, only_mixed) then total = total + 1 end
-		until not next_index(idx, n)
-		return math.floor((total + workers - 1 - worker) / workers)
-	end
-	-- Raw calculations in a batch before its best few are polished: about
-	-- as long as polishing them takes, so both kinds of work get time.
-	local BATCH, POLISH_PER_BATCH = 1500, 3
-	local function enumerate(stage, pool, k, only_mixed)
-		local n = #pool
-		if k > n then return true end
-		if not (L.stage == stage and L.k == k and type(L.index) == "table" and #L.index == k) then
-			L.stage, L.k, L.counter, L.done = stage, k, 0, 0
-			L.index = setmetatable({}, { __jsontype = "array" })
-			for i = 1, k do L.index[i] = i end
+		local function combo_of(pool, idx)
+			local c = new_combo()
+			for _, i in ipairs(idx) do c[pool[i].slot.name] = pool[i].u.name end
+			return c
 		end
-		L.doing = stage
-		L.total = count(pool, k, only_mixed)
-		local idx = L.index
-		local batch, in_batch = {}, 0
-		local function polish_batch()
-			table.sort(batch, function(x, y) return x.s > y.s end)
-			for i = 1, math.min(POLISH_PER_BATCH, #batch) do
-				if time_up() then break end
-				try_combo(batch[i].combo, stage)
+		-- How many combinations of k this worker gets (shown as progress).
+		local function count(pool, k, only_mixed)
+			local n, idx, total = #pool, {}, 0
+			for i = 1, k do idx[i] = i end
+			repeat
+				if valid(pool, idx, only_mixed) then total = total + 1 end
+			until not next_index(idx, n)
+			return math.floor((total + workers - 1 - worker) / workers)
+		end
+		-- Raw calculations in a batch before its best few are polished: about
+		-- as long as polishing them takes, so both kinds of work get time.
+		local BATCH, POLISH_PER_BATCH = 1500, 3
+		local function enumerate(stage, pool, k, only_mixed)
+			local n = #pool
+			if k > n then return true end
+			if not (L.stage == stage and L.k == k and type(L.index) == "table" and #L.index == k) then
+				L.stage, L.k, L.counter, L.done = stage, k, 0, 0
+				L.index = setmetatable({}, { __jsontype = "array" })
+				for i = 1, k do L.index[i] = i end
 			end
-			batch, in_batch = {}, 0
-		end
-		local more = true
-		while more do
+			L.doing = stage
+			L.total = count(pool, k, only_mixed)
+			local idx = L.index
+			local batch, in_batch = {}, 0
+			local function polish_batch()
+				table.sort(batch, function(x, y) return x.s > y.s end)
+				for i = 1, math.min(POLISH_PER_BATCH, #batch) do
+					if time_up() then break end
+					try_combo(batch[i].combo, stage)
+				end
+				batch, in_batch = {}, 0
+			end
+			local more = true
+			while more do
+				if time_up() then return false end
+				local mine = false
+				local combo
+				if valid(pool, idx, only_mixed) then
+					mine = L.counter % workers == worker
+					L.counter = L.counter + 1
+					if mine then combo = combo_of(pool, idx) end
+				end
+				-- Moved on before the work: what the checkpoint holds is always
+				-- the next combination to look at (the counter counting this).
+				more = next_index(idx, n)
+				if mine then
+					local s = raw_score(combo)
+					L.done = (tonumber(L.done) or 0) + 1
+					in_batch = in_batch + 1
+					if s then
+						batch[#batch + 1] = { combo = combo, s = s }
+						if #batch > POLISH_PER_BATCH * 4 then
+							table.sort(batch, function(x, y) return x.s > y.s end)
+							for i = #batch, POLISH_PER_BATCH + 1, -1 do batch[i] = nil end
+						end
+					end
+					if in_batch >= BATCH then polish_batch() end
+				end
+			end
+			if not time_up() then polish_batch() end
 			if time_up() then return false end
-			local mine = false
-			local combo
-			if valid(pool, idx, only_mixed) then
-				mine = L.counter % workers == worker
-				L.counter = L.counter + 1
-				if mine then combo = combo_of(pool, idx) end
-			end
-			-- Moved on before the work: what the checkpoint holds is always
-			-- the next combination to look at (the counter counting this).
-			more = next_index(idx, n)
-			if mine then
-				local s = raw_score(combo)
-				L.done = (tonumber(L.done) or 0) + 1
-				in_batch = in_batch + 1
-				if s then
-					batch[#batch + 1] = { combo = combo, s = s }
-					if #batch > POLISH_PER_BATCH * 4 then
-						table.sort(batch, function(x, y) return x.s > y.s end)
-						for i = #batch, POLISH_PER_BATCH + 1, -1 do batch[i] = nil end
-					end
-				end
-				if in_batch >= BATCH then polish_batch() end
-			end
+			-- Done with k: a resume starts on the next (the stage's caller
+			-- moves the stage on when it has no more).
+			L.k, L.index, L.counter, L.done, L.total = k + 1, nil, 0, 0, nil
+			return true
 		end
-		if not time_up() then polish_batch() end
-		if time_up() then return false end
-		-- Done with k: a resume starts on the next (the stage's caller
-		-- moves the stage on when it has no more).
-		L.k, L.index, L.counter, L.done, L.total = k + 1, nil, 0, 0, nil
-		return true
-	end
 
-	-- Annealing: a few slots changed at random (each to one of its uniques
-	-- or back to the seed's item), polished, kept when better, or when
-	-- worse with a chance that shrinks with how much worse and how cold it
-	-- is. A tenth of the time it starts again from the best found.
-	local function neighbour(slots_list, from)
-		local c = copy_combo(from)
-		local changes = 1 + math.floor(rand() * 3)
-		for _ = 1, changes do
-			local sl = slots_list[1 + math.floor(rand() * #slots_list)]
-			local r = math.floor(rand() * (#sl.uniques + 1))
-			if r == 0 then c[sl.name] = nil else c[sl.name] = sl.uniques[r].name end
-		end
-		-- The same rules as the stages' (rings alike, no unique twice).
-		local used = {}
-		for _, uname in pairs(c) do
-			if used[uname] then return nil end
-			used[uname] = true
-		end
-		for slot_name, worn in pairs(worn_names) do
-			if used[worn] and not c[slot_name] then return nil end
-		end
-		if next(c) == nil then return nil end
-		return c
-	end
-	local function explore(slots_list)
-		L.stage, L.k, L.index, L.total, L.doing = "explore", nil, nil, nil, "explore"
-		local a = L.anneal
-		if type(a) ~= "table" then
-			a = { combo = new_combo(), score = L.seed_score or 0, temp = 0.05, step = 0 }
-			L.anneal = a
-		end
-		a.combo = copy_combo(a.combo)
-		-- A walk kept from before the build changed may hold uniques this
-		-- build can't take now (or slots it doesn't search): they're
-		-- dropped, else every step from it would fail to apply.
-		local searched_slot = {}
-		for _, sl in ipairs(slots_list) do searched_slot[sl.name] = true end
-		for name, uname in pairs(copy_combo(a.combo)) do
-			if not searched_slot[name] or not by_name[uname] then a.combo[name] = nil end
-		end
-		if L.best_combo then
-			for name, uname in pairs(L.best_combo) do
-				if not searched_slot[name] or not by_name[uname] then L.best_combo = nil break end
+		-- Annealing: a few slots changed at random (each to one of its uniques
+		-- or back to the seed's item), polished, kept when better, or when
+		-- worse with a chance that shrinks with how much worse and how cold it
+		-- is. A tenth of the time it starts again from the best found.
+		local function neighbour(slots_list, from)
+			local c = copy_combo(from)
+			local changes = 1 + math.floor(rand() * 3)
+			for _ = 1, changes do
+				local sl = slots_list[1 + math.floor(rand() * #slots_list)]
+				local r = math.floor(rand() * (#sl.uniques + 1))
+				if r == 0 then c[sl.name] = nil else c[sl.name] = sl.uniques[r].name end
 			end
-		end
-		a.temp = tonumber(a.temp) or 0.05
-		local tried_keys, kept = {}, 0
-		while not time_up() do
-			a.step = (tonumber(a.step) or 0) + 1
-			if L.best_combo and rand() < 0.1 then
-				a.combo, a.score = copy_combo(L.best_combo), L.best
+			-- The same rules as the stages' (rings alike, no unique twice).
+			local used = {}
+			for _, uname in pairs(c) do
+				if used[uname] then return nil end
+				used[uname] = true
 			end
-			local c = neighbour(slots_list, a.combo)
-			local key = c and combo_key(c)
-			if c and not tried_keys[key] then
-				-- Remembered while it runs, so the same try isn't polished
-				-- twice; forgotten past a size (and on a resume).
-				if kept > 200000 then tried_keys, kept = {}, 0 end
-				tried_keys[key] = true
-				kept = kept + 1
-				local s = try_combo(c, "explore")
-				if s then
-					local cur = tonumber(a.score) or s
-					local scale = math.max(math.abs(cur), 1e-9) * a.temp
-					if s >= cur or rand() < math.exp((s - cur) / scale) then
-						a.combo, a.score = c, s
-					end
+			for slot_name, worn in pairs(worn_names) do
+				if used[worn] and not c[slot_name] then return nil end
+			end
+			if next(c) == nil then return nil end
+			return c
+		end
+		local function explore(slots_list)
+			L.stage, L.k, L.index, L.total, L.doing = "explore", nil, nil, nil, "explore"
+			local a = L.anneal
+			if type(a) ~= "table" then
+				a = { combo = new_combo(), score = L.seed_score or 0, temp = 0.05, step = 0 }
+				L.anneal = a
+			end
+			a.combo = copy_combo(a.combo)
+			-- A walk kept from before the build changed may hold uniques this
+			-- build can't take now (or slots it doesn't search): they're
+			-- dropped, else every step from it would fail to apply.
+			local searched_slot = {}
+			for _, sl in ipairs(slots_list) do searched_slot[sl.name] = true end
+			for name, uname in pairs(copy_combo(a.combo)) do
+				if not searched_slot[name] or not by_name[uname] then a.combo[name] = nil end
+			end
+			if L.best_combo then
+				for name, uname in pairs(L.best_combo) do
+					if not searched_slot[name] or not by_name[uname] then L.best_combo = nil break end
 				end
 			end
-			a.temp = a.temp * 0.99
-			if a.temp < 0.002 then a.temp = 0.05 end
+			a.temp = tonumber(a.temp) or 0.05
+			local tried_keys, kept = {}, 0
+			while not time_up() do
+				a.step = (tonumber(a.step) or 0) + 1
+				if L.best_combo and rand() < 0.1 then
+					a.combo, a.score = copy_combo(L.best_combo), L.best
+				end
+				local c = neighbour(slots_list, a.combo)
+				local key = c and combo_key(c)
+				if c and not tried_keys[key] then
+					-- Remembered while it runs, so the same try isn't polished
+					-- twice; forgotten past a size (and on a resume).
+					if kept > 200000 then tried_keys, kept = {}, 0 end
+					tried_keys[key] = true
+					kept = kept + 1
+					local s = try_combo(c, "explore")
+					if s then
+						local cur = tonumber(a.score) or s
+						local scale = math.max(math.abs(cur), 1e-9) * a.temp
+						if s >= cur or rand() < math.exp((s - cur) / scale) then
+							a.combo, a.score = c, s
+						end
+					end
+				end
+				a.temp = a.temp * 0.99
+				if a.temp < 0.002 then a.temp = 0.05 end
+			end
 		end
-	end
 
-	local STAGE_ORDER = { seed = 0, rescore = 0, jewelry = 1, pairs = 2, triples = 3, explore = 4 }
-	local function long_search()
-		quiet_progress = true
-		L.seed_score = current_score
-		if L.best == nil or current_score > L.best then L.best, L.best_combo = current_score, nil end
-		seed_state = save_state()
-		local slots_list
-		slots_list, worn_names = long_slots()
-		-- The seed itself, the answer every find is measured against.
-		report(new_combo(), "seed", current_score)
-		-- After a change to the build, the old finds are tried again on it.
-		L.doing = "rescore"
-		for _, c in ipairs(type(long_req.rescore) == "table" and long_req.rescore or {}) do
-			if time_up() then return end
-			local ok_combo = type(c) == "table" and next(c) ~= nil
-			for name, uname in pairs(type(c) == "table" and c or {}) do
-				if not by_name[uname] or not itemsTab.slots[name] then ok_combo = false end
+		local STAGE_ORDER = { seed = 0, rescore = 0, jewelry = 1, pairs = 2, triples = 3, explore = 4 }
+		local function long_search()
+			quiet_progress = true
+			L.seed_score = current_score
+			if L.best == nil or current_score > L.best then L.best, L.best_combo = current_score, nil end
+			seed_state = save_state()
+			local slots_list
+			slots_list, worn_names = long_slots()
+			-- The seed itself, the answer every find is measured against.
+			report(new_combo(), "seed", current_score)
+			-- After a change to the build, the old finds are tried again on it.
+			L.doing = "rescore"
+			for _, c in ipairs(type(long_req.rescore) == "table" and long_req.rescore or {}) do
+				if time_up() then return end
+				local ok_combo = type(c) == "table" and next(c) ~= nil
+				for name, uname in pairs(type(c) == "table" and c or {}) do
+					if not by_name[uname] or not itemsTab.slots[name] then ok_combo = false end
+				end
+				if ok_combo then try_combo(copy_combo(c), "rescore") end
 			end
-			if ok_combo then try_combo(copy_combo(c), "rescore") end
-		end
-		local pool, jewels = {}, {}
-		for _, sl in ipairs(slots_list) do
-			for _, u in ipairs(sl.uniques) do
-				pool[#pool + 1] = { slot = sl, u = u }
-				if sl.jewelry then jewels[#jewels + 1] = { slot = sl, u = u } end
+			local pool, jewels = {}, {}
+			for _, sl in ipairs(slots_list) do
+				for _, u in ipairs(sl.uniques) do
+					pool[#pool + 1] = { slot = sl, u = u }
+					if sl.jewelry then jewels[#jewels + 1] = { slot = sl, u = u } end
+				end
 			end
-		end
-		local jewelry_slots = 0
-		for _, sl in ipairs(slots_list) do if sl.jewelry then jewelry_slots = jewelry_slots + 1 end end
-		-- The pool's signature (see L.pool_sig): a short hash of every
-		-- slot and unique in order, exact in doubles (kept under 2^31).
-		local sig = 5381
-		for _, e in ipairs(pool) do
-			local text = e.slot.name .. "=" .. e.u.name .. ";"
-			for i = 1, #text do sig = (sig * 33 + text:byte(i)) % 2147483647 end
-		end
-		sig = tostring(sig)
-		if L.pool_sig ~= nil and L.pool_sig ~= sig and (STAGE_ORDER[L.stage] or 0) <= 3 then
-			-- Another list since the cursor was kept: the exhaustive stages
-			-- start again from the jewelry (the finds and the annealing
-			-- are kept; explore never points into the list).
-			L.stage, L.k, L.index, L.counter, L.done, L.total = "jewelry", nil, nil, 0, 0, nil
-		end
-		L.pool_sig = sig
-		local at = STAGE_ORDER[L.stage] or 0
-		-- Each stage, when done, moves L.stage on at once: a resume after it
-		-- must not start it again.
-		if at <= 1 then
-			for k = math.max(1, (L.stage == "jewelry" and tonumber(L.k)) or 1), jewelry_slots do
-				if not enumerate("jewelry", jewels, k, false) then return end
+			local jewelry_slots = 0
+			for _, sl in ipairs(slots_list) do if sl.jewelry then jewelry_slots = jewelry_slots + 1 end end
+			-- The pool's signature (see L.pool_sig): a short hash of every
+			-- slot and unique in order, exact in doubles (kept under 2^31).
+			local sig = 5381
+			for _, e in ipairs(pool) do
+				local text = e.slot.name .. "=" .. e.u.name .. ";"
+				for i = 1, #text do sig = (sig * 33 + text:byte(i)) % 2147483647 end
 			end
-			L.stage, L.k = "pairs", nil
+			sig = tostring(sig)
+			if L.pool_sig ~= nil and L.pool_sig ~= sig and (STAGE_ORDER[L.stage] or 0) <= 3 then
+				-- Another list since the cursor was kept: the exhaustive stages
+				-- start again from the jewelry (the finds and the annealing
+				-- are kept; explore never points into the list).
+				L.stage, L.k, L.index, L.counter, L.done, L.total = "jewelry", nil, nil, 0, 0, nil
+			end
+			L.pool_sig = sig
+			local at = STAGE_ORDER[L.stage] or 0
+			-- Each stage, when done, moves L.stage on at once: a resume after it
+			-- must not start it again.
+			if at <= 1 then
+				for k = math.max(1, (L.stage == "jewelry" and tonumber(L.k)) or 1), jewelry_slots do
+					if not enumerate("jewelry", jewels, k, false) then return end
+				end
+				L.stage, L.k = "pairs", nil
+			end
+			if at <= 2 then
+				if not enumerate("pairs", pool, 2, true) then return end
+				L.stage, L.k = "triples", nil
+			end
+			if at <= 3 then
+				if not enumerate("triples", pool, 3, true) then return end
+				L.stage, L.k = "explore", nil
+			end
+			if #slots_list > 0 then explore(slots_list) end
 		end
-		if at <= 2 then
-			if not enumerate("pairs", pool, 2, true) then return end
-			L.stage, L.k = "triples", nil
-		end
-		if at <= 3 then
-			if not enumerate("triples", pool, 3, true) then return end
-			L.stage, L.k = "explore", nil
-		end
-		if #slots_list > 0 then explore(slots_list) end
-	end
+		return long_search
+	end)()
 
 	local ok, err = pcall(function()
 		local changed_tree = false
