@@ -55,7 +55,7 @@ fn unique_prices(req: &Request) -> Result<Option<UniquePrices>> {
     };
     match asked() {
         Ok(p) => Ok(Some(p)),
-        Err(e) if req.ask.budget > 0.0 => {
+        Err(e) if req.ask.has_budget() => {
             Err(e.context("a budget needs poe.ninja's unique prices"))
         }
         Err(e) => {
@@ -124,28 +124,31 @@ pub(crate) struct RareShop {
     pub contact: String,
     /// Listings fetched per slot (the Trader's own setting).
     pub want: usize,
-    /// The currency prices are put in (the unique prices').
+    /// The currency prices (and each slot's budget) are put in (the
+    /// unique prices').
     pub currency: String,
-    /// The most a listing may cost, in `currency` (none: any).
-    pub budget: Option<f64>,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl RareShop {
-    /// A slot's search sent (PoB's weighted query, capped at the budget)
-    /// and its listings fetched, each priced in the shop's currency;
-    /// over the budget, or not to be priced with one, left out (as a
-    /// unique without a price is under a budget).
+    /// A slot's search sent (PoB's weighted query, capped at the slot's
+    /// `budget`, in the shop's currency; none: any price) and its listings
+    /// fetched, each priced in the shop's currency; over the budget, or
+    /// not to be priced with one, left out (as a unique without a price is
+    /// under a budget). The budget comes with each slot's search, not with
+    /// the shop: each slot has its own (picked on the window's inventory).
     pub fn search(
         &self,
         query: &serde_json::Value,
+        budget: Option<f64>,
     ) -> Result<crate::pob_calc::RareListings, crate::pob_calc::RareSearchError> {
-        self.handle.block_on(self.search_async(query))
+        self.handle.block_on(self.search_async(query, budget))
     }
 
     async fn search_async(
         &self,
         query: &serde_json::Value,
+        budget: Option<f64>,
     ) -> Result<crate::pob_calc::RareListings, crate::pob_calc::RareSearchError> {
         use crate::pob_calc::{RareListings, RareSearchError};
         use pricer_net::NetError;
@@ -162,7 +165,7 @@ impl RareShop {
         };
         let rates = self.pricer.current_rates().await;
         let mut query = query.clone();
-        if let Some(budget) = self.budget {
+        if let Some(budget) = budget {
             // The site's filter is in exalted equivalent; conversion lives
             // in Rates (one source of truth). Without rates the cap is
             // only put on when the budget is in exalted already; the
@@ -207,7 +210,7 @@ impl RareShop {
                             .amount,
                     )
                 });
-                match (self.budget, price) {
+                match (budget, price) {
                     (Some(b), Some(p)) if p > b => None,
                     (Some(_), None) => None,
                     _ => Some((result, price)),
@@ -308,7 +311,7 @@ pub fn run(req: Request) -> Result<()> {
         ask.always.push(one.id);
     }
     let mut priced = None;
-    if ask.items {
+    if ask.tries_uniques() {
         priced = unique_prices(&req)?;
         if let Some(p) = &priced {
             ask.prices = p.prices.clone();
@@ -317,7 +320,10 @@ pub fn run(req: Request) -> Result<()> {
                     .with_context(|| format!("can't write {}", path.display()))?;
             }
             if ask.budget > 0.0 {
-                eprintln!("uniques up to {} each", p.show(ask.budget));
+                eprintln!("anything bought up to {} each", p.show(ask.budget));
+            }
+            for (slot, b) in &ask.slot_budgets {
+                eprintln!("{slot}: up to {}", p.show(*b));
             }
         }
     }
@@ -366,13 +372,12 @@ pub fn run(req: Request) -> Result<()> {
             contact: req.config.contact_email.clone(),
             want: req.config.trader_listings as usize,
             currency: ask.currency.clone(),
-            budget: (ask.budget > 0.0).then_some(ask.budget),
         }))
     } else {
         None
     };
-    let mut search = |query: &serde_json::Value| match &shop {
-        Some(Ok(shop)) => shop.search(query),
+    let mut search = |query: &serde_json::Value, budget: Option<f64>| match &shop {
+        Some(Ok(shop)) => shop.search(query, budget),
         Some(Err(e)) => Err(crate::pob_calc::RareSearchError {
             message: e.to_string(),
             again: false,

@@ -1,0 +1,38 @@
+{
+  "about": "The set-up's inventory (Ches, 2026-12-19): pick the slots the optimizer may change and each one's budget on the game's inventory. A slot clicked shows its settings; Gloves unticked reads Off and the search puts nothing in them; a budget set on the Helmet is kept and goes to the search; Up to this each and Any price set every slot at once. Uniques alone on the fixture build.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"click": {"label": "Support gems", "role": "CheckBox", "exact": true}},
+    {"click": "Passives"},
+    {"click": {"label": "Rares", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/items", "equals": true}},
+    {"click": {"label": "Gloves", "role": "Button", "exact": true}},
+    {"expect_state": {"path": "/optimizer/slot_picked", "equals": "Gloves"}},
+    {"click": {"label": "Search this slot", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/skip_slots/0", "equals": "Gloves"}},
+    {"click": {"label": "Helmet", "role": "Button", "exact": true}},
+    {"click": {"label": "Up to", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/slot_budgets/Helmet", "exists": true}},
+    {"wait_ms": 1500},
+    {"shot": "optimizer-slots.png"},
+    {"click": {"label": "Up to this each", "role": "Button", "exact": true}},
+    {"expect_state": {"path": "/optimizer/slot_budgets/Belt", "equals": 50.0}},
+    {"expect_state": {"path": "/optimizer/slot_budgets/Jewels", "equals": 50.0}},
+    {"wait_ms": 500},
+    {"shot": "optimizer-slots-every.png"},
+    {"click": {"label": "Any price", "role": "Button", "exact": true}},
+    {"expect_state": {"path": "/optimizer/slot_budgets/Belt", "exists": false}},
+    {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/moves/0/kind", "equals": "item"}},
+    {"expect_state": {"path": "/optimizer/skip_slots/0", "equals": "Gloves"}}
+  ]
+}

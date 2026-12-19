@@ -1167,7 +1167,11 @@ impl Calc {
             // must always go back.
             if v["trade_search"].as_bool() == Some(true) {
                 let answer = match trade.as_mut() {
-                    Some(search) => rare_listings(&mut **search, &v["query"], &mut listings),
+                    Some(search) => {
+                        // 0 (or none, from an older driver): any price.
+                        let budget = v["budget"].as_f64().filter(|b| *b > 0.0);
+                        rare_listings(&mut **search, &v["query"], budget, &mut listings)
+                    }
                     None => json!({
                         "ok": false,
                         "error": "the trade site can't be searched from here",
@@ -1755,7 +1759,11 @@ pub struct RareSearchError {
 
 /// What sends the optimizer's searches for rares (blocking: the search
 /// waits for it, as PoB's helper waits for the answer).
-pub type RareSearch<'a> = dyn FnMut(&Value) -> Result<RareListings, RareSearchError> + Send + 'a;
+/// It's given the slot's PoB query and the slot's budget (none: any
+/// price), which the driver sends with each slot (a budget per slot:
+/// Ches picks them on the window's inventory).
+pub type RareSearch<'a> =
+    dyn FnMut(&Value, Option<f64>) -> Result<RareListings, RareSearchError> + Send + 'a;
 
 /// The helper's answer to a slot's search: the listings' PoB texts, each
 /// by its ref in `kept` (where the listing itself is kept, with its
@@ -1763,9 +1771,10 @@ pub type RareSearch<'a> = dyn FnMut(&Value) -> Result<RareListings, RareSearchEr
 fn rare_listings(
     search: &mut RareSearch<'_>,
     query: &Value,
+    budget: Option<f64>,
     kept: &mut Vec<pricer_core::optimize::Bought>,
 ) -> Value {
-    match search(query) {
+    match search(query, budget) {
         Ok(found) => {
             let list: Vec<Value> = found
                 .listings
@@ -2496,13 +2505,15 @@ mod tests {
             result: result.clone(),
             url: "earlier".into(),
         }];
-        let mut search = |_: &Value| {
+        let mut search = |_: &Value, budget: Option<f64>| {
+            // The slot's budget is handed on to the search.
+            assert_eq!(budget, Some(12.0));
             Ok(RareListings {
                 listings: vec![(result.clone(), Some(3.0)), (result.clone(), None)],
                 url: "https://example.invalid/s".into(),
             })
         };
-        let v = rare_listings(&mut search, &json!({}), &mut kept);
+        let v = rare_listings(&mut search, &json!({}), Some(12.0), &mut kept);
         assert_eq!(v["ok"], true);
         let list = v["listings"].as_array().unwrap();
         // Refs follow the ones kept before (a run gives several slots').
@@ -2520,13 +2531,13 @@ mod tests {
         assert!(text.contains("40% increased Physical Damage"), "{text}");
         assert_eq!(kept.len(), 3);
         assert_eq!(kept[2].url, "https://example.invalid/s");
-        let mut held = |_: &Value| {
+        let mut held = |_: &Value, _: Option<f64>| {
             Err(RareSearchError {
                 message: "rate limited, try again in 30s".into(),
                 again: true,
             })
         };
-        let v = rare_listings(&mut held, &json!({}), &mut kept);
+        let v = rare_listings(&mut held, &json!({}), None, &mut kept);
         assert_eq!(v["ok"], false);
         assert_eq!(v["again"], true);
         assert_eq!(v["error"], "rate limited, try again in 30s");
@@ -2706,6 +2717,10 @@ mod tests {
             socketables: false,
             flasks: false,
             passives: false,
+            // A slot's budget goes with its search; a slot left alone
+            // isn't searched (the window's inventory, 2026-12-19).
+            slot_budgets: [("Weapon 1".to_owned(), 1000.0)].into(),
+            skip_slots: vec!["Ring 2".into()],
             ..OptimizeRequest::default()
         };
         // Every search finds the same: a crossbow far better than the one
@@ -2748,8 +2763,10 @@ mod tests {
             ),
         ];
         let mut queries = Vec::new();
-        let mut search = |q: &Value| {
+        let mut budgets = Vec::new();
+        let mut search = |q: &Value, budget: Option<f64>| {
             queries.push(q.clone());
+            budgets.push(budget);
             Ok(RareListings {
                 listings: found.iter().map(|f| (f.clone(), Some(1.0))).collect(),
                 url: "https://example.invalid/search".into(),
@@ -2786,6 +2803,19 @@ mod tests {
             queries.len()
         );
         assert!(queries.iter().all(|q| q["stats"][0]["type"] == "weight"));
+        // Weapon 1's search had its budget; the others none.
+        assert_eq!(
+            budgets.iter().filter(|b| **b == Some(1000.0)).count(),
+            1,
+            "{budgets:?}"
+        );
+        assert!(budgets.iter().all(|b| b.is_none() || *b == Some(1000.0)));
+        assert!(
+            info.moves.iter().all(|m| !matches!(&m.change,
+                pricer_core::pob::Change::AddItem { slot: Some(s), .. } if s == "Ring 2")),
+            "{:#?}",
+            info.moves
+        );
         let after = info.after.as_ref().unwrap().dps.unwrap();
         let mut last = None;
         for change in info.changes() {
@@ -2800,7 +2830,7 @@ mod tests {
         // Not signed in (or any failure for good): asked once, then no more.
         calc.load(&build).unwrap();
         let mut asked = 0;
-        let mut refused = |_: &Value| {
+        let mut refused = |_: &Value, _: Option<f64>| {
             asked += 1;
             Err(RareSearchError {
                 message: "not signed in".into(),
@@ -3593,6 +3623,176 @@ mod tests {
         let worked = calc.work_rotation(&edited, &rotation, None).unwrap();
         let dps = worked.result.unwrap().dps;
         assert!((dps - after).abs() <= 1e-3 * after, "{dps} vs {after}");
+    }
+
+    /// The optimizer on PoB's own source, the slots picked on the window's
+    /// inventory (Ches, 2026-12-19): a slot left alone gets nothing; a
+    /// slot's budget holds its unique; the runes put in a slot count
+    /// against its budget too; a Bejewelled item (jewel sockets: no
+    /// augments) gets no runes.
+    #[test]
+    #[ignore]
+    fn the_optimizers_slots_and_their_budgets() {
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&fixture).unwrap();
+        let none = OptimizeRequest {
+            gems: false,
+            passives: false,
+            items: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            rares: false,
+            ..OptimizeRequest::default()
+        };
+        let slot_of = |m: &pricer_core::optimize::Move| match &m.change {
+            pricer_core::pob::Change::AddItem { slot, .. } => slot.clone(),
+            _ => None,
+        };
+        // Uniques: the first pick's slot left alone, then held to 10 there.
+        let uniques = OptimizeRequest {
+            items: true,
+            ..none.clone()
+        };
+        let free = calc.optimize(&uniques, None, &mut |_| {}).unwrap();
+        let first = free.moves.first().expect("a unique picked");
+        let slot = slot_of(first).expect("worn in a slot");
+        let name = first.text.split(" in ").next().unwrap().to_owned();
+        let left = OptimizeRequest {
+            skip_slots: vec![slot.clone()],
+            ..uniques.clone()
+        };
+        let out = calc.optimize(&left, None, &mut |_| {}).unwrap();
+        assert!(
+            out.moves
+                .iter()
+                .all(|m| slot_of(m).as_deref() != Some(&slot)),
+            "{:#?}",
+            out.moves
+        );
+        let mut prices = std::collections::BTreeMap::new();
+        prices.insert(name.clone(), 500.0);
+        let held = OptimizeRequest {
+            prices,
+            slot_budgets: [(slot.clone(), 10.0)].into(),
+            ..uniques.clone()
+        };
+        let out = calc.optimize(&held, None, &mut |_| {}).unwrap();
+        assert!(
+            out.moves
+                .iter()
+                .all(|m| slot_of(m).as_deref() != Some(&slot)),
+            "{:#?}",
+            out.moves
+        );
+        // The same unique elsewhere, without a budget, is still fine.
+        assert!(
+            out.moves
+                .iter()
+                .all(|m| !m.text.starts_with(&name) || slot_of(m).as_deref() != Some(&slot))
+        );
+
+        // Runes: the crossbow's (Weapon 1's); the gloves left alone, so
+        // only the crossbow's count.
+        let runes = OptimizeRequest {
+            socketables: true,
+            skip_slots: vec!["Gloves".into()],
+            ..none.clone()
+        };
+        let free = calc.optimize(&runes, None, &mut |_| {}).unwrap();
+        println!("{:#?}", free.moves);
+        assert!(!free.moves.is_empty(), "the crossbow's sockets get runes");
+        assert!(
+            free.moves
+                .iter()
+                .all(|m| m.text.contains("Elegant Crossbow")),
+            "{:#?}",
+            free.moves
+        );
+        let rune_names: Vec<String> = free
+            .moves
+            .iter()
+            .map(|m| m.text.split(" in ").next().unwrap().to_owned())
+            .collect();
+        let priced = |each: f64| -> std::collections::BTreeMap<String, f64> {
+            rune_names.iter().map(|n| (n.clone(), each)).collect()
+        };
+        // Each dearer than the slot's budget: none.
+        let dear = OptimizeRequest {
+            prices: priced(100.0),
+            slot_budgets: [("Weapon 1".to_owned(), 50.0)].into(),
+            ..runes.clone()
+        };
+        let out = calc.optimize(&dear, None, &mut |_| {}).unwrap();
+        assert!(out.moves.is_empty(), "{:#?}", out.moves);
+        // 30 each, 50 for the slot: one fits, not two.
+        let one = OptimizeRequest {
+            prices: priced(30.0),
+            slot_budgets: [("Weapon 1".to_owned(), 50.0)].into(),
+            ..runes.clone()
+        };
+        let out = calc.optimize(&one, None, &mut |_| {}).unwrap();
+        assert_eq!(out.moves.len(), 1, "{:#?}", out.moves);
+        assert_eq!(out.moves[0].price, Some(30.0));
+        // Without a price, under a budget: not tried.
+        let unpriced = OptimizeRequest {
+            slot_budgets: [("Weapon 1".to_owned(), 50.0)].into(),
+            ..runes.clone()
+        };
+        let out = calc.optimize(&unpriced, None, &mut |_| {}).unwrap();
+        assert!(out.moves.is_empty(), "{:#?}", out.moves);
+
+        // A Bejewelled sword in its place: no runes at all, where a sword
+        // that isn't (Montante, the same kind) gets some. The crossbow
+        // skill does no damage with a sword, so the goal is defence.
+        let text = std::fs::read_to_string(&fixture).unwrap();
+        let sword = |base: &str, implicit: &str| {
+            let out = text
+                .replace("Elegant Crossbow", base)
+                .replace("Rune: Greater Iron Rune\n", "")
+                .replace(
+                    "LevelReq: 78\nImplicits: 3",
+                    &format!("LevelReq: 78\nImplicits: 4\n{implicit}"),
+                );
+            assert_ne!(out, text);
+            out
+        };
+        let defence = OptimizeRequest {
+            goal: "defence".into(),
+            ..runes.clone()
+        };
+        let path = cache.path().join("sword.xml");
+        std::fs::write(
+            &path,
+            sword("Montante", "15% increased Area of Effect for Attacks"),
+        )
+        .unwrap();
+        calc.load(&path).unwrap();
+        let out = calc.optimize(&defence, None, &mut |_| {}).unwrap();
+        println!("{:#?}", out.moves);
+        assert!(
+            out.moves.iter().any(|m| m.text.contains("Montante")),
+            "{:#?}",
+            out.moves
+        );
+        // A file of its own: the same path would read as the build loaded.
+        let path = cache.path().join("bejewelled.xml");
+        std::fs::write(&path, sword("Twilight Longsword", "Bejewelled")).unwrap();
+        calc.load(&path).unwrap();
+        let out = calc.optimize(&defence, None, &mut |_| {}).unwrap();
+        println!("TWILIGHT {:?}", out.notes);
+        assert!(
+            out.moves.iter().all(|m| !m.text.contains("Twilight")),
+            "{:#?}",
+            out.moves
+        );
     }
 
     /// The optimizer on PoB's own source: a unique over the budget (or
