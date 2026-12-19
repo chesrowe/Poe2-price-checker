@@ -5105,6 +5105,13 @@ fn start_long_search(
         .with_context(|| format!("writing {}", ask_file.display()))?;
     let log = std::fs::File::create(state.with_extension("log"))
         .context("creating the long search's log")?;
+    // Windows hands a new process every handle of ours marked inheritable,
+    // whatever its own stdio: the overlay's stdout and stderr (a pipe, when
+    // something such as harness_mock.py reads them) went to the long search
+    // too, and whoever waited for that pipe to close waited on a search
+    // that runs for days (found on Ches's PC). The overlay needs no child
+    // to inherit them: its helpers get pipes of their own.
+    keep_our_stdio_to_ourselves();
     let exe = std::env::current_exe().context("finding poe2-pricer")?;
     std::process::Command::new(exe)
         .arg("--config")
@@ -5123,7 +5130,52 @@ fn start_long_search(
         .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | BELOW_NORMAL_PRIORITY_CLASS)
         .spawn()
         .context("starting poe2-pricer optimize --long")?;
+    LONG_STARTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(state);
     Ok(())
+}
+
+/// The long searches this run of the app started (their state files),
+/// for the harness to stop when its script ends.
+static LONG_STARTED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Asks every long search this run started to stop (the harness, at the
+/// end of a script: a test's search mustn't outlive it).
+fn stop_long_searches_started() {
+    let started = std::mem::take(
+        &mut *LONG_STARTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    for state in started {
+        if let Err(e) = crate::long_search::ask_stop(&state) {
+            tracing::warn!(error = format!("{e:#}"), "asking a long search to stop");
+        }
+    }
+}
+
+/// Marks this process's standard handles not to be inherited (see
+/// start_long_search).
+fn keep_our_stdio_to_ourselves() {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{
+        HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation,
+    };
+    for raw in [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ] {
+        if raw.is_null() {
+            continue;
+        }
+        // SAFETY: a handle of this process's own (or a stale value, which
+        // the call refuses); only its inherit flag is changed.
+        let _ =
+            unsafe { SetHandleInformation(HANDLE(raw), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+    }
 }
 
 #[cfg(test)]

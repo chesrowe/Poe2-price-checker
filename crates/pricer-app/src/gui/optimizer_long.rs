@@ -109,6 +109,7 @@ impl LongPage {
                 "doing": s.workers.values().map(|w| w.doing().to_owned()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "problem": self.problem,
+            "put_in": self.put_in,
         })
     }
 }

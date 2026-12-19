@@ -793,6 +793,10 @@ impl Optimizer {
             "open": self.open,
             "page": self.page.word(),
             "long": self.long.state(),
+            // Plan edits asked for and not yet sent to PoB, or on their way
+            // (a "Put in plan" changes this at once: the harness tells a
+            // click taken by the state changing).
+            "edits_pending": self.edits.len() + self.editing,
             "asking": self.asking.is_some(),
             "problem": self.problem,
             "goal": self.ask.goal,
