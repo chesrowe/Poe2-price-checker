@@ -912,6 +912,45 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Judgement: do the chances look like Craft of Exile's own simulator
       for the same item?
 
+### The loot filter
+
+- [ ] Open the menu's Loot filter window: its title bar, header bars and
+      font are the game's; the looks (Divine Orb, Perfect Exalted Orb...)
+      read like drops' labels on the ground.
+- [ ] Tick "Write the filter": within a few seconds it says "Written" with
+      the file `Documents\My Games\Path of Exile 2\poe2-pricer.filter`, and
+      notes only if something is off.
+- [ ] In the game, Options > Game > Item Filter lists "poe2-pricer"; pick it.
+      The game takes it without an error (an error names a line: report it).
+- [ ] In a map: a Divine Orb shows cyan with a beam and star; currency over
+      the threshold in its category's colours; an Exalted Orb still shows;
+      cheap currency (a Regal Orb at a 10 ex threshold) is hidden (Alt shows
+      it). Switch to Dim: after the update and the next loading screen, it
+      shows small and grey.
+- [ ] Reload: after an update the window says "Reloads in the game after the
+      next loading screen". Take a waypoint: about a second after the area
+      shows, the chat opens, `/reloaditemfilter` is sent, the chat closes,
+      and the window says "Reloaded in the game". Your clipboard is as it
+      was. With the game in the background at that loading screen nothing
+      is typed, and the next loading screen does it. Untick "Reload it in
+      the game": nothing is typed.
+- [ ] Set Waystones to "Tier 15 and up": lower waystones are hidden after the
+      next loading screen.
+- [ ] Add a group "Worth at least 1 div": a drop worth a divine (if one
+      drops) gets the purple look; add a hide group with a base you don't
+      want: it is hidden.
+- [ ] Leave the app running past "Update every": the file's time changes.
+- [ ] Valuable bases: after a write the window says "... prices from MrW's
+      published scan". In the filter file, the "VALUABLE EXCEPTIONAL BASES"
+      section lists bases with `Sockets >=` / `Quality >= 21` and item
+      levels. A drop with extra sockets on a listed base gets the cyan look
+      and beam.
+- [ ] Our own scan (only when MrW's is missing or stale; to force it, run
+      `poe2-pricer loot-filter --scan-bases` with the overlay closed): it
+      prints "n/N priced" about once a minute, no rate-limit blocks appear in
+      the log, and price checks still work meanwhile. Stopped (Ctrl+C) and
+      run again, it carries on where it was.
+
 ### The menu button
 
 - [ ] In game: one menu button shows over the game (no Market or
@@ -1058,7 +1097,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Necrotic, how often it comes (10% of the enemy's Ailment Threshold
       by PoB's table), and how many of a pack it reaches. The Virulent
       Burst row has 4 uses after an Ambush with Viper Strike at gem level
-      10 to 19 (the 4 shown over the skill in game).
+      10 to 19 (the 4 shown over the skill in game). In a Shroud cycle
+      (Shroud, ambushing Viper Strike, then Viper Strike / Viper's Bite
+      pairs) every Bite lures the serpent (Ches, from play): check that
+      the serpent row has 2 uses per Bite.
+- [ ] Impale (2026-12-19): not yet checked against the game: how many
+      of Ethereal Knives' fan hit one enemy, that each attack hit
+      Extracts one Impale, Spectral Impales' 60% explosion and the 20%
+      poison eruption on the pack, and how long an Impale lasts (taken
+      as until Extracted).
 - [ ] On your own character with a rotation kept: the Skills window's
       support list offers "Skill rotation DPS" under "Rank by" for a skill
       the rotation uses, and its order matches `poe2-pricer gems --by
@@ -1234,6 +1281,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `optimizer`) On the fixture build: goals and PoB's count
       of unspent points; Start shows a best so far while it runs, Stop
       keeps it, "Put in plan" makes the plan. Needs PoB.
+- [ ] (Harness, `optimizer_skip`) "Skip support gems" while gems are
+      searched goes on to the passives without stopping; gems show struck
+      out, and the ending names them as skipped. Needs PoB.
+- [ ] On your own character: Start with passives ticked, and while
+      "Searching passives" shows, "Skip passives": the search moves on (or
+      finishes) within a second or so, keeping the passives found so far.
 - [ ] (Harness, `optimizer_rotation`) A rotation made in the Skill
       rotation window is offered as "Skill rotation DPS", and a search for
       it finds passives. Needs PoB.

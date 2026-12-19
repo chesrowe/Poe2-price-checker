@@ -2150,6 +2150,7 @@ fn ready(app: &App) -> bool {
         Content::Market => app.market.settled(),
         Content::Craft => app.craft.settled(),
         Content::Campaign => app.campaign.settled(),
+        Content::LootFilter => app.loot_filter.settled(),
         Content::Trader => app.trader.settled(),
         Content::Menu => true,
         Content::Sheet => app.sheet.settled(),
@@ -2225,6 +2226,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
             Content::Market => json!({ "kind": "market" }),
             Content::Craft => json!({ "kind": "craft" }),
             Content::Campaign => json!({ "kind": "campaign" }),
+            Content::LootFilter => json!({ "kind": "loot_filter" }),
             Content::Trader => json!({ "kind": "trader" }),
             Content::Menu => json!({ "kind": "menu" }),
             Content::Sheet => json!({ "kind": "sheet" }),
@@ -2342,6 +2344,7 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "panel": panel,
         "craft": app.craft.state(),
         "campaign": app.campaign.state(),
+        "loot_filter": app.loot_filter.state(),
         "trader": app.trader.state(),
         // The menu button's rows: each window, open or not.
         "menu": app.menu_rows().iter().map(|r| json!({

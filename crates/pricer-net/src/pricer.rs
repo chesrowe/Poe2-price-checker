@@ -61,6 +61,20 @@ impl Default for Endpoints {
     }
 }
 
+/// The loot filter's prices, and what they lack.
+#[derive(Debug, Clone)]
+pub struct LootFilterPrices {
+    pub prices: pricer_core::loot_filter::Prices,
+    /// The trade league they are for.
+    pub league: String,
+    /// poe.ninja categories that couldn't be had (their items are left to
+    /// NeverSink this time).
+    pub missing: Vec<String>,
+    /// The Currency overview's rates (our exceptional-base scan converts
+    /// listings' prices with them).
+    pub rates: Rates,
+}
+
 /// What a check found.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "source", rename_all = "lowercase")]
@@ -552,6 +566,66 @@ impl Pricer {
             }
         }
         Ok(prices)
+    }
+
+    /// poe.ninja's prices for the loot filter (`pricer_core::loot_filter`):
+    /// every exchange category and the droppable uniques' overviews, about
+    /// twenty answers, each kept an hour like every poe.ninja answer, under
+    /// its hourly budget (rule 6). The Currency overview is needed (its
+    /// rates convert the rest to exalted); any other category that fails is
+    /// left out and named in the answer, its items then left to NeverSink.
+    pub async fn loot_filter_prices(&self) -> Result<LootFilterPrices, NetError> {
+        let league = self.league().await?;
+        let ninja_league = self
+            .ninja_league(&league)
+            .await?
+            .ok_or(NetError::NoNinjaLeague {
+                league: league.clone(),
+            })?;
+        let currency = self.ninja.exchange(&ninja_league, "Currency").await?.value;
+        let rates = Rates::from_overview(&currency).ok_or_else(|| NetError::Unexpected {
+            service: "poe.ninja",
+            message: "its Currency overview has no rates".into(),
+        })?;
+        let mut missing = Vec::new();
+        let mut exchange = Vec::new();
+        for kind in pricer_core::ninja::EXCHANGE_TYPES
+            .iter()
+            .filter(|k| **k != "Currency")
+        {
+            match self.ninja.exchange(&ninja_league, kind).await {
+                Ok(o) => exchange.push((*kind, o.value)),
+                Err(e) => {
+                    tracing::warn!(error = %e, kind, "loot filter: no prices for a category");
+                    missing.push((*kind).to_owned());
+                }
+            }
+        }
+        let mut uniques = Vec::new();
+        for kind in pricer_core::loot_filter::prices::UNIQUE_TYPES {
+            match self.ninja.uniques(&ninja_league, kind).await {
+                Ok(o) => uniques.push(o.value),
+                Err(e) => {
+                    tracing::warn!(error = %e, kind, "loot filter: no prices for a category");
+                    missing.push((*kind).to_owned());
+                }
+            }
+        }
+        let mut all: Vec<(&str, &pricer_core::ninja::ExchangeOverview)> =
+            vec![("Currency", &currency)];
+        all.extend(exchange.iter().map(|(k, o)| (*k, o)));
+        let uniques: Vec<&pricer_core::ninja::ItemOverview> = uniques.iter().collect();
+        let prices = pricer_core::loot_filter::Prices::from_ninja(&rates, &all, &uniques)
+            .ok_or_else(|| NetError::Unexpected {
+                service: "poe.ninja",
+                message: "no divine or exalted rate in its Currency overview".into(),
+            })?;
+        Ok(LootFilterPrices {
+            prices,
+            league,
+            missing,
+            rates,
+        })
     }
 
     /// The trade search an item would get, every filter as `build` sets it

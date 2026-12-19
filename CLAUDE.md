@@ -13,6 +13,12 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
 
 1. **One keypress, one game action.** The only input sent to the game is one
    Ctrl+Alt+C per hotkey press. No mouse moves, clicks, repeats or retries.
+   One exception, the user's choice on 2026-12-19 (as MrW Overlay does,
+   knowing it is a macro by GGG's rules): with the loot filter's "Reload it
+   in the game" on, a newly written filter is reloaded by pasting
+   `/reloaditemfilter` into the chat (Enter, Ctrl+A, Ctrl+V, Enter) once,
+   right after the next loading screen ends, only with the game in front
+   (`gui/capture.rs` `send_chat_line`, `loot_filter::reload`).
 2. **No client access.** No reading game memory, no injection, no DirectX
    hooks, no modifying game files. (Reading game files, e.g. for icons, is
    allowed: the user dropped that rule on 2026-12-11, and on 2026-12-13
@@ -97,6 +103,12 @@ crates/
     find.rs                            a drop-down's search: which rows match what's typed
     triage.rs                          a rare's first look: trash or worth a search, by tiers
     history.rs                         recent checks, kept between runs
+    loot_filter/                       the loot filter (ported from MrW Overlay, MIT): NeverSink's
+                                       file read (neversink.rs), settings, poe.ninja prices, the
+                                       price rules (rules.rs), looks, the self-check (check.rs),
+                                       exceptional bases' prices (exceptional.rs: MrW's published
+                                       scan read, our own scan's search and sums), the in-game
+                                       reload's timing (reload.rs)
     market.rs                          Market at a glance: tabs, boards, key rates
     alerts.rs                          price-move alerts on favourites
     links.rs                           poe2db and wiki links
@@ -132,6 +144,9 @@ crates/
     cache.rs, http.rs, error.rs        TtlCache, DiskCache, the client, NetError
     pricer.rs                          Pricer: one whole check
     account.rs                         AccountClient: GGG's token and character requests
+    neversink.rs                       NeverSink's filter from GitHub (ETag, kept, 6-hourly)
+    exceptional.rs                     MrW's published exceptional-base scan (a GitHub release,
+                                       listed hourly at most, kept)
     coe.rs                             Craft of Exile's data: fetched at most daily,
                                        kept in the cache (never in the repo)
     pob_copy.rs                        PoB's files from raw.githubusercontent.com, SHA-1 checked
@@ -150,6 +165,9 @@ crates/
     logging.rs                         stderr and the log file; the socket's
                                        trace lines (the session) kept out
     game_log.rs                        `log`: the game's log, shown
+    loot_filter.rs                     the loot filter written to the game's folder; `loot-filter`
+    exceptional_scan.rs                exceptional bases' prices: MrW's or our own slow weekly
+                                       scan (one search a minute), which to use, when to sweep
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
     game_data.rs                       the game's tables -> cache game/data.json, applied
@@ -195,7 +213,8 @@ crates/
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; craft.rs:
                                        the crafting simulator's window; campaign.rs:
-                                       the Campaign window; look.rs:
+                                       the Campaign window; loot_filter.rs: the Loot
+                                       filter window; look.rs:
                                        the game's look (game_look); clip.rs:
                                        the clipboard, every format, kept
                                        and put back around a copy
@@ -206,6 +225,7 @@ crates/
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
+fixtures/neversink/ NeverSink's Strict filter (recorded, MIT, its LICENSE beside it)
 fixtures/pob/     a Path of Building build and a GGG character answer (hand-written),
                   PoB 0.26.0's manifest.xml (recorded)
 docs/             spec.md, manual-checks.md
@@ -301,10 +321,14 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   `POE2_PRICER_NINJA_URL` point `check` at other servers (for tests);
   `POE2_PRICER_COE_URL` points the crafting simulator at a stand-in Craft
   of Exile (`mock_sites.py` serves one at `/coe/`); `POE2_PRICER_GITHUB_URL`
-  points the "Updated to" notice's release notes at a stand-in GitHub API.
+  points the "Updated to" notice's release notes and the loot filter's MrW
+  scan (`/repos/kadircelebi/poe2-filtre-data/...`) at a stand-in GitHub API.
   `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
   raw.githubusercontent.com; `POE2_PRICER_SHARE_URL` points Share at a
-  stand-in pobb.in (`mock_sites.py`'s `/share/`). `POE2_PRICER_CLIENT_LOG` names the game log the campaign tracker follows
+  stand-in pobb.in (`mock_sites.py`'s `/share/`). `POE2_PRICER_NEVERSINK_URL`
+  points the loot filter at a stand-in NeverSink (`/neversink/`), and
+  `POE2_PRICER_FILTER_DIR` writes the filter there instead of the game's
+  folder (harness runs write only there). `POE2_PRICER_CLIENT_LOG` names the game log the campaign tracker follows
   (the harness's `client_log` step appends to it).
 - **Building on Windows** needs the MSVC build tools (Visual Studio Build
   Tools, "Desktop development with C++"): `ring`, the TLS crypto, compiles C.
