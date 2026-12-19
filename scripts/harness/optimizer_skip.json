@@ -1,5 +1,5 @@
 {
-  "about": "Skip in the build optimizer (Ches, 2026-12-19): support gems and passives searched; Skip support gems pressed while gems run (named after the phase it skips) goes on to the passives without stopping, the gems shown struck out as skipped for the rest of the search; then Stop, and the ending banner names what was skipped.",
+  "about": "Skip in the build optimizer (Ches, 2026-12-19): support gems and passives searched; \"Skip passives\" (named after the phase running; passives, as the fixture's gems phase is over too fast to catch) cuts that phase short without stopping the search: passives show struck out as skipped, the search goes on to its next round and finishes by itself, and the ending banner names what was skipped.",
   "needs": [
     "pob"
   ],
@@ -70,37 +70,25 @@
       }
     },
     {
-      "wait_for": "Skip support gems"
-    },
-    {
-      "expect_state": {
-        "path": "/optimizer/phase",
-        "equals": "gems"
-      }
+      "wait_for": "Skip passives"
     },
     {
       "shot": "optimizer-skip-before.png"
     },
     {
       "click": {
-        "label": "Skip support gems",
+        "label": "Skip passives",
         "role": "Button",
         "exact": true
       }
     },
     {
-      "wait_for": "Support gems (skipped)"
-    },
-    {
-      "expect_state": {
-        "path": "/optimizer/running",
-        "equals": true
-      }
+      "wait_for": "Passives (skipped)"
     },
     {
       "expect_state": {
         "path": "/optimizer/skipped/0",
-        "equals": "gems"
+        "equals": "passives"
       }
     },
     {
@@ -110,23 +98,7 @@
       }
     },
     {
-      "wait_for": "Skip passives"
-    },
-    {
-      "expect_state": {
-        "path": "/optimizer/phase",
-        "equals": "passives"
-      }
-    },
-    {
       "shot": "optimizer-skip-after.png"
-    },
-    {
-      "click": {
-        "label": "Stop and keep the best so far",
-        "role": "Button",
-        "exact": true
-      }
     },
     {
       "wait": "ready"
@@ -139,12 +111,24 @@
     },
     {
       "expect_state": {
-        "path": "/optimizer/skipped/0",
-        "equals": "gems"
+        "path": "/optimizer/stopped",
+        "equals": false
       }
     },
     {
-      "expect_text": "Skipped by you: support gems"
+      "expect_state": {
+        "path": "/optimizer/ending",
+        "equals": "Finished"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/skipped/0",
+        "equals": "passives"
+      }
+    },
+    {
+      "expect_text": "Skipped by you: passives"
     },
     {
       "shot": "optimizer-skip-ended.png"
