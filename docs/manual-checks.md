@@ -814,6 +814,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       yet seen in game). The optimizer (PoB-source test
       `the_optimizer_keeps_socketables_to_their_limits`), the Items
       window's socket picker and the crafting simulator keep to it.
+- [ ] The tree window's jewel picker greys out a second Timeless jewel
+      ("Limited to: 1 Historic") and a fourth Grand Spectrum, with the
+      reason on hover (PoB-source test `the_trees_jewels_say_their_limits`;
+      the greying itself not yet in a harness script).
 
 ### The crafting simulator
 

@@ -918,7 +918,19 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                         }
                         for id in &socket.fits {
                             let on = socket.jewel == Some(*id);
-                            if search.row(ui, on, name_of(*id)).is_some_and(|r| r.picked) && !on {
+                            // A jewel past its "Limited to" (another socket
+                            // holds as many already) is greyed out, its
+                            // reason on hover: PoB would switch it off.
+                            let why_not = if on {
+                                None
+                            } else {
+                                alloc.jewel_refused(*node, *id)
+                            };
+                            if search
+                                .row_unless(ui, on, name_of(*id), why_not.as_deref())
+                                .is_some_and(|r| r.picked)
+                                && !on
+                            {
                                 edits.push(TraderAsk::Edit(Change::Wear {
                                     slot: socket.slot.clone(),
                                     id: *id,

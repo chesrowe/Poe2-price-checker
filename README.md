@@ -243,7 +243,9 @@ can't be worn at all), and some share a limit ("1 Ancient Augment"); the
 list is Path of Building's (`data/pob/augment_limits.json`). The build
 optimizer, the Items window's socket picker and the crafting simulator
 keep to the same limits: one already worn elsewhere is greyed out, with
-the reason on hover. Those rune lines' filters start off, since the same socketables can be
+the reason on hover. The tree window's jewel picker does the same for
+jewels "Limited to" a number (Grand Spectrum's 3; every Timeless jewel
+sharing "1 Historic"), which Path of Building would switch off. Those rune lines' filters start off, since the same socketables can be
 bought and socketed into any listing, and a weapon's physical DPS minimum
 leaves out their "increased Physical Damage" (a listing without them
 lacks it); a rune line no socketable explains is
