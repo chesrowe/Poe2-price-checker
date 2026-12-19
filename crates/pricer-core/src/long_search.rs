@@ -1,0 +1,604 @@
+//! The long search: the build optimizer left running for days (Ches,
+//! 2026-12-19: "I could leave it running for days ... there might be some
+//! secret combination out there that is perfect for us").
+//!
+//! The search itself runs in PoB's helper (driver.lua's `long_search`):
+//! the greedy optimizer's answer first (the "seed"), then every
+//! combination of unique jewellery, every two and three uniques in
+//! different slots, then simulated annealing for as long as it's let run.
+//! Each helper ("worker") reports finds and, every few seconds, where it
+//! stands (its cursor). This module is what the app keeps of all that, on
+//! disk between runs: the best ten builds found (distinct ones), the tally
+//! of each find that beat the best before it (Ches asked for "a tally of
+//! each combination that it found that beat the last"), and each
+//! worker's cursor, for a resume. Pure: the app reads and writes the file
+//! (`pricer-app`'s `long_search.rs`).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::optimize::{Move, Numbers, OptimizeRequest};
+
+/// How many distinct finds are kept (the window and `--status` show them).
+pub const TOP: usize = 10;
+
+/// What the file's layout is; a file of another version is started again.
+pub const VERSION: u32 = 1;
+
+/// A combination of uniques: slot name (PoB's) -> unique name (PoB's
+/// full name, "Seed of Cataclysm, Lazuli Ring").
+pub type Combo = BTreeMap<String, String>;
+
+/// One polished try a worker reported: its combination, and the whole
+/// plan that makes it (the seed's changes, the combination's uniques,
+/// and what was polished around them), as the greedy's answer has it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Find {
+    #[serde(default)]
+    pub combo: Combo,
+    /// The stage that found it: `seed`, `rescore`, `jewelry`, `pairs`,
+    /// `triples` or `explore`.
+    #[serde(default)]
+    pub stage: String,
+    /// The goal's score (as the greedy's `score_after`: the goal, plus a
+    /// tie-break by damage for a stat that may be nothing).
+    pub score: f64,
+    #[serde(default)]
+    pub worker: u32,
+    #[serde(default)]
+    pub after: Option<Numbers>,
+    #[serde(default)]
+    pub moves: Vec<Move>,
+    /// The worker's calculations when it found this (its own count).
+    #[serde(default)]
+    pub tried: u64,
+    #[serde(default)]
+    pub tree_alloc: Vec<u32>,
+    #[serde(default)]
+    pub tree_chosen: BTreeMap<String, String>,
+    /// When it was found (Unix seconds; the app sets it).
+    #[serde(default)]
+    pub found_at: u64,
+}
+
+impl Find {
+    /// What makes two finds the same build, for the top ten: the items
+    /// its plan puts in (uniques, crafted rares, jewels, flasks), not its
+    /// gems or passives. Two tries with the same uniques that polished to
+    /// different supports are one find (the better kept): ten variations
+    /// of one combination would hide the other nine combinations.
+    pub fn key(&self) -> String {
+        let mut items: Vec<String> = self
+            .moves
+            .iter()
+            .filter(|m| matches!(m.kind.as_str(), "item" | "rare" | "jewel" | "flask"))
+            .map(|m| m.text.clone())
+            .collect();
+        items.sort();
+        items.join("; ")
+    }
+
+    /// As the optimizer's answer, for its edits ([`OptimizeInfo::changes`]:
+    /// the tree as one change, then the rest in order).
+    pub fn info(&self) -> crate::optimize::OptimizeInfo {
+        crate::optimize::OptimizeInfo {
+            moves: self.moves.clone(),
+            tree_alloc: self.tree_alloc.clone(),
+            tree_chosen: self.tree_chosen.clone(),
+            after: self.after.clone(),
+            ..Default::default()
+        }
+    }
+
+    /// The items its plan puts in, for a line of the tally.
+    pub fn items(&self) -> Vec<String> {
+        self.moves
+            .iter()
+            .filter(|m| matches!(m.kind.as_str(), "item" | "rare" | "jewel" | "flask"))
+            .map(|m| m.text.clone())
+            .collect()
+    }
+}
+
+/// A line of the tally: a find that beat every find before it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TallyEntry {
+    /// Unix seconds.
+    pub at: u64,
+    /// Seconds searched by then (all runs, as `LongState::seconds`).
+    #[serde(default)]
+    pub seconds: f64,
+    pub stage: String,
+    pub score: f64,
+    /// Its items (as [`Find::items`]).
+    #[serde(default)]
+    pub items: Vec<String>,
+    /// Why it's here when it isn't a find: a change of build said in the
+    /// tally ("The build changed: finds tried again on it").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Where the search is, as the app last heard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    #[default]
+    Running,
+    /// Held while the game is in front.
+    Paused,
+    Stopped,
+    /// The helper ended with an error (said in `LongState::error`).
+    Failed,
+}
+
+/// What a worker said of where it stands (driver.lua's `cursor()`), kept
+/// as it came (the helper reads it back on a resume) with the bits the
+/// app shows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorkerState {
+    /// The helper's own cursor, given back on a resume.
+    #[serde(default)]
+    pub cursor: serde_json::Value,
+    /// Calculations this worker ran, every run added.
+    #[serde(default)]
+    pub tried: u64,
+}
+
+impl WorkerState {
+    /// What it's doing now: `seed`, `rescore`, `jewelry`, `pairs`,
+    /// `triples` or `explore`.
+    pub fn doing(&self) -> &str {
+        self.cursor["doing"].as_str().unwrap_or("seed")
+    }
+
+    /// Combinations of its stage (of the current size) it has looked at,
+    /// and how many there are for it (none while exploring: that never
+    /// ends).
+    pub fn progress(&self) -> Option<(u64, u64)> {
+        let total = self.cursor["total"].as_u64()?;
+        Some((self.cursor["done"].as_u64().unwrap_or(0), total))
+    }
+}
+
+/// Everything kept of one long search: its file in the app's cache.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LongState {
+    #[serde(default)]
+    pub version: u32,
+    /// The build file searched.
+    #[serde(default)]
+    pub build: String,
+    /// A hash of the build file's text when the search last started: a
+    /// change means the finds are for an older build (they're tried again).
+    #[serde(default)]
+    pub build_hash: String,
+    /// What was asked (goal, slots and budgets, what may change), so a
+    /// resume asks the same; the prices are fetched afresh each run.
+    #[serde(default)]
+    pub ask: OptimizeRequest,
+    /// The goal's label, for showing ("Poison DPS").
+    #[serde(default)]
+    pub goal_label: String,
+    /// The build's numbers before any change.
+    #[serde(default)]
+    pub before: Option<Numbers>,
+    /// The greedy optimizer's answer (the seed) of the latest run.
+    #[serde(default)]
+    pub seed: Option<Find>,
+    /// The best ten distinct finds, best first.
+    #[serde(default)]
+    pub top: Vec<Find>,
+    #[serde(default)]
+    pub tally: Vec<TallyEntry>,
+    /// Each worker's state, by its number.
+    #[serde(default)]
+    pub workers: BTreeMap<u32, WorkerState>,
+    /// When it was first started (Unix seconds).
+    #[serde(default)]
+    pub started: u64,
+    /// Seconds spent searching, every run added (not time stopped).
+    #[serde(default)]
+    pub seconds: f64,
+    #[serde(default)]
+    pub status: Status,
+    #[serde(default)]
+    pub error: Option<String>,
+    /// When the app last heard from a worker (Unix seconds): a running
+    /// status with an old heartbeat is a search whose program was ended
+    /// (closed, the PC restarted).
+    #[serde(default)]
+    pub heartbeat: u64,
+    /// Its process, while running (the window's Stop needs no more than
+    /// the stop file; this is shown).
+    #[serde(default)]
+    pub pid: Option<u32>,
+    /// PoB's count of the build's passive points not spent and spent, as
+    /// the search last had it: points asked as "all of them" follow the
+    /// build's new count when it changes (a level up), also across a stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<[u32; 2]>,
+}
+
+/// How long without a word before a running search counts as ended.
+pub const HEARTBEAT_STALE: u64 = 120;
+
+impl LongState {
+    pub fn new(build: String, build_hash: String, ask: OptimizeRequest, now: u64) -> LongState {
+        LongState {
+            version: VERSION,
+            build,
+            build_hash,
+            ask,
+            started: now,
+            heartbeat: now,
+            ..LongState::default()
+        }
+    }
+
+    /// The best score found (none yet: nothing found).
+    pub fn best(&self) -> Option<f64> {
+        self.top.first().map(|f| f.score)
+    }
+
+    /// Whether the process searching is alive, as far as the file says.
+    pub fn alive(&self, now: u64) -> bool {
+        matches!(self.status, Status::Running | Status::Paused)
+            && now.saturating_sub(self.heartbeat) <= HEARTBEAT_STALE
+    }
+
+    /// Calculations all workers ran, every run added.
+    pub fn tried(&self) -> u64 {
+        self.workers.values().map(|w| w.tried).sum()
+    }
+
+    /// A worker's find, kept if it's among the best ten distinct builds
+    /// (a find of a build kept already replaces it only when better), and
+    /// added to the tally when it beats every find before it. True when
+    /// it's a new best. The seed is kept apart (it's what finds are
+    /// measured against) and goes in the tally as its first line.
+    pub fn add_find(&mut self, mut find: Find, now: u64) -> bool {
+        find.found_at = now;
+        if find.stage == "seed" {
+            // Each run's seed is the same greedy answer (unless the build
+            // or the prices changed): one tally line, the first time.
+            let first = self.seed.is_none();
+            self.seed = Some(find.clone());
+            if first && self.tally.is_empty() {
+                self.push_tally(&find, now);
+            }
+            return false;
+        }
+        // Only what beats the optimizer's own answer is a find: the rest
+        // (a combination that does less) would fill the list with builds
+        // nobody wants (the first run on the fixture showed six of ten
+        // below the seed).
+        if self
+            .seed
+            .as_ref()
+            .is_some_and(|s| find.score <= s.score + tie(s.score))
+        {
+            return false;
+        }
+        let new_best = self.best().is_none_or(|b| find.score > b + tie(b));
+        let key = find.key();
+        if let Some(at) = self.top.iter().position(|f| f.key() == key) {
+            if self.top[at].score >= find.score {
+                return false;
+            }
+            self.top.remove(at);
+        }
+        if self.top.len() >= TOP && self.top.last().is_some_and(|f| f.score >= find.score) {
+            return false;
+        }
+        if new_best {
+            self.push_tally(&find, now);
+        }
+        let at = self
+            .top
+            .iter()
+            .position(|f| f.score < find.score)
+            .unwrap_or(self.top.len());
+        self.top.insert(at, find);
+        self.top.truncate(TOP);
+        new_best
+    }
+
+    fn push_tally(&mut self, find: &Find, now: u64) {
+        self.tally.push(TallyEntry {
+            at: now,
+            seconds: self.seconds,
+            stage: find.stage.clone(),
+            score: find.score,
+            items: find.items(),
+            note: None,
+        });
+    }
+
+    /// The build changed since the finds were made (Ches levels up, takes
+    /// passives, unlocks sockets while it runs, and the app imports the
+    /// character): the finds are kept aside to be tried again on it (their
+    /// combinations, returned), the best starts again, and the tally says
+    /// so (its history stays: what beat what, then). The workers' places
+    /// in the stages are kept: the helper starts a stage again only if its
+    /// list of uniques changed (a level that unlocks one, a slot worn
+    /// with another), so a week of level-ups doesn't keep sending the
+    /// search back to the start. What a cursor holds of the old build's
+    /// scores (the best, the annealing's score) goes: they'd be measured
+    /// against a build that's gone.
+    pub fn build_changed(&mut self, hash: String, now: u64) -> Vec<Combo> {
+        let combos: Vec<Combo> = self
+            .top
+            .iter()
+            .map(|f| f.combo.clone())
+            .filter(|c| !c.is_empty())
+            .collect();
+        self.top.clear();
+        self.seed = None;
+        for w in self.workers.values_mut() {
+            if let Some(c) = w.cursor.as_object_mut() {
+                c.remove("best");
+                c.remove("best_combo");
+                c.remove("seed_score");
+                if let Some(a) = c.get_mut("anneal").and_then(|a| a.as_object_mut()) {
+                    a.remove("score");
+                }
+            }
+        }
+        self.build_hash = hash;
+        self.tally.push(TallyEntry {
+            at: now,
+            seconds: self.seconds,
+            stage: String::new(),
+            score: 0.0,
+            items: Vec::new(),
+            note: Some("The build changed: the finds are tried again on it".into()),
+        });
+        combos
+    }
+
+    /// Each find's gain over the seed, as a share ("+12.3%"; none
+    /// without a seed or with a seed of nothing).
+    pub fn gain_text(&self, score: f64) -> Option<String> {
+        let seed = self.seed.as_ref()?.score;
+        if seed.abs() < 1e-12 {
+            return None;
+        }
+        Some(format!("{:+.1}%", (score / seed - 1.0) * 100.0))
+    }
+}
+
+/// What of a build's file says which build it is, for telling a changed
+/// build: its text without what PoB or an import rewrites while the
+/// character stays the same (PoB's sidebar numbers, `<PlayerStat>`, saved
+/// with each save; the import's `<Import>` line; the notes). The app
+/// imports the character every 15 minutes by default, and a search that
+/// started over on every import would never get past its first stage.
+pub fn build_fingerprint(xml: &str) -> String {
+    let mut out = String::with_capacity(xml.len());
+    let mut in_notes = false;
+    for line in xml.lines() {
+        let t = line.trim_start();
+        if in_notes {
+            if t.contains("</Notes>") {
+                in_notes = false;
+            }
+            continue;
+        }
+        if t.starts_with("<Notes") {
+            in_notes = !t.contains("</Notes>") && !t.ends_with("/>");
+            continue;
+        }
+        if t.starts_with("<PlayerStat") || t.starts_with("<Import") {
+            continue;
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// A difference too small to call better (as driver.lua's `better`).
+fn tie(score: f64) -> f64 {
+    1e-9 * score.abs().max(1.0)
+}
+
+/// What's asked of a worker, sent as the request's `long` (driver.lua).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LongAsk {
+    pub worker: u32,
+    pub workers: u32,
+    /// Its cursor from the last run (none: from the start).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<serde_json::Value>,
+    /// Combinations to try first (the finds of a build that changed).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rescore: Vec<Combo>,
+    /// CPU seconds between its ticks (none: the driver's 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_seconds: Option<f64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pob::Change;
+
+    fn item_move(text: &str) -> Move {
+        Move {
+            kind: "item".into(),
+            text: text.into(),
+            change: Change::Dealloc { node: 1 },
+            gain: "+1%".into(),
+            score_after: 0.0,
+            price: None,
+            wanted: false,
+            rare: None,
+            trade_ref: None,
+            listing: None,
+        }
+    }
+
+    fn find(stage: &str, score: f64, items: &[&str]) -> Find {
+        Find {
+            combo: items
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (format!("Slot {i}"), (*n).to_owned()))
+                .collect(),
+            stage: stage.into(),
+            score,
+            worker: 0,
+            after: None,
+            moves: items.iter().map(|t| item_move(t)).collect(),
+            tried: 0,
+            tree_alloc: Vec::new(),
+            tree_chosen: BTreeMap::new(),
+            found_at: 0,
+        }
+    }
+
+    fn state() -> LongState {
+        LongState::new("b.xml".into(), "h".into(), OptimizeRequest::default(), 100)
+    }
+
+    /// The seed is kept apart, as the tally's first line; a find beating
+    /// it is a new best, one that doesn't beat the best is kept in the top
+    /// but not in the tally, and one below the seed isn't kept.
+    #[test]
+    fn the_seed_starts_the_tally_and_only_new_bests_join_it() {
+        let mut s = state();
+        assert!(!s.add_find(find("seed", 100.0, &["A in Ring 1"]), 1));
+        assert_eq!(s.tally.len(), 1);
+        assert!(s.top.is_empty());
+        // Worse than the seed: not kept at all.
+        assert!(!s.add_find(find("pairs", 90.0, &["B in Helmet"]), 2));
+        assert_eq!(s.tally.len(), 1);
+        assert!(s.top.is_empty());
+        assert!(s.add_find(find("pairs", 120.0, &["C in Gloves"]), 3));
+        assert!(!s.add_find(find("pairs", 110.0, &["D in Boots"]), 4));
+        assert!(s.add_find(find("explore", 130.0, &["E in Belt"]), 5));
+        let scores: Vec<f64> = s.tally.iter().map(|t| t.score).collect();
+        assert_eq!(scores, vec![100.0, 120.0, 130.0]);
+        assert_eq!(s.tally[2].items, vec!["E in Belt".to_owned()]);
+        assert_eq!(s.best(), Some(130.0));
+        assert_eq!(s.gain_text(130.0).as_deref(), Some("+30.0%"));
+        // A second run's seed (the same answer) adds no line.
+        s.add_find(find("seed", 100.0, &["A in Ring 1"]), 6);
+        assert_eq!(s.tally.len(), 3);
+    }
+
+    /// Ten at most, best first, one per set of items (the better kept).
+    #[test]
+    fn the_top_keeps_ten_distinct_finds_best_first() {
+        let mut s = state();
+        for i in 0..15 {
+            s.add_find(
+                find("pairs", f64::from(i), &[&format!("U{i} in Helmet")]),
+                1,
+            );
+        }
+        assert_eq!(s.top.len(), TOP);
+        assert_eq!(s.top[0].score, 14.0);
+        assert_eq!(s.top[9].score, 5.0);
+        // The same items again, worse: ignored; better: replaces.
+        assert!(!s.add_find(find("explore", 13.5, &["U14 in Helmet"]), 2));
+        assert_eq!(s.top[0].score, 14.0);
+        s.add_find(find("explore", 20.0, &["U6 in Helmet"]), 2);
+        assert_eq!(s.top[0].score, 20.0);
+        assert_eq!(
+            s.top.iter().filter(|f| f.key() == "U6 in Helmet").count(),
+            1
+        );
+        assert_eq!(s.top.len(), TOP);
+        // Below the tenth: not kept.
+        assert!(!s.add_find(find("pairs", 1.0, &["Z in Boots"]), 3));
+        assert!(s.top.iter().all(|f| f.key() != "Z in Boots"));
+    }
+
+    /// A changed build: the finds' combinations come back to be tried
+    /// again, the tally keeps its history with a note, the workers keep
+    /// their places.
+    #[test]
+    fn a_changed_build_sends_the_finds_back_to_be_tried() {
+        let mut s = state();
+        s.add_find(find("seed", 100.0, &[]), 1);
+        s.add_find(find("pairs", 120.0, &["C in Gloves"]), 2);
+        s.workers.insert(
+            0,
+            WorkerState {
+                cursor: serde_json::json!({
+                    "stage": "triples", "counter": 40, "best": 120.0,
+                    "best_combo": {"Gloves": "C"}, "anneal": {"score": 3.0, "temp": 0.01},
+                }),
+                tried: 9,
+            },
+        );
+        let combos = s.build_changed("h2".into(), 3);
+        assert_eq!(combos.len(), 1);
+        assert!(s.top.is_empty() && s.seed.is_none());
+        // Its place kept, the old build's scores gone.
+        let c = &s.workers[&0].cursor;
+        assert_eq!(c["stage"], "triples");
+        assert_eq!(c["counter"], 40);
+        assert!(c.get("best").is_none() && c.get("best_combo").is_none());
+        assert!(c["anneal"].get("score").is_none());
+        assert_eq!(c["anneal"]["temp"], 0.01);
+        assert_eq!(s.tally.len(), 3);
+        assert!(s.tally[2].note.is_some());
+        assert_eq!(s.build_hash, "h2");
+    }
+
+    /// A save that only rewrites PoB's sidebar numbers, the import's line
+    /// or the notes is the same build; a level or a passive isn't.
+    #[test]
+    fn a_resave_is_the_same_build_a_level_up_isnt() {
+        let xml = "<PathOfBuilding2>\n\t<Build level=\"45\">\n\t\t<PlayerStat stat=\"Life\" value=\"1\"/>\n\t</Build>\n\t<Import lastCharacterHash=\"a\"/>\n\t<Notes>\nhi\n\t</Notes>\n\t<Spec nodes=\"1,2\"/>\n</PathOfBuilding2>\n";
+        let resaved = xml
+            .replace("value=\"1\"", "value=\"2\"")
+            .replace("lastCharacterHash=\"a\"", "lastCharacterHash=\"b\"")
+            .replace("hi", "notes");
+        assert_eq!(build_fingerprint(xml), build_fingerprint(&resaved));
+        let levelled = xml.replace("level=\"45\"", "level=\"46\"");
+        assert_ne!(build_fingerprint(xml), build_fingerprint(&levelled));
+        let passive = xml.replace("1,2", "1,2,3");
+        assert_ne!(build_fingerprint(xml), build_fingerprint(&passive));
+    }
+
+    /// Kept on disk and read back the same; a running search with an old
+    /// heartbeat isn't alive.
+    #[test]
+    fn it_reads_back_as_written() {
+        let mut s = state();
+        s.add_find(find("seed", 100.0, &[]), 1);
+        s.add_find(find("jewelry", 110.0, &["A in Ring 1", "B in Amulet"]), 2);
+        s.workers.insert(
+            1,
+            WorkerState {
+                cursor: serde_json::json!({ "doing": "pairs", "done": 7, "total": 70 }),
+                tried: 5,
+            },
+        );
+        let text = serde_json::to_string(&s).unwrap();
+        let back: LongState = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(back.workers[&1].doing(), "pairs");
+        assert_eq!(back.workers[&1].progress(), Some((7, 70)));
+        assert!(back.alive(100 + HEARTBEAT_STALE));
+        assert!(!back.alive(101 + HEARTBEAT_STALE));
+    }
+
+    /// The helper's find, as driver.lua writes it, reads.
+    #[test]
+    fn a_find_from_the_helper_reads() {
+        let line = r#"{"combo":{"Ring 1":"Andvarius, Gold Ring"},"stage":"jewelry","score":12.5,
+            "worker":0,"after":{"score":12.5},"moves":[],"tried":40,"tree_alloc":[1,2],
+            "tree_chosen":{}}"#;
+        // tree_alloc_facts marks `chosen` an object, so an empty one comes
+        // as {} (dkjson writes an unmarked empty table as []).
+        let f: Find = serde_json::from_str(line).unwrap();
+        assert_eq!(f.combo["Ring 1"], "Andvarius, Gold Ring");
+        assert_eq!(f.tree_alloc, vec![1, 2]);
+    }
+}

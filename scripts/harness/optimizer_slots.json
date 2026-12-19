@@ -1,5 +1,5 @@
 {
-  "about": "The set-up's inventory (Ches, 2026-12-19): pick the slots the optimizer may change and each one's budget on the game's inventory. A slot clicked shows its settings; Gloves unticked reads Off and the search puts nothing in them; a budget set on the Helmet is kept and goes to the search; Up to this each and Any price set every slot at once. Uniques alone on the fixture build.",
+  "about": "The set-up's inventory (Ches, 2026-12-19): pick the slots the optimizer may change and each one's budget on the game's inventory. A slot clicked shows its settings; Gloves unticked reads Off and the search puts nothing in them; a budget set on the Helmet is kept and goes to the search; Up to this each and Any price set every slot at once; a weapon slot locks to kinds (Only these: Bow), any kind, or back to the kind worn. Uniques alone on the fixture build.",
   "needs": [
     "pob"
   ],
@@ -30,6 +30,16 @@
     {"shot": "optimizer-slots-every.png"},
     {"click": {"label": "Any price", "role": "Button", "exact": true}},
     {"expect_state": {"path": "/optimizer/slot_budgets/Belt", "exists": false}},
+    {"click": {"label": "Weapon 1", "role": "Button", "exact": true}},
+    {"click": {"label": "Only these:", "exact": true}},
+    {"click": {"label": "Bow", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/slot_kinds/Weapon 1/0", "equals": "Bow"}},
+    {"wait_ms": 500},
+    {"shot": "optimizer-slots-kinds.png"},
+    {"click": {"label": "Any kind", "exact": true}},
+    {"expect_state": {"path": "/optimizer/slot_kinds/Weapon 1/0", "equals": "any"}},
+    {"click": {"label": "The kind worn", "exact": true}},
+    {"expect_state": {"path": "/optimizer/slot_kinds/Weapon 1", "exists": false}},
     {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
     {"wait": "ready"},
     {"expect_state": {"path": "/optimizer/moves/0/kind", "equals": "item"}},

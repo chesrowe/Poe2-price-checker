@@ -234,6 +234,9 @@ const KEEP_PRINTED: usize = 6;
 /// Don't open a console window for the helper.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// The long search's helpers: below every normal program (the game).
+#[cfg(windows)]
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
 /// A running helper.
 pub struct Calc {
@@ -263,6 +266,14 @@ impl Calc {
     /// Starts the helper with the PoB install at `pob_dir`, PoB's settings
     /// kept in `calc_dir`, and waits until PoB has started.
     pub fn start(pob_dir: &Path, calc_dir: &Path) -> Result<Calc> {
+        Calc::start_with(pob_dir, calc_dir, false)
+    }
+
+    /// [`Calc::start`], the helper at a lower priority than everything
+    /// else when `low` (Windows' "below normal"): the long search's
+    /// workers run for days beside the game, and must leave it the CPU
+    /// whenever it wants it.
+    pub fn start_with(pob_dir: &Path, calc_dir: &Path, low: bool) -> Result<Calc> {
         std::fs::create_dir_all(calc_dir)
             .with_context(|| format!("creating {}", calc_dir.display()))?;
         let calc_dir = std::fs::canonicalize(calc_dir).unwrap_or_else(|_| calc_dir.to_owned());
@@ -280,7 +291,13 @@ impl Calc {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         #[cfg(windows)]
-        command.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(if low {
+            CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        } else {
+            CREATE_NO_WINDOW
+        });
+        #[cfg(not(windows))]
+        let _ = low;
         let mut child = command
             .spawn()
             .context("starting the Path of Building helper")?;
@@ -1095,7 +1112,35 @@ impl Calc {
         ask: &pricer_core::optimize::OptimizeRequest,
         main: Option<SkillAt>,
         progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
+        trade: Option<&mut RareSearch<'_>>,
+    ) -> Result<pricer_core::optimize::OptimizeInfo> {
+        self.optimize_inner(ask, main, progress, trade, None)
+    }
+
+    /// The long search (driver.lua's `long_search`): the optimizer's
+    /// search, then combinations of uniques around its answer for as long
+    /// as `hook` answers true to each tick. Finds and ticks go to `hook`
+    /// (a find's answer is ignored). No rares are bought: the long search
+    /// crafts them. The answer at the end is the seed's (the greedy's).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn optimize_long(
+        &mut self,
+        ask: &pricer_core::optimize::OptimizeRequest,
+        main: Option<SkillAt>,
+        long: &pricer_core::long_search::LongAsk,
+        progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
+        hook: &mut LongHook<'_>,
+    ) -> Result<pricer_core::optimize::OptimizeInfo> {
+        self.optimize_inner(ask, main, progress, None, Some((long, hook)))
+    }
+
+    fn optimize_inner(
+        &mut self,
+        ask: &pricer_core::optimize::OptimizeRequest,
+        main: Option<SkillAt>,
+        progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
         mut trade: Option<&mut RareSearch<'_>>,
+        mut long: Option<(&pricer_core::long_search::LongAsk, &mut LongHook<'_>)>,
     ) -> Result<pricer_core::optimize::OptimizeInfo> {
         // Every listing the helper was given, by the ref it knows it by:
         // the helper sees only an item's text; the move it picks says
@@ -1137,6 +1182,9 @@ impl Calc {
             let played = rotation.played_with(&build);
             request["rotation_steps"] = json!(steps);
             rotating = Some((rotation.clone(), played, steps));
+        }
+        if let Some((ask, _)) = &long {
+            request["long"] = json!(ask);
         }
         let mut line = request.to_string();
         line.push('\n');
@@ -1185,6 +1233,41 @@ impl Calc {
                     .write_all(back.as_bytes())
                     .and_then(|()| self.stdin.flush())
                     .context("the helper isn't listening")?;
+                continue;
+            }
+            // The long search's tick: where a worker stands; it waits for
+            // a line saying whether to go on (held back while paused).
+            if v["long_tick"].as_bool() == Some(true) {
+                let go = match long.as_mut() {
+                    Some((_, hook)) => hook(LongEvent::Tick {
+                        cursor: v["cursor"].clone(),
+                        tried: v["tried"].as_u64().unwrap_or(0),
+                    }),
+                    None => false,
+                };
+                let mut back = if go {
+                    json!({ "go": true })
+                } else {
+                    json!({ "stop": true })
+                }
+                .to_string();
+                back.push('\n');
+                self.stdin
+                    .write_all(back.as_bytes())
+                    .and_then(|()| self.stdin.flush())
+                    .context("the helper isn't listening")?;
+                continue;
+            }
+            // A long search's find: nothing goes back.
+            if v["long_find"].as_bool() == Some(true) {
+                if let Some((_, hook)) = long.as_mut() {
+                    match serde_json::from_value(v["find"].clone()) {
+                        Ok(find) => {
+                            hook(LongEvent::Find(Box::new(find)));
+                        }
+                        Err(e) => tracing::warn!(error = %e, "a long search's find didn't read"),
+                    }
+                }
                 continue;
             }
             let mut info: pricer_core::optimize::OptimizeInfo =
@@ -1411,6 +1494,13 @@ fn plan_file(calc_dir: &Path, path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let key = pricer_net::account::character_hash(&path.to_string_lossy());
     calc_dir.join("plans").join(format!("{key}.xml"))
+}
+
+/// The plan kept for the build at `path` in `calc_dir`, as PoB wrote it
+/// (none: no plan). The long search counts it as part of the build: its
+/// helper loads it with the build.
+pub fn plan_text(calc_dir: &Path, path: &Path) -> Option<String> {
+    std::fs::read_to_string(plan_file(calc_dir, path)).ok()
 }
 
 /// Whether the build at `path` has a plan kept in `calc_dir`.
@@ -1814,6 +1904,19 @@ fn rare_listings(
         Err(e) => json!({ "ok": false, "error": e.message, "again": e.again }),
     }
 }
+
+/// What a long search's worker says (see [`Calc::optimize_long`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum LongEvent {
+    /// Where it stands, every few seconds: its cursor (given back on a
+    /// resume) and the calculations it ran this run.
+    Tick { cursor: Value, tried: u64 },
+    /// A polished try among its best ten, or its seed.
+    Find(Box<pricer_core::long_search::Find>),
+}
+
+/// The long search's hook: told each event; for a tick, true goes on.
+pub type LongHook<'a> = dyn FnMut(LongEvent) -> bool + 'a;
 
 pub struct OptimizeRun {
     pub events: Receiver<OptimizeEvent>,
@@ -2725,6 +2828,188 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The long search on a clone of PoB's source: it reports its seed
+    /// first, then finds better than nothing from its stages, ticks with a
+    /// cursor, stops when told, and leaves the build as it was. Given its
+    /// cursor back, it goes on from there (not from the start).
+    #[test]
+    #[ignore]
+    fn the_long_search_on_a_copy_of_pobs_source() {
+        use pricer_core::long_search::LongAsk;
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let before = calc.load(&build).unwrap().clone();
+        // Quick: passives and rares are what make a polish slow.
+        let ask = OptimizeRequest {
+            passives: false,
+            rares: false,
+            ..OptimizeRequest::default()
+        };
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        let mut finds = Vec::new();
+        let mut cursors: Vec<Value> = Vec::new();
+        let started = std::time::Instant::now();
+        calc.optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            LongEvent::Find(f) => {
+                println!("find: {} {} {:?}", f.stage, f.score, f.combo);
+                finds.push(*f);
+                true
+            }
+            LongEvent::Tick { cursor, tried } => {
+                println!("tick: {tried} {cursor}");
+                cursors.push(cursor);
+                // Until it has polished something past the jewellery's
+                // first batch, or a while has gone.
+                finds.iter().filter(|f| f.stage != "seed").count() < 2
+                    && started.elapsed() < Duration::from_secs(600)
+            }
+        })
+        .unwrap();
+        assert_eq!(finds[0].stage, "seed", "{finds:?}");
+        assert!(finds[0].combo.is_empty());
+        assert!(
+            finds.iter().any(|f| f.stage != "seed"),
+            "nothing past the seed"
+        );
+        for f in &finds[1..] {
+            assert!(!f.combo.is_empty());
+            // Its plan puts the combination in.
+            for (slot, unique) in &f.combo {
+                assert!(
+                    f.moves.iter().any(|m| matches!(&m.change,
+                        pricer_core::pob::Change::AddItem { slot: Some(s), .. } if s == slot)
+                        && m.text.starts_with(unique.split(',').next().unwrap())),
+                    "{slot} {unique}: {:#?}",
+                    f.moves
+                );
+            }
+        }
+        let last = cursors.last().unwrap().clone();
+        assert_ne!(last["doing"], "seed", "{last}");
+        // Left as it was.
+        assert_eq!(calc.optimize_facts(None).unwrap().build.dps, before.dps);
+        // A find's plan, put in as edits, gives its numbers.
+        let best = finds[1..]
+            .iter()
+            .max_by(|a, b| a.score.total_cmp(&b.score))
+            .unwrap();
+        let mut edited = None;
+        for m in &best.moves {
+            edited = Some(calc.edit(&m.change, None).unwrap());
+        }
+        let planned = edited.unwrap().build.dps.unwrap();
+        let said = best.after.as_ref().unwrap().dps.unwrap();
+        assert!((planned - said).abs() < 1e-6 * said, "{planned} vs {said}");
+        drop(calc);
+        // Resumed: the first tick after the seed is where it stopped.
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        let resumed = LongAsk {
+            resume: Some(last.clone()),
+            ..long
+        };
+        let mut first = None;
+        calc.optimize_long(&ask, None, &resumed, &mut |_| {}, &mut |e| match e {
+            LongEvent::Tick { cursor, .. } if cursor["doing"] != "seed" => {
+                first = Some(cursor);
+                false
+            }
+            _ => true,
+        })
+        .unwrap();
+        let first = first.unwrap();
+        println!("resumed at {first}");
+        assert_eq!(first["stage"], last["stage"]);
+        assert!(
+            first["counter"].as_u64() >= last["counter"].as_u64(),
+            "{first} vs {last}"
+        );
+    }
+
+    /// The long search aiming at the skill rotation's DPS (Ches asked to
+    /// search "poison DPS over my skill rotation"): its seed is the
+    /// rotation's number, a find beats it, and the optimizer window's own
+    /// Stop (optimize.stop) doesn't end it: only its tick's answer does.
+    #[test]
+    #[ignore]
+    fn the_long_search_aims_at_the_skill_rotation() {
+        use pricer_core::long_search::LongAsk;
+        use pricer_core::optimize::{OptimizeRequest, ROTATION_GOAL};
+        use pricer_core::rotation::{Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let rotation = Rotation {
+            steps: vec![
+                Step::new("High Velocity Rounds"),
+                Step::new("Fragmentation Rounds"),
+            ],
+            ..Rotation::default()
+        };
+        let base_dps = calc
+            .work_rotation(&b, &rotation, None)
+            .unwrap()
+            .result
+            .unwrap()
+            .dps;
+        let ask = OptimizeRequest {
+            goal: ROTATION_GOAL.into(),
+            passives: false,
+            rares: false,
+            gems: false,
+            rotation: Some(rotation),
+            ..OptimizeRequest::default()
+        };
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        // The window's Stop, pressed: a long search goes on regardless.
+        std::fs::write(stop_file(&calc.calc_dir), "stop").unwrap();
+        let mut finds = Vec::new();
+        let started = std::time::Instant::now();
+        let info = calc
+            .optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+                LongEvent::Find(f) => {
+                    println!("find: {} {} {:?}", f.stage, f.score, f.combo);
+                    finds.push(*f);
+                    true
+                }
+                LongEvent::Tick { .. } => {
+                    finds.iter().filter(|f| f.stage != "seed").count() < 1
+                        && started.elapsed() < Duration::from_secs(900)
+                }
+            })
+            .unwrap();
+        assert!(info.stopped, "{:?}", info.notes);
+        let seed = &finds[0];
+        assert_eq!(seed.stage, "seed");
+        // The seed is at least the rotation as it is (it can only gain).
+        assert!(
+            seed.score >= base_dps * (1.0 - 1e-3),
+            "{} vs {base_dps}",
+            seed.score
+        );
+        let found = finds.iter().find(|f| f.stage != "seed").expect("no find");
+        assert!(found.score > 0.0 && !found.combo.is_empty(), "{found:?}");
     }
 
     /// Rares: rares alone on the fixture's build. Each rare has at most
@@ -3992,6 +4277,105 @@ mod tests {
         let worked = calc.work_rotation(&edited, &rotation, None).unwrap();
         let dps = worked.result.unwrap().dps;
         assert!((dps - after).abs() <= 1e-3 * after, "{dps} vs {after}");
+    }
+
+    /// A weapon slot locked to kinds (Ches, 2026-12-19: main hand
+    /// daggers only, the off-hand free): the fixture's crossbow hand,
+    /// locked to bows, gets nothing but bows (crafted or unique), not even
+    /// its own crossbow's base; left as it is, it keeps to crossbows. Run
+    /// as the test below.
+    #[test]
+    #[ignore]
+    fn a_weapon_slot_locked_to_kinds() {
+        use pricer_core::optimize::{OptimizeRequest, RareSource};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        // PoB's own lists: a base's name -> its type; uniques by file.
+        let bases_of = |file: &str| -> Vec<String> {
+            let text = std::fs::read_to_string(pob.join("Data/Bases").join(file)).unwrap();
+            text.lines()
+                .filter_map(|l| l.trim().strip_prefix("name = \""))
+                .map(|n| n.trim_end_matches("\",").to_owned())
+                .collect()
+        };
+        let bows = bases_of("bow.lua");
+        let crossbows = bases_of("crossbow.lua");
+        let bow_uniques = std::fs::read_to_string(pob.join("Data/Uniques/bow.lua")).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&fixture).unwrap();
+        // Only Weapon 1 searched: every other slot left alone.
+        let others: Vec<String> = [
+            "Helmet",
+            "Body Armour",
+            "Gloves",
+            "Boots",
+            "Amulet",
+            "Ring 1",
+            "Ring 2",
+            "Ring 3",
+            "Belt",
+            "Weapon 2",
+            "Jewels",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let weapon_moves = |ask: &OptimizeRequest, calc: &mut Calc| {
+            let out = calc.optimize(ask, None, &mut |_| {}).unwrap();
+            out.moves
+                .into_iter()
+                .filter(|m| {
+                    matches!(&m.change, pricer_core::pob::Change::AddItem { slot: Some(s), .. }
+                        if s.starts_with("Weapon 1"))
+                })
+                .collect::<Vec<_>>()
+        };
+        let rares = OptimizeRequest {
+            gems: false,
+            passives: false,
+            items: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            rares: true,
+            rares_from: RareSource::Craft,
+            skip_slots: others.clone(),
+            ..OptimizeRequest::default()
+        };
+        let locked = OptimizeRequest {
+            slot_kinds: [("Weapon 1".to_owned(), vec!["Bow".to_owned()])].into(),
+            ..rares.clone()
+        };
+        // (Its skills need a crossbow, so a bow rarely gains: what's
+        // checked is that nothing but a bow goes in.)
+        let moves = weapon_moves(&locked, &mut calc);
+        for m in &moves {
+            let base = &m.rare.as_ref().expect("a crafted rare").base;
+            assert!(bows.contains(base), "{base} isn't a bow");
+        }
+        let moves = weapon_moves(&rares, &mut calc);
+        for m in &moves {
+            let base = &m.rare.as_ref().expect("a crafted rare").base;
+            assert!(crossbows.contains(base), "{base} isn't a crossbow");
+        }
+        // Uniques: bows only.
+        let uniques = OptimizeRequest {
+            rares: false,
+            items: true,
+            higher_level: true,
+            ..locked.clone()
+        };
+        for m in weapon_moves(&uniques, &mut calc) {
+            let name = m.text.split(" in ").next().unwrap();
+            assert!(
+                bow_uniques.contains(&format!("[[\n{name}\n")),
+                "{name} isn't a unique bow"
+            );
+        }
     }
 
     /// The optimizer on PoB's own source, the slots picked on the window's

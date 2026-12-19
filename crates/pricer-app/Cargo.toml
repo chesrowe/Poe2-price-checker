@@ -21,6 +21,7 @@ directories.workspace = true
 flate2.workspace = true
 mlua.workspace = true
 serde.workspace = true
+sha1.workspace = true
 serde_json.workspace = true
 image-webp.workspace = true
 tokio.workspace = true
@@ -41,7 +42,6 @@ windows.workspace = true
 embed-resource.workspace = true
 
 [dev-dependencies]
-sha1.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
