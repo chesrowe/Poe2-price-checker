@@ -171,6 +171,7 @@ pub struct Config {
     pub optimizer_hotkey: String,
     pub trader_hotkey: String,
     pub craft_hotkey: String,
+    pub loot_filter_hotkey: String,
     pub settings_hotkey: String,
     /// The Campaign window shows only what's still to get (its "Hide done"
     /// box, ticked there).
@@ -282,6 +283,7 @@ impl Default for Config {
             optimizer_hotkey: String::new(),
             trader_hotkey: String::new(),
             craft_hotkey: String::new(),
+            loot_filter_hotkey: String::new(),
             settings_hotkey: String::new(),
             passives_rank: String::new(),
             gems_rank: String::new(),
@@ -535,6 +537,7 @@ const KEYS: &[(&str, &str)] = &[
         "market_hotkey",
         "opens/closes Market at a glance (e.g. Ctrl+M); empty = none",
     ),
+    ("loot_filter_hotkey", "the Loot filter window"),
     ("campaign_hotkey", "the campaign tracker"),
     ("sheet_hotkey", "the Character window (PoB)"),
     ("calcs_hotkey", "the Calcs window (PoB)"),
@@ -791,9 +794,10 @@ impl Config {
     }
 
     /// The windows' hotkeys: each key's name and what it holds.
-    pub fn window_hotkeys(&self) -> [(&'static str, &str); 14] {
+    pub fn window_hotkeys(&self) -> [(&'static str, &str); 15] {
         [
             ("market_hotkey", &self.market_hotkey),
+            ("loot_filter_hotkey", &self.loot_filter_hotkey),
             ("campaign_hotkey", &self.campaign_hotkey),
             ("sheet_hotkey", &self.sheet_hotkey),
             ("calcs_hotkey", &self.calcs_hotkey),
@@ -1008,6 +1012,7 @@ mod tests {
             optimizer_hotkey: "Ctrl+F2".into(),
             trader_hotkey: "F8".into(),
             craft_hotkey: "F9".into(),
+            loot_filter_hotkey: "F10".into(),
             settings_hotkey: "Ctrl+Shift+S".into(),
             passives_rank: "PoisonDPS".into(),
             gems_rank: "BleedDPS".into(),

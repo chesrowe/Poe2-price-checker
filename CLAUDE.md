@@ -97,6 +97,9 @@ crates/
     find.rs                            a drop-down's search: which rows match what's typed
     triage.rs                          a rare's first look: trash or worth a search, by tiers
     history.rs                         recent checks, kept between runs
+    loot_filter/                       the loot filter (ported from MrW Overlay, MIT): NeverSink's
+                                       file read (neversink.rs), settings, poe.ninja prices, the
+                                       price rules (rules.rs), looks, the self-check (check.rs)
     market.rs                          Market at a glance: tabs, boards, key rates
     alerts.rs                          price-move alerts on favourites
     links.rs                           poe2db and wiki links
@@ -130,6 +133,7 @@ crates/
     cache.rs, http.rs, error.rs        TtlCache, DiskCache, the client, NetError
     pricer.rs                          Pricer: one whole check
     account.rs                         AccountClient: GGG's token and character requests
+    neversink.rs                       NeverSink's filter from GitHub (ETag, kept, 6-hourly)
     coe.rs                             Craft of Exile's data: fetched at most daily,
                                        kept in the cache (never in the repo)
     pob_copy.rs                        PoB's files from raw.githubusercontent.com, SHA-1 checked
@@ -148,6 +152,7 @@ crates/
     logging.rs                         stderr and the log file; the socket's
                                        trace lines (the session) kept out
     game_log.rs                        `log`: the game's log, shown
+    loot_filter.rs                     the loot filter written to the game's folder; `loot-filter`
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
     game_data.rs                       the game's tables -> cache game/data.json, applied
@@ -189,7 +194,8 @@ crates/
                                        menu button and its list of windows; trader.rs:
                                        the Trader's window; craft.rs:
                                        the crafting simulator's window; campaign.rs:
-                                       the Campaign window; look.rs:
+                                       the Campaign window; loot_filter.rs: the Loot
+                                       filter window; look.rs:
                                        the game's look (game_look); clip.rs:
                                        the clipboard, every format, kept
                                        and put back around a copy
@@ -200,6 +206,7 @@ crates/
 data/en/          EE2's stats.ndjson and items.ndjson (MIT; see data/SOURCE.md)
 fixtures/items/   item texts copied from the game (EE2's, plus a few hand-written)
 fixtures/http/    poe.ninja answers (recorded), trade and GitHub answers (hand-written)
+fixtures/neversink/ NeverSink's Strict filter (recorded, MIT, its LICENSE beside it)
 fixtures/pob/     a Path of Building build and a GGG character answer (hand-written),
                   PoB 0.26.0's manifest.xml (recorded)
 docs/             spec.md, manual-checks.md
@@ -298,7 +305,10 @@ cargo run --release -p pricer-app -- preview --file fixtures/items/ee2_unique_it
   points the "Updated to" notice's release notes at a stand-in GitHub API.
   `POE2_PRICER_POB_RAW_URL` points the app's PoB copy at a stand-in
   raw.githubusercontent.com; `POE2_PRICER_SHARE_URL` points Share at a
-  stand-in pobb.in (`mock_sites.py`'s `/share/`). `POE2_PRICER_CLIENT_LOG` names the game log the campaign tracker follows
+  stand-in pobb.in (`mock_sites.py`'s `/share/`). `POE2_PRICER_NEVERSINK_URL`
+  points the loot filter at a stand-in NeverSink (`/neversink/`), and
+  `POE2_PRICER_FILTER_DIR` writes the filter there instead of the game's
+  folder (harness runs write only there). `POE2_PRICER_CLIENT_LOG` names the game log the campaign tracker follows
   (the harness's `client_log` step appends to it).
 - **Building on Windows** needs the MSVC build tools (Visual Studio Build
   Tools, "Desktop development with C++"): `ring`, the TLS crypto, compiles C.

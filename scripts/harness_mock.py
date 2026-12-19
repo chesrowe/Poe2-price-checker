@@ -60,6 +60,11 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     (cache / "history.json").unlink(missing_ok=True)
     # The campaign tracker starts from nothing, on a log of the run's own.
     (cache / "campaign.json").unlink(missing_ok=True)
+    # The loot filter starts from its defaults, and writes only to the
+    # run's own folder (never the game's).
+    (out / "loot_filter.json").unlink(missing_ok=True)
+    filters = out / "filters"
+    shutil.rmtree(filters, ignore_errors=True)
     # Skill rotations start from nothing too.
     (cache / "pob-calc" / "rotations.json").unlink(missing_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
@@ -83,7 +88,9 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     env = dict(os.environ, POE2_PRICER_TRADE_URL=url, POE2_PRICER_NINJA_URL=url,
                POE2_PRICER_COE_URL=f"{url}/coe/", POE2_PRICER_GITHUB_URL=url,
                POE2_PRICER_SHARE_URL=f"{url}/share/",
-               POE2_PRICER_CLIENT_LOG=str(client_log))
+               POE2_PRICER_CLIENT_LOG=str(client_log),
+               POE2_PRICER_NEVERSINK_URL=f"{url}/neversink/",
+               POE2_PRICER_FILTER_DIR=str(filters))
     cmd = [str(exe), "--config", str(config_file), "--cache-dir", str(cache), "harness",
            "--script", str(script.resolve()), "--out-dir", str(out), "--at", *map(str, at),
            "--screen", screen]
