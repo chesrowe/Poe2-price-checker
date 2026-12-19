@@ -30,6 +30,7 @@ mod pob_import;
 mod rotation;
 mod screen;
 mod self_update;
+mod trade_search;
 mod trader;
 mod tree_art;
 
@@ -804,8 +805,97 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// A quick trade search, by hand (for agents): "what does a corrupted
+    /// 3-socket <unique> go for?" without an item to copy. Named filters
+    /// below, laid over an optional raw query for anything else the site
+    /// takes. One search, then fetches of ten until --listings are in.
+    /// Anonymous, through the same rate limiter as the overlay's checks.
+    TradeSearch {
+        /// A unique's name; its base is looked up in the trade site's item
+        /// list (close names are suggested when it isn't found).
+        #[arg(long)]
+        name: Option<String>,
+        /// A base type, e.g. "Crone Knife" (needed for a unique on several bases).
+        #[arg(long = "type", value_name = "BASE")]
+        base_type: Option<String>,
+        /// A trade category: weapon.dagger, armour.chest, accessory.ring...
+        #[arg(long)]
+        category: Option<String>,
+        /// unique, rare, magic, normal or nonunique.
+        #[arg(long)]
+        rarity: Option<String>,
+        /// Only corrupted items (`--corrupted false`: only uncorrupted).
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        corrupted: Option<bool>,
+        /// At least this many rune sockets.
+        #[arg(long)]
+        sockets: Option<u32>,
+        /// At most this many rune sockets (with --sockets 3 --sockets-max 3: exactly 3).
+        #[arg(long)]
+        sockets_max: Option<u32>,
+        /// Item level at least.
+        #[arg(long)]
+        ilvl: Option<u32>,
+        /// Quality at least.
+        #[arg(long)]
+        quality: Option<u32>,
+        /// A stat: its trade id or words of its text, with optional bounds:
+        /// `"maximum Life=80"`, `"explicit.stat_123=5..9"`, `"attack speed=..20"`.
+        /// Several are ANDed.
+        #[arg(long = "stat", value_name = "STAT[=MIN[..MAX]]")]
+        stats: Vec<String>,
+        /// securable (instant buyout), available (default), online or any.
+        #[arg(long, value_enum)]
+        status: Option<StatusArg>,
+        /// Only listings priced in this currency (exalted, divine, chaos...).
+        #[arg(long)]
+        price_in: Option<String>,
+        /// At most this price (in --price-in's currency).
+        #[arg(long)]
+        price_max: Option<f64>,
+        /// Keep every listing of a seller (the default keeps one a seller).
+        #[arg(long)]
+        all_per_seller: bool,
+        /// The trade site's JSON for anything else (a file, or `-` for
+        /// standard input): a whole request or its `query` object. The
+        /// flags above are laid over it.
+        #[arg(long, value_name = "FILE")]
+        query: Option<PathBuf>,
+        /// How many listings to fetch (at most 100).
+        #[arg(long, default_value_t = 20)]
+        listings: usize,
+        /// Trade league (default: the config's, else the current challenge league).
+        #[arg(long)]
+        league: Option<String>,
+        /// Print the request and stop: nothing is searched.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the config file's path and settings, writing the defaults on first run.
     Config,
+}
+
+/// `--status` for `trade-search`, as the site names them.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum StatusArg {
+    Securable,
+    Available,
+    Online,
+    Any,
+}
+
+impl From<StatusArg> for pricer_core::ListingStatus {
+    fn from(s: StatusArg) -> Self {
+        match s {
+            StatusArg::Securable => Self::Securable,
+            StatusArg::Available => Self::Available,
+            StatusArg::Online => Self::Online,
+            StatusArg::Any => Self::Any,
+        }
+    }
 }
 
 /// Sets the log level of messages on standard error (default `warn`).
@@ -917,6 +1007,59 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     backtest::run(&config, &sample, outcomes.as_deref())?;
                 }
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::TradeSearch {
+            name,
+            base_type,
+            category,
+            rarity,
+            corrupted,
+            sockets,
+            sockets_max,
+            ilvl,
+            quality,
+            stats,
+            status,
+            price_in,
+            price_max,
+            all_per_seller,
+            query,
+            listings,
+            league,
+            dry_run,
+            json,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            let base = query.as_deref().map(trade_search::read_query).transpose()?;
+            let ask = pricer_core::free_search::Ask {
+                base,
+                name: None,
+                base_type,
+                category,
+                rarity,
+                corrupted,
+                sockets_min: sockets,
+                sockets_max,
+                ilvl_min: ilvl,
+                quality_min: quality,
+                stats: Vec::new(),
+                status: status.map(Into::into),
+                collapse: !all_per_seller,
+                price_in,
+                price_max,
+            };
+            trade_search::run(trade_search::Request {
+                config,
+                cache_dir: paths.cache_dir.clone(),
+                ask,
+                name,
+                stats,
+                listings,
+                league,
+                dry_run,
+                json,
+            })?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Market {

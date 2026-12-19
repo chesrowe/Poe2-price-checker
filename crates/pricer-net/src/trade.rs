@@ -45,6 +45,9 @@ pub const EXCHANGE_PATH: &[&str] = &["api", "trade2", "exchange", "poe2"];
 pub const LEAGUES_PATH: &[&str] = &["api", "trade2", "data", "leagues"];
 pub const STATS_PATH: &[&str] = &["api", "trade2", "data", "stats"];
 pub const STATIC_PATH: &[&str] = &["api", "trade2", "data", "static"];
+/// Every base type and unique (`poe2-pricer trade-search` fills a
+/// unique's base from it).
+pub const ITEMS_PATH: &[&str] = &["api", "trade2", "data", "items"];
 
 /// The longest a request may wait for the rate limit before it is refused.
 pub const MAX_WAIT: Duration = Duration::from_secs(10);
@@ -762,6 +765,18 @@ impl HttpTradeClient {
     /// replays with the ids of the day it was taken.
     pub async fn stat_list_json(&self) -> Result<String, NetError> {
         self.data("stats", STATS_PATH, STATS_MAX_AGE).await
+    }
+
+    /// The item list (every base and unique), kept on disk a day like the
+    /// stat list: it changes only with a patch.
+    pub async fn item_list(&self) -> Result<pricer_core::free_search::TradeItemList, NetError> {
+        let body = self.data("items", ITEMS_PATH, STATS_MAX_AGE).await?;
+        pricer_core::free_search::TradeItemList::from_json(&body).map_err(|e| {
+            NetError::Unexpected {
+                service: SERVICE,
+                message: e.to_string(),
+            }
+        })
     }
 
     /// A search with a request already made: PoB's weighted search for the

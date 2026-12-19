@@ -1149,6 +1149,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] On Ches's PC, his build: a variant's rotation DPS matches what
       `pob-edit` on a copy, then `rotation` on that copy, gave before.
 
+### `trade-search` (command line, for agents)
+
+- [ ] `poe2-pricer trade-search --name <a unique> --corrupted --sockets 3`
+  against the real site lists corrupted 3-socket copies, cheapest first,
+  and its link opens the same search on the trade site.
+- [ ] A misspelt `--name` is refused with close names offered.
+- [ ] `--stat "maximum Life=80"` finds the stat by its words; words in
+  several stats are refused with their ids listed.
+
 ### Configuration window (PoB's Configuration tab)
 
 - [ ] (Harness, `pob_config`) On the fixture build with a plan open:

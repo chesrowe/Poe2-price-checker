@@ -1517,6 +1517,7 @@ poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` rea
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
 poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
+poe2-pricer trade-search --name "Seske's Spoon" --corrupted --sockets 3  # a quick trade search by hand (for agents)
 poe2-pricer loot-filter                 # write the loot filter once, as its window sets it (--out elsewhere, --scan-bases)
 poe2-pricer backtest collect --out dir --categories weapon.dagger  # sample real rare listings (slow: a search and a fetch a minute)
 poe2-pricer backtest run --sample dir   # replay checks against the sample, offline: scores and per-mod evidence
@@ -1544,6 +1545,19 @@ poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
 poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
 ```
+
+**Quick trade searches.** `trade-search` asks the trade site anything,
+without an item to copy: `--name` (a unique; its base is looked up, and
+close names are offered for a misspelt one), `--type`, `--category`,
+`--rarity`, `--corrupted`, `--sockets`/`--sockets-max`, `--ilvl`,
+`--quality`, `--stat` (an id or words of the stat's text, with
+`=MIN..MAX`), `--status`, `--price-in`/`--price-max`, and `--query` for
+the site's own JSON (a whole request or its `query`), which the flags are
+laid over. It lists matching listings cheapest first, one a seller, with
+their mods and the estimate a check would give; `--listings N` fetches
+more (up to 100), `--json` prints it all, and `--dry-run` only prints
+the request. It goes through the same rate limiter as the overlay, so
+it can't spend the trade site's limits faster than checks do.
 
 **Backtest.** `backtest collect` takes ten rare listings in each of 18
 price brackets (under 1.5 ex to over 500 ex) for each trade category

@@ -126,6 +126,20 @@ pub struct TradeQuote {
     pub could_be: Vec<CouldBe>,
 }
 
+/// The result of a free-form search (`poe2-pricer trade-search`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FreeQuote {
+    pub league: String,
+    /// The request as sent.
+    pub request: serde_json::Value,
+    pub search_id: String,
+    /// The search on the trade site, to open in a browser.
+    pub url: String,
+    /// Listings fetched, before the summary keeps one an account.
+    pub fetched: usize,
+    pub summary: Summary,
+}
+
 /// A unique an unidentified item could turn out to be.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CouldBe {
@@ -259,7 +273,8 @@ impl Pricer {
     }
 
     /// The trade site's stat list (kept on disk a day): the mods the
-    /// Trader's searches can require.
+    /// Trader's searches can require, and a free-form search's stats named
+    /// by their text.
     pub async fn trade_stats(&self) -> Result<pricer_core::trade::TradeStatList, NetError> {
         self.trade.stat_list().await
     }
@@ -730,6 +745,63 @@ impl Pricer {
             widened,
             note,
         })
+    }
+
+    /// A free-form search, as an agent wrote it ([`pricer_core::free_search`]):
+    /// one search, then fetches of ten, in order, until `want` listings,
+    /// never past [`MAX_LISTINGS`] (rule 8's ceiling; a quick look needs no
+    /// more than a check). It doesn't stop at [`TARGET_SELLERS`] sellers as
+    /// a check does: an agent asking for 30 wants to see 30 (the default,
+    /// 20, is two fetches). Always anonymous: it isn't the Trader's weighted search, so
+    /// no sign-in goes with it (rule 7). Not kept for the backtest: what an
+    /// agent asks for by hand isn't a sample of the user's own checks.
+    pub async fn free_search(
+        &self,
+        request: serde_json::Value,
+        want: usize,
+    ) -> Result<FreeQuote, NetError> {
+        let league = self.league().await?;
+        let found = self.trade.search_value(&league, &request, None).await?;
+        let want = want.clamp(1, MAX_LISTINGS);
+        let ids = &found.result[..found.result.len().min(want)];
+        let mut results = Vec::new();
+        for (i, batch) in ids.chunks(FETCH_BATCH).enumerate() {
+            match self.trade.fetch_signed_in(&found.id, batch, None).await {
+                Ok(more) => results.extend(more),
+                // The first fetch failing is the answer; a later one ends the
+                // fetching with what was found, as a check does.
+                Err(e) if i == 0 => return Err(e),
+                Err(e) => {
+                    tracing::warn!(error = %e, "a later fetch failed; showing what was found");
+                    break;
+                }
+            }
+        }
+        let rates = self.rates(&league).await;
+        let summary = price::summarize(
+            &results,
+            found.total,
+            found.inexact,
+            rates.as_ref(),
+            &self.config.display_currency,
+            SystemTime::now(),
+            SearchFacts::default(),
+        );
+        Ok(FreeQuote {
+            url: trade::search_page_url(&league, &found.id),
+            league,
+            request,
+            search_id: found.id,
+            fetched: results.len(),
+            summary,
+        })
+    }
+
+    /// The trade site's item list, for a free-form search's unique's base.
+    pub async fn trade_item_list(
+        &self,
+    ) -> Result<pricer_core::free_search::TradeItemList, NetError> {
+        self.trade.item_list().await
     }
 
     /// Keeps the rare listings a check fetched, for the backtest
@@ -1256,6 +1328,90 @@ mod tests {
         assert_eq!(
             pricer.listing_page(&result).await.unwrap(),
             "https://www.pathofexile.com/trade2/search/poe2/Standard/One1"
+        );
+    }
+
+    /// A free-form search sends the request as written, anonymously, then
+    /// fetches only as many as asked (here 12: two fetches, the second of
+    /// two), and its answer is summed up like a check's.
+    #[tokio::test]
+    async fn a_free_search_fetches_only_what_was_asked() {
+        use wiremock::matchers::{body_json, header_exists, query_param};
+        let trade = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/trade2/data/leagues"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"result":[{"id":"Standard","text":"Standard"}]}"#,
+                "application/json",
+            ))
+            .mount(&trade)
+            .await;
+        let request = serde_json::json!({
+            "query": {"status": {"option": "available"}, "name": "Seske's Spoon",
+                      "type": "Crone Knife", "stats": [{"type": "and", "filters": []}]},
+            "sort": {"price": "asc"}
+        });
+        let ids: Vec<String> = (0..30).map(|i| format!("id{i}")).collect();
+        Mock::given(method("POST"))
+            .and(path("/api/trade2/search/poe2/Standard"))
+            .and(body_json(&request))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"id": "Q1", "total": 30, "result": ids})),
+            )
+            .expect(1)
+            .mount(&trade)
+            .await;
+        let listing = |i: usize| {
+            serde_json::json!({"id": format!("id{i}"), "listing": {
+                "account": {"name": format!("Seller#{i}")},
+                "price": {"amount": i + 1, "currency": "exalted", "type": "~price"}},
+                "item": {"rarity": "Unique", "name": "Seske's Spoon", "typeLine": "Crone Knife",
+                         "baseType": "Crone Knife", "corrupted": true}})
+        };
+        let first: Vec<String> = (0..10).map(|i| format!("id{i}")).collect();
+        Mock::given(method("GET"))
+            .and(path(format!("/api/trade2/fetch/{}", first.join(","))))
+            .and(query_param("query", "Q1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"result": (0..10).map(listing).collect::<Vec<_>>()}),
+            ))
+            .expect(1)
+            .mount(&trade)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/trade2/fetch/id10,id11"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"result": (10..12).map(listing).collect::<Vec<_>>()}),
+            ))
+            .expect(1)
+            .mount(&trade)
+            .await;
+        // Never signed in.
+        Mock::given(header_exists("authorization"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&trade)
+            .await;
+        let cache = tempfile::tempdir().unwrap();
+        let config = Config {
+            contact_email: "tester@example.com".into(),
+            ..Config::default()
+        };
+        let endpoints = Endpoints {
+            trade: trade.uri(),
+            ninja: trade.uri(),
+        };
+        let pricer = Pricer::new(&config, cache.path(), &endpoints).unwrap();
+        let quote = pricer.free_search(request.clone(), 12).await.unwrap();
+        assert_eq!(quote.fetched, 12);
+        assert_eq!(quote.summary.total, 30);
+        assert_eq!(quote.summary.listings.len(), 12);
+        assert_eq!(quote.summary.listings[0].price.amount, 1.0);
+        assert!(quote.summary.listings[0].corrupted);
+        assert_eq!(
+            quote.url,
+            "https://www.pathofexile.com/trade2/search/poe2/Standard/Q1"
         );
     }
 }
