@@ -7,6 +7,7 @@ pub mod account;
 pub mod cache;
 pub mod coe;
 pub mod error;
+pub mod exceptional;
 pub mod http;
 pub mod live;
 pub mod neversink;
