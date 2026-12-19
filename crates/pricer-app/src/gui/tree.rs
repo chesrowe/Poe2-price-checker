@@ -1455,6 +1455,17 @@ fn next_list(
             ui.spinner();
         }
     });
+    // Said outright when the list was worked out as having crit recently
+    // (PoB's own sidebar has the tick off): Moment of Truth and the like
+    // then rank low, which would look wrong without the reason beside it.
+    if let Some(note) = info.crit_recently.as_ref().and_then(|c| c.note()) {
+        ui.label(RichText::new(note).small().weak()).on_hover_text(
+            "Path of Building only counts \"Have you Crit Recently?\" when it's ticked \
+             in its Configuration. Your skill crits often enough to have nearly always \
+             crit in the last 4 seconds, so passives are worked out that way here, as \
+             the skill rotation does.",
+        );
+    }
     super::look::separator(ui);
     let list = passives::ranked(info, &nx.by, nx.small);
     if list.is_empty() {

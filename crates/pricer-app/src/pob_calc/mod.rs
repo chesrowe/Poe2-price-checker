@@ -6717,6 +6717,55 @@ mod tests {
         assert_eq!(after.edits, before.edits, "no edit made");
     }
 
+    /// (Ches, 2026-12-19: "Will the passive tree window reflect this
+    /// change now?") Next passives ranks by PoB's own numbers, where "Have
+    /// you Crit Recently?" is a Configuration tick, off unless ticked: a
+    /// build critting on most uses was ranked as if it never crit, and
+    /// Moment of Truth ("if you haven't dealt a Critical Hit Recently")
+    /// came out on top. The list is now worked out with the condition on
+    /// when a crit in the last 4 seconds is more likely than not, as the
+    /// skill rotation decides it.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_ranks_passives_as_having_crit_recently() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        // The fixture's skill crits rarely (about 5% a use, under 3 uses
+        // in 4 s): left as PoB has it.
+        let rare = calc.passives(1, None).unwrap().crit_recently.unwrap();
+        assert!(!rare.assumed && rare.chance < 0.1, "{rare:?}");
+        // With +60% to Critical Hit Chance it crits on about half its
+        // uses: the list is worked out as having crit recently.
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![pricer_core::pob::CustomModGroup {
+                    title: "Crits".into(),
+                    enabled: true,
+                    text: "+60% to Critical Hit Chance".into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let often = calc.passives(1, None).unwrap().crit_recently.unwrap();
+        assert!(often.assumed && often.chance > 0.4, "{often:?}");
+        // The build's own Configuration is left as it was.
+        let info = calc.config(None).unwrap();
+        assert!(
+            !info
+                .sections
+                .iter()
+                .flat_map(|s| &s.options)
+                .any(|o| o.var == "conditionCritRecently" && o.value == Some(json!(true))),
+            "the tick leaked into the build"
+        );
+    }
+
     #[test]
     #[ignore]
     fn a_copy_of_pobs_source_reads_ailments_inflicted_lately_with_the_patch() {

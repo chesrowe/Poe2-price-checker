@@ -48,6 +48,10 @@ pub fn run(req: Request) -> Result<()> {
         };
         println!("for {skill}, by {by} per point");
     }
+    // Why crit-recently passives rank as they do (the window says it too).
+    if let Some(note) = info.crit_recently.as_ref().and_then(|c| c.note()) {
+        println!("{note}");
+    }
     if let RankBy::Stat(stat) = &req.by
         && !info.stat_list.iter().any(|s| &s.stat == stat)
     {
