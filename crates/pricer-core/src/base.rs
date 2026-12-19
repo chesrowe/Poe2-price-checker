@@ -50,7 +50,7 @@ pub fn as_base(plan: &mut QueryPlan) -> bool {
     for s in &mut plan.stats {
         s.enabled = false;
     }
-    if let Some(d) = &mut plan.dps {
+    for d in &mut plan.dps {
         d.enabled = false;
     }
     for d in &mut plan.defences {
@@ -83,7 +83,7 @@ pub fn prices_the_item(plan: &QueryPlan) -> bool {
 /// No mod, damage or defence filter is on.
 fn mods_off(plan: &QueryPlan) -> bool {
     plan.stats.iter().all(|s| !s.enabled)
-        && plan.dps.as_ref().is_none_or(|d| !d.enabled)
+        && plan.dps.iter().all(|d| !d.enabled)
         && plan.defences.iter().all(|d| !d.enabled)
 }
 

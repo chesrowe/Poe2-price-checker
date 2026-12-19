@@ -14,6 +14,6 @@
     {"click": "one a seller"},
     {"expect_state": {"path": "/panel/keyboard", "equals": false}},
     {"expect_state": {"path": "/panel/focused", "equals": true}},
-    {"expect_state": {"path": "/panel/content/plan/dps/min", "equals": 95.0}}
+    {"expect_state": {"path": "/panel/content/plan/dps/0/min", "equals": 95.0}}
   ]
 }

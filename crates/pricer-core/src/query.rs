@@ -70,8 +70,14 @@ pub struct QueryPlan {
     pub corrupted: Option<FlagFilter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identified: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dps: Option<DpsFilter>,
+    /// A weapon's physical and elemental DPS, each kind it has, the larger
+    /// first. Only the larger starts on (the full search, as before); the
+    /// top-mods search (`crate::quick`) also turns the other on when it is
+    /// a real share of the damage, as mrw-overlay-poe2 does, since with the
+    /// damage lines left out it is the only thing saying a hybrid weapon's
+    /// second kind of damage is there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dps: Vec<DpsFilter>,
     /// An armour piece's armour, evasion and energy shield, at 20% quality.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub defences: Vec<DefenceFilter>,
@@ -376,7 +382,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         rarity: None,
         corrupted: None,
         identified: None,
-        dps: None,
+        dps: Vec::new(),
         defences: Vec::new(),
         map_tier: None,
         item_level: None,
@@ -457,7 +463,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
         if category.is_some_and(|c| c == "map.waystone") {
             plan.map_tier = item.properties.waystone_tier;
         }
-        plan.dps = dps_filter(item);
+        plan.dps = dps_filters(item);
         if category.is_some_and(|c| c.starts_with("armour.")) {
             plan.defences = defence_filters(item, options);
         }
@@ -473,7 +479,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
             for s in &mut plan.stats {
                 s.enabled = false;
             }
-            if let Some(d) = &mut plan.dps {
+            for d in &mut plan.dps {
                 d.enabled = false;
             }
             for d in &mut plan.defences {
@@ -525,7 +531,7 @@ fn socketed_off(plan: &mut QueryPlan, item: &ParsedItem) {
         .filter(|s| s.kind == ModKind::Rune && socketed.explained.contains(&s.text))
         .filter_map(|s| s.value)
         .sum();
-    if let Some(d) = plan.dps.as_mut().filter(|d| d.kind == DpsKind::Pdps)
+    if let Some(d) = plan.dps.iter_mut().find(|d| d.kind == DpsKind::Pdps)
         && from_runes > 0.0
         && increased > -100.0
     {
@@ -920,19 +926,28 @@ fn defence_filters(item: &ParsedItem, options: &QueryOptions) -> Vec<DefenceFilt
     .collect()
 }
 
-fn dps_filter(item: &ParsedItem) -> Option<DpsFilter> {
-    let (pdps, edps) = weapon_dps(item)?;
-    let (kind, value) = if pdps >= edps {
-        (DpsKind::Pdps, pdps)
-    } else {
-        (DpsKind::Edps, edps)
+/// A weapon's DPS filters: each kind of damage it has, the larger first
+/// and on, the other listed but off (see [`QueryPlan::dps`]). Physical wins
+/// a tie, as it did when only one was kept.
+fn dps_filters(item: &ParsedItem) -> Vec<DpsFilter> {
+    let Some((pdps, edps)) = weapon_dps(item) else {
+        return Vec::new();
     };
-    Some(DpsFilter {
-        kind,
-        value,
-        min: (value * DPS_SHARE + EPSILON).floor(),
-        enabled: true,
-    })
+    let mut kinds = [(DpsKind::Pdps, pdps), (DpsKind::Edps, edps)];
+    if edps > pdps {
+        kinds.swap(0, 1);
+    }
+    kinds
+        .into_iter()
+        .filter(|(_, value)| *value > 0.0)
+        .enumerate()
+        .map(|(i, (kind, value))| DpsFilter {
+            kind,
+            value,
+            min: (value * DPS_SHARE + EPSILON).floor(),
+            enabled: i == 0,
+        })
+        .collect()
 }
 
 impl QueryPlan {
@@ -1055,7 +1070,7 @@ impl QueryPlan {
             rune_sockets: self.rune_sockets.and_then(MinFilter::range),
             ..Default::default()
         };
-        if let Some(d) = self.dps.filter(|d| d.enabled) {
+        for d in self.dps.iter().filter(|d| d.enabled) {
             let range = Some(Range::at_least(d.min));
             match d.kind {
                 DpsKind::Pdps => equipment.pdps = range,
@@ -1203,7 +1218,7 @@ mod tests {
         let s = &p.stats[0];
         assert!(s.enabled);
         assert_eq!(s.min, Some(52.0));
-        let dps = p.dps.unwrap();
+        let dps = p.dps[0];
         // 36-61 at 0% quality is 43-73 at 20%, as the site counts it.
         assert_eq!((dps.kind, dps.value, dps.min), (DpsKind::Pdps, 69.6, 62.0));
     }
@@ -1383,7 +1398,7 @@ mod tests {
             "{bow}18% increased Physical Damage (rune)\n--------\n\
              {{ Prefix Modifier \"x\" (Tier: 1) }}\n100(90-110)% increased Physical Damage\n"
         ));
-        let d = with_rune.dps.unwrap();
+        let d = with_rune.dps[0];
         assert_eq!(d.value, 120.0, "at 20% quality");
         // 120 at 218% (100 + 100 + 18) is 110.09 at 200%: 90% of it.
         assert_eq!(d.min, 99.0, "{d:?}");
@@ -1392,7 +1407,7 @@ mod tests {
             "{bow}17% increased Physical Damage (rune)\n--------\n\
              {{ Prefix Modifier \"x\" (Tier: 1) }}\n100(90-110)% increased Physical Damage\n"
         ));
-        assert_eq!(odd.dps.unwrap().min, 108.0);
+        assert_eq!(odd.dps[0].min, 108.0);
     }
 
     #[test]
@@ -1876,6 +1891,7 @@ mod tests {
                 "Item Class: Daggers\nRarity: Rare\nX\nGlass Shank\n--------\n{quality}Physical Damage: 9-18 (augmented)\nCold Damage: 2-3 (augmented)\nAttacks per Second: 1.85\n--------\nItem Level: 10\n--------\nAdds 5 to 11 Physical Damage\n{flags}"
             ))
             .dps
+            .first()
             .map(|d| (d.kind, d.value, d.min))
             .unwrap()
         };

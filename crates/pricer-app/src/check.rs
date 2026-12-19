@@ -433,7 +433,7 @@ fn describe_trade(item: &ParsedItem, q: &TradeQuote) -> String {
 
 /// The filters a search used, one a line.
 pub fn describe_plan(out: &mut String, plan: &QueryPlan) {
-    if let Some(dps) = plan.dps.as_ref().filter(|d| d.enabled) {
+    for dps in plan.dps.iter().filter(|d| d.enabled) {
         let _ = writeln!(out, "  [on ] {:?} >= {}", dps.kind, dps.min);
     }
     for d in plan.defences.iter().filter(|d| d.enabled) {

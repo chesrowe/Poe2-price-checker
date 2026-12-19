@@ -18,9 +18,11 @@
 //!   by its tier ([`tier_share`]);
 //! - the [`LIMIT`] best with a worth of [`FLOOR`] or more are searched, on
 //!   any base of the class (the plan's category; the base stays a toggle);
-//! - on a weapon, its DPS filter stands in for the damage lines, which it
-//!   already contains; on armour, its best defence stands in for the
-//!   defence lines;
+//! - on a weapon, its DPS stands in for the damage lines, which it already
+//!   contains: physical and elemental DPS each, when that kind is at least
+//!   [`DPS_PART`] of the damage (theirs; a hybrid weapon searched by its
+//!   physical DPS alone would match weapons without its elemental damage);
+//!   on armour, its best defence stands in for the defence lines;
 //! - an item with nothing worth [`FLOOR`] is still searched by its best.
 //!
 //! Where this differs from theirs, on purpose:
@@ -56,8 +58,17 @@ pub const FLOOR: f64 = 3.5;
 /// A mod the table doesn't know: middling, so it can still be picked on an
 /// item with little else.
 const OTHER_WORTH: f64 = 4.0;
-/// A weapon's main DPS: what a weapon is bought for above all.
+/// A weapon's main DPS (half its damage or more): what a weapon is bought
+/// for above all.
 const DPS_WORTH: f64 = 9.0;
+/// A weapon's lesser kind of DPS, when it is still [`DPS_PART`] of the
+/// damage (theirs): a real part of what the weapon does, but not the
+/// reason it is bought.
+const SECOND_DPS_WORTH: f64 = 6.0;
+/// The share of a weapon's damage a kind of DPS needs to be searched by
+/// (theirs). Below it, a few points of cold on a physical weapon say
+/// nothing about its price, and would only narrow the search.
+pub const DPS_PART: f64 = 0.3;
 
 /// Which selection of mods a plan searches.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,7 +87,8 @@ pub enum Selection {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Flags {
     pub stats: Vec<bool>,
-    pub dps: Option<bool>,
+    /// One for each of the plan's DPS filters, in its order.
+    pub dps: Vec<bool>,
     pub defences: Vec<bool>,
 }
 
@@ -84,7 +96,7 @@ impl Flags {
     fn of(plan: &QueryPlan) -> Self {
         Self {
             stats: plan.stats.iter().map(|s| s.enabled).collect(),
-            dps: plan.dps.map(|d| d.enabled),
+            dps: plan.dps.iter().map(|d| d.enabled).collect(),
             defences: plan.defences.iter().map(|d| d.enabled).collect(),
         }
     }
@@ -92,13 +104,16 @@ impl Flags {
     fn apply(&self, plan: &mut QueryPlan) {
         // Only when the plan still has the filters these were taken from
         // (a plan edited elsewhere, e.g. "Price as a base", is left alone).
-        if self.stats.len() != plan.stats.len() || self.defences.len() != plan.defences.len() {
+        if self.stats.len() != plan.stats.len()
+            || self.dps.len() != plan.dps.len()
+            || self.defences.len() != plan.defences.len()
+        {
             return;
         }
         for (s, &on) in plan.stats.iter_mut().zip(&self.stats) {
             s.enabled = on;
         }
-        if let (Some(d), Some(on)) = (&mut plan.dps, self.dps) {
+        for (d, &on) in plan.dps.iter_mut().zip(&self.dps) {
             d.enabled = on;
         }
         for (d, &on) in plan.defences.iter_mut().zip(&self.defences) {
@@ -198,7 +213,7 @@ pub fn apply(
         return;
     }
     let all = Flags::of(plan);
-    let dps = plan.dps.is_some() && class.is_weapon() && !class.is_caster();
+    let dps = !plan.dps.is_empty() && class.is_weapon() && !class.is_caster();
     let picks = picks(plan, class, totals, &all, dps);
 
     let good: Vec<Pick> = picks
@@ -216,12 +231,12 @@ pub fn apply(
 
     let mut top = Flags {
         stats: vec![false; plan.stats.len()],
-        dps: plan.dps.map(|_| false),
+        dps: vec![false; plan.dps.len()],
         defences: vec![false; plan.defences.len()],
     };
     for pick in &chosen {
         match *pick {
-            Pick::Dps => top.dps = Some(true),
+            Pick::Dps(d) => top.dps[d] = true,
             Pick::Defence(d) => top.defences[d] = true,
             Pick::Total(i) => top.stats[i] = true,
             Pick::Mod(m) => {
@@ -255,7 +270,8 @@ enum Pick {
     Mod(usize),
     /// The pseudo total at this place in `plan.stats`.
     Total(usize),
-    Dps,
+    /// The DPS filter at this place in `plan.dps`.
+    Dps(usize),
     /// The defence filter at this place in `plan.defences`.
     Defence(usize),
 }
@@ -265,7 +281,9 @@ enum Pick {
 /// own rolls (an implicit is the base's; a rune can be bought and
 /// socketed), the totals that start on in place of their parts, and:
 /// - with `dps`, the weapon's DPS in place of its damage lines (theirs; a
-///   caster weapon is bought for its spell mods, not its damage);
+///   caster weapon is bought for its spell mods, not its damage): each kind
+///   that is [`DPS_PART`] of the damage, the main one worth [`DPS_WORTH`],
+///   a lesser one [`SECOND_DPS_WORTH`];
 /// - on armour, its best defence in place of its defence lines, worth the
 ///   best of them plus 0.5 for each other (theirs).
 fn picks(
@@ -277,7 +295,18 @@ fn picks(
 ) -> Vec<(f64, Pick)> {
     let mut picks: Vec<(f64, Pick)> = Vec::new();
     if dps {
-        picks.push((DPS_WORTH, Pick::Dps));
+        let total: f64 = plan.dps.iter().map(|d| d.value).sum();
+        for (i, d) in plan.dps.iter().enumerate() {
+            let share = d.value / total;
+            if share >= DPS_PART {
+                let worth = if share >= 0.5 {
+                    DPS_WORTH
+                } else {
+                    SECOND_DPS_WORTH
+                };
+                picks.push((worth, Pick::Dps(i)));
+            }
+        }
     }
     let mut defence_worth = 0.0_f64;
     // The parts of totals that start on are searched through the total.
@@ -378,7 +407,7 @@ pub fn rated(item: &ParsedItem) -> Vec<Rated> {
                     .map_or_else(String::new, |s| s.text.replace('\n', " / ")),
                 Pick::Total(i) => plan.stats[i].text.clone(),
                 Pick::Defence(_) => "defence mods".to_owned(),
-                Pick::Dps => "DPS".to_owned(),
+                Pick::Dps(_) => "DPS".to_owned(),
             },
             worth,
         })
@@ -636,8 +665,104 @@ mod tests {
         // under the floor.
         let p = plan("ee2_rare_item.txt", true);
         assert_eq!(p.selection, Some(Selection::Top));
-        assert!(p.dps.unwrap().enabled);
+        assert!(p.dps[0].enabled);
         assert!(on(&p).is_empty(), "{:?}", on(&p));
+    }
+
+    /// A plan for an item's text, with top mods on.
+    fn plan_of(text: &str) -> QueryPlan {
+        query::build(
+            &parse(text).unwrap(),
+            &QueryOptions {
+                stat_range_pct: 10,
+                listing_status: crate::ListingStatus::Securable,
+                match_base_type: false,
+                collapse_listings: false,
+                trade_stats: None,
+                quick_mods: true,
+            },
+        )
+    }
+
+    /// A rare bow with 50-50 physical damage (60 at 20% quality) and the
+    /// given lightning damage, at one attack a second.
+    fn hybrid_bow(lightning: &str) -> String {
+        format!(
+            "Item Class: Bows\nRarity: Rare\nX\nRider Bow\n--------\n\
+             Physical Damage: 50-50\nLightning Damage: {lightning} (augmented)\n\
+             Attacks per Second: 1.00\n--------\nItem Level: 80\n--------\n\
+             {{ Prefix Modifier \"x\" (Tier: 1) }}\nAdds {} Lightning Damage\n",
+            lightning.replace('-', " to ")
+        )
+    }
+
+    /// mrw-overlay-poe2 searches a weapon by its physical and its elemental
+    /// DPS, each that is 30% of the damage or more (2026-12-19, Ches asked
+    /// ours to match): a hybrid bow searched by its physical DPS alone, with
+    /// its lightning line left to the DPS, matched bows without lightning.
+    #[test]
+    fn a_hybrid_weapon_is_searched_by_both_kinds_of_dps() {
+        let p = plan_of(&hybrid_bow("30-40"));
+        let kinds: Vec<_> = p.dps.iter().map(|d| (d.kind, d.value, d.enabled)).collect();
+        // 60 physical, 35 lightning: 37% of the damage.
+        assert_eq!(
+            kinds,
+            [
+                (crate::query::DpsKind::Pdps, 60.0, true),
+                (crate::query::DpsKind::Edps, 35.0, true)
+            ]
+        );
+        // The lightning line is in the elemental DPS, not searched itself.
+        assert!(on(&p).is_empty(), "{:?}", on(&p));
+        // The request asks for both.
+        let request = serde_json::to_value(p.to_request()).unwrap();
+        let equipment = &request["query"]["filters"]["equipment_filters"]["filters"];
+        assert_eq!(equipment["pdps"]["min"], 54.0);
+        assert_eq!(equipment["edps"]["min"], 31.0);
+
+        // "Search all mods" is the full search as before: the larger kind
+        // only, the lightning line itself on.
+        let mut all = p.clone();
+        all.select(Selection::All);
+        let kinds: Vec<_> = all.dps.iter().map(|d| d.enabled).collect();
+        assert_eq!(kinds, [true, false]);
+        assert_eq!(on(&all), ["Adds 30 to 40 Lightning Damage"]);
+    }
+
+    #[test]
+    fn a_little_elemental_damage_is_not_searched_by() {
+        // 60 physical, 15 lightning: 20% of the damage, under the 30%.
+        let p = plan_of(&hybrid_bow("10-20"));
+        let kinds: Vec<_> = p.dps.iter().map(|d| (d.kind, d.enabled)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (crate::query::DpsKind::Pdps, true),
+                (crate::query::DpsKind::Edps, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn an_elemental_weapon_leads_with_its_elemental_dps() {
+        // 60 physical, 105 lightning: lightning first, and both searched
+        // (physical is 36%).
+        let p = plan_of(&hybrid_bow("100-110"));
+        let kinds: Vec<_> = p.dps.iter().map(|d| (d.kind, d.enabled)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (crate::query::DpsKind::Edps, true),
+                (crate::query::DpsKind::Pdps, true)
+            ]
+        );
+        // The full search: the elemental DPS only, as before.
+        let mut all = p;
+        all.select(Selection::All);
+        assert_eq!(
+            all.dps.iter().map(|d| d.enabled).collect::<Vec<_>>(),
+            [true, false]
+        );
     }
 
     #[test]
@@ -696,7 +821,7 @@ mod tests {
         ] {
             let p = plan(fixture, true);
             let picked = on(&p).len()
-                + usize::from(p.dps.is_some_and(|d| d.enabled))
+                + p.dps.iter().filter(|d| d.enabled).count()
                 + p.defences.iter().filter(|d| d.enabled).count();
             assert!((1..=LIMIT).contains(&picked), "{fixture}: {picked}");
         }
