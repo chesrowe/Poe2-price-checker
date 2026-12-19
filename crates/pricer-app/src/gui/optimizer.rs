@@ -97,11 +97,14 @@ pub struct Kept {
     /// [`OptimizeRequest::survival`]), by the build file's path: Ches
     /// turns it up as a character nears level 100, build by build.
     pub survival: BTreeMap<String, f64>,
-    /// The trade site's id of the currency the budgets were set in. Kept
-    /// because poe.ninja's prices come in the display currency, which can
-    /// change between runs: a bare number set as 50 exalted was read as 50
-    /// divines after a switch (build-math audit). None in files from before it,
-    /// read as whatever the prices come in, as they always were.
+    /// The trade site's id of the currency the budgets are in: the one
+    /// picked beside them (Ches, 2026-12-19: "not just exalted orbs").
+    /// Kept apart from poe.ninja's prices, which come in the display
+    /// currency and can change between runs: a bare number set as 50
+    /// exalted was read as 50 divines after a switch (build-math audit).
+    /// The budgets stay in this currency; the search gets them converted
+    /// to the prices' ([`Optimizer::request`]). None in files from before
+    /// it: taken to be whatever the prices come in, as it always was.
     pub budget_currency: Option<String>,
     /// Where the rares come from, as last picked (none: bought, the
     /// default). Kept so a choice of crafting isn't lost on the next run.
@@ -542,63 +545,67 @@ impl Optimizer {
 
     pub fn priced(&mut self, prices: Result<UniquePrices, String>) {
         self.prices_asked = false;
-        if let Ok(p) = &prices {
-            self.budget_to(p);
+        // A file from before budgets kept their currency: its numbers were
+        // in the prices' currency, so that is what they are in from now on.
+        if let Ok(p) = &prices
+            && self.kept.budget_currency.is_none()
+        {
+            self.kept.budget_currency = Some(p.currency.clone());
+            self.keep();
         }
         self.prices = Some(prices);
     }
 
-    /// The slots' budgets (in `kept.budget_currency`) put in the currency
-    /// of prices just come: the window shows and asks for them in theirs.
-    /// A budget nothing converts is taken off (the slot goes to any
-    /// price), not kept as a number that now means something else.
-    fn budget_to(&mut self, p: &UniquePrices) {
-        let from = self.kept.budget_currency.clone();
-        if from.as_deref() == Some(p.currency.as_str()) {
-            return;
-        }
-        let budgets = std::mem::take(&mut self.kept.slot_budgets);
-        for (slot, b) in budgets {
-            match p.budget_from(b, from.as_deref()) {
-                Some(v) => {
-                    self.kept.slot_budgets.insert(slot, v);
-                }
-                None => {
-                    tracing::warn!(
-                        slot = %slot,
-                        from = ?from,
-                        to = %p.currency,
-                        "the optimizer's slot budget can't be converted: taken off"
-                    );
-                }
-            }
-        }
-        if let Some(e) = p.budget_from(self.every_budget, from.as_deref()) {
-            self.every_budget = e;
-        }
-        self.kept.budget_currency = Some(p.currency.clone());
-        self.keep();
-    }
-
-    /// The currency the budgets are in: the prices', once come, else the
-    /// one they were set in, else exalted (what the trade site counts in).
+    /// The currency the budgets are in: the one picked, else the
+    /// prices' (once come), else exalted (what the trade site counts in).
     fn budget_currency(&self) -> String {
-        self.priced_ok()
-            .map(|p| p.currency.clone())
-            .or_else(|| self.kept.budget_currency.clone())
+        self.kept
+            .budget_currency
+            .clone()
+            .or_else(|| self.priced_ok().map(|p| p.currency.clone()))
             .unwrap_or_else(|| "exalted".into())
     }
 
-    /// A slot's budget, as the picker writes it on the slot (`50 ex`).
-    fn budget_shown(&self, amount: f64) -> String {
-        match self.priced_ok() {
-            Some(p) => p.show(amount),
-            None => pricer_core::price::Money {
-                amount,
-                currency: self.budget_currency(),
-            }
-            .to_string(),
+    /// Picks the currency the budgets are set in. The budgets already set
+    /// are converted, so a slot "up to 50 ex" stays worth 50 ex when shown
+    /// in divines, rather than turning into 50 divines: a switch is for
+    /// typing amounts in another unit, not for raising every budget 400
+    /// times. Without rates to convert by (prices not come yet, or a
+    /// price file that only knows divines), the numbers stay as they are:
+    /// then the pick only names the unit they are read in, and the box
+    /// shows that unit beside them, so nothing changes out of sight.
+    fn set_budget_currency(&mut self, to: &str) {
+        let from = self.budget_currency();
+        if from == to {
+            return;
         }
+        let convert = |amount: f64| -> f64 {
+            self.priced_ok()
+                .and_then(|p| p.convert(amount, &from, to))
+                .unwrap_or(amount)
+        };
+        let budgets: BTreeMap<String, f64> = self
+            .kept
+            .slot_budgets
+            .iter()
+            .map(|(slot, b)| (slot.clone(), convert(*b)))
+            .collect();
+        let every = convert(self.every_budget);
+        self.kept.slot_budgets = budgets;
+        self.every_budget = every;
+        self.kept.budget_currency = Some(to.to_owned());
+        self.keep();
+    }
+
+    /// A slot's budget, as the picker writes it on the slot (`50 ex`), in
+    /// the currency it was set in (not the prices'), so the inventory
+    /// says what the box beside it says.
+    fn budget_shown(&self, amount: f64) -> String {
+        pricer_core::price::Money {
+            amount,
+            currency: self.budget_currency(),
+        }
+        .to_string()
     }
 
     /// Whether the search changes anything in `slot` (or, for `Jewels`,
@@ -652,12 +659,36 @@ impl Optimizer {
         // however dear (audit 2026-12-18). Set, it goes as at least a hair
         // above nothing: only what's priced at 0. A slot left alone needs
         // none.
+        //
+        // The budgets are kept in the currency picked for them; the
+        // helper compares them with poe.ninja's prices, which come in the
+        // prices' own currency, so they go converted to it. One nothing
+        // converts is left off (the slot goes to any price), never sent
+        // as a bare number that would mean something else.
+        let currency = self.budget_currency();
         ask.slot_budgets = self
             .kept
             .slot_budgets
             .iter()
             .filter(|(slot, _)| self.slot_searched(slot))
-            .map(|(slot, b)| (slot.clone(), b.max(f64::MIN_POSITIVE)))
+            .filter_map(|(slot, b)| {
+                let b = match self.priced_ok() {
+                    Some(p) => match p.budget_from(*b, Some(&currency)) {
+                        Some(v) => v,
+                        None => {
+                            tracing::warn!(
+                                slot = %slot,
+                                from = %currency,
+                                to = %p.currency,
+                                "the optimizer's slot budget can't be converted: left off"
+                            );
+                            return None;
+                        }
+                    },
+                    None => *b,
+                };
+                Some((slot.clone(), b.max(f64::MIN_POSITIVE)))
+            })
             .collect();
         if ask.tries_uniques()
             && let Some(p) = self.priced_ok()
@@ -665,9 +696,13 @@ impl Optimizer {
             ask.prices = p.prices.clone();
         }
         // Bought rares are priced in the budgets' currency (the app puts
-        // the display currency in when none is known).
-        if self.priced_ok().is_some() || !ask.slot_budgets.is_empty() {
-            ask.currency = self.budget_currency();
+        // the display currency in when none is known): the prices' once
+        // come, as the budgets were converted to it above, else the one
+        // they were set in.
+        if let Some(p) = self.priced_ok() {
+            ask.currency = p.currency.clone();
+        } else if !ask.slot_budgets.is_empty() {
+            ask.currency = currency;
         }
         ask
     }
@@ -2017,9 +2052,9 @@ fn slot_editor(ui: &mut Ui, o: &mut Optimizer, slot: &str) {
                 capped,
                 egui::DragValue::new(&mut amount)
                     .range(0.0..=1_000_000.0)
-                    .speed(1.0)
-                    .suffix(format!(" {currency}")),
+                    .speed(budget_speed(&currency)),
             );
+            ui.add_enabled_ui(capped, |ui| currency_picker(ui, o, "slot"));
             if !capped {
                 ui.label(RichText::new("(any price)").small().color(MUTED));
             }
@@ -2044,8 +2079,57 @@ fn slot_editor(ui: &mut Ui, o: &mut Optimizer, slot: &str) {
             }
         }
         // Set in the currency the box shows (the prices', once come).
-        o.kept.budget_currency = Some(currency);
+        // Set in the currency the box shows (read again: the drop-down
+        // beside it may have just changed it).
+        o.kept.budget_currency = Some(o.budget_currency());
         o.keep();
+    }
+}
+
+/// The currencies a budget can be set in, by the trade site's id. The
+/// three PoE2's trade is priced in (Ches, 2026-12-19, asked for a choice
+/// beside "exalted"); poe.ninja's rates convert between all of them.
+const BUDGET_CURRENCIES: [&str; 3] = ["exalted", "chaos", "divine"];
+
+/// How fast dragging a budget changes it: a step of 1 is fine for exalted,
+/// far too coarse for divines (one is hundreds of exalted).
+fn budget_speed(currency: &str) -> f64 {
+    match currency {
+        "exalted" => 1.0,
+        _ => 0.1,
+    }
+}
+
+/// The drop-down beside a budget that picks the currency every budget is
+/// in. One currency for all of them, not one per slot: the slots are
+/// compared and summed against each other ("up to this each"), and one
+/// unit keeps the inventory's labels readable. Shown beside each box
+/// because that's where one looks for it (Ches's screenshot had it on
+/// both); `id` keeps the two drop-downs apart.
+fn currency_picker(ui: &mut Ui, o: &mut Optimizer, id: &str) {
+    let current = o.budget_currency();
+    let mut picked = current.clone();
+    // An unusual currency kept from before (the display currency's)
+    // stays listed, so it can be seen and changed.
+    let extra = (!BUDGET_CURRENCIES.contains(&current.as_str())).then_some(current.clone());
+    egui::ComboBox::from_id_salt(("optimizer-budget-currency", id))
+        .selected_text(&current)
+        .show_ui(ui, |ui| {
+            for c in BUDGET_CURRENCIES
+                .iter()
+                .map(|c| (*c).to_owned())
+                .chain(extra)
+            {
+                ui.selectable_value(&mut picked, c.clone(), c);
+            }
+        })
+        .response
+        .on_hover_text(
+            "The currency every slot's budget is in. Budgets already set are \
+             converted at poe.ninja's rates, so they keep their worth",
+        );
+    if picked != current {
+        o.set_budget_currency(&picked);
     }
 }
 
@@ -2069,9 +2153,9 @@ fn every_slot(ui: &mut Ui, o: &mut Optimizer) {
         ui.add(
             egui::DragValue::new(&mut o.every_budget)
                 .range(0.0..=1_000_000.0)
-                .speed(1.0)
-                .suffix(format!(" {currency}")),
+                .speed(budget_speed(&currency)),
         );
+        currency_picker(ui, o, "every");
         if ui
             .button("Up to this each")
             .on_hover_text("This budget on every slot (and the jewel sockets)")
@@ -2082,7 +2166,7 @@ fn every_slot(ui: &mut Ui, o: &mut Optimizer) {
                     .slot_budgets
                     .insert((*slot).to_owned(), o.every_budget);
             }
-            o.kept.budget_currency = Some(currency.clone());
+            o.kept.budget_currency = Some(o.budget_currency());
             changed = true;
         }
         if ui
@@ -3504,11 +3588,12 @@ mod tests {
             ..UniquePrices::default()
         }));
         // A price file has no rates: exalted -> divine can't be converted,
-        // so the budget comes off rather than turning into 50 divines.
-        assert_eq!(o.slot_budget("Helmet"), None);
+        // so the search gets no budget for it rather than 50 divines. The
+        // window keeps it as set (50 exalted), to convert once rates come.
+        assert_eq!(o.slot_budget("Helmet"), Some(50.0));
         assert!(o.request().slot_budgets.is_empty());
         let read = Kept::read(&path);
-        assert!(read.slot_budgets.is_empty());
+        assert_eq!(read.slot_budgets.get("Helmet"), Some(&50.0));
 
         // With rates, 50 exalted at 400 a divine is 0.125 divine.
         kept().write(&path);
@@ -3528,7 +3613,71 @@ mod tests {
             "divine",
         )));
         assert!((o.request().slot_budgets["Helmet"] - 0.125).abs() < 1e-9);
+        assert_eq!(o.request().currency, "divine");
+        // Kept as set: in exalted, the currency picked for it.
+        let read = Kept::read(&path);
+        assert_eq!(read.budget_currency.as_deref(), Some("exalted"));
+        assert_eq!(read.slot_budgets.get("Helmet"), Some(&50.0));
+    }
+
+    /// Ches (2026-12-19): the budgets' currency is picked, not only
+    /// exalted. Picking divines converts the budgets already set (50 ex at
+    /// 400 a divine is 0.125 div), the search still gets them in the
+    /// prices' currency, and the inventory shows them in divines.
+    #[test]
+    fn the_budgets_currency_can_be_picked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("optimizer.json");
+        let rates: pricer_core::ninja::ExchangeOverview = serde_json::from_str(
+            r#"{"core": {"primary": "divine", "secondary": "exalted", "items": [],
+                         "rates": {"exalted": 400, "chaos": 20}},
+                "lines": [], "items": []}"#,
+        )
+        .unwrap();
+        let rates = pricer_core::price::Rates::from_overview(&rates).unwrap();
+        let mut o = Optimizer::new();
+        o.set_store(path.clone());
+        o.ask.items = true;
+        o.priced(Ok(UniquePrices::from_overviews(
+            &[],
+            Some(&rates),
+            "exalted",
+        )));
+        // Prices in exalted, and a budget set before any pick: exalted.
+        assert_eq!(o.budget_currency(), "exalted");
+        o.kept.slot_budgets.insert("Helmet".into(), 50.0);
+        o.every_budget = 400.0;
+
+        o.set_budget_currency("divine");
+        assert_eq!(o.budget_currency(), "divine");
+        assert!((o.slot_budget("Helmet").unwrap() - 0.125).abs() < 1e-9);
+        assert!((o.every_budget - 1.0).abs() < 1e-9);
+        assert!(slot_summary(&o, "Helmet").contains("div"));
+        // The search's budget is in the prices' exalted: still 50.
+        let ask = o.request();
+        assert!((ask.slot_budgets["Helmet"] - 50.0).abs() < 1e-9);
+        assert_eq!(ask.currency, "exalted");
+        // Kept between runs, with its currency.
         let read = Kept::read(&path);
         assert_eq!(read.budget_currency.as_deref(), Some("divine"));
+
+        // 2 divines typed in, then chaos picked: 40 chaos, 800 exalted.
+        o.kept.slot_budgets.insert("Helmet".into(), 2.0);
+        o.set_budget_currency("chaos");
+        assert!((o.slot_budget("Helmet").unwrap() - 40.0).abs() < 1e-9);
+        assert!((o.request().slot_budgets["Helmet"] - 800.0).abs() < 1e-9);
+    }
+
+    /// Without rates (prices not come yet), a pick only renames the unit:
+    /// the numbers stay, and the search is asked in that currency.
+    #[test]
+    fn a_pick_without_rates_keeps_the_numbers() {
+        let mut o = Optimizer::new();
+        o.kept.slot_budgets.insert("Helmet".into(), 3.0);
+        o.set_budget_currency("divine");
+        assert_eq!(o.slot_budget("Helmet"), Some(3.0));
+        let ask = o.request();
+        assert_eq!(ask.slot_budgets["Helmet"], 3.0);
+        assert_eq!(ask.currency, "divine");
     }
 }
