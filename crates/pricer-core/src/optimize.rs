@@ -20,6 +20,23 @@ use crate::price::{BIG_CURRENCY, Money, Rates};
 use crate::trader::StatChoice;
 
 /// What to search for, and what to search.
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// The most [`OptimizeRequest::survival`] can be set to.
+pub const SURVIVAL_MAX: f64 = 5.0;
+
+/// A goal's label with the survival weight, when there's one: what a
+/// score blended with EHP is called ("Poison DPS × EHP").
+pub fn survival_label(goal_label: &str, goal: &str, survival: f64) -> String {
+    if survival > 0.0 && !matches!(goal, "defence" | "both") {
+        format!("{goal_label}, survival ×{survival:.1}")
+    } else {
+        goal_label.to_owned()
+    }
+}
+
 /// In [`OptimizeRequest::slot_kinds`]: any kind PoB lets the slot hold.
 pub const ANY_KIND: &str = "any";
 
@@ -142,6 +159,14 @@ pub struct OptimizeRequest {
     /// keeps the kind worn (the build's skills may need it), as before.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub slot_kinds: BTreeMap<String, Vec<String>>,
+    /// How much survival counts beside the goal (Ches, 2026-12-19: damage
+    /// first while levelling, tankier toward level 100, where a death
+    /// costs days): the score is the goal times (EHP / EHP now) to this
+    /// power. 0: the goal alone (as before); 1: 1% more EHP is worth 1%
+    /// more of the goal; 2: worth 2%. Not for the defence or both goals
+    /// (EHP is in them already). The "keep x% EHP" guard still holds.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub survival: f64,
     /// Passives the build must have, by node id: kept from refunds, and
     /// taken first (with the way to them) when not yet allocated, whatever
     /// they add.
@@ -210,6 +235,7 @@ impl Default for OptimizeRequest {
             skip_slots: Vec::new(),
             slot_budgets: BTreeMap::new(),
             slot_kinds: BTreeMap::new(),
+            survival: 0.0,
             always: Vec::new(),
             rotation: None,
         }
@@ -1047,6 +1073,21 @@ impl OptimizeInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The survival weight shows in the goal's name, except where EHP is
+    /// the goal already.
+    #[test]
+    fn survival_names_the_blend() {
+        assert_eq!(survival_label("Poison DPS", "PoisonDPS", 0.0), "Poison DPS");
+        assert_eq!(
+            survival_label("Poison DPS", "PoisonDPS", 1.5),
+            "Poison DPS, survival ×1.5"
+        );
+        assert_eq!(
+            survival_label("defence (EHP)", "defence", 2.0),
+            "defence (EHP)"
+        );
+    }
 
     const ANSWER: &str = r#"{
         "ok": true,

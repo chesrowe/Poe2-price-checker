@@ -93,6 +93,10 @@ pub struct Kept {
     /// budgets: "main hand daggers only" is one build's (Ches: on another
     /// build he'd lock the shield instead).
     pub slot_kinds: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// How much survival counts beside the goal (see
+    /// [`OptimizeRequest::survival`]), by the build file's path: Ches
+    /// turns it up as a character nears level 100, build by build.
+    pub survival: BTreeMap<String, f64>,
     /// The trade site's id of the currency the budgets were set in. Kept
     /// because poe.ninja's prices come in the display currency, which can
     /// change between runs: a bare number set as 50 exalted was read as 50
@@ -426,6 +430,25 @@ impl Optimizer {
         self.build_now.as_ref().map(|p| p.display().to_string())
     }
 
+    /// The survival weight set for the build in use (0: the goal alone).
+    fn survival(&self) -> f64 {
+        self.build_key()
+            .and_then(|k| self.kept.survival.get(&k).copied())
+            .unwrap_or(0.0)
+    }
+
+    fn set_survival(&mut self, v: f64) {
+        let Some(key) = self.build_key() else {
+            return;
+        };
+        if v > 0.0 {
+            self.kept.survival.insert(key, v);
+        } else {
+            self.kept.survival.remove(&key);
+        }
+        self.keep();
+    }
+
     /// The weapon slots' kinds set for the build in use.
     fn slot_kinds(&self) -> BTreeMap<String, Vec<String>> {
         self.build_key()
@@ -578,6 +601,7 @@ impl Optimizer {
         // budget: the slots' are the only ones (Ches, 2026-12-19).
         ask.skip_slots = self.kept.skip_slots.iter().cloned().collect();
         ask.slot_kinds = self.slot_kinds();
+        ask.survival = self.survival();
         ask.budget = 0.0;
         // The helper reads a budget of 0 as "any price" (as the CLI's
         // default has it), so a budget set to 0 would try everything,
@@ -879,6 +903,7 @@ impl Optimizer {
             "slot_budgets": self.kept.slot_budgets,
             "skip_slots": self.kept.skip_slots,
             "slot_kinds": self.slot_kinds(),
+            "survival": self.survival(),
             "slot_picked": self.slot_picked,
             "priced": self.priced_ok().map(|p| p.prices.len()),
             "rotation": self.rotation.as_ref().map(Rotation::shown_name),
@@ -1300,10 +1325,51 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                 );
             });
         }
+        if !matches!(o.ask.goal.as_str(), "defence" | "both") {
+            survival_row(ui, o);
+        }
         if let Some(now) = now_line(facts) {
             ui.label(RichText::new(now).color(MUTED));
         }
     });
+}
+
+/// The survival weight: how much more EHP counts beside the goal (Ches,
+/// 2026-12-19: damage first while levelling, tankier near level 100).
+/// Kept per build.
+fn survival_row(ui: &mut Ui, o: &mut Optimizer) {
+    if o.build_key().is_none() {
+        return;
+    }
+    let was = o.survival();
+    let mut v = was;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Survival counts");
+        ui.add(
+            egui::Slider::new(&mut v, 0.0..=pricer_core::optimize::SURVIVAL_MAX)
+                .step_by(0.25)
+                .fixed_decimals(2),
+        )
+        .on_hover_text(
+            "0: the goal alone. 1: 1% more EHP is worth 1% more of the goal; 2: worth 2%. \
+             The search scores the goal times EHP's growth to this power. Kept for this build",
+        );
+        let words = if v <= 0.0 {
+            "not at all: the goal alone".to_owned()
+        } else {
+            format!("1% more EHP is worth {}% more of the goal", trim_number(v))
+        };
+        ui.label(RichText::new(words).color(MUTED));
+    });
+    if v != was {
+        o.set_survival(v);
+    }
+}
+
+/// 1.0 -> "1", 1.25 -> "1.25".
+fn trim_number(v: f64) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 /// "Right now: 1,013 Poison DPS · 4,820 EHP": the build's numbers the
@@ -1462,6 +1528,9 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
     }
     if o.ask.higher_level {
         parts.push("above your level too".into());
+    }
+    if o.survival() > 0.0 && !matches!(o.ask.goal.as_str(), "defence" | "both") {
+        parts.push(format!("survival ×{}", trim_number(o.survival())));
     }
     for (slot, kinds) in o.slot_kinds() {
         if o.slot_searched(&slot) {
@@ -3165,6 +3234,20 @@ mod tests {
         assert!(!o.request().slot_kinds.contains_key("Weapon 2"));
         o.build_now = Some(PathBuf::from("/b/other.xml"));
         assert!(o.request().slot_kinds.is_empty());
+    }
+
+    /// The survival weight is the build's own, and goes to the search.
+    #[test]
+    fn survival_is_per_build() {
+        let mut o = Optimizer::new();
+        o.build_now = Some(PathBuf::from("/b/shadow.xml"));
+        assert_eq!(o.request().survival, 0.0);
+        o.set_survival(1.5);
+        assert_eq!(o.request().survival, 1.5);
+        o.build_now = Some(PathBuf::from("/b/other.xml"));
+        assert_eq!(o.request().survival, 0.0);
+        assert_eq!(trim_number(1.0), "1");
+        assert_eq!(trim_number(1.25), "1.25");
     }
 
     /// A unique budget kept from before slots had budgets becomes every

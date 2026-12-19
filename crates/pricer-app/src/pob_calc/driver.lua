@@ -3649,7 +3649,7 @@ function ops.optimize(req)
 		end
 		return nil
 	end
-	local function score(output)
+	local function goal_score(output)
 		if goal == "damage" then return dps_of(output) end
 		if goal == "rotation" then
 			local v = rot_of[output]
@@ -3673,6 +3673,24 @@ function ops.optimize(req)
 		end
 		return -math.huge
 	end
+	-- The survival weight (req.survival, Ches 2026-12-19: damage first
+	-- now, tankier toward level 100): the goal times (EHP / EHP now) to
+	-- that power, so 1 makes 1% more EHP worth 1% more of the goal. A
+	-- product, not a sum: it needs no common unit, and a gain in either is
+	-- measured against where the build is. Not for the goals that hold
+	-- EHP already. (Built inside a function: ops.optimize is near
+	-- LuaJIT's 200 locals.)
+	local score = (function()
+		local survival = math.max(0, math.min(5, tonumber(req.survival) or 0))
+		if goal == "defence" or goal == "both" or ehp0 <= 0 then survival = 0 end
+		return function(output)
+			local g = goal_score(output)
+			if survival == 0 or g <= 0 or g == -math.huge then return g end
+			local e = ehp_of(output)
+			if not e or e <= 0 then return -math.huge end
+			return g * (e / ehp0) ^ survival
+		end
+	end)()
 	-- What mustn't get worse.
 	local keep = tonumber(req.keep) or 0
 	local keep_resists = req.keep_resists ~= false
@@ -3969,7 +3987,9 @@ function ops.optimize(req)
 	end
 	local function numbers(output)
 		local o = {
-			score = raw(output) or score(output), dps = base_stat and dps_of(output) or nil,
+			-- The goal's own value (not blended with survival: what's
+			-- shown is "Poison DPS 164 to 656", EHP beside it).
+			score = raw(output) or goal_score(output), dps = base_stat and dps_of(output) or nil,
 			life = output.Life, energy_shield = output.EnergyShield, ehp = output.TotalEHP,
 		}
 		for _, r in ipairs(OPT_RESISTS) do o[r] = output[r] end

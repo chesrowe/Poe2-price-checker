@@ -1155,7 +1155,10 @@ says how long it lasts, before and after), and for a damage goal
 it keeps at least 90% of your EHP (the slider; the other way round for a
 defence goal). Gems and uniques above your level are left out unless
 ticked. The window reads top to bottom: "Get the most [goal] for
-[skill]" with the goal's value now (every gain is measured from it), a
+[skill]" with the goal's value now (every gain is measured from it),
+"Survival counts" (0, the default: the goal alone; 1: 1% more EHP is
+worth 1% more of the goal; up to 5; kept for each build: turn it up as
+the character nears the end game), a
 toggle for each kind of change saying what it will do (the passives' says
 the points it will spend and how many it may swap), "Which slots, and how
 much?" (your gear on the game's inventory: click a slot, then untick
@@ -1473,6 +1476,7 @@ poe2-pricer optimize --goal rotation              # ... for the skill rotation's
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # up to 50 ex a slot; a passive always had
 poe2-pricer optimize --slot-budget "Gloves=20" --skip-slot "Ring 2"  # a slot's own budget; a slot left alone
 poe2-pricer optimize --slot-kind "Weapon 1=Dagger" --slot-kind "Weapon 2=any"  # main hand daggers only, any off-hand
+poe2-pricer optimize --goal PoisonDPS --survival 1.5  # 1% more EHP worth 1.5% more Poison DPS
 poe2-pricer optimize --goal PoisonDPS --long     # the long search: runs until stopped, resumes where it was
 poe2-pricer optimize --long --status             # where every long search is, its best finds and tally
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)

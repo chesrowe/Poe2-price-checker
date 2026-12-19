@@ -4304,6 +4304,56 @@ mod tests {
         assert!((dps - after).abs() <= 1e-3 * after, "{dps} vs {after}");
     }
 
+    /// The survival weight (Ches, 2026-12-19): turned up, the search
+    /// ends with at least as much EHP as with the goal alone, and the
+    /// numbers it shows are still the goal's own. Run as the tests below.
+    #[test]
+    #[ignore]
+    fn survival_weighs_ehp_in() {
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&fixture).unwrap();
+        // Uniques alone: quick, and they move both damage and EHP.
+        let plain = OptimizeRequest {
+            gems: false,
+            passives: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            keep: 0.0,
+            ..OptimizeRequest::default()
+        };
+        let tanky = OptimizeRequest {
+            survival: 3.0,
+            ..plain.clone()
+        };
+        let a = calc.optimize(&plain, None, &mut |_| {}).unwrap();
+        let b = calc.optimize(&tanky, None, &mut |_| {}).unwrap();
+        let ehp =
+            |o: &pricer_core::optimize::OptimizeInfo| o.after.as_ref().and_then(|n| n.ehp).unwrap();
+        let score = |o: &pricer_core::optimize::OptimizeInfo| o.after.as_ref().unwrap().score;
+        println!(
+            "plain: score {} ehp {}; survival 3: score {} ehp {}",
+            score(&a),
+            ehp(&a),
+            score(&b),
+            ehp(&b)
+        );
+        assert!(ehp(&b) >= ehp(&a) * 0.999, "{} < {}", ehp(&b), ehp(&a));
+        // The goal's own value: the plain search's is the most of it.
+        assert!(score(&b) <= score(&a) * 1.001);
+        // Shown as the goal (damage): the dps number.
+        let dps = b.after.as_ref().unwrap().dps.unwrap_or(score(&b));
+        assert!((score(&b) - dps).abs() <= dps.abs() * 1e-6 + 1.0);
+    }
+
     /// A weapon slot locked to kinds (Ches, 2026-12-19: main hand
     /// daggers only, the off-hand free): the fixture's crossbow hand,
     /// locked to bows, gets nothing but bows (crafted or unique), not even
