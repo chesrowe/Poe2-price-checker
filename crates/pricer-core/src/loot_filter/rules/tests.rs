@@ -433,6 +433,12 @@ fn the_recorded_filter_and_prices_make_a_whole_filter_the_check_passes() {
         + crate::loot_filter::neversink::BLOCK_END.len()
         + 2;
     assert_eq!(format!("{}{}", &text[..ours], &text[end..]), base);
+
+    // A CRLF copy (git's autocrlf on Windows broke this test's release
+    // build, 2026-12-19) gives the same filter.
+    let (crlf, _) =
+        crate::loot_filter::build(&s, &p, &base.replace('\n', "\r\n"), "2026-12-19 12:00");
+    assert_eq!(crlf, text);
 }
 
 /// An exceptional price, scanned on 2026-12-19 at 10:00.
