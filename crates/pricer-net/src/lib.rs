@@ -9,6 +9,7 @@ pub mod coe;
 pub mod error;
 pub mod http;
 pub mod live;
+pub mod neversink;
 pub mod ninja;
 pub mod pob_copy;
 pub mod pob_share;
@@ -19,7 +20,7 @@ pub mod update;
 
 pub use error::NetError;
 pub use ninja::NinjaClient;
-pub use pricer::{Check, Endpoints, Pricer};
+pub use pricer::{Check, Endpoints, LootFilterPrices, Pricer};
 pub use trade::{HttpTradeClient, TradeClient};
 
 use pricer_core::config::is_valid_contact;

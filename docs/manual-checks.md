@@ -912,6 +912,28 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Judgement: do the chances look like Craft of Exile's own simulator
       for the same item?
 
+### The loot filter
+
+- [ ] Open the menu's Loot filter window: its title bar, header bars and
+      font are the game's; the looks (Divine Orb, Perfect Exalted Orb...)
+      read like drops' labels on the ground.
+- [ ] Tick "Write the filter": within a few seconds it says "Written" with
+      the file `Documents\My Games\Path of Exile 2\poe2-pricer.filter`, and
+      notes only if something is off.
+- [ ] In the game, Options > Game > Item Filter lists "poe2-pricer"; pick it.
+      The game takes it without an error (an error names a line: report it).
+- [ ] In a map: a Divine Orb shows cyan with a beam and star; currency over
+      the threshold in its category's colours; an Exalted Orb still shows;
+      cheap currency (a Regal Orb at a 10 ex threshold) is hidden (Alt shows
+      it). Switch to Dim: after the update and a reload in the Options, it
+      shows small and grey.
+- [ ] Set Waystones to "Tier 15 and up": lower waystones are hidden after the
+      reload.
+- [ ] Add a group "Worth at least 1 div": a drop worth a divine (if one
+      drops) gets the purple look; add a hide group with a base you don't
+      want: it is hidden.
+- [ ] Leave the app running past "Update every": the file's time changes.
+
 ### The menu button
 
 - [ ] In game: one menu button shows over the game (no Market or

@@ -66,6 +66,8 @@ pub enum Content {
     Craft,
     /// The campaign tracker in the panel (only the harness does this).
     Campaign,
+    /// The Loot filter window in the panel (only the harness does this).
+    LootFilter,
     /// The Trader (PoB's "Trade for these items"), for a harness run.
     Trader,
     /// The menu button's list in the panel (only the harness does this).
@@ -433,6 +435,7 @@ pub fn draw(
         | Content::Settings
         | Content::Craft
         | Content::Campaign
+        | Content::LootFilter
         | Content::Trader
         | Content::Menu
         | Content::Sheet

@@ -1,6 +1,6 @@
 //! The floating menu button over the game (drag it anywhere), and the list
 //! it opens: one row for each of the app's windows (Market at a glance, the
-//! campaign tracker, the Path of Building windows, the Trader, the
+//! Loot filter, the campaign tracker, the Path of Building windows, the Trader, the
 //! crafting simulator, the Settings). A
 //! row opens its window, or closes it when open (it is lit then).
 //!
@@ -67,6 +67,7 @@ const TIP_DISABLED: &str = "Open an item in it from a price check's Craft button
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
     Market,
+    LootFilter,
     Campaign,
     Sheet,
     Calcs,
@@ -84,8 +85,9 @@ pub enum Entry {
 
 impl Entry {
     /// Every entry, in the list's order.
-    pub const ALL: [Entry; 14] = [
+    pub const ALL: [Entry; 15] = [
         Entry::Market,
+        Entry::LootFilter,
         Entry::Campaign,
         Entry::Sheet,
         Entry::Calcs,
@@ -104,6 +106,7 @@ impl Entry {
     pub fn label(self) -> &'static str {
         match self {
             Entry::Market => "Market at a glance",
+            Entry::LootFilter => "Loot filter",
             Entry::Campaign => "Campaign tracker",
             Entry::Sheet => "Character (PoB)",
             Entry::Calcs => "Calcs (PoB)",
@@ -123,6 +126,10 @@ impl Entry {
     fn tip(self) -> &'static str {
         match self {
             Entry::Market => "poe.ninja's prices by category, your favourites and recent checks",
+            Entry::LootFilter => {
+                "NeverSink's loot filter with poe.ninja's prices on top: valuable drops \
+                 stand out, cheap ones are hidden or dimmed, kept up to date"
+            }
             Entry::Campaign => "The campaign's rewards you can miss, and its quest items",
             Entry::Calcs => {
                 "Path of Building's Calcs tab for the character you're playing, every number broken down"

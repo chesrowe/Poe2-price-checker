@@ -23,6 +23,7 @@ mod harness;
 mod inventory;
 mod items;
 mod look;
+mod loot_filter;
 mod market;
 mod menu;
 mod optimizer;
@@ -289,6 +290,9 @@ struct App {
     /// The campaign tracker: its window's state, and the log followed.
     campaign: campaign::Campaign,
     campaign_iconed: bool,
+    /// The Loot filter window, and the filter kept written on its schedule.
+    loot_filter: loot_filter::LootFilter,
+    loot_filter_iconed: bool,
     /// The Trader: PoB's "Trade for these items".
     trader: trader::Trader,
     trader_iconed: bool,
@@ -421,6 +425,9 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         // A preview or a harness run: no tray, no hotkey, no saved session.
         let scripted = job.is_some() || harness.is_some();
+        // Read before `paths` moves into the app.
+        let loot_filter =
+            loot_filter::LootFilter::new(&paths.config_file, !paths.config_read_only, scripted);
         let stage = job
             .as_ref()
             .map(|j| j.screen)
@@ -543,6 +550,8 @@ impl App {
             craft_iconed: false,
             campaign: campaign::Campaign::new(config.campaign_hide_done),
             campaign_iconed: false,
+            loot_filter,
+            loot_filter_iconed: false,
             trader: trader::Trader::new(),
             trader_iconed: false,
             trader_build: None,
@@ -1615,6 +1624,18 @@ impl App {
                             sheet::contents(ui, &mut self.sheet, CRAFT_PANEL_HEIGHT);
                             return None;
                         }
+                        if matches!(open.content, Content::LootFilter) {
+                            panel::drag_title(
+                                ui,
+                                egui::RichText::new(loot_filter::WINDOW_TITLE)
+                                    .strong()
+                                    .size(15.0),
+                            );
+                            look::set_dress(ui.ctx(), None);
+                            look::separator(ui);
+                            loot_filter::contents(ui, &mut self.loot_filter, CRAFT_PANEL_HEIGHT);
+                            return None;
+                        }
                         if matches!(open.content, Content::Campaign) {
                             panel::drag_title(
                                 ui,
@@ -2407,6 +2428,7 @@ impl eframe::App for App {
                     Content::Market => self.market.settled(),
                     Content::Craft => self.craft.settled(),
                     Content::Campaign => self.campaign.settled(),
+                    Content::LootFilter => self.loot_filter.settled(),
                     Content::Trader => self.trader.settled(),
                     Content::Menu => true,
                     Content::Sheet => self.sheet.settled(),
@@ -2442,6 +2464,7 @@ impl eframe::App for App {
         self.show_market(&ctx);
         self.show_craft(&ctx);
         self.show_campaign(&ctx);
+        self.show_loot_filter(&ctx);
         self.show_trader(&ctx);
         self.show_gems();
         self.show_sheet(&ctx);
@@ -3869,6 +3892,27 @@ impl App {
         }
     }
 
+    /// The Loot filter: kept written on its schedule, open or not; its
+    /// window while open.
+    fn show_loot_filter(&mut self, ctx: &egui::Context) {
+        let config = self.config();
+        self.loot_filter.tick(ctx, &config, &self.paths.cache_dir);
+        // A preview or harness run shows it in the panel.
+        if self.preview.is_some() || self.harness.is_some() {
+            return;
+        }
+        if !self.loot_filter.open {
+            self.loot_filter_iconed = false;
+            return;
+        }
+        loot_filter::window(ctx, &mut self.loot_filter);
+        if !self.loot_filter_iconed
+            && let Some(window) = win::find(loot_filter::WINDOW_TITLE)
+        {
+            self.loot_filter_iconed = win::use_exe_icon(window);
+        }
+    }
+
     /// The campaign tracker's window, while open.
     fn show_campaign(&mut self, ctx: &egui::Context) {
         if let Some(hide) = self.campaign.take_hide_done() {
@@ -4229,6 +4273,7 @@ impl App {
                 let (open, enabled, news) = match entry {
                     menu::Entry::Market => (self.market.open, true, self.market_news()),
                     menu::Entry::Campaign => (self.campaign.open, true, 0),
+                    menu::Entry::LootFilter => (self.loot_filter.open, true, 0),
                     menu::Entry::Sheet => (self.sheet.open, true, 0),
                     menu::Entry::Calcs => (self.calcs.open, true, 0),
                     menu::Entry::Rotation => (self.rotation.open, true, 0),
@@ -4267,6 +4312,10 @@ impl App {
                 menu::Entry::Campaign => {
                     self.campaign.open = true;
                     Content::Campaign
+                }
+                menu::Entry::LootFilter => {
+                    self.loot_filter.open = true;
+                    Content::LootFilter
                 }
                 menu::Entry::Trader => {
                     self.trader.open = true;
@@ -4325,6 +4374,7 @@ impl App {
         match entry {
             menu::Entry::Market => self.market.open = !self.market.open,
             menu::Entry::Campaign => self.campaign.open = !self.campaign.open,
+            menu::Entry::LootFilter => self.loot_filter.open = !self.loot_filter.open,
             menu::Entry::Trader => self.trader.open = !self.trader.open,
             menu::Entry::Craft => self.craft.open = !self.craft.open,
             menu::Entry::Sheet => self.sheet.open = !self.sheet.open,
