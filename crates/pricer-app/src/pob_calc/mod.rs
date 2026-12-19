@@ -63,6 +63,7 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("vipers", include_str!("patches/vipers.lua")),
     ("impale", include_str!("patches/impale.lua")),
     ("gas_traps", include_str!("patches/gas_traps.lua")),
+    ("viper_dual", include_str!("patches/viper_dual.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -5565,6 +5566,97 @@ mod tests {
         let off = dps(&["necrotic"], "\nPoison you inflict is Necrotic");
         set_patches_off(&[]);
         assert!((off - plain).abs() < 0.01, "{plain} {off}");
+    }
+
+    /// Viper Strike's "+1 Poisons from this Skill at the same time while
+    /// you are Dual Wielding" (the viper_dual patch; PoB-PoE2 0.26 maps
+    /// only the gem's 30% less while dual wielding). Two daggers: its
+    /// poison limit is 2 with the patch, PoB's 1 without; one dagger: 1
+    /// either way; Lethal Venom's one regular poison: 1 even dual wielding.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_gives_viper_strike_a_second_poison_dual_wielding() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::rotation::{Settings, StepAsk};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        // Viper Strike's poison limit, as the rotation is given it.
+        let limit = |off: &[&str], daggers: usize, extra: &str| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            for slot in ["Weapon 1", "Weapon 2"].iter().take(daggers) {
+                calc.edit(
+                    &Change::Equip {
+                        slot: (*slot).into(),
+                        item: dagger.into(),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            // One dagger: the fixture's Weapon 2 is empty (its crossbow
+            // takes both hands), so Weapon 1's dagger is wielded alone.
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Poison".into(),
+                        enabled: true,
+                        text: format!("100% chance to Poison on Hit{extra}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let e = calc
+                .edit(
+                    &Change::AddGem {
+                        group: 0,
+                        name: "Viper Strike".into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            let at = e.build.skill_named("Viper Strike").expect("Viper Strike");
+            let answer = calc
+                .rotation(
+                    &[StepAsk {
+                        group: at.group,
+                        active: at.active,
+                        part: None,
+                        variants: vec![Settings::new()],
+                    }],
+                    None,
+                    None,
+                )
+                .unwrap();
+            let poison = answer.steps[0].variants[0]
+                .ailments
+                .iter()
+                .find(|a| a.kind == "Poison")
+                .cloned()
+                .expect("a poison");
+            poison.limit.unwrap_or(f64::INFINITY)
+        };
+        let dual = limit(&[], 2, "");
+        let dual_pob = limit(&["viper_dual"], 2, "");
+        let one = limit(&[], 1, "");
+        let lethal = limit(
+            &[],
+            2,
+            "\nCannot inflict non-Necrotic Poison on targets already inflicted with \
+             non-Necrotic Poison",
+        );
+        set_patches_off(&[]);
+        assert_eq!(dual, 2.0, "two daggers, patched");
+        assert_eq!(dual_pob, 1.0, "two daggers, PoB as it is");
+        assert_eq!(one, 1.0, "one dagger");
+        assert_eq!(lethal, 1.0, "Lethal Venom's one regular poison");
     }
 
     /// The skill rotation audit (2026-12-18): PoB's poison DPS for a skill
