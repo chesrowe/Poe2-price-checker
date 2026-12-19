@@ -1022,8 +1022,8 @@ own weighted search for your goal, as the Trader's "Find best" makes it,
 is sent once a search with the GGG sign-in (Settings > Path of Building
 import, with trade access) and its listings are tried in your build; the
 best one that keeps your rules is listed as "Buy ... for <slot>" with its
-asking price and seller, and "Open on trade site" opens that listing; a
-unique budget, when set, caps them too; a note says when a slot's
+asking price and seller, and "Open on trade site" opens that listing; the
+slot's budget, when set, caps them too; a note says when a slot's
 listings did no better and which rule they broke. "Rares: craft from
 bases" under the kinds makes them instead, which is slower: for
 each slot a rare made on the base you wear and the best base of each sort
@@ -1042,7 +1042,8 @@ anoints
 (every notable the game's recipes give, on your amulet; the step names
 the three emotions), jewels (PoB's unique jewels, radius ones too, in your
 tree's allocated jewel sockets), socketables (every rune, soul core and
-idol PoB allows, in the sockets your gear has), flasks and charms (PoB's
+idol PoB allows, in the sockets your gear has; none in a Bejewelled
+sword's, which are jewel sockets), flasks and charms (PoB's
 unique ones in their slots, as many charms as your belt allows, each counted
 as kept up: its slot ticked active, as PoB's own tick does, since PoB
 has no uptime) and passives
@@ -1061,9 +1062,13 @@ defence goal). Gems and uniques above your level are left out unless
 ticked. The window reads top to bottom: "Get the most [goal] for
 [skill]" with the goal's value now (every gain is measured from it), a
 toggle for each kind of change saying what it will do (the passives' says
-the points it will spend and how many it may swap), and the Rules folded
-to one line (unfold them for the passives, what must not drop, the budget
-and the time). Press "Find improvements": the search runs on a Path of
+the points it will spend and how many it may swap), "Which slots, and how
+much?" (your gear on the game's inventory: click a slot, then untick
+"Search this slot" to leave it as it is, or tick "Up to" and set the most
+anything bought for it may cost; "Every slot" sets one budget on all of
+them, or takes them off; the jewel sockets have a button of their own
+below), and the Rules folded to one line (unfold them for the passives,
+what must not drop and the time). Press "Find improvements": the search runs on a Path of
 Building of its own, so the app's other windows keep working, and it goes
 on with the window closed for as long as it takes (or until "Stop after"
 minutes). Once it runs, the set-up folds to one line (Edit opens it again
@@ -1081,16 +1086,22 @@ passives go in together, as one tree). "Put N changes in plan" makes the
 ones ticked in the build's plan, then Save plan and Drop plan are right
 there.
 It never buys or crafts anything. Each unique it picks shows poe.ninja's
-price (its cheapest uncorrupted listing), with the total; tick "Uniques up
-to" and set a price to try only uniques poe.ninja prices at that or less
-(one it has no price for isn't tried then). "Passives to always have":
+price (its cheapest uncorrupted listing), with the total. A slot's budget
+is the one budget for everything bought for it: a unique there (by
+poe.ninja's price; one it has no price for isn't tried then), a rare
+bought there (by its listing), and the runes, soul cores and idols put in
+it (by poe.ninja's price, added to the item's: with 50 ex on gloves, no
+rune worth a divine goes in them), and an anoint on the amulet (its three
+Distilled Emotions, by poe.ninja's prices). Uniques have no budget of
+their own. "Passives to always have":
 find a passive by words in its name or text ("movement speed stealth") and
 add it; the search never refunds it, and takes it first (with the way to
 it) if it isn't allocated yet, whatever it adds. The list is kept for each
-build, and the budget too (`<cache>/pob-calc/optimizer.json`), with the
-currency it was set in: after a change of display currency it is
-converted (50 ex reads as its worth in divines), or turned off if
-nothing converts it. "Show on
+build, and the slots and budgets too (`<cache>/pob-calc/optimizer.json`),
+with the currency they were set in: after a change of display currency
+they are converted (50 ex reads as its worth in divines), or taken off if
+nothing converts them. A unique budget kept by an older version becomes
+every slot's. "Show on
 tree" opens the passive tree window with the search's tree in place of
 your build's: passives to take ringed in green, to refund in red, and
 listed by name above it, to copy in game with the window beside the game's
@@ -1105,7 +1116,9 @@ hotkey: `optimizer_hotkey`.
 
 The command line does the same without the overlay, on any system (a
 Linux box too, with a PoB copy in `pob_dir`): `poe2-pricer optimize --file
-<build.xml> --goal PoisonDPS --respec 5 --budget 50 --always "Silent Steps"`;
+<build.xml> --goal PoisonDPS --respec 5 --budget 50 --slot-budget "Gloves=20"
+--skip-slot "Ring 2" --always "Silent Steps"` (`--budget` for every slot
+without its own);
 `--find-passive "stealth"` lists the passives those words find, with their
 ids (small passives share names: give those by id), and `--prices
 <file>` / `--save-prices <file>` take poe.ninja's prices from or to a file.
@@ -1303,6 +1316,8 @@ poe2-pricer parse --file item.txt       # item text -> parsed item JSON (`-` rea
 poe2-pricer query --file item.txt       # the trade search it would send; --plan shows every stat
 poe2-pricer check --file item.txt       # price it; --league, --json, --bulk, --file again for more
 poe2-pricer market --tab Omens          # Market at a glance: a poe.ninja category, dearest first
+poe2-pricer backtest collect --out dir --categories weapon.dagger  # sample real rare listings (slow: a search and a fetch a minute)
+poe2-pricer backtest run --sample dir   # replay checks against the sample, offline: scores and per-mod evidence
 poe2-pricer icons                       # extract the currency icons, fonts and tooltip art from the game's files
 poe2-pricer log --follow                # what the game's log says: areas, level-ups, buyers, NPC lines
 poe2-pricer campaign                    # the campaign's rewards you can miss, and which your character has
@@ -1314,13 +1329,32 @@ poe2-pricer pob-import                  # import your character into the PoB bui
 poe2-pricer pob-edit '{"kind":"level","level":90}' --save  # edit the PoB build as PoB's tabs do, with undo
 poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's best gems, uniques, rares (bought; --craft-rares to make them) and passives (--only rares: one kind)
 poe2-pricer optimize --goal rotation              # ... for the skill rotation's DPS (--rotation <name> for another)
-poe2-pricer optimize --budget 50 --always "Silent Steps"  # uniques up to 50 ex each; a passive always had
+poe2-pricer optimize --budget 50 --always "Silent Steps"  # up to 50 ex a slot; a passive always had
+poe2-pricer optimize --slot-budget "Gloves=20" --skip-slot "Ring 2"  # a slot's own budget; a slot left alone
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)
 poe2-pricer preview --market Currency --out market.png  # Market at a glance as a picture
 poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from a script (Windows)
 ```
+
+**Backtest.** `backtest collect` takes ten rare listings in each of 18
+price brackets (under 1.5 ex to over 500 ex) for each trade category
+given, at one search and one fetch a minute: the trade site blocked a
+faster collector for 10 minutes, twice, though its published limits were
+only half used. Run it again on the same folder to carry on. `backtest run`
+then prices every item of the sample as a check would, against the rest of
+the sample (never its own listing or its seller's others), with top mods
+and with all mods, and prints how far the estimates land from the asks
+(in doublings: 1.00 is off by 2x), how often within 2x, the bias, and how
+well they order items by worth, beside a plain "category median" guess.
+It then lists each mod's evidence per category: how much more items with
+it ask (lift), whether its top tiers ask more, and its rating in the
+top-mods pick, to tune the ratings by hand. The overlay also keeps every
+rare listing its own checks fetch in `<cache>\backtest\observed`, a sample
+`backtest run --sample` reads as it grows. Asking prices aren't sales: read
+the scores against each other (before and after a change, top against
+all), not as the market's.
 
 Pass `--config <path>` to any command to use another config file, and
 `--cache-dir <path>` to keep downloaded data elsewhere. The cache folder must

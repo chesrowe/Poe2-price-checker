@@ -3371,14 +3371,12 @@ impl App {
             let trade: Option<Box<crate::pob_calc::RareSearch<'static>>> = (ask.rares
                 && ask.rares_from == pricer_core::optimize::RareSource::Trade)
                 .then(|| {
-                    let shop = self.worker.rare_shop(
-                        &config,
-                        ask.currency.clone(),
-                        (ask.budget > 0.0).then_some(ask.budget),
-                    );
+                    // Each slot's budget comes with its search (the driver
+                    // sends it), not with the shop.
+                    let shop = self.worker.rare_shop(&config, ask.currency.clone());
                     let search: Box<crate::pob_calc::RareSearch<'static>> =
-                        Box::new(move |query: &serde_json::Value| match &shop {
-                            Ok(shop) => shop.search(query),
+                        Box::new(move |query: &serde_json::Value, budget| match &shop {
+                            Ok(shop) => shop.search(query, budget),
                             Err(e) => Err(crate::pob_calc::RareSearchError {
                                 message: e.clone(),
                                 again: false,

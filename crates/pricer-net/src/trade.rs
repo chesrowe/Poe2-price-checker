@@ -757,6 +757,13 @@ impl HttpTradeClient {
 }
 
 impl HttpTradeClient {
+    /// The stat list as the site sent it (kept on disk a day, as
+    /// [`TradeClient::stat_list`]'s): a backtest sample keeps a copy, so it
+    /// replays with the ids of the day it was taken.
+    pub async fn stat_list_json(&self) -> Result<String, NetError> {
+        self.data("stats", STATS_PATH, STATS_MAX_AGE).await
+    }
+
     /// A search with a request already made: PoB's weighted search for the
     /// Trader (its JSON as PoB built it).
     /// With `bearer` (the user's GGG sign-in) it goes signed in, as PoB's

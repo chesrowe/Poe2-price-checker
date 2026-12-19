@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ninja::ItemOverview;
+use crate::ninja::{ExchangeOverview, ItemOverview};
 use crate::pob::{CalcBuild, CalcLine, Change, Edits, dps_number, thousands};
 use crate::price::{BIG_CURRENCY, Money, Rates};
 use crate::trader::StatChoice;
@@ -87,6 +87,20 @@ pub struct OptimizeRequest {
     /// a budget, a unique poe.ninja has no price for isn't tried.
     #[serde(default)]
     pub budget: f64,
+    /// Equipment slots left alone (PoB's names: `Helmet`, `Ring 1`,
+    /// `Flask 2`...): no unique, rare, anoint or socketable goes in or on
+    /// them. `Jewels` stands for every jewel socket of the tree. Picked on
+    /// the window's inventory (Ches, 2026-12-19).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip_slots: Vec<String>,
+    /// The most whatever is bought for a slot may cost (a unique by
+    /// poe.ninja's price, a bought rare by its listing's), in the prices'
+    /// currency, by PoB's slot name. Uniques have no budget of their own
+    /// (Ches asked: a slot's budget is the one budget). `Jewels` is every
+    /// jewel socket's. A slot not named here falls back on
+    /// [`budget`](Self::budget).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub slot_budgets: BTreeMap<String, f64>,
     /// Passives the build must have, by node id: kept from refunds, and
     /// taken first (with the way to them) when not yet allocated, whatever
     /// they add.
@@ -152,6 +166,8 @@ impl Default for OptimizeRequest {
             seconds: 0,
             prices: BTreeMap::new(),
             budget: 0.0,
+            skip_slots: Vec::new(),
+            slot_budgets: BTreeMap::new(),
             always: Vec::new(),
             rotation: None,
         }
@@ -159,6 +175,18 @@ impl Default for OptimizeRequest {
 }
 
 impl OptimizeRequest {
+    /// Whether any price limit is set: the overall one or a slot's.
+    pub fn has_budget(&self) -> bool {
+        self.budget > 0.0 || self.slot_budgets.values().any(|b| *b > 0.0)
+    }
+
+    /// Whether poe.ninja's unique prices are wanted: some kind of change
+    /// that tries PoB's uniques is ticked (gear, flasks and charms,
+    /// jewels: each is held to its slot's budget by its price).
+    pub fn tries_uniques(&self) -> bool {
+        self.items || self.flasks || self.jewels
+    }
+
     /// Whether anything is to be searched.
     pub fn searches_anything(&self) -> bool {
         self.gems
@@ -369,6 +397,44 @@ impl UniquePrices {
             per_divine,
             prices,
             rates: rates.cloned(),
+        }
+    }
+
+    /// Adds the prices of an exchange category's items (runes, soul cores,
+    /// idols), by the name the game gives them, in these prices' currency.
+    /// The optimizer counts the socketables it puts in a slot against the
+    /// slot's budget (Ches, 2026-12-19: no rune worth divines on gloves
+    /// with a 50 ex budget), so it needs their prices beside the uniques'.
+    /// A unique of the same name keeps its price; an item the rates can't
+    /// put in this currency is left out (no price: not tried under a
+    /// budget), as a unique is.
+    pub fn add_exchange(&mut self, overview: &ExchangeOverview) {
+        let primary = &overview.core.primary;
+        let convert = |v: f64| -> Option<f64> {
+            if *primary == self.currency {
+                return Some(v);
+            }
+            // Conversion lives in Rates (CLAUDE.md: one source of truth).
+            let r = self.rates.as_ref()?;
+            Some(
+                r.from_primary(r.to_primary(v, primary)?, &self.currency)?
+                    .amount,
+            )
+        };
+        let mut found = Vec::new();
+        for item in overview.items.iter().chain(&overview.core.items) {
+            let Some(line) = overview.lines.iter().find(|l| l.id == item.id) else {
+                continue;
+            };
+            if item.name.is_empty() || line.primary_value <= 0.0 {
+                continue;
+            }
+            if let Some(v) = convert(line.primary_value) {
+                found.push((item.name.clone(), v));
+            }
+        }
+        for (name, v) in found {
+            self.prices.entry(name).or_insert(v);
         }
     }
 
@@ -1164,6 +1230,46 @@ mod tests {
         assert_eq!(p.per_divine, Some(100.0));
         assert_eq!(p.show(9.0), "9 ex");
         assert_eq!(p.show(25000.0), "250 div");
+    }
+
+    /// Runes, soul cores and idols are priced beside the uniques (a slot's
+    /// budget holds what's socketed in it too, Ches 2026-12-19), put in
+    /// the uniques' currency; a unique of the same name keeps its own, and
+    /// one the rates can't convert is left out.
+    #[test]
+    fn socketables_are_priced_beside_the_uniques() {
+        let rates: crate::ninja::ExchangeOverview = serde_json::from_str(
+            r#"{"core": {"primary": "exalted", "secondary": "divine", "items": [],
+                         "rates": {"divine": 0.01}},
+                "lines": [{"id": "divine", "primaryValue": 100}], "items": []}"#,
+        )
+        .unwrap();
+        let rates = Rates::from_overview(&rates).unwrap();
+        let uniques: ItemOverview = serde_json::from_str(
+            r#"{"core": {"primary": "exalted", "secondary": "divine", "items": [], "rates": {}},
+                "lines": [{"name": "Atziri's Rule", "baseType": "Idol", "primaryValue": 7}]}"#,
+        )
+        .unwrap();
+        let mut p = UniquePrices::from_overviews(&[uniques], Some(&rates), "exalted");
+        let runes: crate::ninja::ExchangeOverview = serde_json::from_str(
+            r#"{"core": {"primary": "divine", "secondary": "exalted", "items": [], "rates": {}},
+                "items": [{"id": "a", "name": "Greater Iron Rune"},
+                          {"id": "b", "name": "Atziri's Rule"},
+                          {"id": "c", "name": "Unlisted Rune"}],
+                "lines": [{"id": "a", "primaryValue": 2}, {"id": "b", "primaryValue": 1}]}"#,
+        )
+        .unwrap();
+        p.add_exchange(&runes);
+        assert_eq!(p.prices.get("Greater Iron Rune"), Some(&200.0));
+        assert_eq!(p.prices.get("Atziri's Rule"), Some(&7.0));
+        assert_eq!(p.prices.get("Unlisted Rune"), None);
+        // Without rates, only a category in the prices' own currency.
+        let mut bare = UniquePrices {
+            currency: "exalted".into(),
+            ..UniquePrices::default()
+        };
+        bare.add_exchange(&runes);
+        assert!(bare.prices.is_empty());
     }
 
     /// The window keeps its unique budget between runs. A budget of 50

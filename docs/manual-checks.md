@@ -1249,10 +1249,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       "Passives to always have", the search takes it first, and × takes it
       off. Needs PoB.
 - [ ] On your own character: each unique picked shows a poe.ninja price
-      close to what the trade site asks; with "Uniques up to" 50 ex, none
-      dearer is picked. Add the stealth movement speed passives: a search
-      with refunds never refunds them. Close and reopen the app: the list
-      and the budget are still there.
+      close to what the trade site asks; with 50 ex on a slot, nothing
+      dearer is picked for it (unique, bought rare, or item and its runes
+      together). Add the stealth movement speed passives: a search with
+      refunds never refunds them. Close and reopen the app: the list, the
+      slots left alone and their budgets are still there.
+- [ ] (Harness, `optimizer_slots`) The set-up's inventory: a slot clicked
+      shows its settings; unticked it reads "Off" and nothing goes in it;
+      "Up to" writes its budget on it; "Up to this each" and "Any price"
+      set every slot at once. Needs PoB.
+- [ ] On your own character with a Bejewelled sword (if you have one): the
+      search puts no rune in it.
 - [ ] On your own character: the summary's "Mana attacking nonstop" line
       is about how long you can keep attacking in game; with "Mana may not
       run out sooner" ticked the after is no shorter than the before.
@@ -1425,6 +1432,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - Looks: the game's look at your scaling, item pictures, sharp icons,
   the tall panel growing near the screen's edge.
 - The crafting simulator against Craft of Exile's own (its chances).
+- The backtest (`backtest run`) on a fresh sample, after any change to
+  the ratings, the search or the estimate: the scores should not get
+  worse. First sample (2026-12-19, 180 two-handed swords, 180 daggers):
+  top mods 85% priced, rank 0.34, bias -1.00; all mods 24%, rank -0.02.
 - Judgement: prices and the estimate, the filler and waystone lists,
   thresholds, good bases, drivers, better/worse marks, confidence.
 - The tray menu (Settings, Reload data, Quit, Check for updates).

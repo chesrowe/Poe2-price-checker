@@ -294,6 +294,31 @@ EXTRA_MOD = "14% increased Cast Speed"
 ROLLS = [(1.0, 1.0), (1.15, 1.15), (0.8, 0.8), (1.2, 0.8)]
 
 
+_ICONS = None
+
+
+def item_icon(name, base):
+    """The trade site's picture URL for a listed item, from EE2's item list
+    (data/en/items.ndjson): the unique's own by its name, else its base's.
+    The real site sends one with every item; the app reads the game's art
+    path out of it for the listing tooltip's picture. None when the list
+    has no picture for it (some bases are "%NOT_FOUND%")."""
+    global _ICONS
+    if _ICONS is None:
+        _ICONS = {}
+        path = Path(__file__).resolve().parent.parent / "data" / "en" / "items.ndjson"
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    entry = json.loads(line)
+                    icon = entry.get("icon", "")
+                    if icon.startswith("http"):
+                        _ICONS.setdefault(entry["name"], icon)
+        except OSError:
+            pass
+    return _ICONS.get(name) or _ICONS.get(base)
+
+
 def like_item(text, i, dearer_mod=None):
     """The fields of a listed copy of the item `text` (the game's copy), its
     mod numbers scaled by `ROLLS[i % 4]`. With `dearer_mod`, the cheaper
@@ -347,9 +372,13 @@ def like_item(text, i, dearer_mod=None):
         if shown:
             value = int(re.findall(r"\d+", shown)[0])
             extended[key] = round(value * (100 + max(quality, 20)) / (100 + quality) * first)
-    return {"name": name, "typeLine": base, "baseType": base, "explicitMods": explicit,
-            "implicitMods": [], "properties": [], "rarity": rarity or "Rare",
-            "extended": extended}
+    listed = {"name": name, "typeLine": base, "baseType": base, "explicitMods": explicit,
+              "implicitMods": [], "properties": [], "rarity": rarity or "Rare",
+              "extended": extended}
+    icon = item_icon(name, base)
+    if icon:
+        listed["icon"] = icon
+    return listed
 
 
 class Mock:
