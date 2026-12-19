@@ -1249,6 +1249,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       with the set-up, shows it running, the optimizer's own answer and
       the best builds found; "Put in plan" puts a find in while it keeps
       running; Stop stops it and Continue is offered. Needs PoB.
+- [ ] (Harness, `optimizer_slots`) Weapon 1 set to "Only these: Bow",
+      then "Any kind", then "The kind worn" shows in the set-up's state.
+- [ ] On your own character: main hand "Only these: Dagger", off-hand
+      "Any kind": the optimizer and the long search try shields, foci,
+      sceptres and other one-handed weapons in the off-hand, never
+      anything but a dagger in the main hand; the setting is still there
+      after a restart, and not on another build.
 - [ ] On your own character: start a long search for Poison DPS over your
       skill rotation, play: the game stays smooth (it pauses while the
       game is in front), and the tab says "Paused" then "Running" when you

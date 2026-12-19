@@ -43,7 +43,8 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::optimize::{
-    Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL, RareSource, UniquePrices,
+    ANY_KIND, Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL, RareSource,
+    UniquePrices, WEAPON_KINDS,
 };
 use pricer_core::pob_items::ItemsInfo;
 use pricer_core::rotation::Rotation;
@@ -87,6 +88,11 @@ pub struct Kept {
     pub slot_budgets: BTreeMap<String, f64>,
     /// Slots the search leaves alone (PoB's names, and `Jewels`).
     pub skip_slots: BTreeSet<String>,
+    /// The kinds each weapon slot may take, by the build file's path, then
+    /// slot (see [`OptimizeRequest::slot_kinds`]). Per build, unlike the
+    /// budgets: "main hand daggers only" is one build's (Ches: on another
+    /// build he'd lock the shield instead).
+    pub slot_kinds: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// The trade site's id of the currency the budgets were set in. Kept
     /// because poe.ninja's prices come in the display currency, which can
     /// change between runs: a bare number set as 50 exalted was read as 50
@@ -222,6 +228,8 @@ pub struct Optimizer {
     /// The slot whose settings show under the set-up's inventory (PoB's
     /// name, or `Jewels`): the one last clicked.
     slot_picked: Option<String>,
+    /// A weapon slot set to "Only these" kinds with none ticked yet.
+    kinds_ticking: Option<String>,
     /// The amount the "every slot" button puts on every searched slot.
     every_budget: f64,
     /// Where [`Kept`] is, and what it holds.
@@ -330,6 +338,7 @@ impl Optimizer {
             prices: None,
             prices_asked: false,
             slot_picked: None,
+            kinds_ticking: None,
             every_budget: 50.0,
             store: None,
             kept: Kept::default(),
@@ -406,6 +415,31 @@ impl Optimizer {
 
     fn build_key(&self) -> Option<String> {
         self.build_now.as_ref().map(|p| p.display().to_string())
+    }
+
+    /// The weapon slots' kinds set for the build in use.
+    fn slot_kinds(&self) -> BTreeMap<String, Vec<String>> {
+        self.build_key()
+            .and_then(|k| self.kept.slot_kinds.get(&k).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Sets a weapon slot's kinds for the build in use (none: the kind
+    /// worn).
+    fn set_slot_kinds(&mut self, slot: &str, kinds: Vec<String>) {
+        let Some(key) = self.build_key() else {
+            return;
+        };
+        let map = self.kept.slot_kinds.entry(key.clone()).or_default();
+        if kinds.is_empty() {
+            map.remove(slot);
+        } else {
+            map.insert(slot.to_owned(), kinds);
+        }
+        if map.is_empty() {
+            self.kept.slot_kinds.remove(&key);
+        }
+        self.keep();
     }
 
     /// The passives always had, for the build in use.
@@ -534,6 +568,7 @@ impl Optimizer {
         // The slots left alone, and each slot's budget. No overall
         // budget: the slots' are the only ones (Ches, 2026-12-19).
         ask.skip_slots = self.kept.skip_slots.iter().cloned().collect();
+        ask.slot_kinds = self.slot_kinds();
         ask.budget = 0.0;
         // The helper reads a budget of 0 as "any price" (as the CLI's
         // default has it), so a budget set to 0 would try everything,
@@ -827,6 +862,7 @@ impl Optimizer {
             "passive_icons": self.icons.as_ref().map(super::tree::Icons::len),
             "slot_budgets": self.kept.slot_budgets,
             "skip_slots": self.kept.skip_slots,
+            "slot_kinds": self.slot_kinds(),
             "slot_picked": self.slot_picked,
             "priced": self.priced_ok().map(|p| p.prices.len()),
             "rotation": self.rotation.as_ref().map(Rotation::shown_name),
@@ -1406,6 +1442,11 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
     if o.ask.higher_level {
         parts.push("above your level too".into());
     }
+    for (slot, kinds) in o.slot_kinds() {
+        if o.slot_searched(&slot) {
+            parts.push(format!("{slot}: {}", kinds_text(&kinds)));
+        }
+    }
     parts.push(if o.minutes == 0 {
         "stops when nothing more gains".into()
     } else {
@@ -1592,14 +1633,106 @@ fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
     });
 }
 
-/// A slot's settings in words: "any price", "up to 50 ex", "left alone".
+/// A slot's settings in words: "any price", "up to 50 ex", "left alone",
+/// and a weapon slot's kinds ("Dagger only", "any kind").
 fn slot_summary(o: &Optimizer, slot: &str) -> String {
     if !o.slot_searched(slot) {
         return "left alone".into();
     }
-    match o.slot_budget(slot) {
+    let price = match o.slot_budget(slot) {
         Some(b) => format!("up to {}", o.budget_shown(b)),
         None => "any price".into(),
+    };
+    match o.slot_kinds().get(slot) {
+        Some(kinds) => format!("{}, {price}", kinds_text(kinds)),
+        None => price,
+    }
+}
+
+/// A weapon slot's kinds in words.
+fn kinds_text(kinds: &[String]) -> String {
+    if kinds.iter().any(|k| k == ANY_KIND) {
+        "any kind".into()
+    } else {
+        format!("{} only", kinds.join(" or "))
+    }
+}
+
+/// The slots that take kinds: the weapon slots (Ches's main hand and
+/// off-hand; a weapon set's own slots follow them).
+fn takes_kinds(slot: &str) -> bool {
+    matches!(slot, "Weapon 1" | "Weapon 2")
+}
+
+/// A weapon slot's kinds: the kind worn (as always), any that PoB lets it
+/// hold, or only those ticked (Ches, 2026-12-19: main hand daggers only,
+/// the off-hand free to be whatever does best).
+fn kinds_editor(ui: &mut Ui, o: &mut Optimizer, slot: &str) {
+    if o.build_key().is_none() {
+        return;
+    }
+    #[derive(PartialEq, Clone, Copy)]
+    enum Mode {
+        Worn,
+        Any,
+        Only,
+    }
+    let was = o.slot_kinds().get(slot).cloned().unwrap_or_default();
+    // "Only these" picked, nothing ticked yet: shown as picked (kept in
+    // the window, not the file: none ticked is the kind worn).
+    let picking = o.kinds_ticking.as_deref() == Some(slot);
+    let was_mode = if was.is_empty() && picking {
+        Mode::Only
+    } else if was.is_empty() {
+        Mode::Worn
+    } else if was.iter().any(|k| k == ANY_KIND) {
+        Mode::Any
+    } else {
+        Mode::Only
+    };
+    let mut mode = was_mode;
+    let mut ticked: BTreeSet<String> = was.iter().filter(|k| *k != ANY_KIND).cloned().collect();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Kinds of item:");
+        ui.radio_value(&mut mode, Mode::Worn, "The kind worn")
+            .on_hover_text("As it always was: a dagger stays a dagger");
+        ui.radio_value(&mut mode, Mode::Any, "Any kind")
+            .on_hover_text(
+                "Whatever Path of Building lets this hand hold (beside the other hand's \
+                 weapon): uniques and rares of every kind",
+            );
+        ui.radio_value(&mut mode, Mode::Only, "Only these:")
+            .on_hover_text("This build only: other builds keep their own");
+    });
+    if mode == Mode::Only {
+        ui.horizontal_wrapped(|ui| {
+            for kind in WEAPON_KINDS {
+                let mut on = ticked.contains(*kind);
+                if ui.checkbox(&mut on, *kind).changed() {
+                    if on {
+                        ticked.insert((*kind).to_owned());
+                    } else {
+                        ticked.remove(*kind);
+                    }
+                }
+            }
+        });
+        if ticked.is_empty() {
+            ui.label(
+                RichText::new("Tick at least one: none ticked keeps the kind worn.")
+                    .small()
+                    .color(MUTED),
+            );
+        }
+    }
+    let now: Vec<String> = match mode {
+        Mode::Worn => Vec::new(),
+        Mode::Any => vec![ANY_KIND.to_owned()],
+        Mode::Only => ticked.into_iter().collect(),
+    };
+    o.kinds_ticking = (mode == Mode::Only && now.is_empty()).then(|| slot.to_owned());
+    if now != was {
+        o.set_slot_kinds(slot, now);
     }
 }
 
@@ -1640,6 +1773,9 @@ fn slot_editor(ui: &mut Ui, o: &mut Optimizer, slot: &str) {
             }
         });
     });
+    if on && takes_kinds(slot) {
+        kinds_editor(ui, o, slot);
+    }
     let budget = capped.then_some(amount);
     if (on, budget) != (was_on, was_budget) {
         if on {
@@ -2936,6 +3072,26 @@ mod tests {
         assert_eq!(slot_summary(&o, "Ring 2"), "left alone");
         assert_eq!(slot_summary(&o, "Belt"), "any price");
         assert!(slot_summary(&o, "Helmet").starts_with("up to 30"));
+    }
+
+    /// Ches (2026-12-19): a weapon slot's kinds are the build's own: the
+    /// build in use sends them, another build doesn't, and "none ticked"
+    /// is the kind worn.
+    #[test]
+    fn weapon_kinds_are_per_build() {
+        let mut o = Optimizer::new();
+        o.build_now = Some(PathBuf::from("/b/shadow.xml"));
+        o.set_slot_kinds("Weapon 1", vec!["Dagger".into()]);
+        o.set_slot_kinds("Weapon 2", vec![ANY_KIND.into()]);
+        let ask = o.request();
+        assert_eq!(ask.slot_kinds["Weapon 1"], vec!["Dagger".to_owned()]);
+        assert_eq!(ask.slot_kinds["Weapon 2"], vec!["any".to_owned()]);
+        assert_eq!(slot_summary(&o, "Weapon 1"), "Dagger only, any price");
+        assert_eq!(slot_summary(&o, "Weapon 2"), "any kind, any price");
+        o.set_slot_kinds("Weapon 2", Vec::new());
+        assert!(!o.request().slot_kinds.contains_key("Weapon 2"));
+        o.build_now = Some(PathBuf::from("/b/other.xml"));
+        assert!(o.request().slot_kinds.is_empty());
     }
 
     /// A unique budget kept from before slots had budgets becomes every

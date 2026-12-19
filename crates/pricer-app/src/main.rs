@@ -517,6 +517,12 @@ enum Command {
         /// in it; repeat for more.
         #[arg(long, value_name = "SLOT")]
         skip_slot: Vec<String>,
+        /// The kinds a weapon slot may take, as `SLOT=KIND,KIND` with PoB's
+        /// slot and base type names (`"Weapon 1=Dagger"`,
+        /// `"Weapon 2=Shield,Focus"`), or `SLOT=any` for whatever fits; a
+        /// weapon slot not named keeps the kind worn. Repeat for more.
+        #[arg(long, value_name = "SLOT=KINDS", value_parser = slot_kind)]
+        slot_kind: Vec<(String, Vec<String>)>,
         /// poe.ninja's unique prices from a file (as `--save-prices`
         /// writes), instead of asking poe.ninja.
         #[arg(long, value_name = "PATH")]
@@ -1054,6 +1060,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             seconds,
             budget,
             slot_budget,
+            slot_kind,
             skip_slot,
             prices,
             save_prices,
@@ -1108,6 +1115,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 seconds,
                 budget: budget.unwrap_or(0.0),
                 slot_budgets: slot_budget.into_iter().collect(),
+                slot_kinds: slot_kind.into_iter().collect(),
                 skip_slots: skip_slot,
                 ..Default::default()
             };
@@ -1324,6 +1332,42 @@ fn slot_budget(s: &str) -> Result<(String, f64), String> {
     Ok((slot.to_owned(), amount))
 }
 
+/// `--slot-kind SLOT=KIND,KIND`: a weapon slot locked to kinds of item
+/// (PoB's base types, checked against the list it knows, so a typo is
+/// told at once rather than leaving the slot empty).
+fn slot_kind(s: &str) -> Result<(String, Vec<String>), String> {
+    use pricer_core::optimize::{ANY_KIND, WEAPON_KINDS};
+    let (slot, kinds) = s
+        .split_once('=')
+        .ok_or_else(|| format!("expected SLOT=KINDS, got {s:?}"))?;
+    let slot = slot.trim();
+    if !matches!(slot, "Weapon 1" | "Weapon 2") {
+        return Err(format!(
+            "only \"Weapon 1\" and \"Weapon 2\" take kinds, got {slot:?}"
+        ));
+    }
+    let mut out = Vec::new();
+    for k in kinds.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+        if k.eq_ignore_ascii_case(ANY_KIND) {
+            return Ok((slot.to_owned(), vec![ANY_KIND.to_owned()]));
+        }
+        let known = WEAPON_KINDS
+            .iter()
+            .find(|w| w.eq_ignore_ascii_case(k))
+            .ok_or_else(|| {
+                format!(
+                    "{k:?} isn't a kind PoB knows; kinds: any, {}",
+                    WEAPON_KINDS.join(", ")
+                )
+            })?;
+        out.push((*known).to_owned());
+    }
+    if out.is_empty() {
+        return Err(format!("no kinds named in {s:?}"));
+    }
+    Ok((slot.to_owned(), out))
+}
+
 /// Loads the config, telling the user what they need to know about it.
 fn load_config(path: &std::path::Path) -> Result<config_file::Loaded> {
     let loaded = config_file::load_or_create(path)?;
@@ -1515,6 +1559,30 @@ fn ask_passives(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--slot-kind`: kinds by PoB's names whatever the case, `any`, and
+    /// only the weapon slots.
+    #[test]
+    fn a_slot_kind_reads_as_slot_and_kinds() {
+        assert_eq!(
+            slot_kind("Weapon 1=dagger"),
+            Ok(("Weapon 1".to_owned(), vec!["Dagger".to_owned()]))
+        );
+        assert_eq!(
+            slot_kind("Weapon 2 = Shield, Focus"),
+            Ok((
+                "Weapon 2".to_owned(),
+                vec!["Shield".to_owned(), "Focus".to_owned()]
+            ))
+        );
+        assert_eq!(
+            slot_kind("Weapon 2=Any"),
+            Ok(("Weapon 2".to_owned(), vec!["any".to_owned()]))
+        );
+        assert!(slot_kind("Weapon 2=Shiled").is_err());
+        assert!(slot_kind("Helmet=Shield").is_err());
+        assert!(slot_kind("Weapon 1=").is_err());
+    }
 
     /// `--slot-budget "Ring 1=20"`: PoB's slot name (with its space) and a
     /// positive amount; 0 isn't a budget (the search reads it as any price).

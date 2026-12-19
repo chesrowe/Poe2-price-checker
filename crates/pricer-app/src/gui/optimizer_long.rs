@@ -51,6 +51,8 @@ pub struct LongPage {
     stopping: Vec<PathBuf>,
     /// What was put in the plan last, said once.
     put_in: Option<String>,
+    /// The plan `put_in` speaks of has shown as unsaved since.
+    plan_seen: bool,
 }
 
 impl LongPage {
@@ -123,6 +125,18 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     // The file changes on its own: look again in a moment.
     ui.ctx().request_repaint_after(READ_EVERY);
     let unsaved = matches!(&o.facts, Some(Ok(f)) if f.edits.unsaved);
+    // "Find N is in your plan" says what to do next: once the plan is
+    // saved or dropped it's done with (it stayed on, seen on the PC).
+    // Cleared on the first look that finds no plan after one was seen
+    // (not before: the plan takes a moment to show as unsaved).
+    if o.long.put_in.is_some() {
+        if unsaved {
+            o.long.plan_seen = true;
+        } else if o.long.plan_seen {
+            o.long.put_in = None;
+            o.long.plan_seen = false;
+        }
+    }
     if unsaved {
         super::super::sheet::plan_buttons(
             ui,
@@ -439,8 +453,14 @@ fn setup_line(ask: &OptimizeRequest, this_setup: bool) -> String {
         }
         b.join(", ")
     };
+    // The weapon slots' kinds (slot_kinds), as set.
+    let held: String = ask
+        .slot_kinds
+        .iter()
+        .map(|(slot, k)| format!("; {slot}: {}", k.join(" or ")))
+        .collect();
     format!(
-        "{}Changes {}; budgets: {budgets}",
+        "{}Changes {}; budgets: {budgets}{held}",
         if this_setup { "This set-up. " } else { "" },
         kinds.join(", ")
     )
@@ -486,6 +506,7 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
             o.edits
                 .extend(info.changes().into_iter().map(TraderAsk::Edit));
             o.failed = None;
+            o.long.plan_seen = false;
             o.long.put_in = Some(format!(
                 "Find {} is in your plan: the other windows show the build with it. Save or drop \
                  the plan at the top.",

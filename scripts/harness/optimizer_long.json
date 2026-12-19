@@ -29,8 +29,10 @@
     {"expect_no_text": "Path of Building couldn't"},
     {"expect_state": {"path": "/optimizer/long/searches/0/alive", "equals": true}},
     {"click": {"label": "Drop plan", "role": "Button"}},
+    {"wait_for": "Continue this set-up"},
+    {"expect_no_text": "is in your plan"},
     {"click": {"label": "Stop", "role": "Button", "exact": true}},
-    {"wait_for": "Continue"},
+    {"wait_for": {"label": "Continue", "role": "Button", "exact": true}},
     {"expect_state": {"path": "/optimizer/long/searches/0/alive", "equals": false}},
     {"shot": "optimizer-long-stopped.png"}
   ]

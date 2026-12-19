@@ -3942,6 +3942,105 @@ mod tests {
         assert!((dps - after).abs() <= 1e-3 * after, "{dps} vs {after}");
     }
 
+    /// A weapon slot locked to kinds (Ches, 2026-12-19: main hand
+    /// daggers only, the off-hand free): the fixture's crossbow hand,
+    /// locked to bows, gets nothing but bows (crafted or unique), not even
+    /// its own crossbow's base; left as it is, it keeps to crossbows. Run
+    /// as the test below.
+    #[test]
+    #[ignore]
+    fn a_weapon_slot_locked_to_kinds() {
+        use pricer_core::optimize::{OptimizeRequest, RareSource};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        // PoB's own lists: a base's name -> its type; uniques by file.
+        let bases_of = |file: &str| -> Vec<String> {
+            let text = std::fs::read_to_string(pob.join("Data/Bases").join(file)).unwrap();
+            text.lines()
+                .filter_map(|l| l.trim().strip_prefix("name = \""))
+                .map(|n| n.trim_end_matches("\",").to_owned())
+                .collect()
+        };
+        let bows = bases_of("bow.lua");
+        let crossbows = bases_of("crossbow.lua");
+        let bow_uniques = std::fs::read_to_string(pob.join("Data/Uniques/bow.lua")).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&fixture).unwrap();
+        // Only Weapon 1 searched: every other slot left alone.
+        let others: Vec<String> = [
+            "Helmet",
+            "Body Armour",
+            "Gloves",
+            "Boots",
+            "Amulet",
+            "Ring 1",
+            "Ring 2",
+            "Ring 3",
+            "Belt",
+            "Weapon 2",
+            "Jewels",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let weapon_moves = |ask: &OptimizeRequest, calc: &mut Calc| {
+            let out = calc.optimize(ask, None, &mut |_| {}).unwrap();
+            out.moves
+                .into_iter()
+                .filter(|m| {
+                    matches!(&m.change, pricer_core::pob::Change::AddItem { slot: Some(s), .. }
+                        if s.starts_with("Weapon 1"))
+                })
+                .collect::<Vec<_>>()
+        };
+        let rares = OptimizeRequest {
+            gems: false,
+            passives: false,
+            items: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            rares: true,
+            rares_from: RareSource::Craft,
+            skip_slots: others.clone(),
+            ..OptimizeRequest::default()
+        };
+        let locked = OptimizeRequest {
+            slot_kinds: [("Weapon 1".to_owned(), vec!["Bow".to_owned()])].into(),
+            ..rares.clone()
+        };
+        // (Its skills need a crossbow, so a bow rarely gains: what's
+        // checked is that nothing but a bow goes in.)
+        let moves = weapon_moves(&locked, &mut calc);
+        for m in &moves {
+            let base = &m.rare.as_ref().expect("a crafted rare").base;
+            assert!(bows.contains(base), "{base} isn't a bow");
+        }
+        let moves = weapon_moves(&rares, &mut calc);
+        for m in &moves {
+            let base = &m.rare.as_ref().expect("a crafted rare").base;
+            assert!(crossbows.contains(base), "{base} isn't a crossbow");
+        }
+        // Uniques: bows only.
+        let uniques = OptimizeRequest {
+            rares: false,
+            items: true,
+            higher_level: true,
+            ..locked.clone()
+        };
+        for m in weapon_moves(&uniques, &mut calc) {
+            let name = m.text.split(" in ").next().unwrap();
+            assert!(
+                bow_uniques.contains(&format!("[[\n{name}\n")),
+                "{name} isn't a unique bow"
+            );
+        }
+    }
+
     /// The optimizer on PoB's own source, the slots picked on the window's
     /// inventory (Ches, 2026-12-19): a slot left alone gets nothing; a
     /// slot's budget holds its unique; the runes put in a slot count

@@ -3941,6 +3941,40 @@ function ops.optimize(req)
 	local notes = setmetatable({}, { __jsontype = "array" })
 	local character = tonumber(b.characterLevel) or 100
 	local allow_higher = req.higher_level and true or false
+	-- The kinds a weapon slot may take (req.slot_kinds, Ches 2026-12-19:
+	-- "lock the main hand to daggers only, but the off-hand could freely
+	-- switch between whatever"). By "Weapon 1"/"Weapon 2"; a weapon set's
+	-- own slots ("Weapon 1 Swap", "Weapon 2 Set 3") follow theirs. nil: the
+	-- kind worn (a dagger stays a dagger: the build's skills may need it,
+	-- as it always was); "any": whatever PoB lets the slot hold; else the
+	-- set of PoB base types named.
+	local slot_kinds_req = type(req.slot_kinds) == "table" and req.slot_kinds or {}
+	local function kinds_for(name)
+		local hand = name:match("^(Weapon %d)")
+		local list = hand and slot_kinds_req[hand]
+		if type(list) ~= "table" or #list == 0 then return nil end
+		local set = {}
+		for _, k in ipairs(list) do
+			if k == "any" then return "any" end
+			set[k] = true
+		end
+		return set
+	end
+	-- Whether a base type may go in a weapon slot (with `worn`, what it
+	-- holds now). Whether PoB lets it be held there at all (a shield
+	-- beside a one-handed weapon, a quiver only with a bow, nothing beside
+	-- a two-handed one) is IsItemValidForSlot's to say, checked beside it.
+	local function kind_ok(name, worn_base, base)
+		if not name:match("^Weapon") then return true end
+		local kinds = kinds_for(name)
+		if kinds == "any" then return true end
+		if kinds then return base ~= nil and kinds[base.type] == true end
+		if not worn_base then return true end
+		return base ~= nil and worn_base.type == base.type
+	end
+	local function weapon_kind_ok(name, worn, item)
+		return kind_ok(name, worn and worn.base, item.base)
+	end
 	-- poe.ninja's prices, by unique name, and the most one may cost.
 	local prices = type(req.prices) == "table" and req.prices or {}
 	local budget = tonumber(req.budget) or 0
@@ -4143,8 +4177,7 @@ function ops.optimize(req)
 					if time_up() then break end
 					local item = u.item
 					local level = item.requirements and item.requirements.level or 0
-					local weapon_ok = not name:match("^Weapon") or not worn
-						or (worn.base and item.base and worn.base.type == item.base.type)
+					local weapon_ok = weapon_kind_ok(name, worn, item)
 					if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
 						and (not worn or worn.name ~= item.name)
 						and itemsTab:IsItemValidForSlot(item, name) then
@@ -4550,7 +4583,9 @@ function ops.optimize(req)
 				list[#list + 1] = entry
 			end
 		end
-		if worn and worn.base and worn.baseName then
+		-- (The worn base only if the slot may still take its kind:
+		-- slot_kinds can lock a crossbow hand to bows.)
+		if worn and worn.base and worn.baseName and kind_ok(slot.slotName, nil, worn.base) then
 			for _, l in pairs(data.itemBaseLists) do
 				for _, entry in ipairs(l) do
 					if entry.base == worn.base then add(entry) end
@@ -4559,14 +4594,26 @@ function ops.optimize(req)
 		end
 		local name = slot.slotName
 		local weapon = name:match("^Weapon")
-		if weapon and not (worn and worn.base) then return list end
+		-- A weapon slot with kinds set (slot_kinds) looks at every base
+		-- list of those kinds (IsItemValidForSlot below keeps those it can
+		-- hold); without, at the kind worn, its sub-type too (nothing worn:
+		-- nothing to go by).
+		local kinds = weapon and kinds_for(name)
+		if weapon and not kinds and not (worn and worn.base) then return list end
 		local per_kind = {}
 		for kind, l in pairs(data.itemBaseLists) do
 			for _, entry in ipairs(l) do
 				local base = entry.base
 				local tags = base.tags or {}
 				local req = base.req and base.req.level or 0
-				local same = not weapon or (worn.base.type == base.type and worn.base.subType == base.subType)
+				local same
+				if not weapon then
+					same = true
+				elseif kinds then
+					same = kind_ok(name, nil, base)
+				else
+					same = worn.base.type == base.type and worn.base.subType == base.subType
+				end
 				if same and not tags.not_for_sale and not tags.demigods and (allow_higher or req <= character) then
 					per_kind[kind] = per_kind[kind] or {}
 					table.insert(per_kind[kind], entry)
@@ -4816,7 +4863,11 @@ function ops.optimize(req)
 		local list = {}
 		for _, l in ipairs(type(got.listings) == "table" and got.listings or {}) do
 			local made, item = pcall(new_item, b, { source = "text", item = l.text })
-			if made and item and item.base and itemsTab:IsItemValidForSlot(item, name) then
+			-- The search is of the worn item's kind (PoB's Trader's); a
+			-- slot locked to other kinds (slot_kinds) leaves those out.
+			-- (No kinds set: kind_ok holds, the search being of the kind worn.)
+			if made and item and item.base and itemsTab:IsItemValidForSlot(item, name)
+				and kind_ok(name, nil, item.base) then
 				-- "Copy Current": the worn item's anoint and augments go on
 				-- the listing, as the Trader (and PoB's own) does by default.
 				-- Not onto a Bejewelled item: it takes no augments.
@@ -5386,8 +5437,7 @@ function ops.optimize(req)
 				for _, u in ipairs(optimizer_uniques()) do
 					local item = u.item
 					local level = item.requirements and item.requirements.level or 0
-					local weapon_ok = not name:match("^Weapon") or not worn
-						or (worn.base and item.base and worn.base.type == item.base.type)
+					local weapon_ok = weapon_kind_ok(name, worn, item)
 					if weapon_ok and (allow_higher or level <= character) and affordable(u, name)
 						and (not worn or worn.name ~= item.name)
 						and itemsTab:IsItemValidForSlot(item, name) then

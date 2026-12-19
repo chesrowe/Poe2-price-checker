@@ -215,6 +215,9 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
             }
         }
     }
+    for (slot, kinds) in &ask.slot_kinds {
+        eprintln!("{slot}: {}", kinds.join(" or "));
+    }
     eprintln!(
         "build: {}; {} for {}; {} passive points to spend, {} to refund",
         path.display(),
