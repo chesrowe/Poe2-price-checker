@@ -1129,7 +1129,9 @@ any time: running or not, time searched, what each worker is on, the best
 ten builds found (each against the optimizer's own answer, with "Put in
 plan" to try it and "Show on tree"; the search goes on meanwhile), and
 the tally of each find that beat the best before it. A change to the
-build (a save) has the finds tried again on it when it next starts.
+build (a save) has the finds tried again on it when it next starts. Each
+set-up (goal, slots and budgets, what may change) is its own long search,
+kept beside the others: going back to a set-up goes on with its search.
 From the command line: `poe2-pricer optimize --long` (the same options as
 `optimize`; `--workers N`, `--hours H`, `--fresh` to forget what was
 found, `--no-pause`), `poe2-pricer optimize --long --status` and

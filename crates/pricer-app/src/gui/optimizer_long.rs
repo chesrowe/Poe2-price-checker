@@ -138,8 +138,15 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
     let now = crate::long_search::now();
     let states = o.long.states.clone();
     let goal_now = o.ask.goal.clone();
-    // A long search for the set-up's goal (one per goal and build).
-    let has_goal = states.iter().any(|(_, s)| s.ask.goal == goal_now);
+    // The long search of the set-up as it is now (one per build and
+    // set-up: another budget is another search, kept beside).
+    let this_file = match (&o.long.cache_dir, &o.build_now) {
+        (Some(cache), Some(build)) => {
+            Some(crate::long_search::state_path(cache, build, &o.request()))
+        }
+        _ => None,
+    };
+    let has_goal = states.iter().any(|(p, _)| Some(p) == this_file.as_ref());
     card(ui, CARD_FILL, edge(ui), |ui| {
         heading(ui, "Long search");
         ui.label(
@@ -151,13 +158,13 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
         );
         let ready = matches!(&o.facts, Some(Ok(_))) && o.build_now.is_some();
         let label = if has_goal {
-            "Start again with this set-up"
+            "Continue this set-up's long search"
         } else {
             "Start a long search with this set-up"
         };
         let running_here = states
             .iter()
-            .any(|(_, s)| s.ask.goal == goal_now && s.alive(now));
+            .any(|(p, s)| Some(p) == this_file.as_ref() && s.alive(now));
         ui.horizontal_wrapped(|ui| {
             let can = ready && !unsaved && !running_here;
             if ui
@@ -202,7 +209,8 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
         .auto_shrink([false, true])
         .show(ui, |ui| {
             for (file, state) in &states {
-                search_card(ui, o, file, state, now, unsaved);
+                let this = Some(file) == this_file.as_ref();
+                search_card(ui, o, file, state, now, unsaved, this);
                 ui.add_space(6.0);
             }
         });
@@ -240,6 +248,7 @@ fn search_card(
     state: &LongState,
     now: u64,
     unsaved: bool,
+    this_setup: bool,
 ) {
     let alive = state.alive(now);
     let stopping = o.long.stopping.iter().any(|p| p == file);
@@ -290,6 +299,11 @@ fn search_card(
                 o.long.read_at = None;
             }
         });
+        ui.label(
+            RichText::new(setup_line(&state.ask, this_setup))
+                .small()
+                .color(MUTED),
+        );
         ui.label(
             RichText::new(format!(
                 "Searched {} · {} calculations · started {}",
@@ -379,6 +393,45 @@ fn search_card(
                 });
         }
     });
+}
+
+/// What a search's set-up was, in one line: each long search is one
+/// set-up, so two of the same goal are told apart by it.
+fn setup_line(ask: &OptimizeRequest, this_setup: bool) -> String {
+    let kinds: Vec<&str> = [
+        (ask.gems, "gems"),
+        (ask.items, "uniques"),
+        (ask.rares, "crafted rares"),
+        (ask.jewels, "jewels"),
+        (ask.flasks, "flasks"),
+        (ask.anoints, "anoints"),
+        (ask.socketables, "socketables"),
+        (ask.passives, "passives"),
+    ]
+    .into_iter()
+    .filter_map(|(on, k)| on.then_some(k))
+    .collect();
+    let budgets = if ask.slot_budgets.is_empty() && ask.budget <= 0.0 {
+        "any price".to_owned()
+    } else {
+        let mut b: Vec<String> = ask
+            .slot_budgets
+            .iter()
+            .map(|(slot, v)| format!("{slot} {}", pricer_core::pob::thousands(*v)))
+            .collect();
+        if ask.budget > 0.0 {
+            b.push(format!(
+                "others {}",
+                pricer_core::pob::thousands(ask.budget)
+            ));
+        }
+        b.join(", ")
+    };
+    format!(
+        "{}Changes {}; budgets: {budgets}",
+        if this_setup { "This set-up. " } else { "" },
+        kinds.join(", ")
+    )
 }
 
 fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: &Find, hold: bool) {

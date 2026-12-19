@@ -48,10 +48,12 @@ pub fn dir(cache_dir: &Path) -> PathBuf {
     cache_dir.join("pob-calc").join("long")
 }
 
-/// One long search's file: one per build and goal (a search for another
-/// goal is another search, kept beside it).
-pub fn state_path(cache_dir: &Path, build: &Path, goal: &str) -> PathBuf {
-    let key = hash_text(&format!("{}\n{goal}", build.display()));
+/// One long search's file: one per build and set-up (goal, slots and
+/// budgets, what may change; see [`plain_ask`]). Another set-up is another
+/// search, kept beside it: going back to a set-up goes on with its own
+/// search, and trying another budget for a day loses nothing.
+pub fn state_path(cache_dir: &Path, build: &Path, ask: &OptimizeRequest) -> PathBuf {
+    let key = hash_text(&format!("{}\n{}", build.display(), plain_ask(ask)));
     dir(cache_dir).join(format!("{}.json", &key[..16]))
 }
 
@@ -117,17 +119,23 @@ pub fn ask_stop(state: &Path) -> Result<()> {
     crate::pob_calc::files::write_replacing(&stop_path(state), "stop")
 }
 
-/// Two set-ups ask the same search: all but the prices (fetched afresh
-/// each run) and the time limit alike.
+/// A set-up as it names a search: all but what's fetched or filled in
+/// afresh each run (the prices, the currency they're in, how a bought rare
+/// would be searched) and the time limit. The rares' source too: a long
+/// search always crafts.
+fn plain_ask(ask: &OptimizeRequest) -> String {
+    let mut r = ask.clone();
+    r.prices.clear();
+    r.seconds = 0;
+    r.rares_from = RareSource::Craft;
+    r.currency.clear();
+    r.trade_status.clear();
+    serde_json::to_string(&r).unwrap_or_default()
+}
+
+/// Two set-ups ask the same search.
 fn same_ask(a: &OptimizeRequest, b: &OptimizeRequest) -> bool {
-    let plain = |r: &OptimizeRequest| {
-        let mut r = r.clone();
-        r.prices.clear();
-        r.seconds = 0;
-        r.rares_from = RareSource::Craft;
-        serde_json::to_value(r).unwrap_or_default()
-    };
-    plain(a) == plain(b)
+    plain_ask(a) == plain_ask(b)
 }
 
 /// How the long search is to run.
@@ -233,7 +241,7 @@ pub fn run(req: Request, long: LongRun) -> Result<()> {
         .map(|p| p.currency.clone())
         .unwrap_or_else(|| req.config.display_currency.clone());
     let hash = build_hash(&req.cache_dir, &path).context("can't read the build")?;
-    let file = state_path(&req.cache_dir, &path, &ask.goal);
+    let file = state_path(&req.cache_dir, &path, &ask);
     let stop = stop_path(&file);
     let _ = std::fs::remove_file(&stop);
     let started_at = now();
@@ -285,8 +293,8 @@ pub fn run(req: Request, long: LongRun) -> Result<()> {
             }
             s
         }
-        Some(_) if !long.fresh => {
-            eprintln!("the set-up changed since this build's last long search: starting again");
+        Some(s) if !long.fresh && s.version != VERSION => {
+            eprintln!("a long search kept by an older version: starting again");
             fresh()
         }
         _ => fresh(),
@@ -671,13 +679,28 @@ fn print_state(state: &LongState, at: u64) {
 mod tests {
     use super::*;
 
+    /// One file per build and set-up: the prices (fetched each run) don't
+    /// make another; a goal or a budget does.
     #[test]
-    fn a_search_is_one_file_per_build_and_goal() {
+    fn a_search_is_one_file_per_build_and_set_up() {
         let cache = Path::new("/c");
-        let a = state_path(cache, Path::new("/b/x.xml"), "PoisonDPS");
-        assert_eq!(a, state_path(cache, Path::new("/b/x.xml"), "PoisonDPS"));
-        assert_ne!(a, state_path(cache, Path::new("/b/x.xml"), "damage"));
-        assert_ne!(a, state_path(cache, Path::new("/b/y.xml"), "PoisonDPS"));
+        let ask = |goal: &str| OptimizeRequest {
+            goal: goal.into(),
+            ..OptimizeRequest::default()
+        };
+        let a = state_path(cache, Path::new("/b/x.xml"), &ask("PoisonDPS"));
+        let mut priced = ask("PoisonDPS");
+        priced.prices.insert("Andvarius".into(), 3.0);
+        priced.currency = "exalted".into();
+        assert_eq!(a, state_path(cache, Path::new("/b/x.xml"), &priced));
+        assert_ne!(a, state_path(cache, Path::new("/b/x.xml"), &ask("damage")));
+        assert_ne!(
+            a,
+            state_path(cache, Path::new("/b/y.xml"), &ask("PoisonDPS"))
+        );
+        let mut budget = ask("PoisonDPS");
+        budget.slot_budgets.insert("Helmet".into(), 10.0);
+        assert_ne!(a, state_path(cache, Path::new("/b/x.xml"), &budget));
         assert!(a.starts_with(dir(cache)));
         assert_eq!(stop_path(&a).extension().unwrap(), "stop");
     }
@@ -706,7 +729,7 @@ mod tests {
     #[test]
     fn the_state_is_kept_on_disk() {
         let dir = tempfile::tempdir().unwrap();
-        let file = state_path(dir.path(), Path::new("b.xml"), "damage");
+        let file = state_path(dir.path(), Path::new("b.xml"), &OptimizeRequest::default());
         let s = LongState::new("b.xml".into(), "h".into(), OptimizeRequest::default(), 5);
         write(&file, &s).unwrap();
         assert_eq!(read(&file), Some(s));

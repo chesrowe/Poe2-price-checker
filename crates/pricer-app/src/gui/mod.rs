@@ -5097,7 +5097,7 @@ fn start_long_search(
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
-    let state = crate::long_search::state_path(&paths.cache_dir, build, &ask.goal);
+    let state = crate::long_search::state_path(&paths.cache_dir, build, ask);
     let dir = state.parent().context("no folder for the long search")?;
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let ask_file = state.with_extension("ask.json");
