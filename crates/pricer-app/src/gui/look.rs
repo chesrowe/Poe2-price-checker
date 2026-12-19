@@ -402,7 +402,14 @@ pub fn line<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let known: Option<f32> = ui.ctx().data(|d| d.get_temp(id));
     // Whole points: a half-point indent blurs the text.
     let pad = known.map_or(0.0, |w| ((width - w) / 2.0).max(0.0)).floor();
-    let rect = Rect::from_min_max(pos2(room.left() + pad, room.top()), room.max);
+    // One row high, as `horizontal_wrapped` makes it: the layout centres
+    // its widgets across the rect's height, so a rect running to the
+    // bottom of the room would put each line in the middle of all the
+    // room left. A line that wraps grows past it, as egui's own rows do.
+    let rect = Rect::from_min_size(
+        pos2(room.left() + pad, room.top()),
+        vec2(width - pad, ui.spacing().interact_size.y),
+    );
     let out = ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(rect)
