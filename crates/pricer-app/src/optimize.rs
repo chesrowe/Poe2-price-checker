@@ -267,7 +267,13 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
             sets.skill
         );
     }
-    let goal_label = facts.goal_label(&ask.goal).to_string();
+    // The survival weight is part of what's scored: it goes in the name
+    // the long search's finds are shown under.
+    let goal_label = pricer_core::optimize::survival_label(
+        &facts.goal_label(&ask.goal),
+        &ask.goal,
+        ask.survival,
+    );
     let before = facts.before.clone();
     Ok(Some(Prepared {
         path,

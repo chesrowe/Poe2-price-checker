@@ -1197,7 +1197,10 @@ says how long it lasts, before and after), and for a damage goal
 it keeps at least 90% of your EHP (the slider; the other way round for a
 defence goal). Gems and uniques above your level are left out unless
 ticked. The window reads top to bottom: "Get the most [goal] for
-[skill]" with the goal's value now (every gain is measured from it), a
+[skill]" with the goal's value now (every gain is measured from it),
+"Survival counts" (0, the default: the goal alone; 1: 1% more EHP is
+worth 1% more of the goal; up to 5; kept for each build: turn it up as
+the character nears the end game), a
 toggle for each kind of change saying what it will do (the passives' says
 the points it will spend and how many it may swap), "Which slots, and how
 much?" (your gear on the game's inventory: click a slot, then untick
@@ -1310,7 +1313,9 @@ answer again, tries its best finds again on it, and goes on from where it
 was (its unique combinations start again only when a level lets new
 uniques into a slot). Passive points asked as "all of them" follow the
 new count. A save or import that changes nothing of the character doesn't
-count. Each
+count. It runs from its own copy of the program (in
+`<cache>/pob-calc/long/bin/`), so the overlay updating itself, closing or
+restarting never stops it. Each
 set-up (goal, slots and budgets, what may change) is its own long search,
 kept beside the others: going back to a set-up goes on with its search.
 From the command line: `poe2-pricer optimize --long` (the same options as
@@ -1529,6 +1534,7 @@ poe2-pricer optimize --goal rotation              # ... for the skill rotation's
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # up to 50 ex a slot; a passive always had
 poe2-pricer optimize --slot-budget "Gloves=20" --skip-slot "Ring 2"  # a slot's own budget; a slot left alone
 poe2-pricer optimize --slot-kind "Weapon 1=Dagger" --slot-kind "Weapon 2=any"  # main hand daggers only, any off-hand
+poe2-pricer optimize --goal PoisonDPS --survival 1.5  # 1% more EHP worth 1.5% more Poison DPS
 poe2-pricer optimize --goal PoisonDPS --long     # the long search: runs until stopped, resumes where it was
 poe2-pricer optimize --long --status             # where every long search is, its best finds and tally
 poe2-pricer optimize --set2-skill "Viper Strike" --set2-goal PoisonDPS --set1-weight 40  # both weapon sets: set 2 told by its own skill and goal

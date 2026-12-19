@@ -4352,12 +4352,27 @@ function ops.optimize(req)
 		-- number in set 1, not as raw DPS that would drown set 1.
 		W.norm2 = (v2 > 0 and v2) or (W.dps2_0 > 0 and W.dps2_0) or W.norm1
 	end
+	-- The survival weight (req.survival, Ches 2026-12-19: damage first
+	-- now, tankier toward level 100): the score times (EHP / EHP now) to
+	-- that power, so 1 makes 1% more EHP worth 1% more of the goal. A
+	-- product, not a sum: it needs no common unit, and a gain in either is
+	-- measured against where the build is. Not for the goals that hold
+	-- EHP already. (A field of W: ops.optimize is near LuaJIT's 200
+	-- locals.)
+	W.survival = math.max(0, math.min(5, tonumber(req.survival) or 0))
+	if goal == "defence" or goal == "both" or ehp0 <= 0 then W.survival = 0 end
+	function W.survive(s, output)
+		if W.survival == 0 or s <= 0 or s == -math.huge then return s end
+		local e = ehp_of(output)
+		if not e or e <= 0 then return -math.huge end
+		return s * (e / ehp0) ^ W.survival
+	end
 	local function score(output)
 		local s1 = W.score_one(output)
-		if not W.dual then return s1 end
+		if not W.dual then return W.survive(s1, output) end
 		local o2 = W.pair_of[output]
 		if not o2 then return -math.huge end
-		return W.w1 * s1 / W.norm1 + (1 - W.w1) * W.score_two(o2) / W.norm2
+		return W.survive(W.w1 * s1 / W.norm1 + (1 - W.w1) * W.score_two(o2) / W.norm2, output)
 	end
 	current = calcBase
 	local current_score = score(calcBase)

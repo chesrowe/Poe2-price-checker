@@ -1351,6 +1351,14 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       sceptres and other one-handed weapons in the off-hand, never
       anything but a dagger in the main hand; the setting is still there
       after a restart, and not on another build.
+- [ ] On your own character: "Survival counts" at 0 and then at 2 (goal
+      Poison DPS): at 2 the optimizer ends with more EHP and a little less
+      Poison DPS; the results still show Poison DPS itself; the slider is
+      kept for this build only; a long search started at 2 names its goal
+      "…, survival ×2.0" and is its own search beside the one at 0.
+- [ ] With a long search started from the window running, let the overlay
+      update itself (or quit and start it again): the search keeps
+      running (the tab says Running, `optimize --long --status` agrees).
 - [ ] On your own character: start a long search for Poison DPS over your
       skill rotation, play: the game stays smooth (it pauses while the
       game is in front), and the tab says "Paused" then "Running" when you
