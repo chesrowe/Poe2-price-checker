@@ -1166,7 +1166,9 @@ your level can wear (every ring, amulet and belt base, for their
 implicits; a weapon of the kind you hold), filled one mod at a time with
 the base's own prefixes and suffixes: three of each, one of a family, as
 the game rolls them, each at the highest tier your level can wear (an
-item asks for 80% of its highest mod's level), rolled mid-range; what the
+item asks for 80% of its highest mod's level), rolled mid-range, with
+the sockets an uncorrupted item of its kind can have (two on a two-handed
+weapon or body armour, one elsewhere); what the
 build would otherwise lose, resistances first, is made up before what
 gains most; the rare is listed with its mods: "Find similar on trade..."
 opens its card, where you untick the mods that don't matter to you, then
@@ -1317,7 +1319,10 @@ uniques into a slot). Passive points asked as "all of them" follow the
 new count. A save or import that changes nothing of the character doesn't
 count. It runs from its own copy of the program (in
 `<cache>/pob-calc/long/bin/`), so the overlay updating itself, closing or
-restarting never stops it. Each
+restarting never stops it. The optimizer's own answer is worked out
+once, by the first worker, and the others start from it (as does a
+search started again, unless the build changed): on a big set-up that
+answer alone takes an hour. Each
 set-up (goal, slots and budgets, what may change) is its own long search,
 kept beside the others: going back to a set-up goes on with its search.
 From the command line: `poe2-pricer optimize --long` (the same options as

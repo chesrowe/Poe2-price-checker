@@ -3158,11 +3158,20 @@ mod tests {
         let said = best.after.as_ref().unwrap().dps.unwrap();
         assert!((planned - said).abs() < 1e-6 * said, "{planned} vs {said}");
         drop(calc);
-        // Resumed: the first tick after the seed is where it stopped.
-        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        // Resumed: the first tick after the seed is where it stopped. The
+        // app resumes with the seed it kept (state.seed) put in, not
+        // searched again: the greedy isn't deterministic across processes,
+        // and a different seed would give a different pool of uniques
+        // (pool_sig), which rightly restarts the exhaustive stages.
+        // In a cache of its own: the edits above are kept as the build's
+        // plan in the first one, and a build with the best find already
+        // worn (its boots, say) is another build, with another pool.
+        let cache2 = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache2.path().join("pob-calc")).unwrap();
         calc.load(&build).unwrap();
         let resumed = LongAsk {
             resume: Some(last.clone()),
+            seed: pricer_core::long_search::LongSeed::of(&finds[0]),
             ..long
         };
         let mut first = None;
@@ -4703,6 +4712,75 @@ mod tests {
         assert!((dps - after).abs() <= 1e-3 * after, "{dps} vs {after}");
     }
 
+    /// A seed found once and put in by another worker (LongAsk::seed) is
+    /// the same answer, at a fraction of the calculations. Run as the
+    /// tests below.
+    #[test]
+    #[ignore]
+    fn a_long_search_seed_is_put_in_not_searched_again() {
+        use pricer_core::long_search::{LongAsk, LongSeed};
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // Gems, uniques and passives (a few points and one swap: the
+        // fixture has 113 to spend, and everything on takes the greedy
+        // most of an hour in a debug build): the seed's tree goes in as
+        // one edit.
+        let ask = OptimizeRequest {
+            rares: false,
+            jewels: false,
+            anoints: false,
+            socketables: false,
+            flasks: false,
+            points: 4,
+            respec: 1,
+            ..OptimizeRequest::default()
+        };
+        let seed_of = |long: LongAsk| {
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+            calc.load(&fixture).unwrap();
+            let mut seed = None;
+            // A find's answer isn't read: the next tick's stops it.
+            calc.optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+                LongEvent::Find(f) if f.stage == "seed" => {
+                    seed = Some(*f);
+                    true
+                }
+                LongEvent::Find(_) => true,
+                LongEvent::Tick { .. } => seed.is_none(),
+            })
+            .unwrap();
+            seed.expect("a seed")
+        };
+        let quick = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        let searched = seed_of(quick.clone());
+        let given = LongSeed::of(&searched).expect("the seed changes something");
+        let put_in = seed_of(LongAsk {
+            seed: Some(given),
+            ..quick
+        });
+        println!(
+            "searched: {} in {} calculations; put in: {} in {}",
+            searched.score, searched.tried, put_in.score, put_in.tried
+        );
+        let off = (put_in.score - searched.score).abs() / searched.score.abs().max(1.0);
+        assert!(off < 0.01, "{} vs {}", put_in.score, searched.score);
+        assert!(
+            put_in.tried * 10 < searched.tried.max(10),
+            "{} calculations",
+            put_in.tried
+        );
+        assert_eq!(put_in.moves.len(), searched.moves.len());
+    }
+
     /// The survival weight (Ches, 2026-12-19): turned up, the search
     /// ends with at least as much EHP as with the goal alone, and the
     /// numbers it shows are still the goal's own. Run as the tests below.
@@ -4850,6 +4928,91 @@ mod tests {
                 "{name} isn't a unique bow"
             );
         }
+    }
+
+    /// Crafted rares a character can wear as it is (Ches's long search,
+    /// 2026-12-19, picked a dagger asking for level 50 at level 46, with
+    /// three runes in a one-handed weapon): on a level 30 character, every
+    /// item the search puts in asks for level 30 at most, runes included
+    /// (PoB raises an item's requirement to its runes' own), and has the
+    /// sockets the game gives its kind uncorrupted: 2 on a two-handed
+    /// weapon (the fixture's crossbow), 1 on gloves, not PoB's
+    /// socketLimit (3 or 4, its most with a corruption and more).
+    #[test]
+    #[ignore]
+    fn crafted_rares_keep_to_the_level_and_the_sockets() {
+        use pricer_core::optimize::{OptimizeRequest, RareSource};
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&fixture).unwrap();
+        calc.edit(&Change::Level { level: 30 }, None).unwrap();
+        // Its own gloves (level 75) out, so a rare there surely gains.
+        calc.edit(
+            &Change::Unequip {
+                slot: "Gloves".to_owned(),
+            },
+            None,
+        )
+        .unwrap();
+        let others: Vec<String> = [
+            "Helmet",
+            "Body Armour",
+            "Boots",
+            "Amulet",
+            "Ring 1",
+            "Ring 2",
+            "Ring 3",
+            "Belt",
+            "Weapon 2",
+            "Jewels",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let ask = OptimizeRequest {
+            gems: false,
+            passives: false,
+            items: false,
+            anoints: false,
+            jewels: false,
+            socketables: true,
+            flasks: false,
+            rares: true,
+            rares_from: RareSource::Craft,
+            skip_slots: others,
+            ..OptimizeRequest::default()
+        };
+        let out = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        let mut seen = 0;
+        for m in &out.moves {
+            let Change::AddItem {
+                item: NewItem::Text { item },
+                slot: Some(slot),
+                ..
+            } = &m.change
+            else {
+                continue;
+            };
+            seen += 1;
+            let level: u32 = item
+                .lines()
+                .find_map(|l| l.strip_prefix("LevelReq: "))
+                .and_then(|n| n.trim().parse().ok())
+                .unwrap_or(0);
+            assert!(level <= 30, "{slot} asks for level {level}:\n{item}");
+            let sockets = item
+                .lines()
+                .find_map(|l| l.strip_prefix("Sockets: "))
+                .map_or(0, |s| s.split_whitespace().count());
+            let most = if slot.starts_with("Weapon") { 2 } else { 1 };
+            assert!(sockets <= most, "{slot} has {sockets} sockets:\n{item}");
+        }
+        assert!(seen > 0, "nothing crafted: {:#?}", out.moves);
     }
 
     /// The optimizer on PoB's own source, the slots picked on the window's

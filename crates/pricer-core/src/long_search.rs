@@ -418,6 +418,32 @@ pub struct LongAsk {
     /// CPU seconds between its ticks (none: the driver's 10).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tick_seconds: Option<f64>,
+    /// The seed found already (by another worker, or a run before on the
+    /// same build): put in as it is instead of the greedy search run again
+    /// (an hour on Ches's full set-up, and every worker ran it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<LongSeed>,
+}
+
+/// A seed for a worker to put in (see [`LongAsk::seed`]): its edits, as
+/// "Put in plan" makes them (the tree as one edit, then the rest), and
+/// its moves, which the finds' plans start from.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LongSeed {
+    pub changes: Vec<crate::pob::Change>,
+    pub moves: Vec<Move>,
+}
+
+impl LongSeed {
+    /// The seed found (none: it changed nothing, so there's nothing to
+    /// put in; the greedy search is quick then).
+    pub fn of(seed: &Find) -> Option<LongSeed> {
+        let changes = seed.info().changes();
+        (!changes.is_empty()).then(|| LongSeed {
+            changes,
+            moves: seed.moves.clone(),
+        })
+    }
 }
 
 #[cfg(test)]
