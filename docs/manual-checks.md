@@ -808,6 +808,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       (fetched 2026-12-15); a value 1.0 changed would leave its line
       "no socketable adds this". Needs a person (or copies of real items).
 
+- [ ] In game: a socketable marked "Limited to: 1" (Panther Idol) can't
+      be socketed while one is already worn in another item, as the app
+      assumes (one per character, not per item; guides and PoB say so, not
+      yet seen in game). The optimizer (PoB-source test
+      `the_optimizer_keeps_socketables_to_their_limits`), the Items
+      window's socket picker and the crafting simulator keep to it.
+
 ### The crafting simulator
 
 - [ ] (Harness, `craft_base`) The window opened with no item finds Iron

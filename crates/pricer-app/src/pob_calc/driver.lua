@@ -2838,23 +2838,81 @@ function ops.item_mods(req)
 	return { ok = true, sources = setmetatable(item_mod_sources(b, item), { __jsontype = "array" }) }
 end
 
+-- A socketable's limit: what it counts against, and how many of those a
+-- character may have, or nil when it has none. The game's tooltip says
+-- "Limited to: 1" (Ches's Panther Idol, 2026-12-19), and it means one
+-- per CHARACTER, across everything worn, not one per item (guides and
+-- 0.5's patch notes on Fox, Rabbit and Stag Idols say so, and PoB counts
+-- it that way: CalcSetup's augmentCounts over every item worn). Most
+-- count against their own name; some share a limit (`limitId`): every
+-- "Ancient Augment" one between them, every Aldur's Legacy rune between
+-- them. PoB's data (ModRunes.lua) has both, so they're read from there
+-- rather than kept a second time here; PoB only warns when they're
+-- broken (and still counts every one), so whoever places socketables
+-- (the optimizer, the Items window) must keep to them.
+local function augment_limit(name)
+	if not name or name == "None" then return nil end
+	local db = (data.itemMods.Runes or {})[name]
+	if not db then return nil end
+	-- Every slot's entry of a socketable carries the same limit (checked
+	-- over PoB 0.26's ModRunes.lua: none differs), so the first will do.
+	local _, mod = next(db)
+	if not (mod and mod.limit) then return nil end
+	return mod.limitId or name, mod.limit
+end
+
+-- How many socketables of each limit (augment_limit's key) the build's
+-- worn items hold: the slots in use (not the weapon swap set PoB isn't
+-- counting, nor a hidden slot), as PoB counts them, and the runes the
+-- character itself holds (PoB's rune slots, for builds that have them).
+-- The item `except_id` is left out: the Items window's edited item,
+-- whose own sockets it counts itself.
+local function augments_worn(b, except_id)
+	local counts = {}
+	local function add(name)
+		local key = augment_limit(name)
+		if key then counts[key] = (counts[key] or 0) + 1 end
+	end
+	local itemsTab = b.itemsTab
+	for _, slot in ipairs(itemsTab.orderedSlots or {}) do
+		local visible = not slot.inactive and (not slot.shown or slot.shown())
+		local worn = itemsTab.items[slot.selItemId or 0]
+		if visible and worn and worn.id ~= except_id and not slot.slotName:match("Swap") then
+			for i = 1, (worn.itemSocketCount or 0) do add(worn.runes[i]) end
+		end
+	end
+	for _, slot in pairs(itemsTab.runeSlots or {}) do
+		local ok, rune = pcall(slot.GetSelValue, slot)
+		if ok and type(rune) == "table" then add(rune.name) end
+	end
+	return counts
+end
+
 -- What can go in the item's sockets, as PoB's rune lists offer it (each
--- rune, soul core or idol: name, label, lines), and how many sockets its
--- base can have.
+-- rune, soul core or idol: name, label, lines, and its limit, if any:
+-- what it counts against, how many, how many the build's other worn
+-- items hold already), and how many sockets its base can have. `id`, if
+-- given, is the build's item being edited: its own sockets aren't
+-- counted as "elsewhere" (the window counts them as it edits them).
 function ops.item_runes(req)
 	local b = build()
 	local item = item_from_text(req.item)
 	local runes = setmetatable({}, { __jsontype = "array" })
+	local worn = augments_worn(b, tonumber(req.id))
 	for _, rune in ipairs(b.itemsTab:GetValidRunesForItem(item)) do
 		if rune.name ~= "None" then
 			local lines = setmetatable({}, { __jsontype = "array" })
 			for _, line in ipairs(rune.lines or {}) do lines[#lines + 1] = StripEscapes(line) end
+			local key, limit = augment_limit(rune.name)
 			runes[#runes + 1] = {
 				name = rune.name,
 				-- PoB's label is the effect alone; the name tells runes apart.
 				label = rune.name .. ": " .. StripEscapes(tostring(rune.label or "")),
 				lines = lines,
 				type = rune.type,
+				limit = limit,
+				limit_key = key,
+				elsewhere = key and (worn[key] or 0) or nil,
 			}
 		end
 	end
@@ -4349,6 +4407,19 @@ function ops.optimize(req)
 		for _ = 1, 24 do
 			if time_up() then break end
 			local best, best_out, best_score
+			-- Limited socketables worn now (each round: the last move may
+			-- have added one). One whose limit is reached isn't tried,
+			-- unless it goes in place of one counting against the same
+			-- limit (that frees its place). Ches (2026-12-19): the
+			-- optimizer put two of a "Limited to: 1" in one item.
+			local worn_limited = augments_worn(b)
+			local function within_limit(name, now)
+				local key, limit = augment_limit(name)
+				if not key then return true end
+				local n = worn_limited[key] or 0
+				if augment_limit(now) == key then n = n - 1 end
+				return n < limit
+			end
 			local slots = own_slots(function(worn, slot)
 				return (worn.itemSocketCount or 0) > 0 and not slot.nodeId
 					and not OPT_SKIP_SLOTS[slot.slotName:match("^(%a+)") or ""]
@@ -4372,7 +4443,9 @@ function ops.optimize(req)
 						for _, name in ipairs(runes) do
 							if time_up() then break end
 							local fits, price = false, nil
-							if name ~= now then fits, price = socketable_fits(slot.slotName, name) end
+							if name ~= now and within_limit(name, now) then
+								fits, price = socketable_fits(slot.slotName, name)
+							end
 							if fits then
 								local item = socketed(worn, at, name)
 								local output = calc({ repSlotName = slot.slotName, repItem = item })

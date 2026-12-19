@@ -307,6 +307,17 @@ pub struct Rune {
     pub lines: Vec<String>,
     #[serde(default, rename = "type")]
     pub kind: Option<String>,
+    /// How many a character may have ("Limited to: 1" in the game's
+    /// tooltip: across everything worn, not per item), when limited.
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// What the limit counts: its own name, or a group's (PoB's
+    /// `limitId`, e.g. `AncientAugment`) several share.
+    #[serde(default)]
+    pub limit_key: Option<String>,
+    /// How many of `limit_key` the build's other worn items hold.
+    #[serde(default)]
+    pub elsewhere: Option<u32>,
 }
 
 /// A line of an item's text (as PoB writes it) with a roll range, such

@@ -750,8 +750,14 @@ impl Calc {
     }
 
     /// What PoB lets go in the item's sockets, and how many it can have.
-    pub fn item_runes(&mut self, item: &str) -> Result<ItemRunes> {
-        let v = self.ask(json!({ "op": "item_runes", "item": item }), COMPARE_TIMEOUT)?;
+    /// `id`: the build's item being edited, if it is one, whose own
+    /// sockets aren't counted among the limited socketables worn
+    /// elsewhere (the caller counts them as it changes them).
+    pub fn item_runes(&mut self, item: &str, id: Option<u32>) -> Result<ItemRunes> {
+        let v = self.ask(
+            json!({ "op": "item_runes", "item": item, "id": id }),
+            COMPARE_TIMEOUT,
+        )?;
         serde_json::from_value(v).context("PoB's runes for the item")
     }
 
@@ -1633,7 +1639,7 @@ fn run_trader(
             .new_item_tooltip(item, main)
             .map(TraderAnswer::NewItemTooltip),
         TraderAsk::ItemMods { item } => c.item_mods(item).map(TraderAnswer::ItemMods),
-        TraderAsk::ItemRunes { item } => c.item_runes(item).map(TraderAnswer::ItemRunes),
+        TraderAsk::ItemRunes { item, id } => c.item_runes(item, *id).map(TraderAnswer::ItemRunes),
         TraderAsk::RewriteItem { item } => c.item_text(item).map(TraderAnswer::ItemText),
         TraderAsk::ItemAnoints { item } => c.item_anoints(item).map(TraderAnswer::ItemAnoints),
         TraderAsk::AnointItem { item, notable } => c
@@ -1919,9 +1925,11 @@ pub enum TraderAsk {
     ItemMods {
         item: String,
     },
-    /// What PoB lets go in the item's sockets.
+    /// What PoB lets go in the item's sockets; `id` the build's item it
+    /// is (its own sockets not counted against socketables' limits).
     ItemRunes {
         item: String,
+        id: Option<u32>,
     },
     /// The item's text as PoB writes it again.
     RewriteItem {
@@ -3583,6 +3591,115 @@ mod tests {
         );
     }
 
+    /// Socketables with a limit ("Limited to: 1": one per character, across
+    /// everything worn) kept to it by the optimizer, on PoB's own source.
+    /// Found by Ches (2026-12-19): before, the fixture's crossbow got
+    /// Farrul's Rune of the Hunt (limited to 1) in both its sockets. What
+    /// PoB's lists say of each one's limit, and how many the other worn
+    /// items hold, is checked too (the Items window's socket picker goes
+    /// by them).
+    #[test]
+    #[ignore]
+    fn the_optimizer_keeps_socketables_to_their_limits() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::Change;
+        use std::collections::BTreeMap;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        // The gloves' two sockets emptied: more places for a limited one.
+        let items = calc.items(None).unwrap();
+        let gloves = items.items.iter().find(|i| i.id == 11).unwrap();
+        let empty =
+            pricer_core::pob_items::set_sockets(&gloves.raw, &["None".into(), "None".into()]);
+        let empty = calc.item_text(&empty).unwrap();
+        calc.edit(
+            &Change::EditItem {
+                id: 11,
+                item: empty,
+            },
+            None,
+        )
+        .unwrap();
+        let only = OptimizeRequest {
+            gems: false,
+            items: false,
+            anoints: false,
+            passives: false,
+            jewels: false,
+            socketables: true,
+            flasks: false,
+            rares: false,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&only, None, &mut |_| {}).unwrap();
+        println!(
+            "{:#?}",
+            info.moves.iter().map(|m| &m.text).collect::<Vec<_>>()
+        );
+        assert!(!info.moves.is_empty(), "some socketable gains");
+        for change in info.changes() {
+            calc.edit(&change, None).unwrap();
+        }
+        // Every limited socketable worn, counted by what its limit counts.
+        let items = calc.items(None).unwrap();
+        let mut worn: BTreeMap<String, (u32, u32, Vec<String>)> = BTreeMap::new();
+        let mut limited = 0;
+        for slot in &items.slots {
+            let Some(item) = &slot.item else { continue };
+            if slot.slot.contains("Swap") {
+                continue;
+            }
+            let full = items.items.iter().find(|i| i.id == item.id).unwrap();
+            let runes = calc.item_runes(&full.raw, None).unwrap();
+            for name in pricer_core::pob_items::sockets(&full.raw) {
+                let Some(r) = runes.runes.iter().find(|r| r.name == name) else {
+                    continue;
+                };
+                if let (Some(key), Some(limit)) = (&r.limit_key, r.limit) {
+                    limited += 1;
+                    let e = worn.entry(key.clone()).or_insert((0, limit, Vec::new()));
+                    e.0 += 1;
+                    e.2.push(format!("{name} in {}", slot.slot));
+                }
+            }
+        }
+        println!("{worn:#?}");
+        assert!(limited > 0, "the test needs a limited one placed");
+        for (key, (n, limit, where_)) in &worn {
+            assert!(
+                n <= limit,
+                "{key}: {n} worn, limited to {limit}: {where_:?}"
+            );
+        }
+
+        // The Items window's list for the gloves: a limited one worn in
+        // another item says so (`elsewhere`), the gloves' own not counted.
+        let gloves = items.items.iter().find(|i| i.id == 11).unwrap();
+        let runes = calc.item_runes(&gloves.raw, Some(11)).unwrap();
+        for r in &runes.runes {
+            let Some(key) = &r.limit_key else {
+                assert_eq!(r.elsewhere, None, "{r:?}");
+                continue;
+            };
+            let in_gloves = pricer_core::pob_items::sockets(&gloves.raw)
+                .iter()
+                .filter(|n| {
+                    runes
+                        .runes
+                        .iter()
+                        .any(|o| &o.name == *n && o.limit_key.as_ref() == Some(key))
+                })
+                .count() as u32;
+            let total = worn.get(key).map_or(0, |w| w.0);
+            assert_eq!(r.elsewhere, Some(total - in_gloves), "{r:?}");
+        }
+    }
+
     /// The optimizer aiming at the skill rotation's DPS, on PoB's own
     /// source: it starts from the rotation's own number (as the Skill
     /// rotation window works it out), and its changes, made in the build,
@@ -5198,7 +5315,7 @@ mod tests {
             "{plain:?}"
         );
         // Its sockets: what PoB lets go in them; one rune put in.
-        let runes = calc.item_runes(&added).unwrap();
+        let runes = calc.item_runes(&added, None).unwrap();
         assert!(runes.socket_limit > 0, "{runes:?}");
         let rune = runes.runes.first().expect("a rune for gloves");
         let socketed =
