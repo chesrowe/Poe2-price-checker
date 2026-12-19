@@ -30,6 +30,7 @@
 pub mod check;
 pub mod neversink;
 pub mod prices;
+pub mod reload;
 pub mod rules;
 pub mod settings;
 pub mod styles;

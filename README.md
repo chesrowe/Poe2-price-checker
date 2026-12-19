@@ -523,10 +523,12 @@ Each look is shown as the game would draw that drop's label. Tick **Write
 the filter** and it is written to `Documents\My Games\Path of Exile 2\
 <name>.filter` (default `poe2-pricer`), and again every few hours (Update
 every, default 4) and a moment after any change, while the app runs. Then,
-in the game, pick it in Options > Game > Item Filter; after an update, pick
-it again (or use the reload button there) for the game to read the new
-prices. The app never does that for you: it sends the game nothing but the
-price check's copy keys.
+in the game, pick it once in Options > Game > Item Filter. With **Reload it
+in the game** on (the default), the app makes the game read each new filter:
+once the next loading screen ends, while the game is in front, it types
+`/reloaditemfilter` into the chat (as MrW Overlay does). This is the only
+input the app sends the game besides the price check's copy keys; switch it
+off to reload by hand (pick the filter again in the Options).
 
 Unlike MrW Overlay's, the prices come only from poe.ninja (the app's own
 answers, kept an hour), the trade site isn't searched for exceptional bases

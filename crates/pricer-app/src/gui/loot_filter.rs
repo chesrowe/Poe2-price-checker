@@ -6,9 +6,13 @@
 //! Every change is saved at once (`loot_filter.json` beside the config)
 //! and, while the filter is on, written to the game's folder a moment
 //! later, so the player never has to press anything for a change to reach
-//! the file. The game itself loads the file only when told to in its
-//! Options (the app sends the game no input but the price check's copy:
-//! rule 1), which the window says.
+//! the file. The game reads the file again only when told to: with
+//! "Reload in game" on (Ches's choice, 2026-12-19, as MrW Overlay does), a
+//! thread here follows the game's log and types `/reloaditemfilter` into
+//! the chat once the next loading screen ends
+//! (`pricer_core::loot_filter::reload` decides when, `capture::
+//! send_chat_line` types it). That is the one input besides the price
+//! check's copy the app sends the game (CLAUDE.md, rule 1).
 //!
 //! Drawn with the game's look like the other windows: its own title bar
 //! with the game's close button, the game's header bars over each section,
@@ -21,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::Config;
+use pricer_core::loot_filter::reload::{self, Reload, Step};
 use pricer_core::loot_filter::settings::{
     Cheap, Group, GroupMode, MAX_GROUPS, MAX_RARE_TIER, MAX_SUPPORT_GEM_LEVEL, MAX_UNCUT_GEM_LEVEL,
     MAX_UPDATE_HOURS, MAX_WAYSTONE_TIER, MIN_UPDATE_HOURS, STRICTNESS, Slider, Unit,
@@ -42,6 +47,29 @@ const WRITE_AFTER_CHANGE: Duration = Duration::from_secs(2);
 /// couldn't be written is worth another go in minutes, not hours (MrW backs
 /// off the same way), and poe.ninja's answers are kept an hour anyway.
 const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(10 * 60);
+
+/// How often the game's log is looked at for a loading screen.
+const LOG_POLL: Duration = Duration::from_secs(1);
+/// How long after a loading screen the reload is typed: until the game
+/// takes keys again (MrW's wait).
+const RELOAD_SETTLE: Duration = Duration::from_secs(1);
+
+/// What the log follower needs from the config, kept current by `tick`
+/// (the Settings can change the game folder and the window's title).
+#[derive(Default, Clone)]
+struct Follow {
+    game_dir: String,
+    window_title: String,
+}
+
+/// The reload, shared between the window, the update and the log follower.
+#[derive(Default)]
+struct ReloadState {
+    reload: Reload,
+    follow: Follow,
+    /// The last reload's outcome, for the window.
+    last: Option<(SystemTime, Result<(), String>)>,
+}
 
 /// What the background update knows, shared with the window.
 #[derive(Default)]
@@ -72,6 +100,13 @@ pub struct LootFilter {
     /// The text boxes adding an entry: the always-show list, the chance
     /// bases, then each group's (by index).
     adding: Vec<String>,
+    /// The in-game reload (see the module's comment).
+    reload: Arc<Mutex<ReloadState>>,
+    /// Whether the game may be sent the reload: never on a harness or
+    /// preview run, which must send the game nothing.
+    may_reload: bool,
+    /// The log follower runs (started once, when first needed).
+    following: bool,
 }
 
 impl LootFilter {
@@ -91,6 +126,9 @@ impl LootFilter {
             run: Arc::default(),
             write_at: None,
             adding: Vec::new(),
+            reload: Arc::default(),
+            may_reload: !scripted,
+            following: false,
         }
     }
 
@@ -112,6 +150,30 @@ impl LootFilter {
             self.saved = self.settings.clone();
             if self.settings.enabled {
                 self.write_at = Some(Instant::now() + WRITE_AFTER_CHANGE);
+            }
+        }
+        {
+            let mut r = self.reload.lock().unwrap();
+            if !self.settings.reload_in_game || !self.settings.enabled {
+                r.reload.cancel();
+            }
+            r.follow = Follow {
+                game_dir: config.game_dir.clone(),
+                window_title: config.window_title.clone(),
+            };
+        }
+        if self.settings.enabled
+            && self.settings.reload_in_game
+            && self.may_reload
+            && !std::mem::replace(&mut self.following, true)
+        {
+            let reload = Arc::clone(&self.reload);
+            let ctx = ctx.clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name("loot filter reload".into())
+                .spawn(move || follow_log(&reload, &ctx))
+            {
+                tracing::warn!(error = %e, "the loot filter's reload didn't start");
             }
         }
         if !self.settings.enabled || !self.may_write {
@@ -157,6 +219,7 @@ impl LootFilter {
             run.started = Some(Instant::now());
         }
         let run = Arc::clone(&self.run);
+        let reload = Arc::clone(&self.reload);
         let (config, cache_dir, settings, ctx) = (
             config.clone(),
             cache_dir.to_path_buf(),
@@ -171,6 +234,9 @@ impl LootFilter {
                 match &outcome {
                     Ok(w) => tracing::info!(path = %w.path.display(), "{}", w.summary()),
                     Err(e) => tracing::warn!(error = %e, "the loot filter wasn't written"),
+                }
+                if outcome.is_ok() && settings.reload_in_game {
+                    reload.lock().unwrap().reload.written();
                 }
                 let mut r = run.lock().unwrap();
                 r.running = false;
@@ -208,14 +274,93 @@ impl LootFilter {
             }),
             Some(Err(e)) => serde_json::json!({ "ok": false, "error": e }),
         };
+        let reload = self.reload.lock().unwrap();
         serde_json::json!({
             "open": self.open,
             "settings": serde_json::to_value(&self.settings).unwrap_or_default(),
             "running": run.running,
             "may_write": self.may_write,
             "last": last,
+            "may_reload": self.may_reload,
+            "reload_pending": reload.reload.pending(),
         })
     }
+}
+
+/// The log follower: reads the lines the game adds to `Client.txt` every
+/// [`LOG_POLL`] and types the reload after a loading screen when one is
+/// due. Only the new lines are read (from the end of the file as it was
+/// at start), and nothing of them is kept.
+fn follow_log(state: &Mutex<ReloadState>, ctx: &egui::Context) {
+    let mut path: Option<PathBuf> = None;
+    let mut offset = 0u64;
+    loop {
+        std::thread::sleep(LOG_POLL);
+        let follow = state.lock().unwrap().follow.clone();
+        let Some(log) = crate::campaign::find_log(&follow.game_dir) else {
+            continue;
+        };
+        let Ok(len) = std::fs::metadata(&log).map(|m| m.len()) else {
+            continue;
+        };
+        // A new log (another install) starts at its end; a shorter one
+        // was started over (the game cleared it) and is read from the top.
+        if path.as_ref() != Some(&log) {
+            path = Some(log.clone());
+            offset = len;
+            continue;
+        }
+        if len < offset {
+            offset = 0;
+        }
+        if len == offset {
+            continue;
+        }
+        let Some((lines, read)) = read_lines(&log, offset, len) else {
+            continue;
+        };
+        offset += read;
+        for line in lines.lines() {
+            if state.lock().unwrap().reload.line(line) != Step::Send {
+                continue;
+            }
+            std::thread::sleep(RELOAD_SETTLE);
+            let sent = super::capture::send_chat_line(&follow.window_title, reload::COMMAND)
+                .map_err(|e| e.to_string());
+            match &sent {
+                Ok(()) => tracing::info!("the game was told to reload the loot filter"),
+                // Kept pending: the next loading screen tries again.
+                Err(e) => tracing::info!(error = %e, "the loot filter's reload wasn't sent"),
+            }
+            let mut s = state.lock().unwrap();
+            if sent.is_ok() {
+                s.reload.sent();
+            }
+            s.last = Some((SystemTime::now(), sent));
+            ctx.request_repaint();
+            // One try per batch of lines: the rest were written before it.
+            break;
+        }
+    }
+}
+
+/// The whole lines between `from` and `to` (a line still being written is
+/// left for the next look), and how many bytes they take.
+fn read_lines(log: &std::path::Path, from: u64, to: u64) -> Option<(String, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    // At most a megabyte a look: a log that grew more than that in a
+    // second is skipped ahead (no loading screen is that busy).
+    let start = from.max(to.saturating_sub(1 << 20));
+    let mut file = std::fs::File::open(log).ok()?;
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::with_capacity((to - start) as usize);
+    file.take(to - start).read_to_end(&mut bytes).ok()?;
+    let whole = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    bytes.truncate(whole);
+    Some((
+        String::from_utf8_lossy(&bytes).into_owned(),
+        whole as u64 + (start - from),
+    ))
 }
 
 /// The window, while open.
@@ -360,11 +505,44 @@ fn status(ui: &mut Ui, lf: &mut LootFilter) {
         }
         None => {}
     }
+    ui.checkbox(
+        &mut lf.settings.reload_in_game,
+        "Reload it in the game after the next loading screen",
+    )
+    .on_hover_text(
+        "After an update, types /reloaditemfilter into the game's chat once a loading \
+         screen ends, while the game is in front, so the new prices are used at once",
+    );
+    let r = lf.reload.lock().unwrap();
+    if lf.settings.reload_in_game && r.reload.pending() {
+        ui.label(RichText::new("Reloads in the game after the next loading screen.").small());
+    }
+    if let Some((at, outcome)) = &r.last {
+        let ago = SystemTime::now()
+            .duration_since(*at)
+            .map(pricer_core::price::age_text)
+            .unwrap_or_default();
+        match outcome {
+            Ok(()) => ui.label(RichText::new(format!("Reloaded in the game {ago} ago")).small()),
+            Err(e) => ui.label(
+                RichText::new(format!(
+                    "Not reloaded ({e}): tried again at the next loading screen"
+                ))
+                .small()
+                .color(BAD),
+            ),
+        };
+    }
+    drop(r);
     ui.label(
         RichText::new(format!(
-            "In the game: Options > Game > Item Filter, pick \"{}\". After an update, pick it \
-             again (or use the reload button there) for the game to read the new prices.",
-            lf.settings.filter_name
+            "In the game: Options > Game > Item Filter, pick \"{}\" once.{}",
+            lf.settings.filter_name,
+            if lf.settings.reload_in_game {
+                ""
+            } else {
+                " After an update, pick it again for the game to read the new prices."
+            }
         ))
         .small()
         .color(MUTED),

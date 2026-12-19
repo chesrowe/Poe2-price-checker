@@ -925,10 +925,17 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In a map: a Divine Orb shows cyan with a beam and star; currency over
       the threshold in its category's colours; an Exalted Orb still shows;
       cheap currency (a Regal Orb at a 10 ex threshold) is hidden (Alt shows
-      it). Switch to Dim: after the update and a reload in the Options, it
+      it). Switch to Dim: after the update and the next loading screen, it
       shows small and grey.
+- [ ] Reload: after an update the window says "Reloads in the game after the
+      next loading screen". Take a waypoint: about a second after the area
+      shows, the chat opens, `/reloaditemfilter` is sent, the chat closes,
+      and the window says "Reloaded in the game". Your clipboard is as it
+      was. With the game in the background at that loading screen nothing
+      is typed, and the next loading screen does it. Untick "Reload it in
+      the game": nothing is typed.
 - [ ] Set Waystones to "Tier 15 and up": lower waystones are hidden after the
-      reload.
+      next loading screen.
 - [ ] Add a group "Worth at least 1 div": a drop worth a divine (if one
       drops) gets the purple look; add a hide group with a base you don't
       want: it is hidden.

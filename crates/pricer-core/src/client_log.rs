@@ -191,6 +191,25 @@ const NOT_SPEAKERS: &[&str] = &[
     "Abnormal disconnect",
 ];
 
+/// Whether a line of `Client.txt` is the end of a loading screen:
+///
+/// ```text
+/// 2026/12/12 18:36:04 348804000 2caa1679 [INFO Client 26404] [LOADING SCREEN] (Clearfell Encampment) Duration = 4.1637 seconds
+/// ```
+///
+/// The game writes it once the area is shown. [`parse_line`] reads the same
+/// line as the area's name ([`Event::AreaNamed`], as it does the scene
+/// line before it), so this tells the two apart for the loot filter's
+/// reload. Only the client's own line counts: a chat message quoting the
+/// text has its sender where `[LOADING SCREEN]` would be.
+pub fn loading_screen_ended(line: &str) -> bool {
+    let line = line.trim_end_matches(['\r', '\n']);
+    let Some(caps) = PREFIX.captures(line) else {
+        return false;
+    };
+    caps.get(7).is_some_and(|l| l.as_str() == "INFO") && LOADING.is_match(&caps[8])
+}
+
 /// The event in one line of `Client.txt`; `None` for the engine's own
 /// lines (graphics, network, shaders) and anything not understood.
 pub fn parse_line(line: &str) -> Option<Line> {

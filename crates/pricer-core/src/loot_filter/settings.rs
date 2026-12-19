@@ -314,6 +314,13 @@ pub struct Settings {
     pub groups: Vec<Group>,
     /// Hours between automatic updates while the app runs.
     pub update_hours: u32,
+    /// After a new filter is written, type `/reloaditemfilter` into the
+    /// game's chat once the next loading screen ends, so the game reads the
+    /// new prices without the player picking the filter again. Ches chose
+    /// this on 2026-12-19 ("if it's only refreshing every so often, I don't
+    /// really care about that technically being a macro"), as MrW Overlay
+    /// does; on by default, and it can be switched off here.
+    pub reload_in_game: bool,
 }
 
 impl Default for Settings {
@@ -344,6 +351,7 @@ impl Default for Settings {
             chance_bases: vec!["Heavy Belt".into(), "Utility Belt".into()],
             groups: Vec::new(),
             update_hours: 4,
+            reload_in_game: true,
         }
     }
 }

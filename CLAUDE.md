@@ -13,6 +13,12 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
 
 1. **One keypress, one game action.** The only input sent to the game is one
    Ctrl+Alt+C per hotkey press. No mouse moves, clicks, repeats or retries.
+   One exception, the user's choice on 2026-12-19 (as MrW Overlay does,
+   knowing it is a macro by GGG's rules): with the loot filter's "Reload it
+   in the game" on, a newly written filter is reloaded by pasting
+   `/reloaditemfilter` into the chat (Enter, Ctrl+A, Ctrl+V, Enter) once,
+   right after the next loading screen ends, only with the game in front
+   (`gui/capture.rs` `send_chat_line`, `loot_filter::reload`).
 2. **No client access.** No reading game memory, no injection, no DirectX
    hooks, no modifying game files. (Reading game files, e.g. for icons, is
    allowed: the user dropped that rule on 2026-12-11, and on 2026-12-13
