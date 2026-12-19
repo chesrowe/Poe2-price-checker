@@ -1137,7 +1137,53 @@ pub struct StepNumbers {
     /// enemy's level). None: any poison turned lures it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serpent_threshold: Option<f64>,
+    /// The Impales one use leaves on each enemy it reaches (Ethereal
+    /// Knives, Impaling Blade...). PoB-PoE2 0.26 has no Impale of its own
+    /// (its code is PoE1's, turned off): the driver works these out from
+    /// the skill's stats and the hit's physical damage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impales: Option<ImpaleNumbers>,
+    /// An attack hit that can Extract Impales: "Attack Hits against
+    /// Impaled targets Extract" one each, "Hits that can inflict Impale
+    /// cannot Extract it" (so never a step with `impales`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub attack_hit: bool,
+    /// An attack that doesn't break Stealth (Ethereal Knives: "Using this
+    /// Skill from Stealth does not break Stealth"; PoB's skill type
+    /// DoesNotBreakStealth): what lasts "until the next attack" (Shroud's
+    /// Stealth, Ambushing) lasts past it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keeps_stealth: bool,
 }
+
+/// The Impales one use of a skill leaves on an enemy.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImpaleNumbers {
+    /// How many land on each enemy reached, on average (every knife that
+    /// hits, times the Impales a hit inflicts, chance counted).
+    pub per_use: f64,
+    /// Each one's stored damage: 30% of the Impaling hit's physical damage
+    /// before mitigation, times the skill's Impale magnitude (Ethereal
+    /// Knives: 100% more).
+    pub magnitude: f64,
+    /// Spectral Impales (Ethereal Knives from Stealth): Extracting one
+    /// adds its damage as Chaos and "causes an explosion dealing
+    /// unscalable Chaos damage equal to 60% of the stored damage to the
+    /// target and all other targets within 1.5 metres".
+    pub spectral: bool,
+}
+
+/// The most Impales an enemy can have at once (the game's default; PoB's
+/// `ImpaleMaximumStacks`).
+pub const IMPALE_LIMIT: f64 = 20.0;
+/// A Spectral Impale's explosion, as a share of its stored damage (PoB's
+/// `SpectralImpaleAoEDamagePercentage`).
+pub const SPECTRAL_EXPLOSION: f64 = 0.6;
+/// Extracting an Impale from a Poisoned enemy erupts for this share of
+/// its stored damage on it and every enemy within 1.5 m (PoB's
+/// `PoisonImpaleAoEDamagePercentage`).
+pub const POISON_ERUPTION: f64 = 0.2;
 
 /// PoB's answer for one step: its numbers for each variant asked.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1239,6 +1285,15 @@ pub struct RotationWorked {
     pub alone: Vec<(String, f64, f64)>,
     pub unknown_settings: Vec<String>,
     pub skill_parts: Vec<SkillParts>,
+    /// PoB's numbers for each step played (the rotation's, the filler's,
+    /// the triggered ones), as the play-out used them. Only in the
+    /// command line's `--json`: with them and the rotation, a play-out can
+    /// be run again anywhere (a test, a machine without PoB), which is how
+    /// a wrong count of a triggered step is traced without the build's PoB
+    /// at hand (added 2026-12-19, chasing the serpent's count in Shroud
+    /// cycles). Left out of the window's state, so empty by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<StepAnswer>,
 }
 
 impl RotationWorked {
@@ -1251,6 +1306,7 @@ impl RotationWorked {
             alone: Vec::new(),
             unknown_settings: Vec::new(),
             skill_parts: Vec::new(),
+            numbers: Vec::new(),
         }
     }
 
@@ -1290,6 +1346,7 @@ impl RotationWorked {
                 }
                 worked.result = Some(r);
                 worked.alone = alone(&played.steps, known, rotation.pack());
+                worked.numbers = known.to_vec();
             }
             Err(e) => worked.problem = Some(e),
         }
@@ -1384,10 +1441,23 @@ struct Instance {
     gas: bool,
 }
 
+/// Impales on an enemy, by the step that inflicted them.
+#[derive(Debug, Clone)]
+struct Impale {
+    /// How many (averages make fractions).
+    weight: f64,
+    magnitude: f64,
+    spectral: bool,
+    source: usize,
+}
+
 /// The target: its ailments, and the limit on each kind.
 #[derive(Default)]
 struct Target {
     on: Vec<Instance>,
+    /// Its Impales, the strongest first. They're taken as lasting until
+    /// Extracted: the game's text gives Impale no duration of its own.
+    impales: Vec<Impale>,
     limits: BTreeMap<String, f64>,
     /// Damage dealt, by source step and by ailment name.
     by_step: Vec<f64>,
@@ -1610,6 +1680,49 @@ impl Target {
         1.0 - missed
     }
 
+    /// A use leaves its Impales; past [`IMPALE_LIMIT`] the weakest go.
+    fn impale(&mut self, n: &ImpaleNumbers, source: usize) {
+        if n.per_use <= 1e-12 || n.magnitude <= 0.0 {
+            return;
+        }
+        self.impales.push(Impale {
+            weight: n.per_use,
+            magnitude: n.magnitude,
+            spectral: n.spectral,
+            source,
+        });
+        self.impales
+            .sort_by(|a, b| b.magnitude.total_cmp(&a.magnitude));
+        let mut room = IMPALE_LIMIT;
+        for i in &mut self.impales {
+            i.weight = i.weight.min(room);
+            room -= i.weight;
+        }
+        self.impales.retain(|i| i.weight > 1e-12);
+    }
+
+    /// `hits` attack hits Extract one Impale each, the strongest first
+    /// ("Each extraction removes one, prioritizing stronger ones"): what
+    /// came off, as Impales of the weight taken.
+    fn extract(&mut self, hits: f64) -> Vec<Impale> {
+        let mut left = hits;
+        let mut out = Vec::new();
+        for i in &mut self.impales {
+            if left <= 1e-12 {
+                break;
+            }
+            let take = i.weight.min(left);
+            left -= take;
+            i.weight -= take;
+            out.push(Impale {
+                weight: take,
+                ..i.clone()
+            });
+        }
+        self.impales.retain(|i| i.weight > 1e-12);
+        out
+    }
+
     /// The target's regular poisons become Necrotic, refreshed. Returns
     /// the damage those turned have still to deal (each at one
     /// application's rate, as a Necrotic one counts: [`Target::rates`],
@@ -1738,10 +1851,11 @@ impl Play<'_> {
     }
 
     /// After a use of `step`: an attack ends what lasts until it and
-    /// starts what lasts from it; then the step's own conditions.
-    fn after_use(&mut self, step: &Step, at: f64) {
+    /// starts what lasts from it (unless it keeps Stealth: `keeps`); then
+    /// the step's own conditions.
+    fn after_use(&mut self, step: &Step, at: f64, keeps: bool) {
         let this = self.uses_made;
-        if !step.free {
+        if !step.free && !keeps {
             self.left.retain_mut(|l| {
                 if l.by_use == this {
                     return true;
@@ -1820,6 +1934,50 @@ impl Play<'_> {
             }
             let pool = self.glory.entry(key).or_insert(0.0);
             *pool = (*pool + gain).min(need);
+        }
+    }
+
+    /// A use of step `i` (numbers `n`) on the first `reach` enemies: it
+    /// leaves its Impales on each, or, an attack hit that can't Impale,
+    /// Extracts one from each ("Hits that can inflict Impale cannot
+    /// Extract it"). One hit a use: a dual wielding strike's second hand
+    /// isn't counted. An Extracted Impale's stored damage is dealt to its
+    /// enemy, and is counted to the step that Impaled (what the Impale is
+    /// worth is that skill's), as hit damage: it is added to the
+    /// Extracting hit. A Spectral one explodes for 60% of it on that enemy
+    /// and every other one in reach of 1.5 m; on a Poisoned enemy every
+    /// Extraction erupts for 20% the same way. The pack is taken as
+    /// standing within those 1.5 m, as for the serpent. The stored damage
+    /// is "unscalable" and counted as it is: the enemy's armour and
+    /// resistances aren't taken off.
+    fn impale_or_extract(&mut self, i: usize, n: &StepNumbers, reach: usize, now: f64) {
+        if let Some(imp) = &n.impales {
+            for e in &mut self.enemies[..reach] {
+                e.impale(imp, i);
+            }
+            return;
+        }
+        if !n.attack_hit {
+            return;
+        }
+        let pack = self.enemies.len();
+        for k in 0..reach {
+            let poisoned = self.enemies[k].poisoned(now);
+            for got in self.enemies[k].extract(1.0) {
+                let own = got.magnitude * got.weight;
+                let mut splash = 0.0;
+                if got.spectral {
+                    splash += SPECTRAL_EXPLOSION * own;
+                }
+                if poisoned {
+                    splash += POISON_ERUPTION * own;
+                }
+                // The main target takes its own Impale's damage when it is
+                // the one Extracted from, and every splash.
+                let main = if k == 0 { own } else { 0.0 } + splash;
+                self.hits[got.source] += main;
+                self.pack_hits[got.source] += own + splash * pack as f64;
+            }
         }
     }
 
@@ -1916,6 +2074,20 @@ impl Play<'_> {
         if let Some(to) = step.spread {
             self.spread(i, to, now);
         }
+        // A use that turns poison Necrotic and is Empowered: its Virulent
+        // Burst lands with its hit, before the turn, so the Bite turns
+        // the burst's regular poison with the rest. Played after the
+        // turn (until 2026-12-19), the burst's weak poison stayed on the
+        // target, Lethal Venom's one-regular-poison rule refused the next
+        // Viper Strike's, and the Bite after it turned too little to lure
+        // the serpent: 2 of 4 Bites in a Shroud cycle, where Ches sees
+        // every Bite after a Viper Strike bring it in game. Only for a
+        // turning use: a Viper Strike's own poison lands first, and its
+        // burst's (weaker) is the one refused, as before.
+        let early = step.necrotic && !step.free;
+        if early {
+            self.fire_empowered(n);
+        }
         // The Necrotic Poison damage this use turned on the main target
         // (the one it stabs): what lures Viper's Bite's serpent.
         let mut turned = 0.0;
@@ -1931,6 +2103,7 @@ impl Play<'_> {
                 }
             }
         }
+        self.impale_or_extract(i, n, reach, now);
         self.spend_and_build_glory(i, n, reach, now);
         // Only the last 8 seconds' uses count (a long play-out would keep
         // thousands otherwise).
@@ -1940,16 +2113,47 @@ impl Play<'_> {
             self.ready.insert(step_key(step), now + cd);
         }
         let t = use_time(n, step);
-        self.after_use(step, now);
-        self.trigger(i, n, ambushing, poisoned, turned);
+        self.after_use(step, now, n.keeps_stealth);
+        self.trigger(i, n, ambushing, poisoned, turned, early);
         self.pass(now, now + t);
         self.now += t;
     }
 
+    /// A melee use spends one Empowered attack of each Ambush trigger
+    /// that has some left, and its burst is used now. Called by a use that
+    /// turns poison Necrotic before the turn (see [`Play::use_step`]); the
+    /// rest spend theirs in [`Play::trigger`]. The ambushing use itself
+    /// isn't Empowered: it sets the count, in [`Play::trigger`].
+    fn fire_empowered(&mut self, n: &StepNumbers) {
+        if !n.melee {
+            return;
+        }
+        let mut fire = Vec::new();
+        for (k, t) in self.triggered.iter().enumerate() {
+            if matches!(t.kind, TriggerKind::AfterAmbush { .. }) && self.empowered[k] > 0 {
+                self.empowered[k] -= 1;
+                fire.push(t.step);
+            }
+        }
+        for step in fire {
+            self.use_step(step);
+        }
+    }
+
     /// What a use of step `i` triggers, used at once: Empowered attacks
     /// after an Ambush, hits when a cooldown is up, a gas cloud's uses, a
-    /// serpent lured by the `turned` Necrotic Poison damage.
-    fn trigger(&mut self, i: usize, n: &StepNumbers, ambushing: bool, poisoned: bool, turned: f64) {
+    /// serpent lured by the `turned` Necrotic Poison damage. `empowered`:
+    /// this use's Empowered burst has already been used
+    /// ([`Play::fire_empowered`]).
+    fn trigger(
+        &mut self,
+        i: usize,
+        n: &StepNumbers,
+        ambushing: bool,
+        poisoned: bool,
+        turned: f64,
+        empowered: bool,
+    ) {
         let triggered = self.triggered;
         if triggered.iter().any(|t| t.step == i) {
             return;
@@ -1961,7 +2165,7 @@ impl Play<'_> {
             let by = t.by.contains(skill);
             match &t.kind {
                 TriggerKind::AfterAmbush { attacks } => {
-                    if n.melee && !self.steps[i].free && self.empowered[k] > 0 {
+                    if !empowered && n.melee && !self.steps[i].free && self.empowered[k] > 0 {
                         self.empowered[k] -= 1;
                         fire.push((t.step, 1));
                     }
@@ -2463,6 +2667,7 @@ pub fn simulate_fillers(
         if !step.free
             && n.hit.unwrap_or(0.0) <= 0.0
             && n.ailments.is_empty()
+            && n.impales.is_none()
             && n.cooldown.is_none()
         {
             result.notes.push(format!(
@@ -2545,6 +2750,9 @@ mod tests {
             glory: None,
             empowers: None,
             serpent_threshold: None,
+            impales: None,
+            attack_hit: false,
+            keeps_stealth: false,
         }
     }
 
@@ -3990,6 +4198,105 @@ mod tests {
         assert!(r.steps.iter().all(|s| !s.label.contains("serpent")));
     }
 
+    /// An Empowered Viper's Bite: its Virulent Burst lands with the
+    /// Bite's hit, and the Bite turns every regular poison on the target,
+    /// the burst's too. Until 2026-12-19 the burst came after the turn:
+    /// its weak regular poison stayed, Lethal Venom's one-regular-poison
+    /// rule refused the next Viper Strike's strong one, and the Bite after
+    /// turned only the burst's, too little for the serpent. So only 2 of
+    /// the 4 Bites in Ches's Shroud cycle lured it, where in game (Ches,
+    /// 2026-12-19) every Bite after a Viper Strike does.
+    #[test]
+    fn an_empowered_bite_turns_its_own_bursts_poison_too() {
+        let steps = [
+            Step::new("Shroud"),
+            Step {
+                ambush: true,
+                ..step("Viper Strike")
+            },
+            Step {
+                necrotic: true,
+                ..step("Viper's Bite")
+            },
+            step("Viper Strike"),
+            Step {
+                necrotic: true,
+                ..step("Viper's Bite")
+            },
+            step("Viper Strike"),
+            Step {
+                necrotic: true,
+                ..step("Viper's Bite")
+            },
+            triggered("Virulent Burst"),
+            Step {
+                part: Some(2),
+                targets: 0,
+                ..triggered("Viper's Bite")
+            },
+        ];
+        // Viper Strike: 300 a second for 2 s (600 to come); the burst's:
+        // 100 a second (200); the serpent asks for 400.
+        let strike = StepNumbers {
+            empowers: Some(4.0),
+            one_regular_poison: true,
+            ..melee(0.8, 0.0, vec![poison(1.0, 300.0, 2.0, Some(1.0))])
+        };
+        let bite = StepNumbers {
+            serpent_threshold: Some(400.0),
+            one_regular_poison: true,
+            ..melee(0.8, 0.0, vec![])
+        };
+        let burst = StepNumbers {
+            one_regular_poison: true,
+            ..numbers(0.5, 0.0, vec![poison(1.0, 100.0, 2.0, Some(1.0))])
+        };
+        let shroud = StepNumbers {
+            cooldown: Some(4.0),
+            ..numbers(0.5, 0.0, vec![])
+        };
+        let answers = [
+            one(shroud),
+            one(strike.clone()),
+            one(bite.clone()),
+            one(strike.clone()),
+            one(bite.clone()),
+            one(strike),
+            one(bite),
+            one(burst),
+            one(serpent_numbers()),
+        ];
+        let trig = [
+            Triggered {
+                step: 7,
+                by: vec!["Viper Strike".into()],
+                kind: TriggerKind::AfterAmbush {
+                    attacks: EMPOWERED_ATTACKS,
+                },
+            },
+            Triggered {
+                step: 8,
+                by: vec!["Viper's Bite".into()],
+                kind: TriggerKind::Serpent { hits: SERPENT_HITS },
+            },
+        ];
+        let r = simulate_with(&steps, &answers, 7, None, 1, &trig).unwrap();
+        let serpent = r
+            .steps
+            .iter()
+            .find(|s| s.label.contains("serpent"))
+            .expect("the serpent is played");
+        // Every one of the 3 Bites lures it: 2 hits each.
+        assert!(
+            close(serpent.uses_per_cycle, 6.0),
+            "{}",
+            serpent.uses_per_cycle
+        );
+        // Each Viper Strike after the first Bite lands its poison.
+        assert!(r.steps[3].ailment_dps > 0.0, "{}", r.steps[3].ailment_dps);
+        assert!(r.steps[5].ailment_dps > 0.0, "{}", r.steps[5].ailment_dps);
+    }
+
     /// A rotation with Viper's Bite plays its serpent: the Bite worked out
     /// as its Strike part, the serpent as its Serpent part, used by itself
     /// and reaching what the rotation says (the whole pack unless told).
@@ -4033,5 +4340,164 @@ mod tests {
             ..rot
         };
         assert!(off.played_with(&build).triggered.is_empty());
+    }
+
+    /// Ethereal Knives' Impales: an attack step that leaves 3 Impales of
+    /// 30 each per use, then a step whose attack hit Extracts one (Viper's
+    /// Bite): 30 a Bite, counted to the knives. PoB-PoE2 0.26 has no
+    /// Impale at all (Ches's 6 Impale nodes counted 0, 2026-12-17).
+    #[test]
+    fn an_attack_hit_extracts_one_impale_a_hit() {
+        let knives = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 3.0,
+                magnitude: 30.0,
+                spectral: false,
+            }),
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let bite = StepNumbers {
+            attack_hit: true,
+            ..numbers(1.0, 10.0, vec![])
+        };
+        let steps = [step("Ethereal Knives"), step("Viper's Bite")];
+        let r = sim(&steps, &[one(knives.clone()), one(bite.clone())], None).unwrap();
+        let k = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Ethereal"))
+            .unwrap();
+        // One Bite a 2 s cycle extracts one Impale of 30.
+        assert!(close(k.hit_dps, 30.0 / 2.0), "{}", k.hit_dps);
+        // Three Bites a cycle extract three, never more than were left.
+        let steps = [
+            step("Ethereal Knives"),
+            Step {
+                times: 5,
+                ..step("Viper's Bite")
+            },
+        ];
+        let r = sim(&steps, &[one(knives.clone()), one(bite)], None).unwrap();
+        let k = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Ethereal"))
+            .unwrap();
+        assert!(close(k.hit_dps, 90.0 / 6.0), "{}", k.hit_dps);
+        // A hit that can Impale can't Extract: knives alone deal nothing.
+        let r = sim(&[step("Ethereal Knives")], &[one(knives)], None).unwrap();
+        assert!(close(r.dps, 0.0), "{}", r.dps);
+    }
+
+    /// At most 20 Impales on an enemy; each Extraction takes the strongest.
+    #[test]
+    fn impales_stop_at_twenty_and_the_strongest_goes_first() {
+        let mut t = Target::default();
+        t.impale(
+            &ImpaleNumbers {
+                per_use: 15.0,
+                magnitude: 10.0,
+                spectral: false,
+            },
+            0,
+        );
+        t.impale(
+            &ImpaleNumbers {
+                per_use: 15.0,
+                magnitude: 50.0,
+                spectral: false,
+            },
+            1,
+        );
+        assert!(close(t.impales.iter().map(|i| i.weight).sum::<f64>(), 20.0));
+        let got = t.extract(1.0);
+        assert_eq!(got.len(), 1);
+        assert!(close(got[0].magnitude, 50.0) && got[0].source == 1);
+    }
+
+    /// Spectral Impales explode for 60% on the enemy and the pack; any
+    /// Impale Extracted from a Poisoned enemy erupts for 20% on them all.
+    #[test]
+    fn spectral_impales_explode_and_poisoned_ones_erupt_on_the_pack() {
+        let knives = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 1.0,
+                magnitude: 100.0,
+                spectral: true,
+            }),
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let bite = StepNumbers {
+            attack_hit: true,
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let steps = [step("Ethereal Knives"), step("Viper's Bite")];
+        let answers = [one(knives), one(bite)];
+        // One target: 100 + 60 a 2 s cycle.
+        let r = sim(&steps, &answers, None).unwrap();
+        assert!(close(r.dps, 160.0 / 2.0), "{}", r.dps);
+        // A pack of 3, the Bite on the main target: the explosion's 60 on
+        // each of the three.
+        let r = simulate(&steps, &answers, 2, None, 3).unwrap();
+        assert!(
+            close(r.pack_dps, (100.0 + 3.0 * 60.0) / 2.0),
+            "{}",
+            r.pack_dps
+        );
+        // Poisoned: the eruption adds 20 on each.
+        let poisoner = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 1.0,
+                magnitude: 100.0,
+                spectral: false,
+            }),
+            ..numbers(1.0, 0.0, vec![poison(1.0, 0.0001, 10.0, Some(1.0))])
+        };
+        let answers = [one(poisoner), answers[1].clone()];
+        let r = simulate(&steps, &answers, 2, None, 3).unwrap();
+        assert!(
+            close(r.pack_dps, (100.0 + 3.0 * 20.0) / 2.0 + 0.0001),
+            "{}",
+            r.pack_dps
+        );
+    }
+
+    /// Ethereal Knives "Using this Skill from Stealth does not break
+    /// Stealth" (PoB's skill type DoesNotBreakStealth): Shroud, the
+    /// knives, then Viper Strike still Ambushes from Stealth. Until
+    /// 2026-12-19 any attack ended what Shroud left "until the next
+    /// attack", so the strike after the knives counted Stealth as broken
+    /// (found on Ches's PC: its poison 3,987 -> 3,492).
+    #[test]
+    fn an_attack_that_keeps_stealth_leaves_the_next_one_ambushing() {
+        let knives = StepNumbers {
+            keeps_stealth: true,
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let steps = [
+            Step {
+                poisoned: Poisoned::No,
+                ..Step::new("Shroud")
+            },
+            step("Ethereal Knives"),
+            step("Viper Strike"),
+        ];
+        let answers = [
+            one(numbers(1.0, 0.0, vec![])),
+            one(knives),
+            one(numbers(1.0, 10.0, vec![])),
+        ];
+        let r = sim(&steps, &answers, None).unwrap();
+        let strike = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Viper Strike"))
+            .unwrap();
+        assert!(
+            strike.conditions.contains(&"in Stealth".to_owned())
+                && strike.conditions.contains(&"Ambushing".to_owned()),
+            "{:?}",
+            strike.conditions
+        );
     }
 }

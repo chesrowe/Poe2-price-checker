@@ -3658,8 +3658,28 @@ function ops.optimize(req)
 	local started = os.clock()
 	local out_of_time, stopped = false, false
 	local stop_file = SANDBOX .. "/optimize.stop"
+	-- Skip: Ches (2026-12-19) wanted to cut short the kind of change being
+	-- tried (the passives' long climb, say) and go on to the next, not
+	-- stop the whole search. The app writes the phases to skip into this
+	-- file, one name per line ("passives"), the phase it saw running when
+	-- Skip was pressed. Named, not a bare "skip now", so a press that
+	-- lands just as the search moves on can't skip the phase after the
+	-- one Ches meant: a name already past is skipped next round instead.
+	-- A skipped phase stays skipped for the rest of this search (the
+	-- next round would otherwise start the same long climb again, and
+	-- he'd have to press Skip every round). The file is only read, never
+	-- removed here (the helper may write only its own folder, and the
+	-- app clears it when a search starts and ends, like the stop file).
+	local skip_file = SANDBOX .. "/optimize.skip"
+	-- (Named skipped_phases: the slot picker's `skipped`, further down,
+	-- is a table of slots, and a shared name had the rounds' loop reading
+	-- that one instead.)
+	local skipped_phases, skipped_list = {}, {}
+	local phase = nil
 	local looked = started
-	local function time_up()
+	-- Stopped or out of time: the whole search ends (the rounds' loop
+	-- looks at this alone, so a skipped last phase doesn't end it).
+	local function halted()
 		if out_of_time or stopped then return true end
 		local now = os.clock()
 		if seconds > 0 and now - started > seconds then out_of_time = true end
@@ -3667,8 +3687,27 @@ function ops.optimize(req)
 			looked = now
 			local f = raw_open(stop_file, "rb")
 			if f then f:close() stopped = true end
+			local k = raw_open(skip_file, "rb")
+			if k then
+				local text = k:read("*a") or ""
+				k:close()
+				for name in text:gmatch("[%w_]+") do
+					if not skipped_phases[name] then
+						skipped_phases[name] = true
+						skipped_list[#skipped_list + 1] = name
+					end
+				end
+			end
 		end
 		return out_of_time or stopped
+	end
+	-- What every phase's own loops ask: stop trying now. True as well
+	-- when the phase running was skipped, so it returns with what it has
+	-- (each phase keeps only moves that already gained, so whatever it
+	-- found before the skip stays in the build).
+	local function time_up()
+		if halted() then return true end
+		return phase ~= nil and skipped_phases[phase] == true
 	end
 	local tried = 0
 	local at = main_of(b)
@@ -3839,12 +3878,12 @@ function ops.optimize(req)
 	-- What the search is trying now (a kind of change, and which round),
 	-- for the window's progress line: Ches couldn't tell what a long
 	-- search was doing, or whether it had stopped early.
-	local phase, round = nil, 0
+	local round = 0
 	local function committed()
 		reply({
 			ok = true, progress = true, goal = goal, before = before, after = numbers(current),
 			moves = moves, tried = tried, seconds = os.clock() - started,
-			phase = phase, round = round,
+			phase = phase, round = round, skipped = skipped_list,
 		})
 	end
 	-- Where each move started from (its gain is against it).
@@ -3980,6 +4019,44 @@ function ops.optimize(req)
 			total = total + price
 		end
 		return total
+	end
+	-- The notable an anoint allocates, by its name ("Allocates <name>").
+	local anoint_nodes = nil
+	local function anoint_node(dn)
+		if not anoint_nodes then
+			anoint_nodes = {}
+			for _, node in ipairs(anointable_notables(b)) do
+				anoint_nodes[node.dn] = anoint_nodes[node.dn] or node
+			end
+		end
+		return anoint_nodes[dn]
+	end
+	-- What copying the worn item's runes and anoint onto a bought one
+	-- (`before` -> `after`) costs: each socket now holding a socketable it
+	-- didn't, and an anoint it didn't have, at poe.ninja's prices. nil when
+	-- one of them isn't priced. A rune the listing already had in that
+	-- socket costs nothing more: its price is in the listing's.
+	local function copied_cost(before, after)
+		local cost = 0
+		local had = before.runes or {}
+		for i, rune in ipairs(after.runes or {}) do
+			if rune ~= "None" and rune ~= had[i] then
+				local price = tonumber(prices[rune])
+				if price == nil then return nil end
+				cost = cost + price
+			end
+		end
+		local anointed = {}
+		for _, n in ipairs(itemsTab:getAnoint(before)) do anointed[n] = true end
+		for _, n in ipairs(itemsTab:getAnoint(after)) do
+			if not anointed[n] then
+				local node = anoint_node(n)
+				local price = node and anoint_price(node)
+				if price == nil then return nil end
+				cost = cost + price
+			end
+		end
+		return cost
 	end
 	-- An anoint may go on the item in `slot_name` at its price, on top of
 	-- what's spent there (with a budget, one not priced isn't tried).
@@ -4953,22 +5030,40 @@ function ops.optimize(req)
 			return nil
 		end
 		local list = {}
+		local most = budget_of(name)
 		for _, l in ipairs(type(got.listings) == "table" and got.listings or {}) do
 			local made, item = pcall(new_item, b, { source = "text", item = l.text })
+			local listed = tonumber(l.price)
+			local price = listed
 			if made and item and item.base and itemsTab:IsItemValidForSlot(item, name) then
 				-- "Copy Current": the worn item's anoint and augments go on
 				-- the listing, as the Trader (and PoB's own) does by default.
 				-- Not onto a Bejewelled item: it takes no augments.
+				-- In the game what's copied must be bought again (a rune
+				-- can't be moved, an anoint is new emotions), so its price
+				-- counts with the listing's (Ches, 2026-12-19). Copied onto
+				-- a fresh copy, so the listing as it comes stays at hand:
+				-- when the two together are over the slot's budget, or what's
+				-- copied can't be priced under one, the listing is tried bare.
 				if itemsTab.CopyAnointsAndAugments and not bejewelled(item) then
 					local worn = itemsTab.items[slots_saved[name] or slot.selItemId or 0]
-					if worn then
-						pcall(itemsTab.CopyAnointsAndAugments, itemsTab, item, true, true, name)
-						local again, copied = pcall(new_item, b, { source = "text", item = item:BuildRaw() })
-						if again and copied and copied.base then item = copied end
+					local fresh_ok, fresh = pcall(new_item, b, { source = "text", item = l.text })
+					if worn and fresh_ok and fresh then
+						pcall(itemsTab.CopyAnointsAndAugments, itemsTab, fresh, true, true, name)
+						local again, copied = pcall(new_item, b, { source = "text", item = fresh:BuildRaw() })
+						if again and copied and copied.base then
+							local extra = copied_cost(item, copied)
+							local fits = most <= 0
+								or (extra ~= nil and listed ~= nil and listed + extra <= most)
+							if fits then
+								item = copied
+								if listed and extra then price = listed + extra end
+							end
+						end
 					end
 				end
 				list[#list + 1] = {
-					ref = l.ref, id = tostring(l.id or l.ref), item = item, price = tonumber(l.price), title = l.title,
+					ref = l.ref, id = tostring(l.id or l.ref), item = item, price = price, title = l.title,
 				}
 			end
 		end
@@ -5440,7 +5535,9 @@ function ops.optimize(req)
 		-- with the best so far, which stands between phases), so the
 		-- window can say what's being tried; one not asked for is skipped
 		-- without a word (its own check returns at once).
+		-- A phase skipped (above) isn't run again, nor announced.
 		local function run_phase(name, asked, f)
+			if skipped_phases[name] then return false end
 			if asked then
 				phase = name
 				committed()
@@ -5448,7 +5545,7 @@ function ops.optimize(req)
 			return f()
 		end
 		for n = 1, 12 do
-			if time_up() then break end
+			if halted() then break end
 			round = n
 			local g = run_phase("gems", req.gems, gem_phase)
 			local i = run_phase("uniques", req.items, item_phase)
@@ -5483,6 +5580,10 @@ function ops.optimize(req)
 	facts.seconds = os.clock() - started
 	facts.out_of_time = out_of_time
 	facts.stopped = stopped
+	-- The phases skipped from the window, in the order they were: a
+	-- search that then "finished" didn't try those to the end, and the
+	-- window says so.
+	facts.skipped = skipped_list
 	-- Rounds run: one that gained nothing ends a search that wasn't
 	-- stopped (the window says so, so a short search isn't mistaken for
 	-- one cut off).
@@ -5586,6 +5687,9 @@ rotation_numbers_of = function(env, out)
 		facts.hit = num(out.TotalDPS) / speed
 	end
 	facts.mana_cost = num(out.ManaCost)
+	-- An attack that doesn't break Stealth (Ethereal Knives from Stealth):
+	-- the rotation keeps Shroud's Stealth past it.
+	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
 	-- A melee skill can be Empowered (Viper Strike's Ambush: Virulent Burst).
 	if skill.skillTypes and skill.skillTypes[SkillType.Melee] then facts.melee = true end
 	-- A projectile attack's hits count for "Hit with a Projectile Attack
@@ -5668,6 +5772,56 @@ rotation_numbers_of = function(env, out)
 		local share = mods:Sum("BASE", cfg, "SerpentAilmentThresholdPercent")
 		local threshold = num(out.EnemyAilmentThreshold)
 		if share > 0 and threshold then facts.serpent_threshold = share / 100 * threshold end
+	end)
+	-- Impale (patches/impale.lua; PoB-PoE2 has none of its own). A skill
+	-- that Impales: each hit that lands Impales the "X times" its gem
+	-- says, or by its chance to Impale (the tree's), whichever is more;
+	-- each stores 30% of the hit's physical damage before mitigation
+	-- (PoB's own average, crits counted) times the Impale magnitude
+	-- (ImpaleEffect: the gem's "more", the build's "increased"). A
+	-- projectile skill that can shotgun (Ethereal Knives' fan) lands that
+	-- on one enemy for every projectile that hits it: all of them unless
+	-- the Configuration says fewer; its hit damage counts each too. A
+	-- stat set that "does not Hit" (the Stealth throw) deals no hit
+	-- damage, but Impales as though it hit. Any other attack hit
+	-- Extracts Impales (rotation.rs).
+	pcall(function()
+		local no_hit = mods:Flag(cfg, "NoHitDamage")
+		local shotgun = 1
+		if mods:Flag(cfg, "ProjectilesCanShotgun") then
+			-- PoB-PoE2 0.26 leaves this attack's ProjectileCount out of the
+			-- outputs the driver is given (neither the whole's nor either
+			-- hand's has it: checked on Ches's PC, 2026-12-19, where the fan
+			-- counted one knife), so it is worked out as CalcOffence does it
+			-- (ProjectileCount BASE x MORE; the gem's base_number_of_projectiles
+			-- maps to BASE, less 1). An output that does have it, in a later
+			-- PoB, is taken if it is more.
+			local worked = mods:Sum("BASE", cfg, "ProjectileCount") * mods:More(cfg, "ProjectileCount")
+			local hands = math.max(num(out.ProjectileCount) or 0,
+				num(out.MainHand and out.MainHand.ProjectileCount) or 0,
+				num(out.OffHand and out.OffHand.ProjectileCount) or 0,
+				num(worked) or 0)
+			if hands <= 0 then hands = nil end
+			shotgun = mods:Override(cfg, "ImpaleProjectilesOnTarget") or hands or 1
+			shotgun = math.max(shotgun, 1)
+			if facts.hit then facts.hit = facts.hit * shotgun end
+		end
+		if no_hit then facts.hit = 0 end
+		local times = mods:Sum("BASE", cfg, "ImpaleTimesOnHit")
+		local chance = math.min(mods:Sum("BASE", cfg, "ImpaleChance"), 100) / 100
+		local per_hit = math.max(times, chance)
+		local phys = num(out.PhysicalStoredCombinedAvg)
+		if per_hit > 0 and phys and phys > 0 then
+			local landed = (num(out.HitChance) or 100) / 100
+			facts.impales = {
+				per_use = per_hit * shotgun * landed,
+				magnitude = 0.3 * phys * calcLib.mod(mods, cfg, "ImpaleEffect"),
+				spectral = mods:Flag(cfg, "SpectralImpale") or false,
+			}
+		elseif not no_hit and facts.hit and facts.hit > 0 and skill.skillTypes
+			and skill.skillTypes[SkillType.Attack] and skill.skillTypes[SkillType.Hit] then
+			facts.attack_hit = true
+		end
 	end)
 	-- Glory (patches/glory.lua): what the skill needs and builds, and what
 	-- one use does that builds Glory, for the rotation to play out.

@@ -6,6 +6,7 @@ mod campaign;
 mod check;
 mod config_file;
 mod craft_data;
+mod exceptional_scan;
 mod game_data;
 mod game_log;
 mod game_ui;
@@ -641,6 +642,11 @@ enum Command {
         /// Write here instead of the game's folder.
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
+        /// Run our own slow scan of exceptional bases' prices now (one
+        /// trade search and one fetch a minute, a couple of hours; carries
+        /// on where a stopped one left off), then write the filter.
+        #[arg(long)]
+        scan_bases: bool,
     },
     /// Extract the currency icons, and the fonts and tooltip art the panel
     /// draws with, from the game's files into the cache folder. The overlay
@@ -1171,8 +1177,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             campaign::run(&config.game_dir, &paths.cache_dir, file, character, json)?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::LootFilter { out }) => {
+        Some(Command::LootFilter { out, scan_bases }) => {
             let config = load_config(&config_path)?.config;
+            if scan_bases {
+                loot_filter::scan_bases(&config, &config_path, &paths.cache_dir)?;
+            }
             loot_filter::run(&config, &config_path, &paths.cache_dir, out)?;
             Ok(ExitCode::SUCCESS)
         }

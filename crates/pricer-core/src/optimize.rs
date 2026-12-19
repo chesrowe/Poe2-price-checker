@@ -287,6 +287,13 @@ pub struct OptimizeInfo {
     /// `passives`), while it runs: the window's progress line names it.
     #[serde(default)]
     pub phase: Option<String>,
+    /// The phases skipped from the window (Ches, 2026-12-19: "skip
+    /// whatever step it's on" rather than stop the whole search), in the
+    /// order they were: each was cut short and not tried again in later
+    /// rounds, so a search that then "finished" didn't try those to the
+    /// end, and the window says so.
+    #[serde(default)]
+    pub skipped: Vec<String>,
     /// The round it is on (each round tries every kind of change again);
     /// at the end, the rounds run.
     #[serde(default)]

@@ -345,6 +345,8 @@ pub fn run(req: Request) -> Result<()> {
     // first look; `Calc::optimize` honours one it finds (a Stop pressed
     // while a search starts), so a stale one is cleared here.
     let _ = std::fs::remove_file(crate::pob_calc::stop_file(&req.cache_dir.join("pob-calc")));
+    // Likewise a skip list left from the window's last search.
+    let _ = std::fs::remove_file(crate::pob_calc::skip_file(&req.cache_dir.join("pob-calc")));
     // Bought rares: priced in the unique prices' currency (else the
     // display one), and under the same budget as a unique.
     ask.currency = priced

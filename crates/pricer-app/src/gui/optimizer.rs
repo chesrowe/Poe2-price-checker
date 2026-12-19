@@ -188,6 +188,13 @@ pub struct Optimizer {
     start: Option<OptimizeRequest>,
     /// The app is to ask the running search to stop.
     stop: bool,
+    /// The app is to ask the running search to skip this phase.
+    skip: Option<String>,
+    /// The phases Skip was pressed for in the running search: their
+    /// buttons stay off until the search says it skipped them (the
+    /// driver looks every half second, and a phase's progress line can
+    /// take longer than that), so a second press isn't sent.
+    skip_asked: Vec<String>,
     /// The last search, and who it was for (the build's file, and
     /// whose it is).
     pub run: Option<Run>,
@@ -308,6 +315,8 @@ impl Optimizer {
             minutes: 0,
             start: None,
             stop: false,
+            skip: None,
+            skip_asked: Vec::new(),
             run: None,
             run_build: None,
             run_whose: None,
@@ -617,6 +626,11 @@ impl Optimizer {
         std::mem::take(&mut self.stop)
     }
 
+    /// The phase to skip, once: the app hands it to the running search.
+    pub fn take_skip(&mut self) -> Option<String> {
+        self.skip.take()
+    }
+
     pub fn take_edits(&mut self) -> Vec<TraderAsk> {
         std::mem::take(&mut self.edits)
     }
@@ -742,6 +756,8 @@ impl Optimizer {
         self.rare_open = None;
         self.run_started = Some(Instant::now());
         self.plan_done = None;
+        self.skip = None;
+        self.skip_asked.clear();
     }
 
     /// The inventory for a search's result: what the build wore when it
@@ -848,6 +864,7 @@ impl Optimizer {
             v["gain_pct"] = json!(best.gain_pct());
             v["stopped"] = json!(best.stopped);
             v["phase"] = json!(best.phase);
+            v["skipped"] = json!(best.skipped);
             v["round"] = json!(best.round);
             v["ending"] = json!(format!("{:?}", best.ending()));
             v["step_gains"] = json!(best.step_gains());
@@ -1939,6 +1956,7 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
     let tried = best.as_ref().map_or(0, |b| b.tried);
     let seconds = o.run_started.map_or(0, |t| t.elapsed().as_secs());
     let asked = phases(&o.ask);
+    let skipped = best.as_ref().map(|b| b.skipped.clone()).unwrap_or_default();
     card(ui, ON_FILL, ON_EDGE, |ui| {
         ui.horizontal(|ui| {
             ui.spinner();
@@ -1978,6 +1996,18 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
                 .as_deref()
                 .and_then(|p| asked.iter().position(|a| *a == p));
             for (i, p) in asked.iter().enumerate() {
+                // A skipped kind reads as struck out for the rest of the
+                // search (the driver doesn't try it again), whatever the
+                // round.
+                if skipped.iter().any(|s| s == p) {
+                    ui.label(
+                        RichText::new(format!("{} (skipped)", phase_label(p)))
+                            .small()
+                            .strikethrough()
+                            .color(MUTED),
+                    );
+                    continue;
+                }
                 let (mark, colour) = match at {
                     Some(n) if i < n => ("✓ ", RISING),
                     Some(n) if i == n => ("● ", PRICE),
@@ -2002,6 +2032,33 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
                 o.stop = true;
                 if let Some(Run::Running { stopping, .. }) = &mut o.run {
                     *stopping = true;
+                }
+            }
+            // Skip: Ches (2026-12-19) wanted to leave the kind of change
+            // being tried (the passives' climb, say) and go on to the next,
+            // without stopping the whole search. Named after the phase it
+            // skips, so it's plain what goes; off while one is being
+            // skipped (pressed, not yet answered) or the search stops.
+            if let Some(p) = phase.as_deref().filter(|p| !skipped.iter().any(|s| s == p)) {
+                let asked_already = o.skip_asked.iter().any(|s| s == p);
+                let label = if asked_already {
+                    format!("Skipping {}...", phase_label(p).to_lowercase())
+                } else {
+                    format!("Skip {}", phase_label(p).to_lowercase())
+                };
+                if ui
+                    .add_enabled(
+                        !stopping && !asked_already,
+                        egui::Button::new(label).min_size(egui::vec2(0.0, 28.0)),
+                    )
+                    .on_hover_text(
+                        "Keep what this kind of change found so far and go on to the next; \
+                         it isn't tried again in later rounds of this search",
+                    )
+                    .clicked()
+                {
+                    o.skip = Some(p.to_owned());
+                    o.skip_asked.push(p.to_owned());
                 }
             }
             ui.label(
@@ -2057,6 +2114,18 @@ fn ending_banner(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo) {
                 .to_owned(),
             PRICE,
         ),
+    };
+    // Skipped kinds weren't tried to the end: "Finished" alone would
+    // overstate it, so they're named.
+    let text = if best.skipped.is_empty() {
+        text
+    } else {
+        let names: Vec<String> = best
+            .skipped
+            .iter()
+            .map(|p| phase_label(p).to_lowercase())
+            .collect();
+        format!("{text} Skipped by you: {}.", names.join(", "))
     };
     card(ui, fill, line, |ui| {
         ui.horizontal_wrapped(|ui| {
