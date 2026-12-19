@@ -4920,6 +4920,91 @@ mod tests {
         }
     }
 
+    /// Crafted rares a character can wear as it is (Ches's long search,
+    /// 2026-12-19, picked a dagger asking for level 50 at level 46, with
+    /// three runes in a one-handed weapon): on a level 30 character, every
+    /// item the search puts in asks for level 30 at most, runes included
+    /// (PoB raises an item's requirement to its runes' own), and has the
+    /// sockets the game gives its kind uncorrupted: 2 on a two-handed
+    /// weapon (the fixture's crossbow), 1 on gloves, not PoB's
+    /// socketLimit (3 or 4, its most with a corruption and more).
+    #[test]
+    #[ignore]
+    fn crafted_rares_keep_to_the_level_and_the_sockets() {
+        use pricer_core::optimize::{OptimizeRequest, RareSource};
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        calc.load(&fixture).unwrap();
+        calc.edit(&Change::Level { level: 30 }, None).unwrap();
+        // Its own gloves (level 75) out, so a rare there surely gains.
+        calc.edit(
+            &Change::Unequip {
+                slot: "Gloves".to_owned(),
+            },
+            None,
+        )
+        .unwrap();
+        let others: Vec<String> = [
+            "Helmet",
+            "Body Armour",
+            "Boots",
+            "Amulet",
+            "Ring 1",
+            "Ring 2",
+            "Ring 3",
+            "Belt",
+            "Weapon 2",
+            "Jewels",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let ask = OptimizeRequest {
+            gems: false,
+            passives: false,
+            items: false,
+            anoints: false,
+            jewels: false,
+            socketables: true,
+            flasks: false,
+            rares: true,
+            rares_from: RareSource::Craft,
+            skip_slots: others,
+            ..OptimizeRequest::default()
+        };
+        let out = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        let mut seen = 0;
+        for m in &out.moves {
+            let Change::AddItem {
+                item: NewItem::Text { item },
+                slot: Some(slot),
+                ..
+            } = &m.change
+            else {
+                continue;
+            };
+            seen += 1;
+            let level: u32 = item
+                .lines()
+                .find_map(|l| l.strip_prefix("LevelReq: "))
+                .and_then(|n| n.trim().parse().ok())
+                .unwrap_or(0);
+            assert!(level <= 30, "{slot} asks for level {level}:\n{item}");
+            let sockets = item
+                .lines()
+                .find_map(|l| l.strip_prefix("Sockets: "))
+                .map_or(0, |s| s.split_whitespace().count());
+            let most = if slot.starts_with("Weapon") { 2 } else { 1 };
+            assert!(sockets <= most, "{slot} has {sockets} sockets:\n{item}");
+        }
+        assert!(seen > 0, "nothing crafted: {:#?}", out.moves);
+    }
+
     /// The optimizer on PoB's own source, the slots picked on the window's
     /// inventory (Ches, 2026-12-19): a slot left alone gets nothing; a
     /// slot's budget holds its unique; the runes put in a slot count

@@ -1164,7 +1164,9 @@ your level can wear (every ring, amulet and belt base, for their
 implicits; a weapon of the kind you hold), filled one mod at a time with
 the base's own prefixes and suffixes: three of each, one of a family, as
 the game rolls them, each at the highest tier your level can wear (an
-item asks for 80% of its highest mod's level), rolled mid-range; what the
+item asks for 80% of its highest mod's level), rolled mid-range, with
+the sockets an uncorrupted item of its kind can have (two on a two-handed
+weapon or body armour, one elsewhere); what the
 build would otherwise lose, resistances first, is made up before what
 gains most; the rare is listed with its mods: "Find similar on trade..."
 opens its card, where you untick the mods that don't matter to you, then

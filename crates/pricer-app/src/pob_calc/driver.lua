@@ -5291,6 +5291,19 @@ function ops.optimize(req)
 				if augment_limit(now) == key then n = n - 1 end
 				return n < limit
 			end
+			-- A socketable the character can wear: PoB raises an item's
+			-- level requirement to its runes' own (Item.lua, runeLevel),
+			-- so a level 50 rune made Ches's level 46 dagger unwearable
+			-- (2026-12-19). With "above the character's level" ticked,
+			-- any.
+			local function rune_wearable(name)
+				if allow_higher then return true end
+				local needs = 0
+				for _, slot_data in pairs(data.itemMods.Runes[name] or {}) do
+					needs = math.max(needs, tonumber(slot_data.levelReq) or 0)
+				end
+				return needs <= character
+			end
 			local slots = own_slots(function(worn, slot)
 				return (worn.itemSocketCount or 0) > 0 and not slot.nodeId
 					and not OPT_SKIP_SLOTS[slot.slotName:match("^(%a+)") or ""]
@@ -5314,7 +5327,7 @@ function ops.optimize(req)
 						for _, name in ipairs(runes) do
 							if time_up() then break end
 							local fits, price = false, nil
-							if name ~= now and within_limit(name, now) then
+							if name ~= now and within_limit(name, now) and rune_wearable(name) then
 								fits, price = socketable_fits(slot.slotName, name)
 							end
 							if fits then
@@ -5409,6 +5422,19 @@ function ops.optimize(req)
 	local function rare_of(entry, picks)
 		local item = new_item(b, { source = "base", name = entry.label })
 		item.rarity = "RARE"
+		-- The sockets the game lets an uncorrupted item of its kind have
+		-- (Artificer's Orbs add up to it): two on a two-handed weapon or a
+		-- body armour, one on anything else that takes them. PoB's blank
+		-- base gets its base's socketLimit (3 or 4 in 0.26: the most with
+		-- a Vaal Orb's extra and more), and the socket phase then filled
+		-- them all: Ches's long search (2026-12-19) crafted a dagger with
+		-- three runes, which no one-handed weapon can hold uncorrupted.
+		local tags = entry.base.tags or {}
+		local most = (tags.twohand or entry.base.type == "Body Armour") and 2 or 1
+		while #item.sockets > most do item.sockets[#item.sockets] = nil end
+		if item.itemSocketCount and item.itemSocketCount > #item.sockets then
+			item.itemSocketCount = #item.sockets
+		end
 		-- A made-up name: the item isn't a real listing, and the app
 		-- (inventory, price check) shows this name for it.
 		item.title = "Optimizer's Pick"
