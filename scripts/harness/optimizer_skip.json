@@ -1,0 +1,137 @@
+{
+  "about": "Skip in the build optimizer (Ches, 2026-12-19): support gems and passives searched; \"Skip passives\" (named after the phase running; passives, as the fixture's gems phase is over too fast to catch) cuts that phase short without stopping the search: passives show struck out as skipped, the search goes on to its next round and finishes by itself, and the ending banner names what was skipped.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "Uniques",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Rares",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Anoints",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Jewels",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Socketables",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Flasks and charms",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/gems",
+        "equals": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/passives",
+        "equals": true
+      }
+    },
+    {
+      "click": {
+        "label": "Find improvements",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "Skip passives"
+    },
+    {
+      "shot": "optimizer-skip-before.png"
+    },
+    {
+      "click": {
+        "label": "Skip passives",
+        "role": "Button",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "Passives (skipped)"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/skipped/0",
+        "equals": "passives"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/stopped",
+        "equals": false
+      }
+    },
+    {
+      "shot": "optimizer-skip-after.png"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/running",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/stopped",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/ending",
+        "equals": "Finished"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/optimizer/skipped/0",
+        "equals": "passives"
+      }
+    },
+    {
+      "expect_text": "Skipped by you: passives"
+    },
+    {
+      "shot": "optimizer-skip-ended.png"
+    }
+  ]
+}

@@ -182,6 +182,10 @@ pub const PACK_MAX: u32 = 50;
 /// Skills that put you in Stealth: the next attack after one Ambushes
 /// (Bloodstalker: the Assassin's First Blood)
 /// ([`default_effects`]).
+/// A weapon swap's time when PoB gives none: its base, 250 ms (the
+/// game's base_weapon_swap_duration_ms, as PoB's CalcSetup has it).
+pub const WEAPON_SWAP_SECONDS: f64 = 0.25;
+
 pub const STEALTH_SKILLS: &[&str] = &["Shroud", "Bloodstalker"];
 
 /// How a skill that a gem or support grants is used by itself, by the
@@ -1015,6 +1019,16 @@ pub struct AilmentNumbers {
     pub limit: Option<f64>,
     #[serde(default)]
     pub necrotic: Option<bool>,
+    /// A gas cloud's Necrotic Poison (Poison Trap's cloud): "a target has
+    /// one Necrotic Poison from gas clouds at a time", so a new one takes
+    /// the place of the one there (Pestilent Volley's spread is one too).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gas: Option<bool>,
+    /// Seconds the cloud lasts: an enemy in it keeps the poison up that
+    /// long, the last one then running its own duration out. Assumed: the
+    /// enemy stays in the cloud (a boss on the trap, a pack around it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<f64>,
 }
 
 /// Non-Necrotic Poison re-inflicted as Necrotic when it expires (the
@@ -1137,7 +1151,72 @@ pub struct StepNumbers {
     /// enemy's level). None: any poison turned lures it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub serpent_threshold: Option<f64>,
+    /// The Impales one use leaves on each enemy it reaches (Ethereal
+    /// Knives, Impaling Blade...). PoB-PoE2 0.26 has no Impale of its own
+    /// (its code is PoE1's, turned off): the driver works these out from
+    /// the skill's stats and the hit's physical damage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impales: Option<ImpaleNumbers>,
+    /// An attack hit that can Extract Impales: "Attack Hits against
+    /// Impaled targets Extract" one each, "Hits that can inflict Impale
+    /// cannot Extract it" (so never a step with `impales`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub attack_hit: bool,
+    /// An attack that doesn't break Stealth (Ethereal Knives: "Using this
+    /// Skill from Stealth does not break Stealth"; PoB's skill type
+    /// DoesNotBreakStealth): what lasts "until the next attack" (Shroud's
+    /// Stealth, Ambushing) lasts past it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keeps_stealth: bool,
+    /// Uses the skill stores against its cooldown (PoB's StoredUses:
+    /// Shrapnel Trap 4, Poison Trap 3): that many can be used in a row,
+    /// and they come back one at a time, a cooldown each. None: one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stored_uses: Option<f64>,
+    /// The weapon set PoB worked the skill out with (its group's set): a
+    /// step in another set than the one before swaps weapons first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon_set: Option<f64>,
+    /// Seconds a weapon swap takes (PoB's WeaponSwapSpeed: 0.25 s base).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap_time: Option<f64>,
+    /// A thrown trap: thrown without breaking Stealth, and set off only
+    /// once Stealth ends ("Traps cannot be triggered while you are in
+    /// Stealth"): its hit and ailments land then. Its numbers are the
+    /// throw's time and cooldown with the damage of what it sets off (the
+    /// driver puts the two of PoB's skills together).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trap: bool,
 }
+
+/// The Impales one use of a skill leaves on an enemy.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImpaleNumbers {
+    /// How many land on each enemy reached, on average (every knife that
+    /// hits, times the Impales a hit inflicts, chance counted).
+    pub per_use: f64,
+    /// Each one's stored damage: 30% of the Impaling hit's physical damage
+    /// before mitigation, times the skill's Impale magnitude (Ethereal
+    /// Knives: 100% more).
+    pub magnitude: f64,
+    /// Spectral Impales (Ethereal Knives from Stealth): Extracting one
+    /// adds its damage as Chaos and "causes an explosion dealing
+    /// unscalable Chaos damage equal to 60% of the stored damage to the
+    /// target and all other targets within 1.5 metres".
+    pub spectral: bool,
+}
+
+/// The most Impales an enemy can have at once (the game's default; PoB's
+/// `ImpaleMaximumStacks`).
+pub const IMPALE_LIMIT: f64 = 20.0;
+/// A Spectral Impale's explosion, as a share of its stored damage (PoB's
+/// `SpectralImpaleAoEDamagePercentage`).
+pub const SPECTRAL_EXPLOSION: f64 = 0.6;
+/// Extracting an Impale from a Poisoned enemy erupts for this share of
+/// its stored damage on it and every enemy within 1.5 m (PoB's
+/// `PoisonImpaleAoEDamagePercentage`).
+pub const POISON_ERUPTION: f64 = 0.2;
 
 /// PoB's answer for one step: its numbers for each variant asked.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1239,6 +1318,15 @@ pub struct RotationWorked {
     pub alone: Vec<(String, f64, f64)>,
     pub unknown_settings: Vec<String>,
     pub skill_parts: Vec<SkillParts>,
+    /// PoB's numbers for each step played (the rotation's, the filler's,
+    /// the triggered ones), as the play-out used them. Only in the
+    /// command line's `--json`: with them and the rotation, a play-out can
+    /// be run again anywhere (a test, a machine without PoB), which is how
+    /// a wrong count of a triggered step is traced without the build's PoB
+    /// at hand (added 2026-12-19, chasing the serpent's count in Shroud
+    /// cycles). Left out of the window's state, so empty by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<StepAnswer>,
 }
 
 impl RotationWorked {
@@ -1251,6 +1339,7 @@ impl RotationWorked {
             alone: Vec::new(),
             unknown_settings: Vec::new(),
             skill_parts: Vec::new(),
+            numbers: Vec::new(),
         }
     }
 
@@ -1290,6 +1379,7 @@ impl RotationWorked {
                 }
                 worked.result = Some(r);
                 worked.alone = alone(&played.steps, known, rotation.pack());
+                worked.numbers = known.to_vec();
             }
             Err(e) => worked.problem = Some(e),
         }
@@ -1384,10 +1474,23 @@ struct Instance {
     gas: bool,
 }
 
+/// Impales on an enemy, by the step that inflicted them.
+#[derive(Debug, Clone)]
+struct Impale {
+    /// How many (averages make fractions).
+    weight: f64,
+    magnitude: f64,
+    spectral: bool,
+    source: usize,
+}
+
 /// The target: its ailments, and the limit on each kind.
 #[derive(Default)]
 struct Target {
     on: Vec<Instance>,
+    /// Its Impales, the strongest first. They're taken as lasting until
+    /// Extracted: the game's text gives Impale no duration of its own.
+    impales: Vec<Impale>,
     limits: BTreeMap<String, f64>,
     /// Damage dealt, by source step and by ailment name.
     by_step: Vec<f64>,
@@ -1591,6 +1694,16 @@ impl Target {
                 }
             }
             missed *= 1.0 - weight.clamp(0.0, 1.0);
+            let gas = necrotic && a.gas == Some(true);
+            if gas && weight > 1e-9 {
+                // One from gas clouds at a time: the new one replaces it.
+                self.on.retain(|i| !i.gas);
+            }
+            let duration = if gas {
+                a.duration + a.cloud.filter(|c| c.is_finite() && *c > 0.0).unwrap_or(0.0)
+            } else {
+                a.duration
+            };
             if weight > 1e-9 {
                 self.on.push(Instance {
                     kind: a.kind.clone(),
@@ -1598,16 +1711,62 @@ impl Target {
                     each_dps: a.each_dps,
                     single_dps: a.single_dps.filter(|d| *d > 0.0).unwrap_or(a.each_dps),
                     pob_stacks: a.stacks.unwrap_or(0.0),
-                    duration: a.duration,
-                    ends: now + a.duration,
+                    duration,
+                    ends: now + duration,
                     necrotic,
                     source,
-                    reinflict: numbers.reinflict,
-                    gas: false,
+                    // A gas poison isn't re-inflicted (Lethal Venom's 50%
+                    // chance is for a Necrotic Poison ending: a gas one
+                    // would only take a cloud's slot again).
+                    reinflict: if gas { None } else { numbers.reinflict },
+                    gas,
                 });
             }
         }
         1.0 - missed
+    }
+
+    /// A use leaves its Impales; past [`IMPALE_LIMIT`] the weakest go.
+    fn impale(&mut self, n: &ImpaleNumbers, source: usize) {
+        if n.per_use <= 1e-12 || n.magnitude <= 0.0 {
+            return;
+        }
+        self.impales.push(Impale {
+            weight: n.per_use,
+            magnitude: n.magnitude,
+            spectral: n.spectral,
+            source,
+        });
+        self.impales
+            .sort_by(|a, b| b.magnitude.total_cmp(&a.magnitude));
+        let mut room = IMPALE_LIMIT;
+        for i in &mut self.impales {
+            i.weight = i.weight.min(room);
+            room -= i.weight;
+        }
+        self.impales.retain(|i| i.weight > 1e-12);
+    }
+
+    /// `hits` attack hits Extract one Impale each, the strongest first
+    /// ("Each extraction removes one, prioritizing stronger ones"): what
+    /// came off, as Impales of the weight taken.
+    fn extract(&mut self, hits: f64) -> Vec<Impale> {
+        let mut left = hits;
+        let mut out = Vec::new();
+        for i in &mut self.impales {
+            if left <= 1e-12 {
+                break;
+            }
+            let take = i.weight.min(left);
+            left -= take;
+            i.weight -= take;
+            out.push(Impale {
+                weight: take,
+                ..i.clone()
+            });
+        }
+        self.impales.retain(|i| i.weight > 1e-12);
+        out
     }
 
     /// The target's regular poisons become Necrotic, refreshed. Returns
@@ -1673,8 +1832,16 @@ struct Play<'a> {
     pack_hits: Vec<f64>,
     uses: Vec<u32>,
     poisoned_uses: Vec<u32>,
-    /// When each skill's cooldown is up.
-    ready: BTreeMap<String, f64>,
+    /// When each of a skill's stored uses is up (one for most skills):
+    /// the skill is ready when the soonest is.
+    ready: BTreeMap<String, Vec<f64>>,
+    /// The weapon set in hand (None until the first step that says).
+    weapon_set: Option<u32>,
+    /// Seconds spent swapping weapons, and the swap time seen.
+    swapping: f64,
+    swap_time: Option<f64>,
+    /// Traps thrown in Stealth, waiting for it to end to go off (step).
+    set_traps: Vec<usize>,
     now: f64,
     waited: f64,
     /// Conditions earlier steps left.
@@ -1738,10 +1905,11 @@ impl Play<'_> {
     }
 
     /// After a use of `step`: an attack ends what lasts until it and
-    /// starts what lasts from it; then the step's own conditions.
-    fn after_use(&mut self, step: &Step, at: f64) {
+    /// starts what lasts from it (unless it keeps Stealth: `keeps`); then
+    /// the step's own conditions.
+    fn after_use(&mut self, step: &Step, at: f64, keeps: bool) {
         let this = self.uses_made;
-        if !step.free {
+        if !step.free && !keeps {
             self.left.retain_mut(|l| {
                 if l.by_use == this {
                     return true;
@@ -1823,10 +1991,54 @@ impl Play<'_> {
         }
     }
 
+    /// A use of step `i` (numbers `n`) on the first `reach` enemies: it
+    /// leaves its Impales on each, or, an attack hit that can't Impale,
+    /// Extracts one from each ("Hits that can inflict Impale cannot
+    /// Extract it"). One hit a use: a dual wielding strike's second hand
+    /// isn't counted. An Extracted Impale's stored damage is dealt to its
+    /// enemy, and is counted to the step that Impaled (what the Impale is
+    /// worth is that skill's), as hit damage: it is added to the
+    /// Extracting hit. A Spectral one explodes for 60% of it on that enemy
+    /// and every other one in reach of 1.5 m; on a Poisoned enemy every
+    /// Extraction erupts for 20% the same way. The pack is taken as
+    /// standing within those 1.5 m, as for the serpent. The stored damage
+    /// is "unscalable" and counted as it is: the enemy's armour and
+    /// resistances aren't taken off.
+    fn impale_or_extract(&mut self, i: usize, n: &StepNumbers, reach: usize, now: f64) {
+        if let Some(imp) = &n.impales {
+            for e in &mut self.enemies[..reach] {
+                e.impale(imp, i);
+            }
+            return;
+        }
+        if !n.attack_hit {
+            return;
+        }
+        let pack = self.enemies.len();
+        for k in 0..reach {
+            let poisoned = self.enemies[k].poisoned(now);
+            for got in self.enemies[k].extract(1.0) {
+                let own = got.magnitude * got.weight;
+                let mut splash = 0.0;
+                if got.spectral {
+                    splash += SPECTRAL_EXPLOSION * own;
+                }
+                if poisoned {
+                    splash += POISON_ERUPTION * own;
+                }
+                // The main target takes its own Impale's damage when it is
+                // the one Extracted from, and every splash.
+                let main = if k == 0 { own } else { 0.0 } + splash;
+                self.hits[got.source] += main;
+                self.pack_hits[got.source] += own + splash * pack as f64;
+            }
+        }
+    }
+
     fn ready_at(&self, i: usize) -> f64 {
         self.ready
             .get(&step_key(&self.steps[i]))
-            .copied()
+            .and_then(|uses| uses.iter().copied().reduce(f64::min))
             .unwrap_or(0.0)
     }
 
@@ -1877,9 +2089,60 @@ impl Play<'_> {
 
     /// Step `i` is used now.
     fn use_step(&mut self, i: usize) {
-        let (step, answer) = (&self.steps[i], &self.numbers[i]);
+        let step = &self.steps[i];
+        // A step in the other weapon set: the weapons are swapped first
+        // (a triggered step is used with whatever is in hand). The swap's
+        // time passes like a use's, the enemies' ailments ticking on.
+        if !step.free {
+            self.swap_for(i);
+        }
+        let answer = &self.numbers[i];
         let now = self.now;
         self.uses_made += 1;
+        let (settings, poisoned) = self.settings_for(i, now);
+        let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
+        let n = answer.closest(&settings);
+        let key = serde_json::to_string(&settings).unwrap_or_default();
+        self.used_under[i].entry(key).or_insert((0, settings)).0 += 1;
+        if poisoned {
+            self.poisoned_uses[i] += 1;
+        }
+        self.uses[i] += 1;
+        // A trap thrown in Stealth waits: "Traps cannot be triggered
+        // while you are in Stealth". It goes off when Stealth ends (see
+        // after_use), under the settings then (no longer Ambushing).
+        let in_stealth = self.active().contains(&IN_STEALTH);
+        let held = n.trap && !step.free && in_stealth;
+        let mut turned = 0.0;
+        let mut early = false;
+        if held {
+            self.set_traps.push(i);
+        } else {
+            (turned, early) = self.land(i, n, now);
+        }
+        if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
+            self.spend_use(step, n, cd, now);
+        }
+        let t = use_time(n, step);
+        self.after_use(step, now, n.keeps_stealth);
+        if !held {
+            self.trigger(i, n, ambushing, poisoned, turned, early);
+        }
+        // This use ended Stealth: the traps thrown in it go off, after
+        // its own hit (an ambushing Viper Strike lands first).
+        if !self.set_traps.is_empty() && !self.active().contains(&IN_STEALTH) {
+            self.set_off_traps();
+        }
+        self.pass(now, now + t);
+        self.now += t;
+    }
+
+    /// The settings step `i` is used under now (what earlier steps left,
+    /// an ailment lately, a projectile hit lately, the main target
+    /// Poisoned), noted as missing if PoB hasn't worked them out; and
+    /// whether the main target is Poisoned.
+    fn settings_for(&mut self, i: usize, now: f64) -> (Settings, bool) {
+        let step = &self.steps[i];
         let poisoned = self.enemies[0].poisoned(now);
         let mut active = self.active();
         if self.ailment_lately(now) {
@@ -1889,8 +2152,7 @@ impl Play<'_> {
             active.push(HIT_PROJECTILE_RECENTLY);
         }
         let settings = step.settings_with(&active, poisoned);
-        let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
-        if answer.under(&settings).is_none()
+        if self.numbers[i].under(&settings).is_none()
             && !self
                 .missing
                 .iter()
@@ -1898,14 +2160,23 @@ impl Play<'_> {
         {
             self.missing.push((i, settings.clone()));
         }
-        let n = answer.closest(&settings);
-        let key = serde_json::to_string(&settings).unwrap_or_default();
-        self.used_under[i].entry(key).or_insert((0, settings)).0 += 1;
-        if poisoned {
-            self.poisoned_uses[i] += 1;
-        }
-        self.uses[i] += 1;
-        let reach = self.reach(step.targets);
+        (settings, poisoned)
+    }
+
+    /// What a use of step `i` does to the enemies at `now`: its hit, the
+    /// poison spread, its ailments, poison turned Necrotic, Impales, Glory.
+    /// Returns the Necrotic Poison damage turned on the main target and
+    /// whether its Empowered burst was already used ([`Play::trigger`]).
+    fn land(&mut self, i: usize, n: &StepNumbers, now: f64) -> (f64, bool) {
+        let step = &self.steps[i];
+        // A trap goes off in an area (Shrapnel Trap's shards 1.8 m, Poison
+        // Trap's cloud 1.6 m and growing): the whole pack, unless the step
+        // says how many it reaches (targets=N above one).
+        let reach = if n.trap && step.targets == 1 {
+            self.enemies.len()
+        } else {
+            self.reach(step.targets)
+        };
         let hit = n.hit.unwrap_or(0.0).max(0.0);
         if n.projectile && hit > 0.0 {
             self.last_projectile_hit = now;
@@ -1915,6 +2186,20 @@ impl Play<'_> {
         // The gas spreads what the main target has before this use's own.
         if let Some(to) = step.spread {
             self.spread(i, to, now);
+        }
+        // A use that turns poison Necrotic and is Empowered: its Virulent
+        // Burst lands with its hit, before the turn, so the Bite turns
+        // the burst's regular poison with the rest. Played after the
+        // turn (until 2026-12-19), the burst's weak poison stayed on the
+        // target, Lethal Venom's one-regular-poison rule refused the next
+        // Viper Strike's, and the Bite after it turned too little to lure
+        // the serpent: 2 of 4 Bites in a Shroud cycle, where Ches sees
+        // every Bite after a Viper Strike bring it in game. Only for a
+        // turning use: a Viper Strike's own poison lands first, and its
+        // burst's (weaker) is the one refused, as before.
+        let early = step.necrotic && !step.free;
+        if early {
+            self.fire_empowered(n);
         }
         // The Necrotic Poison damage this use turned on the main target
         // (the one it stabs): what lures Viper's Bite's serpent.
@@ -1931,25 +2216,117 @@ impl Play<'_> {
                 }
             }
         }
+        self.impale_or_extract(i, n, reach, now);
         self.spend_and_build_glory(i, n, reach, now);
         // Only the last 8 seconds' uses count (a long play-out would keep
         // thousands otherwise).
         self.ailments_landed
             .retain(|(at, _)| now - at <= AILMENT_RECENTLY_SECONDS);
-        if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
-            self.ready.insert(step_key(step), now + cd);
+        (turned, early)
+    }
+
+    /// The traps thrown in Stealth go off now that it has ended: each
+    /// lands under the settings now, and what it triggers comes with it.
+    fn set_off_traps(&mut self) {
+        let now = self.now;
+        for i in std::mem::take(&mut self.set_traps) {
+            let (settings, poisoned) = self.settings_for(i, now);
+            let n = self.numbers[i].closest(&settings);
+            let (turned, early) = self.land(i, n, now);
+            self.trigger(i, n, false, poisoned, turned, early);
         }
-        let t = use_time(n, step);
-        self.after_use(step, now);
-        self.trigger(i, n, ambushing, poisoned, turned);
-        self.pass(now, now + t);
-        self.now += t;
+    }
+
+    /// One of the stored uses of `step`'s skill is spent at `now`: the
+    /// soonest up goes, and its cooldown starts once the uses already
+    /// coming back are back (they come back one at a time, as PoE2's
+    /// cooldowns with stored uses do: four Shrapnel Traps thrown at once
+    /// are all back 4 cooldowns later, not one).
+    fn spend_use(&mut self, step: &Step, n: &StepNumbers, cd: f64, now: f64) {
+        let stored = n
+            .stored_uses
+            .filter(|u| u.is_finite() && *u >= 1.0)
+            .map_or(1, |u| (u.round() as usize).min(20));
+        let uses = self
+            .ready
+            .entry(step_key(step))
+            .or_insert_with(|| vec![0.0; stored]);
+        uses.resize(stored, 0.0);
+        if let Some(k) = uses
+            .iter()
+            .enumerate()
+            .min_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(k, _)| k)
+        {
+            uses.remove(k);
+        }
+        let from = uses.iter().copied().fold(now, f64::max);
+        uses.push(from + cd);
+    }
+
+    /// Before step `i` (not triggered): if its skill is worked out with
+    /// the other weapon set than the one in hand, the weapons are swapped,
+    /// which takes PoB's weapon swap time.
+    fn swap_for(&mut self, i: usize) {
+        let Some(n) = self.numbers[i].variants.first() else {
+            return;
+        };
+        let Some(set) = n
+            .weapon_set
+            .filter(|s| s.is_finite() && *s >= 1.0)
+            .map(|s| s.round() as u32)
+        else {
+            return;
+        };
+        if self.weapon_set.is_some_and(|w| w != set) {
+            let t = n
+                .swap_time
+                .filter(|t| t.is_finite() && *t >= 0.0)
+                .unwrap_or(WEAPON_SWAP_SECONDS);
+            self.swap_time = Some(t);
+            let now = self.now;
+            self.pass(now, now + t);
+            self.now += t;
+            self.swapping += t;
+        }
+        self.weapon_set = Some(set);
+    }
+
+    /// A melee use spends one Empowered attack of each Ambush trigger
+    /// that has some left, and its burst is used now. Called by a use that
+    /// turns poison Necrotic before the turn (see [`Play::use_step`]); the
+    /// rest spend theirs in [`Play::trigger`]. The ambushing use itself
+    /// isn't Empowered: it sets the count, in [`Play::trigger`].
+    fn fire_empowered(&mut self, n: &StepNumbers) {
+        if !n.melee {
+            return;
+        }
+        let mut fire = Vec::new();
+        for (k, t) in self.triggered.iter().enumerate() {
+            if matches!(t.kind, TriggerKind::AfterAmbush { .. }) && self.empowered[k] > 0 {
+                self.empowered[k] -= 1;
+                fire.push(t.step);
+            }
+        }
+        for step in fire {
+            self.use_step(step);
+        }
     }
 
     /// What a use of step `i` triggers, used at once: Empowered attacks
     /// after an Ambush, hits when a cooldown is up, a gas cloud's uses, a
-    /// serpent lured by the `turned` Necrotic Poison damage.
-    fn trigger(&mut self, i: usize, n: &StepNumbers, ambushing: bool, poisoned: bool, turned: f64) {
+    /// serpent lured by the `turned` Necrotic Poison damage. `empowered`:
+    /// this use's Empowered burst has already been used
+    /// ([`Play::fire_empowered`]).
+    fn trigger(
+        &mut self,
+        i: usize,
+        n: &StepNumbers,
+        ambushing: bool,
+        poisoned: bool,
+        turned: f64,
+        empowered: bool,
+    ) {
         let triggered = self.triggered;
         if triggered.iter().any(|t| t.step == i) {
             return;
@@ -1961,7 +2338,7 @@ impl Play<'_> {
             let by = t.by.contains(skill);
             match &t.kind {
                 TriggerKind::AfterAmbush { attacks } => {
-                    if n.melee && !self.steps[i].free && self.empowered[k] > 0 {
+                    if !empowered && n.melee && !self.steps[i].free && self.empowered[k] > 0 {
                         self.empowered[k] -= 1;
                         fire.push((t.step, 1));
                     }
@@ -2269,6 +2646,10 @@ pub fn simulate_fillers(
         uses: vec![0; steps.len()],
         poisoned_uses: vec![0; steps.len()],
         ready: BTreeMap::new(),
+        weapon_set: None,
+        swapping: 0.0,
+        swap_time: None,
+        set_traps: Vec::new(),
         now: 0.0,
         waited: 0.0,
         left: Vec::new(),
@@ -2421,6 +2802,23 @@ pub fn simulate_fillers(
             result.waiting
         ));
     }
+    // Swapping weapons is counted in each cycle's time: said, as nothing
+    // else on the result shows it.
+    if let Some(t) = play.swap_time.filter(|_| play.swapping > 1e-9) {
+        result.notes.push(format!(
+            "Swapping weapons ({t:.2} s each time, Path of Building's weapon swap speed) takes {:.2} s of each cycle.",
+            play.swapping / cycles as f64
+        ));
+    }
+    if steps
+        .iter()
+        .zip(numbers)
+        .any(|(s, a)| !s.free && a.variants.iter().any(|v| v.trap))
+    {
+        result.notes.push(
+            "Traps are thrown without breaking Stealth and go off once it ends (the game's \"Traps cannot be triggered while you are in Stealth\"); out of Stealth they go off as they land, the enemy standing on them.".into(),
+        );
+    }
     for (i, step) in steps.iter().enumerate() {
         let skipped = play.skipped[i];
         if skipped > 0 {
@@ -2463,6 +2861,7 @@ pub fn simulate_fillers(
         if !step.free
             && n.hit.unwrap_or(0.0) <= 0.0
             && n.ailments.is_empty()
+            && n.impales.is_none()
             && n.cooldown.is_none()
         {
             result.notes.push(format!(
@@ -2545,6 +2944,13 @@ mod tests {
             glory: None,
             empowers: None,
             serpent_threshold: None,
+            impales: None,
+            attack_hit: false,
+            keeps_stealth: false,
+            stored_uses: None,
+            weapon_set: None,
+            swap_time: None,
+            trap: false,
         }
     }
 
@@ -2698,6 +3104,8 @@ mod tests {
             duration,
             limit,
             necrotic: None,
+            gas: None,
+            cloud: None,
         }
     }
 
@@ -3990,6 +4398,252 @@ mod tests {
         assert!(r.steps.iter().all(|s| !s.label.contains("serpent")));
     }
 
+    /// An Empowered Viper's Bite: its Virulent Burst lands with the
+    /// Bite's hit, and the Bite turns every regular poison on the target,
+    /// the burst's too. Until 2026-12-19 the burst came after the turn:
+    /// its weak regular poison stayed, Lethal Venom's one-regular-poison
+    /// rule refused the next Viper Strike's strong one, and the Bite after
+    /// turned only the burst's, too little for the serpent. So only 2 of
+    /// the 4 Bites in Ches's Shroud cycle lured it, where in game (Ches,
+    /// 2026-12-19) every Bite after a Viper Strike does.
+    #[test]
+    fn an_empowered_bite_turns_its_own_bursts_poison_too() {
+        let steps = [
+            Step::new("Shroud"),
+            Step {
+                ambush: true,
+                ..step("Viper Strike")
+            },
+            Step {
+                necrotic: true,
+                ..step("Viper's Bite")
+            },
+            step("Viper Strike"),
+            Step {
+                necrotic: true,
+                ..step("Viper's Bite")
+            },
+            step("Viper Strike"),
+            Step {
+                necrotic: true,
+                ..step("Viper's Bite")
+            },
+            triggered("Virulent Burst"),
+            Step {
+                part: Some(2),
+                targets: 0,
+                ..triggered("Viper's Bite")
+            },
+        ];
+        // Viper Strike: 300 a second for 2 s (600 to come); the burst's:
+        // 100 a second (200); the serpent asks for 400.
+        let strike = StepNumbers {
+            empowers: Some(4.0),
+            one_regular_poison: true,
+            ..melee(0.8, 0.0, vec![poison(1.0, 300.0, 2.0, Some(1.0))])
+        };
+        let bite = StepNumbers {
+            serpent_threshold: Some(400.0),
+            one_regular_poison: true,
+            ..melee(0.8, 0.0, vec![])
+        };
+        let burst = StepNumbers {
+            one_regular_poison: true,
+            ..numbers(0.5, 0.0, vec![poison(1.0, 100.0, 2.0, Some(1.0))])
+        };
+        let shroud = StepNumbers {
+            cooldown: Some(4.0),
+            ..numbers(0.5, 0.0, vec![])
+        };
+        let answers = [
+            one(shroud),
+            one(strike.clone()),
+            one(bite.clone()),
+            one(strike.clone()),
+            one(bite.clone()),
+            one(strike),
+            one(bite),
+            one(burst),
+            one(serpent_numbers()),
+        ];
+        let trig = [
+            Triggered {
+                step: 7,
+                by: vec!["Viper Strike".into()],
+                kind: TriggerKind::AfterAmbush {
+                    attacks: EMPOWERED_ATTACKS,
+                },
+            },
+            Triggered {
+                step: 8,
+                by: vec!["Viper's Bite".into()],
+                kind: TriggerKind::Serpent { hits: SERPENT_HITS },
+            },
+        ];
+        let r = simulate_with(&steps, &answers, 7, None, 1, &trig).unwrap();
+        let serpent = r
+            .steps
+            .iter()
+            .find(|s| s.label.contains("serpent"))
+            .expect("the serpent is played");
+        // Every one of the 3 Bites lures it: 2 hits each.
+        assert!(
+            close(serpent.uses_per_cycle, 6.0),
+            "{}",
+            serpent.uses_per_cycle
+        );
+        // Each Viper Strike after the first Bite lands its poison.
+        assert!(r.steps[3].ailment_dps > 0.0, "{}", r.steps[3].ailment_dps);
+        assert!(r.steps[5].ailment_dps > 0.0, "{}", r.steps[5].ailment_dps);
+    }
+
+    /// A skill with stored uses (Shrapnel Trap: 4 against a 3 s
+    /// cooldown) is used that many times in a row, and they come back one
+    /// at a time: four thrown at once are all back 4 cooldowns later.
+    #[test]
+    fn stored_uses_go_in_a_row_and_come_back_one_at_a_time() {
+        let trap = StepNumbers {
+            cooldown: Some(3.0),
+            stored_uses: Some(4.0),
+            ..numbers(0.5, 10.0, vec![])
+        };
+        let steps = [
+            Step {
+                times: 4,
+                ..step("Trap")
+            },
+            step("B"),
+        ];
+        let answers = [one(trap.clone()), one(numbers(5.0, 0.0, vec![]))];
+        // Four throws (2 s), B (5 s), then the uses come back at 3, 6, 9
+        // and 12 s after the first throw: a cycle every 12 s.
+        let r = simulate(&steps, &answers, 2, None, 1).unwrap();
+        assert!(close(r.cycle_seconds, 12.0), "{}", r.cycle_seconds);
+        assert!(close(r.steps[0].uses_per_cycle, 4.0));
+        // With one use: a throw every 3 s, then B: 9.5 + 5 s.
+        let one_use = [
+            one(StepNumbers {
+                stored_uses: None,
+                ..trap
+            }),
+            answers[1].clone(),
+        ];
+        let r = simulate(&steps, &one_use, 2, None, 1).unwrap();
+        assert!(close(r.cycle_seconds, 14.5), "{}", r.cycle_seconds);
+    }
+
+    /// Steps in two weapon sets: each change of set swaps weapons first,
+    /// which takes PoB's weapon swap time, and the result says so.
+    #[test]
+    fn a_step_in_the_other_weapon_set_swaps_weapons_first() {
+        let set = |s: f64| StepNumbers {
+            weapon_set: Some(s),
+            swap_time: Some(0.25),
+            ..numbers(1.0, 10.0, vec![])
+        };
+        let steps = [step("A"), step("B")];
+        let r = simulate(&steps, &[one(set(1.0)), one(set(2.0))], 2, None, 1).unwrap();
+        // Two uses of 1 s and two swaps of 0.25 s a cycle.
+        assert!(close(r.cycle_seconds, 2.5), "{}", r.cycle_seconds);
+        assert!(
+            r.notes.iter().any(|n| n.contains("Swapping weapons")),
+            "{:?}",
+            r.notes
+        );
+        // Both in one set: no swap.
+        let r = simulate(&steps, &[one(set(1.0)), one(set(1.0))], 2, None, 1).unwrap();
+        assert!(close(r.cycle_seconds, 2.0), "{}", r.cycle_seconds);
+        assert!(!r.notes.iter().any(|n| n.contains("Swapping weapons")));
+    }
+
+    /// A trap thrown in Stealth goes off only once Stealth ends ("Traps
+    /// cannot be triggered while you are in Stealth"), and throwing it
+    /// doesn't end Stealth: Shroud, the trap, then Viper Strike ambushes,
+    /// and the trap's poison comes after Viper Strike's. With Lethal
+    /// Venom (one regular poison), the trap's weaker poison is the one
+    /// refused, where landing first it would refuse Viper Strike's.
+    #[test]
+    fn a_trap_thrown_in_stealth_goes_off_when_stealth_ends() {
+        let steps = [
+            Step::new("Shroud"),
+            step("Trap"),
+            Step {
+                ambush: true,
+                ..step("Viper Strike")
+            },
+        ];
+        let trap = StepNumbers {
+            trap: true,
+            keeps_stealth: true,
+            one_regular_poison: true,
+            ..numbers(0.5, 5.0, vec![poison(1.0, 10.0, 2.0, Some(1.0))])
+        };
+        let strike = StepNumbers {
+            one_regular_poison: true,
+            ..melee(1.0, 20.0, vec![poison(1.0, 100.0, 2.0, Some(1.0))])
+        };
+        let answers = [
+            one(numbers(0.5, 0.0, vec![])),
+            one(trap.clone()),
+            one(strike),
+        ];
+        let r = simulate(&steps, &answers, 3, None, 1).unwrap();
+        // Viper Strike ambushed: the trap kept Stealth.
+        assert!(
+            r.steps[2].conditions.contains(&"Ambushing".to_owned()),
+            "{:?}",
+            r.steps[2].conditions
+        );
+        // Its poison landed; the trap's, after it, was refused.
+        assert!(r.steps[2].ailment_dps > 50.0, "{}", r.steps[2].ailment_dps);
+        assert!(r.steps[1].ailment_dps < 1e-9, "{}", r.steps[1].ailment_dps);
+        // The trap's hit still counts.
+        assert!(r.steps[1].hit_dps > 0.0);
+        // Not a trap: it lands as thrown, and its poison refuses Viper
+        // Strike's.
+        let mut plain = answers.clone();
+        plain[1] = one(StepNumbers {
+            trap: false,
+            ..trap
+        });
+        let r = simulate(&steps, &plain, 3, None, 1).unwrap();
+        assert!(r.steps[1].ailment_dps > 0.0, "{}", r.steps[1].ailment_dps);
+        assert!(r.steps[2].ailment_dps < 1e-9, "{}", r.steps[2].ailment_dps);
+    }
+
+    /// A trap's gas cloud (Poison Trap) keeps one Necrotic Poison on the
+    /// enemy while the cloud lasts, the last one then running out: "a
+    /// target has one Necrotic Poison from gas clouds at a time", so a
+    /// second cloud replaces it rather than adding one.
+    #[test]
+    fn a_gas_clouds_poison_is_one_at_a_time_and_lasts_the_cloud() {
+        let gas = AilmentNumbers {
+            necrotic: Some(true),
+            limit: None,
+            gas: Some(true),
+            cloud: Some(8.0),
+            ..poison(1.0, 10.0, 2.0, None)
+        };
+        let trap = numbers(1.0, 0.0, vec![gas]);
+        // Thrown every 20 s: 10 a second for 8 + 2 s, then nothing.
+        let r = simulate(
+            &[step("Trap"), step("Wait")],
+            &[one(trap.clone()), one(numbers(19.0, 0.0, vec![]))],
+            2,
+            None,
+            1,
+        )
+        .unwrap();
+        assert!(close(r.dps, 10.0 * 10.0 / 20.0), "{}", r.dps);
+        // Thrown every second: still one at a time, 10 a second.
+        let r = simulate(&[step("Trap")], &[one(trap.clone())], 1, None, 1).unwrap();
+        assert!(close(r.dps, 10.0), "{}", r.dps);
+        // A trap goes off in an area: the cloud reaches the whole pack.
+        let thrown = StepNumbers { trap: true, ..trap };
+        let r = simulate(&[step("Trap")], &[one(thrown)], 1, None, 3).unwrap();
+        assert!(close(r.pack_dps, 30.0), "{}", r.pack_dps);
+    }
+
     /// A rotation with Viper's Bite plays its serpent: the Bite worked out
     /// as its Strike part, the serpent as its Serpent part, used by itself
     /// and reaching what the rotation says (the whole pack unless told).
@@ -4033,5 +4687,164 @@ mod tests {
             ..rot
         };
         assert!(off.played_with(&build).triggered.is_empty());
+    }
+
+    /// Ethereal Knives' Impales: an attack step that leaves 3 Impales of
+    /// 30 each per use, then a step whose attack hit Extracts one (Viper's
+    /// Bite): 30 a Bite, counted to the knives. PoB-PoE2 0.26 has no
+    /// Impale at all (Ches's 6 Impale nodes counted 0, 2026-12-17).
+    #[test]
+    fn an_attack_hit_extracts_one_impale_a_hit() {
+        let knives = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 3.0,
+                magnitude: 30.0,
+                spectral: false,
+            }),
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let bite = StepNumbers {
+            attack_hit: true,
+            ..numbers(1.0, 10.0, vec![])
+        };
+        let steps = [step("Ethereal Knives"), step("Viper's Bite")];
+        let r = sim(&steps, &[one(knives.clone()), one(bite.clone())], None).unwrap();
+        let k = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Ethereal"))
+            .unwrap();
+        // One Bite a 2 s cycle extracts one Impale of 30.
+        assert!(close(k.hit_dps, 30.0 / 2.0), "{}", k.hit_dps);
+        // Three Bites a cycle extract three, never more than were left.
+        let steps = [
+            step("Ethereal Knives"),
+            Step {
+                times: 5,
+                ..step("Viper's Bite")
+            },
+        ];
+        let r = sim(&steps, &[one(knives.clone()), one(bite)], None).unwrap();
+        let k = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Ethereal"))
+            .unwrap();
+        assert!(close(k.hit_dps, 90.0 / 6.0), "{}", k.hit_dps);
+        // A hit that can Impale can't Extract: knives alone deal nothing.
+        let r = sim(&[step("Ethereal Knives")], &[one(knives)], None).unwrap();
+        assert!(close(r.dps, 0.0), "{}", r.dps);
+    }
+
+    /// At most 20 Impales on an enemy; each Extraction takes the strongest.
+    #[test]
+    fn impales_stop_at_twenty_and_the_strongest_goes_first() {
+        let mut t = Target::default();
+        t.impale(
+            &ImpaleNumbers {
+                per_use: 15.0,
+                magnitude: 10.0,
+                spectral: false,
+            },
+            0,
+        );
+        t.impale(
+            &ImpaleNumbers {
+                per_use: 15.0,
+                magnitude: 50.0,
+                spectral: false,
+            },
+            1,
+        );
+        assert!(close(t.impales.iter().map(|i| i.weight).sum::<f64>(), 20.0));
+        let got = t.extract(1.0);
+        assert_eq!(got.len(), 1);
+        assert!(close(got[0].magnitude, 50.0) && got[0].source == 1);
+    }
+
+    /// Spectral Impales explode for 60% on the enemy and the pack; any
+    /// Impale Extracted from a Poisoned enemy erupts for 20% on them all.
+    #[test]
+    fn spectral_impales_explode_and_poisoned_ones_erupt_on_the_pack() {
+        let knives = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 1.0,
+                magnitude: 100.0,
+                spectral: true,
+            }),
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let bite = StepNumbers {
+            attack_hit: true,
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let steps = [step("Ethereal Knives"), step("Viper's Bite")];
+        let answers = [one(knives), one(bite)];
+        // One target: 100 + 60 a 2 s cycle.
+        let r = sim(&steps, &answers, None).unwrap();
+        assert!(close(r.dps, 160.0 / 2.0), "{}", r.dps);
+        // A pack of 3, the Bite on the main target: the explosion's 60 on
+        // each of the three.
+        let r = simulate(&steps, &answers, 2, None, 3).unwrap();
+        assert!(
+            close(r.pack_dps, (100.0 + 3.0 * 60.0) / 2.0),
+            "{}",
+            r.pack_dps
+        );
+        // Poisoned: the eruption adds 20 on each.
+        let poisoner = StepNumbers {
+            impales: Some(ImpaleNumbers {
+                per_use: 1.0,
+                magnitude: 100.0,
+                spectral: false,
+            }),
+            ..numbers(1.0, 0.0, vec![poison(1.0, 0.0001, 10.0, Some(1.0))])
+        };
+        let answers = [one(poisoner), answers[1].clone()];
+        let r = simulate(&steps, &answers, 2, None, 3).unwrap();
+        assert!(
+            close(r.pack_dps, (100.0 + 3.0 * 20.0) / 2.0 + 0.0001),
+            "{}",
+            r.pack_dps
+        );
+    }
+
+    /// Ethereal Knives "Using this Skill from Stealth does not break
+    /// Stealth" (PoB's skill type DoesNotBreakStealth): Shroud, the
+    /// knives, then Viper Strike still Ambushes from Stealth. Until
+    /// 2026-12-19 any attack ended what Shroud left "until the next
+    /// attack", so the strike after the knives counted Stealth as broken
+    /// (found on Ches's PC: its poison 3,987 -> 3,492).
+    #[test]
+    fn an_attack_that_keeps_stealth_leaves_the_next_one_ambushing() {
+        let knives = StepNumbers {
+            keeps_stealth: true,
+            ..numbers(1.0, 0.0, vec![])
+        };
+        let steps = [
+            Step {
+                poisoned: Poisoned::No,
+                ..Step::new("Shroud")
+            },
+            step("Ethereal Knives"),
+            step("Viper Strike"),
+        ];
+        let answers = [
+            one(numbers(1.0, 0.0, vec![])),
+            one(knives),
+            one(numbers(1.0, 10.0, vec![])),
+        ];
+        let r = sim(&steps, &answers, None).unwrap();
+        let strike = r
+            .steps
+            .iter()
+            .find(|s| s.label.starts_with("Viper Strike"))
+            .unwrap();
+        assert!(
+            strike.conditions.contains(&"in Stealth".to_owned())
+                && strike.conditions.contains(&"Ambushing".to_owned()),
+            "{:?}",
+            strike.conditions
+        );
     }
 }

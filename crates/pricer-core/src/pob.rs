@@ -905,8 +905,13 @@ pub enum Change {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         enabled: Option<bool>,
     },
-    /// A socket group turned on or off, counted in Full DPS or not, or
-    /// labelled (each only when given).
+    /// A socket group turned on or off, counted in Full DPS or not,
+    /// labelled, or put in the weapon sets given (each only when given).
+    /// `weapon_sets`: the sets (1 to 3) the group is used in, as PoB's
+    /// Skills tab's "Weapon set" choice: [2] for a Poison Trap socketed
+    /// for the trap in weapon set 2 (a group in every set is worked out
+    /// with the weapons in use, the daggers, and a trap skill can't use
+    /// them).
     Group {
         group: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -915,6 +920,8 @@ pub enum Change {
         full_dps: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        weapon_sets: Option<Vec<u32>>,
     },
     /// A gem PoB knows by its name added to a group (from 1), at the level
     /// PoB gives a new gem; group 0 makes a new group for it. With

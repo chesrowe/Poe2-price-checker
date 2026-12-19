@@ -6,6 +6,7 @@ mod campaign;
 mod check;
 mod config_file;
 mod craft_data;
+mod exceptional_scan;
 mod game_data;
 mod game_log;
 mod game_ui;
@@ -15,6 +16,7 @@ mod gui;
 mod icons;
 mod log_capture;
 mod logging;
+mod long_search;
 mod loot_filter;
 mod optimize;
 mod passives;
@@ -70,11 +72,6 @@ struct Cli {
     command: Option<Command>,
 }
 
-// The command is parsed once and lives for the program's whole run, so
-// the size of its biggest variant (`Optimize`, with its many options)
-// costs nothing worth boxing fields for; boxing would only make the
-// options harder to read where they're used.
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum BacktestAction {
     /// Take a sample of rare listings into a folder: per category, ten
@@ -108,6 +105,12 @@ enum BacktestAction {
     },
 }
 
+// The command is parsed once and lives for the program's whole run, so
+// the size of its biggest variant (`Optimize`, with its many options)
+// costs nothing worth boxing fields for; boxing would only make the
+// options harder to read where they're used. (A merge had left this on
+// the backtest's actions, put in above it.)
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Parse an item's clipboard text and print it as JSON.
@@ -282,7 +285,7 @@ enum Command {
     /// plan, here and in the overlay, until saved or dropped (--drop). A change is JSON: {"kind":"alloc","node":N},
     /// {"kind":"dealloc","node":N}, {"kind":"config","var":"enemyIsBoss",
     /// "value":"Uber"}, {"kind":"gem","group":1,"gem":2,"level":20},
-    /// {"kind":"group","group":1,"enabled":false}, {"kind":"equip","slot":
+    /// {"kind":"group","group":1,"enabled":false} (or "weapon_sets":[2]), {"kind":"equip","slot":
     /// "Ring 1","item":"<item text>"}, {"kind":"unequip","slot":"Gloves"},
     /// {"kind":"level","level":90}, or "undo" / "redo".
     PobEdit {
@@ -516,6 +519,12 @@ enum Command {
         /// in it; repeat for more.
         #[arg(long, value_name = "SLOT")]
         skip_slot: Vec<String>,
+        /// The kinds a weapon slot may take, as `SLOT=KIND,KIND` with PoB's
+        /// slot and base type names (`"Weapon 1=Dagger"`,
+        /// `"Weapon 2=Shield,Focus"`), or `SLOT=any` for whatever fits; a
+        /// weapon slot not named keeps the kind worn. Repeat for more.
+        #[arg(long, value_name = "SLOT=KINDS", value_parser = slot_kind)]
+        slot_kind: Vec<(String, Vec<String>)>,
         /// poe.ninja's unique prices from a file (as `--save-prices`
         /// writes), instead of asking poe.ninja.
         #[arg(long, value_name = "PATH")]
@@ -534,6 +543,37 @@ enum Command {
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
+        /// The long search: the optimizer's answer first, then every
+        /// combination of unique jewelry, every two and three uniques in
+        /// different slots, then exploring at random, for as long as it's
+        /// let run (rares crafted, never bought). Below normal priority,
+        /// paused while the game is in front; kept on disk and resumed
+        /// where it was when started again with the same set-up.
+        #[arg(long)]
+        long: bool,
+        /// With --long: helpers searching at once (default: half the
+        /// cores, at most 4).
+        #[arg(long, requires = "long")]
+        workers: Option<u32>,
+        /// With --long: stop after this many hours (default: when asked).
+        #[arg(long, requires = "long")]
+        hours: Option<f64>,
+        /// With --long: start again, forgetting what was found.
+        #[arg(long, requires = "long")]
+        fresh: bool,
+        /// With --long: don't pause while the game is in front.
+        #[arg(long, requires = "long")]
+        no_pause: bool,
+        /// With --long: print where every long search is, and stop.
+        #[arg(long, requires = "long")]
+        status: bool,
+        /// With --long: ask every long search running to stop.
+        #[arg(long, requires = "long")]
+        stop: bool,
+        /// The optimizer window's set-up (JSON), instead of these options
+        /// (the window starts long searches this way).
+        #[arg(long, value_name = "PATH")]
+        ask_file: Option<PathBuf>,
     },
     /// The skill rotation's damage: Path of Building works out each step's
     /// skill under the step's own settings (Ambushing, the enemy Poisoned),
@@ -641,6 +681,11 @@ enum Command {
         /// Write here instead of the game's folder.
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
+        /// Run our own slow scan of exceptional bases' prices now (one
+        /// trade search and one fetch a minute, a couple of hours; carries
+        /// on where a stopped one left off), then write the filter.
+        #[arg(long)]
+        scan_bases: bool,
     },
     /// Extract the currency icons, and the fonts and tooltip art the panel
     /// draws with, from the game's files into the cache folder. The overlay
@@ -1032,13 +1077,30 @@ fn run(cli: Cli) -> Result<ExitCode> {
             seconds,
             budget,
             slot_budget,
+            slot_kind,
             skip_slot,
             prices,
             save_prices,
             always,
             find_passive,
             json,
+            long,
+            workers,
+            hours,
+            fresh,
+            no_pause,
+            status,
+            stop,
+            ask_file,
         }) => {
+            if long && status {
+                long_search::status(&paths.cache_dir);
+                return Ok(ExitCode::SUCCESS);
+            }
+            if long && stop {
+                long_search::stop_all(&paths.cache_dir)?;
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut config = load_config(&config_path)?.config;
             if let Some(skill) = skill {
                 config.pob_skill = skill;
@@ -1070,10 +1132,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 seconds,
                 budget: budget.unwrap_or(0.0),
                 slot_budgets: slot_budget.into_iter().collect(),
+                slot_kinds: slot_kind.into_iter().collect(),
                 skip_slots: skip_slot,
                 ..Default::default()
             };
-            optimize::run(optimize::Request {
+            let request = optimize::Request {
                 config,
                 cache_dir: paths.cache_dir.clone(),
                 file,
@@ -1084,8 +1147,23 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 find_passive,
                 rotation,
                 pack,
+                ask_file,
                 json,
-            })?;
+            };
+            if long {
+                long_search::run(
+                    request,
+                    long_search::LongRun {
+                        workers,
+                        hours,
+                        fresh,
+                        pause: !no_pause,
+                        ..long_search::LongRun::default()
+                    },
+                )?;
+            } else {
+                optimize::run(request)?;
+            }
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Rotation {
@@ -1171,8 +1249,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             campaign::run(&config.game_dir, &paths.cache_dir, file, character, json)?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::LootFilter { out }) => {
+        Some(Command::LootFilter { out, scan_bases }) => {
             let config = load_config(&config_path)?.config;
+            if scan_bases {
+                loot_filter::scan_bases(&config, &config_path, &paths.cache_dir)?;
+            }
             loot_filter::run(&config, &config_path, &paths.cache_dir, out)?;
             Ok(ExitCode::SUCCESS)
         }
@@ -1274,6 +1355,42 @@ fn slot_budget(s: &str) -> Result<(String, f64), String> {
         return Err(format!("a slot's budget must be above 0, got {amount}"));
     }
     Ok((slot.to_owned(), amount))
+}
+
+/// `--slot-kind SLOT=KIND,KIND`: a weapon slot locked to kinds of item
+/// (PoB's base types, checked against the list it knows, so a typo is
+/// told at once rather than leaving the slot empty).
+fn slot_kind(s: &str) -> Result<(String, Vec<String>), String> {
+    use pricer_core::optimize::{ANY_KIND, WEAPON_KINDS};
+    let (slot, kinds) = s
+        .split_once('=')
+        .ok_or_else(|| format!("expected SLOT=KINDS, got {s:?}"))?;
+    let slot = slot.trim();
+    if !matches!(slot, "Weapon 1" | "Weapon 2") {
+        return Err(format!(
+            "only \"Weapon 1\" and \"Weapon 2\" take kinds, got {slot:?}"
+        ));
+    }
+    let mut out = Vec::new();
+    for k in kinds.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+        if k.eq_ignore_ascii_case(ANY_KIND) {
+            return Ok((slot.to_owned(), vec![ANY_KIND.to_owned()]));
+        }
+        let known = WEAPON_KINDS
+            .iter()
+            .find(|w| w.eq_ignore_ascii_case(k))
+            .ok_or_else(|| {
+                format!(
+                    "{k:?} isn't a kind PoB knows; kinds: any, {}",
+                    WEAPON_KINDS.join(", ")
+                )
+            })?;
+        out.push((*known).to_owned());
+    }
+    if out.is_empty() {
+        return Err(format!("no kinds named in {s:?}"));
+    }
+    Ok((slot.to_owned(), out))
 }
 
 /// Loads the config, telling the user what they need to know about it.
@@ -1467,6 +1584,30 @@ fn ask_passives(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--slot-kind`: kinds by PoB's names whatever the case, `any`, and
+    /// only the weapon slots.
+    #[test]
+    fn a_slot_kind_reads_as_slot_and_kinds() {
+        assert_eq!(
+            slot_kind("Weapon 1=dagger"),
+            Ok(("Weapon 1".to_owned(), vec!["Dagger".to_owned()]))
+        );
+        assert_eq!(
+            slot_kind("Weapon 2 = Shield, Focus"),
+            Ok((
+                "Weapon 2".to_owned(),
+                vec!["Shield".to_owned(), "Focus".to_owned()]
+            ))
+        );
+        assert_eq!(
+            slot_kind("Weapon 2=Any"),
+            Ok(("Weapon 2".to_owned(), vec!["any".to_owned()]))
+        );
+        assert!(slot_kind("Weapon 2=Shiled").is_err());
+        assert!(slot_kind("Helmet=Shield").is_err());
+        assert!(slot_kind("Weapon 1=").is_err());
+    }
 
     /// `--slot-budget "Ring 1=20"`: PoB's slot name (with its space) and a
     /// positive amount; 0 isn't a budget (the search reads it as any price).

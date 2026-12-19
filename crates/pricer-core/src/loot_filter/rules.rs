@@ -1,6 +1,7 @@
 //! Our rules: the block that goes ahead of NeverSink's. Ported from MrW
 //! Overlay's `GenerateDynamicFilterBlock` (`filter/rules.go`, MIT; see
-//! `mod.rs`), with its exceptional-base prices and Alt+H list left out.
+//! `mod.rs`), with its Alt+H list left out. Exceptional bases are priced
+//! from MrW's published scan or our own slow one (`exceptional.rs`).
 //!
 //! The game's filter stops at the first block that matches an item, so the
 //! ORDER is the design: what the player asked for by name first (stack
@@ -51,20 +52,9 @@ pub const EQUIPMENT_CLASSES: &[&str] = &[
     "Spears", "Staves", "Talismans", "Targes", "Tower Shields", "Traps", "Two Hand Maces",
     "Two Hand Swords", "Wands",
 ];
-/// Classes whose bases roll at most 3 sockets, and 2: a normal or magic
-/// item with that many is "exceptional" (MrW's `trade/scanner.go`).
-#[rustfmt::skip]
-const THREE_SOCKET_CLASSES: &[&str] = &[
-    "Body Armours", "Bows", "Crossbows", "Quarterstaves", "Staves", "Talismans", "Traps",
-    "Two Hand Maces", "Two Hand Swords",
-];
-#[rustfmt::skip]
-const TWO_SOCKET_CLASSES: &[&str] = &[
-    "Boots", "Bucklers", "Crest Shields", "Daggers", "Foci", "Gloves", "Helmets",
-    "One Hand Maces", "One Hand Swords", "Sceptres", "Spears", "Targes", "Tower Shields", "Wands",
-];
-/// Quality above the normal 20% cap makes a base exceptional.
-const EXCEPTIONAL_QUALITY: u8 = 21;
+/// Exceptional bases: their socket classes and quality live in
+/// `exceptional.rs` (one place, our scan uses them too).
+use super::exceptional::{Kind, QUALITY_MIN, THREE_SOCKET_CLASSES, TWO_SOCKET_CLASSES};
 
 /// Entries the filter knows by their class rather than a base type.
 const CLASS_ONLY: &[(&str, &str)] = &[("expedition logbook", "Expedition Logbook")];
@@ -78,6 +68,10 @@ pub struct Stats {
     pub valuable_uniques: usize,
     pub cheap_uniques: usize,
     pub stack_rules: usize,
+    /// Exceptional base keys (base, sockets or quality, item levels)
+    /// shown as valuable, and hidden or dimmed as cheap.
+    pub valuable_exceptional: usize,
+    pub cheap_exceptional: usize,
     /// Things the player should know (an entry that names no item, a hide
     /// group that hides a valuable unique...).
     pub warnings: Vec<String>,
@@ -646,6 +640,43 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
         }
     }
 
+    // ---- exceptional bases: valuable or cheap -----------------------------
+    // Priced per base, kind (sockets or quality), minimum and item level
+    // range (MrW's servers price 79-81 and 82+ apart). A cheap one is
+    // hidden only on good, recent evidence (`Prices::exceptional_hideable`).
+    // Value groups aside (MrW puts them in its groups' tiers; ours keeps
+    // groups to currency, uniques and gems for now), the main threshold
+    // decides, and with it off they are neither marked nor hidden.
+    let mut valuable_ex: BTreeMap<ExGroup, Vec<String>> = BTreeMap::new();
+    let mut cheap_ex: BTreeMap<ExGroup, Vec<String>> = BTreeMap::new();
+    // The lowest item level with a priced range: below it nothing was
+    // priced (MrW's servers start at 79) and NeverSink decides.
+    let mut ilvl_floor = 0;
+    for e in &p.exceptional {
+        let Some(name) = known.canon(&e.base) else {
+            continue;
+        };
+        let g = ExGroup {
+            kind: e.kind,
+            min: e.min,
+            min_ilvl: e.min_ilvl,
+            max_ilvl: e.max_ilvl,
+        };
+        if e.min_ilvl > 0 && (ilvl_floor == 0 || e.min_ilvl < ilvl_floor) {
+            ilvl_floor = e.min_ilvl;
+        }
+        if off {
+            continue;
+        }
+        if e.samples > 0 && e.value_ex >= thr {
+            valuable_ex.entry(g).or_default().push(name.to_owned());
+        } else if p.exceptional_hideable.contains(&e.key()) {
+            cheap_ex.entry(g).or_default().push(name.to_owned());
+        }
+    }
+    st.valuable_exceptional = valuable_ex.values().map(Vec::len).sum();
+    st.cheap_exceptional = cheap_ex.values().map(Vec::len).sum();
+
     // ---- 6. valuable unique bases ------------------------------------------
     if !valuable_uniques.is_empty() {
         b.section("VALUABLE UNIQUES (by the dearest unique their base can be)");
@@ -655,6 +686,28 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
             Some(("BaseType", &valuable_uniques)),
             Some(&styles::UNIQUE),
         );
+    }
+
+    // ---- 6b. valuable exceptional bases ------------------------------------
+    // Rare ones too (a rare with the sockets is still the base a crafter
+    // wants); corrupted ones not (a Vaal Orb's socket isn't the same item).
+    if !valuable_ex.is_empty() {
+        b.section("VALUABLE EXCEPTIONAL BASES (extra sockets or 21%+ quality)");
+        for (g, names) in &mut valuable_ex {
+            names.sort();
+            names.dedup();
+            let mut conds = vec![
+                "Corrupted False".to_owned(),
+                "Rarity Normal Magic Rare".to_owned(),
+            ];
+            conds.extend(g.conditions());
+            b.rule(
+                "Show",
+                &conds,
+                Some(("BaseType", names)),
+                Some(&EXCEPTIONAL_VALUABLE),
+            );
+        }
     }
 
     // ---- 7. chance bases (Orb of Chance needs a normal item) ---------------
@@ -840,23 +893,40 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
             Some(("BaseType", &cheap_uniques)),
             look,
         );
+        // Normal and magic only: a rare's mods may be worth more than its
+        // base (NeverSink judges those).
+        for (g, names) in &mut cheap_ex {
+            names.sort();
+            names.dedup();
+            let mut conds = vec![
+                "Corrupted False".to_owned(),
+                "Rarity Normal Magic".to_owned(),
+            ];
+            conds.extend(g.conditions());
+            b.rule(action, &conds, Some(("BaseType", names)), look);
+        }
         st.cheap_currency = cheap_cur.len();
     } else {
         st.cheap_uniques = 0;
+        st.cheap_exceptional = 0;
     }
 
     // ---- 10/11. strict equipment cleanup -------------------------------------
     if s.hide_other_gear {
-        // Exceptional bases (more sockets than the class rolls, quality past
-        // 20%) are worth a look and aren't priced here (MrW prices them by
-        // searching the trade site, which we don't): shown, not hidden.
+        // Exceptional bases no price above caught (none yet, or a base not
+        // scanned) are worth a look: shown, never hidden. With prices by
+        // item level, lower items aren't "unpriced": not worth pricing.
         b.section("EXCEPTIONAL BASES (not priced: shown)");
         let unpriced = |c: String| {
-            vec![
+            let mut conds = vec![
                 "Corrupted False".to_owned(),
                 "Rarity Normal Magic".to_owned(),
                 c,
-            ]
+            ];
+            if ilvl_floor > 0 {
+                conds.push(format!("ItemLevel >= {ilvl_floor}"));
+            }
+            conds
         };
         b.rule(
             "Show",
@@ -872,7 +942,7 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
         );
         b.rule(
             "Show",
-            &unpriced(format!("Quality >= {EXCEPTIONAL_QUALITY}")),
+            &unpriced(format!("Quality >= {QUALITY_MIN}")),
             Some(("Class", &gear)),
             Some(&EXCEPTIONAL),
         );
@@ -887,6 +957,43 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
 
     (b.lines.join("\n"), st)
 }
+
+/// One rule's worth of exceptional prices: the same kind, minimum and
+/// item level range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ExGroup {
+    kind: Kind,
+    min: u32,
+    min_ilvl: u32,
+    max_ilvl: u32,
+}
+
+impl ExGroup {
+    fn conditions(&self) -> Vec<String> {
+        let mut c = vec![match self.kind {
+            Kind::Quality => format!("Quality >= {}", self.min),
+            Kind::Sockets => format!("Sockets >= {}", self.min),
+        }];
+        if self.min_ilvl > 0 {
+            c.push(format!("ItemLevel >= {}", self.min_ilvl));
+        }
+        if self.max_ilvl > 0 {
+            c.push(format!("ItemLevel <= {}", self.max_ilvl));
+        }
+        c
+    }
+}
+
+/// MrW's valuable exceptional base look: cyan, with a beam.
+const EXCEPTIONAL_VALUABLE: Style = Style {
+    font: 42,
+    text: "255 255 255 255",
+    border: "0 210 255 255",
+    bg: "0 40 70 240",
+    beam: "Cyan",
+    icon: "1 Cyan Diamond",
+    sound: "2",
+};
 
 /// MrW's "exceptional, not priced yet" look.
 const EXCEPTIONAL: Style = Style {

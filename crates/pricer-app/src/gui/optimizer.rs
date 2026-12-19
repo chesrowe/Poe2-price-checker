@@ -43,7 +43,8 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::optimize::{
-    Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL, RareSource, UniquePrices,
+    ANY_KIND, Ending, Group, Move, OptimizeInfo, OptimizeRequest, ROTATION_GOAL, RareSource,
+    UniquePrices, WEAPON_KINDS,
 };
 use pricer_core::pob_items::ItemsInfo;
 use pricer_core::rotation::Rotation;
@@ -51,6 +52,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::craft::stable;
+
+#[path = "optimizer_long.rs"]
+pub mod long;
 
 use super::panel::{BAD, MUTED, PRICE, RISING};
 use crate::pob_calc::{OptimizeEvent, TraderAnswer, TraderAsk};
@@ -84,6 +88,11 @@ pub struct Kept {
     pub slot_budgets: BTreeMap<String, f64>,
     /// Slots the search leaves alone (PoB's names, and `Jewels`).
     pub skip_slots: BTreeSet<String>,
+    /// The kinds each weapon slot may take, by the build file's path, then
+    /// slot (see [`OptimizeRequest::slot_kinds`]). Per build, unlike the
+    /// budgets: "main hand daggers only" is one build's (Ches: on another
+    /// build he'd lock the shield instead).
+    pub slot_kinds: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// The trade site's id of the currency the budgets were set in. Kept
     /// because poe.ninja's prices come in the display currency, which can
     /// change between runs: a bare number set as 50 exalted was read as 50
@@ -138,6 +147,8 @@ pub enum Page {
     Improve,
     /// Support gems for one skill, ranked (`super::gems`).
     Supports,
+    /// The long search's finds and where it's at (`long`).
+    Long,
 }
 
 impl Page {
@@ -145,6 +156,7 @@ impl Page {
         match self {
             Page::Improve => "Optimize build",
             Page::Supports => "Support gems",
+            Page::Long => "Long search",
         }
     }
 
@@ -152,6 +164,7 @@ impl Page {
         match self {
             Page::Improve => "improve",
             Page::Supports => "supports",
+            Page::Long => "long",
         }
     }
 }
@@ -188,6 +201,13 @@ pub struct Optimizer {
     start: Option<OptimizeRequest>,
     /// The app is to ask the running search to stop.
     stop: bool,
+    /// The app is to ask the running search to skip this phase.
+    skip: Option<String>,
+    /// The phases Skip was pressed for in the running search: their
+    /// buttons stay off until the search says it skipped them (the
+    /// driver looks every half second, and a phase's progress line can
+    /// take longer than that), so a second press isn't sent.
+    skip_asked: Vec<String>,
     /// The last search, and who it was for (the build's file, and
     /// whose it is).
     pub run: Option<Run>,
@@ -215,6 +235,8 @@ pub struct Optimizer {
     /// The slot whose settings show under the set-up's inventory (PoB's
     /// name, or `Jewels`): the one last clicked.
     slot_picked: Option<String>,
+    /// A weapon slot set to "Only these" kinds with none ticked yet.
+    kinds_ticking: Option<String>,
     /// The amount the "every slot" button puts on every searched slot.
     every_budget: f64,
     /// Where [`Kept`] is, and what it holds.
@@ -274,6 +296,8 @@ pub struct Optimizer {
     /// change behind its back. 0 so a later change of the rotation's pack
     /// still shows here until this one is set.
     pack: u32,
+    /// The Long search tab's state.
+    pub long: long::LongPage,
 }
 
 /// A rare to look for on the trade site: the game's text for one like it
@@ -308,6 +332,8 @@ impl Optimizer {
             minutes: 0,
             start: None,
             stop: false,
+            skip: None,
+            skip_asked: Vec::new(),
             run: None,
             run_build: None,
             run_whose: None,
@@ -321,6 +347,7 @@ impl Optimizer {
             prices: None,
             prices_asked: false,
             slot_picked: None,
+            kinds_ticking: None,
             every_budget: 50.0,
             store: None,
             kept: Kept::default(),
@@ -346,6 +373,7 @@ impl Optimizer {
             plan_done: None,
             rotation: None,
             pack: 0,
+            long: long::LongPage::default(),
         }
     }
 
@@ -396,6 +424,31 @@ impl Optimizer {
 
     fn build_key(&self) -> Option<String> {
         self.build_now.as_ref().map(|p| p.display().to_string())
+    }
+
+    /// The weapon slots' kinds set for the build in use.
+    fn slot_kinds(&self) -> BTreeMap<String, Vec<String>> {
+        self.build_key()
+            .and_then(|k| self.kept.slot_kinds.get(&k).cloned())
+            .unwrap_or_default()
+    }
+
+    /// Sets a weapon slot's kinds for the build in use (none: the kind
+    /// worn).
+    fn set_slot_kinds(&mut self, slot: &str, kinds: Vec<String>) {
+        let Some(key) = self.build_key() else {
+            return;
+        };
+        let map = self.kept.slot_kinds.entry(key.clone()).or_default();
+        if kinds.is_empty() {
+            map.remove(slot);
+        } else {
+            map.insert(slot.to_owned(), kinds);
+        }
+        if map.is_empty() {
+            self.kept.slot_kinds.remove(&key);
+        }
+        self.keep();
     }
 
     /// The passives always had, for the build in use.
@@ -524,6 +577,7 @@ impl Optimizer {
         // The slots left alone, and each slot's budget. No overall
         // budget: the slots' are the only ones (Ches, 2026-12-19).
         ask.skip_slots = self.kept.skip_slots.iter().cloned().collect();
+        ask.slot_kinds = self.slot_kinds();
         ask.budget = 0.0;
         // The helper reads a budget of 0 as "any price" (as the CLI's
         // default has it), so a budget set to 0 would try everything,
@@ -615,6 +669,11 @@ impl Optimizer {
 
     pub fn take_stop(&mut self) -> bool {
         std::mem::take(&mut self.stop)
+    }
+
+    /// The phase to skip, once: the app hands it to the running search.
+    pub fn take_skip(&mut self) -> Option<String> {
+        self.skip.take()
     }
 
     pub fn take_edits(&mut self) -> Vec<TraderAsk> {
@@ -742,6 +801,8 @@ impl Optimizer {
         self.rare_open = None;
         self.run_started = Some(Instant::now());
         self.plan_done = None;
+        self.skip = None;
+        self.skip_asked.clear();
     }
 
     /// The inventory for a search's result: what the build wore when it
@@ -782,6 +843,11 @@ impl Optimizer {
         let mut v = json!({
             "open": self.open,
             "page": self.page.word(),
+            "long": self.long.state(),
+            // Plan edits asked for and not yet sent to PoB, or on their way
+            // (a "Put in plan" changes this at once: the harness tells a
+            // click taken by the state changing).
+            "edits_pending": self.edits.len() + self.editing,
             "asking": self.asking.is_some(),
             "problem": self.problem,
             "goal": self.ask.goal,
@@ -812,6 +878,7 @@ impl Optimizer {
             "passive_icons": self.icons.as_ref().map(super::tree::Icons::len),
             "slot_budgets": self.kept.slot_budgets,
             "skip_slots": self.kept.skip_slots,
+            "slot_kinds": self.slot_kinds(),
             "slot_picked": self.slot_picked,
             "priced": self.priced_ok().map(|p| p.prices.len()),
             "rotation": self.rotation.as_ref().map(Rotation::shown_name),
@@ -848,6 +915,7 @@ impl Optimizer {
             v["gain_pct"] = json!(best.gain_pct());
             v["stopped"] = json!(best.stopped);
             v["phase"] = json!(best.phase);
+            v["skipped"] = json!(best.skipped);
             v["round"] = json!(best.round);
             v["ending"] = json!(format!("{:?}", best.ending()));
             v["step_gains"] = json!(best.step_gains());
@@ -1051,7 +1119,11 @@ fn kinds(o: &Optimizer, facts: &OptimizeInfo) -> Vec<Kind> {
         Kind {
             title: "Jewels",
             detail: "in your jewel sockets".into(),
-            hover: "PoB's unique jewels (radius ones too) in your tree's allocated jewel sockets",
+            // Sockets not yet allocated cost points, so they're tried only
+            // with Passives ticked (they compete per point with passives).
+            hover: "PoB's unique jewels (radius ones too) in your tree's jewel sockets, and your own \
+                    radius jewels moved to where they give most. With Passives ticked, sockets your \
+                    points can reach are tried too (the socket and the way to it bought with the jewel)",
         },
         Kind {
             title: "Socketables",
@@ -1391,6 +1463,11 @@ fn rules_line(o: &Optimizer, facts: &OptimizeInfo) -> String {
     if o.ask.higher_level {
         parts.push("above your level too".into());
     }
+    for (slot, kinds) in o.slot_kinds() {
+        if o.slot_searched(&slot) {
+            parts.push(format!("{slot}: {}", kinds_text(&kinds)));
+        }
+    }
     parts.push(if o.minutes == 0 {
         "stops when nothing more gains".into()
     } else {
@@ -1577,14 +1654,106 @@ fn slots_card(ui: &mut Ui, o: &mut Optimizer) {
     });
 }
 
-/// A slot's settings in words: "any price", "up to 50 ex", "left alone".
+/// A slot's settings in words: "any price", "up to 50 ex", "left alone",
+/// and a weapon slot's kinds ("Dagger only", "any kind").
 fn slot_summary(o: &Optimizer, slot: &str) -> String {
     if !o.slot_searched(slot) {
         return "left alone".into();
     }
-    match o.slot_budget(slot) {
+    let price = match o.slot_budget(slot) {
         Some(b) => format!("up to {}", o.budget_shown(b)),
         None => "any price".into(),
+    };
+    match o.slot_kinds().get(slot) {
+        Some(kinds) => format!("{}, {price}", kinds_text(kinds)),
+        None => price,
+    }
+}
+
+/// A weapon slot's kinds in words.
+fn kinds_text(kinds: &[String]) -> String {
+    if kinds.iter().any(|k| k == ANY_KIND) {
+        "any kind".into()
+    } else {
+        format!("{} only", kinds.join(" or "))
+    }
+}
+
+/// The slots that take kinds: the weapon slots (Ches's main hand and
+/// off-hand; a weapon set's own slots follow them).
+fn takes_kinds(slot: &str) -> bool {
+    matches!(slot, "Weapon 1" | "Weapon 2")
+}
+
+/// A weapon slot's kinds: the kind worn (as always), any that PoB lets it
+/// hold, or only those ticked (Ches, 2026-12-19: main hand daggers only,
+/// the off-hand free to be whatever does best).
+fn kinds_editor(ui: &mut Ui, o: &mut Optimizer, slot: &str) {
+    if o.build_key().is_none() {
+        return;
+    }
+    #[derive(PartialEq, Clone, Copy)]
+    enum Mode {
+        Worn,
+        Any,
+        Only,
+    }
+    let was = o.slot_kinds().get(slot).cloned().unwrap_or_default();
+    // "Only these" picked, nothing ticked yet: shown as picked (kept in
+    // the window, not the file: none ticked is the kind worn).
+    let picking = o.kinds_ticking.as_deref() == Some(slot);
+    let was_mode = if was.is_empty() && picking {
+        Mode::Only
+    } else if was.is_empty() {
+        Mode::Worn
+    } else if was.iter().any(|k| k == ANY_KIND) {
+        Mode::Any
+    } else {
+        Mode::Only
+    };
+    let mut mode = was_mode;
+    let mut ticked: BTreeSet<String> = was.iter().filter(|k| *k != ANY_KIND).cloned().collect();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Kinds of item:");
+        ui.radio_value(&mut mode, Mode::Worn, "The kind worn")
+            .on_hover_text("As it always was: a dagger stays a dagger");
+        ui.radio_value(&mut mode, Mode::Any, "Any kind")
+            .on_hover_text(
+                "Whatever Path of Building lets this hand hold (beside the other hand's \
+                 weapon): uniques and rares of every kind",
+            );
+        ui.radio_value(&mut mode, Mode::Only, "Only these:")
+            .on_hover_text("This build only: other builds keep their own");
+    });
+    if mode == Mode::Only {
+        ui.horizontal_wrapped(|ui| {
+            for kind in WEAPON_KINDS {
+                let mut on = ticked.contains(*kind);
+                if ui.checkbox(&mut on, *kind).changed() {
+                    if on {
+                        ticked.insert((*kind).to_owned());
+                    } else {
+                        ticked.remove(*kind);
+                    }
+                }
+            }
+        });
+        if ticked.is_empty() {
+            ui.label(
+                RichText::new("Tick at least one: none ticked keeps the kind worn.")
+                    .small()
+                    .color(MUTED),
+            );
+        }
+    }
+    let now: Vec<String> = match mode {
+        Mode::Worn => Vec::new(),
+        Mode::Any => vec![ANY_KIND.to_owned()],
+        Mode::Only => ticked.into_iter().collect(),
+    };
+    o.kinds_ticking = (mode == Mode::Only && now.is_empty()).then(|| slot.to_owned());
+    if now != was {
+        o.set_slot_kinds(slot, now);
     }
 }
 
@@ -1625,6 +1794,9 @@ fn slot_editor(ui: &mut Ui, o: &mut Optimizer, slot: &str) {
             }
         });
     });
+    if on && takes_kinds(slot) {
+        kinds_editor(ui, o, slot);
+    }
     let budget = capped.then_some(amount);
     if (on, budget) != (was_on, was_budget) {
         if on {
@@ -1935,6 +2107,7 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
     let tried = best.as_ref().map_or(0, |b| b.tried);
     let seconds = o.run_started.map_or(0, |t| t.elapsed().as_secs());
     let asked = phases(&o.ask);
+    let skipped = best.as_ref().map(|b| b.skipped.clone()).unwrap_or_default();
     card(ui, ON_FILL, ON_EDGE, |ui| {
         ui.horizontal(|ui| {
             ui.spinner();
@@ -1974,6 +2147,18 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
                 .as_deref()
                 .and_then(|p| asked.iter().position(|a| *a == p));
             for (i, p) in asked.iter().enumerate() {
+                // A skipped kind reads as struck out for the rest of the
+                // search (the driver doesn't try it again), whatever the
+                // round.
+                if skipped.iter().any(|s| s == p) {
+                    ui.label(
+                        RichText::new(format!("{} (skipped)", phase_label(p)))
+                            .small()
+                            .strikethrough()
+                            .color(MUTED),
+                    );
+                    continue;
+                }
                 let (mark, colour) = match at {
                     Some(n) if i < n => ("✓ ", RISING),
                     Some(n) if i == n => ("● ", PRICE),
@@ -1998,6 +2183,33 @@ fn progress_card(ui: &mut Ui, o: &mut Optimizer) {
                 o.stop = true;
                 if let Some(Run::Running { stopping, .. }) = &mut o.run {
                     *stopping = true;
+                }
+            }
+            // Skip: Ches (2026-12-19) wanted to leave the kind of change
+            // being tried (the passives' climb, say) and go on to the next,
+            // without stopping the whole search. Named after the phase it
+            // skips, so it's plain what goes; off while one is being
+            // skipped (pressed, not yet answered) or the search stops.
+            if let Some(p) = phase.as_deref().filter(|p| !skipped.iter().any(|s| s == p)) {
+                let asked_already = o.skip_asked.iter().any(|s| s == p);
+                let label = if asked_already {
+                    format!("Skipping {}...", phase_label(p).to_lowercase())
+                } else {
+                    format!("Skip {}", phase_label(p).to_lowercase())
+                };
+                if ui
+                    .add_enabled(
+                        !stopping && !asked_already,
+                        egui::Button::new(label).min_size(egui::vec2(0.0, 28.0)),
+                    )
+                    .on_hover_text(
+                        "Keep what this kind of change found so far and go on to the next; \
+                         it isn't tried again in later rounds of this search",
+                    )
+                    .clicked()
+                {
+                    o.skip = Some(p.to_owned());
+                    o.skip_asked.push(p.to_owned());
                 }
             }
             ui.label(
@@ -2053,6 +2265,18 @@ fn ending_banner(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo) {
                 .to_owned(),
             PRICE,
         ),
+    };
+    // Skipped kinds weren't tried to the end: "Finished" alone would
+    // overstate it, so they're named.
+    let text = if best.skipped.is_empty() {
+        text
+    } else {
+        let names: Vec<String> = best
+            .skipped
+            .iter()
+            .map(|p| phase_label(p).to_lowercase())
+            .collect();
+        format!("{text} Skipped by you: {}.", names.join(", "))
     };
     card(ui, fill, line, |ui| {
         ui.horizontal_wrapped(|ui| {
@@ -2747,7 +2971,7 @@ fn rare_card(ui: &mut Ui, o: &mut Optimizer, rare: &pricer_core::optimize::Rare)
 /// The tab strip at the window's top.
 fn page_tabs(ui: &mut Ui, o: &mut Optimizer) {
     ui.horizontal(|ui| {
-        for page in [Page::Improve, Page::Supports] {
+        for page in [Page::Improve, Page::Supports, Page::Long] {
             let mut text = RichText::new(page.label()).strong();
             if page == Page::Improve && o.running() && o.page != page {
                 // A search goes on while the other tab shows: say so on
@@ -2799,6 +3023,10 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, g: &mut super::gems::Gems, heigh
     page_tabs(ui, o);
     if o.page == Page::Supports {
         supports_page(ui, o, g, height);
+        return;
+    }
+    if o.page == Page::Long {
+        long::page(ui, o, height);
         return;
     }
     if let Some(problem) = &o.problem {
@@ -2917,6 +3145,26 @@ mod tests {
         assert_eq!(slot_summary(&o, "Ring 2"), "left alone");
         assert_eq!(slot_summary(&o, "Belt"), "any price");
         assert!(slot_summary(&o, "Helmet").starts_with("up to 30"));
+    }
+
+    /// Ches (2026-12-19): a weapon slot's kinds are the build's own: the
+    /// build in use sends them, another build doesn't, and "none ticked"
+    /// is the kind worn.
+    #[test]
+    fn weapon_kinds_are_per_build() {
+        let mut o = Optimizer::new();
+        o.build_now = Some(PathBuf::from("/b/shadow.xml"));
+        o.set_slot_kinds("Weapon 1", vec!["Dagger".into()]);
+        o.set_slot_kinds("Weapon 2", vec![ANY_KIND.into()]);
+        let ask = o.request();
+        assert_eq!(ask.slot_kinds["Weapon 1"], vec!["Dagger".to_owned()]);
+        assert_eq!(ask.slot_kinds["Weapon 2"], vec!["any".to_owned()]);
+        assert_eq!(slot_summary(&o, "Weapon 1"), "Dagger only, any price");
+        assert_eq!(slot_summary(&o, "Weapon 2"), "any kind, any price");
+        o.set_slot_kinds("Weapon 2", Vec::new());
+        assert!(!o.request().slot_kinds.contains_key("Weapon 2"));
+        o.build_now = Some(PathBuf::from("/b/other.xml"));
+        assert!(o.request().slot_kinds.is_empty());
     }
 
     /// A unique budget kept from before slots had budgets becomes every

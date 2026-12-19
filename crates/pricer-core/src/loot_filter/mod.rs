@@ -10,17 +10,19 @@
 //! Copyright (c) 2026 NeverSink; the app downloads it, it is not in the
 //! repository (bar a recorded copy among the test fixtures).
 //!
-//! What was left out of MrW's, and why:
-//! - Its prices come from MrW's own servers (poe.ninja, poe2scout and the
-//!   Currency Exchange's trades, merged there). Ours come from poe.ninja,
-//!   which the app already reads for its price checks and the Market.
+//! What changed from MrW's, and why:
+//! - Its currency and unique prices come from MrW's own servers (poe.ninja,
+//!   poe2scout and the Currency Exchange's trades, merged there). Ours come
+//!   from poe.ninja, which the app already reads for its price checks and
+//!   the Market.
 //! - Its "exceptional base" scan (extra sockets, 21%+ quality) searches the
-//!   trade site around the clock. That spends the trade quota the price
-//!   checks need (CLAUDE.md rule 4), so it isn't ported; NeverSink's own
-//!   exceptional tiers still show those items.
-//! - It types `/reloaditemfilter` into the game's chat by itself after a
-//!   loading screen. That is input the player didn't press (rule 1), so the
-//!   app only writes the file; how the game picks it up is the player's.
+//!   trade site around the clock, which would spend the quota price checks
+//!   need (rule 4). Ches chose (2026-12-19) to read the scan MrW's servers
+//!   publish instead, with our own scan, once a week at one search a
+//!   minute, as the backup (`exceptional.rs`).
+//! - It types `/reloaditemfilter` into the game's chat after a loading
+//!   screen: ported as it is, Ches's choice (2026-12-19), the one exception
+//!   to rule 1 (`reload.rs`).
 //! - Its colour themes, sound picker, Alt+H "hide this" list and editable
 //!   Exotic group: later work. The rules here use MrW's built-in looks.
 //!
@@ -28,8 +30,10 @@
 //! poe.ninja's answers, and writes the result to the game's filter folder.
 
 pub mod check;
+pub mod exceptional;
 pub mod neversink;
 pub mod prices;
+pub mod reload;
 pub mod rules;
 pub mod settings;
 pub mod styles;
@@ -50,6 +54,11 @@ pub fn build(
     base: &str,
     written_at: &str,
 ) -> (String, Stats) {
+    // NeverSink's file is read with LF line ends: a copy with CRLF (a git
+    // checkout with autocrlf, an editor on Windows) would hide its first
+    // section's header from `inject`, and our block would land above his
+    // header. The game reads either; the written file is LF throughout.
+    let base = &base.replace("\r\n", "\n");
     let known = neversink::Known::read(base);
     let (block, mut stats) = rules::generate(settings, prices, &known, written_at);
     let (block, found) = check::self_check(&block, &known);
@@ -61,11 +70,32 @@ pub fn build(
 /// `at` as "2026-12-19 12:00 UTC", for the filter's header and the window.
 /// (UTC: this crate reads no time zone; the header is for the curious.)
 pub fn utc_text(at: std::time::SystemTime) -> String {
+    let (y, m, d, secs) = civil(at);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        secs / 3600,
+        secs % 3600 / 60
+    )
+}
+
+/// `at` as RFC 3339 in UTC ("2026-12-19T12:00:00Z"), the form MrW's scan
+/// files use (`exceptional::Price::scanned_at`).
+pub fn rfc3339(at: std::time::SystemTime) -> String {
+    let (y, m, d, secs) = civil(at);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60
+    )
+}
+
+/// The UTC date of `at` and the seconds into that day.
+fn civil(at: std::time::SystemTime) -> (i64, i64, i64, u64) {
     let secs = at
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let days = i64::try_from(secs / 86_400).unwrap_or(0);
-    let rest = secs % 86_400;
     // Howard Hinnant's civil_from_days.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -76,11 +106,7 @@ pub fn utc_text(at: std::time::SystemTime) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-        rest / 3600,
-        rest % 3600 / 60
-    )
+    (year, month, day, secs % 86_400)
 }
 
 #[cfg(test)]

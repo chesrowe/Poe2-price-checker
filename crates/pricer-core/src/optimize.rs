@@ -20,6 +20,35 @@ use crate::price::{BIG_CURRENCY, Money, Rates};
 use crate::trader::StatChoice;
 
 /// What to search for, and what to search.
+/// In [`OptimizeRequest::slot_kinds`]: any kind PoB lets the slot hold.
+pub const ANY_KIND: &str = "any";
+
+/// The kinds a weapon slot can be locked to, as PoB 0.26 names its base
+/// types: what the window offers. One-handed weapons first (main hand or
+/// a second one), then off-hand only, then two-handed.
+pub const WEAPON_KINDS: &[&str] = &[
+    "Dagger",
+    "Claw",
+    "One Hand Sword",
+    "One Hand Axe",
+    "One Hand Mace",
+    "Sceptre",
+    "Spear",
+    "Flail",
+    "Wand",
+    "Shield",
+    "Focus",
+    "Quiver",
+    "Bow",
+    "Crossbow",
+    "Staff",
+    "Two Hand Sword",
+    "Two Hand Axe",
+    "Two Hand Mace",
+    "Talisman",
+    "Trap",
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OptimizeRequest {
     /// `damage`, `defence`, `both`, or one of PoB's power stats by its id
@@ -48,7 +77,10 @@ pub struct OptimizeRequest {
     /// Anoints on the build's amulet (the game's recipes).
     #[serde(default = "yes")]
     pub anoints: bool,
-    /// PoB's unique jewels in the tree's allocated jewel sockets.
+    /// PoB's unique jewels in the tree's jewel sockets, and the build's own
+    /// radius jewels moved to where they give most. Sockets the tree hasn't
+    /// allocated are tried by the passives' spending (they cost points), so
+    /// only with `passives` too.
     #[serde(default = "yes")]
     pub jewels: bool,
     /// Runes, soul cores and idols in the sockets of the build's items.
@@ -101,6 +133,15 @@ pub struct OptimizeRequest {
     /// [`budget`](Self::budget).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub slot_budgets: BTreeMap<String, f64>,
+    /// The kinds of item a weapon slot may take (Ches, 2026-12-19: "lock
+    /// the main hand to daggers only, but the off-hand could freely switch
+    /// between whatever"; on another build, the off-hand to shields), by
+    /// slot (`Weapon 1`, `Weapon 2`; a weapon set's own slots follow them)
+    /// and PoB's base types (`Dagger`, `Shield`, `Focus`...), or
+    /// [`ANY_KIND`] for whatever PoB lets the slot hold. A slot not here
+    /// keeps the kind worn (the build's skills may need it), as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub slot_kinds: BTreeMap<String, Vec<String>>,
     /// Passives the build must have, by node id: kept from refunds, and
     /// taken first (with the way to them) when not yet allocated, whatever
     /// they add.
@@ -168,6 +209,7 @@ impl Default for OptimizeRequest {
             budget: 0.0,
             skip_slots: Vec::new(),
             slot_budgets: BTreeMap::new(),
+            slot_kinds: BTreeMap::new(),
             always: Vec::new(),
             rotation: None,
         }
@@ -284,6 +326,13 @@ pub struct OptimizeInfo {
     /// `passives`), while it runs: the window's progress line names it.
     #[serde(default)]
     pub phase: Option<String>,
+    /// The phases skipped from the window (Ches, 2026-12-19: "skip
+    /// whatever step it's on" rather than stop the whole search), in the
+    /// order they were: each was cut short and not tried again in later
+    /// rounds, so a search that then "finished" didn't try those to the
+    /// end, and the window says so.
+    #[serde(default)]
+    pub skipped: Vec<String>,
     /// The round it is on (each round tries every kind of change again);
     /// at the end, the rounds run.
     #[serde(default)]

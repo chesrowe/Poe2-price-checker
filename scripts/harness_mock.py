@@ -65,6 +65,8 @@ def run(script: Path, out: Path, *, scenario="varied", results=20, at=(200, 150)
     (out / "loot_filter.json").unlink(missing_ok=True)
     filters = out / "filters"
     shutil.rmtree(filters, ignore_errors=True)
+    # Exceptional bases' prices (the stand-in MrW scan, our own) start over.
+    shutil.rmtree(cache / "loot_filter", ignore_errors=True)
     # Skill rotations start from nothing too.
     (cache / "pob-calc" / "rotations.json").unlink(missing_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
