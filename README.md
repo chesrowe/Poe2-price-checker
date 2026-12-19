@@ -910,7 +910,17 @@ says fewer) leaves Impales storing 30% of its hit's physical damage
 hit that can't Impale Extracts the strongest for that damage (counted to
 the Impaling skill). Spectral Impales (Ethereal Knives from Stealth, its
 "Stealth" part) explode for 60% on the pack too, and an Impale Extracted
-from a Poisoned enemy erupts for 20% on the pack. It shows
+from a Poisoned enemy erupts for 20% on the pack. Weapon sets: a step
+whose skill is only in your other weapon set (a trap in weapon set 2:
+its Shrapnel Trap, or a Poison Trap socketed for that set) swaps weapons
+first, which takes PoB's weapon swap time (0.25 s base). Traps: a trap
+step takes the throw's time and the trap's damage; a skill's stored uses
+(Shrapnel Trap 4, Poison Trap 3) go in a row and come back one cooldown
+at a time; a trap thrown in Stealth doesn't break it and goes off when
+Stealth ends (after the ambushing hit), else as it lands; it reaches the
+whole pack. Poison Trap's gas cloud keeps one Necrotic Poison on each
+enemy while the cloud lasts (8 s), a new cloud's replacing it (one from
+gas clouds at a time, as Pestilent Volley's spread). It shows
 the DPS once ailments have built up, the first cycle's, each step's hit
 and ailment DPS and uses per cycle, and each skill used alone for
 comparison. A step can be used several times in a row, or marked
@@ -981,7 +991,9 @@ consuming X% more Darkness" makes an Ambushing hit's Darkness count that
 much more (its Darkness regeneration after a crit isn't counted). Viper
 Strike and Viper's Bite: the gems' Empowered attack count and the
 serpent's poison threshold are read for the skill rotation (they change
-no number PoB shows). The Configuration window lists them at the
+no number PoB shows). Poison Trap: its gas cloud "Inflicts Necrotic
+Poison on targets within the cloud as though Hitting them", which PoB
+doesn't read (it showed no poison). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a

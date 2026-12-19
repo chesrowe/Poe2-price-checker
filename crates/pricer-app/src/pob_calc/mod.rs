@@ -62,6 +62,7 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("withered", include_str!("patches/withered.lua")),
     ("vipers", include_str!("patches/vipers.lua")),
     ("impale", include_str!("patches/impale.lua")),
+    ("gas_traps", include_str!("patches/gas_traps.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -5654,6 +5655,7 @@ mod tests {
                 enabled: Some(false),
                 full_dps: None,
                 label: Some("Clear".into()),
+                weapon_sets: None,
             },
             None,
         )
@@ -6965,6 +6967,7 @@ mod tests {
                 enabled: None,
                 full_dps: Some(true),
                 label: None,
+                weapon_sets: None,
             },
             Some(vs),
         )
