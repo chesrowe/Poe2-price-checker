@@ -64,6 +64,11 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("impale", include_str!("patches/impale.lua")),
     ("gas_traps", include_str!("patches/gas_traps.lua")),
     ("viper_dual", include_str!("patches/viper_dual.lua")),
+    ("cooldown_uses", include_str!("patches/cooldown_uses.lua")),
+    (
+        "critical_weakness",
+        include_str!("patches/critical_weakness.lua"),
+    ),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -5807,6 +5812,97 @@ mod tests {
         let (_, _, info, _, _) = run(&["impale"], lines);
         set_patches_off(&[]);
         assert_eq!(info.custom_mods[0].unread().count(), 5);
+    }
+
+    /// The cooldown_uses, critical_weakness and withered patches' new
+    /// pieces (PoB gap scan, 2026-12-19): Expert Planning's and
+    /// Engineering Enigma's cooldown uses, Find Weakness showing PoB's
+    /// "Is the enemy Critically Weak", Cospri's infinite Withered.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_cooldown_weakness_and_withered_lines() {
+        use pricer_core::pob::CustomModGroup;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let lines = "Non-Instant Skills with Cooldowns have +1 Cooldown Use\n\
+                     Skills which Throw Traps have +1 Cooldown Use\n\
+                     Parrying applies 10 Stacks of Critical Weakness\n\
+                     Withered you inflict has infinite Duration";
+        let start = |off: &[&str], text: &str, gems: &[&str]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            let base = calc.load(&build).unwrap().clone();
+            let main = base.skill_named(base.skill.as_deref().unwrap()).unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        text: format!("100% chance to Poison on Hit\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            for gem in gems {
+                // Supports go in the main skill's group; others alone.
+                let group = if gem.contains("Weakness") {
+                    main.group
+                } else {
+                    0
+                };
+                calc.edit(
+                    &Change::AddGem {
+                        group,
+                        name: (*gem).into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            (calc.config(None).unwrap(), calc, cache)
+        };
+        let vars = |info: &ConfigInfo| -> Vec<String> {
+            info.sections
+                .iter()
+                .flat_map(|s| s.options.iter().map(|o| o.var.clone()))
+                .collect()
+        };
+        // Every line read.
+        let (info, _, _) = start(&[], lines, &[]);
+        let unread: Vec<&str> = info.custom_mods[0].unread().collect();
+        assert!(unread.is_empty(), "{unread:?}");
+        // Find Weakness: PoB's Critical Weakness option shows (it didn't).
+        let (info, _, _) = start(&[], "", &["Find Weakness"]);
+        assert!(
+            vars(&info)
+                .iter()
+                .any(|v| v == "conditionEnemyCriticalWeakness"),
+            "patched: the option shows"
+        );
+        let (info, _, _) = start(&["critical_weakness"], "", &["Find Weakness"]);
+        assert!(
+            !vars(&info)
+                .iter()
+                .any(|v| v == "conditionEnemyCriticalWeakness"),
+            "PoB as it is: no option"
+        );
+        // Cospri's: Withering Presence's stacks at the cap of 10, so the
+        // poison (damage over time) build does more than with the aura's
+        // own few stacks.
+        let dot = |text: &str| {
+            let (info, _, _keep) = start(&[], text, &["Withering Presence"]);
+            info.build.dps.unwrap()
+        };
+        let plain = dot("");
+        let infinite = dot("Withered you inflict has infinite Duration");
+        set_patches_off(&[]);
+        println!("Withering Presence: {plain} -> infinite {infinite}");
+        assert!(infinite > plain * 1.02, "{plain} -> {infinite}");
     }
 
     /// The skill rotation audit (2026-12-18): PoB's poison DPS for a skill

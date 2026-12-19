@@ -72,6 +72,10 @@ pub const EFFECT_CHOICES: &[(&str, &str)] = &[
     ("conditionEnemyDazed", "enemy Dazed"),
     ("conditionEnemyIntimidated", "enemy Intimidated"),
     ("conditionEnemyArmourBroken", "enemy Armour Broken"),
+    // PoB's "Is the enemy Critically Weak" (Find Weakness: a full-life
+    // hit inflicts it, so the steps after the opener can be given it; the
+    // critical_weakness patch makes PoB count it).
+    ("conditionEnemyCriticalWeakness", "enemy Critically Weak"),
     ("conditionEnemyCursed", "enemy Cursed"),
     ("conditionEnemyStunned", "enemy Stunned"),
     ("conditionEnemyPinned", "enemy Pinned"),
