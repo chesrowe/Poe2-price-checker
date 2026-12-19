@@ -1139,9 +1139,13 @@ minutes). Once it runs, the set-up folds to one line (Edit opens it again
 after) and a progress line says what it's trying (support gems, uniques,
 rares... and the round: each round tries every kind again, until a whole
 round gains nothing), its clock and its calculations. Its best so far
-shows as it goes; "Stop and keep the best so far" keeps that. The results
-open with how it ended (finished, stopped by you, or out of time: the last
-two may have more to find), the goal's value it reached, and the other
+shows as it goes; "Stop and keep the best so far" keeps that. Beside it,
+"Skip passives" (named after whatever it's trying now) leaves that kind of
+change with what it found so far and goes on to the next, without stopping
+the search; a skipped kind is struck out and isn't tried again in later
+rounds. The results open with how it ended (finished, stopped by you, or
+out of time: the last two may have more to find; any kinds you skipped are
+named too), the goal's value it reached, and the other
 numbers that moved; then each change with its picture (a gem's, a
 passive's), what it added in the goal's own units on top of the changes
 above it, and that as a share of where you started, so they add up; tabs

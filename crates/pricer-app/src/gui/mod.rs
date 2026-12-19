@@ -3379,6 +3379,11 @@ impl App {
         {
             run.stop();
         }
+        if let Some(phase) = self.optimizer.take_skip()
+            && let Some(run) = &self.optimizer_run
+        {
+            run.skip(&phase);
+        }
         // The rotation goal is the Skill rotation window's picked rotation.
         self.rotation
             .set_store(crate::rotation::store(&self.paths.cache_dir));

@@ -3658,8 +3658,28 @@ function ops.optimize(req)
 	local started = os.clock()
 	local out_of_time, stopped = false, false
 	local stop_file = SANDBOX .. "/optimize.stop"
+	-- Skip: Ches (2026-12-19) wanted to cut short the kind of change being
+	-- tried (the passives' long climb, say) and go on to the next, not
+	-- stop the whole search. The app writes the phases to skip into this
+	-- file, one name per line ("passives"), the phase it saw running when
+	-- Skip was pressed. Named, not a bare "skip now", so a press that
+	-- lands just as the search moves on can't skip the phase after the
+	-- one Ches meant: a name already past is skipped next round instead.
+	-- A skipped phase stays skipped for the rest of this search (the
+	-- next round would otherwise start the same long climb again, and
+	-- he'd have to press Skip every round). The file is only read, never
+	-- removed here (the helper may write only its own folder, and the
+	-- app clears it when a search starts and ends, like the stop file).
+	local skip_file = SANDBOX .. "/optimize.skip"
+	-- (Named skipped_phases: the slot picker's `skipped`, further down,
+	-- is a table of slots, and a shared name had the rounds' loop reading
+	-- that one instead.)
+	local skipped_phases, skipped_list = {}, {}
+	local phase = nil
 	local looked = started
-	local function time_up()
+	-- Stopped or out of time: the whole search ends (the rounds' loop
+	-- looks at this alone, so a skipped last phase doesn't end it).
+	local function halted()
 		if out_of_time or stopped then return true end
 		local now = os.clock()
 		if seconds > 0 and now - started > seconds then out_of_time = true end
@@ -3667,8 +3687,27 @@ function ops.optimize(req)
 			looked = now
 			local f = raw_open(stop_file, "rb")
 			if f then f:close() stopped = true end
+			local k = raw_open(skip_file, "rb")
+			if k then
+				local text = k:read("*a") or ""
+				k:close()
+				for name in text:gmatch("[%w_]+") do
+					if not skipped_phases[name] then
+						skipped_phases[name] = true
+						skipped_list[#skipped_list + 1] = name
+					end
+				end
+			end
 		end
 		return out_of_time or stopped
+	end
+	-- What every phase's own loops ask: stop trying now. True as well
+	-- when the phase running was skipped, so it returns with what it has
+	-- (each phase keeps only moves that already gained, so whatever it
+	-- found before the skip stays in the build).
+	local function time_up()
+		if halted() then return true end
+		return phase ~= nil and skipped_phases[phase] == true
 	end
 	local tried = 0
 	local at = main_of(b)
@@ -3839,12 +3878,12 @@ function ops.optimize(req)
 	-- What the search is trying now (a kind of change, and which round),
 	-- for the window's progress line: Ches couldn't tell what a long
 	-- search was doing, or whether it had stopped early.
-	local phase, round = nil, 0
+	local round = 0
 	local function committed()
 		reply({
 			ok = true, progress = true, goal = goal, before = before, after = numbers(current),
 			moves = moves, tried = tried, seconds = os.clock() - started,
-			phase = phase, round = round,
+			phase = phase, round = round, skipped = skipped_list,
 		})
 	end
 	-- Where each move started from (its gain is against it).
@@ -5238,7 +5277,9 @@ function ops.optimize(req)
 		-- with the best so far, which stands between phases), so the
 		-- window can say what's being tried; one not asked for is skipped
 		-- without a word (its own check returns at once).
+		-- A phase skipped (above) isn't run again, nor announced.
 		local function run_phase(name, asked, f)
+			if skipped_phases[name] then return false end
 			if asked then
 				phase = name
 				committed()
@@ -5246,7 +5287,7 @@ function ops.optimize(req)
 			return f()
 		end
 		for n = 1, 12 do
-			if time_up() then break end
+			if halted() then break end
 			round = n
 			local g = run_phase("gems", req.gems, gem_phase)
 			local i = run_phase("uniques", req.items, item_phase)
@@ -5281,6 +5322,10 @@ function ops.optimize(req)
 	facts.seconds = os.clock() - started
 	facts.out_of_time = out_of_time
 	facts.stopped = stopped
+	-- The phases skipped from the window, in the order they were: a
+	-- search that then "finished" didn't try those to the end, and the
+	-- window says so.
+	facts.skipped = skipped_list
 	-- Rounds run: one that gained nothing ends a search that wasn't
 	-- stopped (the window says so, so a short search isn't mistaken for
 	-- one cut off).
