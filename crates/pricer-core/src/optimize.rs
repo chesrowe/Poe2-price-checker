@@ -841,6 +841,8 @@ impl Move {
             "socket" => "Socketable",
             "flask" => "Flask or charm",
             "respec" => "Refund",
+            // Set 2's skill turned on for set 2 (both weapon sets).
+            "skill" => "Skill",
             _ => "Passive",
         }
     }

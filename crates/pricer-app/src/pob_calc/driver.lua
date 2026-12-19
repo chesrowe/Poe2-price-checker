@@ -3869,10 +3869,27 @@ function ops.optimize(req)
 		return nil
 	end
 	local base2 = nil
+	-- Said in the answer's notes (set below, once the notes exist).
+	local set2_empty = false
 	if dual then
 		base2 = calc_two(nil)
 		if not base2 then error("Path of Building couldn't work out weapon set 2", 0) end
 		dps2_0 = dps2_of(base2)
+		-- Set 2 deals nothing as it stands: most likely no weapon there
+		-- (Ches's Poison Shadow has none in set 2; the PC run scored half
+		-- of every change on a set that could only ever be 0). Only a
+		-- weapon can change that, so without uniques or rares to try
+		-- the search would be set 1's at half weight: refused, saying
+		-- why. With them, it goes on and says so.
+		if dps2_0 <= 0 and raw_two(base2) <= 0 then
+			local weapon = b.itemsTab.items[(b.itemsTab.slots["Weapon 1 Swap"] or {}).selItemId or 0]
+			if not (req.items or req.rares) then
+				error("Weapon set 2 deals no damage as it stands"
+					.. (weapon and "" or " (it has no weapon)")
+					.. ": tick Uniques or Rares so the search can find it one, or put one in it in Path of Building", 0)
+			end
+			set2_empty = not weapon
+		end
 		pair_of[calcBase] = base2
 		allowed_two, shortfall_two = guard_for(base2, goal2, dps2_of)
 	end
@@ -4119,7 +4136,11 @@ function ops.optimize(req)
 		local v1 = raw(calcBase) or score_one(calcBase)
 		norm1 = (v1 and v1 > 0 and v1) or (dps0 > 0 and dps0) or 1
 		local v2 = raw_two(base2)
-		norm2 = (v2 > 0 and v2) or (dps2_0 > 0 and dps2_0) or 1
+		-- Set 2 at nothing, not even damage (no weapon in set 2: Ches's
+		-- build, tried on his PC 2026-12-19): taken against set 1's
+		-- start, so a weapon found for it counts as much as the same
+		-- number in set 1, not as raw DPS that would drown set 1.
+		norm2 = (v2 > 0 and v2) or (dps2_0 > 0 and dps2_0) or norm1
 	end
 	local function score(output)
 		local s1 = score_one(output)
@@ -4303,6 +4324,10 @@ function ops.optimize(req)
 		end
 	end
 	local notes = setmetatable({}, { __jsontype = "array" })
+	if set2_empty then
+		notes[#notes + 1] = "Weapon set 2 has no weapon: the search looks for one among the uniques"
+			.. (req.rares and " and rares" or "") .. ", judged on set 2's goal."
+	end
 	local character = tonumber(b.characterLevel) or 100
 	local allow_higher = req.higher_level and true or false
 	-- poe.ninja's prices, by unique name, and the most one may cost.

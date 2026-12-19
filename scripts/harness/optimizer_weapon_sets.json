@@ -1,5 +1,5 @@
 {
-  "about": "Both weapon sets in the build optimizer (Ches, 2026-12-19: set 1 for mapping, set 2 for single target): \"Weapon set 2 too\" adds set 2's goal, skill and how much each set counts (kept for the build); the search then works every change out in both sets, each move says what it did for each (\"set 1 +x%, set 2 +y%\"), and the results show weapon set 2's numbers on their own line. Gems and passives only, to keep it short.",
+  "about": "Both weapon sets in the build optimizer (Ches, 2026-12-19: set 1 for mapping, set 2 for single target): \"Weapon set 2 too\" adds set 2's goal, skill and how much each set counts (kept for the build); the search then works every change out in both sets, each move says what it did for each (\"set 1 +x%, set 2 +y%\"), and the results show weapon set 2's numbers on their own line. Gems and passives only; stopped after a while (the fixture has 113 points to spend, and every passive is tried shared and as each set's, so a whole search takes minutes).",
   "needs": [
     "pob"
   ],
@@ -20,8 +20,12 @@
     {"expect_text": "set 2 counts 50%"},
     {"shot": "optimizer-weapon-sets-setup.png"},
     {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
+    {"wait_for": "Best so far"},
+    {"wait_ms": 15000},
+    {"click": {"label": "Stop and keep the best so far", "role": "Button", "exact": true}},
     {"wait": "ready"},
     {"expect_state": {"path": "/optimizer/running", "equals": false}},
+    {"expect_state": {"path": "/optimizer/stopped", "equals": true}},
     {"expect_state": {"path": "/optimizer/error", "exists": false}},
     {"expect_state": {"path": "/optimizer/weapon_set2/goal", "equals": "damage"}},
     {"expect_state": {"path": "/optimizer/summary", "contains": "Set 2: Damage"}},

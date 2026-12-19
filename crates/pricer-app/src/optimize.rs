@@ -431,7 +431,13 @@ pub fn run(req: Request) -> Result<()> {
         &mut |p| {
             if !json {
                 for m in p.moves.iter().skip(shown) {
-                    eprintln!("  … {} ({})", m.text, m.gain);
+                    // A move with no gain of its own (set 2's skill
+                    // turned on for set 2) has nothing in brackets.
+                    if m.gain.is_empty() {
+                        eprintln!("  … {}", m.text);
+                    } else {
+                        eprintln!("  … {} ({})", m.text, m.gain);
+                    }
                 }
                 shown = p.moves.len();
             }
