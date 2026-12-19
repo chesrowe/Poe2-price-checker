@@ -54,10 +54,16 @@ impl Sites {
     }
 
     fn pricer(&self) -> Pricer {
-        let config = Config {
+        self.pricer_with(|_| {})
+    }
+
+    /// A pricer with the test's own changes to the default config.
+    fn pricer_with(&self, change: impl FnOnce(&mut Config)) -> Pricer {
+        let mut config = Config {
             contact_email: "tester@example.com".into(),
             ..Config::default()
         };
+        change(&mut config);
         let endpoints = Endpoints {
             trade: self.trade.uri(),
             ninja: self.ninja.uri(),
@@ -385,10 +391,15 @@ async fn a_search_that_finds_nothing_is_tried_once_without_its_lowest_tier_mod()
         .expect(1)
         .mount(&sites.trade)
         .await;
-    let pricer = sites.pricer().with_league("Standard");
+    // The full search (`quick_mods = false`): the bow's top mods are its
+    // DPS alone, which has no tier to drop.
+    let all_mods = |c: &mut Config| c.quick_mods = false;
+    let pricer = sites.pricer_with(all_mods).with_league("Standard");
+    let mut config = Config::default();
+    all_mods(&mut config);
     let full = pricer_core::query::build(
         &rare(),
-        &pricer_core::query::QueryOptions::from_config(&Config::default(), None),
+        &pricer_core::query::QueryOptions::from_config(&config, None),
     );
 
     let quote = trade_quote(pricer.check(&rare()).await.unwrap());
@@ -402,6 +413,57 @@ async fn a_search_that_finds_nothing_is_tried_once_without_its_lowest_tier_mod()
     let enabled = |p: &pricer_core::query::QueryPlan| p.stats.iter().filter(|s| s.enabled).count();
     assert_eq!(enabled(&quote.plan), enabled(&full) - 1);
     assert_eq!(quote.summary.lowest.unwrap().to_string(), "5 ex");
+}
+
+/// Top mods (`pricer_core::quick`, the default): the bow (three flat
+/// elemental prefixes, T1 accuracy, light radius) is searched by its
+/// elemental DPS alone, in one search, which finds enough not to need a
+/// second.
+#[tokio::test]
+async fn a_rare_is_searched_by_its_top_mods_in_one_search() {
+    let sites = Sites::new().await;
+    sites.ninja_with_rates().await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/data/stats"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(body_string_contains(SECURABLE))
+        .and(body_string_contains("\"edps\""))
+        .respond_with(json(
+            r#"{"id":"top","result":["t1","t2","t3","t4","t5"],"total":5}"#,
+        ))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/t1,t2,t3,t4,t5"))
+        .respond_with(json(
+            r#"{"result":[{"id":"t1","listing":{"account":{"name":"A#1"},"price":{"amount":5,"currency":"exalted"}},"item":{}}]}"#,
+        ))
+        .expect(1)
+        .mount(&sites.trade)
+        .await;
+    let pricer = sites.pricer().with_league("Standard");
+    let quote = trade_quote(pricer.check(&rare()).await.unwrap());
+    assert_eq!(quote.search_id, "top");
+    assert!(!quote.widened);
+    assert!(quote.plan.stats.iter().all(|s| !s.enabled), "no mod lines");
+    assert_eq!(
+        quote.plan.selection,
+        Some(pricer_core::quick::Selection::Top)
+    );
+    let searches = sites
+        .trade
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == SEARCH)
+        .count();
+    assert_eq!(searches, 1);
 }
 
 #[tokio::test]

@@ -158,7 +158,7 @@ X-Rate-Limit-Ip-State: 1:10:0,1:60:0,1:300:0
 - After every response, replace the local rules with the server's rules and seed hit counts from the state values.
 - Before sending, compute the wait until every window has room. If the wait is over 10 s, don't queue: show "Rate limited, try again in Ns" in the overlay.
 - If any state reports an active penalty, or on HTTP 429, block that policy until `Retry-After` (or the penalty) expires.
-- Cache search+fetch results for 5 minutes, keyed by the canonical request JSON, so repeated checks of the same item cost nothing.
+- Cache search+fetch results for 10 minutes (5 until 2026-12-19), keyed by the canonical request JSON, so repeated checks of the same item cost nothing.
 
 ### Request budget per price check
 
@@ -198,6 +198,7 @@ Copy `renderer/public/data/en/stats.ndjson` (about 2,500 lines) and `items.ndjso
 - Include every matched explicit and implicit mod, and fractured, desecrated and rune mods under their own kinds. A rune line that the socketables worked out from the item's rune lines add up to (`socketables::identify`) is listed but off: the same socketables can be bought and socketed into any listing, and the pdps filter's minimum is taken from the DPS without their local increased Physical Damage. A rune line no socketable explains stays on.
 - Set `min` to the rolled value minus 10% (`stat_range_pct`, configurable) for `better = 1` stats. For `better = -1`, set `max` to the value plus 10%.
 - Add `type` (base type) only if the user enables "match base" (off by default). Always add the item category.
+- Top mods (since 2026-12-19, `quick_mods`, on by default; `pricer_core::quick`): for a magic or rare item that can still be changed (not corrupted, mirrored, sanctified, fractured or unidentified; not a waystone, tablet, relic, flask or charm), only the mods the price hangs on stay on: each mod's worth (0 to 10, a table of what buyers pay, from mrw-overlay-poe2) times its tier's share (1.0 at T1, a tenth less a tier, at least 0.4; 0.8 without a tier), the best 4 with a worth of 3.5 or more (else the best one). A weapon's DPS (worth 9) stands in for its damage lines, armour's best defence for its defence lines, and a pseudo total that starts on for its parts (worth its best part plus 0.3 of each other). The panel's "Search all mods" turns back to the list above, and "Search top mods" returns. Fewer filters find more listings, so rule 8's second and third searches are needed less often.
 - Add `misc_filters.corrupted` matching the item.
 - For weapons, add `equipment_filters.pdps` or `edps` at 90% of the item's own value when they're the dominant damage type. Compute DPS from the weapon lines.
 - If the search returns 0 results, drop the lowest-tier mod and retry once, still within the rate budget.

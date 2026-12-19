@@ -178,7 +178,27 @@ rune's).
 Tick the filter to search for it anyway. Their tier badges are grey, as a
 top roll of one is worth no more.
 The list is `pricer_core::filler`, kept short: mods some builds pay for
-(accuracy, mana regeneration, charges, ailment threshold) aren't on it. A magic or rare armour piece gets armour, evasion and energy shield
+(accuracy, mana regeneration, charges, ailment threshold) aren't on it.
+
+**Top mods.** A magic or rare item that can still be changed is searched by
+the few mods its price hangs on, not by all of them (`quick_mods`, on by
+default; the idea and its table come from mrw-overlay-poe2, MIT). Each mod
+gets a worth out of 10, what buyers pay for it at its best tier (+skill
+levels, extra projectiles and movement speed 10, spirit 9, rarity 8, a
+resistance 5.5, strength 3.5, light radius 1...), less a tenth for each
+tier below T1. The best four worth 3.5 or more are ticked (the best one
+alone if none is). A weapon's DPS counts as one of them and stands in for
+its damage lines; an armour piece's best defence stands in for its defence
+lines; a pseudo total (resistances, life) is worth its best part plus a
+third of each other. Everything else stays listed, unticked. Fewer mods
+find more listings, so the price rests on more of them and the second and
+third searches (below) are needed less often, which keeps clear of the
+trade site's rate limit. "Search all mods" searches again with every mod
+that isn't filler, as before; "Search top mods" goes back. Corrupted,
+mirrored, sanctified, fractured and unidentified items, uniques, waystones,
+flasks and charms keep the full search.
+
+A magic or rare armour piece gets armour, evasion and energy shield
 filters, on, at 20% quality as the trade site compares them (EE2's rule: a
 lower quality is scaled up to 20, never down, and a corrupted item keeps its
 own). A weapon's physical DPS filter is at 20% quality the same way, each end
@@ -313,7 +333,7 @@ mod's share; mods without a tier, an implicit too, go before a pseudo total,
 and a retry that would leave only the base's implicit isn't sent).
 Listing prices are converted with poe.ninja's currency rates into
 `display_currency` (divines once a price is worth one), and each seller is
-shown once, at their cheapest. A repeated check within 5 minutes sends nothing.
+shown once, at their cheapest. A repeated check within 10 minutes sends nothing.
 
 Each listing is marked against your item's rolls, over the stats the search
 used: **better** (some higher, none lower), **worse**, **mixed** or **same**
@@ -1319,6 +1339,7 @@ key (`alert_move_pct: invalid type …`).
 | `stat_range_pct` | `10` | How far below each rolled value a stat filter starts |
 | `listing_status` | `"securable"` | `securable` (instant buyout), `available` (instant buyout and in person), `online` or `any`. A `securable` search finding fewer than 5 is searched again as `available` (if that search is refused, what the first found is kept, with a note) |
 | `match_base_type` | `false` | Add the base type to rare searches |
+| `quick_mods` | `true` | Search a magic or rare item by its 4 most valuable mods ("top mods"); `false` searches every mod that isn't filler. The panel switches either way |
 | `display_currency` | `"exalted"` | Currency prices are shown in |
 | `game_dir` | `""` | The game's install folder, for currency icons; empty means find the Steam install |
 | `collapse_listings` | `true` | One listing a seller; `false` shows a seller's repeats as "×N" |

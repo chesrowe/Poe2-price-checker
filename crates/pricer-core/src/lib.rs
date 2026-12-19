@@ -41,6 +41,7 @@ pub mod pob_tree;
 pub mod price;
 pub mod pseudo;
 pub mod query;
+pub mod quick;
 pub mod rotation;
 pub mod route;
 pub mod sheet;

@@ -364,6 +364,18 @@ pub(super) fn contents(
             ui.end_row();
             ui.label("");
             ui.checkbox(
+                &mut c.quick_mods,
+                "Search rares by their 4 most valuable mods",
+            )
+            .on_hover_text(
+                "Off: by every mod that isn't filler, as before. Either way the panel's \
+                 \"Search all mods\" / \"Search top mods\" switches for one item. Fewer \
+                 mods find more listings, so a second or third search (and the rate \
+                 limit) is needed less often",
+            );
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(
                 &mut c.restore_clipboard,
                 "Put back what was on the clipboard",
             );

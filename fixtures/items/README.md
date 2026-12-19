@@ -13,6 +13,10 @@ Clipboard text of items, as the game's advanced copy (Ctrl+Alt+C) gives it.
   `unidentified_unique_ring.txt` (an unidentified unique Gold Ring) and
   `unique_andvarius.txt` (one the stand-in poe.ninja prices, for the harness)
   are hand-written too.
+  `rare_blood_mantle_cuirass.txt` is hand-written from a screenshot of the
+  user's game (2026-12-19; the mods' names are made up, their lines, tiers
+  and ranges are the item's): an item the full search priced at 42.5 ex
+  while thousands sell at 1 ex, the case for top mods (`pricer_core::quick`).
   `rare_ruby_ring.txt` and `rare_cultist_gauntlets.txt` are hand-written for
   the harness suite (`scripts/harness/`): a ring and gloves to set against
   the gear of `fixtures/pob/build.xml`.

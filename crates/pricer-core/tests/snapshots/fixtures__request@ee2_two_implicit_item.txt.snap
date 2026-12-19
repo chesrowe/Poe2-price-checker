@@ -1,6 +1,5 @@
 ---
 source: crates/pricer-core/tests/fixtures.rs
-assertion_line: 212
 expression: request
 input_file: fixtures/items/ee2_two_implicit_item.txt
 ---
@@ -23,24 +22,6 @@ input_file: fixtures/items/ee2_two_implicit_item.txt
             "id": "pseudo.pseudo_total_life",
             "value": {
               "min": 205
-            }
-          },
-          {
-            "id": "implicit.stat_1570770415",
-            "value": {
-              "min": 13
-            }
-          },
-          {
-            "id": "implicit.stat_1416292992",
-            "value": {
-              "min": 2
-            }
-          },
-          {
-            "id": "explicit.stat_1389754388",
-            "value": {
-              "min": 10
             }
           }
         ]

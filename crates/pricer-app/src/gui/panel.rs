@@ -1182,6 +1182,9 @@ fn planned(
         {
             action = Some(Action::Search(Box::new(plan.clone())));
         }
+        if let Some(other) = selection_button(ui, plan, searching) {
+            action = Some(other);
+        }
         if magic && let Some(base) = base_button(ui, plan, searching) {
             action = Some(base);
         }
@@ -1190,6 +1193,40 @@ fn planned(
         }
     });
     action
+}
+
+/// "Search all mods" on a search of the top mods, "Search top mods" on one
+/// of all (`pricer_core::quick`): swaps which mods are ticked and searches
+/// at once, a press saving the user ticking them one by one. Only for a
+/// plan that has both (a magic or rare item that can still be changed),
+/// and not once "Price as a base" has made it a base search, whose mods
+/// are off on purpose.
+fn selection_button(ui: &mut Ui, plan: &mut QueryPlan, searching: bool) -> Option<Action> {
+    use pricer_core::quick::Selection;
+    let now = plan.selection?;
+    if pricer_core::base::is_base_search(plan) {
+        return None;
+    }
+    let (other, label, hover) = match now {
+        Selection::Top => (
+            Selection::All,
+            "Search all mods",
+            "Search again with every mod that isn't filler ticked: listings closer to \
+             yours, but fewer (and a second or third search if too few)",
+        ),
+        Selection::All => (
+            Selection::Top,
+            "Search top mods",
+            "Search again with only the mods the price hangs on (at most 4, by what \
+             buyers pay for them and their tiers; a weapon's DPS and armour's best \
+             defence count as one)",
+        ),
+    };
+    let clicked = ui
+        .add_enabled(!searching, egui::Button::new(label))
+        .on_hover_text(hover)
+        .clicked();
+    (clicked && plan.select(other)).then(|| Action::Search(Box::new(plan.clone())))
 }
 
 /// "Price as a base", for a magic item: searches its base by item level,
@@ -1515,6 +1552,9 @@ fn trade(
             .clicked()
         {
             action = Some(Action::Search(Box::new(plan.clone())));
+        }
+        if let Some(other) = selection_button(ui, plan, searching) {
+            action = Some(other);
         }
         if searching {
             ui.spinner();

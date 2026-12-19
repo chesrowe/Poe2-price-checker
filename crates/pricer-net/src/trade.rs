@@ -48,8 +48,13 @@ pub const STATIC_PATH: &[&str] = &["api", "trade2", "data", "static"];
 
 /// The longest a request may wait for the rate limit before it is refused.
 pub const MAX_WAIT: Duration = Duration::from_secs(10);
-/// How long a search's or fetch's result is reused.
-pub const RESULT_TTL: Duration = Duration::from_secs(5 * 60);
+/// How long a search's or fetch's result is reused: a check of the same
+/// item (or a press of Search with the same filters) within it sends
+/// nothing. Ten minutes since 2026-12-19, as mrw-overlay-poe2 keeps its own
+/// (Ches compared the two and chose to match it): five was the spec's, and
+/// the search limit (about 30 every 5 minutes) is what a re-check spends.
+/// Listings older than that are rarely gone, and the price moves slower.
+pub const RESULT_TTL: Duration = Duration::from_secs(10 * 60);
 /// The most result ids one fetch may ask for.
 pub const FETCH_BATCH: usize = 10;
 /// How long the league and stat lists are kept on disk.
