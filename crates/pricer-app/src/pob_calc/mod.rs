@@ -71,6 +71,8 @@ pub const PATCHES: &[(&str, &str)] = &[
     ),
     ("elusive_shade", include_str!("patches/elusive_shade.lua")),
     ("killstreak", include_str!("patches/killstreak.lua")),
+    ("jagged_edge", include_str!("patches/jagged_edge.lua")),
+    ("ghost_dance", include_str!("patches/ghost_dance.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -5999,6 +6001,134 @@ mod tests {
         let (unread, _, _, _) = run(&["elusive_shade", "killstreak"], lines, &[]);
         set_patches_off(&[]);
         assert_eq!(unread, 2);
+    }
+
+    /// Jagged Edge and Ghost Dance (PoB gap scan, 2026-12-19: PoB maps
+    /// none of their stats). Jagged Edge's shards add damage to a dagger's
+    /// Viper Strike only once the build can Impale (the shards come from
+    /// extracting Impales), or as many as the option says; Ghost Dance
+    /// regenerates Energy Shield from Evasion once you've been Hit
+    /// Recently.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_counts_jagged_edge_and_ghost_dance() {
+        use pricer_core::pob::{CustomModGroup, SkillAt};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        let keys: Vec<String> = ["TotalDPS", "EnergyShieldRegenRecovery"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // Viper Strike's average hit and the ES regeneration, with these
+        // lines, the Spirit gem (or none) and these settings.
+        let run = |off: &[&str], text: &str, gem: Option<&str>, config: &[(&str, Value)]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::Equip {
+                    slot: "Weapon 1".into(),
+                    item: dagger.into(),
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        text: format!("+2000 to Evasion Rating\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            let mut e = calc
+                .edit(
+                    &Change::AddGem {
+                        group: 0,
+                        name: "Viper Strike".into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            if let Some(gem) = gem {
+                e = calc
+                    .edit(
+                        &Change::AddGem {
+                            group: 0,
+                            name: gem.into(),
+                            replace: None,
+                        },
+                        None,
+                    )
+                    .unwrap();
+            }
+            for (var, value) in config {
+                calc.edit(
+                    &Change::Config {
+                        var: (*var).into(),
+                        value: Some(value.clone()),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let at = e.build.skill_named("Viper Strike").expect("Viper Strike");
+            let main = SkillAt {
+                group: at.group,
+                active: at.active,
+            };
+            let (_, values) = calc.output(&keys, false, Some(main)).unwrap();
+            let num = |k: &str| values.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            (num("TotalDPS"), num("EnergyShieldRegenRecovery"))
+        };
+        let impale = "25% chance to Impale Enemies on Hit";
+        let (plain, _) = run(&[], impale, None, &[]);
+        let (no_impale, _) = run(&[], "", None, &[]);
+        let (jagged_no_impale, _) = run(&[], "", Some("Jagged Edge"), &[]);
+        let (jagged, _) = run(&[], impale, Some("Jagged Edge"), &[]);
+        let (jagged_none, _) = run(
+            &[],
+            impale,
+            Some("Jagged Edge"),
+            &[("jaggedEdgeShards", json!(0))],
+        );
+        let (jagged_off, _) = run(&["jagged_edge"], impale, Some("Jagged Edge"), &[]);
+        let (_, regen_plain) = run(&[], "", Some("Ghost Dance"), &[]);
+        let (_, regen_hit) = run(
+            &[],
+            "",
+            Some("Ghost Dance"),
+            &[("conditionBeenHitRecently", json!(true))],
+        );
+        let (_, regen_off) = run(
+            &["ghost_dance"],
+            "",
+            Some("Ghost Dance"),
+            &[("conditionBeenHitRecently", json!(true))],
+        );
+        set_patches_off(&[]);
+        println!(
+            "Jagged Edge: {plain} -> {jagged} (no impale {no_impale} -> {jagged_no_impale}); \
+             Ghost Dance regen {regen_plain} -> {regen_hit} (off {regen_off})"
+        );
+        assert!(jagged > plain * 1.05, "{plain} -> {jagged}");
+        assert!((jagged_no_impale - no_impale).abs() < 1e-6);
+        assert!((jagged_none - plain).abs() < 1e-6);
+        assert!((jagged_off - plain).abs() < 1e-6);
+        // 2% of 2000+ Evasion a second, at least.
+        assert!(
+            regen_hit >= regen_plain + 40.0,
+            "{regen_plain} -> {regen_hit}"
+        );
+        assert!((regen_off - regen_plain).abs() < 1e-6);
     }
 
     /// The skill rotation audit (2026-12-18): PoB's poison DPS for a skill
