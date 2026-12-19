@@ -13,12 +13,6 @@ input_file: fixtures/items/rare_ruby_ring.txt
         "type": "and",
         "filters": [
           {
-            "id": "pseudo.pseudo_total_elemental_resistance",
-            "value": {
-              "min": 50
-            }
-          },
-          {
             "id": "pseudo.pseudo_total_life",
             "value": {
               "min": 72

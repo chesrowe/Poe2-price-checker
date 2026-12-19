@@ -107,6 +107,10 @@ pub struct QueryPlan {
     /// Not part of the request, nor of the panel's state dump.
     #[serde(skip)]
     pub selections: Option<quick::Selections>,
+    /// Each pseudo total's place in `stats` with its parts' places
+    /// (`crate::quick` ranks a total by its parts). Not part of the request.
+    #[serde(skip)]
+    pub totals: Vec<(usize, Vec<usize>)>,
     /// Mod lines no stat matched, shown greyed out.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unmatched: Vec<String>,
@@ -389,6 +393,7 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
             .collect(),
         selection: None,
         selections: None,
+        totals: Vec::new(),
         unmatched: matched.unmatched.into_iter().map(|u| u.text).collect(),
     };
 
@@ -475,11 +480,9 @@ pub fn build(item: &ParsedItem, options: &QueryOptions) -> QueryPlan {
                 d.enabled = false;
             }
         }
-        // Last, once every filter has its default: the top mods
-        // (`crate::quick`), the full search kept beside them.
-        if options.quick_mods {
-            quick::apply(&mut plan, item, &totals);
-        }
+        // Last, once every filter has its default: each mod's worth, and
+        // the top mods (`crate::quick`) with the full search kept beside.
+        quick::apply(&mut plan, item, &totals, options.quick_mods);
     } else {
         // Currency and the like: the base type is the item.
         plan.base_type = item.base_type.clone();

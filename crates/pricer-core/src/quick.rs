@@ -156,10 +156,16 @@ pub fn applies(item: &ParsedItem, category: Option<&str>) -> bool {
             .any(|p| c.starts_with(p))
 }
 
-/// Gives each stat its worth and, for an item [`applies`] holds for,
+/// Gives each stat its worth (always: the panel shows them either way)
+/// and, with `select` (`quick_mods`) and for an item [`applies`] holds for,
 /// keeps both selections on the plan and starts it on top mods. `totals`
 /// are the pseudo totals' places in `plan.stats` and their parts' places.
-pub fn apply(plan: &mut QueryPlan, item: &ParsedItem, totals: &[(usize, Vec<usize>)]) {
+pub fn apply(
+    plan: &mut QueryPlan,
+    item: &ParsedItem,
+    totals: &[(usize, Vec<usize>)],
+    select: bool,
+) {
     let category = plan.category.clone();
     let category = category.as_deref();
     let class = Class::of(category);
@@ -169,11 +175,16 @@ pub fn apply(plan: &mut QueryPlan, item: &ParsedItem, totals: &[(usize, Vec<usiz
     for s in plan.stats.iter_mut().filter(|s| s.kind != ModKind::Pseudo) {
         s.worth = Some(round2(mod_worth(&s.text, class) * tier_share(s.tier)));
     }
-    // A total: its best part, plus 0.3 of each other part.
+    // A total: its best part, plus 0.3 of each other part. Only the item's
+    // own rolls count: an implicit (a ruby ring's fire resistance) comes
+    // with every ring of the base, so it adds nothing to this one's worth
+    // (it still adds to the total's value, which is what is searched).
     for (at, parts) in totals {
         let mut worths: Vec<f64> = parts
             .iter()
-            .filter_map(|&i| plan.stats.get(i).and_then(|s| s.worth))
+            .filter_map(|&i| plan.stats.get(i))
+            .filter(|s| is_affix(s.kind))
+            .filter_map(|s| s.worth)
             .collect();
         worths.sort_by(|a, b| b.total_cmp(a));
         let worth = worths.first().map_or(0.0, |best| {
@@ -182,89 +193,14 @@ pub fn apply(plan: &mut QueryPlan, item: &ParsedItem, totals: &[(usize, Vec<usiz
         plan.stats[*at].worth = Some(round2(worth));
     }
 
-    if !applies(item, category) {
+    plan.totals = totals.to_vec();
+    if !select || !applies(item, category) {
         return;
     }
     let all = Flags::of(plan);
-
-    // What can be picked: (worth, what turning it on means).
-    #[derive(Clone, Copy)]
-    enum Pick {
-        Mod(usize),
-        Total(usize),
-        Dps,
-        Defence(usize),
-    }
-    let mut picks: Vec<(f64, Pick)> = Vec::new();
-
-    // The weapon's DPS stands in for its damage lines; a caster weapon is
-    // bought for its spell mods, not its damage (theirs).
     let dps = plan.dps.is_some() && class.is_weapon() && !class.is_caster();
-    if dps {
-        picks.push((DPS_WORTH, Pick::Dps));
-    }
-    // Armour's best defence stands in for its defence lines, worth the best
-    // of them plus 0.5 for each other (theirs).
-    let mut defence_worth = 0.0_f64;
+    let picks = picks(plan, class, totals, &all, dps);
 
-    // The parts of totals that start on are searched through the total.
-    let in_total: Vec<usize> = totals
-        .iter()
-        .filter(|(at, _)| all.stats[*at])
-        .flat_map(|(_, parts)| parts.iter().copied())
-        .collect();
-
-    let mut mods: Vec<(usize, f64)> = Vec::new(); // mod_index -> best line
-    for (i, s) in plan.stats.iter().enumerate() {
-        // Only what the full search has on, and is the item's own roll: an
-        // implicit is the base's, a rune can be bought and socketed.
-        if !all.stats[i] {
-            continue;
-        }
-        if s.kind == ModKind::Pseudo {
-            if totals.iter().any(|(at, _)| *at == i) {
-                picks.push((s.worth.unwrap_or(0.0), Pick::Total(i)));
-            }
-            continue;
-        }
-        if !is_affix(s.kind) || in_total.contains(&i) {
-            continue;
-        }
-        // Every line must be one (a filter summed from two mods has a line
-        // for each: "103% increased Armour\n41% increased Armour").
-        let all_lines = |re: &Regex| s.text.lines().all(|l| re.is_match(&wording(l)));
-        if dps && all_lines(&DAMAGE_LINE) {
-            continue;
-        }
-        let worth = s.worth.unwrap_or(0.0);
-        if class.is_armour() && all_lines(&DEFENCE_LINE) {
-            defence_worth = if defence_worth > 0.0 {
-                defence_worth.max(worth) + 0.5
-            } else {
-                worth
-            };
-            continue;
-        }
-        match mods.iter_mut().find(|(m, _)| *m == s.mod_index) {
-            Some((_, w)) => *w = w.max(worth),
-            None => mods.push((s.mod_index, worth)),
-        }
-    }
-    picks.extend(mods.into_iter().map(|(m, w)| (w, Pick::Mod(m))));
-    let best_defence = plan
-        .defences
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1.value.total_cmp(&b.1.value))
-        .map(|(i, _)| i);
-    if let Some(d) = best_defence
-        && defence_worth > 0.0
-    {
-        picks.push((defence_worth, Pick::Defence(d)));
-    }
-
-    // Best first; equals keep the item's own order (a stable sort).
-    picks.sort_by(|a, b| b.0.total_cmp(&a.0));
     let good: Vec<Pick> = picks
         .iter()
         .filter(|(w, _)| *w >= FLOOR)
@@ -310,6 +246,143 @@ pub fn apply(plan: &mut QueryPlan, item: &ParsedItem, totals: &[(usize, Vec<usiz
     top.apply(plan);
     plan.selections = Some(Selections { top, all });
     plan.selection = Some(Selection::Top);
+}
+
+/// What can be picked, and what turning it on means.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Pick {
+    /// Every line of the mod with this `mod_index`.
+    Mod(usize),
+    /// The pseudo total at this place in `plan.stats`.
+    Total(usize),
+    Dps,
+    /// The defence filter at this place in `plan.defences`.
+    Defence(usize),
+}
+
+/// Everything the ranking can pick from, best first (equals in the item's
+/// own order): the mods the full search (`all`) has on that are the item's
+/// own rolls (an implicit is the base's; a rune can be bought and
+/// socketed), the totals that start on in place of their parts, and:
+/// - with `dps`, the weapon's DPS in place of its damage lines (theirs; a
+///   caster weapon is bought for its spell mods, not its damage);
+/// - on armour, its best defence in place of its defence lines, worth the
+///   best of them plus 0.5 for each other (theirs).
+fn picks(
+    plan: &QueryPlan,
+    class: Class,
+    totals: &[(usize, Vec<usize>)],
+    all: &Flags,
+    dps: bool,
+) -> Vec<(f64, Pick)> {
+    let mut picks: Vec<(f64, Pick)> = Vec::new();
+    if dps {
+        picks.push((DPS_WORTH, Pick::Dps));
+    }
+    let mut defence_worth = 0.0_f64;
+    // The parts of totals that start on are searched through the total.
+    let in_total: Vec<usize> = totals
+        .iter()
+        .filter(|(at, _)| all.stats[*at])
+        .flat_map(|(_, parts)| parts.iter().copied())
+        .collect();
+    let mut mods: Vec<(usize, f64)> = Vec::new(); // mod_index -> best line
+    for (i, s) in plan.stats.iter().enumerate() {
+        if !all.stats[i] {
+            continue;
+        }
+        if s.kind == ModKind::Pseudo {
+            if totals.iter().any(|(at, _)| *at == i) {
+                picks.push((s.worth.unwrap_or(0.0), Pick::Total(i)));
+            }
+            continue;
+        }
+        if !is_affix(s.kind) || in_total.contains(&i) {
+            continue;
+        }
+        // Every line must be one (a filter summed from two mods has a line
+        // for each: "103% increased Armour\n41% increased Armour").
+        let all_lines = |re: &Regex| s.text.lines().all(|l| re.is_match(&wording(l)));
+        if dps && all_lines(&DAMAGE_LINE) {
+            continue;
+        }
+        let worth = s.worth.unwrap_or(0.0);
+        if class.is_armour() && all_lines(&DEFENCE_LINE) {
+            defence_worth = if defence_worth > 0.0 {
+                defence_worth.max(worth) + 0.5
+            } else {
+                worth
+            };
+            continue;
+        }
+        match mods.iter_mut().find(|(m, _)| *m == s.mod_index) {
+            Some((_, w)) => *w = w.max(worth),
+            None => mods.push((s.mod_index, worth)),
+        }
+    }
+    picks.extend(mods.into_iter().map(|(m, w)| (w, Pick::Mod(m))));
+    let best_defence = plan
+        .defences
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.value.total_cmp(&b.1.value))
+        .map(|(i, _)| i);
+    if let Some(d) = best_defence
+        && defence_worth > 0.0
+    {
+        picks.push((round2(defence_worth), Pick::Defence(d)));
+    }
+    // Best first; equals keep the item's own order (a stable sort).
+    picks.sort_by(|a, b| b.0.total_cmp(&a.0));
+    picks
+}
+
+/// One of an item's mods (or a total, or its defence mods together) with
+/// its worth: what the first look (`crate::triage`) weighs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rated {
+    /// The line as the item shows it ("+95 to maximum Life"), or
+    /// "defence mods" for an armour piece's defence lines together.
+    pub name: String,
+    pub worth: f64,
+}
+
+/// An item's mods ranked by worth, best first, as the top-mods search
+/// ranks them, but each weapon damage line on its own (a weapon's DPS is
+/// worth a fixed 9 to the search, which says nothing of how good the
+/// damage is). Empty for an item without a trade category.
+pub fn rated(item: &ParsedItem) -> Vec<Rated> {
+    let plan = crate::query::build(
+        item,
+        &crate::query::QueryOptions {
+            stat_range_pct: 10,
+            listing_status: crate::ListingStatus::Securable,
+            match_base_type: false,
+            collapse_listings: false,
+            trade_stats: None,
+            // The full search's filters: what the picks are taken from.
+            quick_mods: false,
+        },
+    );
+    let class = Class::of(plan.category.as_deref());
+    let all = Flags::of(&plan);
+    picks(&plan, class, &plan.totals, &all, false)
+        .into_iter()
+        .map(|(worth, pick)| Rated {
+            name: match pick {
+                Pick::Mod(m) => plan
+                    .stats
+                    .iter()
+                    .filter(|s| s.mod_index == m && s.kind != ModKind::Pseudo)
+                    .max_by(|a, b| a.worth.unwrap_or(0.0).total_cmp(&b.worth.unwrap_or(0.0)))
+                    .map_or_else(String::new, |s| s.text.replace('\n', " / ")),
+                Pick::Total(i) => plan.stats[i].text.clone(),
+                Pick::Defence(_) => "defence mods".to_owned(),
+                Pick::Dps => "DPS".to_owned(),
+            },
+            worth,
+        })
+        .collect()
 }
 
 /// The item's own rolled mods, which the ranking picks from.
@@ -414,6 +487,14 @@ static WORTHS: LazyLock<Vec<(Regex, f64)>> = LazyLock::new(|| {
         ),
         (r"Penetrat", 7.0),
         (r"^Adds # to # .*damage to (?:Attacks|Spells)", 7.0),
+        // Ours: a weapon's own flat damage ("Adds 5 to 82 Lightning
+        // Damage", local). The top-mods search uses the weapon's DPS
+        // instead, but the first look (`crate::triage`) weighs each line,
+        // and theirs left these at the unknown 4.
+        (
+            r"^Adds # to # (?:Physical|Fire|Cold|Lightning|Chaos) Damage$",
+            6.0,
+        ),
         (r"increased .*Spell.* Damage$|increased Spell Damage", 7.5),
         (r"to all Elemental Resistances$", 7.0),
         (r"to maximum Life$", 6.5),

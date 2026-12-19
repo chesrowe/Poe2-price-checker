@@ -242,15 +242,15 @@ said so and stays a search term. `check` prints the same as `sockets:` and
 (`data/en/items.ndjson`).
 
 **First look at rares:** before any trade request, a rare piece of gear
-(weapon, armour, jewellery) gets a verdict from its mod tiers alone: "Worth
-a search" (green) or "Probably trash" (red), and why ("T1 life, T3 fire
-res", "only T2 life is sought after"). It is worth a search with one
-sought-after mod in its top tier, two in their top three, resistances
-adding up to 80% or more (counted as one), +3 skill levels, or boots with
-30% movement speed; boots under 25% movement speed are trash unless three
-other good mods carry them. Sought after: life, energy shield and the
-base's defences, resistances, spirit, movement speed, rarity, skill
-levels, and a weapon's damage, speed and crit (`pricer_core::triage`).
+(weapon, armour, jewellery) gets a verdict from its mods' ratings (the
+same ones top mods searches by): "Worth a search" (green) or "Probably
+trash" (red), and why ("+241 total maximum Life (6.5), defence mods
+(3.5)", "rated 6.4, under the 10 a search needs: ..."). The mods top mods
+would search (rated 3.5 or more, the best four) are added up: a total of
+10 or more, or one mod rated 6.5 or more, is worth a search. Each weapon
+damage line counts on its own here, not the weapon's DPS. +3 skill levels
+or 30% movement speed is a search at any rating; boots under 25% movement
+speed are trash unless three rated mods carry them (`pricer_core::triage`).
 It needs the advanced copy the hotkey makes (tiers); once searched it
 stays, small, beside the price. `check` prints it as `first look:`.
 

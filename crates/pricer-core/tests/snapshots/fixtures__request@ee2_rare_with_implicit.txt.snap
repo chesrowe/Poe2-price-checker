@@ -11,11 +11,24 @@ input_file: fixtures/items/ee2_rare_with_implicit.txt
     "stats": [
       {
         "type": "and",
+        "filters": []
+      },
+      {
+        "type": "count",
+        "value": {
+          "min": 1
+        },
         "filters": [
           {
-            "id": "pseudo.pseudo_total_elemental_resistance",
+            "id": "explicit.stat_2144192055",
             "value": {
-              "min": 36
+              "min": 129
+            }
+          },
+          {
+            "id": "explicit.stat_53045048",
+            "value": {
+              "min": 129
             }
           }
         ]

@@ -1,12 +1,20 @@
-//! A rare's first look: "probably trash" or "worth a search", from its mod
-//! tiers alone, before any trade request is sent.
+//! A rare's first look: "probably trash" or "worth a search", from its mods'
+//! ratings alone, before any trade request is sent.
 //!
-//! A rare sells for its sought-after mods: life, energy shield and the
-//! defences of its base, resistances, spirit, movement speed on boots, skill
-//! levels, and a weapon's damage and speed (this league's meta, 1.0: mostly
-//! physical attacks, bows and daggers ahead, few crit builds). One such mod
-//! in its top tier, or two in their top three, is worth a search; less than
-//! that rarely sells. It is a guess, said as one: the search still decides.
+//! Since 2026-12-19 (Ches asked that it use them) the verdict weighs the
+//! same ratings the top-mods search picks by ([`crate::quick`]): each mod
+//! worth 0 to 10, what buyers pay for it at its tier. The ones rated
+//! [`quick::FLOOR`] or more, at most [`quick::LIMIT`] (what the search
+//! would ask for), make the item's score. One mod rated [`STRONG`] or more,
+//! or a score of [`SCORE`] or more, is worth a search; less rarely sells.
+//! Before, a fixed list of sought-after stats counted as "good" in their
+//! top 3 tiers (one T1, or two good, was a search); the ratings cover
+//! every stat, and weigh a T2 movement speed above a T2 strength.
+//!
+//! Two rules stay from before, because a rating alone misses them: +3 or
+//! more skill levels, or 30% movement speed, is worth a search at any tier
+//! (a jackpot), and boots under 25% movement speed rarely sell, whatever
+//! else they have. It is a guess, said as one: the search still decides.
 //!
 //! Tiers are the game's own (`Tier: 1` is the best), so it needs the
 //! advanced copy the hotkey makes; without tiers there is no verdict.
@@ -15,7 +23,8 @@ use serde::Serialize;
 
 use crate::category;
 use crate::item::{ModKind, ParsedItem, Rarity};
-use crate::matching::{self, MatchedStat};
+use crate::matching;
+use crate::quick;
 
 /// What the first look says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -45,74 +54,17 @@ impl Triage {
     }
 }
 
-/// A mod in one of its top tiers counts as good up to this tier.
-pub const GOOD_TIER: u32 = 3;
-/// Good mods it takes, none of them in its top tier, to be worth a search.
-const GOOD_NEEDED: usize = 2;
+/// One mod rated this or more is worth a search on its own: a T1 life
+/// (6.5), a T2 attack speed (7.2), a T3 spirit (7.2), an extra projectile.
+pub const STRONG: f64 = 6.5;
+/// The score (the top-mods search's mods' ratings added up) worth a search:
+/// a T2 life with a T3 resistance (5.85 + 4.4) makes it, a T3 life with a
+/// T5 resistance (5.2, the other under the floor) doesn't. Set from the
+/// fixtures and the earlier rule's cases (two good mods in their top 3
+/// tiers).
+pub const SCORE: f64 = 10.0;
 /// Boots this slow rarely sell, whatever else they have.
 const BOOTS_SPEED: f64 = 25.0;
-/// Explicit resistances adding up to this much count as one good mod (a
-/// "resist" piece: three middling resistances sell together).
-const RESIST_TOTAL: f64 = 80.0;
-
-/// The sought-after stats (templates from `stats.ndjson`), each with the
-/// short name the verdict uses.
-const SOUGHT: &[(&str, &str)] = &[
-    ("# to maximum Life", "life"),
-    ("#% increased maximum Life", "% life"),
-    ("# to maximum Energy Shield", "energy shield"),
-    ("#% increased maximum Energy Shield", "% energy shield"),
-    ("#% increased Energy Shield", "% energy shield"),
-    ("#% increased Armour", "% armour"),
-    ("#% increased Evasion Rating", "% evasion"),
-    ("#% increased Armour and Evasion", "% armour and evasion"),
-    ("#% increased Armour and Energy Shield", "% armour and ES"),
-    ("#% increased Evasion and Energy Shield", "% evasion and ES"),
-    (
-        "#% increased Armour, Evasion and Energy Shield",
-        "% defences",
-    ),
-    ("# to Armour", "armour"),
-    ("# to Evasion Rating", "evasion"),
-    ("#% to Fire Resistance", "fire res"),
-    ("#% to Cold Resistance", "cold res"),
-    ("#% to Lightning Resistance", "lightning res"),
-    ("#% to Chaos Resistance", "chaos res"),
-    ("#% to all Elemental Resistances", "all res"),
-    ("# to Spirit", "spirit"),
-    ("#% increased Movement Speed", "movement speed"),
-    ("#% increased Rarity of Items found", "rarity"),
-    ("# to all Attributes", "all attributes"),
-    // Weapons: attacks.
-    ("#% increased Physical Damage", "% physical"),
-    ("Adds # to # Physical Damage", "flat physical"),
-    ("Adds # to # Fire Damage", "flat fire"),
-    ("Adds # to # Cold Damage", "flat cold"),
-    ("Adds # to # Lightning Damage", "flat lightning"),
-    ("#% increased Attack Speed", "attack speed"),
-    (
-        "#% increased Elemental Damage with Attacks",
-        "elemental attack damage",
-    ),
-    ("#% increased Critical Hit Chance", "crit chance"),
-    ("#% increased Critical Damage Bonus", "crit damage"),
-    // Weapons: spells.
-    ("#% increased Spell Damage", "spell damage"),
-    ("#% increased Cast Speed", "cast speed"),
-    ("#% increased Fire Damage", "% fire"),
-    ("#% increased Cold Damage", "% cold"),
-    ("#% increased Lightning Damage", "% lightning"),
-    ("#% increased Chaos Damage", "% chaos"),
-    ("Gain #% of Damage as Extra Fire Damage", "extra fire"),
-    ("Gain #% of Damage as Extra Cold Damage", "extra cold"),
-    (
-        "Gain #% of Damage as Extra Lightning Damage",
-        "extra lightning",
-    ),
-    ("#% increased Critical Hit Chance for Spells", "spell crit"),
-    ("Minions deal #% increased Damage", "minion damage"),
-];
-
 /// Skill levels: every `# to Level of all ... Skills` stat is sought after.
 const LEVELS: &str = "# to Level of all ";
 /// This many levels is worth a search however it rolled.
@@ -120,40 +72,20 @@ const LEVELS_JACKPOT: f64 = 3.0;
 /// Boots' movement speed from which they are worth a search on it alone.
 const SPEED_JACKPOT: f64 = 30.0;
 
-/// How much of each resistance stat counts toward `RESIST_TOTAL`.
-const RESISTS: &[(&str, f64)] = &[
-    ("#% to Fire Resistance", 1.0),
-    ("#% to Cold Resistance", 1.0),
-    ("#% to Lightning Resistance", 1.0),
-    ("#% to Chaos Resistance", 1.0),
-    ("#% to Fire and Cold Resistances", 2.0),
-    ("#% to Fire and Lightning Resistances", 2.0),
-    ("#% to Cold and Lightning Resistances", 2.0),
-    ("#% to Fire and Chaos Resistances", 2.0),
-    ("#% to Cold and Chaos Resistances", 2.0),
-    ("#% to Lightning and Chaos Resistances", 2.0),
-    ("#% to all Elemental Resistances", 3.0),
-];
-
-/// The short name of a sought-after stat.
-fn sought(reference: &str) -> Option<String> {
-    if let Some(rest) = reference.strip_prefix(LEVELS) {
-        let what = rest
-            .strip_suffix("Skill Gems")
-            .or_else(|| rest.strip_suffix("Skills"))
-            .unwrap_or(rest)
-            .replace("# ", "");
-        let what = what.trim().to_lowercase();
-        return Some(if what.is_empty() {
-            "+levels of all skills".to_owned()
-        } else {
-            format!("+levels of {what} skills")
-        });
-    }
-    SOUGHT
-        .iter()
-        .find(|(r, _)| *r == reference)
-        .map(|(_, name)| (*name).to_owned())
+/// "+levels of projectile skills", for a skill-levels stat.
+fn levels_name(reference: &str) -> Option<String> {
+    let rest = reference.strip_prefix(LEVELS)?;
+    let what = rest
+        .strip_suffix("Skill Gems")
+        .or_else(|| rest.strip_suffix("Skills"))
+        .unwrap_or(rest)
+        .replace("# ", "");
+    let what = what.trim().to_lowercase();
+    Some(if what.is_empty() {
+        "+levels of all skills".to_owned()
+    } else {
+        format!("+levels of {what} skills")
+    })
 }
 
 /// Whether the first look applies: an identified rare piece of gear.
@@ -163,6 +95,11 @@ pub fn applies(item: &ParsedItem) -> bool {
         && category::trade_category(item).is_some_and(|c| {
             c.starts_with("weapon.") || c.starts_with("armour.") || c.starts_with("accessory.")
         })
+}
+
+/// "+95 to maximum Life (5.9)": a rated mod as the verdict names it.
+fn named(r: &quick::Rated) -> String {
+    format!("{} ({:.1})", r.name, r.worth)
 }
 
 /// The first look at a rare, or `None` when it doesn't apply or the copy
@@ -188,55 +125,30 @@ pub fn triage(item: &ParsedItem) -> Option<Triage> {
         return None;
     }
     let matched = matching::match_item(item);
-    let stats: Vec<&MatchedStat> = matched.stats.iter().filter(|s| rolled(s.kind)).collect();
+    let stats: Vec<_> = matched.stats.iter().filter(|s| rolled(s.kind)).collect();
 
-    // One entry per mod: its best sought-after line.
-    let mut good: Vec<(u32, String, usize)> = Vec::new();
+    // The mods the top-mods search would ask for, and their score.
+    let picked: Vec<quick::Rated> = quick::rated(item)
+        .into_iter()
+        .filter(|r| r.worth >= quick::FLOOR)
+        .take(quick::LIMIT)
+        .collect();
+    let score: f64 = picked.iter().map(|r| r.worth).sum();
+    let best = picked.first().map_or(0.0, |r| r.worth);
+    let reasons: Vec<String> = picked.iter().map(named).collect();
+
     let mut jackpot: Option<String> = None;
     for s in &stats {
-        let Some(name) = sought(&s.reference) else {
-            continue;
-        };
         let value = s.value.unwrap_or(0.0);
-        if s.reference.starts_with(LEVELS) && value >= LEVELS_JACKPOT {
+        if let Some(name) = levels_name(&s.reference)
+            && value >= LEVELS_JACKPOT
+        {
             jackpot.get_or_insert(format!("+{value} {}", name.trim_start_matches('+')));
         }
         if s.reference == "#% increased Movement Speed" && value >= SPEED_JACKPOT {
             jackpot.get_or_insert(format!("{value}% movement speed"));
         }
-        let Some(tier) = s.tier.filter(|t| *t <= GOOD_TIER) else {
-            continue;
-        };
-        if good.iter().any(|(_, _, i)| *i == s.mod_index) {
-            continue;
-        }
-        good.push((tier, name, s.mod_index));
     }
-    good.sort_by_key(|(t, _, _)| *t);
-    let resists: f64 = stats
-        .iter()
-        .filter_map(|s| {
-            let (_, times) = RESISTS.iter().find(|(r, _)| *r == s.reference)?;
-            Some(s.value.unwrap_or(0.0) * times)
-        })
-        .sum();
-    // Resistances already counted as good mods count again only as a total.
-    let resisted = resists >= RESIST_TOTAL;
-
-    let named: Vec<String> = good.iter().map(|(t, n, _)| format!("T{t} {n}")).collect();
-    let mut reasons = named.clone();
-    if resisted {
-        reasons.push(format!("{resists:.0}% total resistances"));
-    }
-    let count = good.len() + usize::from(resisted);
-    let top = good.iter().any(|(t, _, _)| *t == 1);
-
-    let boots = category::trade_category(item) == Some("armour.boots");
-    let speed = stats
-        .iter()
-        .filter(|s| s.reference == "#% increased Movement Speed")
-        .filter_map(|s| s.value)
-        .fold(0.0, f64::max);
     if let Some(j) = jackpot {
         let mut why = vec![j];
         why.extend(reasons.into_iter().take(3));
@@ -245,7 +157,16 @@ pub fn triage(item: &ParsedItem) -> Option<Triage> {
             why: why.join(", "),
         });
     }
-    if boots && speed < BOOTS_SPEED && count < 3 {
+
+    let boots = category::trade_category(item) == Some("armour.boots");
+    let speed = stats
+        .iter()
+        .filter(|s| s.reference == "#% increased Movement Speed")
+        .filter_map(|s| s.value)
+        .fold(0.0, f64::max);
+    // A boot's other mods rarely make up for being slow (three strong ones
+    // still might).
+    if boots && speed < BOOTS_SPEED && picked.len() < 3 {
         return Some(Triage {
             call: Call::Trash,
             why: if speed > 0.0 {
@@ -255,17 +176,21 @@ pub fn triage(item: &ParsedItem) -> Option<Triage> {
             },
         });
     }
-    if top || count >= GOOD_NEEDED {
+    if best >= STRONG || score >= SCORE {
         return Some(Triage {
             call: Call::Search,
-            why: reasons.into_iter().take(4).collect::<Vec<_>>().join(", "),
+            why: reasons.join(", "),
         });
     }
     Some(Triage {
         call: Call::Trash,
-        why: match reasons.first() {
-            Some(one) => format!("only {one} is sought after"),
-            None => format!("no sought-after mod in its top {GOOD_TIER} tiers"),
+        why: if reasons.is_empty() {
+            format!("no mod rated {:.1} or more", quick::FLOOR)
+        } else {
+            format!(
+                "rated {score:.1}, under the {SCORE:.0} a search needs: {}",
+                reasons.join(", ")
+            )
         },
     })
 }
@@ -284,23 +209,6 @@ mod tests {
             "Item Class: {class}\nRarity: Rare\nDoom Grasp\n{base}\n--------\nItem Level: 82\n--------\n{mods}"
         );
         crate::parse(&text).unwrap()
-    }
-
-    #[test]
-    fn every_sought_template_is_a_stat_ee2_knows() {
-        let index = crate::stats::index();
-        for (reference, _) in SOUGHT {
-            assert!(
-                index.has_reference(reference),
-                "{reference:?} isn't in stats.ndjson"
-            );
-        }
-        for (reference, _) in RESISTS {
-            assert!(
-                index.has_reference(reference),
-                "{reference:?} isn't in stats.ndjson"
-            );
-        }
     }
 
     #[test]
@@ -323,6 +231,15 @@ mod tests {
         }
     }
 
+    /// Ches's example: its T1 life is rated 6.5 on its own, which is a
+    /// search; the verdict names what the top-mods search will ask for.
+    #[test]
+    fn the_verdict_names_the_rated_mods_the_search_uses() {
+        let t = triage(&fixture("rare_blood_mantle_cuirass.txt")).unwrap();
+        assert_eq!(t.call, Call::Search);
+        assert_eq!(t.why, "+241 total maximum Life (6.5), defence mods (3.5)");
+    }
+
     #[test]
     fn two_good_mods_are_worth_a_search_and_one_is_not() {
         let one = rare(
@@ -333,7 +250,10 @@ mod tests {
         );
         let t = triage(&one).unwrap();
         assert_eq!(t.call, Call::Trash);
-        assert_eq!(t.why, "only T2 life is sought after");
+        assert_eq!(
+            t.why,
+            "rated 6.4, under the 10 a search needs: +125 total maximum Life (6.4)"
+        );
 
         let two = rare(
             "Rings",
@@ -343,7 +263,10 @@ mod tests {
         );
         let t = triage(&two).unwrap();
         assert_eq!(t.call, Call::Search);
-        assert_eq!(t.why, "T2 life, T3 fire res");
+        assert_eq!(
+            t.why,
+            "+95 total maximum Life (5.8), +36% total Elemental Resistance (4.4)"
+        );
     }
 
     #[test]
@@ -355,7 +278,7 @@ mod tests {
         );
         let t = triage(&item).unwrap();
         assert_eq!(t.call, Call::Search);
-        assert_eq!(t.why, "T1 life");
+        assert_eq!(t.why, "+180 total maximum Life (6.5)");
     }
 
     #[test]
@@ -370,7 +293,10 @@ mod tests {
         );
         let t = triage(&item).unwrap();
         assert_eq!(t.call, Call::Search, "{t:?}");
-        assert_eq!(t.why, "T3 life, 87% total resistances");
+        assert_eq!(
+            t.why,
+            "+87% total Elemental Resistance (5.3), +80 total maximum Life (5.2)"
+        );
     }
 
     #[test]
@@ -392,7 +318,10 @@ mod tests {
         );
         let t = triage(&fast).unwrap();
         assert_eq!(t.call, Call::Search);
-        assert_eq!(t.why, "30% movement speed, T2 movement speed");
+        assert_eq!(
+            t.why,
+            "30% movement speed, 30% increased Movement Speed (9.0)"
+        );
     }
 
     #[test]
