@@ -27,6 +27,9 @@ input_file: fixtures/items/ee2_rare_item.txt
       },
       "equipment_filters": {
         "filters": {
+          "pdps": {
+            "min": 62
+          },
           "edps": {
             "min": 92
           }

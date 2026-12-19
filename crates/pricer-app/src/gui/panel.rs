@@ -1953,7 +1953,9 @@ fn min_filter(ui: &mut Ui, label: &str, filter: &mut Option<MinFilter>) {
 
 /// The filters, each with a checkbox and its bounds to edit.
 fn stats(ui: &mut Ui, plan: &mut QueryPlan, icons: &mut Icons) {
-    if let Some(dps) = &mut plan.dps {
+    // Physical and elemental DPS each get a row: a hybrid weapon's top-mods
+    // search turns both on (`pricer_core::quick`).
+    for dps in &mut plan.dps {
         ui.horizontal(|ui| {
             let name = match dps.kind {
                 pricer_core::query::DpsKind::Pdps => "Physical DPS",
@@ -2065,7 +2067,7 @@ fn top_mods_line(ui: &mut Ui, plan: &QueryPlan) {
                 ui.label(RichText::new("·").small().color(MUTED));
             }
         };
-        if let Some(d) = plan.dps.filter(|d| d.enabled) {
+        for d in plan.dps.iter().filter(|d| d.enabled) {
             sep(ui);
             let name = match d.kind {
                 pricer_core::query::DpsKind::Pdps => "Physical DPS",

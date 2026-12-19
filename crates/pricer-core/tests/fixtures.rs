@@ -229,7 +229,7 @@ fn every_item_falls_inside_its_own_search() {
                     s.max
                 );
             }
-            if let Some(dps) = plan.dps {
+            for dps in &plan.dps {
                 assert!(dps.min <= dps.value, "{name}: dps");
             }
         }
