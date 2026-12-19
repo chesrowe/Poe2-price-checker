@@ -501,8 +501,9 @@ impl Pricer {
     }
 
     /// poe.ninja's price of every unique that can be worn (weapons,
-    /// armour, jewellery), and of every rune, soul core and idol, in the
-    /// display currency, for the build optimizer: seven overviews at most
+    /// armour, jewellery), and of every rune, soul core, idol and Distilled
+    /// Emotion, in the
+    /// display currency, for the build optimizer: eight overviews at most
     /// (each kept an hour).
     pub async fn unique_prices(&self) -> Result<pricer_core::optimize::UniquePrices, NetError> {
         let league = self.league().await?;
@@ -519,12 +520,15 @@ impl Pricer {
             rates.as_ref(),
             &self.config.display_currency,
         );
-        // The socketables too: the optimizer counts a rune, soul core or
-        // idol it puts in a slot against the slot's budget. Not needed for
+        // The socketables and emotions too: the optimizer counts a rune,
+        // soul core or idol it puts in a slot, and an anoint's emotions,
+        // against the slot's budget. Not needed for
         // the uniques' prices, so a category that fails is only missing
         // (its socketables untried under a budget), not an error. Each is
         // kept an hour, as any exchange overview (rule 6).
-        for kind in ["Runes", "SoulCores", "Idols"] {
+        // Delirium: the Distilled Emotions an anoint takes, counted against
+        // the amulet's budget the same way.
+        for kind in ["Runes", "SoulCores", "Idols", "Delirium"] {
             match self.ninja.exchange(&ninja_league, kind).await {
                 Ok(o) => prices.add_exchange(&o.value),
                 Err(e) => tracing::warn!(error = %e, kind, "no socketable prices"),
