@@ -178,6 +178,12 @@ pub struct Listing {
     /// How its rolls compare with the item's (set once the search is known).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub versus: Option<crate::versus::Versus>,
+    /// The trade site's listing it was made from: what "Travel to Hideout"
+    /// finds it by again ([`crate::hideout`]). Not written out: the summary's
+    /// JSON (snapshots, `check --json`) is what a person reads, and this is
+    /// the site's raw answer.
+    #[serde(skip)]
+    pub result: Option<Box<crate::trade::FetchResult>>,
 }
 
 impl Listing {
@@ -422,6 +428,7 @@ pub fn summarize(
                 details: r.item.details(),
                 left_out: None,
                 versus: None,
+                result: Some(Box::new(r.clone())),
             })
         })
         .collect();

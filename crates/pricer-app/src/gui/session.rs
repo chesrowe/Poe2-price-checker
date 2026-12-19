@@ -1,7 +1,8 @@
-//! The user's POESESSID for live search alerts, kept encrypted with
-//! Windows' DPAPI (`CryptProtectData`, tied to the Windows account) in its
-//! own file, never in the config, never logged. The user decided on
-//! 2026-12-12 to allow it (CLAUDE.md rule 7).
+//! The user's POESESSID for live search alerts and Travel to Hideout, kept
+//! encrypted with Windows' DPAPI (`CryptProtectData`, tied to the Windows
+//! account) in its own file, never in the config, never logged. The user
+//! decided on 2026-12-12 to allow it for live alerts, and on 2026-12-19 for
+//! Travel to Hideout (CLAUDE.md rule 7).
 
 use std::path::{Path, PathBuf};
 

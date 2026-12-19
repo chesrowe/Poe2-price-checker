@@ -39,6 +39,7 @@ mod skills;
 mod textures;
 mod title_bar;
 mod trader;
+mod travel;
 mod tree;
 pub(crate) mod win;
 mod worker;
@@ -359,8 +360,12 @@ struct App {
     /// The latest checks' items by check id, newest last: an answer is
     /// recorded in Recent checks even when its panel has closed.
     checked_items: CheckedItems,
-    /// The saved POESESSID, for live alerts (`session::load`).
+    /// The saved POESESSID, for live alerts and Travel to Hideout
+    /// (`session::load`).
     session: Option<pricer_net::live::Session>,
+    /// Every window's "Travel to Hideout" buttons (also kept in egui's
+    /// context, where the buttons find it: `travel::shared`).
+    travels: Arc<Mutex<travel::Travels>>,
     next_alert: u64,
     /// The menu button's window and drag.
     menu_button: Floating,
@@ -601,6 +606,7 @@ impl App {
             optimizer_window: Placed::default(),
             checked_items: CheckedItems::default(),
             session,
+            travels: travel::shared(&ctx),
             next_alert: 1,
             menu_button: Floating::default(),
             menu_open: false,
@@ -865,6 +871,33 @@ impl App {
         self.look_frames = None;
     }
 
+    /// Sends the "Travel to Hideout" presses made last frame, with the
+    /// saved session; tells the buttons whether there is one.
+    fn send_travels(&mut self) {
+        let presses = {
+            let mut travels = self
+                .travels
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            travels.session_saved = self.session.is_some();
+            travels.take_presses()
+        };
+        for press in presses {
+            match &self.session {
+                Some(session) => self.worker.travel(press, session.clone()),
+                // Forgotten between the press and now.
+                None => self
+                    .travels
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .answered(
+                        &press.result.id,
+                        Err("paste your POESESSID in Settings first".into()),
+                    ),
+            }
+        }
+    }
+
     fn handle(&mut self, message: ToUi) {
         match message {
             ToUi::Started { id, item, anchor } => {
@@ -1058,6 +1091,8 @@ impl App {
                     settings.update_note = Some((format!("Couldn't update: {e}"), None));
                 }
             }
+            // Taken before `handle` (see `ui`).
+            ToUi::Travel { .. } => {}
             ToUi::Live { alert, run, event } => {
                 if let Some(a) = self.market.live.iter_mut().find(|a| a.id == alert) {
                     a.heard(run, event);
@@ -2220,8 +2255,18 @@ impl eframe::App for App {
                 let config = self.config();
                 self.import_if_due(&ctx, &config);
             }
+            // A press's answer goes to the shared buttons' state, which
+            // `handle` doesn't hold.
+            if let ToUi::Travel { id, result } = message {
+                self.travels
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .answered(&id, result);
+                continue;
+            }
             self.handle(message);
         }
+        self.send_travels();
         // A build just imported: the open panel compares with it again.
         if self.importer.poll()
             && let Some(open) = self.open.as_mut()

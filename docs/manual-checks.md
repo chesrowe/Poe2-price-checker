@@ -199,6 +199,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       the browser, run the live test (and
       `which_handshake_the_live_socket_takes`, which tries those variants).
       A refused handshake now shows the site's own words when it gives any.
+- [ ] Travel to Hideout, in game, with the POESESSID saved in Settings:
+      "Travel" by an instant-buyout listing in a price check, in the
+      Trader's picked listing and by a bought rare in the build optimizer's
+      results takes the character to the seller's hideout. Automated
+      against the stand-in only (`scripts/harness/travel_to_hideout.json`,
+      `travel_needs_session.json`, the wiremock tests in
+      `pricer-net/tests/trade.rs`): what the real site answers to the
+      press (`{"success": true}`, and when it asks "Teleport anyway?") is
+      taken from other tools that press it, not yet seen by this app. Also
+      check: a listing sold meanwhile says "no longer has this listing";
+      a logged-out session says to paste a new POESESSID.
+      Not automated: needs the game running and a person.
 - [ ] Live alerts on a second PC (the user had trouble on 2026-12-14; what
       happened not yet known). Since then: the socket tries the site's IPv6
       and IPv4 addresses together (it tried them one at a time, so a hung

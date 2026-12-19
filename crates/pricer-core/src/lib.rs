@@ -22,6 +22,7 @@ pub mod find;
 pub mod free_search;
 pub mod game_data;
 pub mod gems;
+pub mod hideout;
 pub mod history;
 pub mod inventory;
 pub mod item;

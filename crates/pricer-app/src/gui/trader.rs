@@ -1460,7 +1460,8 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
     ui.horizontal(|ui| {
         let mut choice = picked;
         let shown = listing_text(&r.found[picked]);
-        let width = ui.available_width() - 130.0;
+        // Room for the score, "Open" and "Travel" beside the list.
+        let width = ui.available_width() - 190.0;
         super::dropdown::combo(
             ui,
             ("trader-row", &r.slot),
@@ -1487,7 +1488,11 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
         if open.clicked() {
             click = Some(RowClick::OpenListing(choice));
         }
+        // Ches's ask (2026-12-19): buy what the Trader found without
+        // going to the trade site's page for it.
+        super::travel::button(ui, &r.found[choice].result);
     });
+    super::travel::note(ui, [r.found[picked].result.id.as_str()]);
     if r.opening {
         ui.label(RichText::new("Finding the listing on the trade site...").color(MUTED));
     }
