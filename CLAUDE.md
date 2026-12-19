@@ -111,6 +111,8 @@ crates/
     pob_copy.rs                        the app's own PoB copy: PoB's manifest.xml, files kept,
                                        an update's plan, State (in use, previous, held back)
     optimize.rs                        the build optimizer: what's asked, its answer, its numbers
+    long_search.rs                     the long search's state: best ten finds, the tally of
+                                       new bests, workers' cursors (resume)
     rotation.rs                        the skill rotation: steps, PoB's numbers per step,
                                        played out over time (cooldowns, poison limit, Necrotic)
     trader.rs                          PoB's "Trade for these items": listings as PoB text,
@@ -170,6 +172,9 @@ crates/
                                        once PoB reads them (`pob_patches_off`)
     trader.rs                          `trader`: the Trader from the command line
     optimize.rs                        `optimize`: the build optimizer from the command line
+    long_search.rs                     `optimize --long`: the long search (workers at low
+                                       priority, paused while the game is in front, kept
+                                       in cache pob-calc/long/), `--status`, `--stop`
     rotation.rs                        `rotation`: the skill rotation from the command line;
                                        each build's rotation kept (cache pob-calc/rotations.json)
     paths.rs, config_file.rs           where files live; config load/save
@@ -182,7 +187,8 @@ crates/
                                        the passive tree window (a painted canvas); build.rs:
                                        the Build window (notes, build code, share);
                                        optimizer.rs: the build optimizer (its search on
-                                       a helper of its own: pob_calc::OptimizeRun);
+                                       a helper of its own: pob_calc::OptimizeRun;
+                                       optimizer_long.rs: its Long search tab);
                                        rotation.rs: the Skill rotation window;
                                        dropdown.rs: long drop-down lists with a search box;
                                        menu.rs: the floating

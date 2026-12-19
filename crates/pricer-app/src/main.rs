@@ -14,6 +14,7 @@ mod gui;
 mod icons;
 mod log_capture;
 mod logging;
+mod long_search;
 mod optimize;
 mod passives;
 mod paths;
@@ -492,6 +493,37 @@ enum Command {
         /// Print the answer as JSON.
         #[arg(long)]
         json: bool,
+        /// The long search: the optimizer's answer first, then every
+        /// combination of unique jewelry, every two and three uniques in
+        /// different slots, then exploring at random, for as long as it's
+        /// let run (rares crafted, never bought). Below normal priority,
+        /// paused while the game is in front; kept on disk and resumed
+        /// where it was when started again with the same set-up.
+        #[arg(long)]
+        long: bool,
+        /// With --long: helpers searching at once (default: half the
+        /// cores, at most 4).
+        #[arg(long, requires = "long")]
+        workers: Option<u32>,
+        /// With --long: stop after this many hours (default: when asked).
+        #[arg(long, requires = "long")]
+        hours: Option<f64>,
+        /// With --long: start again, forgetting what was found.
+        #[arg(long, requires = "long")]
+        fresh: bool,
+        /// With --long: don't pause while the game is in front.
+        #[arg(long, requires = "long")]
+        no_pause: bool,
+        /// With --long: print where every long search is, and stop.
+        #[arg(long, requires = "long")]
+        status: bool,
+        /// With --long: ask every long search running to stop.
+        #[arg(long, requires = "long")]
+        stop: bool,
+        /// The optimizer window's set-up (JSON), instead of these options
+        /// (the window starts long searches this way).
+        #[arg(long, value_name = "PATH")]
+        ask_file: Option<PathBuf>,
     },
     /// The skill rotation's damage: Path of Building works out each step's
     /// skill under the step's own settings (Ambushing, the enemy Poisoned),
@@ -950,7 +982,23 @@ fn run(cli: Cli) -> Result<ExitCode> {
             always,
             find_passive,
             json,
+            long,
+            workers,
+            hours,
+            fresh,
+            no_pause,
+            status,
+            stop,
+            ask_file,
         }) => {
+            if long && status {
+                long_search::status(&paths.cache_dir);
+                return Ok(ExitCode::SUCCESS);
+            }
+            if long && stop {
+                long_search::stop_all(&paths.cache_dir)?;
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut config = load_config(&config_path)?.config;
             if let Some(skill) = skill {
                 config.pob_skill = skill;
@@ -985,7 +1033,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 skip_slots: skip_slot,
                 ..Default::default()
             };
-            optimize::run(optimize::Request {
+            let request = optimize::Request {
                 config,
                 cache_dir: paths.cache_dir.clone(),
                 file,
@@ -996,8 +1044,22 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 find_passive,
                 rotation,
                 pack,
+                ask_file,
                 json,
-            })?;
+            };
+            if long {
+                long_search::run(
+                    request,
+                    long_search::LongRun {
+                        workers,
+                        hours,
+                        fresh,
+                        pause: !no_pause,
+                    },
+                )?;
+            } else {
+                optimize::run(request)?;
+            }
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Rotation {

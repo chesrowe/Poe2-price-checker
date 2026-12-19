@@ -1111,6 +1111,31 @@ without its own);
 ids (small passives share names: give those by id), and `--prices
 <file>` / `--save-prices <file>` take poe.ninja's prices from or to a file.
 
+**Long search (leave it running for days):** the optimizer takes one
+change at a time, the one that gains most on its own, so it never finds
+two items that only pay off together. The "Long search" tab of the
+optimizer's window starts a search that does, with the set-up of the
+"Optimize build" tab (goal, the skill rotation included, slots and their
+budgets, what may change): the optimizer's own answer first, then every
+combination of unique rings, amulet and belt, every two and every three
+uniques in different slots, then it explores at random (simulated
+annealing) for as long as it's left. Each combination is tried with the
+gems, passives and runes searched again around it, and the best ones with
+crafted rares in the other slots (the ideal rare for those uniques; it
+never buys). It runs as its own program in the background, below normal
+priority, pauses while the game is in front, and goes on from where it
+was when started again (Continue), even after a restart. The tab shows it
+any time: running or not, time searched, what each worker is on, the best
+ten builds found (each against the optimizer's own answer, with "Put in
+plan" to try it and "Show on tree"; the search goes on meanwhile), and
+the tally of each find that beat the best before it. A change to the
+build (a save) has the finds tried again on it when it next starts.
+From the command line: `poe2-pricer optimize --long` (the same options as
+`optimize`; `--workers N`, `--hours H`, `--fresh` to forget what was
+found, `--no-pause`), `poe2-pricer optimize --long --status` and
+`poe2-pricer optimize --long --stop`. It's kept in
+`<cache>/pob-calc/long/`.
+
 **Next passives (where to put your passive points):** beside the passive
 tree (untick "Next passives" to hide it), the passives your Path of Building build's tree can reach within a
 few points (5 by default), ranked by what Path of Building's own
@@ -1317,6 +1342,8 @@ poe2-pricer optimize --goal PoisonDPS --respec 5  # the build optimizer: PoB's b
 poe2-pricer optimize --goal rotation              # ... for the skill rotation's DPS (--rotation <name> for another)
 poe2-pricer optimize --budget 50 --always "Silent Steps"  # up to 50 ex a slot; a passive always had
 poe2-pricer optimize --slot-budget "Gloves=20" --skip-slot "Ring 2"  # a slot's own budget; a slot left alone
+poe2-pricer optimize --goal PoisonDPS --long     # the long search: runs until stopped, resumes where it was
+poe2-pricer optimize --long --status             # where every long search is, its best finds and tally
 poe2-pricer pob-update                  # fetch and check the newest PoB for the app's own copy (--back)
 poe2-pricer trader --slot Helmet --search  # PoB's "Trade for these items" for a slot (Windows)
 poe2-pricer preview --file item.txt --out panel.png   # the overlay's panel as a picture (Windows)

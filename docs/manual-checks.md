@@ -1236,6 +1236,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       keeps the best so far. "Put in plan", then the Character window shows
       the same Poison DPS the optimizer said. The game stays smooth while
       it runs (it uses one core).
+- [ ] (Harness, `optimizer_long`) The Long search tab starts a long search
+      with the set-up, shows it running, the optimizer's own answer and
+      the best builds found; "Put in plan" puts a find in while it keeps
+      running; Stop stops it and Continue is offered. Needs PoB.
+- [ ] On your own character: start a long search for Poison DPS over your
+      skill rotation, play: the game stays smooth (it pauses while the
+      game is in front), and the tab says "Paused" then "Running" when you
+      alt-tab out. Leave it overnight: the tab shows hours searched, finds
+      above the optimizer's own answer, and the tally. Restart the PC,
+      Continue: it goes on with the same stage and counts.
+- [ ] On your own character: a long search's find put in the plan shows,
+      in the Character window, the number the tab said for it.
 - [ ] (Harness, `optimizer_always`) A notable found by its words goes on
       "Passives to always have", the search takes it first, and × takes it
       off. Needs PoB.

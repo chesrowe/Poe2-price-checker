@@ -38,7 +38,7 @@ mod textures;
 mod title_bar;
 mod trader;
 mod tree;
-mod win;
+pub(crate) mod win;
 mod worker;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -3406,6 +3406,24 @@ impl App {
                 (_, Some(_)) => {}
             }
         }
+        // A long search asked for in the window: its own headless process
+        // (it runs for days, so it mustn't end with the overlay).
+        if let Some(mut ask) = self.optimizer.long.take_start() {
+            if ask.currency.is_empty() {
+                ask.currency = config.display_currency.clone();
+            }
+            match self.pob.path().map(std::path::Path::to_owned) {
+                Some(build) => {
+                    if let Err(e) = start_long_search(&self.paths, &build, &ask) {
+                        self.optimizer.long.problem =
+                            Some(format!("The long search didn't start: {e:#}"));
+                    }
+                }
+                None => {
+                    self.optimizer.long.problem = Some("No Path of Building build".into());
+                }
+            }
+        }
         if let Some(preview) = self.optimizer.take_show_tree() {
             self.pob_tree.preview = Some(preview);
             self.pob_tree.open = true;
@@ -3439,6 +3457,9 @@ impl App {
         }
         self.optimizer
             .set_store(self.paths.cache_dir.join("pob-calc").join("optimizer.json"));
+        if self.optimizer.long.cache_dir.is_none() {
+            self.optimizer.long.cache_dir = Some(self.paths.cache_dir.clone());
+        }
         for ask in self.calcs.take_edits() {
             if !self.ask_plan(calcs::CALCS, ask) {
                 self.calcs.problem = Some("no Path of Building build".into());
@@ -5059,6 +5080,50 @@ fn restart_waits_for(
     ]
     .into_iter()
     .find_map(|(busy, what)| busy.then_some(what))
+}
+
+/// Starts `poe2-pricer optimize --long` on `build` with the window's
+/// set-up `ask` (written beside the long search's state for the program
+/// to read), headless and detached from the overlay: closing the overlay,
+/// or an update restarting it, doesn't end it. Its output goes to a log
+/// file beside its state.
+fn start_long_search(
+    paths: &crate::paths::Paths,
+    build: &std::path::Path,
+    ask: &pricer_core::optimize::OptimizeRequest,
+) -> anyhow::Result<()> {
+    use anyhow::Context;
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+    let state = crate::long_search::state_path(&paths.cache_dir, build, &ask.goal);
+    let dir = state.parent().context("no folder for the long search")?;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let ask_file = state.with_extension("ask.json");
+    std::fs::write(&ask_file, serde_json::to_string_pretty(ask)?)
+        .with_context(|| format!("writing {}", ask_file.display()))?;
+    let log = std::fs::File::create(state.with_extension("log"))
+        .context("creating the long search's log")?;
+    let exe = std::env::current_exe().context("finding poe2-pricer")?;
+    std::process::Command::new(exe)
+        .arg("--config")
+        .arg(&paths.config_file)
+        .arg("--cache-dir")
+        .arg(&paths.cache_dir)
+        .arg("optimize")
+        .arg("--file")
+        .arg(build)
+        .arg("--long")
+        .arg("--ask-file")
+        .arg(&ask_file)
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | BELOW_NORMAL_PRIORITY_CLASS)
+        .spawn()
+        .context("starting poe2-pricer optimize --long")?;
+    Ok(())
 }
 
 #[cfg(test)]

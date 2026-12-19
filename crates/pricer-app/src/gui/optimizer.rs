@@ -52,6 +52,9 @@ use serde_json::{Value, json};
 
 use super::craft::stable;
 
+#[path = "optimizer_long.rs"]
+pub mod long;
+
 use super::panel::{BAD, MUTED, PRICE, RISING};
 use crate::pob_calc::{OptimizeEvent, TraderAnswer, TraderAsk};
 
@@ -138,6 +141,8 @@ pub enum Page {
     Improve,
     /// Support gems for one skill, ranked (`super::gems`).
     Supports,
+    /// The long search's finds and where it's at (`long`).
+    Long,
 }
 
 impl Page {
@@ -145,6 +150,7 @@ impl Page {
         match self {
             Page::Improve => "Optimize build",
             Page::Supports => "Support gems",
+            Page::Long => "Long search",
         }
     }
 
@@ -152,6 +158,7 @@ impl Page {
         match self {
             Page::Improve => "improve",
             Page::Supports => "supports",
+            Page::Long => "long",
         }
     }
 }
@@ -274,6 +281,8 @@ pub struct Optimizer {
     /// change behind its back. 0 so a later change of the rotation's pack
     /// still shows here until this one is set.
     pack: u32,
+    /// The Long search tab's state.
+    pub long: long::LongPage,
 }
 
 /// A rare to look for on the trade site: the game's text for one like it
@@ -346,6 +355,7 @@ impl Optimizer {
             plan_done: None,
             rotation: None,
             pack: 0,
+            long: long::LongPage::default(),
         }
     }
 
@@ -782,6 +792,7 @@ impl Optimizer {
         let mut v = json!({
             "open": self.open,
             "page": self.page.word(),
+            "long": self.long.state(),
             "asking": self.asking.is_some(),
             "problem": self.problem,
             "goal": self.ask.goal,
@@ -2747,7 +2758,7 @@ fn rare_card(ui: &mut Ui, o: &mut Optimizer, rare: &pricer_core::optimize::Rare)
 /// The tab strip at the window's top.
 fn page_tabs(ui: &mut Ui, o: &mut Optimizer) {
     ui.horizontal(|ui| {
-        for page in [Page::Improve, Page::Supports] {
+        for page in [Page::Improve, Page::Supports, Page::Long] {
             let mut text = RichText::new(page.label()).strong();
             if page == Page::Improve && o.running() && o.page != page {
                 // A search goes on while the other tab shows: say so on
@@ -2799,6 +2810,10 @@ pub fn contents(ui: &mut Ui, o: &mut Optimizer, g: &mut super::gems::Gems, heigh
     page_tabs(ui, o);
     if o.page == Page::Supports {
         supports_page(ui, o, g, height);
+        return;
+    }
+    if o.page == Page::Long {
+        long::page(ui, o, height);
         return;
     }
     if let Some(problem) = &o.problem {
