@@ -892,26 +892,28 @@ pub fn score(outcomes: &[Outcome], pick: impl Fn(&Outcome) -> Option<f64>) -> Sc
     }
 }
 
-/// The plain guess to beat: each item priced at the median ask of the
-/// other items of its category (its own seller's left out). A model that
-/// can't beat this tells nothing the category doesn't.
+/// The plain guess to beat: every item of a category priced at the
+/// category's median ask. A model that can't beat this tells nothing the
+/// category doesn't. (Not each item's others' median: leaving the item out
+/// lowers the guess for dear items and raises it for cheap ones, which
+/// orders them backwards and showed a rank of -0.87 on the first sample.
+/// One guess a category ranks nothing: 0.)
 pub fn baseline(outcomes: &[Outcome]) -> Vec<Outcome> {
-    let mut by_category: HashMap<&str, Vec<(f64, &str)>> = HashMap::new();
+    let mut by_category: HashMap<&str, Vec<f64>> = HashMap::new();
     for o in outcomes {
         by_category
             .entry(o.category.as_str())
             .or_default()
-            .push((o.ask, o.id.as_str()));
+            .push(o.ask);
     }
+    let guesses: HashMap<&str, f64> = by_category
+        .iter()
+        .map(|(c, asks)| (*c, median(asks)))
+        .collect();
     outcomes
         .iter()
         .map(|o| {
-            let others: Vec<f64> = by_category[o.category.as_str()]
-                .iter()
-                .filter(|(_, id)| *id != o.id)
-                .map(|(ask, _)| *ask)
-                .collect();
-            let guess = (!others.is_empty()).then(|| median(&others));
+            let guess = guesses.get(o.category.as_str()).copied();
             Outcome {
                 fair: guess,
                 fast: guess,

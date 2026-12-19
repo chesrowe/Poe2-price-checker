@@ -1416,6 +1416,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - Looks: the game's look at your scaling, item pictures, sharp icons,
   the tall panel growing near the screen's edge.
 - The crafting simulator against Craft of Exile's own (its chances).
+- The backtest (`backtest run`) on a fresh sample, after any change to
+  the ratings, the search or the estimate: the scores should not get
+  worse. First sample (2026-12-19, 180 two-handed swords, 180 daggers):
+  top mods 85% priced, rank 0.34, bias -1.00; all mods 24%, rank -0.02.
 - Judgement: prices and the estimate, the filler and waystone lists,
   thresholds, good bases, drivers, better/worse marks, confidence.
 - The tray menu (Settings, Reload data, Quit, Check for updates).
