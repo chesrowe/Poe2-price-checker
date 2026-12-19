@@ -90,6 +90,8 @@ crates/
     base.rs                            good-base detection for normal/magic items
     trade.rs, ninja.rs                 the two sites' JSON, read leniently
     route.rs                           poe.ninja exchange / unique / trade search
+    free_search.rs                     a trade search by hand (`trade-search`): flags and
+                                       a raw query -> the site's JSON; stats by their words
     sheet.rs                           the Character and Calcs windows: PoB's sidebar lines,
                                        its Calcs tab, breakdowns, its colour codes
     pob_config.rs                      the Configuration window: PoB's options as it shows them
@@ -195,6 +197,7 @@ crates/
                                        in cache pob-calc/long/), `--status`, `--stop`
     rotation.rs                        `rotation`: the skill rotation from the command line;
                                        each build's rotation kept (cache pob-calc/rotations.json)
+    trade_search.rs                    `trade-search`: a quick trade search by hand, for agents
     compare.rs                         `compare`: the build and named variants (pob-edit changes,
                                        own rotation) side by side, on a scratch copy; for agents
     paths.rs, config_file.rs           where files live; config load/save
