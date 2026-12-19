@@ -1175,6 +1175,10 @@ impl Harness {
             serde_json::to_vec_pretty(&state(app)).unwrap_or_default(),
         );
         *self.outcome.lock().unwrap() = Some(Err(format!("step {}: {why}", self.i)));
+        // A long search the script started is its own process: left
+        // running, it held harness_mock.py's run for good (found on Ches's
+        // PC). Only those this run started are stopped, never the user's.
+        super::stop_long_searches_started();
         // One last picture, then close.
         self.request_shot(ctx, self.out_dir.join("failed.png"));
         self.done = true;
@@ -1230,6 +1234,7 @@ impl Harness {
             return;
         }
         let Some(step) = self.steps.get(self.i).cloned() else {
+            super::stop_long_searches_started();
             *self.outcome.lock().unwrap() = Some(Ok(()));
             self.done = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

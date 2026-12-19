@@ -26,7 +26,7 @@ This spec is written for a coding agent. It fixes the architecture, data sources
 
 These rules are non-negotiable.
 
-1. **One keypress, one game action.** A hotkey press may send exactly one in-game action: the game's own copy-item shortcut (Ctrl+Alt+C). Never move the mouse, click, send more than one game command per press, or loop/repeat inputs.
+1. **One keypress, one game action.** A hotkey press may send exactly one in-game action: the game's own copy-item shortcut (Ctrl+Alt+C). Never move the mouse, click, send more than one game command per press, or loop/repeat inputs. One exception (the user's choice, 2026-12-19): the loot filter's optional in-game reload pastes `/reloaditemfilter` into the chat once per newly written filter, right after a loading screen, with the game in front.
 2. **No client access.** Never read or write game memory, inject code, hook DirectX, or modify game files. Game files may be read (e.g. for icons): the user decided this on 2026-12-11 and confirmed it on 2026-12-13 for this personal-use, undistributed app, knowing GGG's developer docs ban tools that "interact with the game or game files". Item data still comes only from the clipboard, and prices only over HTTPS.
 3. **Only foreground PoE2.** Send the copy keystroke only when the foreground window's title is exactly `Path of Exile 2` (configurable).
 4. **Respect server rate limits.** Parse GGG's `X-Rate-Limit-*` headers on every trade response and never send a request the current state forbids. On HTTP 429, stop all trade requests until `Retry-After` expires. Never retry in a loop.

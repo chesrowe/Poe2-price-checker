@@ -1,0 +1,552 @@
+//! The optimizer window's "Long search" tab: where the long search
+//! (`poe2-pricer optimize --long`, crate::long_search) is at, read from
+//! its file every few seconds, and its finds to try (Ches, 2026-12-19: "am
+//! I going to be able to look at it any time and see where it's at, and
+//! then maybe try something out, but then make it continue?").
+//!
+//! Why it only reads a file and starts a program: the search runs for
+//! days, so it must not live in the overlay (closing the overlay, an
+//! update restarting it, must not end it). The window starts it as its own
+//! headless process with the window's set-up, writes its stop file to stop
+//! it, and shows what its file says. Putting a find in the plan is the
+//! plan's edits, as the search tab's "Put in plan": the search goes on
+//! meanwhile on its own copy of the build.
+//!
+//! A child module of the window's, so it reads the window's own state
+//! (the set-up, the plan's edits) as the window's own code does.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, RichText, Ui};
+use pricer_core::long_search::{Find, LongState, Status};
+use pricer_core::optimize::OptimizeRequest;
+
+use super::{
+    BAD, CARD_FILL, MUTED, ON_EDGE, ON_FILL, Optimizer, PRICE, RISING, card, edge, heading,
+};
+use crate::long_search::{ago, clock, stage_label};
+use crate::pob_calc::TraderAsk;
+
+/// How often the file is read again.
+const READ_EVERY: Duration = Duration::from_secs(3);
+
+/// What the tab keeps.
+#[derive(Default)]
+pub struct LongPage {
+    /// The app's cache folder (set by the app).
+    pub cache_dir: Option<PathBuf>,
+    /// The long searches of the build in use, newest heard from first.
+    states: Vec<(PathBuf, LongState)>,
+    /// The build's hash now (its file and plan), to tell finds of an older
+    /// build.
+    hash: Option<String>,
+    read_at: Option<Instant>,
+    read_for: Option<PathBuf>,
+    /// A long search to start, for the app (the window's set-up).
+    start: Option<OptimizeRequest>,
+    /// Why the last start or stop didn't happen.
+    pub problem: Option<String>,
+    /// Stop asked: the file says running until the workers' next tick.
+    stopping: Vec<PathBuf>,
+    /// What was put in the plan last, said once.
+    put_in: Option<String>,
+    /// The plan `put_in` speaks of has shown as unsaved since.
+    plan_seen: bool,
+}
+
+impl LongPage {
+    /// A long search to start (the app runs `optimize --long`).
+    pub fn take_start(&mut self) -> Option<OptimizeRequest> {
+        self.start.take()
+    }
+
+    /// Reads the files again when it's time (or the build changed).
+    fn refresh(&mut self, build: Option<&Path>) {
+        let due = self.read_at.is_none_or(|t| t.elapsed() >= READ_EVERY)
+            || self.read_for.as_deref() != build;
+        let Some(cache) = self.cache_dir.clone() else {
+            return;
+        };
+        if !due {
+            return;
+        }
+        self.read_at = Some(Instant::now());
+        self.read_for = build.map(Path::to_owned);
+        let Some(build) = build else {
+            self.states.clear();
+            self.hash = None;
+            return;
+        };
+        let name = build.display().to_string();
+        self.states = crate::long_search::states(&cache)
+            .into_iter()
+            .filter(|(_, s)| s.build == name)
+            .collect();
+        self.hash = crate::long_search::build_hash(&cache, build);
+        let now = crate::long_search::now();
+        let alive: Vec<PathBuf> = self
+            .states
+            .iter()
+            .filter(|(_, s)| s.alive(now))
+            .map(|(p, _)| p.clone())
+            .collect();
+        self.stopping.retain(|p| alive.contains(p));
+    }
+
+    /// What the harness's `state` step shows of the tab.
+    pub fn state(&self) -> serde_json::Value {
+        let now = crate::long_search::now();
+        serde_json::json!({
+            "searches": self.states.iter().map(|(_, s)| serde_json::json!({
+                "goal": s.goal_label,
+                "alive": s.alive(now),
+                "status": s.status,
+                "seconds": s.seconds,
+                "tried": s.tried(),
+                "best": s.best(),
+                "seed": s.seed.as_ref().map(|f| f.score),
+                "top": s.top.len(),
+                "tally": s.tally.len(),
+                "doing": s.workers.values().map(|w| w.doing().to_owned()).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "problem": self.problem,
+            "put_in": self.put_in,
+            // Searches asked to stop and not yet ended (their Stop greyed
+            // out): the harness sees its Stop click was taken.
+            "stopping": self.stopping.len(),
+        })
+    }
+}
+
+/// The tab.
+pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
+    o.long.refresh(o.build_now.as_deref());
+    // The file changes on its own: look again in a moment.
+    ui.ctx().request_repaint_after(READ_EVERY);
+    let unsaved = matches!(&o.facts, Some(Ok(f)) if f.edits.unsaved);
+    // "Find N is in your plan" says what to do next: once the plan is
+    // saved or dropped it's done with (it stayed on, seen on the PC).
+    // Cleared on the first look that finds no plan after one was seen
+    // (not before: the plan takes a moment to show as unsaved).
+    if o.long.put_in.is_some() {
+        if unsaved {
+            o.long.plan_seen = true;
+        } else if o.long.plan_seen {
+            o.long.put_in = None;
+            o.long.plan_seen = false;
+        }
+    }
+    if unsaved {
+        super::super::sheet::plan_buttons(
+            ui,
+            "Planned changes not saved; a long search works on the build as saved.",
+            &mut o.edits,
+        );
+    }
+    if let Some(e) = &o.long.problem {
+        ui.colored_label(BAD, e);
+    }
+    if let Some(e) = &o.failed {
+        ui.colored_label(BAD, format!("Path of Building couldn't: {e}"));
+    }
+    if let Some(done) = &o.long.put_in {
+        ui.label(RichText::new(done).color(RISING));
+    }
+    let now = crate::long_search::now();
+    let states = o.long.states.clone();
+    let goal_now = o.ask.goal.clone();
+    // The long search of the set-up as it is now (one per build and
+    // set-up: another budget is another search, kept beside).
+    let this_file = match (&o.long.cache_dir, &o.build_now) {
+        (Some(cache), Some(build)) => {
+            Some(crate::long_search::state_path(cache, build, &o.request()))
+        }
+        _ => None,
+    };
+    let has_goal = states.iter().any(|(p, _)| Some(p) == this_file.as_ref());
+    card(ui, CARD_FILL, edge(ui), |ui| {
+        heading(ui, "Long search");
+        ui.label(
+            "Runs for as long as you leave it: the optimizer's own answer first, then every \
+             combination of unique jewelry, every two and three uniques together, then it \
+             explores at random. Rares are crafted (the ideal rare for each combination). It \
+             runs in the background at low priority, pauses while the game is in front, and \
+             picks up where it was after a stop or a restart.",
+        );
+        let ready = matches!(&o.facts, Some(Ok(_))) && o.build_now.is_some();
+        let label = if has_goal {
+            "Continue this set-up's long search"
+        } else {
+            "Start a long search with this set-up"
+        };
+        let running_here = states
+            .iter()
+            .any(|(p, s)| Some(p) == this_file.as_ref() && s.alive(now));
+        ui.horizontal_wrapped(|ui| {
+            let can = ready && !unsaved && !running_here;
+            if ui
+                .add_enabled(can, egui::Button::new(RichText::new(label).strong()))
+                .on_hover_text(
+                    "The goal, what may change, the slots and their budgets as the \"Optimize \
+                     build\" tab has them. The same set-up as before goes on from where it was",
+                )
+                .on_disabled_hover_text(if unsaved {
+                    "Save or drop your plan first: the long search works on the build as saved"
+                } else if running_here {
+                    "It's running"
+                } else {
+                    "Once Path of Building has worked the build out"
+                })
+                .clicked()
+            {
+                o.long.problem = None;
+                o.long.start = Some(o.request());
+                o.long.read_at = None;
+            }
+            ui.label(
+                RichText::new(format!(
+                    "Goal: {}",
+                    match &o.facts {
+                        Some(Ok(f)) => super::goal_shown(o, f),
+                        _ => goal_now.clone(),
+                    }
+                ))
+                .small()
+                .color(MUTED),
+            );
+        });
+    });
+    if states.is_empty() {
+        ui.label(RichText::new("No long search of this build yet.").color(MUTED));
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("long-search")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for (file, state) in &states {
+                let this = Some(file) == this_file.as_ref();
+                search_card(ui, o, file, state, now, unsaved, this);
+                ui.add_space(6.0);
+            }
+        });
+}
+
+fn status_line(state: &LongState, now: u64, stopping: bool) -> (String, egui::Color32) {
+    if state.alive(now) {
+        if stopping {
+            return ("Stopping...".into(), PRICE);
+        }
+        return match state.status {
+            Status::Paused => ("Paused while the game is in front".into(), PRICE),
+            _ => ("Running".into(), RISING),
+        };
+    }
+    match state.status {
+        Status::Failed => (
+            format!("Failed: {}", state.error.as_deref().unwrap_or("an error")),
+            BAD,
+        ),
+        Status::Stopped => (format!("Stopped {}", ago(state.heartbeat, now)), MUTED),
+        // Running, as the file says, but not heard from: its program ended
+        // (closed, the PC restarted).
+        _ => (
+            format!("Not running (last heard {})", ago(state.heartbeat, now)),
+            MUTED,
+        ),
+    }
+}
+
+fn search_card(
+    ui: &mut Ui,
+    o: &mut Optimizer,
+    file: &Path,
+    state: &LongState,
+    now: u64,
+    unsaved: bool,
+    this_setup: bool,
+) {
+    let alive = state.alive(now);
+    let stopping = o.long.stopping.iter().any(|p| p == file);
+    let older_build = o
+        .long
+        .hash
+        .as_deref()
+        .is_some_and(|h| h != state.build_hash);
+    let (fill, line) = if alive {
+        (ON_FILL, ON_EDGE)
+    } else {
+        (CARD_FILL, edge(ui))
+    };
+    card(ui, fill, line, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            if alive && !stopping {
+                ui.spinner();
+            }
+            ui.label(RichText::new(&state.goal_label).strong());
+            let (text, colour) = status_line(state, now, stopping);
+            ui.label(RichText::new(text).color(colour));
+            if alive {
+                if ui
+                    .add_enabled(!stopping, egui::Button::new("Stop"))
+                    .on_hover_text(
+                        "It keeps what it found, and goes on from here when started again",
+                    )
+                    .clicked()
+                {
+                    match crate::long_search::ask_stop(file) {
+                        Ok(()) => o.long.stopping.push(file.to_owned()),
+                        Err(e) => o.long.problem = Some(format!("couldn't ask it to stop: {e:#}")),
+                    }
+                }
+            } else if ui
+                .add_enabled(
+                    !unsaved,
+                    egui::Button::new(RichText::new("Continue").strong()),
+                )
+                .on_hover_text("Start it again with its own set-up, from where it was")
+                .on_disabled_hover_text(
+                    "Save or drop your plan first: the long search works on the build as saved",
+                )
+                .clicked()
+            {
+                o.long.problem = None;
+                o.long.start = Some(state.ask.clone());
+                o.long.read_at = None;
+            }
+        });
+        ui.label(
+            RichText::new(setup_line(&state.ask, this_setup))
+                .small()
+                .color(MUTED),
+        );
+        ui.label(
+            RichText::new(format!(
+                "Searched {} · {} calculations · started {}",
+                clock(state.seconds as u64),
+                pricer_core::pob::thousands(state.tried() as f64),
+                ago(state.started, now)
+            ))
+            .small()
+            .color(MUTED),
+        );
+        if alive {
+            for (w, s) in &state.workers {
+                let progress = s
+                    .progress()
+                    .map(|(done, total)| {
+                        format!(
+                            ": {} of {}",
+                            pricer_core::pob::thousands(done as f64),
+                            pricer_core::pob::thousands(total as f64)
+                        )
+                    })
+                    .unwrap_or_default();
+                ui.label(
+                    RichText::new(format!(
+                        "Worker {}: {}{progress}",
+                        w + 1,
+                        stage_label(s.doing())
+                    ))
+                    .small()
+                    .color(MUTED),
+                );
+            }
+        }
+        if older_build {
+            // A running search follows the build by itself (once it's
+            // stayed the same a while: see long_search::SETTLE); a stopped
+            // one moves to it when continued.
+            ui.colored_label(
+                BAD,
+                if alive {
+                    "The build changed since these were found: the search moves to it by itself \
+                     once it has stayed the same for a few minutes, and tries them again on it."
+                } else {
+                    "The build changed since these were found: they're tried again on it when the \
+                     search starts again (Continue)."
+                },
+            );
+        }
+        match &state.seed {
+            Some(seed) => {
+                ui.label(format!(
+                    "The optimizer's own answer: {}",
+                    pricer_core::pob::thousands(seed.score)
+                ));
+            }
+            None => {
+                ui.label(
+                    RichText::new("The optimizer's own answer: working it out...").color(MUTED),
+                );
+            }
+        }
+        if state.top.is_empty() {
+            ui.label(RichText::new("Nothing found yet.").color(MUTED));
+        } else {
+            heading(ui, "Best builds found");
+            for (i, find) in state.top.iter().enumerate() {
+                find_row(ui, o, state, i, find, older_build || unsaved);
+            }
+        }
+        if !state.tally.is_empty() {
+            egui::CollapsingHeader::new(format!("Each new best ({})", state.tally.len()))
+                .id_salt(("long-tally", file))
+                .show(ui, |ui| {
+                    for t in state.tally.iter().rev() {
+                        let text = match &t.note {
+                            Some(note) => format!("{} · {note}", ago(t.at, now)),
+                            None => format!(
+                                "{} · {}{} · {}{}",
+                                ago(t.at, now),
+                                pricer_core::pob::thousands(t.score),
+                                state
+                                    .gain_text(t.score)
+                                    .map(|g| format!(" ({g})"))
+                                    .unwrap_or_default(),
+                                stage_label(&t.stage),
+                                if t.items.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(": {}", t.items.join(", "))
+                                }
+                            ),
+                        };
+                        ui.label(RichText::new(text).small());
+                    }
+                });
+        }
+    });
+}
+
+/// What a search's set-up was, in one line: each long search is one
+/// set-up, so two of the same goal are told apart by it.
+fn setup_line(ask: &OptimizeRequest, this_setup: bool) -> String {
+    let kinds: Vec<&str> = [
+        (ask.gems, "gems"),
+        (ask.items, "uniques"),
+        (ask.rares, "crafted rares"),
+        (ask.jewels, "jewels"),
+        (ask.flasks, "flasks"),
+        (ask.anoints, "anoints"),
+        (ask.socketables, "socketables"),
+        (ask.passives, "passives"),
+    ]
+    .into_iter()
+    .filter_map(|(on, k)| on.then_some(k))
+    .collect();
+    let budgets = if ask.slot_budgets.is_empty() && ask.budget <= 0.0 {
+        "any price".to_owned()
+    } else {
+        let mut b: Vec<String> = ask
+            .slot_budgets
+            .iter()
+            .map(|(slot, v)| format!("{slot} {}", pricer_core::pob::thousands(*v)))
+            .collect();
+        if ask.budget > 0.0 {
+            b.push(format!(
+                "others {}",
+                pricer_core::pob::thousands(ask.budget)
+            ));
+        }
+        b.join(", ")
+    };
+    // The weapon slots' kinds (slot_kinds), as set.
+    let held: String = ask
+        .slot_kinds
+        .iter()
+        .map(|(slot, k)| format!("; {slot}: {}", k.join(" or ")))
+        .collect();
+    format!(
+        "{}Changes {}; budgets: {budgets}{held}",
+        if this_setup { "This set-up. " } else { "" },
+        kinds.join(", ")
+    )
+}
+
+fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: &Find, hold: bool) {
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(
+            RichText::new(format!(
+                "{}. {}",
+                at + 1,
+                pricer_core::pob::thousands(find.score)
+            ))
+            .strong()
+            .color(PRICE),
+        );
+        if let Some(g) = state.gain_text(find.score) {
+            ui.label(RichText::new(g).color(
+                if find.score >= state.seed.as_ref().map_or(0.0, |s| s.score) {
+                    RISING
+                } else {
+                    BAD
+                },
+            ))
+            .on_hover_text("Against the optimizer's own answer");
+        }
+        ui.label(RichText::new(stage_label(&find.stage)).small().color(MUTED));
+        let info = find.info();
+        let busy = o.editing > 0 || !o.edits.is_empty();
+        if ui
+            .add_enabled(!hold && !busy, egui::Button::new("Put in plan"))
+            .on_hover_text(format!(
+                "Make its {} changes in the build's plan to try it; save or drop the plan after. \
+                 The search goes on meanwhile",
+                info.moves.len()
+            ))
+            .on_disabled_hover_text(
+                "Not while a plan is open or the build changed since it was found",
+            )
+            .clicked()
+        {
+            o.edits
+                .extend(info.changes().into_iter().map(TraderAsk::Edit));
+            o.failed = None;
+            o.long.plan_seen = false;
+            o.long.put_in = Some(format!(
+                "Find {} is in your plan: the other windows show the build with it. Save or drop \
+                 the plan at the top.",
+                at + 1
+            ));
+        }
+        if !find.tree_alloc.is_empty()
+            && ui
+                .button("Show on tree")
+                .on_hover_text(
+                    "Open the passive tree with this find's passives; your build stays as it is",
+                )
+                .clicked()
+        {
+            o.show_tree = Some(super::super::tree::Preview {
+                alloc: find.tree_alloc.iter().copied().collect(),
+                what: format!("long search find {} ({})", at + 1, state.goal_label),
+                fitted: false,
+            });
+        }
+    });
+    let items = find.items();
+    if !items.is_empty() {
+        ui.label(RichText::new(items.join(" · ")).small());
+    }
+    // The rest of its changes, folded (gems, passives, runes).
+    let others: Vec<&pricer_core::optimize::Move> = find
+        .moves
+        .iter()
+        .filter(|m| !matches!(m.kind.as_str(), "item" | "rare" | "jewel" | "flask"))
+        .collect();
+    if !others.is_empty() {
+        egui::CollapsingHeader::new(
+            RichText::new(format!("{} other changes", others.len())).small(),
+        )
+        .id_salt(("long-find", at, find.found_at))
+        .show(ui, |ui| {
+            for m in others {
+                ui.label(RichText::new(&m.text).small().color(MUTED));
+            }
+        });
+    }
+}

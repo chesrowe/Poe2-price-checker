@@ -52,6 +52,15 @@ pub struct Prices {
     pub currency: Vec<CurrencyPrice>,
     /// By base type, as poe.ninja writes it.
     pub unique_bases: BTreeMap<String, UniqueBase>,
+    /// Exceptional bases' prices (MrW's published scan, or our own slow
+    /// one: `exceptional`), set with [`Prices::set_exceptional`].
+    #[serde(default)]
+    pub exceptional: Vec<super::exceptional::Price>,
+    /// The keys of [`Self::exceptional`] good enough to hide an item for
+    /// being cheap (enough listings, recent enough when written): decided
+    /// when the prices are set, so the rules stay free of the clock.
+    #[serde(default)]
+    pub exceptional_hideable: std::collections::BTreeSet<String>,
 }
 
 /// poe.ninja's exchange category (`type=`) -> the look it gets (MrW's
@@ -87,6 +96,23 @@ pub const UNIQUE_TYPES: &[&str] = &[
 ];
 
 impl Prices {
+    /// Sets the exceptional bases' prices: those that may hide an item are
+    /// the ones with enough evidence no older than `max_age_to_hide` at
+    /// `now` (MrW's rule, `exceptional::Price::may_hide`).
+    pub fn set_exceptional(
+        &mut self,
+        prices: Vec<super::exceptional::Price>,
+        now: std::time::SystemTime,
+        max_age_to_hide: std::time::Duration,
+    ) {
+        self.exceptional_hideable = prices
+            .iter()
+            .filter(|p| p.may_hide(now, max_age_to_hide))
+            .map(super::exceptional::Price::key)
+            .collect();
+        self.exceptional = prices;
+    }
+
     /// The prices in poe.ninja's answers: `rates` (from the `Currency`
     /// overview) converts them to exalted; `exchange` are the exchange
     /// categories by their `type=`, `uniques` the unique overviews.
@@ -173,6 +199,7 @@ impl Prices {
             chaos_ex,
             currency,
             unique_bases,
+            ..Self::default()
         })
     }
 

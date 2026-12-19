@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "league": "Standard",
+  "exported_at": "SCANNED_AT",
+  "classes": {"Sekhema Sandals": "Boots", "Vile Robe": "Body Armours"},
+  "keys": {
+    "Sekhema Sandals|s2|ilvl82+": {"base": "Sekhema Sandals", "class": "Boots", "kind": "sockets", "min": 2, "min_ilvl": 82,
+      "value_ex": 150.0, "listings": 14, "samples": 6, "scanned_at": "SCANNED_AT", "last_attempt": "SCANNED_AT", "query_version": 2},
+    "Vile Robe|q21|ilvl82+": {"base": "Vile Robe", "class": "Body Armours", "kind": "quality", "min": 21, "min_ilvl": 82,
+      "value_ex": 1.0, "listings": 40, "samples": 8, "scanned_at": "SCANNED_AT", "last_attempt": "SCANNED_AT", "query_version": 2}
+  }
+}

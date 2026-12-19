@@ -925,14 +925,31 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] In a map: a Divine Orb shows cyan with a beam and star; currency over
       the threshold in its category's colours; an Exalted Orb still shows;
       cheap currency (a Regal Orb at a 10 ex threshold) is hidden (Alt shows
-      it). Switch to Dim: after the update and a reload in the Options, it
+      it). Switch to Dim: after the update and the next loading screen, it
       shows small and grey.
+- [ ] Reload: after an update the window says "Reloads in the game after the
+      next loading screen". Take a waypoint: about a second after the area
+      shows, the chat opens, `/reloaditemfilter` is sent, the chat closes,
+      and the window says "Reloaded in the game". Your clipboard is as it
+      was. With the game in the background at that loading screen nothing
+      is typed, and the next loading screen does it. Untick "Reload it in
+      the game": nothing is typed.
 - [ ] Set Waystones to "Tier 15 and up": lower waystones are hidden after the
-      reload.
+      next loading screen.
 - [ ] Add a group "Worth at least 1 div": a drop worth a divine (if one
       drops) gets the purple look; add a hide group with a base you don't
       want: it is hidden.
 - [ ] Leave the app running past "Update every": the file's time changes.
+- [ ] Valuable bases: after a write the window says "... prices from MrW's
+      published scan". In the filter file, the "VALUABLE EXCEPTIONAL BASES"
+      section lists bases with `Sockets >=` / `Quality >= 21` and item
+      levels. A drop with extra sockets on a listed base gets the cyan look
+      and beam.
+- [ ] Our own scan (only when MrW's is missing or stale; to force it, run
+      `poe2-pricer loot-filter --scan-bases` with the overlay closed): it
+      prints "n/N priced" about once a minute, no rate-limit blocks appear in
+      the log, and price checks still work meanwhile. Stopped (Ctrl+C) and
+      run again, it carries on where it was.
 
 ### The menu button
 
@@ -1080,7 +1097,19 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Necrotic, how often it comes (10% of the enemy's Ailment Threshold
       by PoB's table), and how many of a pack it reaches. The Virulent
       Burst row has 4 uses after an Ambush with Viper Strike at gem level
-      10 to 19 (the 4 shown over the skill in game).
+      10 to 19 (the 4 shown over the skill in game). In a Shroud cycle
+      (Shroud, ambushing Viper Strike, then Viper Strike / Viper's Bite
+      pairs) every Bite lures the serpent (Ches, from play): check that
+      the serpent row has 2 uses per Bite.
+- [ ] Trap swap (2026-12-19): with a trap in weapon set 2 and a Poison Trap
+      socketed for set 2 (`pob-edit` `{"kind":"group","group":N,
+      "weapon_sets":[2]}`), a rotation Shroud, Poison Trap (or Shrapnel
+      Trap), Viper Strike+ambush, ... shows the trap row under "in
+      Stealth", a note on weapon swapping, and the trap's damage. Not yet
+      checked against the game: the weapon swap time, that stored trap
+      uses come back one at a time, that traps go off when Stealth ends,
+      Poison Trap's gas poison (one per enemy, held for the 8 s cloud),
+      and Shrapnel Trap's Impales Extracted by the Viper Strikes and Bites.
 - [ ] Impale (2026-12-19): not yet checked against the game: how many
       of Ethereal Knives' fan hit one enemy, that each attack hit
       Extracts one Impale, Spectral Impales' 60% explosion and the 20%
@@ -1196,7 +1225,11 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       takes it off; Save plans it, Drop plan takes it back. Needs PoB and
       the game.
 - [ ] On your own character: the optimizer with only Jewels ticked
-      tries unique jewels in your sockets; with only Socketables ticked it
+      tries unique jewels in your sockets; with Jewels and Passives ticked
+      and points to spend, a radius jewel (yours or a unique) can go in a
+      socket the tree doesn't have yet ("Allocate Jewel Socket N (+k on the
+      way), for the jewel below", then the jewel), and Put in plan gives
+      the DPS it said; with only Socketables ticked it
       changes runes or soul cores in your gear, and Put in plan gives the
       DPS it said. A radius jewel's reached passives are ringed on the
       tree in the jewel's colour. With only Flasks and charms ticked, a
@@ -1278,6 +1311,30 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       keeps the best so far. "Put in plan", then the Character window shows
       the same Poison DPS the optimizer said. The game stays smooth while
       it runs (it uses one core).
+- [ ] (Harness, `optimizer_long`) The Long search tab starts a long search
+      with the set-up, shows it running, the optimizer's own answer and
+      the best builds found; "Put in plan" puts a find in while it keeps
+      running; Stop stops it and Continue is offered. Needs PoB.
+- [ ] (Harness, `optimizer_slots`) Weapon 1 set to "Only these: Bow",
+      then "Any kind", then "The kind worn" shows in the set-up's state.
+- [ ] On your own character: main hand "Only these: Dagger", off-hand
+      "Any kind": the optimizer and the long search try shields, foci,
+      sceptres and other one-handed weapons in the off-hand, never
+      anything but a dagger in the main hand; the setting is still there
+      after a restart, and not on another build.
+- [ ] On your own character: start a long search for Poison DPS over your
+      skill rotation, play: the game stays smooth (it pauses while the
+      game is in front), and the tab says "Paused" then "Running" when you
+      alt-tab out. Leave it overnight: the tab shows hours searched, finds
+      above the optimizer's own answer, and the tally. Restart the PC,
+      Continue: it goes on with the same stage and counts.
+- [ ] On your own character: with a long search running, level up (or
+      take a passive) and let the app import the character: about 10
+      minutes later the tab's tally says the build changed, the
+      optimizer's own answer is the new build's, and the search keeps
+      running (no Continue needed).
+- [ ] On your own character: a long search's find put in the plan shows,
+      in the Character window, the number the tab said for it.
 - [ ] (Harness, `optimizer_always`) A notable found by its words goes on
       "Passives to always have", the search takes it first, and × takes it
       off. Needs PoB.

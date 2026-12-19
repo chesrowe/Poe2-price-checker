@@ -61,6 +61,7 @@ import argparse
 import base64
 import copy
 import datetime
+import gzip
 import hashlib
 import re
 import json
@@ -70,6 +71,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "fixtures" / "http"
+# When the stand-in MrW scan was "taken": this run's start, so it's current.
+MRW_STAMP = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 # Craft of Exile's stand-in (POE2_PRICER_COE_URL = <url>/coe/): its page names
 # the data file, as the site's does. The data is hand-written in the site's
@@ -657,6 +660,10 @@ class Mock:
                 if p.endswith("/repos/chesrowe/Poe2-price-checker/releases"):
                     return self.send((ROOT / "github" / "releases.json").read_bytes(),
                                      trade=False)
+                if p.endswith("/repos/kadircelebi/poe2-filtre-data/releases/tags/data"):
+                    return self.mrw_release()
+                if p == "/mrw/exceptional-mock.json.gz":
+                    return self.mrw_scan()
                 if p.startswith("/neversink/"):
                     return self.neversink()
                 if p == "/coe/":
@@ -712,6 +719,27 @@ class Mock:
                 except OSError:
                     pass  # the app closed it first (Stop)
                 self.close_connection = True
+
+            def mrw_release(self):
+                """MrW Overlay's data release, as GitHub's API lists it: one
+                scan file, served below."""
+                host = self.headers.get("Host", "127.0.0.1")
+                listing = {"assets": [{
+                    "name": "exceptional-mock.json.gz", "size": 400,
+                    "updated_at": MRW_STAMP,
+                    "browser_download_url": f"http://{host}/mrw/exceptional-mock.json.gz"}]}
+                return self.send(json.dumps(listing).encode(), trade=False)
+
+            def mrw_scan(self):
+                """The hand-written scan (fixtures/http/github), scanned
+                "now" so the app counts it current, gzipped."""
+                text = (ROOT / "github" / "mrw-exceptional.json").read_text()
+                data = gzip.compress(text.replace("SCANNED_AT", MRW_STAMP).encode())
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
 
             def neversink(self):
                 """NeverSink's filter (the recorded Strict one, whatever
