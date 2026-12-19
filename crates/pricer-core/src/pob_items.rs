@@ -47,6 +47,15 @@ pub struct BuildItem {
     /// Its text, as PoB's "Edit..." shows it.
     #[serde(default)]
     pub raw: String,
+    /// A jewel's "Limited to: N": how many a character may have socketed
+    /// (PoB's `item.limit`; unique jewels such as Grand Spectrum's 3).
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// What that limit counts, as PoB's CalcSetup counts it: every
+    /// Timeless jewel together (`Historic`, "Limited to: 1 Historic"),
+    /// any other by its name (each Grand Spectrum, whatever its base).
+    #[serde(default)]
+    pub limit_key: Option<String>,
 }
 
 impl ItemsInfo {

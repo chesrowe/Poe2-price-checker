@@ -2488,11 +2488,23 @@ local function jewel_sockets(b)
 					fits[#fits + 1] = id
 					if not listed[id] then
 						listed[id] = true
+						-- Its "Limited to", counted as PoB's CalcSetup counts
+						-- it (every Timeless jewel together as "Historic",
+						-- any other by its title): PoB switches off a jewel
+						-- past its limit, so the tree window greys it out
+						-- (Ches, 2026-12-19).
+						local key
+						if item.limit then
+							key = (item.base and item.base.subType == "Timeless") and "Historic"
+								or StripEscapes(tostring(item.title or item.name or "?"))
+						end
 						jewels[#jewels + 1] = {
 							id = id,
 							name = StripEscapes(tostring(item.name or "?")),
 							rarity = item.rarity,
 							base = item.baseName,
+							limit = item.limit,
+							limit_key = key,
 						}
 					end
 				end

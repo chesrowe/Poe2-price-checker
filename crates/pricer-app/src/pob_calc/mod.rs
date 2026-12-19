@@ -4550,6 +4550,65 @@ mod tests {
         }
     }
 
+    /// Jewels' "Limited to" reported with the tree's jewels, on PoB's own
+    /// source, so the tree window's socket picker can grey one out past
+    /// its limit (Ches, 2026-12-19): Timeless jewels share "Historic",
+    /// Grand Spectrum counts by name (3), a jewel without a limit has none.
+    #[test]
+    #[ignore]
+    fn the_trees_jewels_say_their_limits() {
+        use pricer_core::pob::{Change, NewItem};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        calc.edit(
+            &Change::Alloc {
+                node: 60735,
+                attribute: None,
+                weapon_set: None,
+            },
+            None,
+        )
+        .unwrap();
+        for text in [
+            "Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nLimited to: 1 Historic\n\
+             Radius: Very Large\nPassives in radius are Conquered by the Kalguur\nHistoric\n",
+            "Rarity: UNIQUE\nGrand Spectrum\nRuby\nLimited to: 3\n\
+             2% increased Maximum Life per socketed Grand Spectrum\n",
+            "Rarity: RARE\nGlowing Eye\nRuby\n+10 to Strength\n",
+        ] {
+            calc.edit(
+                &Change::AddItem {
+                    item: NewItem::Text { item: text.into() },
+                    wear: false,
+                    slot: None,
+                    active: false,
+                },
+                None,
+            )
+            .unwrap();
+        }
+        let tree = calc.tree_alloc(None).unwrap();
+        let of = |name: &str| {
+            let j = tree
+                .jewels
+                .iter()
+                .find(|j| j.name.contains(name))
+                .unwrap_or_else(|| panic!("{name} in {:?}", tree.jewels));
+            (j.limit, j.limit_key.clone())
+        };
+        assert_eq!(of("Heroic Tragedy"), (Some(1), Some("Historic".into())));
+        assert_eq!(
+            of("Grand Spectrum"),
+            (Some(3), Some("Grand Spectrum".into()))
+        );
+        assert_eq!(of("Glowing Eye"), (None, None));
+    }
+
     /// The optimizer aiming at the skill rotation's DPS, on PoB's own
     /// source: it starts from the rotation's own number (as the Skill
     /// rotation window works it out), and its changes, made in the build,
