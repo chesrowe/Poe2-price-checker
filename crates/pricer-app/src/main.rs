@@ -815,7 +815,8 @@ enum Command {
         /// list (close names are suggested when it isn't found).
         #[arg(long)]
         name: Option<String>,
-        /// A base type, e.g. "Crone Knife" (needed for a unique on several bases).
+        /// A base type, e.g. "Mail Breaker" (any case, spaces optional; needed
+        /// for a unique on several bases).
         #[arg(long = "type", value_name = "BASE")]
         base_type: Option<String>,
         /// A trade category: weapon.dagger, armour.chest, accessory.ring...

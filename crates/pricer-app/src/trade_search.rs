@@ -77,29 +77,38 @@ pub fn run(req: Request) -> Result<()> {
         .enable_all()
         .build()?;
 
-    if let Some(name) = name {
-        // The site matches a unique on its name and base together, so the
-        // base is looked up (the item list is kept on disk a day). A base
-        // given by hand wins: a unique on several bases needs one.
+    if name.is_some() || ask.base_type.is_some() {
+        // The site matches a unique on its name and base together, and
+        // answers a base it doesn't know with an error, so both are looked
+        // up in its item list (kept on disk a day) for their exact spelling.
+        // A base given by hand wins over a unique's: a unique on several
+        // bases needs one.
         match runtime.block_on(pricer.trade_item_list()) {
-            Ok(list) => match list.unique(&name) {
-                Ok((exact, base)) => {
-                    ask.name = Some(exact);
-                    if ask.base_type.is_none() {
-                        ask.base_type = Some(base);
+            Ok(list) => {
+                if let Some(base) = &ask.base_type {
+                    ask.base_type = Some(list.base(base).map_err(anyhow::Error::msg)?);
+                }
+                if let Some(name) = name {
+                    match list.unique(&name) {
+                        Ok((exact, base)) => {
+                            ask.name = Some(exact);
+                            if ask.base_type.is_none() {
+                                ask.base_type = Some(base);
+                            }
+                        }
+                        // Several bases and one given: the name as typed, with it.
+                        Err(_) if ask.base_type.is_some() => ask.name = Some(name),
+                        Err(e) => bail!(e),
                     }
                 }
-                // Several bases and one given: the name as typed, with it.
-                Err(_) if ask.base_type.is_some() => ask.name = Some(name),
-                Err(e) => bail!(e),
-            },
+            }
             // No list (no contact yet, offline, a stand-in without it):
-            // the name goes as typed and the site judges it.
+            // the names go as typed and the site judges them.
             Err(e) => {
                 eprintln!(
-                    "(the trade site's item list isn't at hand: {e}; searching the name as typed)"
+                    "(the trade site's item list isn't at hand: {e}; searching the names as typed)"
                 );
-                ask.name = Some(name);
+                ask.name = name;
             }
         }
     }

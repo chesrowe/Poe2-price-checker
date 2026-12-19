@@ -365,6 +365,8 @@ pub fn resolve_stat(asked: &str, list: Option<&TradeStatList>) -> Result<String,
 pub struct TradeItemList {
     /// (name, base type) of every unique.
     uniques: Vec<(String, String)>,
+    /// Every base type, once each.
+    bases: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -391,13 +393,49 @@ impl TradeItemList {
     /// Reads the endpoint's JSON. Unknown fields are ignored.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
         let response: ItemsResponse = serde_json::from_str(json)?;
-        let uniques = response
+        let entries: Vec<ItemsEntry> = response
             .result
             .into_iter()
             .flat_map(|c| c.entries)
+            .collect();
+        let mut bases: Vec<String> = entries
+            .iter()
+            .map(|e| e.base_type.clone())
+            .filter(|b| !b.is_empty())
+            .collect();
+        bases.sort();
+        bases.dedup();
+        let uniques = entries
+            .into_iter()
             .filter_map(|e| Some((e.name.filter(|n| !n.is_empty())?, e.base_type)))
             .collect();
-        Ok(Self { uniques })
+        Ok(Self { uniques, bases })
+    }
+
+    /// A base type's exact spelling, by name in any case and with or
+    /// without spaces ("mailbreaker" is the site's "Mail Breaker"; a
+    /// spoken name often runs words together). An error lists close
+    /// bases, as [`Self::unique`]'s does.
+    pub fn base(&self, asked: &str) -> Result<String, String> {
+        let squash = |s: &str| -> String {
+            s.chars()
+                .filter(|c| !c.is_whitespace())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let want = squash(asked);
+        if let Some(found) = self.bases.iter().find(|b| squash(b) == want) {
+            return Ok(found.clone());
+        }
+        let close = close_to(asked, self.bases.iter().map(String::as_str));
+        Err(if close.is_empty() {
+            format!("the trade site knows no base type {asked:?}")
+        } else {
+            format!(
+                "the trade site knows no base type {asked:?}; close: {}",
+                close.join(", ")
+            )
+        })
     }
 
     /// The unique's exact name and its base, by name (any case). An error
@@ -437,33 +475,35 @@ impl TradeItemList {
         }
     }
 
-    /// Up to five uniques whose names share a word of four letters or more
-    /// with `name`, or are within a few letters of it.
+    /// Up to five uniques with names close to `name` ([`close_to`]).
     fn close_names(&self, name: &str) -> Vec<String> {
-        let asked = name.trim().to_lowercase();
-        let words: Vec<&str> = asked
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.len() >= 4)
-            .collect();
-        let mut scored: Vec<(usize, &str)> = self
-            .uniques
-            .iter()
-            .map(|(n, _)| n.as_str())
-            .filter_map(|n| {
-                let lower = n.to_lowercase();
-                let distance = edit_distance(&asked, &lower);
-                let shares = words.iter().any(|w| lower.contains(w));
-                (shares || distance <= 3).then_some((distance, n))
-            })
-            .collect();
-        scored.sort();
-        scored.dedup_by(|a, b| a.1 == b.1);
-        scored
-            .into_iter()
-            .take(5)
-            .map(|(_, n)| n.to_owned())
-            .collect()
+        close_to(name, self.uniques.iter().map(|(n, _)| n.as_str()))
     }
+}
+
+/// Up to five of `names` that share a word of four letters or more with
+/// `asked`, or are within a few letters of it, closest first.
+fn close_to<'a>(asked: &str, names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let asked = asked.trim().to_lowercase();
+    let words: Vec<&str> = asked
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 4)
+        .collect();
+    let mut scored: Vec<(usize, &str)> = names
+        .filter_map(|n| {
+            let lower = n.to_lowercase();
+            let distance = edit_distance(&asked, &lower);
+            let shares = words.iter().any(|w| lower.contains(w));
+            (shares || distance <= 3).then_some((distance, n))
+        })
+        .collect();
+    scored.sort();
+    scored.dedup_by(|a, b| a.1 == b.1);
+    scored
+        .into_iter()
+        .take(5)
+        .map(|(_, n)| n.to_owned())
+        .collect()
 }
 
 /// Levenshtein distance over chars: small, and only run over a few
@@ -660,5 +700,15 @@ mod tests {
         // Two bases: name one.
         let e = list.unique("Twice").unwrap_err();
         assert!(e.contains("--type"), "{e}");
+    }
+
+    #[test]
+    fn a_base_is_found_with_or_without_its_spaces() {
+        let list = items();
+        assert_eq!(list.base("crone knife").unwrap(), "Crone Knife");
+        // Spoken names run words together.
+        assert_eq!(list.base("CroneKnife").unwrap(), "Crone Knife");
+        let e = list.base("Crone Knive").unwrap_err();
+        assert!(e.contains("Crone Knife"), "{e}");
     }
 }

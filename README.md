@@ -1547,8 +1547,9 @@ poe2-pricer harness --script steps.json --out-dir out   # drive the overlay from
 ```
 
 **Quick trade searches.** `trade-search` asks the trade site anything,
-without an item to copy: `--name` (a unique; its base is looked up, and
-close names are offered for a misspelt one), `--type`, `--category`,
+without an item to copy: `--name` (a unique; its base is looked up),
+`--type` (a base, spaces optional; close names are offered for a
+misspelt name or base), `--category`,
 `--rarity`, `--corrupted`, `--sockets`/`--sockets-max`, `--ilvl`,
 `--quality`, `--stat` (an id or words of the stat's text, with
 `=MIN..MAX`), `--status`, `--price-in`/`--price-max`, and `--query` for
