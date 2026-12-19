@@ -2074,6 +2074,20 @@ impl Play<'_> {
         if let Some(to) = step.spread {
             self.spread(i, to, now);
         }
+        // A use that turns poison Necrotic and is Empowered: its Virulent
+        // Burst lands with its hit, before the turn, so the Bite turns
+        // the burst's regular poison with the rest. Played after the
+        // turn (until 2026-12-19), the burst's weak poison stayed on the
+        // target, Lethal Venom's one-regular-poison rule refused the next
+        // Viper Strike's, and the Bite after it turned too little to lure
+        // the serpent: 2 of 4 Bites in a Shroud cycle, where Ches sees
+        // every Bite after a Viper Strike bring it in game. Only for a
+        // turning use: a Viper Strike's own poison lands first, and its
+        // burst's (weaker) is the one refused, as before.
+        let early = step.necrotic && !step.free;
+        if early {
+            self.fire_empowered(n);
+        }
         // The Necrotic Poison damage this use turned on the main target
         // (the one it stabs): what lures Viper's Bite's serpent.
         let mut turned = 0.0;
@@ -2100,15 +2114,46 @@ impl Play<'_> {
         }
         let t = use_time(n, step);
         self.after_use(step, now, n.keeps_stealth);
-        self.trigger(i, n, ambushing, poisoned, turned);
+        self.trigger(i, n, ambushing, poisoned, turned, early);
         self.pass(now, now + t);
         self.now += t;
     }
 
+    /// A melee use spends one Empowered attack of each Ambush trigger
+    /// that has some left, and its burst is used now. Called by a use that
+    /// turns poison Necrotic before the turn (see [`Play::use_step`]); the
+    /// rest spend theirs in [`Play::trigger`]. The ambushing use itself
+    /// isn't Empowered: it sets the count, in [`Play::trigger`].
+    fn fire_empowered(&mut self, n: &StepNumbers) {
+        if !n.melee {
+            return;
+        }
+        let mut fire = Vec::new();
+        for (k, t) in self.triggered.iter().enumerate() {
+            if matches!(t.kind, TriggerKind::AfterAmbush { .. }) && self.empowered[k] > 0 {
+                self.empowered[k] -= 1;
+                fire.push(t.step);
+            }
+        }
+        for step in fire {
+            self.use_step(step);
+        }
+    }
+
     /// What a use of step `i` triggers, used at once: Empowered attacks
     /// after an Ambush, hits when a cooldown is up, a gas cloud's uses, a
-    /// serpent lured by the `turned` Necrotic Poison damage.
-    fn trigger(&mut self, i: usize, n: &StepNumbers, ambushing: bool, poisoned: bool, turned: f64) {
+    /// serpent lured by the `turned` Necrotic Poison damage. `empowered`:
+    /// this use's Empowered burst has already been used
+    /// ([`Play::fire_empowered`]).
+    fn trigger(
+        &mut self,
+        i: usize,
+        n: &StepNumbers,
+        ambushing: bool,
+        poisoned: bool,
+        turned: f64,
+        empowered: bool,
+    ) {
         let triggered = self.triggered;
         if triggered.iter().any(|t| t.step == i) {
             return;
@@ -2120,7 +2165,7 @@ impl Play<'_> {
             let by = t.by.contains(skill);
             match &t.kind {
                 TriggerKind::AfterAmbush { attacks } => {
-                    if n.melee && !self.steps[i].free && self.empowered[k] > 0 {
+                    if !empowered && n.melee && !self.steps[i].free && self.empowered[k] > 0 {
                         self.empowered[k] -= 1;
                         fire.push((t.step, 1));
                     }
@@ -4151,6 +4196,105 @@ mod tests {
         });
         let r = simulate_with(&steps, &weak, 2, None, 1, &trig).unwrap();
         assert!(r.steps.iter().all(|s| !s.label.contains("serpent")));
+    }
+
+    /// An Empowered Viper's Bite: its Virulent Burst lands with the
+    /// Bite's hit, and the Bite turns every regular poison on the target,
+    /// the burst's too. Until 2026-12-19 the burst came after the turn:
+    /// its weak regular poison stayed, Lethal Venom's one-regular-poison
+    /// rule refused the next Viper Strike's strong one, and the Bite after
+    /// turned only the burst's, too little for the serpent. So only 2 of
+    /// the 4 Bites in Ches's Shroud cycle lured it, where in game (Ches,
+    /// 2026-12-19) every Bite after a Viper Strike does.
+    #[test]
+    fn an_empowered_bite_turns_its_own_bursts_poison_too() {
+        let steps = [
+            Step::new("Shroud"),
+            Step {
+                ambush: true,
+                ..step("Viper Strike")
+            },
+            Step {
+                necrotic: true,
+                ..step("Viper's Bite")
+            },
+            step("Viper Strike"),
+            Step {
+                necrotic: true,
+                ..step("Viper's Bite")
+            },
+            step("Viper Strike"),
+            Step {
+                necrotic: true,
+                ..step("Viper's Bite")
+            },
+            triggered("Virulent Burst"),
+            Step {
+                part: Some(2),
+                targets: 0,
+                ..triggered("Viper's Bite")
+            },
+        ];
+        // Viper Strike: 300 a second for 2 s (600 to come); the burst's:
+        // 100 a second (200); the serpent asks for 400.
+        let strike = StepNumbers {
+            empowers: Some(4.0),
+            one_regular_poison: true,
+            ..melee(0.8, 0.0, vec![poison(1.0, 300.0, 2.0, Some(1.0))])
+        };
+        let bite = StepNumbers {
+            serpent_threshold: Some(400.0),
+            one_regular_poison: true,
+            ..melee(0.8, 0.0, vec![])
+        };
+        let burst = StepNumbers {
+            one_regular_poison: true,
+            ..numbers(0.5, 0.0, vec![poison(1.0, 100.0, 2.0, Some(1.0))])
+        };
+        let shroud = StepNumbers {
+            cooldown: Some(4.0),
+            ..numbers(0.5, 0.0, vec![])
+        };
+        let answers = [
+            one(shroud),
+            one(strike.clone()),
+            one(bite.clone()),
+            one(strike.clone()),
+            one(bite.clone()),
+            one(strike),
+            one(bite),
+            one(burst),
+            one(serpent_numbers()),
+        ];
+        let trig = [
+            Triggered {
+                step: 7,
+                by: vec!["Viper Strike".into()],
+                kind: TriggerKind::AfterAmbush {
+                    attacks: EMPOWERED_ATTACKS,
+                },
+            },
+            Triggered {
+                step: 8,
+                by: vec!["Viper's Bite".into()],
+                kind: TriggerKind::Serpent { hits: SERPENT_HITS },
+            },
+        ];
+        let r = simulate_with(&steps, &answers, 7, None, 1, &trig).unwrap();
+        let serpent = r
+            .steps
+            .iter()
+            .find(|s| s.label.contains("serpent"))
+            .expect("the serpent is played");
+        // Every one of the 3 Bites lures it: 2 hits each.
+        assert!(
+            close(serpent.uses_per_cycle, 6.0),
+            "{}",
+            serpent.uses_per_cycle
+        );
+        // Each Viper Strike after the first Bite lands its poison.
+        assert!(r.steps[3].ailment_dps > 0.0, "{}", r.steps[3].ailment_dps);
+        assert!(r.steps[5].ailment_dps > 0.0, "{}", r.steps[5].ailment_dps);
     }
 
     /// A rotation with Viper's Bite plays its serpent: the Bite worked out

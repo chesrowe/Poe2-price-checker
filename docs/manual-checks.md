@@ -1097,7 +1097,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Necrotic, how often it comes (10% of the enemy's Ailment Threshold
       by PoB's table), and how many of a pack it reaches. The Virulent
       Burst row has 4 uses after an Ambush with Viper Strike at gem level
-      10 to 19 (the 4 shown over the skill in game).
+      10 to 19 (the 4 shown over the skill in game). In a Shroud cycle
+      (Shroud, ambushing Viper Strike, then Viper Strike / Viper's Bite
+      pairs) every Bite lures the serpent (Ches, from play): check that
+      the serpent row has 2 uses per Bite.
 - [ ] Impale (2026-12-19): not yet checked against the game: how many
       of Ethereal Knives' fan hit one enemy, that each attack hit
       Extracts one Impale, Spectral Impales' 60% explosion and the 20%
