@@ -54,6 +54,11 @@ pub fn build(
     base: &str,
     written_at: &str,
 ) -> (String, Stats) {
+    // NeverSink's file is read with LF line ends: a copy with CRLF (a git
+    // checkout with autocrlf, an editor on Windows) would hide its first
+    // section's header from `inject`, and our block would land above his
+    // header. The game reads either; the written file is LF throughout.
+    let base = &base.replace("\r\n", "\n");
     let known = neversink::Known::read(base);
     let (block, mut stats) = rules::generate(settings, prices, &known, written_at);
     let (block, found) = check::self_check(&block, &known);

@@ -2388,6 +2388,30 @@ fn short(s: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The driver and every patch compile with the LuaJIT built into the
+    /// app. Only the ignored tests (PoB's source needed) ran the driver,
+    /// so a driver Lua refuses to load reached main unseen on 2026-12-19:
+    /// the long search (PR 147) and the radius jewels (PR 157), merged
+    /// one after the other, took `ops.optimize` past Lua's 200 locals a
+    /// function ("function at line ... has more than 200 local
+    /// variables"), and every PoB window and command stopped at "Path of
+    /// Building didn't start". Compiling isn't running: nothing of PoB's
+    /// is needed, so this runs everywhere.
+    #[test]
+    fn the_driver_and_its_patches_compile() {
+        let lua = mlua::Lua::new();
+        lua.load(DRIVER)
+            .set_name("=poe2-pricer-driver")
+            .into_function()
+            .unwrap_or_else(|e| panic!("the driver doesn't compile: {e}"));
+        for (name, source) in PATCHES {
+            lua.load(*source)
+                .set_name(format!("={name}"))
+                .into_function()
+                .unwrap_or_else(|e| panic!("patch {name} doesn't compile: {e}"));
+        }
+    }
+
     /// A plan kept from an earlier run holds the due import back, though
     /// the helper hasn't loaded the build yet (nothing is open in it).
     /// Before, only a plan open in the helper did: just after a restart

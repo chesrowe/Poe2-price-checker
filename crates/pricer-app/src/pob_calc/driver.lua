@@ -3587,6 +3587,14 @@ end
 local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, TotalDot = true }
 
 function ops.optimize(req)
+	-- Helpers of the optimizer's rare and long searches, kept as fields
+	-- of one table rather than as locals of their own: Lua refuses a
+	-- function with more than 200 local variables ("function at line ...
+	-- has more than 200 local variables"), and ops.optimize passed that
+	-- when the long search (PR 147) and the radius jewels (PR 157) met on
+	-- main, so the driver didn't load at all. Each of these is called in
+	-- one place, from inside ops.optimize, after it is defined.
+	local long_fns = {}
 	local b = build()
 	pick_main(b, main_asked(req))
 	local minion = is_minion(b)
@@ -5241,7 +5249,7 @@ function ops.optimize(req)
 	end
 	-- A base's mods on offer: each family's highest tier the character can
 	-- wear, of those its base can roll.
-	local function rare_offer(item)
+	function long_fns.rare_offer(item)
 		local best = {}
 		for id, mod in pairs(item.affixes or {}) do
 			if (mod.type == "Prefix" or mod.type == "Suffix") and mod.group and mod[1]
@@ -5285,7 +5293,7 @@ function ops.optimize(req)
 	-- kind the best of each sort (armour, evasion... the highest level
 	-- the character can wear); every one for jewellery (their implicits
 	-- differ). A weapon is of the kind worn.
-	local function rare_bases(slot, worn)
+	function long_fns.rare_bases(slot, worn)
 		local list, seen = {}, {}
 		local function add(entry)
 			if entry and not seen[entry.label] then
@@ -5350,11 +5358,11 @@ function ops.optimize(req)
 	end
 	-- The best rare of a base for a slot, as PoB works it out, and its
 	-- output: mods added one at a time, the most needed first.
-	local function best_rare(slot, entry)
+	function long_fns.best_rare(slot, entry)
 		local name = slot.slotName
 		local blank = rare_of(entry, {})
 		if not itemsTab:IsItemValidForSlot(blank, name) then return nil end
-		local offer = rare_offer(blank)
+		local offer = long_fns.rare_offer(blank)
 		local picks, used = {}, {}
 		local counts = { Prefix = 0, Suffix = 0 }
 		local out = calc({ repSlotName = name, repItem = blank })
@@ -5415,7 +5423,7 @@ function ops.optimize(req)
 	end
 	-- What the app needs to search the trade site for one like it: the
 	-- base, levels, and each mod's lines as rolled.
-	local function rare_facts(r)
+	function long_fns.rare_facts(r)
 		local function rolled(line, range)
 			return StripEscapes(itemLib.applyRange(line, range or RARE_ROLL))
 		end
@@ -5442,7 +5450,7 @@ function ops.optimize(req)
 		}
 	end
 	local rare_kept = {}
-	local function crafted_phase()
+	function long_fns.crafted_phase()
 		local improved = false
 		local done = {}
 		for _ = 1, 12 do
@@ -5460,11 +5468,11 @@ function ops.optimize(req)
 					-- rounds (after gems, passives... changed) rebuild the rare,
 					-- and looking at every base again would repeat most of the
 					-- first round's cost for little change in which base wins.
-					local bases = rare_kept[name] or rare_bases(slot, worn)
+					local bases = rare_kept[name] or long_fns.rare_bases(slot, worn)
 					local found = {}
 					for _, entry in ipairs(bases) do
 						if time_up() then break end
-						local r = best_rare(slot, entry)
+						local r = long_fns.best_rare(slot, entry)
 						if r then
 							found[#found + 1] = { entry = entry, s = score(r.out), ok = allowed(r.out) }
 							if r.out and allowed(r.out) and better(score(r.out)) then
@@ -5496,7 +5504,7 @@ function ops.optimize(req)
 			slot.selItemId = id
 			record("rare", string.format("A rare %s in %s", r.item.baseName, name),
 				{ kind = "add_item", source = "text", item = r.item:BuildRaw(), wear = true, slot = name }, r.out)
-			moves[#moves].rare = rare_facts(r)
+			moves[#moves].rare = long_fns.rare_facts(r)
 			-- Crafted: no price known (its runes start the slot's count).
 			spent[name] = 0
 			done[name] = true
@@ -5523,7 +5531,7 @@ function ops.optimize(req)
 	local trade_worn = {}      -- listing (the site's id) -> the slot wearing it
 	local slot_listing = {}    -- slot name -> the listing it wears
 	-- What the search is weighted by: the goal, as PoB's Trader weighs.
-	local function trade_weights()
+	function long_fns.trade_weights()
 		if goal == "defence" then return { { stat = "TotalEHP", weight = 1 } } end
 		if goal == "both" then
 			return { { stat = "FullDPS", weight = 1 }, { stat = "TotalEHP", weight = 1 } }
@@ -5532,7 +5540,7 @@ function ops.optimize(req)
 		-- damage and the rotation: PoB's own default (Full DPS, EHP at half).
 		return {}
 	end
-	local function listings_for(slot)
+	function long_fns.listings_for(slot)
 		local name = slot.slotName
 		local had = trade_listings[name]
 		if had ~= nil then return had or nil end
@@ -5542,7 +5550,7 @@ function ops.optimize(req)
 		local status = type(req.trade_status) == "string" and req.trade_status ~= "" and req.trade_status
 			or "securable"
 		local ok, query = pcall(weighted_query, b, slot, {
-			status = status, weights = trade_weights(), corrupted = true, augments = "Copy Current",
+			status = status, weights = long_fns.trade_weights(), corrupted = true, augments = "Copy Current",
 		})
 		if not ok then
 			notes[#notes + 1] = string.format("%s: Path of Building made no trade search (%s).", name, tostring(query))
@@ -5619,7 +5627,7 @@ function ops.optimize(req)
 	end
 	local explained = {}       -- slot name -> its "none did better" note given
 	local gains = {}           -- slot name -> a listing did better there
-	local function bought_phase()
+	function long_fns.bought_phase()
 		local improved = false
 		local done = {}
 		for _ = 1, 12 do
@@ -5636,7 +5644,7 @@ function ops.optimize(req)
 					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap")
 					and searched(name) then
 					local tried, refused = 0, nil
-					for _, l in ipairs(listings_for(slot) or {}) do
+					for _, l in ipairs(long_fns.listings_for(slot) or {}) do
 						if time_up() then break end
 						-- One listing is one item: not in two slots at once.
 						local where = trade_worn[l.id]
@@ -5696,8 +5704,8 @@ function ops.optimize(req)
 	end
 	local function rare_phase()
 		if not req.rares then return false end
-		if req.rares_from == "craft" then return crafted_phase() end
-		return bought_phase()
+		if req.rares_from == "craft" then return long_fns.crafted_phase() end
+		return long_fns.bought_phase()
 	end
 
 	-- The passive tree: points spent where they gain most per point.
@@ -6337,7 +6345,7 @@ function ops.optimize(req)
 		for k, v in pairs(c or {}) do n[k] = v end
 		return n
 	end
-	local function combo_key(c)
+	function long_fns.combo_key(c)
 		local parts = {}
 		for k, v in pairs(c) do parts[#parts + 1] = k .. "=" .. v end
 		table.sort(parts)
@@ -6382,7 +6390,7 @@ function ops.optimize(req)
 		for k, v in pairs(t) do c[k] = deep(v) end
 		return setmetatable(c, getmetatable(t))
 	end
-	local function save_state()
+	function long_fns.save_state()
 		local s = {
 			gems = {}, slots = {}, tree = spec:CreateUndoState(), moves = deep(moves),
 			current = current, score = current_score, spent = {}, points = points, respec = respec,
@@ -6394,7 +6402,7 @@ function ops.optimize(req)
 		for k, v in pairs(spent) do s.spent[k] = v end
 		return s
 	end
-	local function load_state(s)
+	function long_fns.load_state(s)
 		if gemList then
 			for i = #gemList, 1, -1 do gemList[i] = nil end
 			for i, g in ipairs(s.gems) do gemList[i] = g end
@@ -6420,7 +6428,7 @@ function ops.optimize(req)
 	-- the same rules as unique_phase (level, budget, weapon kind, valid for
 	-- the slot, not what the seed wears there).
 	local by_name = {}
-	local function long_slots()
+	function long_fns.long_slots()
 		local list = {}
 		local worn_names = {}
 		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
@@ -6459,7 +6467,7 @@ function ops.optimize(req)
 
 	-- A unique worn for a raw calculation: one id per unique, kept.
 	local raw_ids = {}
-	local function raw_id(u)
+	function long_fns.raw_id(u)
 		local id = raw_ids[u]
 		if id and itemsTab.items[id] == u.item then return id end
 		id = 2000000
@@ -6471,13 +6479,13 @@ function ops.optimize(req)
 	end
 	-- One calculation of the combination in the seed's build (nil: it
 	-- can't be worked out, or a guard refuses it).
-	local function raw_score(combo)
+	function long_fns.raw_score(combo)
 		local undo = {}
 		for name, uname in pairs(combo) do
 			local slot = itemsTab.slots[name]
 			if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
 			undo[#undo + 1] = { slot = slot, id = slot.selItemId }
-			slot.selItemId = raw_id(by_name[uname])
+			slot.selItemId = long_fns.raw_id(by_name[uname])
 		end
 		local out = calc({})
 		for i = #undo, 1, -1 do undo[i].slot.selItemId = undo[i].id end
@@ -6486,7 +6494,7 @@ function ops.optimize(req)
 	end
 	-- The combination put in for good (from the seed), as moves like the
 	-- unique phase's; its slots locked. False if it can't be worked out.
-	local function apply_combo(combo)
+	function long_fns.apply_combo(combo)
 		local names = {}
 		for name in pairs(combo) do names[#names + 1] = name end
 		table.sort(names)
@@ -6526,7 +6534,7 @@ function ops.optimize(req)
 			if not any then break end
 		end
 	end
-	local function near_best(s)
+	function long_fns.near_best(s)
 		return L.best == nil or s >= L.best - 0.02 * math.abs(L.best)
 	end
 	-- A polished try reported to the app if it's among this worker's ten
@@ -6552,11 +6560,11 @@ function ops.optimize(req)
 	-- nil: refused, or stopped), the seed's state put back after.
 	local function try_combo(combo, stage)
 		local s = nil
-		if apply_combo(combo) then
+		if long_fns.apply_combo(combo) then
 			polish(false)
 			if not stopped and allowed(current) then
 				s = current_score
-				if req.rares and near_best(s) then
+				if req.rares and long_fns.near_best(s) then
 					polish(true)
 					if not stopped and allowed(current) then s = math.max(s, current_score) end
 				end
@@ -6566,7 +6574,7 @@ function ops.optimize(req)
 			if L.best == nil or s > L.best then L.best, L.best_combo = s, copy_combo(combo) end
 			report(combo, stage, s)
 		end
-		load_state(seed_state)
+		long_fns.load_state(seed_state)
 		return s
 	end
 
@@ -6609,7 +6617,7 @@ function ops.optimize(req)
 		end
 		return true
 	end
-	local function combo_of(pool, idx)
+	function long_fns.combo_of(pool, idx)
 		local c = new_combo()
 		for _, i in ipairs(idx) do c[pool[i].slot.name] = pool[i].u.name end
 		return c
@@ -6654,13 +6662,13 @@ function ops.optimize(req)
 			if valid(pool, idx, only_mixed) then
 				mine = L.counter % workers == worker
 				L.counter = L.counter + 1
-				if mine then combo = combo_of(pool, idx) end
+				if mine then combo = long_fns.combo_of(pool, idx) end
 			end
 			-- Moved on before the work: what the checkpoint holds is always
 			-- the next combination to look at (the counter counting this).
 			more = next_index(idx, n)
 			if mine then
-				local s = raw_score(combo)
+				local s = long_fns.raw_score(combo)
 				L.done = (tonumber(L.done) or 0) + 1
 				in_batch = in_batch + 1
 				if s then
@@ -6685,7 +6693,7 @@ function ops.optimize(req)
 	-- or back to the seed's item), polished, kept when better, or when
 	-- worse with a chance that shrinks with how much worse and how cold it
 	-- is. A tenth of the time it starts again from the best found.
-	local function neighbour(slots_list, from)
+	function long_fns.neighbour(slots_list, from)
 		local c = copy_combo(from)
 		local changes = 1 + math.floor(rand() * 3)
 		for _ = 1, changes do
@@ -6733,8 +6741,8 @@ function ops.optimize(req)
 			if L.best_combo and rand() < 0.1 then
 				a.combo, a.score = copy_combo(L.best_combo), L.best
 			end
-			local c = neighbour(slots_list, a.combo)
-			local key = c and combo_key(c)
+			local c = long_fns.neighbour(slots_list, a.combo)
+			local key = c and long_fns.combo_key(c)
 			if c and not tried_keys[key] then
 				-- Remembered while it runs, so the same try isn't polished
 				-- twice; forgotten past a size (and on a resume).
@@ -6760,9 +6768,9 @@ function ops.optimize(req)
 		quiet_progress = true
 		L.seed_score = current_score
 		if L.best == nil or current_score > L.best then L.best, L.best_combo = current_score, nil end
-		seed_state = save_state()
+		seed_state = long_fns.save_state()
 		local slots_list
-		slots_list, worn_names = long_slots()
+		slots_list, worn_names = long_fns.long_slots()
 		-- The seed itself, the answer every find is measured against.
 		report(new_combo(), "seed", current_score)
 		-- After a change to the build, the old finds are tried again on it.
