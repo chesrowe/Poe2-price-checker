@@ -1396,12 +1396,39 @@ impl App {
             }
         }
 
-        let frame = egui::Frame::new()
+        // An item's price check, with the game's look on, is framed as the
+        // game frames an item's tooltip (Ches's ask, 2026-12-19): square
+        // corners, a near-black body and an edge in the rarity's colour.
+        // Every other window drawn in the panel (the Market, the menu, the
+        // PoB windows) keeps the rounded gold-edged frame it had.
+        let tooltip = open
+            .item
+            .as_ref()
+            .filter(|_| {
+                matches!(
+                    open.content,
+                    Content::Pricing
+                        | Content::Error(_)
+                        | Content::Ninja { .. }
+                        | Content::Planned { .. }
+                        | Content::Trade { .. }
+                )
+            })
+            .filter(|_| look::current(&ctx).is_some())
+            .map(|item| look::dress(&item.rarity));
+        let frame = match tooltip {
             // Opaque: even a little see-through lets bright game text show.
-            .fill(Color32::from_rgb(18, 18, 22))
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(120, 96, 50)))
-            .corner_radius(8.0)
-            .inner_margin(10.0);
+            Some(dress) => egui::Frame::new()
+                .fill(Color32::from_rgb(8, 8, 10))
+                .stroke(egui::Stroke::new(1.0, look::edge(dress)))
+                .corner_radius(0.0)
+                .inner_margin(10.0),
+            None => egui::Frame::new()
+                .fill(Color32::from_rgb(18, 18, 22))
+                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(120, 96, 50)))
+                .corner_radius(8.0)
+                .inner_margin(10.0),
+        };
         // Laid out with room to spare below, not in the window's height: the
         // window is sized to the panel, so a panel limited by the window (the
         // listings' scroll area shrinks to fit) would never grow.
