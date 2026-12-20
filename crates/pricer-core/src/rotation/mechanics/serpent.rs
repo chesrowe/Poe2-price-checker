@@ -24,11 +24,19 @@ impl Mechanic for Serpent {
     /// reaches the threshold.
     fn triggers(&mut self, play: &mut Play<'_>, u: &Use<'_>) -> Vec<Fire> {
         let step = &play.steps[u.step];
-        let threshold = u.numbers.serpent_threshold.unwrap_or(0.0).max(0.0);
         let mut fire = Vec::new();
         for (k, t) in play.triggered.iter().enumerate() {
-            let TriggerKind::Serpent { hits } = t.kind else {
+            let TriggerKind::Serpent { hits, threshold } = t.kind else {
                 continue;
+            };
+            // The threshold only when the rotation asks for it
+            // (Rotation::serpent_threshold): PoB's is the configured
+            // enemy's (a boss by default), far above a pack's monsters',
+            // and in game Ches's serpent comes on every Bite (2026-12-20).
+            let threshold = if threshold {
+                u.numbers.serpent_threshold.unwrap_or(0.0).max(0.0)
+            } else {
+                0.0
             };
             if t.by.contains(&step.skill)
                 && step.necrotic

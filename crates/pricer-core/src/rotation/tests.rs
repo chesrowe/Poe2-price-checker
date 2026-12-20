@@ -1818,7 +1818,10 @@ fn a_bite_that_turns_enough_poison_lures_the_serpent() {
     let trig = [Triggered {
         step: 2,
         by: vec!["Viper's Bite".into()],
-        kind: TriggerKind::Serpent { hits: SERPENT_HITS },
+        kind: TriggerKind::Serpent {
+            hits: SERPENT_HITS,
+            threshold: true,
+        },
     }];
     let r = simulate_with(&steps, &answers, 2, None, 1, &trig).unwrap();
     let serpent = r
@@ -1858,6 +1861,34 @@ fn a_bite_that_turns_enough_poison_lures_the_serpent() {
     });
     let r = simulate_with(&steps, &weak, 2, None, 1, &trig).unwrap();
     assert!(r.steps.iter().all(|s| !s.label.contains("serpent")));
+    // Without the threshold (a rotation's default: Ches, 2026-12-20, his
+    // serpent comes on every Bite in game), the same weak Bite lures it.
+    let mut any = trig.clone();
+    any[0].kind = TriggerKind::Serpent {
+        hits: SERPENT_HITS,
+        threshold: false,
+    };
+    let r = simulate_with(&steps, &weak, 2, None, 1, &any).unwrap();
+    let serpent = r
+        .steps
+        .iter()
+        .find(|s| s.label.contains("serpent"))
+        .expect("the serpent comes without the threshold");
+    assert!(
+        close(serpent.uses_per_cycle, 2.0),
+        "{}",
+        serpent.uses_per_cycle
+    );
+}
+
+/// A rotation kept before the option (and a new one) leaves the
+/// threshold out; one that sets it keeps it.
+#[test]
+fn the_serpents_threshold_is_off_unless_asked() {
+    let old: Rotation = serde_json::from_str(r#"{"steps":[]}"#).unwrap();
+    assert!(!old.serpent_threshold);
+    let on: Rotation = serde_json::from_str(r#"{"steps":[],"serpent_threshold":true}"#).unwrap();
+    assert!(on.serpent_threshold);
 }
 
 /// An Empowered Viper's Bite: its Virulent Burst lands with the
@@ -1939,7 +1970,10 @@ fn an_empowered_bite_turns_its_own_bursts_poison_too() {
         Triggered {
             step: 8,
             by: vec!["Viper's Bite".into()],
-            kind: TriggerKind::Serpent { hits: SERPENT_HITS },
+            kind: TriggerKind::Serpent {
+                hits: SERPENT_HITS,
+                threshold: true,
+            },
         },
     ];
     let r = simulate_with(&steps, &answers, 7, None, 1, &trig).unwrap();

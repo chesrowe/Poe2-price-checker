@@ -231,7 +231,9 @@ pub enum TriggerKind {
     /// damage when it emerges and again when its jaws slam shut"). The
     /// triggered step is `by`'s own skill at its serpent part
     /// ([`SERPENT_PARTS`]), reaching [`Rotation::serpent_targets`].
-    Serpent { hits: u32 },
+    /// `threshold`: the Ailment Threshold counts
+    /// ([`Rotation::serpent_threshold`]); otherwise any poison turned lures it.
+    Serpent { hits: u32, threshold: bool },
     /// An enemy that dies with Plague on it explodes (Bursting Plague's
     /// Plague Burst: "Triggered when an enemy Poisoned by a supported
     /// skill dies, dealing Physical damage around them based on the
@@ -256,8 +258,9 @@ impl TriggerKind {
             TriggerKind::InCloud { seconds } => {
                 format!("triggered in {by}'s gas cloud, {seconds} s")
             }
-            TriggerKind::Serpent { hits } => {
-                format!("its serpent, lured when {by} turns enough poison Necrotic: {hits} hits")
+            TriggerKind::Serpent { hits, threshold } => {
+                let enough = if *threshold { "enough " } else { "" };
+                format!("its serpent, lured when {by} turns {enough}poison Necrotic: {hits} hits")
             }
             TriggerKind::OnDeath => {
                 format!("when an enemy dies with the Plague {by}'s poisons built up")

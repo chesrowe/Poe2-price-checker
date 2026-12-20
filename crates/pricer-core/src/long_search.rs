@@ -483,6 +483,7 @@ mod tests {
             gain: "+1%".into(),
             score_after: 0.0,
             price: None,
+            net: None,
             wanted: false,
             rare: None,
             trade_ref: None,
