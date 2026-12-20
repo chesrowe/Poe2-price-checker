@@ -11,6 +11,17 @@
 -- Necrotic, has an option for it; and Poison re-inflicted as Necrotic on
 -- expiry (the Assassin's) adds the poisons that expire each second times
 -- the chance times the re-inflicted duration (16 s, unscalable).
+--
+-- PoB 0.27 (2026-12-20) maps one of these itself: the skill stat
+-- poisons_you_inflict_can_stack_infintely (Viper's Bite's serpent, Cobra
+-- Lash) as skillFlags.necroticPoison, unlimited stacks. `skill_stats` only
+-- fills stats PoB maps to nothing, so ours steps aside for that one there
+-- by itself. Everything else here PoB 0.27 still doesn't read (checked:
+-- ModParser, SkillStatMap, ConfigOptions): the "Poison ... is Necrotic"
+-- item and passive lines, the melee-hits and weapon stats, the Assassin's
+-- one-regular-poison and re-inflict lines, and Viper's Bite turning every
+-- skill's poisons Necrotic (the option). So the patch stays (Ches asked,
+-- 2026-12-20, whether it could be retired).
 local P = ...
 local necrotic = { type = "Condition", var = "NecroticPoison" }
 local melee = { type = "SkillType", skillType = SkillType.Melee }
