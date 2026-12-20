@@ -234,6 +234,8 @@ impl RotationWindow {
             "no_triggers": self.rotation.no_triggers,
             "pack": self.rotation.pack(),
             "serpent_targets": self.rotation.serpent_targets,
+            "kills": self.rotation.kills,
+            "enemy_life": self.rotation.enemy_life,
             "typing": self.typing,
         });
         match &self.info {
@@ -246,6 +248,7 @@ impl RotationWindow {
                     v["first_cycle_dps"] = json!(r.first_cycle_dps);
                     v["cycle_seconds"] = json!(r.cycle_seconds);
                     v["waiting"] = json!(r.waiting);
+                    v["result_kills"] = json!(r.kills);
                     v["rows"] = json!(
                         r.steps
                             .iter()
@@ -850,6 +853,78 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                         edited = true;
                     }
                 });
+                // Enemies that die (Ches, 2026-12-20: what Bursting Plague
+                // does for a pack only shows when they do). Off: they never
+                // die, as before. On: each has a life, PoB's normal monster
+                // at its enemy level unless one is typed, and the outcome
+                // says how fast a pack goes.
+                ui.horizontal(|ui| {
+                    let mut on = r.rotation.kills;
+                    if ui
+                        .checkbox(&mut on, "Enemies die")
+                        .on_hover_text(
+                            "Off: the enemies never die (a boss, a dummy). On: each has the life \
+                             beside it and drops when the rotation's damage reaches it; once the \
+                             whole pack is dead a fresh one stands there (mapping, no walk between \
+                             packs). Bursting Plague's Plague Burst goes off only when an enemy \
+                             dies, so it counts only with this on. The enemies are worked out as \
+                             map monsters, not a boss.",
+                        )
+                        .changed()
+                    {
+                        r.rotation.kills = on;
+                        edited = true;
+                    }
+                    if r.rotation.kills {
+                        // PoB's life for a normal monster, from any step's
+                        // answer (the build's, the same on every step).
+                        let pob = worked
+                            .numbers
+                            .iter()
+                            .flat_map(|a| &a.variants)
+                            .find_map(|v| v.enemy_life)
+                            .filter(|l| l.is_finite() && *l > 0.0);
+                        let mut life = r.rotation.enemy_life.or(pob).unwrap_or(1000.0);
+                        // Worked out before the DragValue borrows `life`
+                        // mutably: a drag moves about 1% of the life a pixel,
+                        // so a 1k and a 1M enemy both take a few hundred
+                        // pixels to double.
+                        let speed = (life * 0.01).max(1.0);
+                        ui.label("each with");
+                        let resp = ui
+                            .add(
+                                egui::DragValue::new(&mut life)
+                                    .range(1.0..=100_000_000.0)
+                                    .speed(speed)
+                                    .max_decimals(0)
+                                    .suffix(" life"),
+                            )
+                            .on_hover_text(
+                                "Each enemy's life. Path of Building's own, until you change \
+                                 it: a normal monster at the Configuration's enemy level (magic \
+                                 and rare monsters, and the map's mods, have more)",
+                            );
+                        if resp.changed() {
+                            r.rotation.enemy_life = Some(life.round().max(1.0));
+                        }
+                        // Worked out again once the number is set, not on
+                        // every step of a drag (each is a round of PoB).
+                        if (resp.changed() && !resp.dragged()) || resp.drag_stopped() {
+                            edited = true;
+                        }
+                        if let (Some(_), Some(p)) = (r.rotation.enemy_life, pob)
+                            && ui
+                                .small_button("Path of Building's")
+                                .on_hover_text(format!(
+                                    "A normal monster at the Configuration's enemy level: {p:.0} life"
+                                ))
+                                .clicked()
+                        {
+                            r.rotation.enemy_life = None;
+                            edited = true;
+                        }
+                    }
+                });
                 // Viper's Bite's serpent hits in an area around the bitten
                 // enemy: shown with a pack and a Bite step, for the rare
                 // pack spread too wide for it to reach every enemy.
@@ -951,6 +1026,21 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
             ui.label(
                 RichText::new(format!("to the pack of {} (all of it summed)", r.pack)).color(MUTED),
             );
+        });
+    }
+    if let Some(k) = &r.kills {
+        let what = match k.pack_seconds {
+            Some(s) if r.pack > 1 => format!("A pack of {} dies every {s:.2} s", r.pack),
+            Some(s) => format!("An enemy dies every {s:.2} s"),
+            None => "No enemy dies".into(),
+        };
+        let mut more = format!("{} life each", dps_number(k.life));
+        if let Some(b) = k.bursts_per_pack.filter(|b| *b > 0.0) {
+            more.push_str(&format!(" · {b:.1} Plague Bursts a pack"));
+        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(what).size(16.0).strong().color(RISING));
+            ui.label(RichText::new(more).color(MUTED));
         });
     }
     let mut parts = vec![format!("Hits {}", dps_number(r.hit_dps))];

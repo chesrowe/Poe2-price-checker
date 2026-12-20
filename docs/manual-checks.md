@@ -1112,6 +1112,18 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       (Shroud, ambushing Viper Strike, then Viper Strike / Viper's Bite
       pairs) every Bite lures the serpent (Ches, from play): check that
       the serpent row has 2 uses per Bite.
+- [ ] Enemies die, Bursting Plague (2026-12-20): in the Skill rotation
+      window, "Enemies die" with a pack of 5 shows "A pack of 5 dies every
+      N s" and a life box (Path of Building's normal monster at its enemy
+      level until you type one). With Bursting Plague on Viper Strike, a
+      "Plague Burst (when an enemy dies ...)" row appears and the pack dies
+      sooner; with "Enemies die" off, a note says to tick it. Not yet
+      checked against the game: that Plague builds from a supported
+      skill's poison while it is on the enemy (its damage per second,
+      after Viper's Bite turns it Necrotic too), up to 20% of the enemy's
+      life; that the burst reaches the whole pack around it; and how much
+      it deals against a normal monster (its hit at 20% of the enemy's
+      life is worked out by PoB, armour included).
 - [ ] Trap swap (2026-12-19): with a trap in weapon set 2 and a Poison Trap
       socketed for set 2 (`pob-edit` `{"kind":"group","group":N,
       "weapon_sets":[2]}`), a rotation Shroud, Poison Trap (or Shrapnel
