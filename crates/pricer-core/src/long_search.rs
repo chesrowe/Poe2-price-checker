@@ -463,6 +463,9 @@ mod tests {
             rare: None,
             trade_ref: None,
             listing: None,
+            lines: Vec::new(),
+            tip: Vec::new(),
+            item_text: None,
         }
     }
 

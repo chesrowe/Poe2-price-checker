@@ -1,0 +1,33 @@
+{
+  "about": "A support gem's row in the optimizer's change list, hovered, shows Path of Building's own text for the gem (Ches, 2026-12-19). The fixture's skill has no supports, so the plan puts a weak one in for the search to replace; supports only, then the plan dropped.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "optimizer",
+    {"wait": "ready"},
+    {"pob_plan": {"kind": "add_gem", "group": 1, "name": "Brutality I"}},
+    {"wait": "ready"},
+    {"expect_text": "Planned changes not saved"},
+    {"click": {"label": "Uniques", "role": "CheckBox", "exact": true}},
+    {"click": "Passives"},
+    {"click": {"label": "Rares", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Anoints", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Jewels", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Socketables", "role": "CheckBox", "exact": true}},
+    {"click": {"label": "Flasks and charms", "role": "CheckBox", "exact": true}},
+    {"expect_state": {"path": "/optimizer/gems", "equals": true}},
+    {"expect_state": {"path": "/optimizer/passives", "equals": false}},
+    {"expect_state": {"path": "/optimizer/items", "equals": false}},
+    {"click": {"label": "Find improvements", "role": "Button", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/optimizer/moves/0/kind", "equals": "gem"}},
+    {"expect_state": {"path": "/optimizer/moves/0/tip/1", "contains": "Support"}},
+    {"hover": {"role": "Label", "label": " in place of ", "nth": 0}},
+    {"wait_ms": 800},
+    {"expect_text": "Supports"},
+    {"shot": "optimizer-gem-tip.png"},
+    {"pob_plan": "drop"},
+    {"wait": "ready"}
+  ]
+}

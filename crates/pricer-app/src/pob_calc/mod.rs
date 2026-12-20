@@ -3279,6 +3279,73 @@ mod tests {
     /// three prefixes and three suffixes, no two of a family (its lines
     /// differ), asks for no more than the character's level, reads as
     /// the game's copy, and the plan gives what the search said.
+    /// Ches (2026-12-19): hovering a gem's row in the optimizer's change
+    /// list shows PoB's own text for the gem, and an item's tooltip says
+    /// what PoB finds the item changes. The fixture's skill has no
+    /// supports, so one is put in first for the search to replace.
+    #[test]
+    #[ignore]
+    fn the_optimizers_moves_carry_pobs_tooltips() {
+        use pricer_core::optimize::{Move, OptimizeRequest};
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        calc.edit(
+            &Change::AddGem {
+                group: 1,
+                name: "Brutality I".into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+        let ask = OptimizeRequest {
+            points: 0,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        let gems: Vec<&Move> = info.moves.iter().filter(|m| m.kind == "gem").collect();
+        assert!(!gems.is_empty(), "{:#?}", info.moves);
+        for m in &gems {
+            let Change::AddGem { name, .. } = &m.change else {
+                panic!("{m:?}")
+            };
+            println!("{:#?}", m.tip);
+            let first = m.tip.first().map(|l| pricer_core::sheet::plain(l));
+            assert_eq!(first.as_deref(), Some(name.as_str()), "{:?}", m.tip);
+            assert!(m.tip.len() > 3, "{:?}", m.tip);
+        }
+        let items: Vec<&Move> = info
+            .moves
+            .iter()
+            .filter(|m| pricer_core::inventory::change_item(&m.change).is_some())
+            .collect();
+        assert!(!items.is_empty(), "{:#?}", info.moves);
+        for m in &items {
+            assert!(!m.lines.is_empty(), "{m:?}");
+            // A unique's mods come with it (the change names it only).
+            if matches!(
+                &m.change,
+                Change::AddItem {
+                    item: pricer_core::pob::NewItem::Unique { .. },
+                    ..
+                }
+            ) {
+                let shown = pricer_core::inventory::move_item(m).unwrap();
+                assert!(!shown.mods.is_empty(), "{m:?}");
+            }
+        }
+        // Neither on a passive's move.
+        for m in info.moves.iter().filter(|m| m.is_passive()) {
+            assert!(m.lines.is_empty() && m.tip.is_empty(), "{m:?}");
+        }
+    }
+
     #[test]
     #[ignore]
     fn the_optimizer_makes_rares() {

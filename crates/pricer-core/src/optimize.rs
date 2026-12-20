@@ -723,6 +723,24 @@ pub struct Move {
     /// The trade site's listing of a bought rare, and its search's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listing: Option<Box<Bought>>,
+    /// An item's move: PoB's own comparison of the build with the item
+    /// and without (`+12.3% Poison DPS`, `-8% Fire Resistance`), as its
+    /// item tooltips list them. The optimizer's item tooltips show them
+    /// as what makes the new item better than the one it replaces (Ches
+    /// asked, 2026-12-19): the goal's single number doesn't say why.
+    /// Empty for other moves, and for a search from before they came.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<crate::pob::CalcLine>,
+    /// A gem's move: PoB's own tooltip for the gem put in (its name,
+    /// tags, level, what it does), each line with PoB's colour codes,
+    /// `""` between parts. Shown when the gem's row is hovered, as the
+    /// game shows a gem's text (Ches asked, 2026-12-19).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tip: Vec<String>,
+    /// A unique's move: the unique's text as PoB holds it, for its mod
+    /// lines in the tooltip (the change names the unique only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_text: Option<String>,
 }
 
 /// A listing the search picked: what the trade site said of it, and the
@@ -1335,6 +1353,9 @@ mod tests {
             rare: None,
             trade_ref: None,
             listing: None,
+            lines: Vec::new(),
+            tip: Vec::new(),
+            item_text: None,
         };
         let mut info = OptimizeInfo {
             moves: vec![
@@ -1734,6 +1755,9 @@ mod tests {
                 rare: None,
                 trade_ref: None,
                 listing: None,
+                lines: Vec::new(),
+                tip: Vec::new(),
+                item_text: None,
             }],
             ..Default::default()
         };
