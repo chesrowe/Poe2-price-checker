@@ -1153,8 +1153,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       after an ambush vs a Mail Breaker of similar damage); "Ambushing Hits
       with this weapon inflict Bleeding" (Obsidian Dagger, Midnight Dirk)
       Bleeds on every ambush, and whether the Assassin's poison lines let
-      it. Corrupted Blood on ambush (Bloodletting Dagger) and Armour Break
-      on ambush (Mail Breaker) are still not read.
+      it. Armour Break on ambush (Mail Breaker) is still not read.
+- [ ] Unique patches (2026-12-20), checked against a clone of PoB 0.26
+      by ignored tests only. Check in game: Corrupted Blood from an
+      Ambushing Bloodletting Dagger / Viper's Pledge hit (counted as X% more
+      of that hit, paid out at once; in game later hits pay it out, up to
+      half the enemy's Life); Fidelio's Lucky Deflect after Stealth breaks;
+      that Sorrowshroud keeps you at your Shade Limit; that gaining
+      Killstreak counts as an "On-Kill Effect" for Killjoy, and Grip of
+      Kulemak's double Power for Killstreak.
 - [ ] On your own character with a rotation kept: the Skills window's
       support list offers "Skill rotation DPS" under "Rank by" for a skill
       the rotation uses, and its order matches `poe2-pricer gems --by

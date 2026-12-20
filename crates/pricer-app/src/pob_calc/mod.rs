@@ -74,6 +74,11 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("jagged_edge", include_str!("patches/jagged_edge.lua")),
     ("ghost_dance", include_str!("patches/ghost_dance.lua")),
     ("lucky_ailments", include_str!("patches/lucky_ailments.lua")),
+    ("lucky_deflect", include_str!("patches/lucky_deflect.lua")),
+    (
+        "corrupted_blood",
+        include_str!("patches/corrupted_blood.lua"),
+    ),
     ("plague", include_str!("patches/plague.lua")),
 ];
 
@@ -1196,8 +1201,10 @@ impl Calc {
     /// The long search (driver.lua's `long_search`): the optimizer's
     /// search, then combinations of uniques around its answer for as long
     /// as `hook` answers true to each tick. Finds and ticks go to `hook`
-    /// (a find's answer is ignored). No rares are bought: the long search
-    /// crafts them. The answer at the end is the seed's (the greedy's).
+    /// (a find's answer is ignored). Rares are crafted, or bought through
+    /// `trade` when the set-up asks to buy them (Ches, 2026-12-20: an
+    /// option, for builds within what things really cost). The answer at
+    /// the end is the seed's (the greedy's).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn optimize_long(
         &mut self,
@@ -1206,8 +1213,22 @@ impl Calc {
         long: &pricer_core::long_search::LongAsk,
         progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
         hook: &mut LongHook<'_>,
+        trade: Option<&mut RareSearch<'_>>,
     ) -> Result<pricer_core::optimize::OptimizeInfo> {
-        self.optimize_inner(ask, main, progress, None, Some((long, hook)))
+        self.optimize_inner(ask, main, progress, trade, Some((long, hook)))
+    }
+
+    /// [`Calc::optimize_long`] without the trade site (the tests').
+    #[cfg(test)]
+    pub fn optimize_long_test(
+        &mut self,
+        ask: &pricer_core::optimize::OptimizeRequest,
+        main: Option<SkillAt>,
+        long: &pricer_core::long_search::LongAsk,
+        progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
+        hook: &mut LongHook<'_>,
+    ) -> Result<pricer_core::optimize::OptimizeInfo> {
+        self.optimize_long(ask, main, long, progress, hook, None)
     }
 
     fn optimize_inner(
@@ -3188,7 +3209,7 @@ mod tests {
         let mut finds = Vec::new();
         let mut cursors: Vec<Value> = Vec::new();
         let started = std::time::Instant::now();
-        calc.optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+        calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
             LongEvent::Find(f) => {
                 println!("find: {} {} {:?}", f.stage, f.score, f.combo);
                 finds.push(*f);
@@ -3257,7 +3278,7 @@ mod tests {
             ..long
         };
         let mut first = None;
-        calc.optimize_long(&ask, None, &resumed, &mut |_| {}, &mut |e| match e {
+        calc.optimize_long_test(&ask, None, &resumed, &mut |_| {}, &mut |e| match e {
             LongEvent::Tick { cursor, .. } if cursor["doing"] != "seed" => {
                 first = Some(cursor);
                 false
@@ -3281,6 +3302,76 @@ mod tests {
                 || first["pool_sig"] != last["pool_sig"],
             "{first} vs {last}"
         );
+    }
+
+    /// The long search's smarter stages (Ches, 2026-12-20: "more
+    /// intelligent, not just brute forcing every combination"): every
+    /// unique alone, every pair (noting those worth more together), then
+    /// threes from the candidates only, far fewer than every three. The
+    /// stages come in that order, the threes number at most C(40, 3), and
+    /// a synergy kept is a pair worth more than its two singles.
+    #[test]
+    #[ignore]
+    fn the_long_search_goes_singles_pairs_then_candidates() {
+        use pricer_core::long_search::LongAsk;
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        let ask = OptimizeRequest {
+            passives: false,
+            rares: false,
+            ..OptimizeRequest::default()
+        };
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        let mut stages: Vec<String> = Vec::new();
+        let mut last = Value::Null;
+        let started = std::time::Instant::now();
+        calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            LongEvent::Find(_) => true,
+            LongEvent::Tick { cursor, .. } => {
+                let stage = cursor["doing"].as_str().unwrap_or("").to_owned();
+                if stages.last() != Some(&stage) {
+                    println!("{:>6.1}s {stage} {cursor}", started.elapsed().as_secs_f64());
+                    stages.push(stage.clone());
+                }
+                last = cursor;
+                !(stage == "quads" || stage == "explore")
+                    && started.elapsed() < Duration::from_secs(1500)
+            }
+        })
+        .unwrap();
+        let order = ["seed", "singles", "pairs", "triples"];
+        let mut at = 0;
+        for s in &stages {
+            if let Some(i) = order.iter().position(|o| o == s) {
+                assert!(i >= at, "{s} after {}: {stages:?}", order[at]);
+                at = i;
+            }
+        }
+        assert!(
+            stages
+                .iter()
+                .any(|s| s == "triples" || s == "quads" || s == "explore"),
+            "never got past the pairs: {stages:?}"
+        );
+        // The synergies: each a pair, worth more together (`extra` > 0).
+        if let Some(list) = last["synergy"].as_array() {
+            println!("synergies: {}", list.len());
+            for e in list {
+                assert!(e["extra"].as_f64().unwrap() > 0.0, "{e}");
+                assert_ne!(e["a"], e["b"]);
+            }
+        }
     }
 
     /// The long search aiming at the skill rotation's DPS (Ches asked to
@@ -3332,7 +3423,7 @@ mod tests {
         let mut finds = Vec::new();
         let started = std::time::Instant::now();
         let info = calc
-            .optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            .optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
                 LongEvent::Find(f) => {
                     println!("find: {} {} {:?}", f.stage, f.score, f.combo);
                     finds.push(*f);
@@ -4893,7 +4984,7 @@ mod tests {
             calc.load(&fixture).unwrap();
             let mut seed = None;
             // A find's answer isn't read: the next tick's stops it.
-            calc.optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
                 LongEvent::Find(f) if f.stage == "seed" => {
                     seed = Some(*f);
                     true
@@ -6905,6 +6996,257 @@ mod tests {
         assert_eq!(unread, 2);
     }
 
+    /// The Poison Shadow uniques the unique review found PoB blind to
+    /// (2026-12-20, Ches said go ahead): Atsak's Sight's "Ambushing Hits
+    /// inflict Poison" (the ambush patch), Fidelio's Lucky Deflect after
+    /// Stealth breaks (lucky_deflect: PoB's own DeflectIsLucky, under
+    /// "Has Stealth broken Recently?" or "Is the hit Ambushing?"),
+    /// Sorrowshroud's infinite Shades (shade: the option left empty counts
+    /// the Shade Limit, 3 plus "+N to Shade Limit"), and Killjoy's and Grip
+    /// of Kulemak's doubled Killstreak (killstreak: empty counts 500 with
+    /// one, 1000 with both, so Culling Strike against a Unique).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_the_poison_shadow_uniques() {
+        use pricer_core::pob::CustomModGroup;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let keys: Vec<String> = ["DeflectChance", "Evasion", "CullPercent"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // The unread lines and these stats, with the lines and settings.
+        let run = |off: &[&str], text: &str, config: &[(&str, Value)]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        // Some Deflection Rating, so a deflect chance shows;
+                        // an Ambushing line, so the ambush option shows.
+                        text: format!(
+                            "+800 to Deflection Rating\n\
+                             1% increased Damage with Ambushing Skills\n{text}"
+                        ),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            for (var, value) in config {
+                calc.edit(
+                    &Change::Config {
+                        var: (*var).into(),
+                        value: Some(value.clone()),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let unread: Vec<String> = info.custom_mods[0].unread().map(String::from).collect();
+            let (_, values) = calc.output(&keys, false, None).unwrap();
+            let num = |k: &str| values.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            (
+                unread,
+                num("DeflectChance"),
+                num("Evasion"),
+                num("CullPercent"),
+            )
+        };
+
+        // Fidelio: Lucky only once Stealth has broken (or the hit ambushes).
+        let fidelio = "Chance to Deflect Hits is Lucky if Stealth has broken Recently";
+        let (unread, plain, _, _) = run(&[], fidelio, &[]);
+        assert!(unread.is_empty(), "{unread:?}");
+        assert!(plain > 0.0 && plain < 100.0, "{plain}");
+        let lucky = 100.0 * (1.0 - (1.0 - plain / 100.0).powi(2));
+        for var in ["conditionStealthBrokenRecently", "conditionAmbushing"] {
+            let (_, deflect, _, _) = run(&[], fidelio, &[(var, json!(true))]);
+            assert!(
+                (deflect - lucky).abs() < 1e-6,
+                "{var}: {plain} -> {deflect}, not {lucky}"
+            );
+        }
+        let (unread, deflect, _, _) = run(
+            &["lucky_deflect"],
+            fidelio,
+            &[("conditionStealthBrokenRecently", json!(true))],
+        );
+        assert_eq!(unread, [fidelio]);
+        assert!((deflect - plain).abs() < 1e-6);
+
+        // Atsak's Sight: read (by the ambush patch); unread without it.
+        let atsak = "Ambushing Hits inflict Poison";
+        let (unread, _, _, _) = run(&[], atsak, &[]);
+        assert!(unread.is_empty(), "{unread:?}");
+        let (unread, _, _, _) = run(&["ambush"], atsak, &[]);
+        assert!(unread.contains(&atsak.to_string()), "{unread:?}");
+
+        // Sorrowshroud: +10 Evasion per Shade shows how many are counted.
+        let per_shade = "+10 to Evasion Rating per Shade you have";
+        let (unread, _, none, _) = run(&[], per_shade, &[]);
+        assert!(unread.is_empty(), "{unread:?}");
+        let evasion = |text: &str, config: &[(&str, Value)]| {
+            let (unread, _, e, _) = run(&[], &format!("{per_shade}\n{text}"), config);
+            assert!(unread.is_empty(), "{unread:?}");
+            e
+        };
+        let shades = |e: f64| e - none;
+        // (Evasion has increases on the fixture: compare ratios to one Shade.)
+        let one = shades(evasion("", &[("multiplierShade", json!(1))]));
+        assert!(one > 0.0);
+        let infinite = shades(evasion("Shade duration is infinite", &[]));
+        assert!((infinite / one - 3.0).abs() < 1e-6, "{infinite} vs {one}");
+        let raised = shades(evasion(
+            "Shade duration is infinite\n+1 to Shade Limit",
+            &[],
+        ));
+        assert!((raised / one - 4.0).abs() < 1e-6, "{raised} vs {one}");
+        // A count typed in wins.
+        let typed = shades(evasion(
+            "Shade duration is infinite",
+            &[("multiplierShade", json!(1))],
+        ));
+        assert!((typed / one - 1.0).abs() < 1e-6, "{typed} vs {one}");
+
+        // Killjoy and Grip of Kulemak: both double the streak to 1000,
+        // Culling Strike against a Unique (a boss). One alone: 500, no cull.
+        let soul = "Gain 1 Killstreak per Power of slain enemies";
+        let killjoy = "On-Kill Effects happen twice";
+        let grip = "Targets affected by Abyssal Wasting in your Presence have double Power";
+        let boss = [("enemyIsBoss", json!("Boss"))];
+        let (unread, _, _, cull) = run(&[], &format!("{soul}\n{killjoy}"), &boss);
+        assert!(unread.is_empty(), "{unread:?}");
+        assert_eq!(cull, 0.0);
+        let (unread, _, _, cull) = run(&[], &format!("{soul}\n{killjoy}\n{grip}"), &boss);
+        assert!(unread.is_empty(), "{unread:?}");
+        assert!(cull > 0.0, "{cull}");
+        // A streak typed in wins over the doublings.
+        let (_, _, _, cull) = run(
+            &[],
+            &format!("{soul}\n{killjoy}\n{grip}"),
+            &[boss[0].clone(), ("multiplierKillstreak", json!(300))],
+        );
+        assert_eq!(cull, 0.0);
+        set_patches_off(&[]);
+    }
+
+    /// Viper's Pledge's (and the Bloodletting Dagger's) implicit: an
+    /// Ambushing hit stores Corrupted Blood worth X% of its damage, paid
+    /// out by the hits after it (corrupted_blood: X% more hit damage while
+    /// Ambushing, worked out after the ailments, so the poison is the same).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_ambush_corrupted_blood_and_poison() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::rotation::{Settings, StepAsk};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // Viper Strike's hit and its poison (None if it doesn't poison),
+        // with the dagger, the lines, and the hit Ambushing or not.
+        let run = |off: &[&str], dagger: &str, text: &str, ambushing: bool| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::Equip {
+                    slot: "Weapon 1".into(),
+                    item: format!("Rarity: NORMAL\n{dagger}\n--------\nItem Level: 80\n"),
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        text: format!("1% increased Damage with Ambushing Skills\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Viper Strike".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            if ambushing && !off.contains(&"ambush") {
+                calc.edit(
+                    &Change::Config {
+                        var: "conditionAmbushing".into(),
+                        value: Some(json!(true)),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let b = info.build;
+            let at = b.skill_named("Viper Strike").unwrap();
+            let answer = calc
+                .rotation(
+                    &[StepAsk {
+                        group: at.group,
+                        active: at.active,
+                        part: None,
+                        variants: vec![Settings::new()],
+                    }],
+                    None,
+                    None,
+                )
+                .unwrap();
+            let n = answer.steps[0].variants[0].clone();
+            let poison = n
+                .ailments
+                .iter()
+                .find(|a| a.kind == "Poison")
+                .and_then(|a| a.single_dps);
+            (n.hit.expect("Viper Strike hits"), poison)
+        };
+        // PoB's data splits the implicit in two; a copied item has it whole.
+        let split = "Bloodletting Dagger\nImplicits: 2\n\
+                     Ambushing Hits with this Weapon inflict Corrupted Blood on\n\
+                     Hit equal to 30% of Damage dealt";
+        let whole = "Bloodletting Dagger\nImplicits: 1\n\
+                     Ambushing Hits with this Weapon inflict Corrupted Blood on Hit \
+                     equal to 30% of Damage dealt";
+        for dagger in [split, whole] {
+            let (hit, poison) = run(&[], dagger, "", false);
+            let (cb_hit, cb_poison) = run(&[], dagger, "", true);
+            let (off_hit, off_poison) = run(&["corrupted_blood"], dagger, "", true);
+            println!("Corrupted Blood: {hit} / {off_hit} -> {cb_hit}");
+            // The ambush's own 1% (and the hit's Ambushing lines) aside, the
+            // patch adds 30% of the Ambushing hit.
+            assert!(off_hit > hit, "{hit} -> {off_hit}");
+            assert!(
+                (cb_hit / off_hit - 1.3).abs() < 1e-6,
+                "{off_hit} -> {cb_hit}"
+            );
+            // The poison isn't fed by it.
+            let (p, q) = (cb_poison.unwrap(), off_poison.unwrap());
+            assert!((p - q).abs() < 1e-6 * q.max(1.0), "{q} -> {p}");
+            assert!(poison.is_some());
+        }
+
+        set_patches_off(&[]);
+    }
+
     /// Jagged Edge and Ghost Dance (PoB gap scan, 2026-12-19: PoB maps
     /// none of their stats). Jagged Edge's shards add damage to a dagger's
     /// Viper Strike only once the build can Impale (the shards come from
@@ -8816,6 +9158,42 @@ mod tests {
         assert!(
             failures.is_empty(),
             "the build's setting changed the rotation: {failures:?}"
+        );
+    }
+
+    /// Viper's Bite's serpent inflicts Necrotic Poison: no stack limit.
+    /// PoB 0.27 handles that itself (its StacksMax is math.huge, so its
+    /// StackPotential, stacks / max, is 0), and the rotation threw the
+    /// serpent's poison away (Ches's long search, 2026-12-20: the serpent's
+    /// ailment DPS 1,117 -> 0.12 on 0.27). On any PoB, the serpent's step
+    /// must carry its poison. Run on PoB 0.27 or later, with Ches's build.
+    #[test]
+    #[ignore]
+    fn audit_the_rotation_keeps_necrotic_poison_with_no_limit() {
+        let (mut calc, b, _keep) = audit_calc();
+        let main = b.skill_named("Viper Strike");
+        let rotation =
+            audit_rotation(&["Shroud", "Viper Strike", "Pestilent Volley", "Viper's Bite"]);
+        let w = calc.work_rotation(&b, &rotation, main).unwrap();
+        let r = w.result.unwrap();
+        for s in &r.steps {
+            println!(
+                "  {:<40} hit {:>8.1} ailment {:>8.1}",
+                s.label, s.hit_dps, s.ailment_dps
+            );
+        }
+        // The serpent's own row (the bite's own hit carries next to no
+        // poison on any PoB, by design).
+        let bite = r
+            .steps
+            .iter()
+            .find(|s| s.label.contains("its serpent"))
+            .expect("a step for Viper's Bite's serpent");
+        assert!(
+            bite.ailment_dps > bite.hit_dps,
+            "the serpent's poison is lost: {} ailment vs {} hit",
+            bite.ailment_dps,
+            bite.hit_dps
         );
     }
 

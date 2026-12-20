@@ -1059,7 +1059,16 @@ Speed from 250, Culling Strike on Unique enemies from 1000); Jagged Edge
 (each shard's added Physical damage to Melee attacks; "# of Jagged Edge
 shards", empty counting the maximum when the build can Impale, else none);
 and Ghost Dance (Energy Shield regeneration of 2% of Evasion a second while
-"Have you been Hit Recently?" is ticked). The Configuration window lists them at the
+"Have you been Hit Recently?" is ticked). Found by a review of every
+unique's lines (2026-12-20), for a Poison Shadow: Atsak's Sight's
+"Ambushing Hits inflict Poison"; Fidelio's Lucky Deflect once Stealth has
+broken (while "Has Stealth broken Recently?" or "Is the hit Ambushing?" is
+ticked); Sorrowshroud's infinite Shades (an empty "Shades you have" counts
+your Shade Limit: 3, plus "+N to Shade Limit"); Killjoy's and Grip of
+Kulemak's doubled Killstreak (an empty "Killstreak" counts 500 with one,
+1000 with both); and the Bloodletting Dagger's (and Viper's Pledge's)
+Corrupted Blood on an Ambushing hit, counted as that much more of the
+hit's damage while Ambushing (it doesn't feed the poison). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
@@ -1320,12 +1329,17 @@ two items that only pay off together. The "Long search" tab of the
 optimizer's window starts a search that does, with the set-up of the
 "Optimize build" tab (goal, the skill rotation included, slots and their
 budgets, what may change): the optimizer's own answer first, then every
-combination of unique rings, amulet and belt, every two and every three
-uniques in different slots, then it explores at random (simulated
-annealing) for as long as it's left. Each combination is tried with the
-gems, passives and runes searched again around it, and the best ones with
-crafted rares in the other slots (the ideal rare for those uniques; it
-never buys). It runs as its own program in the background, below normal
+unique on its own (ranked by what it adds), every two uniques together
+(noting the pairs worth more together than apart), then threes and fours
+made only from those pairs and the best uniques alone (far fewer than
+every three), then it explores for as long as it's left (simulated
+annealing), leaning towards the best uniques and the pairs found. Each
+combination is tried with the gems, passives and runes searched again
+around it, and the best ones with rares in the other slots: bought from
+the trade site within the slot's budget, or crafted (the ideal rare for
+those uniques), as "Rares" on the "Optimize build" tab says. Bought
+rares are searched once per slot and worker, a slot the site's limits
+held back again a minute later. It runs as its own program in the background, below normal
 priority, pauses while the game is in front, and goes on from where it
 was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best
