@@ -70,7 +70,7 @@ impl Mechanic for Darkness {
     /// The regeneration was brought up to date at the start of each use
     /// until the mechanics were split out (2026-12-20); here, as the use's
     /// settings are made, at the same moment and with the same "crit
-    /// recently" (`on`), except for a trap going off when Stealth ends,
+    /// recently" (`lately`), except for a trap going off when Stealth ends,
     /// which now regenerates up to then too, as it should.
     fn settings(
         &mut self,

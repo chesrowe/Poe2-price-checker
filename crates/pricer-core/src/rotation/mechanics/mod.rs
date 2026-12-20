@@ -121,8 +121,10 @@ pub(super) trait Mechanic {
     /// The use's settings, once every condition is on them: a mechanic
     /// may change them (Darkness: Dark Torture's ambush, the Darkness
     /// expended).
-    /// `on` is every condition on for it (those [`Mechanic::conditions`]
-    /// added too), whatever the step's own settings say of them.
+    /// `lately` is what [`Mechanic::conditions`] put on for it (a crit
+    /// recently...), whatever the step's own settings say of them. (Only
+    /// those, not what earlier steps left: they are in `settings`, and
+    /// copying them for every use cost the play-out a tenth of its time.)
     fn settings(
         &mut self,
         _play: &Play<'_>,

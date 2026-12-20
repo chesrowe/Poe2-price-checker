@@ -117,10 +117,24 @@ impl Play<'_> {
         out
     }
 
+    /// [`Play::hook`] for a hook that answers nothing: no list made (the
+    /// play-out calls hooks several times a use, and the optimizer plays
+    /// a rotation out for every build it tries).
+    fn each(&mut self, mut f: impl FnMut(&mut dyn Mechanic, &mut Self)) {
+        let mut mechanics = std::mem::take(&mut self.mechanics);
+        for m in mechanics.iter_mut() {
+            f(m.as_mut(), self);
+        }
+        self.mechanics = mechanics;
+    }
+
     /// Uses the steps the mechanics asked for, in the order of the
     /// rotation's list of triggered steps (a stable sort: two of one
     /// trigger stay in the order asked).
     fn fire(&mut self, fires: Vec<Vec<Fire>>) {
+        if fires.iter().all(Vec::is_empty) {
+            return;
+        }
         let mut all: Vec<Fire> = fires.into_iter().flatten().collect();
         all.sort_by_key(|f| f.order);
         for f in all {
@@ -221,7 +235,7 @@ impl Play<'_> {
         for e in &mut self.enemies {
             e.pass(at, until);
         }
-        self.hook(|m, play| m.passed(play, until));
+        self.each(|m, play| m.passed(play, until));
         self.resolve_deaths(until);
     }
 
@@ -347,7 +361,7 @@ impl Play<'_> {
                     next.main_kinds_base = next.by_kind.clone();
                 }
             }
-            self.hook(|m, play| m.died(play, &dead, now));
+            self.each(|m, play| m.died(play, &dead, now));
         }
         if self.enemies.is_empty() {
             self.enemies = self.fresh_pack();
@@ -378,7 +392,8 @@ impl Play<'_> {
         // triggered step is used with whatever is in hand). That time
         // passes like a use's, the enemies' ailments ticking on.
         if !step.free {
-            let t: f64 = self.hook(|m, play| m.before_use(play, i)).into_iter().sum();
+            let mut t = 0.0;
+            self.each(|m, play| t += m.before_use(play, i));
             if t > 0.0 {
                 let now = self.now;
                 self.pass(now, now + t);
@@ -399,7 +414,8 @@ impl Play<'_> {
         self.uses[i] += 1;
         // A mechanic may hold the use back to land later (a trap thrown
         // in Stealth goes off when Stealth ends).
-        let held = self.hook(|m, play| m.holds(play, i, n)).contains(&true);
+        let mut held = false;
+        self.each(|m, play| held |= m.holds(play, i, n));
         let mut u = Use {
             step: i,
             numbers: n,
@@ -416,7 +432,7 @@ impl Play<'_> {
         if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
             self.spend_use(step, n, cd, now);
         }
-        self.hook(|m, play| m.used(play, &u));
+        self.each(|m, play| m.used(play, &u));
         let t = use_time(n, step);
         self.after_use(step, now, n.keeps_stealth);
         if !held {
@@ -425,7 +441,9 @@ impl Play<'_> {
         }
         // Uses held back that land now (this use ended Stealth: the traps
         // thrown in it go off, after its own hit).
-        for j in self.hook(|m, play| m.released(play)).concat() {
+        let mut released = Vec::new();
+        self.each(|m, play| released.extend(m.released(play)));
+        for j in released {
             self.set_off(j);
         }
         self.pass(now, now + t);
@@ -447,9 +465,7 @@ impl Play<'_> {
         let mut on = self.active();
         on.extend(lately.iter().copied());
         let mut settings = step.settings_with(&on, poisoned);
-        let on: Vec<String> = on.into_iter().map(str::to_owned).collect();
-        let on: Vec<&str> = on.iter().map(String::as_str).collect();
-        self.hook(|m, play| m.settings(play, i, now, &on, &mut settings));
+        self.each(|m, play| m.settings(play, i, now, &lately, &mut settings));
         if self.numbers[i].under(&settings).is_none()
             && !self
                 .missing
@@ -518,7 +534,7 @@ impl Play<'_> {
             targets,
             main_chance,
         };
-        self.hook(|m, play| m.landed(play, u, &landing));
+        self.each(|m, play| m.landed(play, u, &landing));
         turned
     }
 
@@ -592,7 +608,7 @@ impl Play<'_> {
         // step is left out this time, as a player can't use it, and the
         // rotation goes on.
         if self.held_back(i) {
-            self.hook(|m, play| {
+            self.each(|m, play| {
                 if m.holds_back(play, i) {
                     m.left_out(i);
                 }
