@@ -47,6 +47,18 @@ pub struct PassivesInfo {
     /// from before the helper decided it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crit_recently: Option<CritRecently>,
+    /// The build's skill rotation DPS (main target) as it is, when the list
+    /// was worked out with the rotation (Rank by "Skill rotation"): each
+    /// passive's `rotation_after` is against it. None: not asked, or it
+    /// couldn't be worked out (`rotation_problem` says why).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_base: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_problem: Option<String>,
+    /// The rotation was worked out for small passives too (else for
+    /// notables and keystones only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rotation_small: bool,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -156,8 +168,21 @@ impl PassivesInfo {
     pub fn rank(&self, node: &NextPassive, by: &RankBy) -> f64 {
         match by {
             RankBy::Stat(stat) => self.stat_change(node, stat) / node.points.max(1) as f64,
+            RankBy::Rotation => self.rotation_pct(node).unwrap_or(0.0) / node.points.max(1) as f64,
             other => node.rank(&self.build, other),
         }
+    }
+
+    /// The skill rotation's DPS change in percent from taking the passive
+    /// (and the way to it), when the list was worked out with the rotation.
+    pub fn rotation_pct(&self, node: &NextPassive) -> Option<f64> {
+        pct(self.rotation_base, node.rotation_after)
+    }
+
+    /// Whether the rotation's numbers are in (else a list ranked by it
+    /// must be asked for again, with the rotation's steps).
+    pub fn has_rotation(&self) -> bool {
+        self.rotation_base.is_some()
     }
 
     /// The changes a row shows: the stat ranked by first, when it's one
@@ -168,6 +193,12 @@ impl PassivesInfo {
             && let Some(c) = self.stat_change_text(node, stat)
         {
             out.push(c);
+        }
+        // The rotation's change first when ranked by it (the number the
+        // order comes from), whenever it was worked out.
+        if let Some(r) = self.rotation_pct(node).filter(|r| r.abs() >= 0.05) {
+            let sign = if r >= 0.0 { "+" } else { "-" };
+            out.push((format!("{sign}{:.1}% rotation", r.abs()), r > 0.0));
         }
         out.extend(node.changes(&self.build));
         out
@@ -209,6 +240,11 @@ pub struct NextPassive {
     /// better); a stat not here doesn't change.
     #[serde(default, deserialize_with = "map_or_empty_list")]
     pub stats_after: BTreeMap<String, f64>,
+    /// The skill rotation's DPS (main target) with it taken, when the list
+    /// was worked out with the rotation (`PassivesInfo::rotation_base`).
+    /// Small passives only when the list shows them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_after: Option<f64>,
 }
 
 /// A map, or `[]`: PoB's JSON writer can't tell an empty Lua table that
@@ -262,16 +298,28 @@ pub enum RankBy {
     /// One of PoB's power stats, by its id: `PoisonDPS`, `BleedDPS`,
     /// `Armour`... (`PassivesInfo::stat_list`).
     Stat(String),
+    /// The build's kept skill rotation's DPS on the main target (the Skill
+    /// rotation window's), each passive worked out as the optimizer's
+    /// rotation goal works a try out. Ches asked for it (2026-12-20) after
+    /// PoB's own numbers ranked Moment of Truth first: the rotation plays
+    /// out what PoB only has ticks for (Ambushing, crit recently...).
+    Rotation,
 }
 
 impl RankBy {
-    pub const MAIN: [RankBy; 3] = [RankBy::Both, RankBy::Damage, RankBy::Defence];
+    pub const MAIN: [RankBy; 4] = [
+        RankBy::Both,
+        RankBy::Damage,
+        RankBy::Defence,
+        RankBy::Rotation,
+    ];
 
     pub fn label(&self) -> &str {
         match self {
             RankBy::Both => "Damage and defence",
             RankBy::Damage => "Damage",
             RankBy::Defence => "Defence",
+            RankBy::Rotation => "Skill rotation DPS",
             RankBy::Stat(stat) => stat,
         }
     }
@@ -283,6 +331,7 @@ impl RankBy {
             "" | "both" => RankBy::Both,
             "damage" => RankBy::Damage,
             "defence" | "defense" => RankBy::Defence,
+            "rotation" => RankBy::Rotation,
             stat => RankBy::Stat(stat.to_owned()),
         }
     }
@@ -293,6 +342,7 @@ impl RankBy {
             RankBy::Both => "both",
             RankBy::Damage => "damage",
             RankBy::Defence => "defence",
+            RankBy::Rotation => "rotation",
             RankBy::Stat(stat) => stat,
         }
     }
@@ -341,7 +391,8 @@ impl NextPassive {
             RankBy::Both => dps + ehp,
             RankBy::Damage => dps,
             RankBy::Defence => ehp,
-            RankBy::Stat(_) => 0.0,
+            // Both need the PassivesInfo: `PassivesInfo::rank`.
+            RankBy::Stat(_) | RankBy::Rotation => 0.0,
         };
         gain / self.points.max(1) as f64
     }
@@ -439,6 +490,7 @@ pub fn ranked<'a>(info: &'a PassivesInfo, by: &RankBy, small: bool) -> Vec<&'a N
         .filter(|n| match by {
             // Ranked by one stat: only passives that move it.
             RankBy::Stat(stat) => n.stats_after.contains_key(stat),
+            RankBy::Rotation => n.rotation_after.is_some(),
             _ => n.does_something(build),
         })
         // Only gains by what it's ranked by: a passive that only costs
@@ -457,6 +509,41 @@ pub fn ranked<'a>(info: &'a PassivesInfo, by: &RankBy, small: bool) -> Vec<&'a N
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ranked by the skill rotation: by the rotation's change per point,
+    /// passives without its numbers (small ones not asked) left out.
+    #[test]
+    fn ranked_by_the_rotation_per_point() {
+        let node = |name: &str, points: u32, rotation: Option<f64>| NextPassive {
+            name: name.into(),
+            kind: "Notable".into(),
+            points,
+            rotation_after: rotation,
+            ..NextPassive::default()
+        };
+        let info = PassivesInfo {
+            rotation_base: Some(1000.0),
+            nodes: vec![
+                node("A", 1, Some(1050.0)),
+                node("B", 3, Some(1120.0)),
+                node("C", 1, None),
+                node("D", 1, Some(990.0)),
+            ],
+            ..PassivesInfo::default()
+        };
+        let list: Vec<&str> = ranked(&info, &RankBy::Rotation, false)
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect();
+        assert_eq!(list, ["A", "B"]);
+        assert!((info.rank(&info.nodes[1], &RankBy::Rotation) - 4.0).abs() < 1e-9);
+        assert_eq!(
+            info.changes(&info.nodes[0], &RankBy::Rotation)[0],
+            ("+5.0% rotation".to_owned(), true)
+        );
+        assert_eq!(RankBy::parse("rotation"), RankBy::Rotation);
+        assert_eq!(RankBy::Rotation.word(), "rotation");
+    }
 
     fn build() -> CalcBuild {
         CalcBuild {

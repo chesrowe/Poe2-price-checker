@@ -375,9 +375,10 @@ enum Command {
         #[arg(long, default_value_t = pricer_core::passives::DEFAULT_DEPTH,
               value_parser = clap::value_parser!(u32).range(1..=pricer_core::passives::MAX_DEPTH as i64))]
         depth: u32,
-        /// What to rank by, per point spent: both, damage, defence, or one
-        /// of Path of Building's stats (PoisonDPS, BleedDPS, Armour...);
-        /// default: the config's passives_rank.
+        /// What to rank by, per point spent: both, damage, defence,
+        /// rotation (the build's kept skill rotation's DPS), or one of Path
+        /// of Building's stats (PoisonDPS, BleedDPS, Armour...); default:
+        /// the config's passives_rank.
         #[arg(long)]
         by: Option<String>,
         /// List small passives too.

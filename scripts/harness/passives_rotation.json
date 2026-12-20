@@ -1,0 +1,94 @@
+{
+  "about": "Next passives ranked by the skill rotation (Ches, 2026-12-20), on the fixture build: a rotation made in the Skill rotation window; Rank by \"Skill rotation DPS\" asks PoB again with the rotation, the list shows each notable's rotation change, best per point first; Power \"Rotation DPS\" colours the tree by it without asking again.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "rotation",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Add a step..."
+    },
+    {
+      "wait_for": "High Velocity Rounds"
+    },
+    {
+      "click": {
+        "label": "High Velocity Rounds",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/steps/0",
+        "equals": "High Velocity Rounds"
+      }
+    },
+    "passives",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Damage and defence"
+    },
+    {
+      "click": {
+        "label": "Skill rotation DPS",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "% rotation"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/by",
+        "equals": "rotation"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/rotation_base",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/listed/0/name",
+        "exists": true
+      }
+    },
+    {
+      "shot": "passives-rotation.png"
+    },
+    {
+      "click": "Off"
+    },
+    {
+      "click": {
+        "label": "Rotation DPS",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/power_nodes",
+        "exists": true
+      }
+    },
+    {
+      "shot": "passives-rotation-power.png"
+    }
+  ]
+}
