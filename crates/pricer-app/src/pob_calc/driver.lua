@@ -7618,11 +7618,39 @@ rotation_numbers_of = function(env, out)
 		local ok, d = pcall(darkness, env, skill, out)
 		if ok and type(d) == "table" then facts.darkness = d end
 	end
+	-- Bursting Plague on this skill (patches/plague.lua maps the support's
+	-- stats): "Poison from Supported Skills also adds 100% of Damage per
+	-- Second to Enemy as Plague, up to a maximum of 20% of Enemy's maximum
+	-- Life". The rotation builds each enemy's Plague from the skill's
+	-- poisons and bursts it when the enemy dies (rotation.rs).
+	pcall(function()
+		local share = mods:Sum("BASE", cfg, "BurstingPlagueStore")
+		if share > 0 then
+			facts.plague = { share = share / 100, cap = mods:Sum("BASE", cfg, "BurstingPlagueCap") / 100 }
+		end
+	end)
 	return facts
 end
 local function rotation_numbers(b)
 	return rotation_numbers_of(b.calcsTab.mainEnv, b.calcsTab.mainOutput)
 end
+-- A normal monster's life at the enemy level the build's calculations
+-- use (CalcSetup: the Configuration's enemy level, else the character's,
+-- at most the game's highest), from PoB's monster life table, times its
+-- map level multiplier (1 at every level in PoB-PoE2 0.26). The skill
+-- rotation's enemies have this life when they die and no life is given
+-- (rotation.rs Rotation::kills), and Plague Burst is worked out at 20%
+-- of it.
+local function normal_monster_life(b)
+	local d = b.data or data
+	local level = b.configTab.enemyLevel
+		or math.min((d.misc and d.misc.MaxEnemyLevel) or 100, b.characterLevel or 1)
+	level = math.max(1, math.min(level, #d.monsterLifeTable))
+	return d.monsterLifeTable[level] * ((d.mapLevelLifeMult or {})[level] or 1)
+end
+-- Bursting Plague's Plague Burst, as PoB-PoE2 names the skill the support
+-- grants (Data/Skills/sup_dex.lua).
+local PLAGUE_BURST_ID = "PlagueBurstPlayer"
 
 function ops.rotation(req)
 	local b = build()
@@ -7723,8 +7751,27 @@ function ops.rotation(req)
 			local put_back = use_part(display.activeEffect, step.part)
 			pick_main(b, { group = tonumber(step.group), active = active })
 			local variants = setmetatable({}, { __jsontype = "array" })
+			-- Plague Burst deals "Physical Damage equal to 100% of Plague on
+			-- Triggering Enemy": PoB has no Plague, so the plague patch
+			-- makes its base damage the Configuration's "Plague on the
+			-- enemy". It's worked out at 20% of a normal monster's life
+			-- (the cap, where an enemy's Plague nearly always is when it
+			-- dies), or at what the step asks, and sent as damage for one
+			-- Plague: the rotation multiplies it by each dead enemy's own.
+			-- (Not exactly linear: the enemy's armour takes less from a
+			-- bigger hit. At the cap it's right for the bursts that matter.)
+			local is_burst = display.activeEffect.grantedEffect.id == PLAGUE_BURST_ID
 			for v, overrides in ipairs(step.variants or { {} }) do
 				local was = {}
+				local stored
+				if is_burst then
+					stored = tonumber(overrides.plagueStored)
+					if not stored or stored <= 0 then
+						stored = math.max(1, math.floor(0.2 * normal_monster_life(b) + 0.5))
+						was.plagueStored = { value = input.plagueStored }
+						input.plagueStored = stored
+					end
+				end
 				for var, value in pairs(overrides) do
 					-- A setting a patch adds is missing while it's off.
 					if pcall(config_var, var) then
@@ -7743,6 +7790,11 @@ function ops.rotation(req)
 				recalc(b)
 				local got = rotation_numbers(b)
 				got.name = main_skill_name(b)
+				got.enemy_life = normal_monster_life(b)
+				if is_burst then
+					got.plague_burst = (got.hit or 0) / stored
+					got.hit = nil
+				end
 				-- A thrown trap: the throw is a skill of its own (its time,
 				-- cooldown and stored uses) and what the trap does when it
 				-- is set off is another of the same gem, TriggeredByTrap

@@ -941,7 +941,17 @@ some or the whole pack) and how many it spreads poison to (Pestilent
 Volley's gas: the main target's strongest poison lands on the others as
 Necrotic, the whole pack by default), and the pack's DPS shows beside the
 main target's. PoB's numbers are for one target; a skill part PoB doesn't
-model (Pestilent Volley's own poison) counts only what PoB has. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
+model (Pestilent Volley's own poison) counts only what PoB has. "Enemies
+die" gives each enemy a life (PoB's normal monster at its enemy level, or
+the life you type): an enemy drops when the rotation's damage reaches it,
+a fresh pack stands there once the whole pack is dead, and the window
+says how often a pack dies ("A pack of 5 dies every 3.20 s"). That's the
+number for mapping. Bursting Plague counts only with it on: the supported
+skill's poisons build Plague on each enemy they're on (their damage per
+second, up to 20% of its life), and an enemy that dies with Plague bursts
+for physical damage equal to it on the rest of the pack (PoB works the
+burst out with every modifier of the build, its crits and the enemy's
+armour; 0.1 s cooldown). Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
 the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
 "New rotation" starts another, the box beside the list renames it and
 "Delete rotation" drops it. The window follows the character you play,
@@ -951,7 +961,7 @@ From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+then=conditionEnemyHindered/4` (`/next`, `/after4`), `+targets=all`,
-`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--pack 5`; `--serpent-targets 3` (or `all`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
+`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--pack 5`; `--serpent-targets 3` (or `all`); `--kills` (or `--kills 5000`, an enemy's life; `--kills off`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
 
 **Comparing build variants (command line, for agents):** `poe2-pricer
@@ -969,7 +979,8 @@ target and pack (`--pack 5`), with each variant's change against the base;
 'trap={"changes":[{"kind":"add_gem","group":0,"name":"Poison Trap"}],"steps":["Poison
 Trap","Viper Strike","Viper's Bite"]}'`, or `--variants variants.json` (`-`
 for standard input) with a list of `{"name", "changes", "steps", "filler",
-"filler_unpoisoned", "wait", "pack", "no_triggers", "serpent_targets"}`.
+"filler_unpoisoned", "wait", "pack", "no_triggers", "serpent_targets", "kills"}`
+(`--kills` adds a row with each variant's seconds to kill a pack).
 A variant that fails (a change PoB refuses) says why; the rest still run,
 and the command exits 1.
 

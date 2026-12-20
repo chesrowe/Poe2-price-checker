@@ -74,6 +74,7 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("jagged_edge", include_str!("patches/jagged_edge.lua")),
     ("ghost_dance", include_str!("patches/ghost_dance.lua")),
     ("lucky_ailments", include_str!("patches/lucky_ailments.lua")),
+    ("plague", include_str!("patches/plague.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -1087,7 +1088,7 @@ impl Calc {
         pricer_core::rotation::RotationWorked,
         Vec<pricer_core::rotation::StepAsk>,
     )> {
-        use pricer_core::rotation::{RotationWorked, StepAsk, learn, simulate_fillers};
+        use pricer_core::rotation::{RotationWorked, StepAsk, learn, simulate_rotation};
         if rotation.steps.is_empty() {
             return Ok((RotationWorked::without(build.clone(), None), Vec::new()));
         }
@@ -1116,15 +1117,7 @@ impl Calc {
             }
             last = answer;
             round += 1;
-            let missing = match simulate_fillers(
-                &played.steps,
-                &known,
-                rotation.steps.len(),
-                played.filler,
-                played.filler_unpoisoned,
-                rotation.pack(),
-                &played.triggered,
-            ) {
+            let missing = match simulate_rotation(rotation, &played, &known) {
                 Ok(r) => r.missing,
                 Err(_) => Vec::new(),
             };
@@ -1975,21 +1968,13 @@ fn rotation_dps(
     steps: &[pricer_core::rotation::StepAsk],
     answers: &Value,
 ) -> f64 {
-    use pricer_core::rotation::{StepAnswer, learn, simulate_fillers};
+    use pricer_core::rotation::{StepAnswer, learn, simulate_rotation};
     let Ok(answers) = serde_json::from_value::<Vec<StepAnswer>>(answers.clone()) else {
         return 0.0;
     };
     let mut known = Vec::new();
     learn(&mut known, steps, answers);
-    match simulate_fillers(
-        &played.steps,
-        &known,
-        rotation.steps.len(),
-        played.filler,
-        played.filler_unpoisoned,
-        rotation.pack(),
-        &played.triggered,
-    ) {
+    match simulate_rotation(rotation, played, &known) {
         Ok(r) if rotation.pack() > 1 => r.pack_dps,
         Ok(r) => r.dps,
         Err(_) => 0.0,
@@ -6163,6 +6148,121 @@ mod tests {
         assert_eq!(dual_pob, 1.0, "two daggers, PoB as it is");
         assert_eq!(one, 1.0, "one dagger");
         assert_eq!(lethal, 1.0, "Lethal Venom's one regular poison");
+    }
+
+    /// Bursting Plague (the plague patch): Viper Strike with the support
+    /// tells the rotation its poisons build Plague (100%, up to 20% of
+    /// life), and the support's Plague Burst comes as damage for one
+    /// Plague, worked out at 20% of a normal monster's life or at the
+    /// Plague the step asks for; every answer has that life.
+    #[test]
+    #[ignore = "needs a PathOfBuilding-PoE2 clone in POE2_PRICER_POB_DIR"]
+    fn a_copy_of_pobs_source_gives_the_rotation_bursting_plague() {
+        use pricer_core::rotation::{PLAGUE_BURST, PLAGUE_STORED, Settings, StepAsk};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        calc.edit(
+            &Change::Equip {
+                slot: "Weapon 1".into(),
+                item: dagger.into(),
+            },
+            None,
+        )
+        .unwrap();
+        calc.edit(
+            &Change::AddGem {
+                group: 0,
+                name: "Viper Strike".into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+        let b = calc.config(None).unwrap().build;
+        let strike = b.skill_named("Viper Strike").expect("Viper Strike");
+        assert!(b.skill_named(PLAGUE_BURST).is_none());
+        calc.edit(
+            &Change::AddGem {
+                group: strike.group,
+                name: "Bursting Plague".into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+        let b = calc.config(None).unwrap().build;
+        let burst = b
+            .skill_named(PLAGUE_BURST)
+            .unwrap_or_else(|| panic!("no Plague Burst in {:?}", b.skills));
+        assert_eq!(burst.group, strike.group);
+        let mut at_1000 = Settings::new();
+        at_1000.insert(PLAGUE_STORED.into(), json!(1000));
+        let answer = calc
+            .rotation(
+                &[
+                    StepAsk {
+                        group: strike.group,
+                        active: strike.active,
+                        part: None,
+                        variants: vec![Settings::new()],
+                    },
+                    StepAsk {
+                        group: burst.group,
+                        active: burst.active,
+                        part: None,
+                        variants: vec![Settings::new(), at_1000],
+                    },
+                ],
+                None,
+                None,
+            )
+            .unwrap();
+        let vs = &answer.steps[0].variants[0];
+        let plague = vs.plague.as_ref().expect("Viper Strike's plague facts");
+        assert!((plague.share - 1.0).abs() < 1e-9, "{plague:?}");
+        assert!((plague.cap - 0.2).abs() < 1e-9, "{plague:?}");
+        let life = vs.enemy_life.expect("the enemy's life");
+        assert!(life > 10.0, "{life}");
+        let pb = &answer.steps[1].variants;
+        let per = pb[0].plague_burst.expect("Plague Burst's damage a Plague");
+        let per_1000 = pb[1].plague_burst.expect("at 1000 Plague");
+        // The build's physical modifiers, its crits and the enemy's armour
+        // move it from 1, not by orders of magnitude.
+        assert!(per > 0.2 && per < 20.0, "{per}");
+        assert!(per_1000 > 0.2 && per_1000 < 20.0, "{per_1000}");
+        // Its hit isn't the step's own: the rotation makes it of Plague.
+        assert!(pb[0].hit.unwrap_or(0.0) == 0.0, "{:?}", pb[0].hit);
+        eprintln!("life {life}, burst per Plague {per} (at 20%), {per_1000} (at 1000)");
+        // The whole rotation, Viper Strike on a pack of 5 that dies: the
+        // enemies are killed, some burst, and the burst has its row.
+        use pricer_core::rotation::{Rotation, Step};
+        let rotation = Rotation {
+            steps: vec![Step::new("Viper Strike")],
+            pack: 5,
+            kills: true,
+            // Low enough for the fixture's Viper Strike to kill.
+            enemy_life: Some(2000.0),
+            ..Rotation::default()
+        };
+        let worked = calc.work_rotation(&b, &rotation, None).unwrap();
+        let r = worked
+            .result
+            .unwrap_or_else(|| panic!("{:?}", worked.problem));
+        let k = r.kills.clone().expect("kills");
+        eprintln!("{k:?}\n{:#?}", r.steps);
+        assert!(k.killed_per_second > 0.0, "{k:?}");
+        assert!(k.bursts_per_pack.unwrap_or(0.0) > 0.0, "{k:?}");
+        assert!(
+            r.steps
+                .iter()
+                .any(|s| s.name == PLAGUE_BURST && s.pack_dps > 0.0)
+        );
     }
 
     /// Darkness for the skill rotation (the darkness patch, Ches asked

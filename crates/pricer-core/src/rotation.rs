@@ -54,6 +54,16 @@ pub const NECROTIC_ALL: &str = "necroticFromVipersBite";
 /// this on each Ambushing use to what it had.
 pub const DARKNESS_EXPENDED: &str = "darknessExpended";
 
+/// "Plague on the enemy (Plague Burst):" (the app's `plague` patch): the
+/// Plague Plague Burst is worked out for. The driver works the burst out
+/// at 20% of a normal monster's life (where Plague nearly always is by
+/// the time an enemy dies: the cap) and divides it down to one Plague;
+/// a rotation whose enemies have a life of their own
+/// ([`Rotation::enemy_life`]) asks at 20% of that instead, so the enemy's
+/// armour, which takes less from bigger hits, is the armour against a
+/// burst of that size.
+pub const PLAGUE_STORED: &str = "plagueStored";
+
 /// How long [`AILMENT_RECENTLY`] lasts.
 pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;
 
@@ -240,6 +250,13 @@ pub enum TriggerKind {
     /// triggered step is `by`'s own skill at its serpent part
     /// ([`SERPENT_PARTS`]), reaching [`Rotation::serpent_targets`].
     Serpent { hits: u32 },
+    /// An enemy that dies with Plague on it explodes (Bursting Plague's
+    /// Plague Burst: "Triggered when an enemy Poisoned by a supported
+    /// skill dies, dealing Physical damage around them based on the
+    /// built-up Plague"). Only played out when the rotation's enemies die
+    /// ([`Rotation::kills`]): an enemy that never dies never bursts.
+    /// `by`'s poisons build the Plague ([`Play::plague_share`]).
+    OnDeath,
 }
 
 impl TriggerKind {
@@ -260,6 +277,9 @@ impl TriggerKind {
             TriggerKind::Serpent { hits } => {
                 format!("its serpent, lured when {by} turns enough poison Necrotic: {hits} hits")
             }
+            TriggerKind::OnDeath => {
+                format!("when an enemy dies with the Plague {by}'s poisons built up")
+            }
         }
     }
 }
@@ -270,6 +290,17 @@ pub const GAS_CLOUD_SECONDS: f64 = 8.0;
 /// Viper Strike's "Ambushing an enemy Empowers your next 3 Melee Attacks"
 /// (3 at every gem level).
 pub const EMPOWERED_ATTACKS: u32 = 3;
+
+/// Bursting Plague's skill, as PoB names it (the gem's second granted
+/// effect, PlagueBurstPlayer).
+pub const PLAGUE_BURST: &str = "Plague Burst";
+/// Bursting Plague's own numbers, the same at every gem level (PoB's
+/// Data/Skills/sup_dex.lua, and poe2db's page, read 2026-12-20): "Poison
+/// from Supported Skills also adds 100% of Damage per Second to Enemy as
+/// Plague, up to a maximum of 20% of Enemy's maximum Life". Used when the
+/// driver's answer has no [`PlagueFacts`] (the plague patch off).
+pub const PLAGUE_SHARE: f64 = 1.0;
+pub const PLAGUE_CAP: f64 = 0.2;
 
 /// Skills that lure a serpent ([`TriggerKind::Serpent`]) and the part of
 /// the skill in PoB that is the serpent (PoB-PoE2 0.26's Viper's Bite has
@@ -293,6 +324,7 @@ pub fn trigger_of(skill: &str) -> Option<TriggerKind> {
         s if s.starts_with("Cloud of Vipers") => Some(TriggerKind::InCloud {
             seconds: GAS_CLOUD_SECONDS,
         }),
+        PLAGUE_BURST => Some(TriggerKind::OnDeath),
         _ => None,
     }
 }
@@ -767,6 +799,20 @@ pub struct Rotation {
     /// makes it more likely to reach them all).
     #[serde(skip_serializing_if = "is_zero")]
     pub serpent_targets: u32,
+    /// The enemies die: each has [`Rotation::enemy_life`] and drops when
+    /// the rotation's damage reaches it, and a fresh pack stands there
+    /// once the whole pack is dead (mapping, one pack after another, with
+    /// no walk between). Off (the default, and every rotation kept before
+    /// 2026-12-20): the enemies never die, as a boss or a training dummy.
+    /// Ches asked for it (2026-12-20) to see what Bursting Plague does for
+    /// a pack, which only shows when enemies die: its Plague Burst goes
+    /// off on a death and can kill the rest.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kills: bool,
+    /// Each enemy's life when they die. None: PoB's normal monster at the
+    /// Configuration's enemy level ([`StepNumbers::enemy_life`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enemy_life: Option<f64>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -796,6 +842,13 @@ impl Rotation {
         } else {
             self.name.clone()
         }
+    }
+
+    /// The life the rotation gives its enemies, when they die and it
+    /// gives one (none: PoB's, from its answer).
+    pub fn life_given(&self) -> Option<f64> {
+        self.enemy_life
+            .filter(|l| self.kills && l.is_finite() && *l > 0.0)
     }
 
     /// Enemies in the pack, at least 1.
@@ -900,14 +953,25 @@ impl Rotation {
                 // hits: the whole pack, as the serpent. Until 2026-12-19 it
                 // reached one enemy, so a pack of 10 got barely more of its
                 // poison than one target (found on Ches's PC).
+                // Plague Burst too: it "deals Physical damage around" the
+                // enemy that died (1.8 m, up to twice the area at full
+                // Plague), and a pack stands close.
                 let targets = match kind {
-                    TriggerKind::AfterAmbush { .. } => 0,
+                    TriggerKind::AfterAmbush { .. } | TriggerKind::OnDeath => 0,
                     _ => 1,
                 };
+                let mut settings = Settings::new();
+                if let (TriggerKind::OnDeath, Some(life)) = (&kind, self.life_given()) {
+                    settings.insert(
+                        PLAGUE_STORED.to_owned(),
+                        serde_json::json!((PLAGUE_CAP * life).round().max(1.0)),
+                    );
+                }
                 steps.push(Step {
                     skill: s.name.clone(),
                     free: true,
                     targets,
+                    settings,
                     ..Step::default()
                 });
                 triggered.push(Triggered {
@@ -1259,6 +1323,39 @@ pub struct StepNumbers {
     /// ([`DarknessFacts`]). None: the darkness patch is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub darkness: Option<DarknessFacts>,
+    /// Bursting Plague on this skill: how its poisons build Plague on the
+    /// enemies they're on ([`PlagueFacts`], the plague patch). None: the
+    /// skill isn't supported by it (or the patch is off, when the
+    /// rotation goes by the socket group and [`PLAGUE_SHARE`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plague: Option<PlagueFacts>,
+    /// Plague Burst's damage for each point of Plague on the enemy that
+    /// died: PoB's average hit (crits, the build's physical and area
+    /// modifiers, the enemy's armour) worked out at one Plague and divided
+    /// down ([`PLAGUE_BURST`]'s step only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plague_burst: Option<f64>,
+    /// A normal monster's life at the Configuration's enemy level (PoB's
+    /// monster life table): the life the rotation's enemies have when they
+    /// die ([`Rotation::kills`]) and no life is given. The build's, the
+    /// same on every step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enemy_life: Option<f64>,
+}
+
+/// Bursting Plague on a skill, as PoB's gem data has it (the plague
+/// patch maps the support's stats).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlagueFacts {
+    /// The share of the skill's poisons' damage per second the enemy
+    /// gains as Plague: 1 is 100%. "Poisoned enemies gain Plague over
+    /// time": each second a poison of the skill is on an enemy, the
+    /// enemy gains this share of that poison's damage per second.
+    pub share: f64,
+    /// The most Plague an enemy can have, as a share of its maximum Life
+    /// (0.2 is 20%).
+    pub cap: f64,
 }
 
 /// The Impales one use of a skill leaves on an enemy.
@@ -1433,15 +1530,7 @@ impl RotationWorked {
         let mut worked = RotationWorked::without(last.build, None);
         worked.unknown_settings = unknown_settings;
         worked.skill_parts = last.skill_parts;
-        match simulate_fillers(
-            &played.steps,
-            known,
-            rotation.steps.len(),
-            played.filler,
-            played.filler_unpoisoned,
-            rotation.pack(),
-            &played.triggered,
-        ) {
+        match simulate_rotation(rotation, &played, known) {
             Ok(mut r) => {
                 // PoB's rounds ran out before every setting a step was used
                 // under was worked out. Said here, so the window says it
@@ -1524,6 +1613,24 @@ pub struct RotationResult {
     /// Settings a step was used under that PoB hasn't worked out yet (by
     /// step): the play-out used the step's first numbers for them.
     pub missing: Vec<(usize, Settings)>,
+    /// When the enemies die ([`Rotation::kills`]): how fast they do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kills: Option<Kills>,
+}
+
+/// How fast a rotation whose enemies die kills them, over the same
+/// stretch the DPS is measured over.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kills {
+    /// Each enemy's life.
+    pub life: f64,
+    /// Enemies killed a second.
+    pub killed_per_second: f64,
+    /// Seconds to kill a whole pack (none: no enemy died).
+    pub pack_seconds: Option<f64>,
+    /// Plague Bursts a pack (none: no enemy died).
+    pub bursts_per_pack: Option<f64>,
 }
 
 /// An ailment on the target.
@@ -1572,6 +1679,24 @@ struct Target {
     /// Damage dealt, by source step and by ailment name.
     by_step: Vec<f64>,
     by_kind: BTreeMap<String, f64>,
+    /// Its life, when the rotation's enemies die ([`Rotation::kills`]);
+    /// none: it never dies.
+    life: Option<f64>,
+    /// All the damage it has taken (hits and ailments), against `life`.
+    taken: f64,
+    /// When it died (it takes nothing more from then on).
+    died: Option<f64>,
+    /// Its Plague (Bursting Plague), and the share of each step's poisons'
+    /// damage per second that builds it (0: a step without the support),
+    /// up to `plague_cap` of its life.
+    plague: f64,
+    plague_share: Vec<f64>,
+    plague_cap: f64,
+    /// What it had taken (by step, by ailment) when it became the main
+    /// target, after the one before it died: only what it takes as the
+    /// main target counts as the main target's ([`Play::mark`]).
+    main_base: Vec<f64>,
+    main_kinds_base: BTreeMap<String, f64>,
 }
 
 fn kind_name(i: &Instance) -> String {
@@ -1725,6 +1850,11 @@ impl Target {
     /// Time passes from `now` to `until`: ailments deal damage, expire,
     /// and are re-inflicted.
     fn pass(&mut self, mut now: f64, until: f64) {
+        // A dead enemy deals itself no more damage; it's taken off the
+        // pack when the play-out next looks (Play::resolve_deaths).
+        if self.died.is_some() {
+            return;
+        }
         self.expire(now);
         while now < until {
             let next = self
@@ -1735,16 +1865,61 @@ impl Target {
                 .fold(until, f64::min);
             let share = self.counted();
             let rates = self.rates();
-            let dt = next - now;
+            let mut dt = next - now;
+            // An enemy that dies part way: its ailments deal damage only
+            // until then. The rates hold over the slice (nothing runs out
+            // in it), so the moment its life runs out is exact.
+            let total: f64 = rates.iter().zip(&share).map(|(r, s)| r * s).sum();
+            let mut dies = false;
+            if let Some(life) = self.life
+                && total > 0.0
+                && self.taken + total * dt >= life
+            {
+                dt = ((life - self.taken) / total).clamp(0.0, dt);
+                dies = true;
+            }
             for ((inst, s), rate) in self.on.iter().zip(share).zip(rates) {
                 let dealt = rate * s * dt;
                 if dealt > 0.0 {
                     self.by_step[inst.source] += dealt;
                     *self.by_kind.entry(kind_name(inst)).or_insert(0.0) += dealt;
+                    self.taken += dealt;
+                    // "Poisoned enemies gain Plague over time": each
+                    // second, the supported skill's poison adds its share
+                    // of its damage per second, as the damage it deals
+                    // (Necrotic ones too: a poison the supported skill
+                    // inflicted stays its poison when Viper's Bite turns
+                    // it, and so do Lethal Venom's re-inflicted ones;
+                    // assumed, not checked in game). Its damage counted
+                    // here is after the enemy's resistance, as PoB's
+                    // poison DPS is: the game's text says "Damage per
+                    // Second", which the tooltip shows the same way.
+                    if inst.kind == "Poison" {
+                        let s = self.plague_share.get(inst.source).copied().unwrap_or(0.0);
+                        self.plague += dealt * s;
+                    }
                 }
+            }
+            if let Some(life) = self.life {
+                self.plague = self.plague.min(self.plague_cap * life);
+            }
+            if dies {
+                self.died = Some(now + dt);
+                return;
             }
             now = next;
             self.expire(now);
+        }
+    }
+
+    /// A hit of `damage` lands on it now: it dies if its life runs out.
+    fn take_hit(&mut self, damage: f64, now: f64) {
+        if self.died.is_some() || damage <= 0.0 {
+            return;
+        }
+        self.taken += damage;
+        if self.life.is_some_and(|l| self.taken >= l) {
+            self.died = Some(now);
         }
     }
 
@@ -1877,6 +2052,11 @@ struct Mark {
     uses: Vec<u32>,
     poisoned: Vec<u32>,
     waited: f64,
+    /// Enemies killed so far, with the share of its life each one still
+    /// standing has lost (so a window's count isn't off by the enemy
+    /// half dead at either end), and Plague Bursts gone off.
+    killed: f64,
+    bursts: u64,
 }
 
 fn use_time(n: &StepNumbers, step: &Step) -> f64 {
@@ -1968,6 +2148,26 @@ struct Play<'a> {
     darkness_build: Option<DarknessFacts>,
     darkness: f64,
     darkness_at: f64,
+    /// The enemies' life when they die ([`Rotation::kills`]); none: they
+    /// never do.
+    life: Option<f64>,
+    /// Enemies in a fresh pack.
+    pack_size: usize,
+    /// Each step's share of its poisons' damage that builds Plague, and
+    /// the cap on Plague as a share of life ([`PlagueFacts`]).
+    plague_share: Vec<f64>,
+    plague_cap: f64,
+    /// Plague Burst's step, if the build has Bursting Plague on a step's
+    /// skill ([`TriggerKind::OnDeath`]).
+    burst: Option<usize>,
+    /// What the enemies that died had taken from their ailments (by step;
+    /// the main targets' by step and by ailment), kept for the totals
+    /// once they're off the pack.
+    dead_by_step: Vec<f64>,
+    dead_main_by_step: Vec<f64>,
+    dead_main_kinds: BTreeMap<String, f64>,
+    killed: u64,
+    bursts: u64,
 }
 
 impl Play<'_> {
@@ -2203,6 +2403,14 @@ impl Play<'_> {
                 let main = if k == 0 { own } else { 0.0 } + splash;
                 self.hits[got.source] += main;
                 self.pack_hits[got.source] += own + splash * pack as f64;
+                // When the enemies die: the one Extracted from takes its
+                // own, every one the splash.
+                self.enemies[k].take_hit(own, now);
+                if splash > 0.0 {
+                    for e in &mut self.enemies {
+                        e.take_hit(splash, now);
+                    }
+                }
             }
         }
     }
@@ -2235,11 +2443,108 @@ impl Play<'_> {
             let was = self.now;
             self.now = when;
             // A triggered step: it takes no time.
+            self.resolve_deaths(when);
             self.use_step(step);
             self.now = was;
         }
         for e in &mut self.enemies {
             e.pass(at, until);
+        }
+        self.resolve_deaths(until);
+    }
+
+    /// A fresh enemy, at full life with nothing on it.
+    fn new_target(&self) -> Target {
+        Target {
+            by_step: vec![0.0; self.steps.len()],
+            main_base: vec![0.0; self.steps.len()],
+            life: self.life,
+            plague_share: self.plague_share.clone(),
+            plague_cap: self.plague_cap,
+            ..Target::default()
+        }
+    }
+
+    /// The enemies that have died go off the pack, each bursting with its
+    /// Plague (Plague Burst, when its cooldown is up), which can kill
+    /// more; the next enemy becomes the main target; a pack all dead is
+    /// followed by a fresh one. Deaths are looked for after each use lands
+    /// and at the end of each stretch of time ([`Play::pass`]): an enemy
+    /// its ailments kill part way through a use bursts at the end of that
+    /// use (a fraction of a second late, the same for every rotation).
+    fn resolve_deaths(&mut self, now: f64) {
+        if self.life.is_none() {
+            return;
+        }
+        while let Some(k) = self.enemies.iter().position(|e| e.died.is_some()) {
+            let dead = self.enemies.remove(k);
+            self.killed += 1;
+            for (t, d) in self.dead_by_step.iter_mut().zip(&dead.by_step) {
+                *t += d;
+            }
+            if k == 0 {
+                for (j, (t, d)) in self
+                    .dead_main_by_step
+                    .iter_mut()
+                    .zip(&dead.by_step)
+                    .enumerate()
+                {
+                    *t += d - dead.main_base.get(j).copied().unwrap_or(0.0);
+                }
+                for (kind, d) in &dead.by_kind {
+                    let b = dead.main_kinds_base.get(kind).copied().unwrap_or(0.0);
+                    *self.dead_main_kinds.entry(kind.clone()).or_insert(0.0) += d - b;
+                }
+                // The next enemy is the main target from now: what it
+                // took before counts only for the pack.
+                if let Some(next) = self.enemies.first_mut() {
+                    next.main_base = next.by_step.clone();
+                    next.main_kinds_base = next.by_kind.clone();
+                }
+            }
+            self.burst_from(&dead, now);
+        }
+        if self.enemies.is_empty() {
+            self.enemies = (0..self.pack_size).map(|_| self.new_target()).collect();
+        }
+    }
+
+    /// Plague Burst from an enemy that died with Plague: physical damage
+    /// equal to its Plague (PoB's hit for one Plague, times it) on every
+    /// enemy around it, the rest of the pack. It has a 0.1 s cooldown and
+    /// one stored use (PoB's numbers for it), so enemies that die at the
+    /// same moment don't all burst.
+    fn burst_from(&mut self, dead: &Target, now: f64) {
+        let Some(b) = self.burst else {
+            return;
+        };
+        if dead.plague <= 0.0 || self.ready_at(b) > now + 1e-9 {
+            return;
+        }
+        let n = &self.numbers[b].variants[0];
+        let per = n.plague_burst.unwrap_or(0.0).max(0.0);
+        let damage = dead.plague * per;
+        self.uses[b] += 1;
+        self.bursts += 1;
+        if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
+            self.spend_use(&self.steps[b], n, cd, now);
+        }
+        if damage <= 0.0 {
+            return;
+        }
+        let reach = self.reach(self.steps[b].targets);
+        let mut hit = 0;
+        for e in self.enemies[..reach].iter_mut() {
+            if e.died.is_none() {
+                e.take_hit(damage, now);
+                hit += 1;
+            }
+        }
+        if hit > 0 {
+            // The main target is the first of the rest: the dead one is
+            // off the pack already.
+            self.hits[b] += damage;
+            self.pack_hits[b] += damage * hit as f64;
         }
     }
 
@@ -2292,6 +2597,7 @@ impl Play<'_> {
             self.set_traps.push(i);
         } else {
             (turned, early) = self.land(i, n, now);
+            self.resolve_deaths(now);
         }
         if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
             self.spend_use(step, n, cd, now);
@@ -2308,6 +2614,7 @@ impl Play<'_> {
         self.after_use(step, now, n.keeps_stealth);
         if !held {
             self.trigger(i, n, ambushing, poisoned, turned, early);
+            self.resolve_deaths(now);
         }
         // This use ended Stealth: the traps thrown in it go off, after
         // its own hit (an ambushing Viper Strike lands first).
@@ -2394,10 +2701,19 @@ impl Play<'_> {
         if early {
             self.fire_empowered(n);
         }
+        // The burst may have killed some of the pack (when enemies die):
+        // what's left is what this use reaches.
+        let reach = reach.min(self.enemies.len());
         // The Necrotic Poison damage this use turned on the main target
         // (the one it stabs): what lures Viper's Bite's serpent.
         let mut turned = 0.0;
         for (k, e) in self.enemies[..reach].iter_mut().enumerate() {
+            // An enemy that died earlier in this use (its own hit, a
+            // burst) takes nothing more.
+            if e.died.is_some() {
+                continue;
+            }
+            e.take_hit(hit, now);
             let chance = e.inflict(n, i, now);
             if k == 0 && chance > 1e-9 {
                 self.ailments_landed.push((now, chance));
@@ -2426,7 +2742,9 @@ impl Play<'_> {
             let (settings, poisoned) = self.settings_for(i, now);
             let n = self.numbers[i].closest(&settings);
             let (turned, early) = self.land(i, n, now);
+            self.resolve_deaths(now);
             self.trigger(i, n, false, poisoned, turned, early);
+            self.resolve_deaths(now);
         }
     }
 
@@ -2587,6 +2905,8 @@ impl Play<'_> {
                         fire.push((t.step, *hits));
                     }
                 }
+                // Not by a use: by a death (Play::resolve_deaths).
+                TriggerKind::OnDeath => {}
             }
         }
         for (step, times) in fire {
@@ -2729,21 +3049,42 @@ impl Play<'_> {
     }
 
     fn mark(&self) -> Mark {
-        let mut pack_ailments = vec![0.0; self.steps.len()];
+        let mut pack_ailments = self.dead_by_step.clone();
         for e in &self.enemies {
             for (t, d) in pack_ailments.iter_mut().zip(&e.by_step) {
                 *t += d;
+            }
+        }
+        // The main target's: the main targets' that died, and what the
+        // one now has taken since it became the main target (all of it,
+        // when the enemies never die).
+        let mut ailments = self.dead_main_by_step.clone();
+        let mut kinds = self.dead_main_kinds.clone();
+        if let Some(main) = self.enemies.first() {
+            for (k, (t, d)) in ailments.iter_mut().zip(&main.by_step).enumerate() {
+                *t += d - main.main_base.get(k).copied().unwrap_or(0.0);
+            }
+            for (kind, d) in &main.by_kind {
+                let b = main.main_kinds_base.get(kind).copied().unwrap_or(0.0);
+                *kinds.entry(kind.clone()).or_insert(0.0) += d - b;
             }
         }
         Mark {
             hits: self.hits.clone(),
             pack_hits: self.pack_hits.clone(),
             pack_ailments,
-            ailments: self.enemies[0].by_step.clone(),
-            kinds: self.enemies[0].by_kind.clone(),
+            ailments,
+            kinds,
             uses: self.uses.clone(),
             poisoned: self.poisoned_uses.clone(),
             waited: self.waited,
+            killed: self.killed as f64
+                + self
+                    .enemies
+                    .iter()
+                    .filter_map(|e| e.life.map(|l| (e.taken / l).clamp(0.0, 1.0)))
+                    .sum::<f64>(),
+            bursts: self.bursts,
         }
     }
 }
@@ -2788,6 +3129,64 @@ pub fn simulate_fillers(
     pack: u32,
     triggered: &[Triggered],
 ) -> Result<RotationResult, String> {
+    simulate_all(
+        steps,
+        numbers,
+        cycle,
+        filler,
+        filler_unpoisoned,
+        pack,
+        triggered,
+        None,
+    )
+}
+
+/// `rotation` played out ([`Rotation::played_with`] gives `played`) with
+/// PoB's numbers `known`: its pack, and its enemies dying when it says
+/// so ([`Rotation::kills`]), at its own life or PoB's.
+pub fn simulate_rotation(
+    rotation: &Rotation,
+    played: &Played,
+    known: &[StepAnswer],
+) -> Result<RotationResult, String> {
+    let life = if rotation.kills {
+        let life = rotation.life_given().or_else(|| {
+            known
+                .iter()
+                .flat_map(|a| &a.variants)
+                .find_map(|v| v.enemy_life)
+                .filter(|l| l.is_finite() && *l > 0.0)
+        });
+        Some(life.ok_or(
+            "the enemies die, but no life is given for them and Path of Building has none",
+        )?)
+    } else {
+        None
+    };
+    simulate_all(
+        &played.steps,
+        known,
+        rotation.steps.len(),
+        played.filler,
+        played.filler_unpoisoned,
+        rotation.pack(),
+        &played.triggered,
+        life,
+    )
+}
+
+/// [`simulate_fillers`], the enemies dying at `life` each (none: never).
+#[allow(clippy::too_many_arguments)]
+fn simulate_all(
+    steps: &[Step],
+    numbers: &[StepAnswer],
+    cycle: usize,
+    filler: Option<usize>,
+    filler_unpoisoned: Option<usize>,
+    pack: u32,
+    triggered: &[Triggered],
+    life: Option<f64>,
+) -> Result<RotationResult, String> {
     let triggered: Vec<Triggered> = triggered
         .iter()
         .filter(|t| t.step >= cycle && t.step < steps.len())
@@ -2825,15 +3224,44 @@ pub fn simulate_fillers(
         return Err("every step is triggered: the rotation takes no time".into());
     }
 
+    // Bursting Plague: Plague Burst's step, and the steps whose poisons
+    // build Plague. The driver's facts say which skills the support is on
+    // (the plague patch); without them (the patch off), the skills of the
+    // burst's own socket group (its `by`) at the gem's 100%.
+    let burst = triggered
+        .iter()
+        .find(|t| t.kind == TriggerKind::OnDeath)
+        .map(|t| t.step);
+    let plague_share: Vec<f64> = steps
+        .iter()
+        .zip(numbers)
+        .map(|(step, answer)| {
+            if burst.is_none() {
+                return 0.0;
+            }
+            match answer.variants.iter().find_map(|v| v.plague.as_ref()) {
+                Some(p) => p.share.max(0.0),
+                None if triggered
+                    .iter()
+                    .any(|t| t.kind == TriggerKind::OnDeath && t.by.contains(&step.skill)) =>
+                {
+                    PLAGUE_SHARE
+                }
+                None => 0.0,
+            }
+        })
+        .collect();
+    let plague_cap = numbers
+        .iter()
+        .flat_map(|a| &a.variants)
+        .find_map(|v| v.plague.as_ref().map(|p| p.cap))
+        .filter(|c| c.is_finite() && *c >= 0.0)
+        .unwrap_or(PLAGUE_CAP);
+    let life = life.filter(|l| l.is_finite() && *l > 0.0);
     let mut play = Play {
         steps,
         numbers,
-        enemies: (0..pack)
-            .map(|_| Target {
-                by_step: vec![0.0; steps.len()],
-                ..Target::default()
-            })
-            .collect(),
+        enemies: Vec::new(),
         hits: vec![0.0; steps.len()],
         pack_hits: vec![0.0; steps.len()],
         uses: vec![0; steps.len()],
@@ -2869,7 +3297,18 @@ pub fn simulate_fillers(
         // none to lose, so the decay isn't played out.)
         darkness: 0.0,
         darkness_at: 0.0,
+        life,
+        pack_size: pack,
+        plague_share,
+        plague_cap,
+        burst,
+        dead_by_step: vec![0.0; steps.len()],
+        dead_main_by_step: vec![0.0; steps.len()],
+        dead_main_kinds: BTreeMap::new(),
+        killed: 0,
+        bursts: 0,
     };
+    play.enemies = (0..pack).map(|_| play.new_target()).collect();
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
     let mut cycle_starts = vec![0.0];
@@ -2900,7 +3339,7 @@ pub fn simulate_fillers(
         marks.push(play.mark());
         if cycles == 1 {
             first_cycle_damage =
-                play.hits.iter().sum::<f64>() + play.enemies[0].by_step.iter().sum::<f64>();
+                play.hits.iter().sum::<f64>() + play.mark().ailments.iter().sum::<f64>();
         }
         end_poisons = play.enemies[0]
             .on
@@ -2928,6 +3367,8 @@ pub fn simulate_fillers(
         uses: u1,
         poisoned: p1,
         waited: w1,
+        killed: kill1,
+        bursts: b1,
     } = &marks[cycles];
     let Mark {
         hits: h0,
@@ -2938,6 +3379,8 @@ pub fn simulate_fillers(
         uses: u0,
         poisoned: p0,
         waited: w0,
+        killed: kill0,
+        bursts: b0,
     } = &marks[from];
     let measured = (cycles - from) as f64;
     let mut result = RotationResult {
@@ -2986,7 +3429,13 @@ pub fn simulate_fillers(
             name: most.name.clone().unwrap_or_else(|| step.skill.clone()),
             use_time: use_time(most, step),
             cooldown: most.cooldown,
-            hit: most.hit.unwrap_or(0.0),
+            // Plague Burst's own numbers have no hit (its damage is of the
+            // Plague on each enemy that died): its average burst instead.
+            hit: if Some(i) == burst && u1[i] > u0[i] {
+                (h1[i] - h0[i]) / (u1[i] - u0[i]) as f64
+            } else {
+                most.hit.unwrap_or(0.0)
+            },
             hit_dps: (h1[i] - h0[i]) / span,
             ailment_dps: (a1[i] - a0[i]) / span,
             poisoned_share: share,
@@ -2999,6 +3448,27 @@ pub fn simulate_fillers(
         result.steps.push(r);
     }
     result.dps = result.hit_dps + result.ailment_dps.values().sum::<f64>();
+    if let Some(life) = play.life {
+        let killed = kill1 - kill0;
+        let packs = killed / pack as f64;
+        result.kills = Some(Kills {
+            life,
+            killed_per_second: killed / span,
+            pack_seconds: (packs > 0.0).then(|| span / packs),
+            bursts_per_pack: (packs > 0.0).then(|| (b1 - b0) as f64 / packs),
+        });
+        if killed <= 0.0 {
+            result.notes.push(format!(
+                "No enemy died in {span:.0} s: each has {} life.",
+                crate::pob::dps_number(life)
+            ));
+        }
+    } else if burst.is_some_and(|b| play.plague_share.iter().any(|s| *s > 0.0) && b < steps.len()) {
+        result.notes.push(
+            "Plague Burst goes off only when an enemy dies: tick \"Enemies die\" to count it."
+                .into(),
+        );
+    }
     result.missing = std::mem::take(&mut play.missing);
     if result.waiting > 0.05 {
         result.notes.push(format!(
@@ -3206,6 +3676,9 @@ mod tests {
             trap: false,
             crit_chance: None,
             darkness: None,
+            plague: None,
+            plague_burst: None,
+            enemy_life: None,
         }
     }
 
@@ -3974,6 +4447,239 @@ mod tests {
             free: true,
             ..step(skill)
         }
+    }
+
+    // Enemies that die (Rotation::kills) and Bursting Plague's Plague
+    // Burst (Ches asked 2026-12-20: what the support does for a pack).
+
+    /// Step A reaching `targets` (0: the whole pack) with a hit, and a
+    /// poison on each enemy it reaches; Bursting Plague on it or not.
+    fn plague_step(targets: u32, hit: f64, poison_dps: f64, plague: bool) -> (Step, StepAnswer) {
+        let mut n = numbers(1.0, hit, vec![]);
+        if poison_dps > 0.0 {
+            n.ailments.push(poison(1.0, poison_dps, 10.0, None));
+        }
+        if plague {
+            n.plague = Some(PlagueFacts {
+                share: 1.0,
+                cap: 0.2,
+            });
+        }
+        (
+            Step {
+                targets,
+                ..step("A")
+            },
+            one(n),
+        )
+    }
+
+    /// Plague Burst's step: `per` damage for each Plague, PoB's 0.1 s
+    /// cooldown.
+    fn burst_step(per: f64) -> (Step, StepAnswer, Triggered) {
+        let mut n = numbers(0.0, 0.0, vec![]);
+        n.hit = None;
+        n.cooldown = Some(0.1);
+        n.plague_burst = Some(per);
+        (
+            Step {
+                free: true,
+                targets: 0,
+                ..step(PLAGUE_BURST)
+            },
+            one(n),
+            Triggered {
+                step: 1,
+                by: vec!["A".into()],
+                kind: TriggerKind::OnDeath,
+            },
+        )
+    }
+
+    fn kills_of(
+        steps: &[Step],
+        answers: &[StepAnswer],
+        pack: u32,
+        triggered: &[Triggered],
+        life: f64,
+    ) -> RotationResult {
+        simulate_all(steps, answers, 1, None, None, pack, triggered, Some(life)).unwrap()
+    }
+
+    #[test]
+    fn enemies_that_die_are_followed_by_a_fresh_pack() {
+        // 100 a second on each of 2 enemies of 250 life: both die on the
+        // third hit, a pack every 3 s, and the next pack is hit on.
+        let (a, n) = plague_step(0, 100.0, 0.0, false);
+        let r = kills_of(&[a], &[n], 2, &[], 250.0);
+        let k = r.kills.expect("kills");
+        assert!(close(k.pack_seconds.unwrap(), 3.0), "{:?}", k);
+        assert!(close(k.killed_per_second, 2.0 / 3.0), "{:?}", k);
+        assert_eq!(k.bursts_per_pack, Some(0.0));
+        // The DPS is still every hit's: the fresh packs take them.
+        assert!(close(r.pack_dps, 200.0), "{}", r.pack_dps);
+        // Enemies that never die: no kills.
+        let (a, n) = plague_step(0, 100.0, 0.0, false);
+        assert!(simulate(&[a], &[n], 1, None, 2).unwrap().kills.is_none());
+    }
+
+    #[test]
+    fn a_poison_kills_part_way_and_the_dead_take_no_more() {
+        // One enemy of 150 life: 100 hit then a 100/s poison. The hit and
+        // half a second of poison kill it; the next enemy is hit at 1 s.
+        let (a, n) = plague_step(1, 100.0, 100.0, false);
+        let r = kills_of(&[a], &[n], 1, &[], 150.0);
+        let k = r.kills.unwrap();
+        assert!(close(k.pack_seconds.unwrap(), 1.0), "{:?}", k);
+        // Half a second of poison a use, not the second a use it lasts.
+        let poison = r.ailment_dps.values().sum::<f64>();
+        assert!(close(poison, 50.0), "{}", poison);
+    }
+
+    #[test]
+    fn plague_burst_hits_the_rest_of_the_pack_when_a_plagued_enemy_dies() {
+        // A hits the main target only (100) and poisons it (100/s): it
+        // builds Plague, at most 20% of 1000 life. Each death bursts for
+        // its Plague on the rest, which then die sooner.
+        let (a, n) = plague_step(1, 100.0, 100.0, true);
+        let (b, bn, t) = burst_step(1.0);
+        let with = kills_of(
+            &[a.clone(), b.clone()],
+            &[n.clone(), bn.clone()],
+            3,
+            std::slice::from_ref(&t),
+            1000.0,
+        );
+        let k = with.kills.clone().unwrap();
+        assert!(k.bursts_per_pack.unwrap() > 0.9, "{:?}", k);
+        let burst = with
+            .steps
+            .iter()
+            .find(|s| s.name == PLAGUE_BURST)
+            .expect("burst row");
+        assert!(burst.label.contains("dies"), "{}", burst.label);
+        // Every burst is of a full 200 Plague, on each enemy left.
+        assert!(burst.pack_dps > 0.0);
+        // Without the support on A: no Plague, no burst, slower.
+        let (a0, n0) = plague_step(1, 100.0, 100.0, false);
+        let without = kills_of(&[a0, b], &[n0, bn], 3, &[], 1000.0);
+        let k0 = without.kills.unwrap();
+        assert_eq!(k0.bursts_per_pack, Some(0.0));
+        assert!(
+            k.pack_seconds.unwrap() < k0.pack_seconds.unwrap(),
+            "{:?} vs {:?}",
+            k,
+            k0
+        );
+    }
+
+    #[test]
+    fn plague_is_capped_at_its_share_of_life() {
+        // A huge poison: Plague stops at 20% of 1000. Two enemies, the
+        // main one poisoned, so each burst hits the one other for 200.
+        let (a, n) = plague_step(1, 0.0, 10_000.0, true);
+        let (b, bn, t) = burst_step(1.0);
+        let r = kills_of(&[a, b], &[n, bn], 2, &[t], 1000.0);
+        let burst = r.steps.iter().find(|s| s.name == PLAGUE_BURST).unwrap();
+        let k = r.kills.unwrap();
+        // Each pack: the first death bursts on the other for a full 200
+        // (not the 10,000 a second the poison deals); the second's has no
+        // one left to hit.
+        // (Counted over a window that starts and ends mid-pack: near.)
+        let near = |a: f64, b: f64| (a - b).abs() <= 0.02 * b;
+        assert!(near(k.bursts_per_pack.unwrap(), 2.0), "{:?}", k);
+        let packs_per_second = k.killed_per_second / 2.0;
+        assert!(
+            near(burst.pack_dps, packs_per_second * 200.0),
+            "{} vs {}",
+            burst.pack_dps,
+            packs_per_second * 200.0
+        );
+    }
+
+    #[test]
+    fn an_enemy_killed_without_plague_doesnt_burst() {
+        // The support is on A, but A only hits: no poison, no Plague.
+        let (a, n) = plague_step(0, 600.0, 0.0, true);
+        let (b, bn, t) = burst_step(1.0);
+        let r = kills_of(&[a, b], &[n, bn], 3, &[t], 1000.0);
+        assert_eq!(r.kills.unwrap().bursts_per_pack, Some(0.0));
+    }
+
+    #[test]
+    fn plague_burst_without_kills_says_how_to_count_it() {
+        let (a, n) = plague_step(1, 100.0, 100.0, true);
+        let (b, bn, t) = burst_step(1.0);
+        let r = simulate_with(&[a, b], &[n, bn], 1, None, 3, &[t]).unwrap();
+        assert!(r.kills.is_none());
+        assert!(
+            r.notes.iter().any(|n| n.contains("Enemies die")),
+            "{:?}",
+            r.notes
+        );
+    }
+
+    #[test]
+    fn bursting_plague_in_a_group_triggers_plague_burst_on_death() {
+        let build = calc_build(&[("Viper Strike", 1, 1), (PLAGUE_BURST, 1, 2)]);
+        let mut rotation = Rotation {
+            steps: vec![step("Viper Strike")],
+            pack: 5,
+            ..Rotation::default()
+        };
+        let played = rotation.played_with(&build);
+        let t = played
+            .triggered
+            .iter()
+            .find(|t| t.kind == TriggerKind::OnDeath)
+            .expect("burst");
+        assert_eq!(played.steps[t.step].skill, PLAGUE_BURST);
+        assert_eq!(t.by, vec!["Viper Strike".to_owned()]);
+        assert_eq!(played.steps[t.step].targets, 0);
+        // PoB works it out at its own normal monster's life...
+        assert!(!played.steps[t.step].settings.contains_key(PLAGUE_STORED));
+        // ...or at the rotation's, when the enemies die at one it gives.
+        rotation.kills = true;
+        rotation.enemy_life = Some(5000.0);
+        let played = rotation.played_with(&build);
+        let t = played
+            .triggered
+            .iter()
+            .find(|t| t.kind == TriggerKind::OnDeath)
+            .unwrap();
+        assert_eq!(
+            played.steps[t.step].settings[PLAGUE_STORED],
+            serde_json::json!(1000.0)
+        );
+    }
+
+    #[test]
+    fn a_rotation_whose_enemies_die_takes_pobs_life_unless_given() {
+        let rotation = Rotation {
+            steps: vec![step("A")],
+            kills: true,
+            ..Rotation::default()
+        };
+        let played = rotation.played_with(&CalcBuild::default());
+        let mut n = numbers(1.0, 100.0, vec![]);
+        n.enemy_life = Some(300.0);
+        let all = vec![one(n.clone()); played.steps.len()];
+        let r = simulate_rotation(&rotation, &played, &all).unwrap();
+        assert!(close(r.kills.unwrap().life, 300.0));
+        let given = Rotation {
+            enemy_life: Some(200.0),
+            ..rotation.clone()
+        };
+        let r = simulate_rotation(&given, &played, &all).unwrap();
+        let k = r.kills.unwrap();
+        assert!(close(k.life, 200.0));
+        assert!(close(k.pack_seconds.unwrap(), 2.0), "{:?}", k);
+        // No life anywhere: said, not guessed.
+        let none = vec![one(numbers(1.0, 1.0, vec![])); played.steps.len()];
+        assert!(simulate_rotation(&rotation, &played, &none).is_err());
+        // Kept rotations from before read as enemies that never die.
+        let old: Rotation = serde_json::from_str(r#"{"steps":[]}"#).unwrap();
+        assert!(!old.kills && old.enemy_life.is_none());
     }
 
     fn calc_build(skills: &[(&str, u32, u32)]) -> CalcBuild {
