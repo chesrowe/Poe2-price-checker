@@ -1348,7 +1348,14 @@ impl Calc {
                         Ok(find) => {
                             hook(LongEvent::Find(Box::new(find)));
                         }
-                        Err(e) => tracing::warn!(error = %e, "a long search's find didn't read"),
+                        // The find's JSON goes in the log (cut short):
+                        // without it, a find lost overnight can't be
+                        // traced to the number that broke it.
+                        Err(e) => {
+                            let raw = v["find"].to_string();
+                            let cut: String = raw.chars().take(4000).collect();
+                            tracing::warn!(error = %e, find = %cut, "a long search's find didn't read");
+                        }
                     }
                 }
                 continue;

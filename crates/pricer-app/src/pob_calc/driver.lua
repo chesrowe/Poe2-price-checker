@@ -6933,6 +6933,10 @@ function ops.optimize(req)
 				end
 			end
 		end
+		-- A score PoB couldn't put a figure on (NaN after a 0/0, or
+		-- infinite: a unique that leaves the skill unusable can do it)
+		-- isn't a find: JSON can't carry it, and it compares with nothing.
+		if s and (s ~= s or s == math.huge or s == -math.huge) then s = nil end
 		if s and not stopped then
 			if L.best == nil or s > L.best then L.best, L.best_combo = s, copy_combo(combo) end
 			report(combo, stage, s)
