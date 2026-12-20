@@ -8740,11 +8740,13 @@ mod tests {
                 s.label, s.hit_dps, s.ailment_dps
             );
         }
+        // The serpent's own row (the bite's own hit carries next to no
+        // poison on any PoB, by design).
         let bite = r
             .steps
             .iter()
-            .find(|s| s.name == "Viper's Bite")
-            .expect("a Viper's Bite step");
+            .find(|s| s.label.contains("its serpent"))
+            .expect("a step for Viper's Bite's serpent");
         assert!(
             bite.ailment_dps > bite.hit_dps,
             "the serpent's poison is lost: {} ailment vs {} hit",
