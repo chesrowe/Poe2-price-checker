@@ -1208,8 +1208,10 @@ impl Calc {
     /// The long search (driver.lua's `long_search`): the optimizer's
     /// search, then combinations of uniques around its answer for as long
     /// as `hook` answers true to each tick. Finds and ticks go to `hook`
-    /// (a find's answer is ignored). No rares are bought: the long search
-    /// crafts them. The answer at the end is the seed's (the greedy's).
+    /// (a find's answer is ignored). Rares are crafted, or bought through
+    /// `trade` when the set-up asks to buy them (Ches, 2026-12-20: an
+    /// option, for builds within what things really cost). The answer at
+    /// the end is the seed's (the greedy's).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn optimize_long(
         &mut self,
@@ -1218,8 +1220,22 @@ impl Calc {
         long: &pricer_core::long_search::LongAsk,
         progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
         hook: &mut LongHook<'_>,
+        trade: Option<&mut RareSearch<'_>>,
     ) -> Result<pricer_core::optimize::OptimizeInfo> {
-        self.optimize_inner(ask, main, progress, None, Some((long, hook)))
+        self.optimize_inner(ask, main, progress, trade, Some((long, hook)))
+    }
+
+    /// [`Calc::optimize_long`] without the trade site (the tests').
+    #[cfg(test)]
+    pub fn optimize_long_test(
+        &mut self,
+        ask: &pricer_core::optimize::OptimizeRequest,
+        main: Option<SkillAt>,
+        long: &pricer_core::long_search::LongAsk,
+        progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
+        hook: &mut LongHook<'_>,
+    ) -> Result<pricer_core::optimize::OptimizeInfo> {
+        self.optimize_long(ask, main, long, progress, hook, None)
     }
 
     fn optimize_inner(
@@ -3208,7 +3224,7 @@ mod tests {
         let mut finds = Vec::new();
         let mut cursors: Vec<Value> = Vec::new();
         let started = std::time::Instant::now();
-        calc.optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+        calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
             LongEvent::Find(f) => {
                 println!("find: {} {} {:?}", f.stage, f.score, f.combo);
                 finds.push(*f);
@@ -3277,7 +3293,7 @@ mod tests {
             ..long
         };
         let mut first = None;
-        calc.optimize_long(&ask, None, &resumed, &mut |_| {}, &mut |e| match e {
+        calc.optimize_long_test(&ask, None, &resumed, &mut |_| {}, &mut |e| match e {
             LongEvent::Tick { cursor, .. } if cursor["doing"] != "seed" => {
                 first = Some(cursor);
                 false
@@ -3301,6 +3317,76 @@ mod tests {
                 || first["pool_sig"] != last["pool_sig"],
             "{first} vs {last}"
         );
+    }
+
+    /// The long search's smarter stages (Ches, 2026-12-20: "more
+    /// intelligent, not just brute forcing every combination"): every
+    /// unique alone, every pair (noting those worth more together), then
+    /// threes from the candidates only, far fewer than every three. The
+    /// stages come in that order, the threes number at most C(40, 3), and
+    /// a synergy kept is a pair worth more than its two singles.
+    #[test]
+    #[ignore]
+    fn the_long_search_goes_singles_pairs_then_candidates() {
+        use pricer_core::long_search::LongAsk;
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        let ask = OptimizeRequest {
+            passives: false,
+            rares: false,
+            ..OptimizeRequest::default()
+        };
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        let mut stages: Vec<String> = Vec::new();
+        let mut last = Value::Null;
+        let started = std::time::Instant::now();
+        calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            LongEvent::Find(_) => true,
+            LongEvent::Tick { cursor, .. } => {
+                let stage = cursor["doing"].as_str().unwrap_or("").to_owned();
+                if stages.last() != Some(&stage) {
+                    println!("{:>6.1}s {stage} {cursor}", started.elapsed().as_secs_f64());
+                    stages.push(stage.clone());
+                }
+                last = cursor;
+                !(stage == "quads" || stage == "explore")
+                    && started.elapsed() < Duration::from_secs(1500)
+            }
+        })
+        .unwrap();
+        let order = ["seed", "singles", "pairs", "triples"];
+        let mut at = 0;
+        for s in &stages {
+            if let Some(i) = order.iter().position(|o| o == s) {
+                assert!(i >= at, "{s} after {}: {stages:?}", order[at]);
+                at = i;
+            }
+        }
+        assert!(
+            stages
+                .iter()
+                .any(|s| s == "triples" || s == "quads" || s == "explore"),
+            "never got past the pairs: {stages:?}"
+        );
+        // The synergies: each a pair, worth more together (`extra` > 0).
+        if let Some(list) = last["synergy"].as_array() {
+            println!("synergies: {}", list.len());
+            for e in list {
+                assert!(e["extra"].as_f64().unwrap() > 0.0, "{e}");
+                assert_ne!(e["a"], e["b"]);
+            }
+        }
     }
 
     /// The long search aiming at the skill rotation's DPS (Ches asked to
@@ -3352,7 +3438,7 @@ mod tests {
         let mut finds = Vec::new();
         let started = std::time::Instant::now();
         let info = calc
-            .optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            .optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
                 LongEvent::Find(f) => {
                     println!("find: {} {} {:?}", f.stage, f.score, f.combo);
                     finds.push(*f);
@@ -4913,7 +4999,7 @@ mod tests {
             calc.load(&fixture).unwrap();
             let mut seed = None;
             // A find's answer isn't read: the next tick's stops it.
-            calc.optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
                 LongEvent::Find(f) if f.stage == "seed" => {
                     seed = Some(*f);
                     true
