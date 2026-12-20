@@ -34,6 +34,7 @@ pub mod matching;
 pub mod ninja;
 pub mod numbers;
 pub mod optimize;
+pub mod pack_layout;
 pub mod parse;
 pub mod passives;
 pub mod pob;
