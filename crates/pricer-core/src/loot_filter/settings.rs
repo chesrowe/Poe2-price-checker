@@ -10,6 +10,8 @@
 //! The meanings follow MrW Overlay's `filter.Config` (see `mod.rs`), with
 //! its legacy fields and migrations left out: we start at its version 5.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The most groups the player can make (MrW's limit: more makes the window
@@ -153,6 +155,52 @@ impl Slider {
     }
 }
 
+/// What the player chose for a kind of currency (essences, omens...) or
+/// for one currency: Ches asked (2026-12-20) to hide or show each kind and
+/// each currency outright, whatever its price says.
+///
+/// A choice on one currency beats its kind's, and `Price` there means "as
+/// its kind says". A kind's `Price` leaves it to the threshold (valuable
+/// ones marked, cheap ones hidden or dimmed by [`Cheap`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Choice {
+    #[default]
+    Price,
+    /// Always shown, cheap or not: never hidden by the threshold or by
+    /// NeverSink's stricter levels (which hide the low currency).
+    Show,
+    /// Always hidden (the game's Hide: it shows while Alt is held), valuable
+    /// or not.
+    Hide,
+}
+
+impl Choice {
+    pub const ALL: [Choice; 3] = [Choice::Price, Choice::Show, Choice::Hide];
+
+    /// How a kind's row names it.
+    pub fn kind_label(self) -> &'static str {
+        match self {
+            Choice::Price => "By price",
+            Choice::Show => "Show all",
+            Choice::Hide => "Hide all",
+        }
+    }
+
+    /// How one currency's row names it (its `Price` follows the kind).
+    pub fn item_label(self) -> &'static str {
+        match self {
+            Choice::Price => "As its kind",
+            Choice::Show => "Show",
+            Choice::Hide => "Hide",
+        }
+    }
+}
+
+/// The most single-currency choices kept: poe.ninja lists a few hundred
+/// stackables, so this only stops a hand-edited file growing without end.
+pub const MAX_CURRENCY_CHOICES: usize = 2000;
+
 /// What a group of the player's does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -289,6 +337,25 @@ pub struct Settings {
     /// Hide every normal, magic and rare piece of equipment the rules above
     /// it didn't show (a strict end-game filter).
     pub hide_other_gear: bool,
+    /// Hide normal and magic gear the character can't use: armour of a
+    /// defence its class's attributes don't give, weapons of a class it
+    /// doesn't wield (`class_gear`). Ches asked on 2026-12-20; off by
+    /// default, like the other blanket hides.
+    pub hide_off_class: bool,
+    /// Take [`Self::class`] and [`Self::build_weapons`] from the character
+    /// being played (its PoB build), kept current by the app. Ches's rule:
+    /// the app's build is always the character being played.
+    pub follow_character: bool,
+    /// The class the armour is chosen by ("Shadow"); set by the app while
+    /// following, by the player otherwise. Empty: unknown, no armour hidden.
+    pub class: String,
+    /// The weapon classes in the character's build ("Daggers"), as the app
+    /// last read them. Kept in the file so a write from the command line,
+    /// with no build at hand, still knows them.
+    pub build_weapons: Vec<String>,
+    /// Weapon classes the player keeps besides the build's ("Traps" for a
+    /// weapon set still to come).
+    pub keep_weapons: Vec<String>,
     /// Unidentified rare equipment from this tier up (`UnidentifiedItemTier`).
     pub rare_tier: Slider,
     /// The same for rare jewels.
@@ -301,8 +368,17 @@ pub struct Settings {
     /// Uncut support gems, which drop far more often, have their own.
     pub uncut_support_level: Slider,
     pub pinnacle_keys: bool,
-    pub hide_exalted: bool,
+    /// Gold has no poe.ninja price, so it isn't among the currency kinds
+    /// below; it keeps its own switch.
     pub hide_gold: bool,
+    /// Each kind of currency shown, hidden or left to its price, by its
+    /// category key (`prices::currency_kinds`). A kind not here goes by
+    /// price. (Before 2026-12-20 a lone `hide_exalted` switch did this for
+    /// Exalted Orbs: [`Settings::from_json`] moves it into
+    /// [`Self::currency_items`].)
+    pub currency_kinds: BTreeMap<String, Choice>,
+    /// One currency's own choice, by its name, beating its kind's.
+    pub currency_items: BTreeMap<String, Choice>,
     /// Repeat NeverSink's exotic gear rules (valuable bases, identified
     /// items with valuable mods) ahead of ours, so our hides can't swallow
     /// them.
@@ -337,6 +413,11 @@ impl Default for Settings {
             threshold_off: false,
             cheap: Cheap::Hide,
             hide_other_gear: false,
+            hide_off_class: false,
+            follow_character: true,
+            class: String::new(),
+            build_weapons: Vec::new(),
+            keep_weapons: Vec::new(),
             rare_tier: Slider::Off,
             rare_jewel_tier: Slider::Off,
             quality: 0,
@@ -344,8 +425,9 @@ impl Default for Settings {
             uncut_gem_level: Slider::Off,
             uncut_support_level: Slider::Off,
             pinnacle_keys: true,
-            hide_exalted: false,
             hide_gold: false,
+            currency_kinds: BTreeMap::new(),
+            currency_items: BTreeMap::new(),
             show_exotics: true,
             always_show: vec!["Mirror of Kalandra".into(), "Albino Rhoa Feather".into()],
             chance_bases: vec!["Heavy Belt".into(), "Utility Belt".into()],
@@ -361,9 +443,35 @@ impl Settings {
     /// caller says so: the player's settings are then not lost on disk until
     /// saved over).
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
-        let mut s: Settings = serde_json::from_str(text)?;
+        let value: serde_json::Value = serde_json::from_str(text)?;
+        // The old "Hide Exalted Orbs" switch (until 2026-12-20) is now the
+        // Exalted Orb's own choice among the currency: read once, here, so
+        // a player's file keeps hiding them; the next save drops the old
+        // key (serde ignores fields it doesn't know).
+        let hide_exalted = value.get("hide_exalted") == Some(&serde_json::Value::Bool(true));
+        let mut s: Settings = serde_json::from_value(value)?;
+        if hide_exalted {
+            s.currency_items
+                .entry("Exalted Orb".into())
+                .or_insert(Choice::Hide);
+        }
         s.normalize();
         Ok(s)
+    }
+
+    /// What applies to the currency `name` of the category `kind`: its own
+    /// choice, else its kind's. Names compare in any case (a hand edit).
+    pub fn currency_choice(&self, name: &str, kind: &str) -> Choice {
+        let own = self.currency_items.get(name).copied().or_else(|| {
+            self.currency_items
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, c)| *c)
+        });
+        match own {
+            Some(c) if c != Choice::Price => c,
+            _ => self.currency_kinds.get(kind).copied().unwrap_or_default(),
+        }
     }
 
     pub fn to_json(&self) -> String {
@@ -400,6 +508,36 @@ impl Settings {
         }
         self.always_show = clean_list(&self.always_show);
         self.chance_bases = clean_list(&self.chance_bases);
+        // Only the weapon classes the switch knows: anything else would be
+        // a class name the game might refuse (the self-check would drop it,
+        // but a typo shouldn't get that far).
+        self.class = clean_text(&self.class);
+        for list in [&mut self.build_weapons, &mut self.keep_weapons] {
+            let known: Vec<String> = super::class_gear::weapon_classes()
+                .filter(|c| list.iter().any(|w| w.eq_ignore_ascii_case(c)))
+                .map(str::to_owned)
+                .collect();
+            *list = known;
+        }
+        // "By price" is what a missing entry means: kept out, so the file
+        // holds only what the player changed. Names are cleaned like any
+        // typed text (they end up quoted in the filter) and kept once.
+        self.currency_kinds.retain(|_, c| *c != Choice::Price);
+        let items = std::mem::take(&mut self.currency_items);
+        for (name, choice) in items {
+            let name = clean_text(&name);
+            if choice == Choice::Price
+                || name.is_empty()
+                || self.currency_items.len() >= MAX_CURRENCY_CHOICES
+                || self
+                    .currency_items
+                    .keys()
+                    .any(|k| k.eq_ignore_ascii_case(&name))
+            {
+                continue;
+            }
+            self.currency_items.insert(name, choice);
+        }
     }
 
     /// The threshold in exalted orbs, by `ex_per` (what one of a unit is
@@ -504,6 +642,52 @@ mod tests {
         assert_eq!(s.min_value, 0.0);
         assert_eq!(s.update_hours, 1);
         assert_eq!(s.always_show, ["Divine Orb", "Bad Name"]);
+    }
+
+    #[test]
+    fn the_old_hide_exalted_switch_becomes_the_exalted_orbs_choice() {
+        let s = Settings::from_json(r#"{"hide_exalted": true}"#).unwrap();
+        assert_eq!(s.currency_items.get("Exalted Orb"), Some(&Choice::Hide));
+        assert!(!s.to_json().contains("hide_exalted"));
+        // Off, it leaves nothing behind.
+        let s = Settings::from_json(r#"{"hide_exalted": false}"#).unwrap();
+        assert!(s.currency_items.is_empty());
+    }
+
+    #[test]
+    fn a_currencys_own_choice_beats_its_kinds() {
+        let s = Settings::from_json(
+            r#"{"currency_kinds": {"essences": "hide", "runes": "price"},
+                "currency_items": {"essence of haste": "show", "Essence of Ice": "price",
+                                   "Bad\nName": "hide", " ": "hide"}}"#,
+        )
+        .unwrap();
+        // "By price" entries are dropped: they are what a missing one means.
+        assert_eq!(s.currency_kinds.len(), 1);
+        assert_eq!(s.currency_items.len(), 2);
+        assert!(s.currency_items.contains_key("Bad Name"));
+        assert_eq!(
+            s.currency_choice("Essence of Haste", "essences"),
+            Choice::Show
+        );
+        assert_eq!(
+            s.currency_choice("Essence of Ice", "essences"),
+            Choice::Hide
+        );
+        assert_eq!(s.currency_choice("Chaos Orb", "currency"), Choice::Price);
+    }
+
+    #[test]
+    fn weapon_lists_keep_only_the_classes_the_filter_knows() {
+        let s = Settings::from_json(
+            r#"{"keep_weapons": ["traps", "Nonsense", "Daggers", "Daggers"],
+                "build_weapons": ["Bows"], "class": " Shadow\n"}"#,
+        )
+        .unwrap();
+        assert_eq!(s.keep_weapons, ["Daggers", "Traps"]);
+        assert_eq!(s.build_weapons, ["Bows"]);
+        assert_eq!(s.class, "Shadow");
+        assert!(s.follow_character && !s.hide_off_class);
     }
 
     #[test]

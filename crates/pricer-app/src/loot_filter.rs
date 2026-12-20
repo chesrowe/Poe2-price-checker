@@ -92,6 +92,11 @@ pub struct Written {
     /// Our own slow scan should run (MrW's prices aren't current).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub scan_due: bool,
+    /// The stackables poe.ninja priced, uncut gems aside (they have their
+    /// own sliders): the window lists them under their kinds so each can be
+    /// shown or hidden by name.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub currency: Vec<pricer_core::loot_filter::prices::CurrencyPrice>,
 }
 
 impl Written {
@@ -214,6 +219,14 @@ pub fn update(
         &copy.text,
         &loot_filter::utc_text(at),
     );
+    let kinds = pricer_core::loot_filter::prices::currency_kinds();
+    let currency = prices
+        .prices
+        .currency
+        .iter()
+        .filter(|c| kinds.contains(&c.category.as_str()))
+        .cloned()
+        .collect();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
@@ -230,6 +243,7 @@ pub fn update(
         exceptional_prices,
         exceptional_stale,
         scan_due,
+        currency,
     })
 }
 

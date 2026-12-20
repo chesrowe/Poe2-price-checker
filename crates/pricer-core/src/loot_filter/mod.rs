@@ -30,6 +30,7 @@
 //! poe.ninja's answers, and writes the result to the game's filter folder.
 
 pub mod check;
+pub mod class_gear;
 pub mod exceptional;
 pub mod neversink;
 pub mod prices;
