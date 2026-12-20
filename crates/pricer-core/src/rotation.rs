@@ -1650,10 +1650,18 @@ impl Target {
     /// skill rotation audit (2026-12-18) every instance counted PoB's
     /// strongest-of-the-overlap number, Necrotic ones too, all of which
     /// count: about 1.5x too much for each of Ches's Necrotic poisons.
+    ///
+    /// The overlap is counted per step that inflicted them (since
+    /// 2026-12-20): PoB's top-shifted roll is for one skill's own
+    /// applications overlapping, and a weaker poison from another skill
+    /// never becomes the strongest, so it can't push this one's roll up.
+    /// Counting every poison of the kind let Cloud of Vipers' rare 373/s
+    /// poison count as a second roll of Viper Strike's 11,445/s one on
+    /// Ches's build (Atsak's Sight read +31% on packs, about +2% real).
     fn rates(&self) -> Vec<f64> {
-        let mut overlap: BTreeMap<&str, f64> = BTreeMap::new();
+        let mut overlap: BTreeMap<(&str, usize), f64> = BTreeMap::new();
         for i in self.on.iter().filter(|i| !i.necrotic) {
-            *overlap.entry(i.kind.as_str()).or_insert(0.0) += i.weight;
+            *overlap.entry((i.kind.as_str(), i.source)).or_insert(0.0) += i.weight;
         }
         self.on
             .iter()
@@ -1662,7 +1670,10 @@ impl Target {
                     return i.single_dps;
                 }
                 let limit = self.limits.get(&i.kind).copied().unwrap_or(f64::INFINITY);
-                let n = overlap.get(i.kind.as_str()).copied().unwrap_or(0.0);
+                let n = overlap
+                    .get(&(i.kind.as_str(), i.source))
+                    .copied()
+                    .unwrap_or(0.0);
                 strongest_of(i, n, limit, limit)
             })
             .collect()
@@ -2697,8 +2708,15 @@ impl Play<'_> {
         };
         // The strongest of the main target's overlapping poisons, as one:
         // PoB's top-shifted number at the overlap there, one counted
-        // (Target::rates). It counts whole on the others (Necrotic).
-        let overlap = self.enemies[0].regular_poison();
+        // (Target::rates). It counts whole on the others (Necrotic). Only
+        // its own step's poisons overlap it: another skill's weaker poison
+        // doesn't roll it up (see Target::rates).
+        let overlap: f64 = self.enemies[0]
+            .on
+            .iter()
+            .filter(|i| i.kind == "Poison" && !i.necrotic && i.source == strongest.source)
+            .map(|i| i.weight)
+            .sum();
         let limit = self.enemies[0]
             .limits
             .get("Poison")
@@ -3484,6 +3502,62 @@ mod tests {
             close(turned.steps[2].pack_dps, 0.0),
             "{}",
             turned.steps[2].pack_dps
+        );
+    }
+
+    /// A weak poison from another skill on the main target doesn't make
+    /// the strongest poison a gas cloud spreads any stronger (found on
+    /// Ches's build, 2026-12-20: with Atsak's Sight, Cloud of Vipers' rare
+    /// Ambushing poison of 373/s counted as a second roll of Viper
+    /// Strike's 11,445/s, and Pestilent Volley's spread rose 1.55x). PoB's
+    /// top-shifted roll is for one skill's own applications overlapping: a
+    /// poison that never beats the strongest doesn't move its roll.
+    #[test]
+    fn a_weak_poison_from_another_skill_doesnt_roll_the_spread_up() {
+        // A: a poison of 50/s on average, 100/s as the strongest of 3
+        // overlapping (PoB's number), limit 1, 10 s; used once a cycle.
+        let mut strong = poison(1.0, 100.0, 10.0, Some(1.0));
+        strong.single_dps = Some(50.0);
+        strong.stacks = Some(3.0);
+        let mut weak = poison(1.0, 1.0, 10.0, Some(1.0));
+        weak.single_dps = Some(1.0);
+        weak.stacks = Some(1.0);
+        let spread = Step {
+            spread: Some(0),
+            ..step("B")
+        };
+        let run = |with_weak: bool| {
+            let second = if with_weak {
+                one(numbers(1.0, 0.0, vec![weak.clone()]))
+            } else {
+                one(numbers(1.0, 0.0, vec![]))
+            };
+            simulate(
+                &[step("A"), step("W"), spread.clone()],
+                &[
+                    one(numbers(1.0, 0.0, vec![strong.clone()])),
+                    second,
+                    one(numbers(1.0, 0.0, vec![])),
+                ],
+                3,
+                None,
+                3,
+            )
+            .unwrap()
+        };
+        let (alone, with_weak) = (run(false), run(true));
+        assert!(
+            close(with_weak.steps[2].pack_dps, alone.steps[2].pack_dps),
+            "spread {} -> {}",
+            alone.steps[2].pack_dps,
+            with_weak.steps[2].pack_dps
+        );
+        // Nor A's own poison on the main target.
+        assert!(
+            close(with_weak.steps[0].ailment_dps, alone.steps[0].ailment_dps),
+            "A {} -> {}",
+            alone.steps[0].ailment_dps,
+            with_weak.steps[0].ailment_dps
         );
     }
 
