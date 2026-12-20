@@ -5677,6 +5677,57 @@ mod tests {
         assert_eq!(loaded.life, made.build.life);
     }
 
+    /// (Ches, 2026-12-20: "I have set my resistance penalty to act 4
+    /// multiple times now and it says endgame again") PoB's own import of
+    /// the passive tree sets "Elemental Resistance penalty" from its guess
+    /// at the character's act (ImportTab: EstimatePlayerProgress, by points
+    /// spent), and the app imports the character again every 15 minutes:
+    /// each import put Endgame back over the Act 4 Ches had picked in the
+    /// Configuration window. An import now keeps the penalty the build has.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_keeps_the_resistance_penalty_through_an_import() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        std::fs::copy(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pob/build.xml"),
+            &build,
+        )
+        .unwrap();
+        let answer = include_str!("../../../../fixtures/pob/character.json");
+        let character = pricer_core::account::read_character(answer).unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("calc")).unwrap();
+        calc.load(&build).unwrap();
+        calc.set_config(
+            &Change::Config {
+                var: "resistancePenalty".into(),
+                value: Some(json!(-30)),
+            },
+            None,
+        )
+        .unwrap();
+        let saved = std::fs::read_to_string(&build).unwrap();
+        assert!(
+            saved.contains(r#"<Input name="resistancePenalty" number="-30"/>"#),
+            "not saved"
+        );
+        let imported = calc.import(&build, &character, true).unwrap();
+        assert!(
+            imported
+                .xml
+                .contains(r#"<Input name="resistancePenalty" number="-30"/>"#),
+            "the import put back its own guess: {}",
+            imported
+                .xml
+                .lines()
+                .find(|l| l.contains("resistancePenalty"))
+                .unwrap_or("(none)")
+        );
+    }
+
     /// A plan (edits not saved) outlives the helper and a switch to another
     /// build, and goes only when saved or dropped. Run by hand like the
     /// tests above.
