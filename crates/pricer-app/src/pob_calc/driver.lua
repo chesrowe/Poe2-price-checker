@@ -7442,13 +7442,40 @@ rotation_numbers_of = function(env, out)
 	end
 	local cfg = skill.skillCfg
 	local mods = skill.skillModList
-	local necrotic = false
-	pcall(function() necrotic = mods:Flag(cfg, "Condition:NecroticPoison") and true or false end)
+	-- Necrotic Poison (no stack limit): our patch's condition, or PoB's own
+	-- since 0.27 (skillFlags.necroticPoison, output.NecroticPoison: it maps
+	-- Viper's Bite's serpent's "poisons you inflict can stack infinitely").
+	local necrotic = out.NecroticPoison and true or false
+	if skill.skillFlags and skill.skillFlags.necroticPoison then necrotic = true end
+	pcall(function() necrotic = necrotic or (mods:Flag(cfg, "Condition:NecroticPoison") and true or false) end)
 	for _, kind in ipairs(ROTATION_AILMENTS) do
 		local dps, dur = num(out[kind .. "DPS"]), num(out[kind .. "Duration"])
-		local max, potential = num(out[kind .. "StacksMax"]) or 1, num(out[kind .. "StackPotential"])
-		if dps and dps > 0 and dur and dur > 0 and potential and potential > 0 then
-			local stacks = potential * max
+		local raw_max = tonumber(out[kind .. "StacksMax"])
+		local max, potential = num(raw_max) or 1, num(out[kind .. "StackPotential"])
+		-- No limit (PoB 0.27's Necrotic sets StacksMax to math.huge, and
+		-- other "ignore the limit" lines can): PoB's StackPotential is
+		-- stacks / max = 0, so the stacks are worked out as CalcOffence
+		-- does before that division: hit chance x chance to apply x the
+		-- skill's DPS multiplier x duration over the time between uses.
+		-- Read as potential x 1, the serpent's poison came to nothing
+		-- (Ches's long search on PoB 0.27, 2026-12-20).
+		local unlimited = raw_max and raw_max == math.huge
+		local stacks
+		if unlimited and dps and dps > 0 and dur and dur > 0 then
+			local chance = (num(out.HitChance) or 100) / 100 * (num(out[kind .. "ChancePerHit"]) or 0) / 100
+				* (num(out.DpsMultiplier) or 1)
+			if facts.cooldown and facts.cooldown > 0 then
+				stacks = chance * dur / math.max(facts.cooldown, num(out.HitTime) or num(out.Time) or 0)
+			elseif speed and speed > 0 then
+				stacks = chance * dur * speed
+			end
+			if kind == "Poison" then necrotic = true end
+			-- Limitless: no limit to cap the overlap at.
+			max = math.huge
+		elseif potential and potential > 0 then
+			stacks = potential * max
+		end
+		if dps and dps > 0 and dur and dur > 0 and stacks and stacks > 0 then
 			local per_use
 			if facts.cooldown and facts.cooldown > 0 then
 				per_use = stacks * math.max(facts.cooldown, num(out.HitTime) or num(out.Time) or 0) / dur
@@ -7488,7 +7515,7 @@ rotation_numbers_of = function(env, out)
 					-- or max` until the skill rotation audit, 2026-12-18,
 					-- which is always `max`: Lua's `and nil` is falsy; harmless,
 					-- as the rotation goes by `necrotic`.)
-					limit = not (kind == "Poison" and necrotic) and max or nil,
+					limit = not (kind == "Poison" and necrotic) and num(max) or nil,
 					necrotic = (kind == "Poison" and necrotic) or nil,
 				}
 				-- A trap's gas cloud's poison (the gas_traps patch): one on
