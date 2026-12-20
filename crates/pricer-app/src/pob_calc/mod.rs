@@ -74,6 +74,11 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("jagged_edge", include_str!("patches/jagged_edge.lua")),
     ("ghost_dance", include_str!("patches/ghost_dance.lua")),
     ("lucky_ailments", include_str!("patches/lucky_ailments.lua")),
+    ("lucky_deflect", include_str!("patches/lucky_deflect.lua")),
+    (
+        "corrupted_blood",
+        include_str!("patches/corrupted_blood.lua"),
+    ),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -6803,6 +6808,257 @@ mod tests {
         let (unread, _, _, _) = run(&["elusive_shade", "killstreak"], lines, &[]);
         set_patches_off(&[]);
         assert_eq!(unread, 2);
+    }
+
+    /// The Poison Shadow uniques the unique review found PoB blind to
+    /// (2026-12-20, Ches said go ahead): Atsak's Sight's "Ambushing Hits
+    /// inflict Poison" (the ambush patch), Fidelio's Lucky Deflect after
+    /// Stealth breaks (lucky_deflect: PoB's own DeflectIsLucky, under
+    /// "Has Stealth broken Recently?" or "Is the hit Ambushing?"),
+    /// Sorrowshroud's infinite Shades (shade: the option left empty counts
+    /// the Shade Limit, 3 plus "+N to Shade Limit"), and Killjoy's and Grip
+    /// of Kulemak's doubled Killstreak (killstreak: empty counts 500 with
+    /// one, 1000 with both, so Culling Strike against a Unique).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_the_poison_shadow_uniques() {
+        use pricer_core::pob::CustomModGroup;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let keys: Vec<String> = ["DeflectChance", "Evasion", "CullPercent"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // The unread lines and these stats, with the lines and settings.
+        let run = |off: &[&str], text: &str, config: &[(&str, Value)]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        // Some Deflection Rating, so a deflect chance shows;
+                        // an Ambushing line, so the ambush option shows.
+                        text: format!(
+                            "+800 to Deflection Rating\n\
+                             1% increased Damage with Ambushing Skills\n{text}"
+                        ),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            for (var, value) in config {
+                calc.edit(
+                    &Change::Config {
+                        var: (*var).into(),
+                        value: Some(value.clone()),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let unread: Vec<String> = info.custom_mods[0].unread().map(String::from).collect();
+            let (_, values) = calc.output(&keys, false, None).unwrap();
+            let num = |k: &str| values.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            (
+                unread,
+                num("DeflectChance"),
+                num("Evasion"),
+                num("CullPercent"),
+            )
+        };
+
+        // Fidelio: Lucky only once Stealth has broken (or the hit ambushes).
+        let fidelio = "Chance to Deflect Hits is Lucky if Stealth has broken Recently";
+        let (unread, plain, _, _) = run(&[], fidelio, &[]);
+        assert!(unread.is_empty(), "{unread:?}");
+        assert!(plain > 0.0 && plain < 100.0, "{plain}");
+        let lucky = 100.0 * (1.0 - (1.0 - plain / 100.0).powi(2));
+        for var in ["conditionStealthBrokenRecently", "conditionAmbushing"] {
+            let (_, deflect, _, _) = run(&[], fidelio, &[(var, json!(true))]);
+            assert!(
+                (deflect - lucky).abs() < 1e-6,
+                "{var}: {plain} -> {deflect}, not {lucky}"
+            );
+        }
+        let (unread, deflect, _, _) = run(
+            &["lucky_deflect"],
+            fidelio,
+            &[("conditionStealthBrokenRecently", json!(true))],
+        );
+        assert_eq!(unread, [fidelio]);
+        assert!((deflect - plain).abs() < 1e-6);
+
+        // Atsak's Sight: read (by the ambush patch); unread without it.
+        let atsak = "Ambushing Hits inflict Poison";
+        let (unread, _, _, _) = run(&[], atsak, &[]);
+        assert!(unread.is_empty(), "{unread:?}");
+        let (unread, _, _, _) = run(&["ambush"], atsak, &[]);
+        assert!(unread.contains(&atsak.to_string()), "{unread:?}");
+
+        // Sorrowshroud: +10 Evasion per Shade shows how many are counted.
+        let per_shade = "+10 to Evasion Rating per Shade you have";
+        let (unread, _, none, _) = run(&[], per_shade, &[]);
+        assert!(unread.is_empty(), "{unread:?}");
+        let evasion = |text: &str, config: &[(&str, Value)]| {
+            let (unread, _, e, _) = run(&[], &format!("{per_shade}\n{text}"), config);
+            assert!(unread.is_empty(), "{unread:?}");
+            e
+        };
+        let shades = |e: f64| e - none;
+        // (Evasion has increases on the fixture: compare ratios to one Shade.)
+        let one = shades(evasion("", &[("multiplierShade", json!(1))]));
+        assert!(one > 0.0);
+        let infinite = shades(evasion("Shade duration is infinite", &[]));
+        assert!((infinite / one - 3.0).abs() < 1e-6, "{infinite} vs {one}");
+        let raised = shades(evasion(
+            "Shade duration is infinite\n+1 to Shade Limit",
+            &[],
+        ));
+        assert!((raised / one - 4.0).abs() < 1e-6, "{raised} vs {one}");
+        // A count typed in wins.
+        let typed = shades(evasion(
+            "Shade duration is infinite",
+            &[("multiplierShade", json!(1))],
+        ));
+        assert!((typed / one - 1.0).abs() < 1e-6, "{typed} vs {one}");
+
+        // Killjoy and Grip of Kulemak: both double the streak to 1000,
+        // Culling Strike against a Unique (a boss). One alone: 500, no cull.
+        let soul = "Gain 1 Killstreak per Power of slain enemies";
+        let killjoy = "On-Kill Effects happen twice";
+        let grip = "Targets affected by Abyssal Wasting in your Presence have double Power";
+        let boss = [("enemyIsBoss", json!("Boss"))];
+        let (unread, _, _, cull) = run(&[], &format!("{soul}\n{killjoy}"), &boss);
+        assert!(unread.is_empty(), "{unread:?}");
+        assert_eq!(cull, 0.0);
+        let (unread, _, _, cull) = run(&[], &format!("{soul}\n{killjoy}\n{grip}"), &boss);
+        assert!(unread.is_empty(), "{unread:?}");
+        assert!(cull > 0.0, "{cull}");
+        // A streak typed in wins over the doublings.
+        let (_, _, _, cull) = run(
+            &[],
+            &format!("{soul}\n{killjoy}\n{grip}"),
+            &[boss[0].clone(), ("multiplierKillstreak", json!(300))],
+        );
+        assert_eq!(cull, 0.0);
+        set_patches_off(&[]);
+    }
+
+    /// Viper's Pledge's (and the Bloodletting Dagger's) implicit: an
+    /// Ambushing hit stores Corrupted Blood worth X% of its damage, paid
+    /// out by the hits after it (corrupted_blood: X% more hit damage while
+    /// Ambushing, worked out after the ailments, so the poison is the same).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_ambush_corrupted_blood_and_poison() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::rotation::{Settings, StepAsk};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // Viper Strike's hit and its poison (None if it doesn't poison),
+        // with the dagger, the lines, and the hit Ambushing or not.
+        let run = |off: &[&str], dagger: &str, text: &str, ambushing: bool| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::Equip {
+                    slot: "Weapon 1".into(),
+                    item: format!("Rarity: NORMAL\n{dagger}\n--------\nItem Level: 80\n"),
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        text: format!("1% increased Damage with Ambushing Skills\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Viper Strike".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            if ambushing && !off.contains(&"ambush") {
+                calc.edit(
+                    &Change::Config {
+                        var: "conditionAmbushing".into(),
+                        value: Some(json!(true)),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let b = info.build;
+            let at = b.skill_named("Viper Strike").unwrap();
+            let answer = calc
+                .rotation(
+                    &[StepAsk {
+                        group: at.group,
+                        active: at.active,
+                        part: None,
+                        variants: vec![Settings::new()],
+                    }],
+                    None,
+                    None,
+                )
+                .unwrap();
+            let n = answer.steps[0].variants[0].clone();
+            let poison = n
+                .ailments
+                .iter()
+                .find(|a| a.kind == "Poison")
+                .and_then(|a| a.single_dps);
+            (n.hit.expect("Viper Strike hits"), poison)
+        };
+        // PoB's data splits the implicit in two; a copied item has it whole.
+        let split = "Bloodletting Dagger\nImplicits: 2\n\
+                     Ambushing Hits with this Weapon inflict Corrupted Blood on\n\
+                     Hit equal to 30% of Damage dealt";
+        let whole = "Bloodletting Dagger\nImplicits: 1\n\
+                     Ambushing Hits with this Weapon inflict Corrupted Blood on Hit \
+                     equal to 30% of Damage dealt";
+        for dagger in [split, whole] {
+            let (hit, poison) = run(&[], dagger, "", false);
+            let (cb_hit, cb_poison) = run(&[], dagger, "", true);
+            let (off_hit, off_poison) = run(&["corrupted_blood"], dagger, "", true);
+            println!("Corrupted Blood: {hit} / {off_hit} -> {cb_hit}");
+            // The ambush's own 1% (and the hit's Ambushing lines) aside, the
+            // patch adds 30% of the Ambushing hit.
+            assert!(off_hit > hit, "{hit} -> {off_hit}");
+            assert!(
+                (cb_hit / off_hit - 1.3).abs() < 1e-6,
+                "{off_hit} -> {cb_hit}"
+            );
+            // The poison isn't fed by it.
+            let (p, q) = (cb_poison.unwrap(), off_poison.unwrap());
+            assert!((p - q).abs() < 1e-6 * q.max(1.0), "{q} -> {p}");
+            assert!(poison.is_some());
+        }
+
+        set_patches_off(&[]);
     }
 
     /// Jagged Edge and Ghost Dance (PoB gap scan, 2026-12-19: PoB maps

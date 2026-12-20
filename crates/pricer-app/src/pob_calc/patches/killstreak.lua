@@ -31,12 +31,26 @@
 -- (PoE2 0.26 has neither as a damage modifier for the player), and the 600
 -- crit ramp (it resets on every crit: its average depends on the crit
 -- chance; left out rather than guessed).
+--
+-- Doubled gains (the unique review, 2026-12-20): Killjoy's "On-Kill Effects
+-- happen twice" and Grip of Kulemak's "Targets affected by Abyssal Wasting
+-- in your Presence have double Power" (the ring's own implicit inflicts
+-- Abyssal Wasting on Hit, so that's everything it hits). Either doubles the
+-- streak gained per kill, so with the option empty a map's pace reaches
+-- twice the default (500), both together four times (1000: the Culling
+-- Strike milestone). Each line counts one doubling
+-- (Multiplier:KillstreakDoubled); a streak set by hand is taken as it is.
+-- Not checked in game: that gaining Killstreak is an "On-Kill Effect" for
+-- Killjoy. Its other effects aren't counted: Life gained on kill twice
+-- (PoB sums Life on Kill as a flat number that no mod can double, and it
+-- counts for neither DPS nor EHP) and "Flasks do not recover Life" (PoB's
+-- EHP doesn't count flasks either).
 local P = ...
 local function at(n) return { type = "MultiplierThreshold", var = "Killstreak", threshold = n } end
 return {
 	name = "killstreak",
 	label = "Killstreak (Soul Collector)",
-	about = "Soul Collector's Killstreak milestones: 25 (15% more Evasion and ES), 250 (8% Skill Speed), 1000 (Culling Strike on Unique enemies). Option \"Killstreak\"; empty counts 250.",
+	about = "Soul Collector's Killstreak milestones: 25 (15% more Evasion and ES), 250 (8% Skill Speed), 1000 (Culling Strike on Unique enemies). Option \"Killstreak\"; empty counts 250, doubled by Killjoy and by Grip of Kulemak.",
 	-- PoB reading this line itself means it handles it: the patch stands aside.
 	pob_reads = "Gain 1 Killstreak per Power of slain enemies",
 	lines = {
@@ -53,11 +67,17 @@ return {
 					{ type = "ActorCondition", actor = "enemy", var = "Unique" }),
 			}
 		end),
+		P.exact("on%-kill effects happen twice", function()
+			return { P.mod("Multiplier:KillstreakDoubled", "BASE", 1) }
+		end),
+		P.exact("targets affected by abyssal wasting in your presence have double power", function()
+			return { P.mod("Multiplier:KillstreakDoubled", "BASE", 1) }
+		end),
 	},
 	config = {
 		{ after = "conditionInStealth", var = "multiplierKillstreak", type = "countAllowZero",
 			label = "Killstreak:", ifMult = "Killstreak",
-			tooltip = "Your Killstreak in this area (Soul Collector).\nMilestones counted: 25 (15% more Evasion and Energy Shield), 250 (8% increased Skill Speed), 1000 (Culling Strike against Unique enemies).\nEmpty: 250, a map cleared at a normal pace.\n(Added by poe2-pricer: Path of Building doesn't model Killstreak yet.)",
+			tooltip = "Your Killstreak in this area (Soul Collector).\nMilestones counted: 25 (15% more Evasion and Energy Shield), 250 (8% increased Skill Speed), 1000 (Culling Strike against Unique enemies).\nEmpty: 250, a map cleared at a normal pace (500 with Killjoy or Grip of Kulemak, 1000 with both).\n(Added by poe2-pricer: Path of Building doesn't model Killstreak yet.)",
 			apply = function(val, modList, enemyModList)
 				modList:NewMod("Multiplier:Killstreak", "BASE", val, "Config")
 				modList:NewMod("Condition:KillstreakSet", "FLAG", true, "Config")
@@ -67,6 +87,11 @@ return {
 	base = function()
 		return {
 			P.mod("Multiplier:Killstreak", "BASE", 250, { type = "Condition", var = "KillstreakSet", neg = true }),
+			-- One doubling: 500 in all; two: 1000 (250 + 250 + 500).
+			P.mod("Multiplier:Killstreak", "BASE", 250, { type = "Condition", var = "KillstreakSet", neg = true },
+				{ type = "MultiplierThreshold", var = "KillstreakDoubled", threshold = 1 }),
+			P.mod("Multiplier:Killstreak", "BASE", 500, { type = "Condition", var = "KillstreakSet", neg = true },
+				{ type = "MultiplierThreshold", var = "KillstreakDoubled", threshold = 2 }),
 		}
 	end,
 }
