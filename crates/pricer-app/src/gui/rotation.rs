@@ -239,6 +239,7 @@ impl RotationWindow {
             "layout": self.rotation.layout.map(|l| l.label()),
             "area_of": self.area_of,
             "serpent_targets": self.rotation.serpent_targets,
+            "serpent_threshold": self.rotation.serpent_threshold,
             "kills": self.rotation.kills,
             "enemy_life": self.rotation.enemy_life,
             "typing": self.typing,
@@ -1007,6 +1008,25 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                                 }
                             });
                     });
+                }
+                // Off by default: Ches's serpent comes on every Bite in game
+                // (2026-12-20), where PoB's threshold (the configured
+                // enemy's, a boss by default) kept it away half the time.
+                if bites
+                    && ui
+                        .checkbox(
+                            &mut r.rotation.serpent_threshold,
+                            "Serpent only when enough poison is turned",
+                        )
+                        .on_hover_text(
+                            "The gem's rule: a Viper's Bite lures its serpent only when the \
+                             poison it turns Necrotic reaches 10% of the enemy's Ailment \
+                             Threshold (Path of Building's, for the Configuration's enemy). \
+                             Off: every Bite that turns poison lures it",
+                        )
+                        .changed()
+                {
+                    edited = true;
                 }
                 let mut on = !r.rotation.no_triggers;
                 if ui

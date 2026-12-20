@@ -2892,6 +2892,53 @@ mod tests {
     /// point), the changes put in as edits give set 1's numbers, and the
     /// build is left as it was. Run by hand (`cargo build`, then
     /// `--ignored`, with `POE2_PRICER_POB_DIR`).
+    /// A respec's rows each say what they're worth in the finished plan
+    /// (Ches, 2026-12-20: a Poison Duration path shown at +84% after
+    /// refunds was worth under 1% in the plan). On a build whose points
+    /// are all spent (the fixture has 113 spare, so it never swaps).
+    #[test]
+    #[ignore]
+    fn audit_a_respecs_rows_say_their_worth_in_the_plan() {
+        use pricer_core::optimize::OptimizeRequest;
+        let (mut calc, b, _cache) = audit_calc();
+        let main = b.skill_named("Viper Strike");
+        let ask = OptimizeRequest {
+            goal: "PoisonDPS".into(),
+            gems: false,
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 0,
+            respec: 6,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, main, &mut |_| {}).unwrap();
+        for m in &info.moves {
+            println!("{:<8} {:<50} {:>8} {:?}", m.kind, m.text, m.gain, m.net);
+        }
+        assert!(
+            info.moves
+                .iter()
+                .any(|m| matches!(m.change, pricer_core::pob::Change::Dealloc { .. })),
+            "the respec swapped nothing"
+        );
+        assert!(
+            info.moves
+                .iter()
+                .filter(|m| matches!(
+                    m.change,
+                    pricer_core::pob::Change::Dealloc { .. }
+                        | pricer_core::pob::Change::Alloc { .. }
+                ))
+                .all(|m| m.net.is_some_and(f64::is_finite)),
+            "{:#?}",
+            info.moves
+        );
+    }
+
     #[test]
     #[ignore]
     fn the_optimizer_over_both_weapon_sets() {

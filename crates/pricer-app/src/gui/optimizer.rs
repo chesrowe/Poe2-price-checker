@@ -3146,6 +3146,21 @@ fn row(
             } else if let Some(s) = share {
                 ui.label(RichText::new(format!("{s:+.1}%")).strong().color(colour));
             }
+            // A respec row's worth in the finished plan: its own gain above
+            // is counted from where the refunds before it left the build.
+            if let Some(net) = m.net {
+                ui.label(
+                    RichText::new(format!("{net:+.1}% in the plan"))
+                        .small()
+                        .color(MUTED),
+                )
+                .on_hover_text(
+                    "The finished plan with this change against the plan without it. \
+                         The number above counts from where the refunds before it left \
+                         the build, which can make a passive look worth far more (or less) \
+                         than it is.",
+                );
+            }
             if m.wanted {
                 ui.label(RichText::new("you asked for it").small().color(MUTED));
             }

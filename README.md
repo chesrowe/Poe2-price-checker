@@ -924,9 +924,11 @@ poison's average damage. The enemy counts as Poisoned when it more likely
 than not is, and Cloud of Vipers' vipers bite one after another while
 the gas cloud lasts. An Ambushing Viper Strike Empowers as many melee
 attacks to trigger Virulent Burst as its gem says (3, 4 from gem level
-10, 5 from 20). A Viper's Bite that turns enough poison Necrotic (at
-least 10% of the enemy's Ailment Threshold, as PoB has it for the
-enemy's level) lures its serpent: PoB's "Serpent" part of the skill,
+10, 5 from 20). A Viper's Bite that turns poison Necrotic lures its
+serpent (as in game, on every Bite after a Viper Strike; tick "Serpent
+only when enough poison is turned" for the gem's rule, at least 10% of
+the enemy's Ailment Threshold as PoB has it for the Configuration's
+enemy, a boss by default): PoB's "Serpent" part of the skill,
 hitting twice (as it emerges and as its jaws shut), each hit leaving a
 Necrotic Poison, on the whole pack unless "Viper's Bite's serpent
 reaches" says fewer. An Empowered Viper's Bite's Virulent Burst lands
@@ -1253,7 +1255,10 @@ has no uptime) and passives
 (points to spend, PoB's count of your unspent ones to start with;
 "Passives it may swap out": your allocated passives it may refund to take
 better ones instead, all of them to start with; the weakest go first, swaps keep
-coming while they gain, and the tree view lists them under "Refund").
+coming while they gain, and the tree view lists them under "Refund";
+each swapped passive also shows "+x% in the plan", what it's worth in
+the finished plan, since its own number counts from where the refunds
+before it left the build).
 Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow

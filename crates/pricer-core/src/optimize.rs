@@ -723,6 +723,14 @@ pub struct Move {
     /// priced, or not an item).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<f64>,
+    /// A respec's row: what it is worth in the finished plan, in percent
+    /// (the plan with it against the plan without it). The rows' own
+    /// gains add up from the tree before the respec, so a passive bought
+    /// after refunds counts from the low point they leave (Ches,
+    /// 2026-12-20: a Poison Duration path shown at +84% was worth under
+    /// 1%: a refund had dropped his serpent under its threshold).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<f64>,
     /// A passive taken because it was asked for, not for what it adds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wanted: bool,
@@ -1363,6 +1371,7 @@ mod tests {
             gain: String::new(),
             score_after: 0.0,
             price: None,
+            net: None,
             wanted: false,
             rare: None,
             trade_ref: None,
@@ -1765,6 +1774,7 @@ mod tests {
                 gain: "set 1 +20.0%, set 2 ±0".into(),
                 score_after: 0.0,
                 price: None,
+                net: None,
                 wanted: false,
                 rare: None,
                 trade_ref: None,

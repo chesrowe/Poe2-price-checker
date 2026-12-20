@@ -181,6 +181,17 @@ pub struct Rotation {
     /// makes it more likely to reach them all).
     #[serde(skip_serializing_if = "is_zero")]
     pub serpent_targets: u32,
+    /// Viper's Bite lures its serpent only when the poison it turns
+    /// Necrotic reaches 10% of the enemy's Ailment Threshold (the gem's
+    /// rule, by PoB's threshold for the Configuration's enemy). Off (the
+    /// default): every Bite that turns any poison lures it. Ches
+    /// (2026-12-20): in game his serpent comes on every Bite after a Viper
+    /// Strike; PoB's threshold is the configured enemy's (a boss by
+    /// default), far above the monsters of a pack, and his build sat right
+    /// on that line, so a 3% weaker hit halved the pack's DPS in the
+    /// optimizer (a respec "worth" +84% that was really under 1%).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub serpent_threshold: bool,
     /// The enemies die: each has [`Rotation::enemy_life`] and drops when
     /// the rotation's damage reaches it, and a fresh pack stands there
     /// once the whole pack is dead (mapping, one pack after another, with
@@ -402,7 +413,10 @@ impl Rotation {
                 triggered.push(Triggered {
                     step: steps.len() - 1,
                     by: vec![(*skill).to_owned()],
-                    kind: TriggerKind::Serpent { hits: SERPENT_HITS },
+                    kind: TriggerKind::Serpent {
+                        hits: SERPENT_HITS,
+                        threshold: self.serpent_threshold,
+                    },
                 });
             }
         }

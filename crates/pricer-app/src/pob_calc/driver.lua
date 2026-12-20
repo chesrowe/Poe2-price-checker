@@ -6329,6 +6329,8 @@ function ops.optimize(req)
 			for j = #edits, 1, -1 do edits[j].slot.selItemId = edits[j].before end
 		end
 		local remove, add = {}, {}
+		-- The nodes each passive row added (for its worth in the plan).
+		local row_nodes = {}
 		local prev = before_out
 		local ok = pcall(function()
 			-- Refunds first: the batch made them before buying anything.
@@ -6346,11 +6348,14 @@ function ops.optimize(req)
 				else
 					local extra = 0
 					local mode = W.passive_mode[m] or 0
+					local mine = {}
+					row_nodes[m] = mine
 					for n in pairs(passive_taken[m] or {}) do
 						-- Already in the tree before the batch (a refund
 						-- bought back on the way): not part of this move.
 						if not n.alloc and not add[n] then
 							add[n] = true
+							mine[n] = true
 							-- As it was taken: shared or one weapon set's.
 							n.allocMode = mode
 							if tonumber(n.id) ~= tonumber(c.node) then extra = extra + 1 end
@@ -6372,6 +6377,37 @@ function ops.optimize(req)
 				m.gain = gain_text(prev, output)
 				m.score_after = score(output)
 				prev = output
+			end
+			-- Each row's worth in the plan: the batch as kept, with the row
+			-- against without it (Ches, 2026-12-20). The rows above add up
+			-- from the tree before the batch, so a passive bought after
+			-- refunds is measured from the low point they leave: on his
+			-- build, refunding one Attack Damage dropped the Viper's Bite
+			-- serpent under its threshold (pack DPS -42%), and the Poison
+			-- Duration path after it "gained" +84% for lifting it back,
+			-- where the swap as a whole was worth under 1%. Leaving one
+			-- row out of the finished plan shows what it really adds.
+			local final = score(prev)
+			for _, m in ipairs(ordered) do
+				local c = m.change
+				local without_add, without_remove = add, remove
+				if c.kind == "dealloc" then
+					without_remove = {}
+					for n in pairs(remove) do
+						if tonumber(n.id) ~= tonumber(c.node) then without_remove[n] = true end
+					end
+				else
+					without_add = {}
+					local mine = row_nodes[m] or {}
+					for n in pairs(add) do
+						if not mine[n] then without_add[n] = true end
+					end
+				end
+				local out = calc({ addNodes = without_add, removeNodes = without_remove })
+				local base = out and score(out)
+				if base and final and base ~= 0 and base == base and final == final then
+					m.net = (final - base) / math.abs(base) * 100
+				end
 			end
 		end)
 		spec:RestoreUndoState(after_state)
