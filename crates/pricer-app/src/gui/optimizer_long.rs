@@ -169,8 +169,9 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
         heading(ui, "Long search");
         ui.label(
             "Runs for as long as you leave it: the optimizer's own answer first, then every \
-             combination of unique jewelry, every two and three uniques together, then it \
-             explores at random. Rares are crafted (the ideal rare for each combination). It \
+             unique alone, every two together (noting pairs worth more together), threes and \
+             fours of the most promising, then it explores, leaning towards the best found. \
+             Rares are bought or crafted, as \"Rares\" on the Optimize build tab says. It \
              runs in the background at low priority, pauses while the game is in front, and \
              picks up where it was after a stop or a restart.",
         );
@@ -427,7 +428,15 @@ fn setup_line(ask: &OptimizeRequest, this_setup: bool) -> String {
     let kinds: Vec<&str> = [
         (ask.gems, "gems"),
         (ask.items, "uniques"),
-        (ask.rares, "crafted rares"),
+        // The rares' source is part of the set-up (two searches differ by
+        // it alone), so the line names it.
+        (
+            ask.rares,
+            match ask.rares_from {
+                pricer_core::optimize::RareSource::Craft => "crafted rares",
+                pricer_core::optimize::RareSource::Trade => "bought rares",
+            },
+        ),
         (ask.jewels, "jewels"),
         (ask.flasks, "flasks"),
         (ask.anoints, "anoints"),
