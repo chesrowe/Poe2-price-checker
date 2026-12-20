@@ -3922,6 +3922,12 @@ impl App {
     /// window while open.
     fn show_loot_filter(&mut self, ctx: &egui::Context) {
         let config = self.config();
+        // "Gear your character can't use" follows the character being
+        // played: its class and weapons, from the build the app is on.
+        if self.loot_filter.wants_build() {
+            let build = self.pob.current(&config.pob_build);
+            self.loot_filter.follow_build(build.as_deref());
+        }
         self.loot_filter.tick(ctx, &config, &self.paths.cache_dir);
         // A preview or harness run shows it in the panel.
         if self.preview.is_some() || self.harness.is_some() {

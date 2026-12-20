@@ -83,6 +83,21 @@ const CATEGORY_OF: &[(&str, &str)] = &[
     ("Forgemarks", "runes"),
 ];
 
+/// The kinds of currency the Loot filter window lets the player show or
+/// hide outright: every category key of [`CATEGORY_OF`] once, in its
+/// order, but uncut gems. Those are priced per level ("Uncut Skill Gem
+/// (Level 20)"), a name no filter rule can match, and their own sliders
+/// already show or hide them by level.
+pub fn currency_kinds() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for (_, key) in CATEGORY_OF {
+        if *key != "uncutgems" && !out.contains(key) {
+            out.push(key);
+        }
+    }
+    out
+}
+
 /// The exchange categories the filter prices, with the uniques' (all of
 /// `ninja::UNIQUE_TYPES` but relics and tablets: a filter can't tell a
 /// tablet's unique from its base any better, and relics are Sanctum's).
@@ -224,6 +239,23 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_currency_kinds_are_each_category_once_but_uncut_gems() {
+        let kinds = currency_kinds();
+        assert_eq!(kinds[0], "currency");
+        assert!(!kinds.contains(&"uncutgems"));
+        // Forgemarks share the runes' look and kind.
+        assert_eq!(kinds.iter().filter(|k| **k == "runes").count(), 1);
+        // Each has a look of its own (else it would read as plain currency).
+        for k in kinds {
+            assert!(
+                super::super::styles::CATEGORY_THEMES
+                    .iter()
+                    .any(|(c, _)| *c == k)
+            );
+        }
     }
 
     #[test]

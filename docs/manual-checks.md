@@ -950,6 +950,16 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Add a group "Worth at least 1 div": a drop worth a divine (if one
       drops) gets the purple look; add a hide group with a base you don't
       want: it is hidden.
+- [ ] Currency: open "Currency orbs" and set Lesser Jeweller's Orb to Hide:
+      after the next loading screen they stay hidden (Alt shows them). Set
+      Essences to "Show all": a cheap essence shows in purple, without a
+      beam or sound, even at Uber Strict.
+- [ ] "Hide white and blue gear your character can't use" (Shadow,
+      daggers): the window shows Class Shadow and Daggers lit "In your
+      build"; in a map, white and blue armour pieces (and armour/evasion
+      hybrids) and other weapons are hidden; evasion and energy shield
+      pieces, rares and uniques still show. Equip a different weapon class
+      in PoB and save: within seconds it is lit too and the filter written.
 - [ ] Leave the app running past "Update every": the file's time changes.
 - [ ] Valuable bases: after a write the window says "... prices from MrW's
       published scan". In the filter file, the "VALUABLE EXCEPTIONAL BASES"

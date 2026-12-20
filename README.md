@@ -511,8 +511,8 @@ app's written on top from poe.ninja's prices. The rules are ported from
   can be a unique worth it. A stack of something cheap is highlighted once
   the stack is worth it (20 splinters). Divine Orbs always get their own
   spotlight. Cheaper drops are **hidden**, **dimmed** (small and grey), or
-  left to NeverSink. Exalted Orbs are never hidden for their price (there's a
-  switch for that), and a unique's base is hidden only when every unique on
+  left to NeverSink. Exalted Orbs are never hidden for their price (hide
+  them in Currency below if you like), and a unique's base is hidden only when every unique on
   it has a few listings on poe.ninja.
 - **Valuable bases:** normal, magic and rare gear with extra sockets or
   21%+ quality ("exceptional") worth more than the threshold gets a cyan
@@ -523,12 +523,29 @@ app's written on top from poe.ninja's prices. The rules are ported from
   missing or days old, the app runs its own scan instead, at most once a
   week, one trade search and one fetch a minute in the background (a couple
   of hours), and the window shows its progress.
+- **Currency:** every kind (currency orbs, essences, runes, soul cores,
+  omens, catalysts, distillates, fragments...) can be set to **By price**
+  (the threshold decides), **Show all** (cheap ones shown too, in their
+  kind's colours, even where NeverSink's stricter levels hide them) or
+  **Hide all** (valuable ones too). Open a kind to set single currencies
+  the same way (Lesser Jeweller's Orb: Hide); a single one's choice beats
+  its kind's. The list fills in once the filter has been written. Gold has
+  its own switch.
 - **Drops:** unidentified rares from a tier, rare jewels, waystones from a
   tier, uncut gems and uncut support gems from a level (each "Off" leaves it
   to NeverSink, "Hide all" hides them), gear with quality, pinnacle keys,
   NeverSink's exotic bases and mods kept above every hide, and a strict
   "hide every other normal, magic and rare equipment" (exceptional bases with
   extra sockets or quality are still shown).
+- **Your character's gear:** "Hide white and blue gear your character
+  can't use" hides normal and magic armour of a defence your class doesn't
+  use (a Shadow keeps evasion and energy shield bases, so armour and its
+  hybrids go) and weapons you don't wield. It follows the character you're
+  playing: the class and the weapons in its Path of Building build (every
+  weapon set), read again when they change; tick more weapons to keep (a
+  trap you mean to use), or switch following off and pick a class. Rares,
+  uniques, valuable or exceptional bases and anything your groups or lists
+  show are never hidden by it.
 - **Your groups** (up to 12): show or hide items by name (a base, a unique,
   `Utility Belt|nonunique` to leave Mageblood alone, `Simulacrum
   Splinter|x15` for stacks of 15), or "Worth at least" a second, higher

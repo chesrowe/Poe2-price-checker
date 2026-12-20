@@ -18,7 +18,7 @@ use regex::Regex;
 use super::neversink::Known;
 use super::prices::Prices;
 use super::settings::{
-    Cheap, Group, GroupMode, ListEntry, Scope, Settings, Slider, clean_text, to_ex,
+    Cheap, Choice, Group, GroupMode, ListEntry, Scope, Settings, Slider, clean_text, to_ex,
 };
 use super::styles::{self, Style};
 
@@ -72,6 +72,10 @@ pub struct Stats {
     /// shown as valuable, and hidden or dimmed as cheap.
     pub valuable_exceptional: usize,
     pub cheap_exceptional: usize,
+    /// Currency the player hid outright, and cheap currency the player
+    /// chose to show anyway (the window's Currency section).
+    pub hidden_currency: usize,
+    pub shown_currency: usize,
     /// Things the player should know (an entry that names no item, a hide
     /// group that hides a valuable unique...).
     pub warnings: Vec<String>,
@@ -305,9 +309,16 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
         name: String,
         category: String,
         ex: f64,
+        /// Cheap, but the player chose to show it (its kind or itself):
+        /// kept for the stack rules, left out of the cheap hide, and shown
+        /// in its own section.
+        shown: bool,
     }
     let mut valuable_cur: Vec<Cur> = Vec::new();
     let mut cheap_cur: Vec<Cur> = Vec::new();
+    // What the player hid outright: one Hide rule near the top, so neither
+    // a price look nor NeverSink's rules below can show it.
+    let mut hidden_cur: Vec<String> = Vec::new();
     for c in &p.currency {
         // An uncut gem is priced per kind and level, a name no rule can
         // match: it goes to its value tier as a level condition and is never
@@ -329,10 +340,18 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
         } else {
             c.value_ex
         };
+        let choice = s.currency_choice(name, &c.category);
+        if choice == Choice::Hide {
+            // Hidden whatever it's worth: the player asked by name or kind,
+            // and that outranks every price (a Divine Orb too, if asked).
+            hidden_cur.push(name.to_owned());
+            continue;
+        }
         let cur = Cur {
             name: name.to_owned(),
             category: c.category.clone(),
             ex: value,
+            shown: choice == Choice::Show,
         };
         if let Some(i) = tier_for(&tiers, value) {
             tiers[i].currency.push(cur.name);
@@ -340,8 +359,13 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
             // It has its own spotlight below.
         } else if name == "Exalted Orb" && !(value >= thr && !off) {
             // The unit prices are counted in: never hidden for its price
-            // (a 10 ex threshold would hide every exalt). The "Hide
-            // Exalted Orbs" switch is how it goes; else NeverSink shows it.
+            // (a 10 ex threshold would hide every exalt). The Exalted Orb's
+            // own "Hide" in the window's Currency section is how it goes;
+            // else NeverSink shows it, or our "show" section if the player
+            // chose that (NeverSink's strictest levels hide it).
+            if cur.shown {
+                cheap_cur.push(cur);
+            }
         } else if !off && value >= thr {
             valuable_cur.push(cur);
         } else {
@@ -464,18 +488,15 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
         }
     }
 
-    // Explicit hide switches outrank every price look.
-    if s.hide_exalted {
-        b.rule(
-            "Hide",
-            &strings(&[
-                "Class == \"Stackable Currency\"",
-                "BaseType == \"Exalted Orb\"",
-            ]),
-            None,
-            None,
-        );
+    // Explicit hides outrank every price look. No class condition: an
+    // exact base type names only that currency, and runes, soul cores and
+    // idols aren't of the "Stackable Currency" class.
+    if !hidden_cur.is_empty() {
+        hidden_cur.sort();
+        b.section("CURRENCY YOU HIDE");
+        b.rule("Hide", &[], Some(("BaseType", &hidden_cur)), None);
     }
+    st.hidden_currency = hidden_cur.len();
     if s.hide_gold {
         b.rule(
             "Hide",
@@ -874,6 +895,31 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
         always.rules(&mut b, "Show", Some(&styles::KEEP));
     }
 
+    // ---- 8.9 cheap currency the player chose to show -----------------------
+    // After every price look (a valuable one keeps its louder look, and a
+    // stack worth the threshold its stack look) and before the cheap hide
+    // and NeverSink's rules, whose stricter levels hide low currency.
+    let mut shown: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for c in cheap_cur.iter().filter(|c| c.shown) {
+        shown
+            .entry(c.category.as_str())
+            .or_default()
+            .push(c.name.clone());
+    }
+    st.shown_currency = shown.values().map(Vec::len).sum();
+    if !shown.is_empty() {
+        b.section("CURRENCY YOU SHOW (cheap, shown anyway)");
+        for (cat, names) in &mut shown {
+            names.sort();
+            b.rule(
+                "Show",
+                &[],
+                Some(("BaseType", names)),
+                Some(&styles::shown_currency_look(cat)),
+            );
+        }
+    }
+
     // ---- 9. below the threshold ---------------------------------------------
     if !off && s.cheap != Cheap::Leave {
         let (action, look) = match s.cheap {
@@ -884,7 +930,11 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
             "BELOW THE THRESHOLD: {}",
             s.cheap.label().to_uppercase()
         ));
-        let mut names: Vec<String> = cheap_cur.iter().map(|c| c.name.clone()).collect();
+        let mut names: Vec<String> = cheap_cur
+            .iter()
+            .filter(|c| !c.shown)
+            .map(|c| c.name.clone())
+            .collect();
         names.sort();
         b.rule(action, &[], Some(("BaseType", &names)), look);
         b.rule(
@@ -905,7 +955,7 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
             conds.extend(g.conditions());
             b.rule(action, &conds, Some(("BaseType", names)), look);
         }
-        st.cheap_currency = cheap_cur.len();
+        st.cheap_currency = names.len();
     } else {
         st.cheap_uniques = 0;
         st.cheap_exceptional = 0;
@@ -955,7 +1005,83 @@ pub fn generate(s: &Settings, p: &Prices, known: &Known, written_at: &str) -> (S
         );
     }
 
+    // ---- 12. gear the character can't use (normal and magic) ---------------
+    // Last: every show above (valuable and exceptional bases, chance bases,
+    // quality, the player's groups, NeverSink's exotics) has had its turn,
+    // and with "hide other gear" on, its unpriced exceptional bases too.
+    if s.hide_off_class {
+        off_class(&mut b, s, &mut st);
+    }
+
     (b.lines.join("\n"), st)
+}
+
+/// The "gear your character can't use" hides (`class_gear` says why they
+/// go by attributes and by the build's weapons).
+fn off_class(b: &mut Builder, s: &Settings, st: &mut Stats) {
+    use super::class_gear::{self, Attr};
+    let attrs = class_gear::class_attributes(&s.class);
+    let mut kept = s.build_weapons.clone();
+    kept.extend(s.keep_weapons.iter().cloned());
+    let weapons = class_gear::hidden_weapons(&kept);
+    let Some(attrs) = attrs else {
+        st.warnings.push(if s.class.is_empty() {
+            "No class known yet for \"gear your character can't use\": no armour is hidden \
+             (pick one, or save the character's build in Path of Building)."
+                .to_owned()
+        } else {
+            format!(
+                "\"{}\" isn't a class the loot filter knows: no armour is hidden for it.",
+                s.class
+            )
+        });
+        if weapons.is_empty() {
+            return;
+        }
+        b.section("WEAPONS YOUR CHARACTER DOESN'T USE (normal and magic)");
+        b.rule(
+            "Hide",
+            &["Rarity Normal Magic".into()],
+            Some(("Class", &weapons)),
+            None,
+        );
+        return;
+    };
+    b.section(&format!(
+        "GEAR YOUR CHARACTER CAN'T USE (normal and magic): {}",
+        s.class.to_uppercase()
+    ));
+    let armour = strings(class_gear::ARMOUR_CLASSES);
+    for attr in [Attr::Str, Attr::Dex, Attr::Int] {
+        if attrs.contains(&attr) {
+            continue;
+        }
+        // A hybrid base has two defences: one the class doesn't use is
+        // enough to hide it (a Shadow has no use for armour/evasion).
+        b.rule(
+            "Hide",
+            &[
+                "Rarity Normal Magic".into(),
+                class_gear::defence_condition(attr).into(),
+            ],
+            Some(("Class", &armour)),
+            None,
+        );
+    }
+    if weapons.is_empty() {
+        st.warnings.push(
+            "No weapons known for \"gear your character can't use\": weapons aren't hidden \
+             (tick the ones you use, or save the character's build in Path of Building)."
+                .to_owned(),
+        );
+    } else {
+        b.rule(
+            "Hide",
+            &["Rarity Normal Magic".into()],
+            Some(("Class", &weapons)),
+            None,
+        );
+    }
 }
 
 /// One rule's worth of exceptional prices: the same kind, minimum and

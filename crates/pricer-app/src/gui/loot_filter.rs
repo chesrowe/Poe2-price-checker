@@ -25,10 +25,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::Config;
+use pricer_core::loot_filter::class_gear;
+use pricer_core::loot_filter::prices::{CurrencyPrice, currency_kinds};
 use pricer_core::loot_filter::reload::{self, Reload, Step};
 use pricer_core::loot_filter::settings::{
-    Cheap, Group, GroupMode, MAX_GROUPS, MAX_RARE_TIER, MAX_SUPPORT_GEM_LEVEL, MAX_UNCUT_GEM_LEVEL,
-    MAX_UPDATE_HOURS, MAX_WAYSTONE_TIER, MIN_UPDATE_HOURS, STRICTNESS, Slider, Unit,
+    Cheap, Choice, Group, GroupMode, MAX_GROUPS, MAX_RARE_TIER, MAX_SUPPORT_GEM_LEVEL,
+    MAX_UNCUT_GEM_LEVEL, MAX_UPDATE_HOURS, MAX_WAYSTONE_TIER, MIN_UPDATE_HOURS, STRICTNESS, Slider,
+    Unit,
 };
 use pricer_core::loot_filter::styles::{self, Style};
 use pricer_core::loot_filter::{Settings, utc_text};
@@ -50,6 +53,11 @@ const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(10 * 60);
 
 /// How often the game's log is looked at for a loading screen.
 const LOG_POLL: Duration = Duration::from_secs(1);
+/// How often the character's build is looked at for its class and weapons
+/// (while "gear your character can't use" follows it): a change of
+/// character or weapon is rare, and reading the build is cheap but not free.
+const FOLLOW_EVERY: Duration = Duration::from_secs(5);
+
 /// How long after a loading screen the reload is typed: until the game
 /// takes keys again (MrW's wait).
 const RELOAD_SETTLE: Duration = Duration::from_secs(1);
@@ -123,6 +131,9 @@ pub struct LootFilter {
     /// Whether our scan may run: never on a harness or preview run (it
     /// would spend real trade quota for hours).
     may_scan: bool,
+    /// When the character's build was last looked at (see
+    /// [`FOLLOW_EVERY`]).
+    followed_at: Option<Instant>,
 }
 
 impl LootFilter {
@@ -148,6 +159,41 @@ impl LootFilter {
             scan: Arc::default(),
             scan_stop: Arc::default(),
             may_scan: !scripted,
+            followed_at: None,
+        }
+    }
+
+    /// Whether the character's build is due a look: only while "gear your
+    /// character can't use" is on and follows the character, every
+    /// [`FOLLOW_EVERY`].
+    pub fn wants_build(&mut self) -> bool {
+        let s = &self.settings;
+        if !(s.hide_off_class && s.follow_character) {
+            return false;
+        }
+        let now = Instant::now();
+        if self.followed_at.is_some_and(|at| now < at + FOLLOW_EVERY) {
+            return false;
+        }
+        self.followed_at = Some(now);
+        true
+    }
+
+    /// Takes the class and weapons from the character's build. A change is
+    /// saved and the filter written again by `tick`, like a change made in
+    /// the window. No build (none saved yet) keeps what was last read.
+    pub fn follow_build(&mut self, build: Option<&pricer_core::pob::Build>) {
+        let Some(build) = build else {
+            return;
+        };
+        if let Some(class) = build.class.as_deref().filter(|c| !c.trim().is_empty())
+            && self.settings.class != class
+        {
+            self.settings.class = class.to_owned();
+        }
+        let weapons = class_gear::build_weapons(build);
+        if self.settings.build_weapons != weapons {
+            self.settings.build_weapons = weapons;
         }
     }
 
@@ -366,6 +412,9 @@ impl LootFilter {
                 "notes": w.notes(),
                 "valuable_currency": w.stats.valuable_currency,
                 "cheap_currency": w.stats.cheap_currency,
+                "hidden_currency": w.stats.hidden_currency,
+                "shown_currency": w.stats.shown_currency,
+                "listed_currency": w.currency.len(),
             }),
             Some(Err(e)) => serde_json::json!({ "ok": false, "error": e }),
         };
@@ -509,8 +558,12 @@ pub fn contents(ui: &mut Ui, lf: &mut LootFilter, height: f32) {
             status(ui, lf);
             look::heading(ui, "Prices");
             prices(ui, &mut lf.settings);
+            look::heading(ui, "Currency");
+            currency(ui, lf);
             look::heading(ui, "Drops");
             drops(ui, &mut lf.settings);
+            look::heading(ui, "Your character's gear");
+            class_gear_ui(ui, &mut lf.settings);
             look::heading(ui, "Your groups");
             groups(ui, lf);
             look::heading(ui, "Lists");
@@ -760,8 +813,200 @@ fn prices(ui: &mut Ui, s: &mut Settings) {
             sample(ui, "Regal Orb", &styles::DIM);
         }
     });
-    ui.checkbox(&mut s.hide_exalted, "Hide Exalted Orbs");
-    ui.checkbox(&mut s.hide_gold, "Hide gold");
+}
+
+/// A price in exalted, short.
+fn ex_text(v: f64) -> String {
+    if v >= 100.0 {
+        format!("{v:.0} ex")
+    } else if v >= 1.0 {
+        format!("{v:.1} ex")
+    } else {
+        format!("{v:.2} ex")
+    }
+}
+
+/// The Currency section: each kind (currency orbs, essences, omens...)
+/// shown, hidden or left to its price, and opened, each of its currencies
+/// on its own (Ches asked for both on 2026-12-20). The single currencies
+/// come from the last write's prices, so they show once the filter has
+/// been written; the kinds are always there.
+fn currency(ui: &mut Ui, lf: &mut LootFilter) {
+    ui.label(
+        RichText::new(
+            "Show or hide every currency of a kind, or open a kind to choose single ones. \
+             \"By price\" leaves it to the threshold above; a single currency's choice beats \
+             its kind's.",
+        )
+        .small()
+        .color(MUTED),
+    );
+    let listed: Vec<CurrencyPrice> = match &lf.run.lock().unwrap().last {
+        Some(Ok(w)) => w.currency.clone(),
+        _ => Vec::new(),
+    };
+    let s = &mut lf.settings;
+    for kind in currency_kinds() {
+        let theme = styles::category_theme(kind);
+        let mut items: Vec<&CurrencyPrice> = listed.iter().filter(|c| c.category == kind).collect();
+        items.sort_by(|a, b| b.value_ex.total_cmp(&a.value_ex));
+        let id = ui.make_persistent_id(("currency kind", kind));
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+            .show_header(ui, |ui| {
+                let current = s.currency_kinds.get(kind).copied().unwrap_or_default();
+                for c in Choice::ALL {
+                    if ui.selectable_label(current == c, c.kind_label()).clicked() {
+                        // "By price" is the default: kept out of the file.
+                        if c == Choice::Price {
+                            s.currency_kinds.remove(kind);
+                        } else {
+                            s.currency_kinds.insert(kind.to_owned(), c);
+                        }
+                    }
+                }
+                let name = RichText::new(theme.name).color(color(theme.text).unwrap_or(PRICE));
+                ui.label(name);
+                if !items.is_empty() {
+                    ui.label(
+                        RichText::new(format!("({})", items.len()))
+                            .small()
+                            .color(MUTED),
+                    );
+                }
+            })
+            .body(|ui| {
+                if items.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "Its currencies are listed here once the filter has been written.",
+                        )
+                        .small()
+                        .color(MUTED),
+                    );
+                }
+                for c in items {
+                    ui.horizontal(|ui| {
+                        let current = s.currency_items.get(&c.name).copied().unwrap_or_default();
+                        for choice in Choice::ALL {
+                            if ui
+                                .selectable_label(current == choice, choice.item_label())
+                                .clicked()
+                            {
+                                if choice == Choice::Price {
+                                    s.currency_items.remove(&c.name);
+                                } else {
+                                    s.currency_items.insert(c.name.clone(), choice);
+                                }
+                            }
+                        }
+                        ui.label(&c.name);
+                        ui.label(RichText::new(ex_text(c.value_ex)).small().color(MUTED));
+                    });
+                }
+            });
+    }
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut s.hide_gold, "Hide gold")
+            .on_hover_text("Gold has no poe.ninja price, so it isn't among the kinds above");
+        let changed = s.currency_kinds.len() + s.currency_items.len();
+        if changed > 0
+            && ui
+                .small_button("All back to by price")
+                .on_hover_text(format!("Forget the {changed} choice(s) made here"))
+                .clicked()
+        {
+            s.currency_kinds.clear();
+            s.currency_items.clear();
+        }
+    });
+}
+
+/// "Hide white and blue gear your character can't use" (`class_gear`):
+/// the switch, the class (followed from the character's build, or picked)
+/// and the weapon classes kept.
+fn class_gear_ui(ui: &mut Ui, s: &mut Settings) {
+    ui.checkbox(
+        &mut s.hide_off_class,
+        "Hide white and blue gear your character can't use",
+    )
+    .on_hover_text(
+        "Normal and magic armour of a defence your class doesn't use (a Shadow wears evasion \
+         and energy shield, so armour pieces go), and weapons you don't wield. Rares, uniques \
+         and valuable bases are never hidden by it",
+    );
+    ui.add_enabled_ui(s.hide_off_class, |ui| {
+        ui.checkbox(
+            &mut s.follow_character,
+            "Follow the character you're playing (its Path of Building build)",
+        );
+        ui.horizontal(|ui| {
+            ui.label("Class");
+            if s.follow_character {
+                let shown = if s.class.is_empty() {
+                    "not known yet: save the build in Path of Building".to_owned()
+                } else {
+                    s.class.clone()
+                };
+                ui.label(RichText::new(shown).color(PRICE));
+            } else {
+                egui::ComboBox::from_id_salt("class")
+                    .selected_text(if s.class.is_empty() {
+                        "Pick one"
+                    } else {
+                        s.class.as_str()
+                    })
+                    .show_ui(ui, |ui| {
+                        for c in class_gear::classes() {
+                            ui.selectable_value(&mut s.class, c.to_owned(), c);
+                        }
+                    });
+            }
+        });
+        if let Some(attrs) = class_gear::class_attributes(&s.class) {
+            let kept: Vec<&str> = attrs
+                .iter()
+                .map(|a| match a {
+                    class_gear::Attr::Str => "armour",
+                    class_gear::Attr::Dex => "evasion",
+                    class_gear::Attr::Int => "energy shield",
+                })
+                .collect();
+            ui.label(
+                RichText::new(format!(
+                    "Armour kept: {} bases (and hybrids of them); the rest hidden.",
+                    kept.join(" and ")
+                ))
+                .small()
+                .color(MUTED),
+            );
+        }
+        ui.label("Weapons you use (the rest hidden)");
+        ui.horizontal_wrapped(|ui| {
+            for w in class_gear::weapon_classes() {
+                let in_build = s.build_weapons.iter().any(|b| b == w);
+                let kept = in_build || s.keep_weapons.iter().any(|k| k == w);
+                if in_build && s.follow_character {
+                    // From the build: it goes when the build drops it.
+                    ui.add_enabled(false, egui::Button::selectable(true, w))
+                        .on_disabled_hover_text("In your build");
+                } else if ui.selectable_label(kept, w).clicked() {
+                    if kept {
+                        s.keep_weapons.retain(|k| k != w);
+                        s.build_weapons.retain(|k| k != w);
+                    } else {
+                        s.keep_weapons.push(w.to_owned());
+                    }
+                }
+            }
+        });
+        if s.build_weapons.is_empty() && s.keep_weapons.is_empty() {
+            ui.label(
+                RichText::new("No weapons known yet: none are hidden until one is.")
+                    .small()
+                    .color(MUTED),
+            );
+        }
+    });
 }
 
 /// A slider's choices: Off (NeverSink decides), Hide, then 1..=max.
