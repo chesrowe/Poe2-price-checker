@@ -19,7 +19,21 @@
 //! Necrotic, and Pestilent Volley's gas spreads the main target's
 //! strongest poison to the others as Necrotic ([`Step::spread`]). The
 //! main target's damage is the single-target number; the pack's is beside
-//! it. Pure: no I/O.
+//! it.
+//!
+//! Where the enemies stand ([`Rotation::layout`], [`crate::pack_layout`]):
+//! dots on a grid in metres. On a real layout (a clump, a loose pack, a
+//! line, a boss with adds) a step reaches the enemies within its area,
+//! PoB's own radius around its centre (the main target for a strike's
+//! burst, a trap or the gas cloud; the enemy that died for Plague Burst
+//! and Herald of Plague's spread); the main target is the enemy nearest
+//! the player. A rotation kept before the grid stands its pack on one
+//! spot ([`Preset::Stacked`]) and reaches enemies by count as it always
+//! did ([`Step::targets`]), so its numbers don't change until a layout is
+//! picked.
+//!
+//! How each game mechanic is played out is in its own module under
+//! `mechanics`, joined to the play-out by one interface. Pure: no I/O.
 
 mod kept;
 mod mechanics;
@@ -38,3 +52,6 @@ pub use play::*;
 pub use result::*;
 pub use step::*;
 use target::*;
+
+#[allow(unused_imports)]
+use crate::pack_layout::{self, Layout, Point, Preset};

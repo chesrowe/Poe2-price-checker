@@ -79,8 +79,15 @@ pub(super) struct Play<'a> {
     /// The enemies' life when they die ([`Rotation::kills`]); none: they
     /// never do.
     pub(super) life: Option<f64>,
-    /// Enemies in a fresh pack.
-    pub(super) pack_size: usize,
+    /// Where a fresh pack's enemies stand ([`Rotation::layout`]), the
+    /// player at [`pack_layout::PLAYER`].
+    pub(super) spots: Vec<Point>,
+    /// The enemies stand on a real layout: a step reaches those within its
+    /// area. Not on a stacked pack (a rotation kept before the grid), which
+    /// reaches enemies by count as before ([`Play::targets`]).
+    pub(super) grid: bool,
+    /// The next enemy's [`Target::id`].
+    pub(super) next_id: u64,
     /// What the enemies that died had taken from their ailments (by step;
     /// the main targets' by step and by ailment), kept for the totals
     /// once they're off the pack.
@@ -218,17 +225,79 @@ impl Play<'_> {
     /// A fresh enemy, at full life with nothing on it (and what the
     /// mechanics put on a new one: the share of poison that builds
     /// Plague).
-    pub(super) fn new_target(&self) -> Target {
+    pub(super) fn new_target(&mut self, at: Point) -> Target {
         let mut t = Target {
             by_step: vec![0.0; self.steps.len()],
             main_base: vec![0.0; self.steps.len()],
             life: self.life,
+            at,
+            id: self.next_id,
             ..Target::default()
         };
+        self.next_id += 1;
         for m in &self.mechanics {
             m.fresh(&mut t);
         }
         t
+    }
+
+    /// A fresh pack, standing on the layout's spots.
+    pub(super) fn fresh_pack(&mut self) -> Vec<Target> {
+        let spots = self.spots.clone();
+        spots.into_iter().map(|at| self.new_target(at)).collect()
+    }
+
+    /// The enemies within `radius` metres of `centre`, by their place in
+    /// the pack, nearest first; the dead left out.
+    pub(super) fn within(&self, centre: Point, radius: f64) -> Vec<usize> {
+        let at: Vec<Point> = self.enemies.iter().map(|e| e.at).collect();
+        pack_layout::within(&at, centre, radius)
+            .into_iter()
+            .filter(|&k| self.enemies[k].died.is_none())
+            .collect()
+    }
+
+    /// The enemies a use of step `i` (numbers `n`) reaches, by their place
+    /// in the pack, the main target first.
+    ///
+    /// On a layout ([`Play::grid`]): those within the skill's radius (PoB's,
+    /// [`StepNumbers::radius`]) of the main target, which every step is
+    /// aimed at (a strike, the burst it sets off, a trap thrown at it,
+    /// Pestilent Volley's knives lodged in it). A skill without an area
+    /// reaches its count ([`Step::targets`]: 1 the main target, 0 the
+    /// whole pack, N the main target and those nearest it).
+    ///
+    /// On a stacked pack, by count as before the grid: the first
+    /// [`Step::targets`] (a trap the whole pack unless the step says).
+    pub(super) fn targets(&self, i: usize, n: &StepNumbers) -> Vec<usize> {
+        let step = &self.steps[i];
+        if !self.grid {
+            let reach = if n.trap && step.targets == 1 {
+                self.enemies.len()
+            } else {
+                self.reach(step.targets)
+            };
+            return (0..reach).collect();
+        }
+        let Some(main) = self.enemies.first() else {
+            return Vec::new();
+        };
+        if let Some(r) = n.radius.filter(|r| r.is_finite() && *r > 0.0) {
+            let mut got = self.within(main.at, r);
+            // The main target first, even with another enemy on its very
+            // spot (both at distance 0).
+            if let Some(p) = got.iter().position(|&k| k == 0) {
+                got.remove(p);
+                got.insert(0, 0);
+            }
+            return got;
+        }
+        let count = self.reach(step.targets);
+        let mut got = self.within(main.at, f64::INFINITY);
+        got.retain(|&k| k != 0);
+        got.insert(0, 0);
+        got.truncate(count);
+        got
     }
 
     /// The enemies that have died go off the pack, each one's death told
@@ -261,6 +330,13 @@ impl Play<'_> {
                     let b = dead.main_kinds_base.get(kind).copied().unwrap_or(0.0);
                     *self.dead_main_kinds.entry(kind.clone()).or_insert(0.0) += d - b;
                 }
+                // The next main target is the enemy nearest the player
+                // (on a stacked pack all are as near, and the first stays
+                // first, as before the grid).
+                let at: Vec<Point> = self.enemies.iter().map(|e| e.at).collect();
+                if let Some(j) = pack_layout::main_target(&at, |j| self.enemies[j].died.is_none()) {
+                    self.enemies.swap(0, j);
+                }
                 // The next enemy is the main target from now: what it
                 // took before counts only for the pack.
                 if let Some(next) = self.enemies.first_mut() {
@@ -271,7 +347,7 @@ impl Play<'_> {
             self.hook(|m, play| m.died(play, &dead, now));
         }
         if self.enemies.is_empty() {
-            self.enemies = (0..self.pack_size).map(|_| self.new_target()).collect();
+            self.enemies = self.fresh_pack();
         }
     }
 
@@ -391,26 +467,32 @@ impl Play<'_> {
         let (i, n, now) = (u.step, u.numbers, u.now);
         let step = &self.steps[i];
         // A trap goes off in an area (Shrapnel Trap's shards 1.8 m, Poison
-        // Trap's cloud 1.6 m and growing): the whole pack, unless the step
-        // says how many it reaches (targets=N above one).
-        let reach = if n.trap && step.targets == 1 {
-            self.enemies.len()
-        } else {
-            self.reach(step.targets)
-        };
+        // Trap's cloud 1.6 m and growing), as every skill with an area
+        // does: see Play::targets.
+        let first = self.targets(i, n);
+        let ids: Vec<u64> = first.iter().map(|&k| self.enemies[k].id).collect();
         let hit = n.hit.unwrap_or(0.0).max(0.0);
         self.hits[i] += hit;
-        self.pack_hits[i] += hit * reach as f64;
+        self.pack_hits[i] += hit * first.len() as f64;
         let fires = self.hook(|m, play| m.hit(play, u));
         self.fire(fires);
         // A burst may have killed some of the pack (when enemies die):
-        // what's left is what this use reaches.
-        let reach = reach.min(self.enemies.len());
+        // what's left is what this use reaches. On a layout, the same
+        // enemies as before, where they now are in the pack; on a stacked
+        // pack, the first as many as are left, as before the grid.
+        let targets: Vec<usize> = if self.grid {
+            ids.iter()
+                .filter_map(|id| self.enemies.iter().position(|e| e.id == *id))
+                .collect()
+        } else {
+            (0..first.len().min(self.enemies.len())).collect()
+        };
         // The Necrotic Poison damage this use turned on the main target
         // (the one it stabs): what lures Viper's Bite's serpent.
         let mut turned = 0.0;
         let mut main_chance = 0.0;
-        for (k, e) in self.enemies[..reach].iter_mut().enumerate() {
+        for &k in &targets {
+            let e = &mut self.enemies[k];
             // An enemy that died earlier in this use (its own hit, a
             // burst) takes nothing more.
             if e.died.is_some() {
@@ -428,7 +510,10 @@ impl Play<'_> {
                 }
             }
         }
-        let landing = Landing { reach, main_chance };
+        let landing = Landing {
+            targets,
+            main_chance,
+        };
         self.hook(|m, play| m.landed(play, u, &landing));
         turned
     }
@@ -669,10 +754,22 @@ pub fn simulate_fillers(
         cycle,
         filler,
         filler_unpoisoned,
-        pack,
+        Layout::from_pack(pack),
         triggered,
         None,
     )
+}
+
+/// [`simulate`] with the enemies standing on `layout` instead of a pack
+/// on one spot.
+pub fn simulate_on(
+    steps: &[Step],
+    numbers: &[StepAnswer],
+    cycle: usize,
+    filler: Option<usize>,
+    layout: Layout,
+) -> Result<RotationResult, String> {
+    simulate_all(steps, numbers, cycle, filler, None, layout, &[], None)
 }
 
 /// `rotation` played out ([`Rotation::played_with`] gives `played`) with
@@ -703,7 +800,7 @@ pub fn simulate_rotation(
         rotation.steps.len(),
         played.filler,
         played.filler_unpoisoned,
-        rotation.pack(),
+        rotation.layout(),
         &played.triggered,
         life,
     )
@@ -717,7 +814,7 @@ pub(super) fn simulate_all(
     cycle: usize,
     filler: Option<usize>,
     filler_unpoisoned: Option<usize>,
-    pack: u32,
+    layout: Layout,
     triggered: &[Triggered],
     life: Option<f64>,
 ) -> Result<RotationResult, String> {
@@ -727,7 +824,7 @@ pub(super) fn simulate_all(
         .cloned()
         .collect();
     let triggered = triggered.as_slice();
-    let pack = pack.clamp(1, PACK_MAX) as usize;
+    let pack = layout.count().clamp(1, PACK_MAX as usize);
     let cycle = cycle.min(steps.len());
     if cycle == 0 {
         return Err("the rotation has no steps".into());
@@ -784,14 +881,16 @@ pub(super) fn simulate_all(
         later: Vec::new(),
         filler_unpoisoned,
         life,
-        pack_size: pack,
+        spots: layout.enemies(),
+        grid: !matches!(layout.preset, Preset::Stacked { .. }) && layout.count() > 1,
+        next_id: 0,
         dead_by_step: vec![0.0; steps.len()],
         dead_main_by_step: vec![0.0; steps.len()],
         dead_main_kinds: BTreeMap::new(),
         killed: 0,
         mechanics: mechanics::build(steps, numbers, triggered),
     };
-    play.enemies = (0..pack).map(|_| play.new_target()).collect();
+    play.enemies = play.fresh_pack();
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
     let mut cycle_starts = vec![0.0];
@@ -989,7 +1088,7 @@ pub(super) fn step_key(step: &Step) -> String {
 
 /// Each step's skill used alone, over and over: its damage per second as
 /// the same timeline has it, to set beside the rotation's.
-pub fn alone(steps: &[Step], numbers: &[StepAnswer], pack: u32) -> Vec<(String, f64, f64)> {
+pub fn alone(steps: &[Step], numbers: &[StepAnswer], layout: Layout) -> Vec<(String, f64, f64)> {
     let mut out: Vec<(String, f64, f64)> = Vec::new();
     for (step, answer) in steps.iter().zip(numbers) {
         if step.free || out.iter().any(|(s, _, _)| *s == step.skill) {
@@ -1005,12 +1104,12 @@ pub fn alone(steps: &[Step], numbers: &[StepAnswer], pack: u32) -> Vec<(String, 
             effects: Vec::new(),
             ..step.clone()
         };
-        if let Ok(r) = simulate(
+        if let Ok(r) = simulate_on(
             std::slice::from_ref(&one),
             std::slice::from_ref(answer),
             1,
             None,
-            pack,
+            layout,
         ) {
             out.push((step.skill.clone(), r.dps, r.pack_dps));
         }

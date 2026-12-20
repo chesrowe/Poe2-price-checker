@@ -95,7 +95,7 @@ impl RotationWorked {
                     ));
                 }
                 worked.result = Some(r);
-                worked.alone = alone(&played.steps, known, rotation.pack());
+                worked.alone = alone(&played.steps, known, rotation.layout());
                 worked.numbers = known.to_vec();
             }
             Err(e) => worked.problem = Some(e),

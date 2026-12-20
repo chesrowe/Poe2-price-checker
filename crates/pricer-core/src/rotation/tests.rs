@@ -33,6 +33,8 @@ fn numbers(use_time: f64, hit: f64, ailments: Vec<AilmentNumbers>) -> StepNumber
         plague: None,
         plague_burst: None,
         enemy_life: None,
+        radius: None,
+        poison_spread_on_kill: None,
     }
 }
 
@@ -835,7 +837,7 @@ fn alone_sets_each_skill_beside() {
         one(numbers(0.5, 10.0, vec![])),
         one(numbers(1.0, 30.0, vec![])),
     ];
-    let a = alone(&steps, &answers, 1);
+    let a = alone(&steps, &answers, Layout::from_pack(1));
     assert_eq!(a.len(), 2);
     assert!(close(a[0].1, 20.0) && close(a[1].1, 30.0));
 }
@@ -908,7 +910,17 @@ fn kills_of(
     triggered: &[Triggered],
     life: f64,
 ) -> RotationResult {
-    simulate_all(steps, answers, 1, None, None, pack, triggered, Some(life)).unwrap()
+    simulate_all(
+        steps,
+        answers,
+        1,
+        None,
+        None,
+        Layout::from_pack(pack),
+        triggered,
+        Some(life),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -2489,4 +2501,171 @@ fn dark_torture_needs_its_whole_cost() {
         "{}",
         r.steps[1].hit_dps
     );
+}
+
+// The pack layout: enemies standing on a grid in metres, each step
+// reaching those within its area (Ches asked 2026-12-20).
+
+/// A step with an area of `radius` metres (none: no area), hitting for
+/// 100 and poisoning for 50/s over 2 s, no limit.
+fn area_step(radius: Option<f64>) -> (Step, StepAnswer) {
+    let mut n = numbers(1.0, 100.0, vec![poison(1.0, 50.0, 2.0, None)]);
+    n.radius = radius;
+    (step("A"), one(n))
+}
+
+fn on(layout: Layout, s: &(Step, StepAnswer)) -> RotationResult {
+    simulate_on(
+        std::slice::from_ref(&s.0),
+        std::slice::from_ref(&s.1),
+        1,
+        None,
+        layout,
+    )
+    .unwrap()
+}
+
+#[test]
+fn on_a_layout_a_step_reaches_the_enemies_within_its_radius() {
+    // A line, 1.5 m apart: 1.6 m round the first reaches it and the
+    // next; 3.1 m, three.
+    let line = Layout::of(Preset::Line);
+    // Each enemy reached: 100 hit + 2 stacks of 50/s = 200 a second.
+    assert!(close(on(line, &area_step(Some(1.6))).pack_dps, 400.0));
+    assert!(close(on(line, &area_step(Some(3.1))).pack_dps, 600.0));
+    // The main target's own number doesn't change.
+    assert!(close(on(line, &area_step(Some(3.1))).dps, 200.0));
+}
+
+#[test]
+fn more_area_reaches_more_of_a_loose_pack() {
+    // The point of the grid: increased area of effect is worth something.
+    let pack = Layout::of(Preset::LoosePack);
+    let small = on(pack, &area_step(Some(1.5))).pack_dps;
+    let big = on(
+        pack,
+        &area_step(Some(pack_layout::radius_with_area(1.5, 1.0))),
+    )
+    .pack_dps;
+    assert!(big > small, "{big} vs {small}");
+    // A tight clump is all within even a small area.
+    let clump = on(Layout::of(Preset::TightClump), &area_step(Some(1.5)));
+    assert!(close(clump.pack_dps, 6.0 * 200.0), "{}", clump.pack_dps);
+}
+
+#[test]
+fn on_a_layout_a_step_without_an_area_hits_only_its_target() {
+    let r = on(Layout::of(Preset::LoosePack), &area_step(None));
+    assert!(close(r.pack_dps, 200.0), "{}", r.pack_dps);
+}
+
+#[test]
+fn a_stacked_pack_reaches_by_count_as_before_the_grid() {
+    // A radius from PoB changes nothing on a pack on one spot: the step
+    // reaches its target only (targets 1), as every rotation kept before
+    // the grid did.
+    let r = on(Layout::from_pack(4), &area_step(Some(10.0)));
+    assert!(close(r.pack_dps, 200.0), "{}", r.pack_dps);
+}
+
+#[test]
+fn the_gas_spreads_only_to_the_enemies_inside_the_cloud() {
+    // A poisons the main target; B spreads it with a cloud of 1.6 m.
+    let mut b = numbers(1.0, 0.0, vec![]);
+    b.radius = Some(1.6);
+    let steps = [
+        step("A"),
+        Step {
+            spread: Some(0),
+            ..step("B")
+        },
+    ];
+    let n = [
+        one(numbers(1.0, 0.0, vec![poison(1.0, 30.0, 10.0, Some(1.0))])),
+        one(b),
+    ];
+    let line = simulate_on(&steps, &n, 2, None, Layout::of(Preset::Line)).unwrap();
+    // The main target's 30/s and one neighbour's Necrotic copy.
+    assert!(close(line.pack_dps, 60.0), "{}", line.pack_dps);
+    let stacked = simulate(&steps, &n, 2, None, 6).unwrap();
+    assert!(close(stacked.pack_dps, 180.0), "{}", stacked.pack_dps);
+}
+
+#[test]
+fn the_nearest_enemy_left_is_the_next_main_target() {
+    // A line: the main target (2 m off) dies on the first hit, the next
+    // one (3.5 m) is hit next, then the next: one enemy a second, and
+    // the main target's DPS is every hit.
+    let (a, n) = area_step(None);
+    let r = simulate_all(
+        &[a],
+        &[n],
+        1,
+        None,
+        None,
+        Layout::of(Preset::Line),
+        &[],
+        Some(100.0),
+    )
+    .unwrap();
+    let k = r.kills.unwrap();
+    assert!(close(k.killed_per_second, 1.0), "{:?}", k);
+    assert!(close(k.pack_seconds.unwrap(), 6.0), "{:?}", k);
+}
+
+#[test]
+fn plague_burst_reaches_the_enemies_around_the_one_that_died() {
+    // Boss + adds: A hits the boss only (no area) and poisons it, with
+    // Bursting Plague; the boss's burst (1.8 m, up to twice the area at
+    // full Plague: 2.55 m) reaches the adds 2.5 m round it only at full
+    // Plague. Here its Plague is full (a huge poison), so all four.
+    let (mut a, n) = plague_step(1, 0.0, 10_000.0, true);
+    a.targets = 1;
+    let (b, mut bn, t) = burst_step(1.0);
+    bn.variants[0].radius = Some(1.8);
+    let r = simulate_all(
+        &[a.clone(), b.clone()],
+        &[n.clone(), bn.clone()],
+        1,
+        None,
+        None,
+        Layout::of(Preset::BossAndAdds),
+        std::slice::from_ref(&t),
+        Some(1000.0),
+    )
+    .unwrap();
+    let burst = r.steps.iter().find(|s| s.name == PLAGUE_BURST).unwrap();
+    assert!(burst.pack_dps > 0.0, "{burst:?}");
+    // A burst too small to reach them: 1 m with no growth.
+    bn.variants[0].radius = Some(0.5);
+    let none = simulate_all(
+        &[a, b],
+        &[n, bn],
+        1,
+        None,
+        None,
+        Layout::of(Preset::BossAndAdds),
+        &[t],
+        Some(1000.0),
+    )
+    .unwrap();
+    let burst = none.steps.iter().find(|s| s.name == PLAGUE_BURST);
+    assert!(burst.is_none_or(|b| close(b.pack_dps, 0.0)), "{burst:?}");
+}
+
+#[test]
+fn a_rotation_kept_before_the_grid_stands_its_pack_on_one_spot() {
+    let kept = Kept::read(r#"{"builds":{"b":{"steps":[{"skill":"A"}],"pack":5}}}"#).unwrap();
+    let r = &kept.builds["b"];
+    assert_eq!(r.layout, None);
+    assert_eq!(r.layout(), Layout::from_pack(5));
+    assert_eq!(r.pack(), 5);
+    let with = Rotation {
+        layout: Some(Layout::of(Preset::LoosePack)),
+        ..r.clone()
+    };
+    assert_eq!(with.pack(), 8);
+    let text = serde_json::to_string(&with).unwrap();
+    let back: Rotation = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.layout(), Layout::of(Preset::LoosePack));
 }

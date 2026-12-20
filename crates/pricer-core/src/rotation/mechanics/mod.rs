@@ -92,10 +92,11 @@ pub(super) struct Use<'n> {
 }
 
 /// What a use's hit and ailments reached.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Landing {
-    /// How many enemies, the main target first.
-    pub(super) reach: usize,
+    /// The enemies, by their place in the pack, the main target (0) first
+    /// when it was reached.
+    pub(super) targets: Vec<usize>,
     /// The chance it landed an ailment on the main target.
     pub(super) main_chance: f64,
 }

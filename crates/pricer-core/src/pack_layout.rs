@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 /// A point on the grid, in metres. The player stands at the origin and
 /// the pack ahead of them, towards +y.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Point {
     pub x: f64,
     pub y: f64,
@@ -77,8 +77,10 @@ pub enum Preset {
     /// Six enemies within 0.8 m of each other: a pulled-together clump,
     /// where even a small area reaches all of them.
     TightClump,
-    /// Eight enemies spread over a circle of 4 m: an ordinary map pack,
-    /// where an area's size decides how many it reaches.
+    /// Eight enemies spread over a circle of 3 m radius, about 2 m apart:
+    /// an ordinary map pack, where an area's size decides how many it
+    /// reaches (a 1.5 m burst on the nearest reaches it alone; doubled
+    /// area, 2.1 m, one more).
     LoosePack,
     /// Six enemies one behind the other, 1.5 m apart, running away from
     /// the player: a corridor.
@@ -133,7 +135,7 @@ impl Preset {
             // numbers, so the layout is the same on every run and every
             // machine, which the tests and comparisons between builds
             // need.
-            Preset::LoosePack => sunflower(8, 4.0),
+            Preset::LoosePack => sunflower(8, 3.0),
             // Starting 1 m before the centre and going away: the first is
             // 2 m from the player, the last 9.5 m.
             Preset::Line => (0..6)
@@ -197,7 +199,7 @@ fn one() -> f64 {
 }
 
 /// The narrowest and widest the spacing can be set: below 0.25 the clump
-/// is a single spot anyway; above 4 a loose pack is 32 m across, beyond
+/// is a single spot anyway; above 4 a loose pack is 24 m across, beyond
 /// any area in the game.
 pub const SPACING_RANGE: (f64, f64) = (0.25, 4.0);
 
@@ -325,16 +327,16 @@ mod tests {
     }
 
     #[test]
-    fn a_loose_pack_spreads_over_its_four_metres() {
+    fn a_loose_pack_spreads_over_its_three_metres() {
         let l = Layout::of(Preset::LoosePack);
         let e = l.enemies();
         let centre = Point::new(0.0, PACK_DISTANCE);
-        assert!(e.iter().all(|p| p.distance(centre) <= 4.0));
+        assert!(e.iter().all(|p| p.distance(centre) <= 3.0));
         // Not all in one spot: a 1.5 m burst at the main target reaches
         // some but not all.
         let main = main_target(&e, |_| true).unwrap();
-        let reached = within(&e, e[main], 1.5).len();
-        assert!((1..8).contains(&reached), "{reached}");
+        assert_eq!(within(&e, e[main], 1.5).len(), 1);
+        assert_eq!(within(&e, e[main], radius_with_area(1.5, 1.0)).len(), 2);
     }
 
     #[test]

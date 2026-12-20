@@ -5,6 +5,13 @@
 
 use super::*;
 
+/// Plague Burst's radius when PoB gives none: the skill's
+/// `active_skill_base_area_of_effect_radius` 18 (1.8 m).
+const PLAGUE_BURST_RADIUS: f64 = 1.8;
+/// Plague Burst's `plague_burst_area_+%_final_maximum` 100: up to 100%
+/// more area at maximum Plague.
+const PLAGUE_BURST_MORE_AREA: f64 = 1.0;
+
 #[derive(Debug)]
 pub(super) struct Plague {
     /// Plague Burst's step.
@@ -82,20 +89,41 @@ impl Mechanic for Plague {
         if damage <= 0.0 {
             return;
         }
-        let reach = play.reach(play.steps[b].targets);
-        let mut hit = 0;
-        for e in play.enemies[..reach].iter_mut() {
-            if e.died.is_none() {
-                e.take_hit(damage, now);
-                hit += 1;
-            }
+        // Who it reaches: on a layout, the enemies around the one that
+        // died, within the burst's radius (PoB's, 1.8 m at base), its
+        // area up to doubled at full Plague ("up to 100% more area at
+        // maximum Plague", taken as growing in step with the Plague);
+        // on a stacked pack, the first `targets` of the rest (the whole
+        // pack by default), as before the grid.
+        let reached: Vec<usize> = if play.grid {
+            let base = play.numbers[b]
+                .variants
+                .iter()
+                .find_map(|v| v.radius)
+                .unwrap_or(PLAGUE_BURST_RADIUS);
+            let full = dead.life.map_or(0.0, |l| self.cap * l);
+            let share = if full > 0.0 {
+                (dead.plague / full).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let r = pack_layout::radius_with_area(base, PLAGUE_BURST_MORE_AREA * share);
+            play.within(dead.at, r)
+        } else {
+            let reach = play.reach(play.steps[b].targets);
+            (0..reach)
+                .filter(|&k| play.enemies[k].died.is_none())
+                .collect()
+        };
+        for &k in &reached {
+            play.enemies[k].take_hit(damage, now);
         }
-        if hit > 0 {
-            // The main target is the first of the rest: the dead one is
-            // off the pack already.
+        // The main target's share only when it is among them (the dead
+        // one is off the pack already: the main target is the next).
+        if reached.contains(&0) {
             play.hits[b] += damage;
-            play.pack_hits[b] += damage * hit as f64;
         }
+        play.pack_hits[b] += damage * reached.len() as f64;
     }
 
     /// Plague Burst goes off only when an enemy dies.
