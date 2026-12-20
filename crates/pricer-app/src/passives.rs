@@ -28,7 +28,24 @@ pub fn run(req: Request) -> Result<()> {
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let main = calc.load(&path)?.skill_named(&req.config.pob_skill);
     let started = std::time::Instant::now();
-    let info = calc.passives(req.depth, main)?;
+    // Ranked by the skill rotation: the build's kept one (the Skill
+    // rotation window's, or `rotation --save`'s).
+    let kept = (req.by == RankBy::Rotation)
+        .then(|| crate::rotation::read_kept(&crate::rotation::store(&req.cache_dir)));
+    let rotation = kept
+        .as_ref()
+        .and_then(|k| k.builds.get(&crate::rotation::build_key(&path)))
+        .map(|r| (r, req.small));
+    if req.by == RankBy::Rotation && rotation.is_none() {
+        anyhow::bail!(
+            "no skill rotation is kept for this build: make one in the Skill rotation window \
+             (or `rotation --step ... --save`)"
+        );
+    }
+    let info = calc.passives_with(req.depth, main, rotation)?;
+    if let Some(p) = &info.rotation_problem {
+        anyhow::bail!("the skill rotation: {p}");
+    }
     eprintln!(
         "PoB worked out {} passives in {:.1}s",
         info.nodes.len(),
