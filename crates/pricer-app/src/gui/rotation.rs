@@ -863,7 +863,11 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                     if ui
                         .checkbox(&mut on, "Enemies die")
                         .on_hover_text(
-                            "Off: the enemies never die (a boss, a dummy). On: each has the life                              beside it and drops when the rotation's damage reaches it; once the                              whole pack is dead a fresh one stands there (mapping, no walk between                              packs). Bursting Plague's Plague Burst goes off only when an enemy                              dies, so it counts only with this on.",
+                            "Off: the enemies never die (a boss, a dummy). On: each has the life \
+                             beside it and drops when the rotation's damage reaches it; once the \
+                             whole pack is dead a fresh one stands there (mapping, no walk between \
+                             packs). Bursting Plague's Plague Burst goes off only when an enemy \
+                             dies, so it counts only with this on.",
                         )
                         .changed()
                     {
@@ -880,17 +884,24 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                             .find_map(|v| v.enemy_life)
                             .filter(|l| l.is_finite() && *l > 0.0);
                         let mut life = r.rotation.enemy_life.or(pob).unwrap_or(1000.0);
+                        // Worked out before the DragValue borrows `life`
+                        // mutably: a drag moves about 1% of the life a pixel,
+                        // so a 1k and a 1M enemy both take a few hundred
+                        // pixels to double.
+                        let speed = (life * 0.01).max(1.0);
                         ui.label("each with");
                         let resp = ui
                             .add(
                                 egui::DragValue::new(&mut life)
                                     .range(1.0..=100_000_000.0)
-                                    .speed((life * 0.01).max(1.0))
+                                    .speed(speed)
                                     .max_decimals(0)
                                     .suffix(" life"),
                             )
                             .on_hover_text(
-                                "Each enemy's life. Path of Building's own, until you change                                  it: a normal monster at the Configuration's enemy level (magic                                  and rare monsters, and the map's mods, have more)",
+                                "Each enemy's life. Path of Building's own, until you change \
+                                 it: a normal monster at the Configuration's enemy level (magic \
+                                 and rare monsters, and the map's mods, have more)",
                             );
                         if resp.changed() {
                             r.rotation.enemy_life = Some(life.round().max(1.0));
