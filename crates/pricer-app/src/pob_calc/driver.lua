@@ -1011,6 +1011,17 @@ function ops.import(req)
 	main.OpenMessagePopup = function(_, title, text)
 		messages[#messages + 1] = StripEscapes(tostring(title) .. ": " .. tostring(text)):gsub("\n", " ")
 	end
+	-- PoB's import of the passive tree sets "Elemental Resistance penalty"
+	-- from its guess at the character's act (EstimatePlayerProgress, by the
+	-- points spent), and the app imports the character again every few
+	-- minutes (pob_import_minutes): each import put that guess over the
+	-- penalty the user had picked in the Configuration window (Ches, 2026-12-20: Act 4 set "multiple times
+	-- now and it says endgame again"; at level 48 PoB guessed Endgame). A
+	-- build that has a penalty keeps it; a new build (none yet) takes
+	-- PoB's guess, as PoB's own import would.
+	local config = b.configTab
+	local config_input = config.configSets[config.activeConfigSetId].input
+	local penalty = config_input.resistancePenalty
 	local ok, err = pcall(function()
 		if req.tree and type(char.passives) == "table" then
 			char.jewels = char.jewels or {}
@@ -1021,6 +1032,13 @@ function ops.import(req)
 	end)
 	main.OpenMessagePopup = raw_popup
 	if not ok then error(err, 0) end
+	if penalty ~= nil and config_input.resistancePenalty ~= penalty then
+		config_input.resistancePenalty = penalty
+		local control = config.varControls and config.varControls.resistancePenalty
+		if control and control.SelByValue then pcall(control.SelByValue, control, penalty, "val") end
+		config:BuildModList()
+		b.buildFlag = true
+	end
 	tab.lastCharacterHash = common.sha1(char.name)
 	if char.league then tab.lastLeague = char.league end
 	tab.lastRealm = "PoE2"
