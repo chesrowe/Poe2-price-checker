@@ -5890,6 +5890,9 @@ function ops.optimize(req)
 	-- each), so a later round's gems or passives still change the pick.
 	local trade_listings = {}  -- slot name -> its listings, or false: none
 	local trade_off = nil      -- why the trade site is asked no more this run
+	-- slot name -> CPU time it may be searched again (long search); a table
+	-- field, not a local: ops.optimize is near LuaJIT's 200-locals limit.
+	long_fns.trade_retry = {}
 	local trade_worn = {}      -- listing (the site's id) -> the slot wearing it
 	local slot_listing = {}    -- slot name -> the listing it wears
 	-- What the search is weighted by: the goal, as PoB's Trader weighs.
@@ -5905,6 +5908,11 @@ function ops.optimize(req)
 	function long_fns.listings_for(slot)
 		local name = slot.slotName
 		local had = trade_listings[name]
+		-- A slot held back in a long search (`retry_at` below) is asked
+		-- again once its wait is over; anything else stands for the run.
+		if had == false and long_fns.trade_retry[name] and os.clock() >= long_fns.trade_retry[name] then
+			had, long_fns.trade_retry[name] = nil, nil
+		end
 		if had ~= nil then return had or nil end
 		if trade_off then return nil end
 		-- Searched once, whatever comes of it (a failure isn't retried).
@@ -5931,6 +5939,13 @@ function ops.optimize(req)
 				-- Only this search was held back (the app pacing itself
 				-- under the site's limits): the next slot may still go.
 				notes[#notes + 1] = string.format("%s: no rare bought (%s).", name, why)
+				-- A long search runs for days: a slot held back once would
+				-- otherwise never get its rares. It is asked again after a
+				-- minute of this helper's CPU time (the long search's own
+				-- clock; it stops while paused), never sooner, so the app's
+				-- limiter, which refuses rather than waits, sees at most one
+				-- search a minute per slot and worker from this.
+				if long_req then long_fns.trade_retry[name] = os.clock() + 60 end
 			else
 				-- Anything else (not signed in, a challenge page, the site
 				-- down) would refuse every slot alike: ask no more.
@@ -6693,7 +6708,7 @@ function ops.optimize(req)
 	L.rng = 12345 + worker * 7919
 	local resumed = long_req and type(long_req.resume) == "table" and long_req.resume or nil
 	if resumed then
-		for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng", "pool_sig" }) do
+		for _, k in ipairs({ "stage", "k", "index", "counter", "done", "anneal", "best", "best_combo", "rng", "pool_sig", "synergy" }) do
 			if resumed[k] ~= nil then L[k] = resumed[k] end
 		end
 	end
@@ -6727,6 +6742,7 @@ function ops.optimize(req)
 			stage = L.stage, k = L.k, index = L.index, counter = L.counter, done = L.done, total = L.total,
 			anneal = L.anneal, best = L.best, best_combo = L.best_combo, rng = L.rng,
 			doing = L.doing, seed_score = L.seed_score, pool_sig = L.pool_sig,
+			synergy = L.synergy,
 		}
 	end
 	-- time_up's hook: every `tick_every` CPU seconds, where it stands
@@ -7001,7 +7017,7 @@ function ops.optimize(req)
 	-- Raw calculations in a batch before its best few are polished: about
 	-- as long as polishing them takes, so both kinds of work get time.
 	local BATCH, POLISH_PER_BATCH = 1500, 3
-	local function enumerate(stage, pool, k, only_mixed)
+	local function enumerate(stage, pool, k, only_mixed, all_raw)
 		local n = #pool
 		if k > n then return true end
 		if not (L.stage == stage and L.k == k and type(L.index) == "table" and #L.index == k) then
@@ -7025,17 +7041,32 @@ function ops.optimize(req)
 		while more do
 			if time_up() then return false end
 			local mine = false
-			local combo
+			local combo, parts
 			if valid(pool, idx, only_mixed) then
 				mine = L.counter % workers == worker
 				L.counter = L.counter + 1
-				if mine then combo = long_fns.combo_of(pool, idx) end
+				-- `all_raw` (the pairs): every worker works out every
+				-- combination's raw number, so all find the same synergies
+				-- (long_fns.note_synergy) and build the same candidates
+				-- for the triples without talking to each other; each
+				-- still polishes only its own share. A raw number is one
+				-- calculation; the polish is most of the time.
+				if mine or all_raw then
+					combo = long_fns.combo_of(pool, idx)
+					parts = {}
+					for i, at in ipairs(idx) do parts[i] = pool[at] end
+				end
 			end
 			-- Moved on before the work: what the checkpoint holds is always
 			-- the next combination to look at (the counter counting this).
 			more = next_index(idx, n)
+			if combo and not mine then
+				local s = long_fns.raw_score(combo)
+				long_fns.note_synergy(parts, s)
+			end
 			if mine then
 				local s = long_fns.raw_score(combo)
+				if all_raw then long_fns.note_synergy(parts, s) end
 				L.done = (tonumber(L.done) or 0) + 1
 				in_batch = in_batch + 1
 				if s then
@@ -7063,10 +7094,29 @@ function ops.optimize(req)
 	function long_fns.neighbour(slots_list, from)
 		local c = copy_combo(from)
 		local changes = 1 + math.floor(rand() * 3)
-		for _ = 1, changes do
-			local sl = slots_list[1 + math.floor(rand() * #slots_list)]
-			local r = math.floor(rand() * (#sl.uniques + 1))
-			if r == 0 then c[sl.name] = nil else c[sl.name] = sl.uniques[r].name end
+		-- Guided (Ches, 2026-12-20: "more intelligent, not just brute
+		-- force"): a third of the steps put in a pair found to work
+		-- together (L.synergy); the rest pick a slot's unique by how it
+		-- did on its own (long_fns.ranked: best first), rand()^2 leaning
+		-- to the top of the list without ever ruling the rest out.
+		local syn = type(L.synergy) == "table" and L.synergy or {}
+		if #syn > 0 and rand() < 1 / 3 then
+			local pick = syn[1 + math.floor(rand() ^ 2 * #syn)]
+			for _, key in ipairs({ pick.a, pick.b }) do
+				local slot_name, uname = key:match("^(.-)=(.*)$")
+				if slot_name then c[slot_name] = uname end
+			end
+		else
+			for _ = 1, changes do
+				local sl = slots_list[1 + math.floor(rand() * #slots_list)]
+				local list = long_fns.ranked and long_fns.ranked[sl.name] or sl.uniques
+				-- One chance in (n + 1) to put back the seed's item.
+				if rand() * (#list + 1) < 1 then
+					c[sl.name] = nil
+				else
+					c[sl.name] = list[1 + math.floor(rand() ^ 2 * #list)].name
+				end
+			end
 		end
 		-- The same rules as the stages' (rings alike, no unique twice).
 		local used = {}
@@ -7130,7 +7180,105 @@ function ops.optimize(req)
 		end
 	end
 
-	local STAGE_ORDER = { seed = 0, rescore = 0, jewelry = 1, pairs = 2, triples = 3, explore = 4 }
+	-- The stages (Ches, 2026-12-20, asked for a search smarter than trying
+	-- every combination): every unique alone first (singles), every pair,
+	-- noting the pairs worth more together than apart (synergy), then
+	-- threes and fours only from the candidates: the best singles and the
+	-- pieces of those pairs. Every set of three rings, amulets and belts
+	-- (32,130 sets of four on Ches's set-up) was most of the first day,
+	-- spent on pieces that did nothing on their own and nothing in pairs.
+	-- "jewelry" is the old first stage: a cursor kept from it starts again.
+	local STAGE_ORDER = { seed = 0, rescore = 0, jewelry = 1, singles = 1, pairs = 2, triples = 3, quads = 4, explore = 5 }
+	-- How many candidates the threes and fours are made from: C(40, 3) is
+	-- about 9,900 threes, C(24, 4) about 10,600 fours (fewer: one per slot).
+	long_fns.CANDIDATES = { triples = 40, quads = 24 }
+	-- The best singles always among the candidates, synergy or not.
+	long_fns.TOP_SINGLES = 20
+	-- The best singles polished in full (each worker its share).
+	long_fns.POLISH_SINGLES = 6
+	-- Pairs kept as synergies (most first), and how much more than its two
+	-- singles a pair must be worth to count: 1% of the seed's score.
+	long_fns.SYNERGY_KEEP, long_fns.SYNERGY_MIN = 40, 0.01
+	-- A pair worth more together than its pieces apart: kept in L.synergy
+	-- (best first, the strongest few), so the threes and fours are made
+	-- from pieces that work together and the exploring leans to them.
+	-- Raw numbers, measured against the seed: gain(a, b) - gain(a) - gain(b).
+	function long_fns.note_synergy(parts, s)
+		if not s or #parts ~= 2 then return end
+		local seed = L.seed_score or 0
+		local a, b = parts[1], parts[2]
+		if not (a.gain and b.gain) or a.gain == -math.huge or b.gain == -math.huge then return end
+		local extra = (s - seed) - a.gain - b.gain
+		if s <= seed or extra <= long_fns.SYNERGY_MIN * math.max(math.abs(seed), 1) then return end
+		local list = type(L.synergy) == "table" and L.synergy or setmetatable({}, { __jsontype = "array" })
+		L.synergy = list
+		local ka, kb = a.slot.name .. "=" .. a.u.name, b.slot.name .. "=" .. b.u.name
+		for _, e in ipairs(list) do
+			if e.a == ka and e.b == kb then return end
+		end
+		list[#list + 1] = { a = ka, b = kb, extra = extra }
+		table.sort(list, function(x, y)
+			if x.extra ~= y.extra then return x.extra > y.extra end
+			return x.a .. x.b < y.a .. y.b
+		end)
+		for i = #list, long_fns.SYNERGY_KEEP + 1, -1 do list[i] = nil end
+	end
+	-- Every unique alone in its slot, one raw calculation each (about 150
+	-- on Ches's set-up: seconds): its gain over the seed (-inf: a guard
+	-- refuses it). Every worker works them all out, so all order the pool
+	-- alike. The pool is then ordered best first, so the pairs come in
+	-- order of promise; each slot's list too, for the exploring.
+	function long_fns.score_singles(pool, slots_list)
+		local seed = L.seed_score or 0
+		L.doing = "singles"
+		for _, e in ipairs(pool) do
+			local c = new_combo()
+			c[e.slot.name] = e.u.name
+			local s = long_fns.raw_score(c)
+			e.gain = s and (s - seed) or -math.huge
+		end
+		local function better(x, y)
+			if x.gain ~= y.gain then return x.gain > y.gain end
+			if x.slot.name ~= y.slot.name then return x.slot.name < y.slot.name end
+			return x.u.name < y.u.name
+		end
+		table.sort(pool, better)
+		long_fns.ranked = {}
+		for _, sl in ipairs(slots_list) do
+			local list = {}
+			for _, e in ipairs(pool) do
+				if e.slot == sl then list[#list + 1] = e.u end
+			end
+			long_fns.ranked[sl.name] = list
+		end
+	end
+	-- The candidates for the threes and fours: the pieces of the synergy
+	-- pairs (strongest first), then the best singles, at most `cap`; a
+	-- piece no guard allows alone and in no synergy pair is dead weight,
+	-- left out. The same on every worker (the same singles and pairs).
+	function long_fns.candidates(pool, cap)
+		local by_key, list, seen = {}, {}, {}
+		for _, e in ipairs(pool) do by_key[e.slot.name .. "=" .. e.u.name] = e end
+		local function add(e)
+			if e and not seen[e] and #list < cap then
+				seen[e] = true
+				list[#list + 1] = e
+			end
+		end
+		for _, pair in ipairs(type(L.synergy) == "table" and L.synergy or {}) do
+			add(by_key[pair.a])
+			add(by_key[pair.b])
+		end
+		local singles = 0
+		for _, e in ipairs(pool) do
+			if singles >= long_fns.TOP_SINGLES then break end
+			if e.gain ~= -math.huge then
+				add(e)
+				singles = singles + 1
+			end
+		end
+		return list
+	end
 	local function long_search()
 		quiet_progress = true
 		L.seed_score = current_score
@@ -7150,15 +7298,13 @@ function ops.optimize(req)
 			end
 			if ok_combo then try_combo(copy_combo(c), "rescore") end
 		end
-		local pool, jewels = {}, {}
+		local pool = {}
 		for _, sl in ipairs(slots_list) do
 			for _, u in ipairs(sl.uniques) do
 				pool[#pool + 1] = { slot = sl, u = u }
-				if sl.jewelry then jewels[#jewels + 1] = { slot = sl, u = u } end
 			end
 		end
-		local jewelry_slots = 0
-		for _, sl in ipairs(slots_list) do if sl.jewelry then jewelry_slots = jewelry_slots + 1 end end
+		long_fns.score_singles(pool, slots_list)
 		-- The pool's signature (see L.pool_sig): a short hash of every
 		-- slot and unique in order, exact in doubles (kept under 2^31).
 		local sig = 5381
@@ -7167,28 +7313,47 @@ function ops.optimize(req)
 			for i = 1, #text do sig = (sig * 33 + text:byte(i)) % 2147483647 end
 		end
 		sig = tostring(sig)
-		if L.pool_sig ~= nil and L.pool_sig ~= sig and (STAGE_ORDER[L.stage] or 0) <= 3 then
+		-- (A cursor from the old jewelry stage starts again too.)
+		if (L.pool_sig ~= nil and L.pool_sig ~= sig and (STAGE_ORDER[L.stage] or 0) <= 4) or L.stage == "jewelry" then
 			-- Another list since the cursor was kept: the exhaustive stages
-			-- start again from the jewelry (the finds and the annealing
-			-- are kept; explore never points into the list).
-			L.stage, L.k, L.index, L.counter, L.done, L.total = "jewelry", nil, nil, 0, 0, nil
+			-- start again from the singles (the finds and the annealing
+			-- are kept; explore never points into the list). The synergies
+			-- were measured against another list or seed: found again.
+			L.stage, L.k, L.index, L.counter, L.done, L.total = "singles", nil, nil, 0, 0, nil
+			L.synergy = nil
 		end
 		L.pool_sig = sig
 		local at = STAGE_ORDER[L.stage] or 0
 		-- Each stage, when done, moves L.stage on at once: a resume after it
 		-- must not start it again.
 		if at <= 1 then
-			for k = math.max(1, (L.stage == "jewelry" and tonumber(L.k)) or 1), jewelry_slots do
-				if not enumerate("jewelry", jewels, k, false) then return end
+			-- The best few singles polished (gems, passives, runes around
+			-- them), shared out among the workers by rank. Cheap enough to
+			-- do again on a resume within it.
+			L.stage, L.doing = "singles", "singles"
+			for i = 1, math.min(long_fns.POLISH_SINGLES, #pool) do
+				if time_up() then return end
+				local e = pool[i]
+				if (i - 1) % workers == worker and e.gain ~= -math.huge then
+					local c = new_combo()
+					c[e.slot.name] = e.u.name
+					try_combo(c, "singles")
+				end
 			end
 			L.stage, L.k = "pairs", nil
 		end
 		if at <= 2 then
-			if not enumerate("pairs", pool, 2, true) then return end
+			-- Every pair (jewelry together too), each worker working out
+			-- every raw number for the synergies.
+			if not enumerate("pairs", pool, 2, false, true) then return end
 			L.stage, L.k = "triples", nil
 		end
 		if at <= 3 then
-			if not enumerate("triples", pool, 3, true) then return end
+			if not enumerate("triples", long_fns.candidates(pool, long_fns.CANDIDATES.triples), 3, false) then return end
+			L.stage, L.k = "quads", nil
+		end
+		if at <= 4 then
+			if not enumerate("quads", long_fns.candidates(pool, long_fns.CANDIDATES.quads), 4, false) then return end
 			L.stage, L.k = "explore", nil
 		end
 		if #slots_list > 0 then explore(slots_list) end

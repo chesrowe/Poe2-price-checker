@@ -1308,12 +1308,17 @@ two items that only pay off together. The "Long search" tab of the
 optimizer's window starts a search that does, with the set-up of the
 "Optimize build" tab (goal, the skill rotation included, slots and their
 budgets, what may change): the optimizer's own answer first, then every
-combination of unique rings, amulet and belt, every two and every three
-uniques in different slots, then it explores at random (simulated
-annealing) for as long as it's left. Each combination is tried with the
-gems, passives and runes searched again around it, and the best ones with
-crafted rares in the other slots (the ideal rare for those uniques; it
-never buys). It runs as its own program in the background, below normal
+unique on its own (ranked by what it adds), every two uniques together
+(noting the pairs worth more together than apart), then threes and fours
+made only from those pairs and the best uniques alone (far fewer than
+every three), then it explores for as long as it's left (simulated
+annealing), leaning towards the best uniques and the pairs found. Each
+combination is tried with the gems, passives and runes searched again
+around it, and the best ones with rares in the other slots: bought from
+the trade site within the slot's budget, or crafted (the ideal rare for
+those uniques), as "Rares" on the "Optimize build" tab says. Bought
+rares are searched once per slot and worker, a slot the site's limits
+held back again a minute later. It runs as its own program in the background, below normal
 priority, pauses while the game is in front, and goes on from where it
 was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best

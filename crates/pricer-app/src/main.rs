@@ -570,11 +570,13 @@ enum Command {
         #[arg(long)]
         json: bool,
         /// The long search: the optimizer's answer first, then every
-        /// combination of unique jewelry, every two and three uniques in
-        /// different slots, then exploring at random, for as long as it's
-        /// let run (rares crafted, never bought). Below normal priority,
-        /// paused while the game is in front; kept on disk and resumed
-        /// where it was when started again with the same set-up.
+        /// unique alone, every two uniques (noting pairs worth more
+        /// together), threes and fours of the most promising only, then
+        /// exploring guided by those, for as long as it's let run. Rares
+        /// as the set-up says: bought from trade within the slot's budget,
+        /// or crafted with --craft-rares. Below normal priority, paused
+        /// while the game is in front; kept on disk and resumed where it
+        /// was when started again with the same set-up.
         #[arg(long)]
         long: bool,
         /// With --long: helpers searching at once (default: half the
