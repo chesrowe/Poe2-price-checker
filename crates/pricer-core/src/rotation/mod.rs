@@ -22,6 +22,7 @@
 //! it. Pure: no I/O.
 
 mod kept;
+mod mechanics;
 mod numbers;
 mod play;
 mod result;
@@ -31,6 +32,7 @@ mod target;
 mod tests;
 
 pub use kept::*;
+use mechanics::{Fire, Landing, Mechanic, Use};
 pub use numbers::*;
 pub use play::*;
 pub use result::*;

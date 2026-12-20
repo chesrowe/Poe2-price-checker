@@ -16,9 +16,8 @@ pub(super) struct Mark {
     pub(super) waited: f64,
     /// Enemies killed so far, with the share of its life each one still
     /// standing has lost (so a window's count isn't off by the enemy
-    /// half dead at either end), and Plague Bursts gone off.
+    /// half dead at either end).
     pub(super) killed: f64,
-    pub(super) bursts: u64,
 }
 
 pub(super) fn use_time(n: &StepNumbers, step: &Step) -> f64 {
@@ -43,7 +42,11 @@ pub(super) struct Left {
     pub(super) by_use: u64,
 }
 
-/// The rotation being played out.
+/// The rotation being played out: the core every mechanic shares (time,
+/// cooldowns, the enemies and their ailments, the conditions steps
+/// leave, deaths, the damage totals). The mechanics (Darkness, Glory,
+/// Impale, traps, triggers...) are plug-ins in [`super::mechanics`],
+/// called by [`Play::hook`] at fixed moments of each use.
 pub(super) struct Play<'a> {
     pub(super) steps: &'a [Step],
     pub(super) numbers: &'a [StepAnswer],
@@ -57,13 +60,6 @@ pub(super) struct Play<'a> {
     /// When each of a skill's stored uses is up (one for most skills):
     /// the skill is ready when the soonest is.
     pub(super) ready: BTreeMap<String, Vec<f64>>,
-    /// The weapon set in hand (None until the first step that says).
-    pub(super) weapon_set: Option<u32>,
-    /// Seconds spent swapping weapons, and the swap time seen.
-    pub(super) swapping: f64,
-    pub(super) swap_time: Option<f64>,
-    /// Traps thrown in Stealth, waiting for it to end to go off (step).
-    pub(super) set_traps: Vec<usize>,
     pub(super) now: f64,
     pub(super) waited: f64,
     /// Conditions earlier steps left.
@@ -73,55 +69,18 @@ pub(super) struct Play<'a> {
     pub(super) missing: Vec<(usize, Settings)>,
     /// Each step's uses by their settings.
     pub(super) used_under: Vec<BTreeMap<String, (u32, Settings)>>,
-    /// The steps used by themselves, and for each, the Empowered attacks
-    /// left ([`TriggerKind::AfterAmbush`]).
+    /// The steps used by themselves (each by what, and how).
     pub(super) triggered: &'a [Triggered],
-    pub(super) empowered: Vec<u32>,
-    /// Each use that may have landed an ailment on the main target: when,
-    /// and the chance it did. Kept as chances, not "landed or not", because
-    /// a 40% poison chance used twice a second surely lands one every few
-    /// seconds though no single use does (the build-math audit: such a skill never
-    /// counted as having inflicted an ailment lately, so PoB never worked
-    /// it out under the Shadow's Weak Points).
-    pub(super) ailments_landed: Vec<(f64, f64)>,
-    /// When a projectile attack last hit.
-    pub(super) last_projectile_hit: f64,
-    /// The main target's hits of the last 4 seconds that could crit: when,
-    /// and each one's chance to have crit ([`Play::crit_lately`]).
-    pub(super) crits_landed: Vec<(f64, f64)>,
-    /// Each Glory skill (by its step key) the rotation plays out: what it
-    /// needs and builds, and the Glory it has now.
-    pub(super) glory_skills: BTreeMap<String, GloryFacts>,
-    pub(super) glory: BTreeMap<String, f64>,
-    /// When each Glory skill last gained Glory from each enemy (the half
-    /// second rule).
-    pub(super) glory_from_enemy: BTreeMap<(String, usize), f64>,
-    /// Each step's uses left out for want of Glory.
-    pub(super) skipped: Vec<u32>,
-    /// Triggered uses to come, at their time (step, when): a gas cloud's
+    /// Triggered uses to come, at their time (when, step): a gas cloud's
     /// vipers bite over the cloud's whole duration ([`Play::pass`]).
     pub(super) later: Vec<(f64, usize)>,
     /// The filler used instead while the main target isn't Poisoned.
     pub(super) filler_unpoisoned: Option<usize>,
-    /// The build's Darkness (any step's facts: the pool and its
-    /// regeneration are the build's, the same on every step), none with
-    /// the darkness patch off; the Darkness you have now, and when it was
-    /// last brought up to date by its regeneration.
-    pub(super) darkness_build: Option<DarknessFacts>,
-    pub(super) darkness: f64,
-    pub(super) darkness_at: f64,
     /// The enemies' life when they die ([`Rotation::kills`]); none: they
     /// never do.
     pub(super) life: Option<f64>,
     /// Enemies in a fresh pack.
     pub(super) pack_size: usize,
-    /// Each step's share of its poisons' damage that builds Plague, and
-    /// the cap on Plague as a share of life ([`PlagueFacts`]).
-    pub(super) plague_share: Vec<f64>,
-    pub(super) plague_cap: f64,
-    /// Plague Burst's step, if the build has Bursting Plague on a step's
-    /// skill ([`TriggerKind::OnDeath`]).
-    pub(super) burst: Option<usize>,
     /// What the enemies that died had taken from their ailments (by step;
     /// the main targets' by step and by ailment), kept for the totals
     /// once they're off the pack.
@@ -129,41 +88,37 @@ pub(super) struct Play<'a> {
     pub(super) dead_main_by_step: Vec<f64>,
     pub(super) dead_main_kinds: BTreeMap<String, f64>,
     pub(super) killed: u64,
-    pub(super) bursts: u64,
+    /// The mechanics this rotation needs, in the order their hooks run
+    /// ([`super::mechanics::build`]). Taken out while a hook runs
+    /// ([`Play::hook`]).
+    pub(super) mechanics: Vec<Box<dyn Mechanic>>,
 }
 
 impl Play<'_> {
-    /// Whether an ailment was inflicted on the main target in the past
-    /// 8 seconds: more likely than not, over every use in that time. The
-    /// condition is on or off for a use (PoB is asked for one or the
-    /// other), so "more likely than not" is where it flips, as it was when
-    /// one use had to land half an ailment on average.
-    pub(super) fn ailment_lately(&self, now: f64) -> bool {
-        let missed: f64 = self
-            .ailments_landed
-            .iter()
-            .filter(|(at, _)| now - at <= AILMENT_RECENTLY_SECONDS)
-            .map(|(_, chance)| 1.0 - chance)
-            .product();
-        1.0 - missed >= 0.5
+    /// Runs `f` on every mechanic in turn, each lent the core. The
+    /// mechanics are taken out of `self` meanwhile, so a mechanic's hook
+    /// can change the core but can't reach the other mechanics (nor use a
+    /// step: that would run hooks again with the mechanics away). A hook
+    /// that wants steps used returns them, and the caller uses them once
+    /// every mechanic has had its turn.
+    fn hook<R>(&mut self, mut f: impl FnMut(&mut dyn Mechanic, &mut Self) -> R) -> Vec<R> {
+        let mut mechanics = std::mem::take(&mut self.mechanics);
+        let out = mechanics.iter_mut().map(|m| f(m.as_mut(), self)).collect();
+        self.mechanics = mechanics;
+        out
     }
 
-    /// Whether you've dealt a Critical Hit in the last 4 seconds ([`CRIT_RECENTLY`]):
-    /// more likely than not, over every use that hit the main target in
-    /// that time, as [`Play::ailment_lately`]. A blend of the two answers
-    /// by the chance would be closer for a build near the middle, but PoB
-    /// is asked for the condition on or off, and every other condition the
-    /// rotation plays out flips the same way; what matters most is that a
-    /// build that crits often isn't credited "haven't crit recently" all
-    /// the time, nor one that never crits "have".
-    pub(super) fn crit_lately(&self, now: f64) -> bool {
-        let missed: f64 = self
-            .crits_landed
-            .iter()
-            .filter(|(at, _)| now - at <= RECENTLY)
-            .map(|(_, chance)| 1.0 - chance)
-            .product();
-        1.0 - missed >= 0.5
+    /// Uses the steps the mechanics asked for, in the order of the
+    /// rotation's list of triggered steps (a stable sort: two of one
+    /// trigger stay in the order asked).
+    fn fire(&mut self, fires: Vec<Vec<Fire>>) {
+        let mut all: Vec<Fire> = fires.into_iter().flatten().collect();
+        all.sort_by_key(|f| f.order);
+        for f in all {
+            for _ in 0..f.times {
+                self.use_step(f.step);
+            }
+        }
     }
 
     /// The conditions on now.
@@ -178,7 +133,7 @@ impl Play<'_> {
     /// After a use of `step`: an attack ends what lasts until it and
     /// starts what lasts from it (unless it keeps Stealth: `keeps`); then
     /// the step's own conditions.
-    pub(super) fn after_use(&mut self, step: &Step, at: f64, keeps: bool) {
+    fn after_use(&mut self, step: &Step, at: f64, keeps: bool) {
         let this = self.uses_made;
         if !step.free && !keeps {
             self.left.retain_mut(|l| {
@@ -210,179 +165,6 @@ impl Play<'_> {
         }
     }
 
-    /// Darkness regenerates up to `now` (Dark Fortune's always; Grim
-    /// Bargain's while you've crit recently, taken as it is at `now` for
-    /// the whole time since the last use: uses are a second or less apart).
-    pub(super) fn regen_darkness(&mut self, now: f64) {
-        let Some(b) = &self.darkness_build else {
-            return;
-        };
-        let dt = (now - self.darkness_at).max(0.0);
-        self.darkness_at = now;
-        let mut rate = b.regen.max(0.0);
-        if b.regen_crit > 0.0 && self.crit_lately(now) {
-            rate += b.regen_crit;
-        }
-        self.darkness = (self.darkness + rate * dt).min(b.max.max(0.0));
-    }
-
-    /// A use of step `i` under `settings` and the Darkness: a Dark Torture
-    /// attack not already Ambushing spends its cost, when you have it, to
-    /// count as Attacking from Stealth (Ambushing); an Ambushing use
-    /// expends all the Darkness you have, which PoB is told
-    /// ([`DARKNESS_EXPENDED`]). Nothing with the darkness patch off.
-    ///
-    /// Taken as the game's text reads, not yet checked in the game
-    /// (2026-12-20): Dark Torture's 30 are part of the Darkness the ambush
-    /// expends (its "30% less effect of Darkness" would mean nothing at the
-    /// default 30 maximum otherwise), and its Ambush counts as any other
-    /// (Viper Strike's Empowered attacks too). A triggered use (Virulent
-    /// Burst) spends nothing: it is told what is there.
-    pub(super) fn spend_darkness(&mut self, i: usize, settings: &mut Settings) {
-        let Some(b) = &self.darkness_build else {
-            return;
-        };
-        let max = b.max.max(0.0);
-        let step = &self.steps[i];
-        let ambushing = |s: &Settings| s.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
-        // The step's own facts: Dark Torture is a support on its skill, the
-        // same whatever the settings, so the first variant says.
-        let cost = self.numbers[i]
-            .variants
-            .first()
-            .and_then(|v| v.darkness.as_ref())
-            .and_then(|d| d.cost)
-            .filter(|c| *c > 0.0);
-        if !ambushing(settings)
-            && !step.free
-            && let Some(c) = cost
-            && self.darkness + 1e-9 >= c
-        {
-            settings.insert(AMBUSHING.into(), true.into());
-        }
-        if !ambushing(settings) {
-            return;
-        }
-        let expended = self.darkness.clamp(0.0, max);
-        if !step.free {
-            self.darkness = 0.0;
-        }
-        settings.insert(
-            DARKNESS_EXPENDED.into(),
-            darkness_setting(expended, max).into(),
-        );
-    }
-
-    /// Whether step `i`'s skill lacks the Glory to be used now.
-    pub(super) fn glory_short(&self, i: usize) -> bool {
-        let key = step_key(&self.steps[i]);
-        match self.glory_skills.get(&key).and_then(|g| g.needs()) {
-            Some(need) => self.glory.get(&key).copied().unwrap_or(0.0) + 1e-9 < need,
-            None => false,
-        }
-    }
-
-    /// A use of step `i` (numbers `n`, reaching `reach` enemies, now): its
-    /// own skill spends its Glory, then what the use does feeds every
-    /// Glory skill (its own too: Meginord's Pride builds from the
-    /// supported skill's own hits). A pool never goes past what its skill
-    /// needs (the game's maximum Glory; "maximum Glory is double" lines
-    /// aren't counted).
-    pub(super) fn spend_and_build_glory(
-        &mut self,
-        i: usize,
-        n: &StepNumbers,
-        reach: usize,
-        now: f64,
-    ) {
-        if self.glory_skills.is_empty() {
-            return;
-        }
-        let own = step_key(&self.steps[i]);
-        if let Some(g) = self.glory_skills.get(&own) {
-            let spent = g.spent.or(g.required).unwrap_or(0.0);
-            let pool = self.glory.entry(own).or_insert(0.0);
-            *pool = (*pool - spent).max(0.0);
-        }
-        let Some(by) = n.glory.as_ref() else { return };
-        let keys: Vec<String> = self.glory_skills.keys().cloned().collect();
-        for key in keys {
-            let g = &self.glory_skills[&key];
-            let need = g.needs().unwrap_or(0.0);
-            let mut gain = g.gain_from_life(by);
-            for k in 0..reach {
-                let power = if k == 0 {
-                    by.enemy_power.max(0.0)
-                } else {
-                    PACK_ENEMY_POWER
-                };
-                let from = g.gain_from_enemy(by, power);
-                if from <= 0.0 {
-                    continue;
-                }
-                let last = self.glory_from_enemy.get(&(key.clone(), k)).copied();
-                if last.is_none_or(|at| now - at >= GLORY_PER_ENEMY_SECONDS - 1e-9) {
-                    gain += from;
-                    self.glory_from_enemy.insert((key.clone(), k), now);
-                }
-            }
-            let pool = self.glory.entry(key).or_insert(0.0);
-            *pool = (*pool + gain).min(need);
-        }
-    }
-
-    /// A use of step `i` (numbers `n`) on the first `reach` enemies: it
-    /// leaves its Impales on each, or, an attack hit that can't Impale,
-    /// Extracts one from each (or [`StepNumbers::extracts`], when lines
-    /// add more: "Hits that can inflict Impale cannot Extract it"). One hit a use: a dual wielding strike's second hand
-    /// isn't counted. An Extracted Impale's stored damage is dealt to its
-    /// enemy, and is counted to the step that Impaled (what the Impale is
-    /// worth is that skill's), as hit damage: it is added to the
-    /// Extracting hit. A Spectral one explodes for 60% of it on that enemy
-    /// and every other one in reach of 1.5 m; on a Poisoned enemy every
-    /// Extraction erupts for 20% the same way. The pack is taken as
-    /// standing within those 1.5 m, as for the serpent. The stored damage
-    /// is "unscalable" and counted as it is: the enemy's armour and
-    /// resistances aren't taken off.
-    pub(super) fn impale_or_extract(&mut self, i: usize, n: &StepNumbers, reach: usize, now: f64) {
-        if let Some(imp) = &n.impales {
-            for e in &mut self.enemies[..reach] {
-                e.impale(imp, i);
-            }
-            return;
-        }
-        if !n.attack_hit {
-            return;
-        }
-        let pack = self.enemies.len();
-        for k in 0..reach {
-            let poisoned = self.enemies[k].poisoned(now);
-            for got in self.enemies[k].extract(n.extracts.unwrap_or(1.0)) {
-                let own = got.magnitude * got.weight;
-                let mut splash = 0.0;
-                if got.spectral {
-                    splash += SPECTRAL_EXPLOSION * own;
-                }
-                if poisoned {
-                    splash += POISON_ERUPTION * own;
-                }
-                // The main target takes its own Impale's damage when it is
-                // the one Extracted from, and every splash.
-                let main = if k == 0 { own } else { 0.0 } + splash;
-                self.hits[got.source] += main;
-                self.pack_hits[got.source] += own + splash * pack as f64;
-                // When the enemies die: the one Extracted from takes its
-                // own, every one the splash.
-                self.enemies[k].take_hit(own, now);
-                if splash > 0.0 {
-                    for e in &mut self.enemies {
-                        e.take_hit(splash, now);
-                    }
-                }
-            }
-        }
-    }
-
     pub(super) fn ready_at(&self, i: usize) -> f64 {
         self.ready
             .get(&step_key(&self.steps[i]))
@@ -390,11 +172,23 @@ impl Play<'_> {
             .unwrap_or(0.0)
     }
 
+    /// Whether some mechanic keeps step `i` from being used now (short of
+    /// Glory).
+    fn held_back(&self, i: usize) -> bool {
+        self.mechanics.iter().any(|m| m.holds_back(self, i))
+    }
+
+    /// How near step `i` is to being usable, by the mechanics that can
+    /// hold it back ([`Mechanic::readiness`]).
+    fn readiness(&self, i: usize) -> f64 {
+        self.mechanics.iter().map(|m| m.readiness(self, i)).sum()
+    }
+
     /// Time passes from `from` to `until`: the enemies' ailments tick,
     /// and the uses scheduled meanwhile ([`Play::later`]: a gas cloud's
     /// vipers) happen in turn, each at its own time. `self.now` is the
     /// same after as before: the callers move it on.
-    pub(super) fn pass(&mut self, from: f64, until: f64) {
+    fn pass(&mut self, from: f64, until: f64) {
         let mut at = from;
         // The earliest use due before `until` (one due exactly then
         // happens in the pass after, from `until` on).
@@ -421,26 +215,30 @@ impl Play<'_> {
         self.resolve_deaths(until);
     }
 
-    /// A fresh enemy, at full life with nothing on it.
+    /// A fresh enemy, at full life with nothing on it (and what the
+    /// mechanics put on a new one: the share of poison that builds
+    /// Plague).
     pub(super) fn new_target(&self) -> Target {
-        Target {
+        let mut t = Target {
             by_step: vec![0.0; self.steps.len()],
             main_base: vec![0.0; self.steps.len()],
             life: self.life,
-            plague_share: self.plague_share.clone(),
-            plague_cap: self.plague_cap,
             ..Target::default()
+        };
+        for m in &self.mechanics {
+            m.fresh(&mut t);
         }
+        t
     }
 
-    /// The enemies that have died go off the pack, each bursting with its
-    /// Plague (Plague Burst, when its cooldown is up), which can kill
-    /// more; the next enemy becomes the main target; a pack all dead is
-    /// followed by a fresh one. Deaths are looked for after each use lands
-    /// and at the end of each stretch of time ([`Play::pass`]): an enemy
-    /// its ailments kill part way through a use bursts at the end of that
-    /// use (a fraction of a second late, the same for every rotation).
-    pub(super) fn resolve_deaths(&mut self, now: f64) {
+    /// The enemies that have died go off the pack, each one's death told
+    /// to the mechanics (Plague Burst, which can kill more); the next
+    /// enemy becomes the main target; a pack all dead is followed by a
+    /// fresh one. Deaths are looked for after each use lands and at the
+    /// end of each stretch of time ([`Play::pass`]): an enemy its ailments
+    /// kill part way through a use bursts at the end of that use (a
+    /// fraction of a second late, the same for every rotation).
+    fn resolve_deaths(&mut self, now: f64) {
         if self.life.is_none() {
             return;
         }
@@ -470,49 +268,10 @@ impl Play<'_> {
                     next.main_kinds_base = next.by_kind.clone();
                 }
             }
-            self.burst_from(&dead, now);
+            self.hook(|m, play| m.died(play, &dead, now));
         }
         if self.enemies.is_empty() {
             self.enemies = (0..self.pack_size).map(|_| self.new_target()).collect();
-        }
-    }
-
-    /// Plague Burst from an enemy that died with Plague: physical damage
-    /// equal to its Plague (PoB's hit for one Plague, times it) on every
-    /// enemy around it, the rest of the pack. It has a 0.1 s cooldown and
-    /// one stored use (PoB's numbers for it), so enemies that die at the
-    /// same moment don't all burst.
-    pub(super) fn burst_from(&mut self, dead: &Target, now: f64) {
-        let Some(b) = self.burst else {
-            return;
-        };
-        if dead.plague <= 0.0 || self.ready_at(b) > now + 1e-9 {
-            return;
-        }
-        let n = &self.numbers[b].variants[0];
-        let per = n.plague_burst.unwrap_or(0.0).max(0.0);
-        let damage = dead.plague * per;
-        self.uses[b] += 1;
-        self.bursts += 1;
-        if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
-            self.spend_use(&self.steps[b], n, cd, now);
-        }
-        if damage <= 0.0 {
-            return;
-        }
-        let reach = self.reach(self.steps[b].targets);
-        let mut hit = 0;
-        for e in self.enemies[..reach].iter_mut() {
-            if e.died.is_none() {
-                e.take_hit(damage, now);
-                hit += 1;
-            }
-        }
-        if hit > 0 {
-            // The main target is the first of the rest: the dead one is
-            // off the pack already.
-            self.hits[b] += damage;
-            self.pack_hits[b] += damage * hit as f64;
         }
     }
 
@@ -524,7 +283,7 @@ impl Play<'_> {
         }
     }
 
-    pub(super) fn wait_until(&mut self, at: f64) {
+    fn wait_until(&mut self, at: f64) {
         if at > self.now {
             self.pass(self.now, at);
             self.waited += at - self.now;
@@ -535,16 +294,21 @@ impl Play<'_> {
     /// Step `i` is used now.
     pub(super) fn use_step(&mut self, i: usize) {
         let step = &self.steps[i];
-        // A step in the other weapon set: the weapons are swapped first
-        // (a triggered step is used with whatever is in hand). The swap's
-        // time passes like a use's, the enemies' ailments ticking on.
+        // Before a use that takes time, what a mechanic costs first (a
+        // weapon swap, when the step's skill is in the other set: a
+        // triggered step is used with whatever is in hand). That time
+        // passes like a use's, the enemies' ailments ticking on.
         if !step.free {
-            self.swap_for(i);
+            let t: f64 = self.hook(|m, play| m.before_use(play, i)).into_iter().sum();
+            if t > 0.0 {
+                let now = self.now;
+                self.pass(now, now + t);
+                self.now += t;
+            }
         }
         let answer = &self.numbers[i];
         let now = self.now;
         self.uses_made += 1;
-        self.regen_darkness(now);
         let (settings, poisoned) = self.settings_for(i, now);
         let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
         let n = answer.closest(&settings);
@@ -554,64 +318,59 @@ impl Play<'_> {
             self.poisoned_uses[i] += 1;
         }
         self.uses[i] += 1;
-        // A trap thrown in Stealth waits: "Traps cannot be triggered
-        // while you are in Stealth". It goes off when Stealth ends (see
-        // after_use), under the settings then (no longer Ambushing).
-        let in_stealth = self.active().contains(&IN_STEALTH);
-        let held = n.trap && !step.free && in_stealth;
-        let mut turned = 0.0;
-        let mut early = false;
-        if held {
-            self.set_traps.push(i);
-        } else {
-            (turned, early) = self.land(i, n, now);
+        // A mechanic may hold the use back to land later (a trap thrown
+        // in Stealth goes off when Stealth ends).
+        let held = self.hook(|m, play| m.holds(play, i, n)).contains(&true);
+        let mut u = Use {
+            step: i,
+            numbers: n,
+            now,
+            ambushing,
+            poisoned,
+            turned: 0.0,
+            early: step.necrotic && !step.free,
+        };
+        if !held {
+            u.turned = self.land(&u);
             self.resolve_deaths(now);
         }
         if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
             self.spend_use(step, n, cd, now);
         }
-        // A skill that puts you in Stealth (it leaves "in Stealth" for the
-        // next attack: Shroud, Bloodstalker) gains its Darkness as it does
-        // (Conceal), for the ambush after it to expend.
-        if step.effects.iter().any(|e| e.setting == IN_STEALTH)
-            && let (Some(b), Some(d)) = (&self.darkness_build, &n.darkness)
-        {
-            self.darkness = (self.darkness + d.on_stealth.max(0.0)).min(b.max.max(0.0));
-        }
+        self.hook(|m, play| m.used(play, &u));
         let t = use_time(n, step);
         self.after_use(step, now, n.keeps_stealth);
         if !held {
-            self.trigger(i, n, ambushing, poisoned, turned, early);
+            self.trigger(&u);
             self.resolve_deaths(now);
         }
-        // This use ended Stealth: the traps thrown in it go off, after
-        // its own hit (an ambushing Viper Strike lands first).
-        if !self.set_traps.is_empty() && !self.active().contains(&IN_STEALTH) {
-            self.set_off_traps();
+        // Uses held back that land now (this use ended Stealth: the traps
+        // thrown in it go off, after its own hit).
+        for j in self.hook(|m, play| m.released(play)).concat() {
+            self.set_off(j);
         }
         self.pass(now, now + t);
         self.now += t;
     }
 
     /// The settings step `i` is used under now (what earlier steps left,
-    /// an ailment lately, a projectile hit lately, the main target
-    /// Poisoned), noted as missing if PoB hasn't worked them out; and
-    /// whether the main target is Poisoned.
-    pub(super) fn settings_for(&mut self, i: usize, now: f64) -> (Settings, bool) {
+    /// what the mechanics add: an ailment lately, a projectile hit lately,
+    /// a crit lately, the Darkness; the main target Poisoned), noted as
+    /// missing if PoB hasn't worked them out; and whether the main target
+    /// is Poisoned.
+    fn settings_for(&mut self, i: usize, now: f64) -> (Settings, bool) {
         let step = &self.steps[i];
         let poisoned = self.enemies[0].poisoned(now);
-        let mut active = self.active();
-        if self.ailment_lately(now) {
-            active.push(AILMENT_RECENTLY);
+        let mut lately: Vec<&'static str> = Vec::new();
+        for m in &self.mechanics {
+            m.conditions(now, &mut lately);
         }
-        if now - self.last_projectile_hit <= HIT_PROJECTILE_SECONDS {
-            active.push(HIT_PROJECTILE_RECENTLY);
-        }
-        if self.crit_lately(now) {
-            active.push(CRIT_RECENTLY);
-        }
-        let mut settings = step.settings_with(&active, poisoned);
-        self.spend_darkness(i, &mut settings);
+        let mut on = self.active();
+        on.extend(lately.iter().copied());
+        let mut settings = step.settings_with(&on, poisoned);
+        let on: Vec<String> = on.into_iter().map(str::to_owned).collect();
+        let on: Vec<&str> = on.iter().map(String::as_str).collect();
+        self.hook(|m, play| m.settings(play, i, now, &on, &mut settings));
         if self.numbers[i].under(&settings).is_none()
             && !self
                 .missing
@@ -623,11 +382,13 @@ impl Play<'_> {
         (settings, poisoned)
     }
 
-    /// What a use of step `i` does to the enemies at `now`: its hit, the
-    /// poison spread, its ailments, poison turned Necrotic, Impales, Glory.
-    /// Returns the Necrotic Poison damage turned on the main target and
-    /// whether its Empowered burst was already used ([`Play::trigger`]).
-    pub(super) fn land(&mut self, i: usize, n: &StepNumbers, now: f64) -> (f64, bool) {
+    /// What use `u` does to the enemies: its hit, what the mechanics do
+    /// first (the poison spread, an Empowered Bite's burst), its
+    /// ailments, poison turned Necrotic, then what the mechanics do with
+    /// it (Impales, Glory). Returns the Necrotic Poison damage turned on
+    /// the main target.
+    fn land(&mut self, u: &Use<'_>) -> f64 {
+        let (i, n, now) = (u.step, u.numbers, u.now);
         let step = &self.steps[i];
         // A trap goes off in an area (Shrapnel Trap's shards 1.8 m, Poison
         // Trap's cloud 1.6 m and growing): the whole pack, unless the step
@@ -638,43 +399,17 @@ impl Play<'_> {
             self.reach(step.targets)
         };
         let hit = n.hit.unwrap_or(0.0).max(0.0);
-        if n.projectile && hit > 0.0 {
-            self.last_projectile_hit = now;
-        }
-        // A use that hits can crit: its chance counts for "crit recently"
-        // on the uses after it (triggered ones too: a Virulent Burst or a
-        // serpent's crit is yours as much as the attack's). Only the last
-        // 4 seconds' are kept.
-        if let Some(c) = n.crit_chance.filter(|c| hit > 0.0 && *c > 0.0) {
-            self.crits_landed.push((now, c.min(1.0)));
-        }
-        self.crits_landed.retain(|(at, _)| now - at <= RECENTLY);
         self.hits[i] += hit;
         self.pack_hits[i] += hit * reach as f64;
-        // The gas spreads what the main target has before this use's own.
-        if let Some(to) = step.spread {
-            self.spread(i, to, now);
-        }
-        // A use that turns poison Necrotic and is Empowered: its Virulent
-        // Burst lands with its hit, before the turn, so the Bite turns
-        // the burst's regular poison with the rest. Played after the
-        // turn (until 2026-12-19), the burst's weak poison stayed on the
-        // target, Lethal Venom's one-regular-poison rule refused the next
-        // Viper Strike's, and the Bite after it turned too little to lure
-        // the serpent: 2 of 4 Bites in a Shroud cycle, where Ches sees
-        // every Bite after a Viper Strike bring it in game. Only for a
-        // turning use: a Viper Strike's own poison lands first, and its
-        // burst's (weaker) is the one refused, as before.
-        let early = step.necrotic && !step.free;
-        if early {
-            self.fire_empowered(n);
-        }
-        // The burst may have killed some of the pack (when enemies die):
+        let fires = self.hook(|m, play| m.hit(play, u));
+        self.fire(fires);
+        // A burst may have killed some of the pack (when enemies die):
         // what's left is what this use reaches.
         let reach = reach.min(self.enemies.len());
         // The Necrotic Poison damage this use turned on the main target
         // (the one it stabs): what lures Viper's Bite's serpent.
         let mut turned = 0.0;
+        let mut main_chance = 0.0;
         for (k, e) in self.enemies[..reach].iter_mut().enumerate() {
             // An enemy that died earlier in this use (its own hit, a
             // burst) takes nothing more.
@@ -683,8 +418,8 @@ impl Play<'_> {
             }
             e.take_hit(hit, now);
             let chance = e.inflict(n, i, now);
-            if k == 0 && chance > 1e-9 {
-                self.ailments_landed.push((now, chance));
+            if k == 0 {
+                main_chance = chance;
             }
             if step.necrotic {
                 let t = e.turn_necrotic(now);
@@ -693,27 +428,32 @@ impl Play<'_> {
                 }
             }
         }
-        self.impale_or_extract(i, n, reach, now);
-        self.spend_and_build_glory(i, n, reach, now);
-        // Only the last 8 seconds' uses count (a long play-out would keep
-        // thousands otherwise).
-        self.ailments_landed
-            .retain(|(at, _)| now - at <= AILMENT_RECENTLY_SECONDS);
-        (turned, early)
+        let landing = Landing { reach, main_chance };
+        self.hook(|m, play| m.landed(play, u, &landing));
+        turned
     }
 
-    /// The traps thrown in Stealth go off now that it has ended: each
-    /// lands under the settings now, and what it triggers comes with it.
-    pub(super) fn set_off_traps(&mut self) {
+    /// A use held back (a trap thrown in Stealth) lands now, under the
+    /// settings now (no longer Ambushing), and what it triggers comes
+    /// with it.
+    fn set_off(&mut self, i: usize) {
         let now = self.now;
-        for i in std::mem::take(&mut self.set_traps) {
-            let (settings, poisoned) = self.settings_for(i, now);
-            let n = self.numbers[i].closest(&settings);
-            let (turned, early) = self.land(i, n, now);
-            self.resolve_deaths(now);
-            self.trigger(i, n, false, poisoned, turned, early);
-            self.resolve_deaths(now);
-        }
+        let (settings, poisoned) = self.settings_for(i, now);
+        let n = self.numbers[i].closest(&settings);
+        let step = &self.steps[i];
+        let mut u = Use {
+            step: i,
+            numbers: n,
+            now,
+            ambushing: false,
+            poisoned,
+            turned: 0.0,
+            early: step.necrotic && !step.free,
+        };
+        u.turned = self.land(&u);
+        self.resolve_deaths(now);
+        self.trigger(&u);
+        self.resolve_deaths(now);
     }
 
     /// One of the stored uses of `step`'s skill is spent at `now`: the
@@ -743,155 +483,31 @@ impl Play<'_> {
         uses.push(from + cd);
     }
 
-    /// Before step `i` (not triggered): if its skill is worked out with
-    /// the other weapon set than the one in hand, the weapons are swapped,
-    /// which takes PoB's weapon swap time.
-    pub(super) fn swap_for(&mut self, i: usize) {
-        let Some(n) = self.numbers[i].variants.first() else {
-            return;
-        };
-        let Some(set) = n
-            .weapon_set
-            .filter(|s| s.is_finite() && *s >= 1.0)
-            .map(|s| s.round() as u32)
-        else {
-            return;
-        };
-        if self.weapon_set.is_some_and(|w| w != set) {
-            let t = n
-                .swap_time
-                .filter(|t| t.is_finite() && *t >= 0.0)
-                .unwrap_or(WEAPON_SWAP_SECONDS);
-            self.swap_time = Some(t);
-            let now = self.now;
-            self.pass(now, now + t);
-            self.now += t;
-            self.swapping += t;
-        }
-        self.weapon_set = Some(set);
-    }
-
-    /// A melee use spends one Empowered attack of each Ambush trigger
-    /// that has some left, and its burst is used now. Called by a use that
-    /// turns poison Necrotic before the turn (see [`Play::use_step`]); the
-    /// rest spend theirs in [`Play::trigger`]. The ambushing use itself
-    /// isn't Empowered: it sets the count, in [`Play::trigger`].
-    pub(super) fn fire_empowered(&mut self, n: &StepNumbers) {
-        if !n.melee {
+    /// What use `u` triggers, used at once (Empowered attacks after an
+    /// Ambush, hits when a cooldown is up, a serpent lured), or scheduled
+    /// (a gas cloud's uses). A use that was itself triggered triggers
+    /// nothing.
+    fn trigger(&mut self, u: &Use<'_>) {
+        if self.triggered.iter().any(|t| t.step == u.step) {
             return;
         }
-        let mut fire = Vec::new();
-        for (k, t) in self.triggered.iter().enumerate() {
-            if matches!(t.kind, TriggerKind::AfterAmbush { .. }) && self.empowered[k] > 0 {
-                self.empowered[k] -= 1;
-                fire.push(t.step);
-            }
-        }
-        for step in fire {
-            self.use_step(step);
-        }
-    }
-
-    /// What a use of step `i` triggers, used at once: Empowered attacks
-    /// after an Ambush, hits when a cooldown is up, a gas cloud's uses, a
-    /// serpent lured by the `turned` Necrotic Poison damage. `empowered`:
-    /// this use's Empowered burst has already been used
-    /// ([`Play::fire_empowered`]).
-    pub(super) fn trigger(
-        &mut self,
-        i: usize,
-        n: &StepNumbers,
-        ambushing: bool,
-        poisoned: bool,
-        turned: f64,
-        empowered: bool,
-    ) {
-        let triggered = self.triggered;
-        if triggered.iter().any(|t| t.step == i) {
-            return;
-        }
-        let skill = &self.steps[i].skill;
-        let hits = n.hit.unwrap_or(0.0) > 0.0;
-        let mut fire = Vec::new();
-        for (k, t) in triggered.iter().enumerate() {
-            let by = t.by.contains(skill);
-            match &t.kind {
-                TriggerKind::AfterAmbush { attacks } => {
-                    if !empowered && n.melee && !self.steps[i].free && self.empowered[k] > 0 {
-                        self.empowered[k] -= 1;
-                        fire.push((t.step, 1));
-                    }
-                    if by && ambushing {
-                        // The ambushing skill's own count, from its gem's
-                        // level (PoB, through the `vipers` patch): 3, 4
-                        // from gem level 10, 5 from 20. Until 2026-12-19
-                        // always 3, where Ches saw 4 in game.
-                        self.empowered[k] = n
-                            .empowers
-                            .filter(|e| e.is_finite() && *e >= 0.0)
-                            .map(|e| e.round() as u32)
-                            .unwrap_or(*attacks);
-                    }
-                }
-                TriggerKind::OnHit => {
-                    if by && hits && self.ready_at(t.step) <= self.now + 1e-12 {
-                        fire.push((t.step, 1));
-                    }
-                }
-                TriggerKind::InCloud { seconds } => {
-                    let every = self.numbers[t.step]
-                        .variants
-                        .first()
-                        .and_then(|v| v.use_time)
-                        .filter(|u| u.is_finite() && *u > 0.0);
-                    if let (true, true, Some(every)) = (by, poisoned, every) {
-                        // One bite every use time while the cloud lasts, the
-                        // first as it forms. Scheduled, not all used now:
-                        // until the skill rotation audit (2026-12-18) the
-                        // cloud's 16 bites all landed the moment the Volley
-                        // did, so their poisons overlapped and ran out
-                        // together, and the poison limit counted one of
-                        // them for its duration instead of one after
-                        // another for the cloud's 8 s.
-                        let times = (seconds / every).round() as u32;
-                        for b in 0..times {
-                            self.later.push((self.now + b as f64 * every, t.step));
-                        }
-                    }
-                }
-                TriggerKind::Serpent { hits } => {
-                    // Only a use that turns poison: the gem's "Inflicting
-                    // Necrotic Poison with total predicted damage of at
-                    // least 10% of target's Ailment Threshold lures a
-                    // serpent". Turning nothing (no regular poison on the
-                    // target) lures none, whatever the threshold. The
-                    // weights are averages, so a poison that is there
-                    // half the time counts half: the serpent comes when
-                    // what is expected to be turned reaches the threshold.
-                    let threshold = n.serpent_threshold.unwrap_or(0.0).max(0.0);
-                    if by && self.steps[i].necrotic && turned > 1e-9 && turned >= threshold {
-                        fire.push((t.step, *hits));
-                    }
-                }
-                // Not by a use: by a death (Play::resolve_deaths).
-                TriggerKind::OnDeath => {}
-            }
-        }
-        for (step, times) in fire {
-            for _ in 0..times {
-                self.use_step(step);
-            }
-        }
+        let fires = self.hook(|m, play| m.triggers(play, u));
+        self.fire(fires);
     }
 
     /// Step `i` comes next: while its cooldown runs, the filler step is
     /// used (if it takes time and is itself ready), else the time waits.
-    pub(super) fn next(&mut self, i: usize, filler: Option<usize>) {
+    fn next(&mut self, i: usize, filler: Option<usize>) {
         self.until_ready(i, filler);
-        // Still short of Glory (nothing filled it): the step is left out
-        // this time, as a player can't use it, and the rotation goes on.
-        if self.glory_short(i) {
-            self.skipped[i] += 1;
+        // Still held back (short of Glory, and nothing filled it): the
+        // step is left out this time, as a player can't use it, and the
+        // rotation goes on.
+        if self.held_back(i) {
+            self.hook(|m, play| {
+                if m.holds_back(play, i) {
+                    m.left_out(i);
+                }
+            });
             return;
         }
         self.use_step(i);
@@ -900,7 +516,7 @@ impl Play<'_> {
     /// The filler to use now while step `i` waits: the one for an enemy
     /// that isn't Poisoned if there is one and the enemy isn't, else the
     /// filler; one that is step `i`'s own skill, or takes no time, isn't.
-    pub(super) fn filler_now(&mut self, i: usize, filler: Option<usize>) -> Option<usize> {
+    fn filler_now(&mut self, i: usize, filler: Option<usize>) -> Option<usize> {
         let unpoisoned = match self.filler_unpoisoned {
             Some(u) if !self.enemies[0].poisoned(self.now) => Some(u),
             _ => None,
@@ -913,7 +529,7 @@ impl Play<'_> {
     }
 
     /// The time until step `i` is ready passes: filled, or waited.
-    pub(super) fn until_ready(&mut self, i: usize, filler: Option<usize>) {
+    fn until_ready(&mut self, i: usize, filler: Option<usize>) {
         // The filler also builds Glory for a step short of it, but only
         // while it does (it may build none) and at most so many uses: a
         // step whose Glory never comes is then left out (see next).
@@ -923,13 +539,13 @@ impl Play<'_> {
         // 0.6 s uses) came out a hair short and an eleventh use went in
         // (audit 2026-12-18). A real gap is never that small.
         const TICK: f64 = 1e-9;
-        while (self.ready_at(i) > self.now + TICK || self.glory_short(i)) && fills < 1000 {
+        while (self.ready_at(i) > self.now + TICK || self.held_back(i)) && fills < 1000 {
             // Picked again before every use: the poison on the enemy
             // decides between the two fillers, and it comes and goes.
             let Some(f) = self.filler_now(i, filler) else {
                 break;
             };
-            if self.glory_short(f) {
+            if self.held_back(f) {
                 break;
             }
             // The filler's own cooldown runs: wait for it if it is up
@@ -945,8 +561,7 @@ impl Play<'_> {
                 break;
             }
             let before = self.now;
-            let key = step_key(&self.steps[i]);
-            let had = self.glory.get(&key).copied().unwrap_or(0.0);
+            let had = self.readiness(i);
             let waiting = self.ready_at(i) > self.now;
             self.use_step(f);
             fills += 1;
@@ -955,8 +570,9 @@ impl Play<'_> {
             if self.now <= before {
                 break;
             }
-            // Used only for Glory, and it built none: stop.
-            if !waiting && self.glory.get(&key).copied().unwrap_or(0.0) <= had + 1e-12 {
+            // Used only to make step i usable (its Glory), and it brought
+            // it no nearer: stop.
+            if !waiting && self.readiness(i) <= had + 1e-12 {
                 break;
             }
         }
@@ -967,63 +583,7 @@ impl Play<'_> {
         }
     }
 
-    /// The main target's strongest regular poison spreads to `to` other
-    /// enemies (0: the rest of the pack) as a Necrotic Poison of its own,
-    /// at full duration; counted to step `source`. As the game's text has
-    /// it: a Necrotic Poison doesn't spread, and a target has one Necrotic
-    /// Poison from gas clouds at a time (a new one replaces it).
-    pub(super) fn spread(&mut self, source: usize, to: u32, now: f64) {
-        self.enemies[0].expire(now);
-        let Some(strongest) = self.enemies[0]
-            .on
-            .iter()
-            .filter(|i| i.kind == "Poison" && !i.necrotic && i.weight > 1e-9)
-            .max_by(|a, b| a.each_dps.total_cmp(&b.each_dps))
-            .cloned()
-        else {
-            return;
-        };
-        // The strongest of the main target's overlapping poisons, as one:
-        // PoB's top-shifted number at the overlap there, one counted
-        // (Target::rates). It counts whole on the others (Necrotic). Only
-        // its own step's poisons overlap it: another skill's weaker poison
-        // doesn't roll it up (see Target::rates).
-        let overlap: f64 = self.enemies[0]
-            .on
-            .iter()
-            .filter(|i| i.kind == "Poison" && !i.necrotic && i.source == strongest.source)
-            .map(|i| i.weight)
-            .sum();
-        let limit = self.enemies[0]
-            .limits
-            .get("Poison")
-            .copied()
-            .unwrap_or(f64::INFINITY);
-        let dps = strongest_of(&strongest, overlap, 1.0, limit);
-        let others = self.enemies.len() - 1;
-        let to = match to as usize {
-            0 => others,
-            n => n.min(others),
-        };
-        for e in &mut self.enemies[1..=to] {
-            e.expire(now);
-            e.on.retain(|i| !i.gas);
-            e.on.push(Instance {
-                weight: strongest.weight.min(1.0),
-                ends: now + strongest.duration,
-                each_dps: dps,
-                single_dps: dps,
-                pob_stacks: 0.0,
-                necrotic: true,
-                source,
-                reinflict: None,
-                gas: true,
-                ..strongest.clone()
-            });
-        }
-    }
-
-    pub(super) fn mark(&self) -> Mark {
+    fn mark(&self) -> Mark {
         let mut pack_ailments = self.dead_by_step.clone();
         for e in &self.enemies {
             for (t, d) in pack_ailments.iter_mut().zip(&e.by_step) {
@@ -1059,7 +619,6 @@ impl Play<'_> {
                     .iter()
                     .filter_map(|e| e.life.map(|l| (e.taken / l).clamp(0.0, 1.0)))
                     .sum::<f64>(),
-            bursts: self.bursts,
         }
     }
 }
@@ -1199,39 +758,12 @@ pub(super) fn simulate_all(
         return Err("every step is triggered: the rotation takes no time".into());
     }
 
-    // Bursting Plague: Plague Burst's step, and the steps whose poisons
-    // build Plague. The driver's facts say which skills the support is on
-    // (the plague patch); without them (the patch off), the skills of the
-    // burst's own socket group (its `by`) at the gem's 100%.
+    // Plague Burst's step, if the build has Bursting Plague: its uses
+    // are the bursts, and its hit on the result is its average burst.
     let burst = triggered
         .iter()
         .find(|t| t.kind == TriggerKind::OnDeath)
         .map(|t| t.step);
-    let plague_share: Vec<f64> = steps
-        .iter()
-        .zip(numbers)
-        .map(|(step, answer)| {
-            if burst.is_none() {
-                return 0.0;
-            }
-            match answer.variants.iter().find_map(|v| v.plague.as_ref()) {
-                Some(p) => p.share.max(0.0),
-                None if triggered
-                    .iter()
-                    .any(|t| t.kind == TriggerKind::OnDeath && t.by.contains(&step.skill)) =>
-                {
-                    PLAGUE_SHARE
-                }
-                None => 0.0,
-            }
-        })
-        .collect();
-    let plague_cap = numbers
-        .iter()
-        .flat_map(|a| &a.variants)
-        .find_map(|v| v.plague.as_ref().map(|p| p.cap))
-        .filter(|c| c.is_finite() && *c >= 0.0)
-        .unwrap_or(PLAGUE_CAP);
     let life = life.filter(|l| l.is_finite() && *l > 0.0);
     let mut play = Play {
         steps,
@@ -1242,10 +774,6 @@ pub(super) fn simulate_all(
         uses: vec![0; steps.len()],
         poisoned_uses: vec![0; steps.len()],
         ready: BTreeMap::new(),
-        weapon_set: None,
-        swapping: 0.0,
-        swap_time: None,
-        set_traps: Vec::new(),
         now: 0.0,
         waited: 0.0,
         left: Vec::new(),
@@ -1253,35 +781,15 @@ pub(super) fn simulate_all(
         missing: Vec::new(),
         used_under: vec![BTreeMap::new(); steps.len()],
         triggered,
-        empowered: vec![0; triggered.len()],
-        ailments_landed: Vec::new(),
-        last_projectile_hit: f64::NEG_INFINITY,
-        crits_landed: Vec::new(),
-        glory_skills: glory_skills(steps, numbers),
-        glory: BTreeMap::new(),
-        glory_from_enemy: BTreeMap::new(),
-        skipped: vec![0; steps.len()],
         later: Vec::new(),
         filler_unpoisoned,
-        darkness_build: numbers
-            .iter()
-            .find_map(|a| a.variants.iter().find_map(|v| v.darkness.clone())),
-        // You start with none: Darkness is only ever gained. (It decays
-        // after 30 seconds without a gain; a rotation that gains any
-        // gains it more often than that, and one that gains none has
-        // none to lose, so the decay isn't played out.)
-        darkness: 0.0,
-        darkness_at: 0.0,
         life,
         pack_size: pack,
-        plague_share,
-        plague_cap,
-        burst,
         dead_by_step: vec![0.0; steps.len()],
         dead_main_by_step: vec![0.0; steps.len()],
         dead_main_kinds: BTreeMap::new(),
         killed: 0,
-        bursts: 0,
+        mechanics: mechanics::build(steps, numbers, triggered),
     };
     play.enemies = (0..pack).map(|_| play.new_target()).collect();
     // Cycles: until the ailments have long settled (a minute and a half,
@@ -1343,7 +851,6 @@ pub(super) fn simulate_all(
         poisoned: p1,
         waited: w1,
         killed: kill1,
-        bursts: b1,
     } = &marks[cycles];
     let Mark {
         hits: h0,
@@ -1355,7 +862,6 @@ pub(super) fn simulate_all(
         poisoned: p0,
         waited: w0,
         killed: kill0,
-        bursts: b0,
     } = &marks[from];
     let measured = (cycles - from) as f64;
     let mut result = RotationResult {
@@ -1386,7 +892,9 @@ pub(super) fn simulate_all(
             ),
             None => (&answer.variants[0], Vec::new()),
         };
-        conditions.extend(darkness_notes(&play.used_under[i]));
+        for m in &play.mechanics {
+            conditions.extend(m.step_notes(&play.used_under[i]));
+        }
         if i >= cycle && u1[i] == u0[i] {
             continue;
         }
@@ -1430,7 +938,10 @@ pub(super) fn simulate_all(
             life,
             killed_per_second: killed / span,
             pack_seconds: (packs > 0.0).then(|| span / packs),
-            bursts_per_pack: (packs > 0.0).then(|| (b1 - b0) as f64 / packs),
+            bursts_per_pack: (packs > 0.0).then(|| match burst {
+                Some(b) => (u1[b] - u0[b]) as f64 / packs,
+                None => 0.0,
+            }),
         });
         if killed <= 0.0 {
             result.notes.push(format!(
@@ -1438,11 +949,6 @@ pub(super) fn simulate_all(
                 crate::pob::dps_number(life)
             ));
         }
-    } else if burst.is_some_and(|b| play.plague_share.iter().any(|s| *s > 0.0) && b < steps.len()) {
-        result.notes.push(
-            "Plague Burst goes off only when an enemy dies: tick \"Enemies die\" to count it."
-                .into(),
-        );
     }
     result.missing = std::mem::take(&mut play.missing);
     if result.waiting > 0.05 {
@@ -1451,56 +957,10 @@ pub(super) fn simulate_all(
             result.waiting
         ));
     }
-    // Swapping weapons is counted in each cycle's time: said, as nothing
-    // else on the result shows it.
-    if let Some(t) = play.swap_time.filter(|_| play.swapping > 1e-9) {
-        result.notes.push(format!(
-            "Swapping weapons ({t:.2} s each time, Path of Building's weapon swap speed) takes {:.2} s of each cycle.",
-            play.swapping / cycles as f64
-        ));
-    }
-    if steps
-        .iter()
-        .zip(numbers)
-        .any(|(s, a)| !s.free && a.variants.iter().any(|v| v.trap))
-    {
-        result.notes.push(
-            "Traps are thrown without breaking Stealth and go off once it ends (the game's \"Traps cannot be triggered while you are in Stealth\"); out of Stealth they go off as they land, the enemy standing on them.".into(),
-        );
-    }
-    for (i, step) in steps.iter().enumerate() {
-        let skipped = play.skipped[i];
-        if skipped > 0 {
-            let need = play
-                .glory_skills
-                .get(&step_key(step))
-                .and_then(|g| g.needs())
-                .unwrap_or(0.0);
-            let tried = skipped + play.uses[i];
-            // Never used: nothing builds its Glory (Zerphi's Infamy on a
-            // Mana skill); else not as fast as the rotation would use it.
-            let why = if play.uses[i] == 0 {
-                "nothing in the rotation builds it"
-            } else {
-                "the rotation doesn't build it that fast"
-            };
-            result.notes.push(format!(
-                "{} was left out {skipped} of {tried} times: it needs {need:.0} Glory and {why}.",
-                step.skill
-            ));
-        }
-    }
-    for (step, answer) in steps.iter().zip(numbers) {
-        let g = answer.variants[0].glory.as_ref();
-        if let Some(g) =
-            g.filter(|g| g.required.is_some_and(|r| r > 0.0) && !g.not_modelled.is_empty())
-        {
-            let what = g.not_modelled.join(", ").replace('_', " ");
-            result.notes.push(format!(
-                "{} builds its Glory from {what}, which the rotation doesn't count: it's used as if its Glory were always there.",
-                step.skill
-            ));
-        }
+    // What the mechanics have to say (weapon swaps' time, traps held in
+    // Stealth, Glory a step lacked, Plague Burst without deaths).
+    for m in &play.mechanics {
+        m.notes(&play, cycles, &mut result.notes);
     }
     if pack == 1 {
         result.pack_dps = result.dps;
@@ -1520,70 +980,6 @@ pub(super) fn simulate_all(
         }
     }
     Ok(result)
-}
-
-/// The rotation's Glory skills (each step's skill that needs Glory, by
-/// its step key: steps of one skill share one pool, as they share a
-/// cooldown). Read from each step's first variant: a skill's Glory stats
-/// don't change with the step's settings.
-/// What a step's uses did with Darkness, for its conditions: how often it
-/// Ambushed when that wasn't most of the time (a Dark Torture strike
-/// Ambushing once in a while doesn't show among the conditions it was
-/// used under most), and the Darkness its ambushes expended on average.
-/// Over the whole play-out, the first cycles too. Nothing when no use
-/// was told the Darkness (the darkness patch off).
-pub(super) fn darkness_notes(used: &BTreeMap<String, (u32, Settings)>) -> Vec<String> {
-    let (mut uses, mut ambushes, mut told, mut expended) = (0u32, 0u32, 0u32, 0.0);
-    for (n, s) in used.values() {
-        uses += n;
-        if s.get(AMBUSHING) == Some(&serde_json::Value::Bool(true)) {
-            ambushes += n;
-            if let Some(d) = s.get(DARKNESS_EXPENDED).and_then(|v| v.as_f64()) {
-                told += n;
-                expended += d * *n as f64;
-            }
-        }
-    }
-    let mut notes = Vec::new();
-    if told == 0 {
-        return notes;
-    }
-    if ambushes * 2 <= uses {
-        notes.push(format!(
-            "Ambushing on {:.0}% of uses",
-            100.0 * ambushes as f64 / uses as f64
-        ));
-    }
-    notes.push(format!(
-        "{:.0} Darkness expended an ambush",
-        expended / told as f64
-    ));
-    notes
-}
-
-/// The Darkness expended, as PoB is asked for it: a whole pool when it
-/// is full (the maximum, whatever it is: 30, 37 with a Phantom Kris),
-/// else to the nearest 5. Rounded so a few settings cover a rotation: each
-/// one is a separate PoB calculation, the rounds of asks are capped (four),
-/// and regeneration fills the pool to a different fraction every use. Off
-/// by at most 2.5 Darkness: 5% more damage on that one Ambushing hit.
-pub(super) fn darkness_setting(expended: f64, max: f64) -> i64 {
-    if expended >= max - 1e-6 {
-        return max.round() as i64;
-    }
-    ((expended / 5.0).round() * 5.0).min(max) as i64
-}
-
-pub(super) fn glory_skills(steps: &[Step], numbers: &[StepAnswer]) -> BTreeMap<String, GloryFacts> {
-    let mut out = BTreeMap::new();
-    for (step, answer) in steps.iter().zip(numbers) {
-        if let Some(g) = answer.variants.first().and_then(|v| v.glory.as_ref())
-            && g.needs().is_some()
-        {
-            out.entry(step_key(step)).or_insert_with(|| g.clone());
-        }
-    }
-    out
 }
 
 /// Steps of one skill share its cooldown.

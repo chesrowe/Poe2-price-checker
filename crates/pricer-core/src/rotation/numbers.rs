@@ -160,13 +160,6 @@ pub struct DarknessFacts {
     pub cost: Option<f64>,
 }
 
-/// A Glory skill gains Glory from the same monster at most once every
-/// half second (poe2db's Monster Power page, 2026-12-18).
-pub(super) const GLORY_PER_ENEMY_SECONDS: f64 = 0.5;
-/// The Power of the pack's other enemies: normal monsters. Only the main
-/// target's Power is the build's (its Configuration: a boss 20, a rare 5).
-pub(super) const PACK_ENEMY_POWER: f64 = 1.0;
-
 /// PoB's numbers for one step's skill under one variant's settings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
