@@ -542,8 +542,10 @@ app's written on top from poe.ninja's prices. The rules are ported from
   use (a Shadow keeps evasion and energy shield bases, so armour and its
   hybrids go) and weapons you don't wield. It follows the character you're
   playing: the class and the weapons in its Path of Building build (every
-  weapon set), read again when they change; tick more weapons to keep (a
-  trap you mean to use), or switch following off and pick a class. Rares,
+  weapon set), read again when they change, so it works for any class
+  and switches with the character you play. Tick more weapons to keep (a
+  trap you mean to use): each character keeps its own. Or switch
+  following off and pick a class. Rares,
   uniques, valuable or exceptional bases and anything your groups or lists
   show are never hidden by it.
 - **Your groups** (up to 12): show or hide items by name (a base, a unique,

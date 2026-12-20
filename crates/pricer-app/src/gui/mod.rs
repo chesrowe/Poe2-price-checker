@@ -3927,7 +3927,15 @@ impl App {
         // played: its class and weapons, from the build the app is on.
         if self.loot_filter.wants_build() {
             let build = self.pob.current(&config.pob_build);
-            self.loot_filter.follow_build(build.as_deref());
+            // The build's file name names the character (one build per
+            // character, the app's rule): its extra weapons are its own.
+            let name = self
+                .pob
+                .path()
+                .and_then(|p| p.file_stem())
+                .map(|n| n.to_string_lossy().into_owned());
+            self.loot_filter
+                .follow_build(build.as_deref(), name.as_deref());
         }
         self.loot_filter.tick(ctx, &config, &self.paths.cache_dir);
         // A preview or harness run shows it in the panel.
