@@ -8719,6 +8719,42 @@ mod tests {
         );
     }
 
+    /// Viper's Bite's serpent inflicts Necrotic Poison: no stack limit.
+    /// PoB 0.27 handles that itself (its StacksMax is math.huge, so its
+    /// StackPotential, stacks / max, is 0), and the rotation threw the
+    /// serpent's poison away (Ches's long search, 2026-12-20: the serpent's
+    /// ailment DPS 1,117 -> 0.12 on 0.27). On any PoB, the serpent's step
+    /// must carry its poison. Run on PoB 0.27 or later, with Ches's build.
+    #[test]
+    #[ignore]
+    fn audit_the_rotation_keeps_necrotic_poison_with_no_limit() {
+        let (mut calc, b, _keep) = audit_calc();
+        let main = b.skill_named("Viper Strike");
+        let rotation =
+            audit_rotation(&["Shroud", "Viper Strike", "Pestilent Volley", "Viper's Bite"]);
+        let w = calc.work_rotation(&b, &rotation, main).unwrap();
+        let r = w.result.unwrap();
+        for s in &r.steps {
+            println!(
+                "  {:<40} hit {:>8.1} ailment {:>8.1}",
+                s.label, s.hit_dps, s.ailment_dps
+            );
+        }
+        // The serpent's own row (the bite's own hit carries next to no
+        // poison on any PoB, by design).
+        let bite = r
+            .steps
+            .iter()
+            .find(|s| s.label.contains("its serpent"))
+            .expect("a step for Viper's Bite's serpent");
+        assert!(
+            bite.ailment_dps > bite.hit_dps,
+            "the serpent's poison is lost: {} ailment vs {} hit",
+            bite.ailment_dps,
+            bite.hit_dps
+        );
+    }
+
     /// The optimizer's answer is a list of edits, and its "after" numbers
     /// are what it says they make. Spending the build's spare points (the
     /// window's default) on the passive tree only, the edits put in the
