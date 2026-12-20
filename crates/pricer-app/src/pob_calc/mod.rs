@@ -3199,6 +3199,8 @@ mod tests {
         let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
         let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
         calc.load(&build).unwrap();
+        // The fixture's character level (its <Build level="90">).
+        let level = 90.0;
         // Rares alone, bought: the seed's rare phase is the first to ask.
         let ask = OptimizeRequest {
             gems: false,
@@ -3221,7 +3223,16 @@ mod tests {
         // Shared by the search and the hook below (the search must be Send).
         let asked = std::sync::atomic::AtomicUsize::new(0);
         // No site here: each search is "held back", as the limiter would.
-        let mut search = |_: &Value, _: Option<f64>| {
+        // Every search's level cap (Ches's run on v0.1.149 bought rares
+        // needing level 52-76 for a level 50 character: PoB's search was
+        // sent with no "Max Level").
+        let caps = std::sync::Mutex::new(Vec::new());
+        let mut search = |query: &Value, _: Option<f64>| {
+            caps.lock().unwrap().push(
+                query
+                    .pointer("/filters/req_filters/filters/lvl/max")
+                    .and_then(Value::as_f64),
+            );
             asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Err(RareSearchError {
                 message: "stand-in: held back".into(),
@@ -3249,6 +3260,12 @@ mod tests {
         assert!(
             asked.load(std::sync::atomic::Ordering::Relaxed) > 0,
             "the long search crafted its rares instead of buying"
+        );
+        // Each search asks only for what the character can wear now.
+        let caps = caps.into_inner().unwrap();
+        assert!(
+            caps.iter().all(|c| *c == Some(level)),
+            "searches not capped at level {level}: {caps:?}"
         );
     }
 

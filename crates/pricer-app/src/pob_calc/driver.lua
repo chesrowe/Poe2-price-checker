@@ -6029,8 +6029,15 @@ function ops.optimize(req)
 		trade_listings[name] = false
 		local status = type(req.trade_status) == "string" and req.trade_status ~= "" and req.trade_status
 			or "securable"
+		-- Only what the character can wear now (PoB's Trader's "Max Level"),
+		-- as the uniques and crafted rares are held to: Ches's long search on
+		-- v0.1.149 bought rares needing level 52-76 for his level 50
+		-- character, so every score stood on gear he couldn't equip. "Items
+		-- above my level" (higher_level) lifts it, as it does for uniques.
+		local level_cap = not allow_higher and character or nil
 		local ok, query = pcall(weighted_query, b, slot, {
 			status = status, weights = long_fns.trade_weights(), corrupted = true, augments = "Copy Current",
+			max_level = level_cap,
 		})
 		if not ok then
 			notes[#notes + 1] = string.format("%s: Path of Building made no trade search (%s).", name, tostring(query))
@@ -6073,7 +6080,12 @@ function ops.optimize(req)
 			-- The search is of the worn item's kind (PoB's Trader's); a
 			-- slot locked to other kinds (slot_kinds) leaves those out.
 			-- (No kinds set: kind_ok holds, the search being of the kind worn.)
-			if made and item and item.base and itemsTab:IsItemValidForSlot(item, name)
+			-- The site's level filter reads the listing as it is; the
+			-- listing as PoB reads it is checked too (a requirement the
+			-- site's filter misses, say a socketed rune's own).
+			local wearable = not level_cap or not (item and item.requirements)
+				or (tonumber(item.requirements.level) or 0) <= level_cap
+			if made and item and item.base and wearable and itemsTab:IsItemValidForSlot(item, name)
 				and kind_ok(name, nil, item.base) then
 				-- "Copy Current": the worn item's anoint and augments go on
 				-- the listing, as the Trader (and PoB's own) does by default.
@@ -6094,6 +6106,12 @@ function ops.optimize(req)
 							local extra = copied_cost(item, copied)
 							local fits = most <= 0
 								or (extra ~= nil and listed ~= nil and listed + extra <= most)
+							-- A copied rune can raise the item's requirement
+							-- past what the character can wear: then bare.
+							if fits and level_cap and copied.requirements
+								and (tonumber(copied.requirements.level) or 0) > level_cap then
+								fits = false
+							end
 							if fits then
 								item = copied
 								if listed and extra then price = listed + extra end
