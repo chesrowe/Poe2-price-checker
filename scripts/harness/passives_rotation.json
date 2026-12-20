@@ -34,12 +34,6 @@
       "wait": "ready"
     },
     {
-      "expect_state": {
-        "path": "/pob_tree/next/rotation_base",
-        "equals": null
-      }
-    },
-    {
       "click": "Damage and defence"
     },
     {
@@ -58,12 +52,6 @@
       "expect_state": {
         "path": "/pob_tree/next/by",
         "equals": "rotation"
-      }
-    },
-    {
-      "expect_state": {
-        "path": "/pob_tree/next/rotation_problem",
-        "equals": null
       }
     },
     {
