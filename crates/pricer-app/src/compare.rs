@@ -93,6 +93,9 @@ pub struct VariantSpec {
     pub wait: bool,
     #[serde(default)]
     pub pack: Option<u32>,
+    /// As `rotation --layout`.
+    #[serde(default)]
+    pub layout: Option<String>,
     #[serde(default)]
     pub no_triggers: bool,
     /// A number, or `"all"`.
@@ -110,6 +113,7 @@ impl VariantSpec {
             filler_unpoisoned: self.filler_unpoisoned.clone(),
             wait: self.wait,
             pack: self.pack,
+            layout: self.layout.clone(),
             no_triggers: self.no_triggers,
             serpent_targets: self.serpent_targets.as_ref().map(|v| match v {
                 Value::String(s) => s.clone(),
@@ -147,6 +151,7 @@ pub fn parse_variant_arg(arg: &str) -> Result<VariantSpec> {
             filler_unpoisoned: None,
             wait: false,
             pack: None,
+            layout: None,
             no_triggers: false,
             serpent_targets: None,
             kills: None,
@@ -354,6 +359,7 @@ pub fn run(req: Request) -> Result<ExitCode> {
         filler_unpoisoned: None,
         wait: false,
         pack: None,
+        layout: None,
         no_triggers: false,
         serpent_targets: None,
         kills: None,

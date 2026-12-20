@@ -87,7 +87,7 @@ impl Mechanic for Recently {
     }
 
     fn landed(&mut self, _play: &mut Play<'_>, u: &Use<'_>, landing: &Landing) {
-        if landing.reach > 0 && landing.main_chance > 1e-9 {
+        if landing.main_chance > 1e-9 {
             self.ailments_landed.push((u.now, landing.main_chance));
         }
         // Only the last 8 seconds' uses count (a long play-out would keep

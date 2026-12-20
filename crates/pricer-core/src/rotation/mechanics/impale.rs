@@ -9,7 +9,7 @@ use super::*;
 pub(super) struct Impale;
 
 impl Mechanic for Impale {
-    /// A use on the first `landing.reach` enemies: it leaves its Impales
+    /// A use on `landing.targets`: it leaves its Impales
     /// on each, or, an attack hit that can't Impale, Extracts one from
     /// each (or [`StepNumbers::extracts`], when lines add more: "Hits that
     /// can inflict Impale cannot Extract it"). One hit a use: a dual
@@ -19,23 +19,22 @@ impl Mechanic for Impale {
     /// damage: it is added to the Extracting hit. A Spectral one explodes
     /// for 60% of it on that enemy and every other one in reach of 1.5 m;
     /// on a Poisoned enemy every Extraction erupts for 20% the same way.
-    /// The pack is taken as standing within those 1.5 m, as for the
-    /// serpent. The stored damage is "unscalable" and counted as it is:
+    /// The stored damage is "unscalable" and counted as it is:
     /// the enemy's armour and resistances aren't taken off.
     fn landed(&mut self, play: &mut Play<'_>, u: &Use<'_>, landing: &Landing) {
-        let (n, now, reach) = (u.numbers, u.now, landing.reach);
+        let (n, now) = (u.numbers, u.now);
         if let Some(imp) = &n.impales {
-            for e in &mut play.enemies[..reach] {
-                e.impale(imp, u.step);
+            for &k in &landing.targets {
+                play.enemies[k].impale(imp, u.step);
             }
             return;
         }
         if !n.attack_hit {
             return;
         }
-        let pack = play.enemies.len();
-        for k in 0..reach {
+        for &k in &landing.targets {
             let poisoned = play.enemies[k].poisoned(now);
+            let around = play.enemies[k].at;
             for got in play.enemies[k].extract(n.extracts.unwrap_or(1.0)) {
                 let own = got.magnitude * got.weight;
                 let mut splash = 0.0;
@@ -45,20 +44,31 @@ impl Mechanic for Impale {
                 if poisoned {
                     splash += POISON_ERUPTION * own;
                 }
+                // Those the splash reaches: every enemy within 1.5 m of
+                // the one Extracted from (it too). On a stacked pack, the
+                // whole pack, as before the grid.
+                let splashed = if splash > 0.0 {
+                    play.within(around, IMPALE_SPLASH_METRES)
+                } else {
+                    Vec::new()
+                };
                 // The main target takes its own Impale's damage when it is
-                // the one Extracted from, and every splash.
-                let main = if k == 0 { own } else { 0.0 } + splash;
+                // the one Extracted from, and the splash when in reach.
+                let main = if k == 0 { own } else { 0.0 }
+                    + if splashed.contains(&0) { splash } else { 0.0 };
                 play.hits[got.source] += main;
-                play.pack_hits[got.source] += own + splash * pack as f64;
+                play.pack_hits[got.source] += own + splash * splashed.len() as f64;
                 // When the enemies die: the one Extracted from takes its
-                // own, every one the splash.
+                // own, every one in reach the splash.
                 play.enemies[k].take_hit(own, now);
-                if splash > 0.0 {
-                    for e in &mut play.enemies {
-                        e.take_hit(splash, now);
-                    }
+                for j in splashed {
+                    play.enemies[j].take_hit(splash, now);
                 }
             }
         }
     }
 }
+
+/// A Spectral Impale's explosion and an Extraction's eruption on a
+/// Poisoned enemy reach "all other targets within 1.5 metres".
+const IMPALE_SPLASH_METRES: f64 = 1.5;

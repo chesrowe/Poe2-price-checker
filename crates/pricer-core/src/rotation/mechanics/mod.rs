@@ -49,6 +49,7 @@ mod darkness;
 mod empowered;
 mod gas_cloud;
 mod glory;
+mod herald;
 mod impale;
 mod on_hit;
 mod plague;
@@ -56,6 +57,7 @@ mod recently;
 mod serpent;
 mod traps;
 mod weapon_swap;
+mod whispers;
 
 /// A step a mechanic wants used now, by itself (a triggered skill): its
 /// number among the played steps, and how many times. `order` is where
@@ -92,10 +94,11 @@ pub(super) struct Use<'n> {
 }
 
 /// What a use's hit and ailments reached.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(super) struct Landing {
-    /// How many enemies, the main target first.
-    pub(super) reach: usize,
+    /// The enemies, by their place in the pack, the main target (0) first
+    /// when it was reached.
+    pub(super) targets: Vec<usize>,
     /// The chance it landed an ailment on the main target.
     pub(super) main_chance: f64,
 }
@@ -118,8 +121,10 @@ pub(super) trait Mechanic {
     /// The use's settings, once every condition is on them: a mechanic
     /// may change them (Darkness: Dark Torture's ambush, the Darkness
     /// expended).
-    /// `on` is every condition on for it (those [`Mechanic::conditions`]
-    /// added too), whatever the step's own settings say of them.
+    /// `lately` is what [`Mechanic::conditions`] put on for it (a crit
+    /// recently...), whatever the step's own settings say of them. (Only
+    /// those, not what earlier steps left: they are in `settings`, and
+    /// copying them for every use cost the play-out a tenth of its time.)
     fn settings(
         &mut self,
         _play: &Play<'_>,
@@ -162,6 +167,10 @@ pub(super) trait Mechanic {
     fn released(&mut self, _play: &Play<'_>) -> Vec<usize> {
         Vec::new()
     }
+
+    /// Time has passed up to `until` and the enemies' ailments have
+    /// ticked (the deaths they caused not yet resolved).
+    fn passed(&mut self, _play: &mut Play<'_>, _until: f64) {}
 
     /// An enemy has died (it is already off the pack).
     fn died(&mut self, _play: &mut Play<'_>, _dead: &Target, _now: f64) {}
@@ -230,6 +239,16 @@ pub(super) fn build(
     }
     if let Some(p) = plague::Plague::new(steps, numbers, triggered) {
         list.push(Box::new(p));
+    }
+    // After Plague Burst: the burst lands on the others first, then the
+    // dead enemy's poisons spread to them (the order of two things the
+    // game does at one death isn't known; the burst can't poison, so it
+    // changes nothing but which kills which first).
+    if let Some(h) = herald::Herald::new(numbers) {
+        list.push(Box::new(h));
+    }
+    if let Some(w) = whispers::Whispers::new(steps) {
+        list.push(Box::new(w));
     }
     list
 }

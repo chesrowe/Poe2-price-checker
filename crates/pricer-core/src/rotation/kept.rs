@@ -166,6 +166,11 @@ pub struct Rotation {
     /// Enemies in the pack (0 or 1: one target).
     #[serde(skip_serializing_if = "is_le_one")]
     pub pack: u32,
+    /// Where the pack's enemies stand ([`crate::pack_layout`]); none: the
+    /// `pack` enemies on one spot, as every rotation was before the grid
+    /// (2026-12-20). Set, it decides the pack's size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
     /// Leave out the skills the steps trigger by themselves (Virulent
     /// Burst, Impaling Blade, Cloud of Vipers: [`trigger_of`]).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -230,7 +235,17 @@ impl Rotation {
 
     /// Enemies in the pack, at least 1.
     pub fn pack(&self) -> u32 {
-        self.pack.clamp(1, PACK_MAX)
+        match self.layout {
+            Some(l) => (l.count() as u32).clamp(1, PACK_MAX),
+            None => self.pack.clamp(1, PACK_MAX),
+        }
+    }
+
+    /// Where the enemies stand: the layout picked, or for a rotation
+    /// without one (kept before the grid, or set by pack size alone) its
+    /// pack on one spot, so its numbers stay as they were.
+    pub fn layout(&self) -> Layout {
+        self.layout.unwrap_or_else(|| Layout::from_pack(self.pack))
     }
 
     /// The step used while another waits for its cooldown, as its own

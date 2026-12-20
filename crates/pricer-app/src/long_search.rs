@@ -1040,6 +1040,7 @@ mod tests {
             find_passive: None,
             rotation: None,
             pack: None,
+            layout: None,
             ask_file: None,
             json: false,
         };

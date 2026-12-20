@@ -1078,8 +1078,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] (Harness, `rotation`) On the fixture build: steps added from the
       build's skills, the rotation worked out (a cycle, rows per step),
       "+" uses a step twice in a row, a condition left for the next step,
-      a pack of 3 with a step reaching the whole pack, Remove drops a
-      step. Needs PoB.
+      the enemies standing in a tight clump (6 enemies, the grid picture,
+      Spacing, each step's reach), Remove drops a step. Needs PoB.
 - [ ] (Harness, `rotation_named`) Several rotations for one build: New
       rotation makes an empty "Rotation 2", it's renamed, the first is
       picked back with its steps, Delete rotation drops the other.
@@ -1124,6 +1124,22 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       life; that the burst reaches the whole pack around it; and how much
       it deals against a normal monster (its hit at 20% of the enemy's
       life is worked out by PoB, armour included).
+- [ ] Pack layout (2026-12-20): in the Skill rotation window, "Where the
+      enemies stand" offers Boss alone, Tight clump, Loose pack, Line and
+      Boss + adds; the picture shows 1 m squares, you in blue, the enemies,
+      the main target ringed and the area picked under "Show the area
+      of:"; Spacing stretches the pack and fewer enemies are reached; a
+      rotation saved before the grid shows "N enemies on one spot" with
+      the same numbers as before. On your own character, check that each
+      step's radius (hover the pack DPS) matches Path of Building's "Area
+      of Effect radius" for that skill, and that more area reaches more of
+      a loose pack. Not yet checked against the game: whether Pestilent
+      Volley's cloud spreads poison to enemies it reaches as it grows;
+      Herald of Plague's spread range (Path of Building's 1.5 m, whether
+      area modifiers grow it) and which poisons it copies (taken as every
+      poison on the dying enemy); Whispers of the Damned's share of each
+      linked enemy's poison damage (25%, 10% less per linked enemy, at
+      most 50% less) and its empowerment, which isn't modelled.
 - [ ] Trap swap (2026-12-19): with a trap in weapon set 2 and a Poison Trap
       socketed for set 2 (`pob-edit` `{"kind":"group","group":N,
       "weapon_sets":[2]}`), a rotation Shroud, Poison Trap (or Shrapnel

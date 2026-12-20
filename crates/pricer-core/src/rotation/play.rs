@@ -57,6 +57,8 @@ pub(super) struct Play<'a> {
     pub(super) pack_hits: Vec<f64>,
     pub(super) uses: Vec<u32>,
     pub(super) poisoned_uses: Vec<u32>,
+    /// The enemies each step's uses reached, summed over the play-out.
+    pub(super) reached: Vec<f64>,
     /// When each of a skill's stored uses is up (one for most skills):
     /// the skill is ready when the soonest is.
     pub(super) ready: BTreeMap<String, Vec<f64>>,
@@ -79,8 +81,15 @@ pub(super) struct Play<'a> {
     /// The enemies' life when they die ([`Rotation::kills`]); none: they
     /// never do.
     pub(super) life: Option<f64>,
-    /// Enemies in a fresh pack.
-    pub(super) pack_size: usize,
+    /// Where a fresh pack's enemies stand ([`Rotation::layout`]), the
+    /// player at [`pack_layout::PLAYER`].
+    pub(super) spots: Vec<Point>,
+    /// The enemies stand on a real layout: a step reaches those within its
+    /// area. Not on a stacked pack (a rotation kept before the grid), which
+    /// reaches enemies by count as before ([`Play::targets`]).
+    pub(super) grid: bool,
+    /// The next enemy's [`Target::id`].
+    pub(super) next_id: u64,
     /// What the enemies that died had taken from their ailments (by step;
     /// the main targets' by step and by ailment), kept for the totals
     /// once they're off the pack.
@@ -108,10 +117,24 @@ impl Play<'_> {
         out
     }
 
+    /// [`Play::hook`] for a hook that answers nothing: no list made (the
+    /// play-out calls hooks several times a use, and the optimizer plays
+    /// a rotation out for every build it tries).
+    fn each(&mut self, mut f: impl FnMut(&mut dyn Mechanic, &mut Self)) {
+        let mut mechanics = std::mem::take(&mut self.mechanics);
+        for m in mechanics.iter_mut() {
+            f(m.as_mut(), self);
+        }
+        self.mechanics = mechanics;
+    }
+
     /// Uses the steps the mechanics asked for, in the order of the
     /// rotation's list of triggered steps (a stable sort: two of one
     /// trigger stay in the order asked).
     fn fire(&mut self, fires: Vec<Vec<Fire>>) {
+        if fires.iter().all(Vec::is_empty) {
+            return;
+        }
         let mut all: Vec<Fire> = fires.into_iter().flatten().collect();
         all.sort_by_key(|f| f.order);
         for f in all {
@@ -212,23 +235,86 @@ impl Play<'_> {
         for e in &mut self.enemies {
             e.pass(at, until);
         }
+        self.each(|m, play| m.passed(play, until));
         self.resolve_deaths(until);
     }
 
     /// A fresh enemy, at full life with nothing on it (and what the
     /// mechanics put on a new one: the share of poison that builds
     /// Plague).
-    pub(super) fn new_target(&self) -> Target {
+    pub(super) fn new_target(&mut self, at: Point) -> Target {
         let mut t = Target {
             by_step: vec![0.0; self.steps.len()],
             main_base: vec![0.0; self.steps.len()],
             life: self.life,
+            at,
+            id: self.next_id,
             ..Target::default()
         };
+        self.next_id += 1;
         for m in &self.mechanics {
             m.fresh(&mut t);
         }
         t
+    }
+
+    /// A fresh pack, standing on the layout's spots.
+    pub(super) fn fresh_pack(&mut self) -> Vec<Target> {
+        let spots = self.spots.clone();
+        spots.into_iter().map(|at| self.new_target(at)).collect()
+    }
+
+    /// The enemies within `radius` metres of `centre`, by their place in
+    /// the pack, nearest first; the dead left out.
+    pub(super) fn within(&self, centre: Point, radius: f64) -> Vec<usize> {
+        let at: Vec<Point> = self.enemies.iter().map(|e| e.at).collect();
+        pack_layout::within(&at, centre, radius)
+            .into_iter()
+            .filter(|&k| self.enemies[k].died.is_none())
+            .collect()
+    }
+
+    /// The enemies a use of step `i` (numbers `n`) reaches, by their place
+    /// in the pack, the main target first.
+    ///
+    /// On a layout ([`Play::grid`]): those within the skill's radius (PoB's,
+    /// [`StepNumbers::radius`]) of the main target, which every step is
+    /// aimed at (a strike, the burst it sets off, a trap thrown at it,
+    /// Pestilent Volley's knives lodged in it). A skill without an area
+    /// reaches its count ([`Step::targets`]: 1 the main target, 0 the
+    /// whole pack, N the main target and those nearest it).
+    ///
+    /// On a stacked pack, by count as before the grid: the first
+    /// [`Step::targets`] (a trap the whole pack unless the step says).
+    pub(super) fn targets(&self, i: usize, n: &StepNumbers) -> Vec<usize> {
+        let step = &self.steps[i];
+        if !self.grid {
+            let reach = if n.trap && step.targets == 1 {
+                self.enemies.len()
+            } else {
+                self.reach(step.targets)
+            };
+            return (0..reach).collect();
+        }
+        let Some(main) = self.enemies.first() else {
+            return Vec::new();
+        };
+        if let Some(r) = n.radius.filter(|r| r.is_finite() && *r > 0.0) {
+            let mut got = self.within(main.at, r);
+            // The main target first, even with another enemy on its very
+            // spot (both at distance 0).
+            if let Some(p) = got.iter().position(|&k| k == 0) {
+                got.remove(p);
+                got.insert(0, 0);
+            }
+            return got;
+        }
+        let count = self.reach(step.targets);
+        let mut got = self.within(main.at, f64::INFINITY);
+        got.retain(|&k| k != 0);
+        got.insert(0, 0);
+        got.truncate(count);
+        got
     }
 
     /// The enemies that have died go off the pack, each one's death told
@@ -261,6 +347,13 @@ impl Play<'_> {
                     let b = dead.main_kinds_base.get(kind).copied().unwrap_or(0.0);
                     *self.dead_main_kinds.entry(kind.clone()).or_insert(0.0) += d - b;
                 }
+                // The next main target is the enemy nearest the player
+                // (on a stacked pack all are as near, and the first stays
+                // first, as before the grid).
+                let at: Vec<Point> = self.enemies.iter().map(|e| e.at).collect();
+                if let Some(j) = pack_layout::main_target(&at, |j| self.enemies[j].died.is_none()) {
+                    self.enemies.swap(0, j);
+                }
                 // The next enemy is the main target from now: what it
                 // took before counts only for the pack.
                 if let Some(next) = self.enemies.first_mut() {
@@ -268,10 +361,10 @@ impl Play<'_> {
                     next.main_kinds_base = next.by_kind.clone();
                 }
             }
-            self.hook(|m, play| m.died(play, &dead, now));
+            self.each(|m, play| m.died(play, &dead, now));
         }
         if self.enemies.is_empty() {
-            self.enemies = (0..self.pack_size).map(|_| self.new_target()).collect();
+            self.enemies = self.fresh_pack();
         }
     }
 
@@ -299,7 +392,8 @@ impl Play<'_> {
         // triggered step is used with whatever is in hand). That time
         // passes like a use's, the enemies' ailments ticking on.
         if !step.free {
-            let t: f64 = self.hook(|m, play| m.before_use(play, i)).into_iter().sum();
+            let mut t = 0.0;
+            self.each(|m, play| t += m.before_use(play, i));
             if t > 0.0 {
                 let now = self.now;
                 self.pass(now, now + t);
@@ -320,7 +414,8 @@ impl Play<'_> {
         self.uses[i] += 1;
         // A mechanic may hold the use back to land later (a trap thrown
         // in Stealth goes off when Stealth ends).
-        let held = self.hook(|m, play| m.holds(play, i, n)).contains(&true);
+        let mut held = false;
+        self.each(|m, play| held |= m.holds(play, i, n));
         let mut u = Use {
             step: i,
             numbers: n,
@@ -337,7 +432,7 @@ impl Play<'_> {
         if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
             self.spend_use(step, n, cd, now);
         }
-        self.hook(|m, play| m.used(play, &u));
+        self.each(|m, play| m.used(play, &u));
         let t = use_time(n, step);
         self.after_use(step, now, n.keeps_stealth);
         if !held {
@@ -346,7 +441,9 @@ impl Play<'_> {
         }
         // Uses held back that land now (this use ended Stealth: the traps
         // thrown in it go off, after its own hit).
-        for j in self.hook(|m, play| m.released(play)).concat() {
+        let mut released = Vec::new();
+        self.each(|m, play| released.extend(m.released(play)));
+        for j in released {
             self.set_off(j);
         }
         self.pass(now, now + t);
@@ -368,9 +465,7 @@ impl Play<'_> {
         let mut on = self.active();
         on.extend(lately.iter().copied());
         let mut settings = step.settings_with(&on, poisoned);
-        let on: Vec<String> = on.into_iter().map(str::to_owned).collect();
-        let on: Vec<&str> = on.iter().map(String::as_str).collect();
-        self.hook(|m, play| m.settings(play, i, now, &on, &mut settings));
+        self.each(|m, play| m.settings(play, i, now, &lately, &mut settings));
         if self.numbers[i].under(&settings).is_none()
             && !self
                 .missing
@@ -391,26 +486,33 @@ impl Play<'_> {
         let (i, n, now) = (u.step, u.numbers, u.now);
         let step = &self.steps[i];
         // A trap goes off in an area (Shrapnel Trap's shards 1.8 m, Poison
-        // Trap's cloud 1.6 m and growing): the whole pack, unless the step
-        // says how many it reaches (targets=N above one).
-        let reach = if n.trap && step.targets == 1 {
-            self.enemies.len()
-        } else {
-            self.reach(step.targets)
-        };
+        // Trap's cloud 1.6 m and growing), as every skill with an area
+        // does: see Play::targets.
+        let first = self.targets(i, n);
+        let ids: Vec<u64> = first.iter().map(|&k| self.enemies[k].id).collect();
         let hit = n.hit.unwrap_or(0.0).max(0.0);
         self.hits[i] += hit;
-        self.pack_hits[i] += hit * reach as f64;
+        self.pack_hits[i] += hit * first.len() as f64;
+        self.reached[i] += first.len() as f64;
         let fires = self.hook(|m, play| m.hit(play, u));
         self.fire(fires);
         // A burst may have killed some of the pack (when enemies die):
-        // what's left is what this use reaches.
-        let reach = reach.min(self.enemies.len());
+        // what's left is what this use reaches. On a layout, the same
+        // enemies as before, where they now are in the pack; on a stacked
+        // pack, the first as many as are left, as before the grid.
+        let targets: Vec<usize> = if self.grid {
+            ids.iter()
+                .filter_map(|id| self.enemies.iter().position(|e| e.id == *id))
+                .collect()
+        } else {
+            (0..first.len().min(self.enemies.len())).collect()
+        };
         // The Necrotic Poison damage this use turned on the main target
         // (the one it stabs): what lures Viper's Bite's serpent.
         let mut turned = 0.0;
         let mut main_chance = 0.0;
-        for (k, e) in self.enemies[..reach].iter_mut().enumerate() {
+        for &k in &targets {
+            let e = &mut self.enemies[k];
             // An enemy that died earlier in this use (its own hit, a
             // burst) takes nothing more.
             if e.died.is_some() {
@@ -428,8 +530,11 @@ impl Play<'_> {
                 }
             }
         }
-        let landing = Landing { reach, main_chance };
-        self.hook(|m, play| m.landed(play, u, &landing));
+        let landing = Landing {
+            targets,
+            main_chance,
+        };
+        self.each(|m, play| m.landed(play, u, &landing));
         turned
     }
 
@@ -503,7 +608,7 @@ impl Play<'_> {
         // step is left out this time, as a player can't use it, and the
         // rotation goes on.
         if self.held_back(i) {
-            self.hook(|m, play| {
+            self.each(|m, play| {
                 if m.holds_back(play, i) {
                     m.left_out(i);
                 }
@@ -669,10 +774,22 @@ pub fn simulate_fillers(
         cycle,
         filler,
         filler_unpoisoned,
-        pack,
+        Layout::from_pack(pack),
         triggered,
         None,
     )
+}
+
+/// [`simulate`] with the enemies standing on `layout` instead of a pack
+/// on one spot.
+pub fn simulate_on(
+    steps: &[Step],
+    numbers: &[StepAnswer],
+    cycle: usize,
+    filler: Option<usize>,
+    layout: Layout,
+) -> Result<RotationResult, String> {
+    simulate_all(steps, numbers, cycle, filler, None, layout, &[], None)
 }
 
 /// `rotation` played out ([`Rotation::played_with`] gives `played`) with
@@ -703,7 +820,7 @@ pub fn simulate_rotation(
         rotation.steps.len(),
         played.filler,
         played.filler_unpoisoned,
-        rotation.pack(),
+        rotation.layout(),
         &played.triggered,
         life,
     )
@@ -717,7 +834,7 @@ pub(super) fn simulate_all(
     cycle: usize,
     filler: Option<usize>,
     filler_unpoisoned: Option<usize>,
-    pack: u32,
+    layout: Layout,
     triggered: &[Triggered],
     life: Option<f64>,
 ) -> Result<RotationResult, String> {
@@ -727,7 +844,7 @@ pub(super) fn simulate_all(
         .cloned()
         .collect();
     let triggered = triggered.as_slice();
-    let pack = pack.clamp(1, PACK_MAX) as usize;
+    let pack = layout.count().clamp(1, PACK_MAX as usize);
     let cycle = cycle.min(steps.len());
     if cycle == 0 {
         return Err("the rotation has no steps".into());
@@ -765,6 +882,9 @@ pub(super) fn simulate_all(
         .find(|t| t.kind == TriggerKind::OnDeath)
         .map(|t| t.step);
     let life = life.filter(|l| l.is_finite() && *l > 0.0);
+    // A real layout: steps reach by their areas. Not a pack on one spot
+    // (reached by count, as before the grid), nor one enemy.
+    let grid = !matches!(layout.preset, Preset::Stacked { .. }) && layout.count() > 1;
     let mut play = Play {
         steps,
         numbers,
@@ -773,6 +893,7 @@ pub(super) fn simulate_all(
         pack_hits: vec![0.0; steps.len()],
         uses: vec![0; steps.len()],
         poisoned_uses: vec![0; steps.len()],
+        reached: vec![0.0; steps.len()],
         ready: BTreeMap::new(),
         now: 0.0,
         waited: 0.0,
@@ -784,14 +905,16 @@ pub(super) fn simulate_all(
         later: Vec::new(),
         filler_unpoisoned,
         life,
-        pack_size: pack,
+        spots: layout.enemies(),
+        grid,
+        next_id: 0,
         dead_by_step: vec![0.0; steps.len()],
         dead_main_by_step: vec![0.0; steps.len()],
         dead_main_kinds: BTreeMap::new(),
         killed: 0,
         mechanics: mechanics::build(steps, numbers, triggered),
     };
-    play.enemies = (0..pack).map(|_| play.new_target()).collect();
+    play.enemies = play.fresh_pack();
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
     let mut cycle_starts = vec![0.0];
@@ -866,6 +989,7 @@ pub(super) fn simulate_all(
     let measured = (cycles - from) as f64;
     let mut result = RotationResult {
         pack: pack as u32,
+        layout: grid.then_some(layout),
         cycle_seconds: span / measured,
         waiting: (w1 - w0) / measured,
         first_cycle_dps: first_cycle_damage / cycle_starts[1].max(1e-9),
@@ -925,6 +1049,8 @@ pub(super) fn simulate_all(
             uses_per_cycle: (u1[i] - u0[i]) as f64 / measured,
             pack_dps: (ph1[i] - ph0[i] + pa1[i] - pa0[i]) / span,
             conditions,
+            reached: play.reached[i] / play.uses[i].max(1) as f64,
+            radius: most.radius,
         };
         result.hit_dps += r.hit_dps;
         result.pack_dps += r.pack_dps;
@@ -989,7 +1115,7 @@ pub(super) fn step_key(step: &Step) -> String {
 
 /// Each step's skill used alone, over and over: its damage per second as
 /// the same timeline has it, to set beside the rotation's.
-pub fn alone(steps: &[Step], numbers: &[StepAnswer], pack: u32) -> Vec<(String, f64, f64)> {
+pub fn alone(steps: &[Step], numbers: &[StepAnswer], layout: Layout) -> Vec<(String, f64, f64)> {
     let mut out: Vec<(String, f64, f64)> = Vec::new();
     for (step, answer) in steps.iter().zip(numbers) {
         if step.free || out.iter().any(|(s, _, _)| *s == step.skill) {
@@ -1005,12 +1131,12 @@ pub fn alone(steps: &[Step], numbers: &[StepAnswer], pack: u32) -> Vec<(String, 
             effects: Vec::new(),
             ..step.clone()
         };
-        if let Ok(r) = simulate(
+        if let Ok(r) = simulate_on(
             std::slice::from_ref(&one),
             std::slice::from_ref(answer),
             1,
             None,
-            pack,
+            layout,
         ) {
             out.push((step.skill.clone(), r.dps, r.pack_dps));
         }

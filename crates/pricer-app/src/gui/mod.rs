@@ -27,6 +27,7 @@ mod loot_filter;
 mod market;
 mod menu;
 mod optimizer;
+mod pack_grid;
 mod panel;
 mod pob_config;
 mod preview;

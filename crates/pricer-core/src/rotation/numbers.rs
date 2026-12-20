@@ -263,6 +263,25 @@ pub struct StepNumbers {
     /// same on every step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enemy_life: Option<f64>,
+    /// The radius of the skill's area in metres, as PoB works it out
+    /// (`AreaOfEffectRadiusMetres`: the game's units / 10, after the
+    /// build's area modifiers, and under this variant's settings:
+    /// Pestilent Volley's is 1 m wider on a Poisoned target). None for a
+    /// skill without an area (a strike that hits only its target). On a
+    /// pack layout ([`crate::pack_layout`]) the step reaches the enemies
+    /// within it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    /// Herald of Plague's reach in metres: "killing a Poisoned enemy
+    /// spreads its Poison to other nearby enemies" (PoB's
+    /// `PoisonProlifRange`, which PoB itself never uses). The build's, the
+    /// same on every step; none without the Herald.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poison_spread_on_kill: Option<f64>,
+    /// The skill's own effect duration in seconds (PoB's `Duration`):
+    /// how long Whispers of the Damned links the enemies it reaches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
 }
 
 /// Bursting Plague on a skill, as PoB's gem data has it (the plague

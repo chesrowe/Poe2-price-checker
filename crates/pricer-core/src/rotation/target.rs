@@ -68,6 +68,12 @@ pub(super) struct Target {
     /// main target counts as the main target's ([`Play::mark`]).
     pub(super) main_base: Vec<f64>,
     pub(super) main_kinds_base: BTreeMap<String, f64>,
+    /// Where it stands, in metres ([`crate::pack_layout`]).
+    pub(super) at: Point,
+    /// Which enemy it is, over the whole play-out: a use's targets are
+    /// kept by this while what it sets off (an Empowered burst) may kill
+    /// some, moving the rest along the pack.
+    pub(super) id: u64,
 }
 
 pub(super) fn kind_name(i: &Instance) -> String {

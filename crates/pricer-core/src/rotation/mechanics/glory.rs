@@ -59,7 +59,7 @@ impl Glory {
 }
 
 impl Mechanic for Glory {
-    /// A use (reaching `landing.reach` enemies): its own skill spends its
+    /// A use (reaching `landing.targets`): its own skill spends its
     /// Glory, then what the use does feeds every Glory skill (its own
     /// too: Meginord's Pride builds from the supported skill's own hits).
     /// A pool never goes past what its skill needs (the game's maximum
@@ -83,7 +83,7 @@ impl Mechanic for Glory {
             let g = &self.skills[&key];
             let need = g.needs().unwrap_or(0.0);
             let mut gain = g.gain_from_life(by);
-            for k in 0..landing.reach {
+            for &k in &landing.targets {
                 let power = if k == 0 {
                     by.enemy_power.max(0.0)
                 } else {

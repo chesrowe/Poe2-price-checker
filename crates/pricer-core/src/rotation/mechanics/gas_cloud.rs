@@ -12,19 +12,45 @@ impl Mechanic for GasCloud {
     /// The gas spreads what the main target has before this use's own
     /// ailments land.
     fn hit(&mut self, play: &mut Play<'_>, u: &Use<'_>) -> Vec<Fire> {
-        if let Some(to) = play.steps[u.step].spread {
-            spread(play, u.step, to, u.now);
-        }
+        let Some(to) = play.steps[u.step].spread else {
+            return Vec::new();
+        };
+        let others: Vec<usize> = if play.grid {
+            // On a layout: the enemies inside the cloud, which forms
+            // where the knives lodged, in the main target, as wide as the
+            // knives' explosion (both are the gem's 0.6 m, and 1 m more on
+            // a Poisoned target, with the same area modifiers: PoB's
+            // radius for the step). The cloud grows by 20% of its radius
+            // a second to 80% more (pack_layout::growing_radius), but
+            // whether it spreads again to those it reaches as it grows
+            // isn't known (the gem says the knives "create a Gas Cloud ...
+            // Spreading the strongest Poison"): taken as spreading once,
+            // as it forms. Without a radius from PoB, nobody else.
+            let r = u.numbers.radius.unwrap_or(0.0);
+            let main = play.enemies[0].at;
+            play.within(main, r)
+                .into_iter()
+                .filter(|&k| k != 0)
+                .collect()
+        } else {
+            let others = play.enemies.len() - 1;
+            let to = match to as usize {
+                0 => others,
+                n => n.min(others),
+            };
+            (1..=to).collect()
+        };
+        spread(play, u.step, &others, u.now);
         Vec::new()
     }
 }
 
-/// The main target's strongest regular poison spreads to `to` other
-/// enemies (0: the rest of the pack) as a Necrotic Poison of its own,
+/// The main target's strongest regular poison spreads to the enemies
+/// `others` (by their place in the pack) as a Necrotic Poison of its own,
 /// at full duration; counted to step `source`. As the game's text has
 /// it: a Necrotic Poison doesn't spread, and a target has one Necrotic
 /// Poison from gas clouds at a time (a new one replaces it).
-fn spread(play: &mut Play<'_>, source: usize, to: u32, now: f64) {
+fn spread(play: &mut Play<'_>, source: usize, others: &[usize], now: f64) {
     play.enemies[0].expire(now);
     let Some(strongest) = play.enemies[0]
         .on
@@ -52,12 +78,8 @@ fn spread(play: &mut Play<'_>, source: usize, to: u32, now: f64) {
         .copied()
         .unwrap_or(f64::INFINITY);
     let dps = strongest_of(&strongest, overlap, 1.0, limit);
-    let others = play.enemies.len() - 1;
-    let to = match to as usize {
-        0 => others,
-        n => n.min(others),
-    };
-    for e in &mut play.enemies[1..=to] {
+    for &k in others {
+        let e = &mut play.enemies[k];
         e.expire(now);
         e.on.retain(|i| !i.gas);
         e.on.push(Instance {
