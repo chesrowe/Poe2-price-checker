@@ -35,6 +35,7 @@ fn numbers(use_time: f64, hit: f64, ailments: Vec<AilmentNumbers>) -> StepNumber
         enemy_life: None,
         radius: None,
         poison_spread_on_kill: None,
+        duration: None,
     }
 }
 
@@ -2668,4 +2669,84 @@ fn a_rotation_kept_before_the_grid_stands_its_pack_on_one_spot() {
     let text = serde_json::to_string(&with).unwrap();
     let back: Rotation = serde_json::from_str(&text).unwrap();
     assert_eq!(back.layout(), Layout::of(Preset::LoosePack));
+}
+
+#[test]
+fn herald_of_plague_spreads_a_dying_enemys_poison_to_those_near_it() {
+    // A line 1.5 m apart; A stabs the main target only (no hit) and
+    // poisons it for 100/s over 10 s, unlimited. With the Herald (1.6 m)
+    // each death passes its poisons to the next in line, which then dies
+    // sooner.
+    let run = |herald: Option<f64>| {
+        let mut n = numbers(1.0, 0.0, vec![poison(1.0, 100.0, 10.0, None)]);
+        n.poison_spread_on_kill = herald;
+        simulate_all(
+            &[step("A")],
+            &[one(n)],
+            1,
+            None,
+            None,
+            Layout::of(Preset::Line),
+            &[],
+            Some(1500.0),
+        )
+        .unwrap()
+        .kills
+        .unwrap()
+    };
+    let with = run(Some(1.6));
+    let without = run(None);
+    assert!(
+        with.killed_per_second > without.killed_per_second * 1.2,
+        "{with:?} vs {without:?}"
+    );
+    // Too short a reach for a 1.5 m gap: as without.
+    let short = run(Some(1.0));
+    assert!(close(short.killed_per_second, without.killed_per_second));
+}
+
+#[test]
+fn whispers_of_the_damned_shares_the_poison_on_one_linked_enemy() {
+    // A line of six: W links all six (10 m round you; a 6 s link, 6 s
+    // cooldown); A poisons only the main target. Each other one loses
+    // 25% x (1 - 10% x 6 linked, at most 50% less) = 12.5% of the poison
+    // the main target takes: 62.5% in all.
+    let mut w = numbers(0.5, 0.0, vec![]);
+    w.hit = None;
+    w.cooldown = Some(6.0);
+    w.duration = Some(6.0);
+    w.radius = Some(10.0);
+    let a = numbers(1.0, 0.0, vec![poison(1.0, 100.0, 10.0, None)]);
+    let steps = [step("Whispers of the Damned"), step("A")];
+    let r = simulate_on(
+        &steps,
+        &[one(w.clone()), one(a.clone())],
+        2,
+        Some(1),
+        Layout::of(Preset::Line),
+    )
+    .unwrap();
+    let main_poison: f64 = r.ailment_dps.values().sum();
+    let shared = r.steps[0].pack_dps;
+    assert!(
+        (shared - 0.625 * main_poison).abs() < 0.05 * main_poison,
+        "{shared} vs {main_poison}"
+    );
+    // A shorter reach (4 m round you): the first two of the line only
+    // (2 and 3.5 m off), each losing 25% x 80% of the other's.
+    w.radius = Some(4.0);
+    let r = simulate_on(
+        &steps,
+        &[one(w), one(a)],
+        2,
+        Some(1),
+        Layout::of(Preset::Line),
+    )
+    .unwrap();
+    let main_poison: f64 = r.ailment_dps.values().sum();
+    let shared = r.steps[0].pack_dps;
+    assert!(
+        (shared - 0.2 * main_poison).abs() < 0.05 * main_poison,
+        "{shared} vs {main_poison}"
+    );
 }

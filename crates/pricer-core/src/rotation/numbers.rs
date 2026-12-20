@@ -278,6 +278,10 @@ pub struct StepNumbers {
     /// same on every step; none without the Herald.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poison_spread_on_kill: Option<f64>,
+    /// The skill's own effect duration in seconds (PoB's `Duration`):
+    /// how long Whispers of the Damned links the enemies it reaches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
 }
 
 /// Bursting Plague on a skill, as PoB's gem data has it (the plague

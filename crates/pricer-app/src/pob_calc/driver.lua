@@ -7595,6 +7595,24 @@ rotation_numbers_of = function(env, out)
 	if crit and crit > 0 and facts.hit and facts.hit > 0 then
 		facts.crit_chance = math.min(crit, 100) / 100 * math.min(num(out.HitChance) or 100, 100) / 100
 	end
+	-- The skill's area, in metres: PoB's radius after the build's area
+	-- modifiers (AreaOfEffectRadiusMetres, the game's units / 10). On a
+	-- pack layout the rotation reaches the enemies within it of the main
+	-- target (rotation.rs Play::targets); a skill without an area (a
+	-- strike that hits only its target) has none. Under this variant's
+	-- settings: Pestilent Volley's is 1 m wider on a Poisoned target.
+	local radius = num(out.AreaOfEffectRadiusMetres)
+	if radius and radius > 0 then facts.radius = radius end
+	-- The skill's effect duration: how long Whispers of the Damned links
+	-- the enemies it reaches (rotation.rs mechanics/whispers.rs).
+	local duration = num(out.Duration)
+	if duration and duration > 0 then facts.duration = duration end
+	-- Herald of Plague: "killing a Poisoned enemy spreads its Poison to
+	-- other nearby enemies", PoisonProlifRange on you while it is up
+	-- (15: 1.5 m). PoB never uses the mod; the rotation plays it out on a
+	-- pack whose enemies die. The build's, the same on every step.
+	local prolif = env.player.modDB and env.player.modDB:Sum("BASE", nil, "PoisonProlifRange")
+	if prolif and prolif > 0 then facts.poison_spread_on_kill = prolif / 10 end
 	-- An attack that doesn't break Stealth (Ethereal Knives from Stealth):
 	-- the rotation keeps Shroud's Stealth past it.
 	if skill.skillTypes and skill.skillTypes[SkillType.DoesNotBreakStealth] then facts.keeps_stealth = true end
@@ -8026,6 +8044,9 @@ function ops.rotation(req)
 					got.extracts = set_off.extracts
 					got.crit_chance = set_off.crit_chance
 					got.reinflict = set_off.reinflict
+					-- The trap's area is what it sets off (Poison Trap's
+					-- cloud, Shrapnel Trap's shards), not the throw's.
+					got.radius = set_off.radius
 					got.trap = true
 					got.keeps_stealth = true
 				end

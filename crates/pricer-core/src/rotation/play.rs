@@ -219,6 +219,7 @@ impl Play<'_> {
         for e in &mut self.enemies {
             e.pass(at, until);
         }
+        self.hook(|m, play| m.passed(play, until));
         self.resolve_deaths(until);
     }
 

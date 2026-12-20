@@ -49,6 +49,7 @@ mod darkness;
 mod empowered;
 mod gas_cloud;
 mod glory;
+mod herald;
 mod impale;
 mod on_hit;
 mod plague;
@@ -56,6 +57,7 @@ mod recently;
 mod serpent;
 mod traps;
 mod weapon_swap;
+mod whispers;
 
 /// A step a mechanic wants used now, by itself (a triggered skill): its
 /// number among the played steps, and how many times. `order` is where
@@ -164,6 +166,10 @@ pub(super) trait Mechanic {
         Vec::new()
     }
 
+    /// Time has passed up to `until` and the enemies' ailments have
+    /// ticked (the deaths they caused not yet resolved).
+    fn passed(&mut self, _play: &mut Play<'_>, _until: f64) {}
+
     /// An enemy has died (it is already off the pack).
     fn died(&mut self, _play: &mut Play<'_>, _dead: &Target, _now: f64) {}
 
@@ -231,6 +237,16 @@ pub(super) fn build(
     }
     if let Some(p) = plague::Plague::new(steps, numbers, triggered) {
         list.push(Box::new(p));
+    }
+    // After Plague Burst: the burst lands on the others first, then the
+    // dead enemy's poisons spread to them (the order of two things the
+    // game does at one death isn't known; the burst can't poison, so it
+    // changes nothing but which kills which first).
+    if let Some(h) = herald::Herald::new(numbers) {
+        list.push(Box::new(h));
+    }
+    if let Some(w) = whispers::Whispers::new(steps) {
+        list.push(Box::new(w));
     }
     list
 }
