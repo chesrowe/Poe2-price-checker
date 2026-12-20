@@ -6068,6 +6068,162 @@ mod tests {
         assert_eq!(lethal, 1.0, "Lethal Venom's one regular poison");
     }
 
+    /// Darkness for the skill rotation (the darkness patch, Ches asked
+    /// 2026-12-20): the pool's facts come with each step's numbers (the
+    /// maximum with "+N to Maximum Darkness", Dark Fortune's regeneration,
+    /// Dark Torture's cost, Conceal's gain), and Dark Torture's "30% less effect of
+    /// Darkness" makes an Ambushing hit's 30 Darkness 42% more instead of
+    /// 60%: its rotation numbers fall by 1.42 / 1.6. "Darkness expended by
+    /// the hit" set to 0 leaves no Darkness more damage at all.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_tells_the_rotation_its_darkness() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::rotation::{Settings, StepAsk, StepNumbers};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        // Viper Strike's numbers (with Dark Torture or not) under these
+        // Darkness settings, Ambushing.
+        let run = |torture: bool, expended: &[i64]| -> Vec<StepNumbers> {
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::Equip {
+                    slot: "Weapon 1".into(),
+                    item: dagger.into(),
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Darkness".into(),
+                        enabled: true,
+                        text: "Regenerate 3 Darkness per second\n+5 to Maximum Darkness".into(),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            // Viper Strike in a group of its own (group 0: a new one),
+            // Dark Torture put in that group.
+            calc.edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Viper Strike".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            let b = calc.config(None).unwrap().build;
+            let at = b.skill_named("Viper Strike").expect("Viper Strike");
+            if torture {
+                calc.edit(
+                    &Change::AddGem {
+                        group: at.group,
+                        name: "Dark Torture".into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let variants = expended
+                .iter()
+                .map(|d| {
+                    let mut s = Settings::new();
+                    s.insert("conditionAmbushing".into(), json!(true));
+                    s.insert("darknessExpended".into(), json!(d));
+                    s
+                })
+                .collect();
+            let answer = calc
+                .rotation(
+                    &[StepAsk {
+                        group: at.group,
+                        active: at.active,
+                        part: None,
+                        variants,
+                    }],
+                    None,
+                    None,
+                )
+                .unwrap();
+            // Shroud with Conceal: 10 Darkness on entering Stealth.
+            calc.edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Shroud".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            let b = calc.config(None).unwrap().build;
+            let shroud = b.skill_named("Shroud").expect("Shroud");
+            calc.edit(
+                &Change::AddGem {
+                    group: shroud.group,
+                    name: "Conceal".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            let concealed = calc
+                .rotation(
+                    &[StepAsk {
+                        group: shroud.group,
+                        active: shroud.active,
+                        part: None,
+                        variants: vec![Settings::new()],
+                    }],
+                    None,
+                    None,
+                )
+                .unwrap();
+            let d = concealed.steps[0].variants[0].darkness.clone();
+            assert_eq!(d.map(|d| d.on_stealth), Some(10.0), "Conceal");
+            answer.steps[0].variants.clone()
+        };
+        let plain = run(false, &[0, 30]);
+        let torture = run(true, &[0, 30]);
+        let facts = plain[0]
+            .darkness
+            .clone()
+            .expect("the darkness patch's facts");
+        println!("{facts:?} / {:?}", torture[0].darkness);
+        assert_eq!(facts.max, 35.0);
+        assert_eq!(facts.regen, 3.0);
+        assert_eq!(facts.cost, None);
+        assert_eq!(
+            torture[0].darkness.as_ref().and_then(|d| d.cost),
+            Some(30.0)
+        );
+        let hit = |n: &StepNumbers| n.hit.unwrap_or(0.0);
+        // No Darkness expended: the gem changes nothing.
+        assert!(
+            (hit(&torture[0]) / hit(&plain[0]) - 1.0).abs() < 1e-6,
+            "{} vs {}",
+            hit(&torture[0]),
+            hit(&plain[0])
+        );
+        // 30 expended: 60% more plain, 42% with Dark Torture (before the
+        // enemy's armour, which takes a little more off bigger hits).
+        let more_plain = hit(&plain[1]) / hit(&plain[0]);
+        let more_torture = hit(&torture[1]) / hit(&torture[0]);
+        println!("30 Darkness: x{more_plain:.3} plain, x{more_torture:.3} with Dark Torture");
+        assert!(more_plain > 1.45 && more_plain < 1.61, "{more_plain}");
+        assert!(more_torture > 1.3 && more_torture < 1.43, "{more_torture}");
+        assert!(more_torture < more_plain - 0.1);
+    }
+
     /// The impale patch's lines (PoB gap scan, 2026-12-19: every Impale
     /// line on the tree, coins and jewels was unread). With them, Ethereal
     /// Knives' Impales are 50% stronger and 25 can stay on an enemy, a

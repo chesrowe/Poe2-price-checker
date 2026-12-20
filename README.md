@@ -1020,7 +1020,14 @@ Withered stacks on the enemy (5% increased Damage over Time taken each:
 its duration over how often it Withers, at most 10) while "# of Withered
 Stacks" is empty; a number typed there wins. Grim Bargain: "Skills count as
 consuming X% more Darkness" makes an Ambushing hit's Darkness count that
-much more (its Darkness regeneration after a crit isn't counted). Viper
+much more. The skill rotation keeps your Darkness: you start with none
+and only gain what something gives you (Conceal on a Stealth skill: 10
+on entering Stealth; Dark Fortune: 3 a second; Grim Bargain: 3 a second
+while you've crit recently), and each ambush expends what you have, so
+a build with no Darkness source gets no Darkness damage in the rotation.
+Dark Torture on a melee attack spends 30 Darkness, when you have it, to
+make that use Ambush (its "30% less effect of Darkness" counted); the
+rotation shows how often a step Ambushed and the Darkness it expended. Viper
 Strike and Viper's Bite: the gems' Empowered attack count and the
 serpent's poison threshold are read for the skill rotation (they change
 no number PoB shows). Poison Trap: its gas cloud "Inflicts Necrotic

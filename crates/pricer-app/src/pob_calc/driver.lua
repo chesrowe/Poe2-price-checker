@@ -7558,6 +7558,15 @@ rotation_numbers_of = function(env, out)
 		local ok, g = pcall(glory, env, skill, out)
 		if ok and type(g) == "table" then facts.glory = g end
 	end
+	-- Darkness (patches/darkness.lua): the pool, how it fills, and what
+	-- this skill does with it (Conceal, Dark Torture), for the rotation
+	-- to keep the pool and tell each ambush what it expends. Absent with
+	-- the patch off: PoB's full pool stands.
+	local darkness = patch_fn("darkness", "rotation_facts")
+	if darkness then
+		local ok, d = pcall(darkness, env, skill, out)
+		if ok and type(d) == "table" then facts.darkness = d end
+	end
 	return facts
 end
 local function rotation_numbers(b)
