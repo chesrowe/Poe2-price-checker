@@ -1047,7 +1047,16 @@ Speed from 250, Culling Strike on Unique enemies from 1000); Jagged Edge
 (each shard's added Physical damage to Melee attacks; "# of Jagged Edge
 shards", empty counting the maximum when the build can Impale, else none);
 and Ghost Dance (Energy Shield regeneration of 2% of Evasion a second while
-"Have you been Hit Recently?" is ticked). The Configuration window lists them at the
+"Have you been Hit Recently?" is ticked). Found by a review of every
+unique's lines (2026-12-20), for a Poison Shadow: Atsak's Sight's
+"Ambushing Hits inflict Poison"; Fidelio's Lucky Deflect once Stealth has
+broken (while "Has Stealth broken Recently?" or "Is the hit Ambushing?" is
+ticked); Sorrowshroud's infinite Shades (an empty "Shades you have" counts
+your Shade Limit: 3, plus "+N to Shade Limit"); Killjoy's and Grip of
+Kulemak's doubled Killstreak (an empty "Killstreak" counts 500 with one,
+1000 with both); and the Bloodletting Dagger's (and Viper's Pledge's)
+Corrupted Blood on an Ambushing hit, counted as that much more of the
+hit's damage while Ambushing (it doesn't feed the poison). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
