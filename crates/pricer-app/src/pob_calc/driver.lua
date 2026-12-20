@@ -345,14 +345,27 @@ local function add_config_options(varList)
 	for _, patch in ipairs(patches) do
 		if active(patch) then
 			for _, opt in ipairs(patch.config or {}) do
-				local at = #varList + 1
-				for i, v in ipairs(varList) do
-					if v.var == opt.after then at = i + 1 break end
+				-- PoB has an option of that name itself now (PoB 0.27's
+				-- "# of Jagged Edge Shards:" took the jagged_edge patch's
+				-- `jaggedEdgeShards`): PoB's is the one shown and applied.
+				-- Two controls on one var would both apply it, each with
+				-- its own rules, and the window would show it twice. A
+				-- patch keeping the same var name for the same question
+				-- means a build's saved answer carries over to PoB's.
+				local pobs_own = false
+				for _, v in ipairs(varList) do
+					if opt.var and v.var == opt.var then pobs_own = true break end
 				end
-				local copy = copyTable(opt, true)
-				copy.after = nil
-				copy.poe2Patch = patch.name
-				table.insert(varList, at, copy)
+				if not pobs_own then
+					local at = #varList + 1
+					for i, v in ipairs(varList) do
+						if v.var == opt.after then at = i + 1 break end
+					end
+					local copy = copyTable(opt, true)
+					copy.after = nil
+					copy.poe2Patch = patch.name
+					table.insert(varList, at, copy)
+				end
 			end
 		end
 	end
@@ -2631,6 +2644,20 @@ local function class_start(node, class)
 	return false
 end
 
+-- A quest's reward on the tree. PoB 0.27 moved the campaign's rewards
+-- (Uhtred's Boon "+10 to Spirit", the tattoos...) from its Configuration
+-- tab onto the tree as nodes of their own: `isQuestReward`, and
+-- `isFreeAllocate` (allocated on their own, detached, and not counted by
+-- CountAllocNodes as a point spent). They are the game's to give, not a
+-- place to spend a passive point: offered as one, a quest node looked
+-- like a free +10 Spirit (it costs no point by PoB's count), so Next
+-- passives put it first and the optimizer would take it for nothing.
+-- PoB 0.26 has neither field (its quests were Configuration options):
+-- nothing is a quest reward there, as before.
+local function is_quest_reward(node)
+	return (node.isQuestReward or node.isFreeAllocate) and true or false
+end
+
 function ops.tree(req)
 	local b = build()
 	local spec = b.spec
@@ -2652,6 +2679,7 @@ function ops.tree(req)
 				stats = stats,
 				asc = node.ascendancyName and true or nil,
 				attribute = node.isAttribute and true or nil,
+				quest = is_quest_reward(node) or nil,
 				start = class_start(node, spec.curClassName) or nil,
 			}
 		end
@@ -2688,6 +2716,36 @@ function ops.tree(req)
 	local where = {}
 	for file, names in pairs(tree.spriteCoords or {}) do
 		for name, c in pairs(names) do where[name] = { file, c.x, c.y, c.w, c.h } end
+	end
+	-- PoB 0.27's art: zstd DDS texture arrays (`ddsCoords`), each sprite a
+	-- layer (a number: PoB's layer, from 1, the whole layer) or a part of
+	-- one ({ x, y, w, h, layer }), as Common.lua's applyDDSCoords reads
+	-- them. The sheet is named `<file>#<layer>`, which the app decodes as
+	-- a texture of its own (tree_art.rs). A whole layer's size is in the
+	-- file's name (`skills_64_64_BC1.dds.zst`: 64 by 64).
+	-- The same icon is in `skills_*` and `skills-disabled_*` (PoB's
+	-- greyed look for passives out of reach): the plain ones first, the
+	-- greyed only for a name no other file has.
+	local dds_files = {}
+	for file in pairs(tree.ddsCoords or {}) do dds_files[#dds_files + 1] = file end
+	table.sort(dds_files, function(x, y)
+		local dx, dy = x:find("%-disabled") ~= nil, y:find("%-disabled") ~= nil
+		if dx ~= dy then return dy end
+		return x < y
+	end)
+	for _, file in ipairs(dds_files) do
+		local names = tree.ddsCoords[file]
+		local w, h = file:match("_(%d+)_(%d+)_[^_]+%.dds")
+		w, h = tonumber(w), tonumber(h)
+		for name, c in pairs(names) do
+			if where[name] == nil then
+				if type(c) == "number" and w and h then
+					where[name] = { file .. "#" .. c, 0, 0, w, h }
+				elseif type(c) == "table" and c[5] then
+					where[name] = { file .. "#" .. c[5], c[1], c[2], c[3], c[4] }
+				end
+			end
+		end
 	end
 	local sprites = setmetatable({}, { __jsontype = "object" })
 	local function use(name)
@@ -3135,9 +3193,11 @@ function ops.item_text(req)
 	return { ok = true, text = item:BuildRaw() }
 end
 
--- Anoints. PoB's 1.0 tree has no recipes (its 0.4 and 0.5 trees had them
--- on each notable as `recipe`), so the game's are put on its nodes, by
--- `stringId`, where a node has none: PoB's own anoint code then works.
+-- Anoints. PoB 0.26's 1.0 tree has no recipes (its 0.4 and 0.5 trees had
+-- them on each notable as `recipe`), so the game's are put on its nodes,
+-- by `stringId`, where a node has none: PoB's own anoint code then works.
+-- PoB 0.27 exports the recipes again (its 1.0 tree has 960): there PoB's
+-- own stand, and the game's fill only a node it left without one.
 local anoint_recipes = nil
 local function anoints_known()
 	if anoint_recipes then return anoint_recipes end
@@ -3209,7 +3269,11 @@ function ops.item_anoints(req)
 	return {
 		ok = true,
 		anointable = is_anointable(item),
-		recipes = anoints_known() ~= nil,
+		-- Whether any recipe is known, PoB's tree's own (0.27 on) or the
+		-- game's (read from its files): the Items window says the game's
+		-- files are needed only when neither has one. Asking the game's
+		-- file alone said so on PoB 0.27 even with every recipe there.
+		recipes = #notables > 0 or anoints_known() ~= nil,
 		current = current,
 		notables = notables,
 	}
@@ -3457,7 +3521,7 @@ passives_of = function(b, req)
 	for id, node in pairs(spec.nodes) do
 		local path = node.path
 		if not node.alloc and not granted[id] and PASSIVE_KINDS[node.type] and not node.ascendancyName
-			and not node.isAttribute and node.modKey and node.modKey ~= "" and type(path) == "table"
+			and not node.isAttribute and not is_quest_reward(node) and node.modKey and node.modKey ~= "" and type(path) == "table"
 			and #path > 0 and #path <= depth then
 			considered = considered + 1
 			local set, via = {}, setmetatable({}, { __jsontype = "array" })
@@ -3791,11 +3855,28 @@ end
 -- level are the best guess from what PoB holds, and they match Ches's
 -- in game. It can still be off by a book for a character far under- or
 -- over-levelled for its act; the window's box can be changed by hand.
-local function quest_points_by(level)
+--
+-- PoB 0.27 dropped `data.questRewards` (its quest rewards became tree
+-- nodes) and keeps only Build.lua's `acts`: each act's starting level and
+-- the books' points by then (4 by 16, 8 by 33, 12 by 46... 24 by 65).
+-- Without the list this counted no book at all, so every character
+-- looked 24 points short at the end of the campaign. Where the list is
+-- gone the acts table stands in, coarser (a whole act's books at once)
+-- but PoB's own reckoning, the same one its EstimatePlayerProgress uses.
+local function quest_points_by(level, b)
+	if data.questRewards then
+		local points = 0
+		for _, quest in ipairs(data.questRewards) do
+			if quest.questPoints and (tonumber(quest.AreaLevel) or math.huge) <= level then
+				points = points + quest.questPoints
+			end
+		end
+		return points
+	end
 	local points = 0
-	for _, quest in ipairs(data.questRewards or {}) do
-		if quest.questPoints and (tonumber(quest.AreaLevel) or math.huge) <= level then
-			points = points + quest.questPoints
+	for _, act in ipairs(b and b.acts or {}) do
+		if (tonumber(act.level) or math.huge) <= level then
+			points = math.max(points, tonumber(act.questPoints) or 0)
 		end
 	end
 	return points
@@ -3821,7 +3902,7 @@ local function spare_points(b)
 	end
 	local extra = (b.calcsTab.mainOutput or {}).ExtraPoints or 0
 	local level = tonumber(b.characterLevel) or 1
-	local earned = level - 1 + quest_points_by(level) + extra
+	local earned = level - 1 + quest_points_by(level, b) + extra
 	return math.max(0, earned - (used - shared)), used
 end
 
@@ -3974,7 +4055,7 @@ function ops.optimize(req)
 		local list = setmetatable({}, { __jsontype = "array" })
 		for id, node in pairs(b.spec.nodes) do
 			if PASSIVE_KINDS[node.type] and not node.ascendancyName and not node.isAttribute
-				and node.dn and node.dn ~= "" then
+				and not is_quest_reward(node) and node.dn and node.dn ~= "" then
 				local stats = setmetatable({}, { __jsontype = "array" })
 				for _, line in ipairs(node.sd or {}) do stats[#stats + 1] = line end
 				list[#list + 1] = {
@@ -5355,16 +5436,40 @@ function ops.optimize(req)
 		if temp_items[id] then return edit_origin[id] end
 		return id
 	end
+	-- Whether the build's item `origin` is also worn in a slot other than
+	-- `slot` (as the search started: a slot it changed counts by what it
+	-- held). PoB lets one item sit in two slots: the test build wears its
+	-- crossbow in Weapon 1 and Weapon 1 Swap, both item 13. The search
+	-- tries an edit in one slot (PoB's repSlotName: that slot alone), so
+	-- the other keeps the item as it was; an edit of item 13 played back
+	-- changed both. Found on PoB 0.27 (2026-12-20): set 2's crossbow got
+	-- Greater Tempered Runes in place of Greater Iron Runes, which as an
+	-- edit of item 13 also took set 1's Farrul's and Fenumus' runes out
+	-- (set 1 1,349 as searched, 1,145 put in the plan).
+	local function worn_elsewhere(slot, origin)
+		for other_name, other in pairs(itemsTab.slots) do
+			if other ~= slot then
+				local held = slots_saved[other_name]
+				if held == nil then held = other.selItemId end
+				if held == origin then return true end
+			end
+		end
+		return false
+	end
 	local function wear_edited(slot, item, kind, text, output, added)
 		local name = slot.slotName
 		local origin = own_item(slot)
+		-- An item worn in another slot too: the edit is a copy of its own
+		-- for this slot (put in, worn there), the other slot's left as it
+		-- is, as the search counted it.
+		local twin = origin and worn_elsewhere(slot, origin)
 		local put_in
-		if not origin then
+		if not origin or twin then
 			for i = #moves, 1, -1 do
 				local c = moves[i].change
 				if c.kind == "add_item" and c.slot == name then put_in = moves[i] break end
 			end
-			if not put_in then return false end
+			if not put_in and not twin then return false end
 		end
 		if slots_saved[name] == nil then slots_saved[name] = slot.selItemId or 0 end
 		local id = 1000000 + #moves + 1
@@ -5385,7 +5490,11 @@ function ops.optimize(req)
 			committed()
 			return put_in
 		end
-		record(kind, text, { kind = "edit_item", id = origin, item = item:BuildRaw(), slot = name }, output)
+		if twin then
+			record(kind, text, { kind = "add_item", source = "text", item = item:BuildRaw(), wear = true, slot = name }, output)
+		else
+			record(kind, text, { kind = "edit_item", id = origin, item = item:BuildRaw(), slot = name }, output)
+		end
 		-- The move made (or changed), for its price.
 		return moves[#moves]
 	end
@@ -6289,7 +6398,7 @@ function ops.optimize(req)
 				if time_up() then break end
 				local path = node.path
 				if not node.alloc and PASSIVE_KINDS[node.type] and not node.ascendancyName
-					and not node.isAttribute and node.modKey and node.modKey ~= "" and type(path) == "table"
+					and not node.isAttribute and not is_quest_reward(node) and node.modKey and node.modKey ~= "" and type(path) == "table"
 					and #path > 0 and #path <= depth_cap then
 					local set, new = {}, {}
 					for _, p in ipairs(path) do

@@ -17,6 +17,19 @@
 -- optimizer pick the gem for nothing. Worked out by a hook once the
 -- skills are known (doActorMisc), because "this build can Impale" is
 -- about every skill, which no mod tag can ask.
+--
+-- PoB 0.27 maps the gem itself ("Add support for Jagged Edge Shards"):
+-- its stats (per shard, Multiplier:JaggedEdgeShards up to
+-- JaggedEdgeShardsLimit) and an option of the same name as ours, "# of
+-- Jagged Edge Shards:", which left empty means none. So on 0.27 this
+-- patch's stats stand aside (the driver adds a skill stat only where PoB
+-- maps none), its option too (PoB has one of that name: the driver shows
+-- PoB's), and only the hook is left: the option empty, it fills PoB's
+-- multiplier with the maximum for a build that can Impale, as before.
+-- Left to PoB alone, Jagged Edge added nothing to a build that hadn't
+-- typed a number in (16.73 -> 16.73 on the test build), and the
+-- optimizer scored it 0. The hook reads the build's option itself
+-- (`env.configInput`), the same var on 0.26 (ours) and 0.27 (PoB's).
 local P = ...
 local per_shard = { type = "Multiplier", var = "JaggedEdgeShard", limitVar = "JaggedEdgeShardMax" }
 local buff = { type = "GlobalEffect", effectType = "Buff" }
@@ -73,11 +86,16 @@ return {
 		-- limit cuts it to the gem's), if some skill can Impale.
 		jagged_edge_shards = function(env, actor, modDB)
 			if actor ~= env.player or modDB:Flag(nil, "Condition:JaggedEdgeShardsSet") then return 0 end
+			-- Set in PoB's own option (0.27): PoB's number stands.
+			if env.configInput and env.configInput.jaggedEdgeShards ~= nil then return 0 end
 			for _, skill in ipairs(actor.activeSkillList or {}) do
 				local mods = skill.skillModList
 				if mods and (mods:Sum("BASE", skill.skillCfg, "ImpaleTimesOnHit") > 0
 					or mods:Sum("BASE", skill.skillCfg, "ImpaleChance") > 0) then
+					-- Ours (0.26) and PoB's (0.27): each gem's limit cuts
+					-- it to its own maximum, and the one not read is inert.
 					modDB:NewMod("Multiplier:JaggedEdgeShard", "BASE", 1000, "Jagged Edge")
+					modDB:NewMod("Multiplier:JaggedEdgeShards", "BASE", 1000, "Jagged Edge")
 					return 0
 				end
 			end

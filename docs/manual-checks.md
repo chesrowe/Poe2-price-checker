@@ -1343,6 +1343,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] The tree's art: each passive shows its icon and frame as in PoB;
       allocated ones have the lit frame, the way to a hovered one the
       highlighted frame; zooming out far turns them into circles.
+- [ ] With PoB 0.27 (its tree art is packed texture arrays, no longer
+      WebP sheets): the same, the icons the right ones (lightning on
+      Shock Chance), quest rewards (Uhtred's Boon...) in their round
+      bonus frames; Next passives never lists a quest reward.
 - [ ] On your own character: Power DPS lights the same passives Next
       passives ranks top, brightest first.
 - [ ] On your own character: the allocated passives match PoB's tree;

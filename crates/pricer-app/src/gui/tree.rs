@@ -1776,9 +1776,14 @@ impl Art {
         }
         let wanted = files.len();
         let (tx, rx) = std::sync::mpsc::channel();
+        // In order, so the layers of one texture array (PoB 0.27) come one
+        // after another and the loader unpacks each file once.
+        let mut files: Vec<String> = files.into_iter().collect();
+        files.sort();
         std::thread::spawn(move || {
+            let mut loader = crate::tree_art::Loader::default();
             for file in files {
-                let sheet = crate::tree_art::load(&dir.join(&file)).map_err(|e| format!("{e:#}"));
+                let sheet = loader.load(&dir.join(&file)).map_err(|e| format!("{e:#}"));
                 if tx.send((file, sheet)).is_err() {
                     break;
                 }
