@@ -120,7 +120,15 @@ mod tests {
     fn pobs_tree_sheets_decode() {
         let dir = std::env::var("POE2_PRICER_POB_DIR")
             .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
-        let art = Path::new(&dir).join("src/TreeData/1_0");
+        // A clone keeps PoB's files under `src/`; the app's own copy of
+        // PoB (cache/pob/<version>) has them at its top.
+        let root = Path::new(&dir);
+        let src = if root.join("src").is_dir() {
+            root.join("src")
+        } else {
+            root.to_path_buf()
+        };
+        let art = src.join("TreeData/1_0");
         let (frames, icons) = if art.join("frame.webp").exists() {
             (art.join("frame.webp"), art.join("skills.webp"))
         } else {
