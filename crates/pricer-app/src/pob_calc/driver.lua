@@ -4340,13 +4340,14 @@ function ops.optimize(req)
 	-- pressing it must not end a long search the user left running.
 	local long_req = type(req.long) == "table" and req.long or nil
 	local long_hook = nil
-	if long_req then
-		-- Ches (2026-12-19): the long search crafts its rares (the ideal
-		-- rare for each combination), never buys them: days of weighted
-		-- trade searches would spend the site's limits for listings gone
-		-- by the time they're looked at.
-		req.rares_from = "craft"
-	end
+	-- The long search's rares come from where its set-up says, as the
+	-- optimizer's do. It once crafted them always (Ches, 2026-12-19: the
+	-- ideal rare for each combination); on 2026-12-20 he found those
+	-- ideal rares carried every build so no unique pairing could win, and
+	-- asked for buying within each slot's budget as an option. The trade
+	-- site's limits are kept by the app's limiter (one for every worker)
+	-- and by searching each slot once a run (listings_for), a held-back
+	-- slot again a minute later.
 	-- It runs until nothing gains, its time (if given) is up, or the app
 	-- asks it to stop (a file in our folder), the best so far kept.
 	local seconds = tonumber(req.seconds) or 0

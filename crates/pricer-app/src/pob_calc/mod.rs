@@ -3197,6 +3197,76 @@ mod tests {
     /// first, then finds better than nothing from its stages, ticks with a
     /// cursor, stops when told, and leaves the build as it was. Given its
     /// cursor back, it goes on from there (not from the start).
+    /// A long search asked to buy its rares asks the trade site for them
+    /// (Ches, 2026-12-20: buying as an option, since crafted ideal rares
+    /// carried every build). Until v0.1.145 the driver forced every long
+    /// search to craft, whatever the set-up said: his first "buying" run
+    /// made "Optimizer's Pick" rares and sent no search at all.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn a_long_search_buying_rares_asks_the_trade_site() {
+        use pricer_core::long_search::LongAsk;
+        use pricer_core::optimize::{OptimizeRequest, RareSource};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        // Rares alone, bought: the seed's rare phase is the first to ask.
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            passives: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            rares: true,
+            rares_from: RareSource::Trade,
+            ..OptimizeRequest::default()
+        };
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        // Shared by the search and the hook below (the search must be Send).
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        // No site here: each search is "held back", as the limiter would.
+        let mut search = |_: &Value, _: Option<f64>| {
+            asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Err(RareSearchError {
+                message: "stand-in: held back".into(),
+                again: true,
+            })
+        };
+        let started = std::time::Instant::now();
+        calc.optimize_long(
+            &ask,
+            None,
+            &long,
+            &mut |_| {},
+            &mut |e| match e {
+                // The seed is enough: its rare phase asks per slot. A tick
+                // after the first search ends it sooner.
+                LongEvent::Find(_) => false,
+                LongEvent::Tick { .. } => {
+                    asked.load(std::sync::atomic::Ordering::Relaxed) == 0
+                        && started.elapsed() < Duration::from_secs(900)
+                }
+            },
+            Some(&mut search),
+        )
+        .unwrap();
+        assert!(
+            asked.load(std::sync::atomic::Ordering::Relaxed) > 0,
+            "the long search crafted its rares instead of buying"
+        );
+    }
+
     #[test]
     #[ignore]
     fn the_long_search_on_a_copy_of_pobs_source() {
