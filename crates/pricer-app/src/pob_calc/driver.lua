@@ -3345,6 +3345,8 @@ end
 local PASSIVE_KINDS = { Normal = true, Notable = true, Keystone = true }
 -- The Next passives list (ops.passives), once "crit recently" is decided.
 local passives_of
+-- The skill rotation's scorer for CALCULATOR tries (defined before ops.optimize).
+local make_rotation_dps
 
 -- "Have you Crit Recently?" for a list ranked by PoB's own numbers (Next
 -- passives). PoB has no play-out of it: it's a Configuration tick, off
@@ -3427,6 +3429,28 @@ passives_of = function(b, req)
 			end
 		end
 	end
+	-- Ranked by the skill rotation too, when the app sent its steps (the
+	-- Rank by "Skill rotation" choice, node power by it): each passive's
+	-- rotation DPS beside PoB's own numbers, worked out as the optimizer's
+	-- rotation goal works a try out (make_rotation_dps: every step under
+	-- the settings the app settled for the build as it is, the playing out
+	-- done by the app). A rotation that can't be worked out (a step's
+	-- skill gone from the build) leaves the list as it was, with the
+	-- problem said, rather than failing the whole list.
+	local rotation, rotation_base, rotation_problem
+	if type(req.rotation_steps) == "table" and #req.rotation_steps > 0 then
+		local ok, got = pcall(make_rotation_dps, b, req.rotation_steps)
+		if ok then
+			local ok_base, base = pcall(got, nil)
+			if ok_base and base > 0 then
+				rotation, rotation_base = got, base
+			else
+				rotation_problem = ok_base and "the rotation deals no damage" or tostring(base)
+			end
+		else
+			rotation_problem = tostring(got)
+		end
+	end
 	local changed = {}
 	local nodes = setmetatable({}, { __jsontype = "array" })
 	local considered = 0
@@ -3466,7 +3490,15 @@ passives_of = function(b, req)
 						changed[entry.stat] = true
 					end
 				end
+				-- Its rotation DPS: small passives only when the list shows
+				-- them (each costs one PoB pass per step and setting).
+				local rotation_after
+				if rotation and (req.rotation_small or node.type ~= "Normal") then
+					local ok_rot, dps = pcall(rotation, { addNodes = set })
+					if ok_rot then rotation_after = dps end
+				end
 				nodes[#nodes + 1] = {
+					rotation_after = rotation_after,
 					stats_after = stats_after,
 					id = tonumber(id) or id,
 					name = node.dn,
@@ -3502,6 +3534,9 @@ passives_of = function(b, req)
 		considered = considered,
 		used = used,
 		level = b.characterLevel,
+		rotation_base = rotation_base,
+		rotation_problem = rotation_problem,
+		rotation_small = rotation_base and req.rotation_small and true or nil,
 	}
 end
 
@@ -3811,6 +3846,93 @@ local function bejewelled(item)
 	return false
 end
 local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, TotalDot = true }
+
+-- A scorer of the skill rotation for tries made in CALCULATOR mode (the
+-- optimizer's tries, Next passives' passives): `rot_steps` are the steps
+-- the app settled once (`rotation_steps`: each step's group, skill, part
+-- and the settings it is used under), and the function returned works
+-- every step out under a try's `override` and asks the app for the
+-- rotation's DPS. Shared since Next passives ranked by the rotation (Ches,
+-- 2026-12-20: "an option to have the increases and the power highlighting
+-- from the rotation"): one copy of how a try's steps are worked out.
+make_rotation_dps = function(b, rot_steps)
+	local rot_input, rot_expect, rot_effect = nil, {}, {}
+	if rot_steps then
+		local tab = b.configTab
+		rot_input = tab.configSets[tab.activeConfigSetId].input
+		for i, step in ipairs(rot_steps) do
+			local g = b.skillsTab.socketGroupList[tonumber(step.group) or 0]
+			local display = g and g.displaySkillList and g.displaySkillList[tonumber(step.active) or 1]
+			if not display then error("the rotation's step " .. i .. " has no skill in the build", 0) end
+			rot_expect[i] = display.activeEffect.grantedEffect.name
+			-- A part the skill doesn't have (the rotation asks for Viper's
+			-- Bite's serpent, part 2, whatever PoB's version): no name
+			-- matches, so the step counts as dealing nothing.
+			if not has_part(display.activeEffect.grantedEffect, step.part) then rot_expect[i] = false end
+			rot_effect[i] = display.activeEffect
+		end
+	end
+	return function(override)
+		local tab = b.configTab
+		local groups = b.skillsTab.socketGroupList
+		local answers = setmetatable({}, { __jsontype = "array" })
+		local actives_were = {}
+		quiet_hooks.extra_ailments = true
+		-- The rotation spends and builds each Glory skill's Glory itself
+		-- (rotation.rs): PoB's Speed must be the skill's own, not lowered
+		-- by the glory patch's single-skill guess.
+		quiet_hooks.glory_speed = true
+		local ok, err = pcall(function()
+			for i, step in ipairs(rot_steps) do
+				local g = tonumber(step.group) or 0
+				local grp = groups[g]
+				local variants = setmetatable({}, { __jsontype = "array" })
+				local put_back = use_part(rot_effect[i], step.part)
+				if grp and actives_were[g] == nil then actives_were[g] = grp.mainActiveSkill or false end
+				if grp then grp.mainActiveSkill = tonumber(step.active) or 1 end
+				local list = step.variants
+				if type(list) ~= "table" or #list == 0 then list = { {} } end
+				for v, overrides in ipairs(list) do
+					local was, changed = {}, false
+					for var, value in pairs(overrides) do
+						if pcall(config_var, var) then
+							was[var] = { value = rot_input[var] }
+							rot_input[var] = value
+							changed = true
+						end
+					end
+					if changed then tab:BuildModList() end
+					local o = {}
+					for k, val in pairs(override or {}) do o[k] = val end
+					o.mainSocketGroup = g
+					local env = b.calcsTab.calcs.initEnv(b, "CALCULATOR", o)
+					b.calcsTab.calcs.perform(env)
+					local skill = env.player and env.player.mainSkill
+					local name = skill and skill.activeEffect and skill.activeEffect.grantedEffect
+						and skill.activeEffect.grantedEffect.name
+					if grp and name == rot_expect[i] then
+						variants[v] = rotation_numbers_of(env, env.player.output)
+					else
+						variants[v] = { name = "(gone)", use_time = 0, hit = 0,
+							ailments = setmetatable({}, { __jsontype = "array" }) }
+					end
+					for var, old in pairs(was) do rot_input[var] = old.value end
+					if changed then tab:BuildModList() end
+				end
+				put_back()
+				answers[i] = { variants = variants }
+			end
+		end)
+		quiet_hooks.extra_ailments = nil
+		quiet_hooks.glory_speed = nil
+		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
+		if not ok then error(err, 0) end
+		reply({ ok = true, rotation_numbers = true, steps = answers })
+		local line = io.read("l")
+		local got = line and json.decode(line)
+		return tonumber(type(got) == "table" and got.dps) or 0
+	end
+end
 
 function ops.optimize(req)
 	-- Helpers of the optimizer's rare and long searches, kept as fields
@@ -4319,82 +4441,7 @@ function ops.optimize(req)
 	--   took a skill away (its granting support replaced) the step would
 	--   quietly work out the group's first skill instead. The name check
 	--   below catches that and counts the step as dealing nothing.
-	local rot_input, rot_expect, rot_effect = nil, {}, {}
-	if rot_steps then
-		local tab = b.configTab
-		rot_input = tab.configSets[tab.activeConfigSetId].input
-		for i, step in ipairs(rot_steps) do
-			local g = b.skillsTab.socketGroupList[tonumber(step.group) or 0]
-			local display = g and g.displaySkillList and g.displaySkillList[tonumber(step.active) or 1]
-			if not display then error("the rotation's step " .. i .. " has no skill in the build", 0) end
-			rot_expect[i] = display.activeEffect.grantedEffect.name
-			-- A part the skill doesn't have (the rotation asks for Viper's
-			-- Bite's serpent, part 2, whatever PoB's version): no name
-			-- matches, so the step counts as dealing nothing.
-			if not has_part(display.activeEffect.grantedEffect, step.part) then rot_expect[i] = false end
-			rot_effect[i] = display.activeEffect
-		end
-	end
-	local function rotation_dps(override)
-		local tab = b.configTab
-		local groups = b.skillsTab.socketGroupList
-		local answers = setmetatable({}, { __jsontype = "array" })
-		local actives_were = {}
-		quiet_hooks.extra_ailments = true
-		-- The rotation spends and builds each Glory skill's Glory itself
-		-- (rotation.rs): PoB's Speed must be the skill's own, not lowered
-		-- by the glory patch's single-skill guess.
-		quiet_hooks.glory_speed = true
-		local ok, err = pcall(function()
-			for i, step in ipairs(rot_steps) do
-				local g = tonumber(step.group) or 0
-				local grp = groups[g]
-				local variants = setmetatable({}, { __jsontype = "array" })
-				local put_back = use_part(rot_effect[i], step.part)
-				if grp and actives_were[g] == nil then actives_were[g] = grp.mainActiveSkill or false end
-				if grp then grp.mainActiveSkill = tonumber(step.active) or 1 end
-				local list = step.variants
-				if type(list) ~= "table" or #list == 0 then list = { {} } end
-				for v, overrides in ipairs(list) do
-					local was, changed = {}, false
-					for var, value in pairs(overrides) do
-						if pcall(config_var, var) then
-							was[var] = { value = rot_input[var] }
-							rot_input[var] = value
-							changed = true
-						end
-					end
-					if changed then tab:BuildModList() end
-					local o = {}
-					for k, val in pairs(override or {}) do o[k] = val end
-					o.mainSocketGroup = g
-					local env = b.calcsTab.calcs.initEnv(b, "CALCULATOR", o)
-					b.calcsTab.calcs.perform(env)
-					local skill = env.player and env.player.mainSkill
-					local name = skill and skill.activeEffect and skill.activeEffect.grantedEffect
-						and skill.activeEffect.grantedEffect.name
-					if grp and name == rot_expect[i] then
-						variants[v] = rotation_numbers_of(env, env.player.output)
-					else
-						variants[v] = { name = "(gone)", use_time = 0, hit = 0,
-							ailments = setmetatable({}, { __jsontype = "array" }) }
-					end
-					for var, old in pairs(was) do rot_input[var] = old.value end
-					if changed then tab:BuildModList() end
-				end
-				put_back()
-				answers[i] = { variants = variants }
-			end
-		end)
-		quiet_hooks.extra_ailments = nil
-		quiet_hooks.glory_speed = nil
-		for g, active in pairs(actives_were) do groups[g].mainActiveSkill = active or nil end
-		if not ok then error(err, 0) end
-		reply({ ok = true, rotation_numbers = true, steps = answers })
-		local line = io.read("l")
-		local got = line and json.decode(line)
-		return tonumber(type(got) == "table" and got.dps) or 0
-	end
+	local rotation_dps = rot_steps and make_rotation_dps(b, rot_steps)
 	-- Where the search stands: its output (set 1's, with set 2's in
 	-- pair_of when both are searched) and score (set below).
 	local current

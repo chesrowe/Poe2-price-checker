@@ -45,6 +45,10 @@ enum Power {
     Off,
     Dps,
     Ehp,
+    /// The build's kept skill rotation's DPS (Ches, 2026-12-20): what the
+    /// rotation plays out (Ambushing, crit recently, Necrotic...) that
+    /// PoB's own DPS only has ticks for.
+    Rotation,
 }
 
 impl Power {
@@ -53,6 +57,7 @@ impl Power {
             Power::Off => "Off",
             Power::Dps => "DPS",
             Power::Ehp => "Effective HP",
+            Power::Rotation => "Rotation DPS",
         }
     }
 }
@@ -225,6 +230,16 @@ impl Tree {
         self.power != Power::Off || self.next_list.shown
     }
 
+    /// Each passive's skill rotation DPS is wanted (node power by it, or
+    /// the list ranked by it): a slower ask, so only then.
+    fn wants_rotation(&self) -> bool {
+        wants_rotation(self.power, &self.next_list)
+    }
+
+    fn power_lacks(&self) -> bool {
+        power_lacks(self.power_info.as_ref(), self.power, &self.next_list)
+    }
+
     fn ask(&mut self, ask: TraderAsk) -> u64 {
         self.next += 1;
         let id = crate::pob_calc::TRADER | TREE | self.next;
@@ -238,6 +253,8 @@ impl Tree {
         if self.wants_power() && self.power_info.is_none() && self.asking_power.is_none() {
             self.asking_power = Some(self.ask(TraderAsk::Passives {
                 depth: self.next_list.depth,
+                rotation: self.wants_rotation(),
+                small: self.next_list.small,
             }));
         }
         if self.layout.is_none() && self.asking_layout.is_none() {
@@ -320,8 +337,10 @@ impl Tree {
                 Err(e) => Err(e),
             });
             // The depth was changed while PoB worked: asked again for it.
+            // So was the rotation's wanted meanwhile (Rank by or Power
+            // changed to it).
             if let Some(Ok(info)) = &self.power_info
-                && info.depth.is_some_and(|d| d != self.next_list.depth)
+                && (info.depth.is_some_and(|d| d != self.next_list.depth) || self.power_lacks())
             {
                 self.power_info = None;
                 if self.open {
@@ -443,6 +462,16 @@ impl Tree {
                     })
                     .collect();
                 v["next"]["considered"] = json!(info.nodes.len());
+                // The skill rotation's numbers, when asked (Rank by or Power
+                // by it): its DPS now, or why it couldn't be worked out.
+                v["next"]["rotation_base"] = json!(info.rotation_base);
+                v["next"]["rotation_problem"] = json!(info.rotation_problem);
+                v["next"]["rotation_nodes"] = json!(
+                    info.nodes
+                        .iter()
+                        .filter(|n| n.rotation_after.is_some())
+                        .count()
+                );
                 v["next"]["listed"] = json!(listed);
             }
             Some(Err(e)) => v["power_error"] = json!(e),
@@ -834,16 +863,25 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         egui::ComboBox::from_id_salt("pob-tree-power")
             .selected_text(t.power.label())
             .show_ui(ui, |ui| {
-                for p in [Power::Off, Power::Dps, Power::Ehp] {
+                for p in [Power::Off, Power::Dps, Power::Ehp, Power::Rotation] {
                     ui.selectable_value(&mut t.power, p, p.label());
                 }
             })
             .response
             .on_hover_text(
                 "Colours each passive within a few points by what it adds per point \
-                 spent (it and the way to it), by Path of Building's numbers",
+                 spent (it and the way to it), by Path of Building's numbers. \
+                 Rotation DPS: by your skill rotation's DPS (the Skill rotation \
+                 window's), slower to work out",
             );
         want_power = t.power != before && t.power != Power::Off;
+        // Rotation DPS wanted and not in the numbers yet: asked again.
+        if want_power
+            && power_lacks(t.power_info.as_ref(), t.power, &t.next_list)
+            && t.asking_power.is_none()
+        {
+            t.power_info = None;
+        }
         if t.asking_power.is_some() {
             ui.spinner();
         }
@@ -1345,6 +1383,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         } else {
             next_list(ui, nx, info, working)
         };
+        // Ranked by the rotation (or small passives shown with it) and
+        // its numbers aren't in yet: asked again, as for a new depth.
+        let again = again || power_lacks(t.power_info.as_ref(), t.power, &t.next_list);
         if again {
             // The depth changed: PoB is asked again (if it's working, its
             // answer for the old depth is asked again when it comes).
@@ -1466,6 +1507,22 @@ fn next_list(
              the skill rotation does.",
         );
     }
+    // Ranked by the rotation: why it can't be, or that it's on its way.
+    if nx.by == RankBy::Rotation && !info.has_rotation() {
+        match &info.rotation_problem {
+            Some(p) => {
+                ui.colored_label(BAD, format!("The skill rotation can't be worked out: {p}"));
+            }
+            None => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(
+                        "Path of Building is working out your skill rotation for each passive...",
+                    );
+                });
+            }
+        }
+    }
     super::look::separator(ui);
     let list = passives::ranked(info, &nx.by, nx.small);
     if list.is_empty() {
@@ -1563,12 +1620,31 @@ struct Gain {
     points: u32,
 }
 
+/// [`Tree::wants_rotation`], from the fields alone (the canvas holds
+/// a borrow of the layout while its controls are drawn).
+fn wants_rotation(power: Power, nx: &Next) -> bool {
+    power == Power::Rotation || (nx.shown && nx.by == RankBy::Rotation)
+}
+
+/// The numbers in lack what is wanted now: the rotation's (and, with it,
+/// the small passives' when the list shows them). Not when the rotation
+/// couldn't be worked out: asking again wouldn't help.
+fn power_lacks(info: Option<&Result<PassivesInfo, String>>, power: Power, nx: &Next) -> bool {
+    let Some(Ok(info)) = info else {
+        return false;
+    };
+    wants_rotation(power, nx)
+        && info.rotation_problem.is_none()
+        && (!info.has_rotation() || (nx.small && !info.rotation_small))
+}
+
 /// Each passive's gain (more than nothing) in what `power` shows.
 fn power_of(info: &PassivesInfo, power: Power) -> HashMap<u32, Gain> {
     let base = match power {
         Power::Off => return HashMap::new(),
         Power::Dps => info.build.dps,
         Power::Ehp => info.build.ehp,
+        Power::Rotation => info.rotation_base,
     };
     let Some(base) = base else {
         return HashMap::new();
@@ -1578,6 +1654,7 @@ fn power_of(info: &PassivesInfo, power: Power) -> HashMap<u32, Gain> {
         .filter_map(|n| {
             let after = match power {
                 Power::Dps => n.dps_after,
+                Power::Rotation => n.rotation_after,
                 _ => n.ehp_after,
             }?;
             let id = u32::try_from(n.id?).ok()?;

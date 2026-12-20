@@ -622,12 +622,74 @@ impl Calc {
     /// each (with the passives on the way) gives, by PoB's calculation for
     /// the skill `main`. Nothing is allocated.
     pub fn passives(&mut self, depth: u32, main: Option<SkillAt>) -> Result<PassivesInfo> {
+        self.passives_with(depth, main, None)
+    }
+
+    /// [`Calc::passives`], each passive's skill rotation DPS too when
+    /// `rotation` is given (the build's kept rotation; `small`: small
+    /// passives too, else notables and keystones only, as the list shows
+    /// them). The rotation is settled once for the build as it is, as the
+    /// optimizer's rotation goal does, and the helper asks for each
+    /// passive's DPS as it goes ([`rotation_dps`]: the playing out is
+    /// pricer-core's). A rotation that can't be settled leaves the list
+    /// without it, the problem said (`rotation_problem`), rather than no
+    /// list at all.
+    pub fn passives_with(
+        &mut self,
+        depth: u32,
+        main: Option<SkillAt>,
+        rotation: Option<(&pricer_core::rotation::Rotation, bool)>,
+    ) -> Result<PassivesInfo> {
         let mut request = json!({ "op": "passives", "depth": depth });
         if let Some(at) = main {
             request["main"] = json!(at);
         }
-        let v = self.ask(request, PASSIVES_TIMEOUT)?;
-        serde_json::from_value(v).context("PoB's passives answer")
+        let mut rotating = None;
+        let mut problem = None;
+        if let Some((rotation, small)) = rotation.filter(|(r, _)| !r.steps.is_empty()) {
+            let build = self.build.clone().context("no build loaded")?;
+            match self.settle_rotation(&build, rotation, main, None) {
+                Ok((worked, _)) if worked.problem.is_some() => problem = worked.problem,
+                Ok((_, steps)) => {
+                    request["rotation_steps"] = json!(steps);
+                    request["rotation_small"] = json!(small);
+                    rotating = Some((rotation.clone(), rotation.played_with(&build), steps));
+                }
+                Err(e) => problem = Some(e.to_string()),
+            }
+        }
+        let mut line = request.to_string();
+        line.push('\n');
+        self.stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| self.stdin.flush())
+            .context("the helper isn't listening")?;
+        let v = loop {
+            let v = self.answer(PASSIVES_TIMEOUT)?;
+            // A passive's rotation numbers (driver.lua make_rotation_dps):
+            // the helper waits for one line back, 0 when they don't read.
+            if v["rotation_numbers"].as_bool() == Some(true) {
+                let dps = match &rotating {
+                    Some((rotation, played, steps)) => {
+                        rotation_dps(rotation, played, steps, &v["steps"])
+                    }
+                    None => 0.0,
+                };
+                let mut back = json!({ "dps": dps }).to_string();
+                back.push('\n');
+                self.stdin
+                    .write_all(back.as_bytes())
+                    .and_then(|()| self.stdin.flush())
+                    .context("the helper isn't listening")?;
+                continue;
+            }
+            break v;
+        };
+        let mut info: PassivesInfo = serde_json::from_value(v).context("PoB's passives answer")?;
+        if info.rotation_problem.is_none() {
+            info.rotation_problem = problem;
+        }
+        Ok(info)
     }
 
     /// PoB's sidebar for the loaded build (plan included), for the skill
@@ -1752,7 +1814,30 @@ fn run_trader(
         } => c
             .trade_score(slot, items, options, main)
             .map(TraderAnswer::Scores),
-        TraderAsk::Passives { depth } => c.passives(*depth, main).map(TraderAnswer::Passives),
+        TraderAsk::Passives {
+            depth,
+            rotation,
+            small,
+        } => {
+            // Ranked by the skill rotation: the build's kept one (the Skill
+            // rotation window's), as the support gems list reads it.
+            let kept = rotation
+                .then(|| crate::rotation::read_kept(&crate::rotation::store(job.cache_dir())));
+            let picked = kept
+                .as_ref()
+                .and_then(|k| k.builds.get(&crate::rotation::build_key(&job.build)))
+                .map(|r| (r, *small));
+            let mut answer = c.passives_with(*depth, main, picked);
+            if let Ok(info) = answer.as_mut()
+                && *rotation
+                && picked.is_none()
+                && info.rotation_problem.is_none()
+            {
+                info.rotation_problem =
+                    Some("no skill rotation is kept for this build: make one in the Skill rotation window".into());
+            }
+            answer.map(TraderAnswer::Passives)
+        }
         TraderAsk::Gems { group } => c.gems(main, *group).map(TraderAnswer::Gems),
         TraderAsk::GemsRotation(info) => {
             // The build's kept skill rotation (the Skill rotation window's).
@@ -2091,6 +2176,11 @@ pub enum TraderAsk {
     /// Next passives window's).
     Passives {
         depth: u32,
+        /// Each passive's skill rotation DPS too (Rank by "Skill rotation
+        /// DPS", or node power by it): slower, one PoB pass per step.
+        rotation: bool,
+        /// With `rotation`: small passives' too (the list shows them).
+        small: bool,
     },
     /// The skill gem planner's numbers (the Skills window's support
     /// gems), for `group`'s skill (from 1), or the main skill.
@@ -6833,6 +6923,76 @@ mod tests {
         let after = calc.items(None).unwrap();
         assert_eq!(after.items.len(), before.items.len(), "no stray item");
         assert_eq!(after.edits, before.edits, "no edit made");
+    }
+
+    /// (Ches, 2026-12-20: "an option to have the increases and the power
+    /// highlighting from the rotation") Next passives ranked by the skill
+    /// rotation: the base is the rotation's DPS as `work_rotation` gives
+    /// it, and each notable within reach has its rotation DPS (small ones
+    /// only when asked); without the rotation, none.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_ranks_passives_by_the_skill_rotation() {
+        use pricer_core::passives::{RankBy, ranked};
+        use pricer_core::rotation::{Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let rotation = Rotation {
+            steps: vec![
+                Step::new("High Velocity Rounds"),
+                Step::new("Fragmentation Rounds"),
+            ],
+            ..Rotation::default()
+        };
+        let base = calc
+            .work_rotation(&b, &rotation, None)
+            .unwrap()
+            .result
+            .unwrap()
+            .dps;
+        let plain = calc.passives(3, None).unwrap();
+        assert!(!plain.has_rotation());
+        // Six points: the fixture's nearest notables.
+        let info = calc
+            .passives_with(6, None, Some((&rotation, false)))
+            .unwrap();
+        assert!(info.nodes.iter().any(|n| n.kind == "Notable"));
+        assert_eq!(info.rotation_problem, None);
+        let got = info.rotation_base.unwrap();
+        assert!((got - base).abs() <= 1e-6 * base, "{got} vs {base}");
+        assert!(
+            info.nodes
+                .iter()
+                .filter(|n| n.kind != "Normal")
+                .all(|n| n.rotation_after.is_some())
+        );
+        assert!(
+            info.nodes
+                .iter()
+                .filter(|n| n.kind == "Normal")
+                .all(|n| n.rotation_after.is_none())
+        );
+        let list = ranked(&info, &RankBy::Rotation, false);
+        assert!(!list.is_empty(), "no notable adds to the rotation");
+        println!(
+            "rotation {base:.1}; best {} {:+.2}% a point",
+            list[0].name,
+            info.rank(list[0], &RankBy::Rotation)
+        );
+        // Small passives too when asked.
+        let small = calc
+            .passives_with(1, None, Some((&rotation, true)))
+            .unwrap();
+        assert!(small.rotation_small);
+        assert!(small.nodes.iter().all(|n| n.rotation_after.is_some()));
+        // The helper is still in step after the passives' asks: another
+        // ask answers.
+        assert!(calc.passives(1, None).is_ok());
     }
 
     /// (Ches, 2026-12-19: "Will the passive tree window reflect this
