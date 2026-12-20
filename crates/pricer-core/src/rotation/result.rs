@@ -138,6 +138,14 @@ pub struct StepResult {
     /// The conditions it was used under most (what earlier steps left,
     /// its own, the enemy Poisoned), by their names.
     pub conditions: Vec<String>,
+    /// The enemies its hit reached a use, on average (on a pack layout:
+    /// those within its area; 1 for the main target alone).
+    #[serde(default)]
+    pub reached: f64,
+    /// Its area's radius in metres (PoB's), under the settings it was used
+    /// with most; none without an area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
 }
 
 /// The rotation's outcome.
@@ -147,6 +155,9 @@ pub struct RotationResult {
     pub dps: f64,
     /// Enemies in the pack.
     pub pack: u32,
+    /// Where they stood: none for a pack on one spot (or one target).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
     /// Damage per second to the whole pack (as `dps` with one enemy).
     pub pack_dps: f64,
     /// Over the first cycle alone (the ramp up).

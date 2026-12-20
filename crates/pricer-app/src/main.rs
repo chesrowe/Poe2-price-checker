@@ -447,6 +447,10 @@ enum Command {
         /// rotation's own).
         #[arg(long, value_name = "N")]
         pack: Option<u32>,
+        /// Where the rotation goal's enemies stand (as `rotation
+        /// --layout`; default: the rotation's own).
+        #[arg(long, value_name = "LAYOUT[@SPACING]")]
+        layout: Option<String>,
         /// The skill (default: the config's pob_skill, else the build's
         /// main skill).
         #[arg(long)]
@@ -641,6 +645,14 @@ enum Command {
         /// target's.
         #[arg(long, value_name = "N")]
         pack: Option<u32>,
+        /// Where the enemies stand, in metres: `boss`, `clump` (6 within
+        /// 0.8 m), `loose` (8 over 3 m), `line` (6, 1.5 m apart), `adds` (a
+        /// boss and 4 adds 2.5 m off); `@N` stretches the gaps
+        /// (`loose@1.5`). Each step then reaches the enemies within its
+        /// area (Path of Building's radius). `none`: the pack on one spot,
+        /// reached by targets=, as before the grid. Sets the pack's size.
+        #[arg(long, value_name = "LAYOUT[@SPACING]")]
+        layout: Option<String>,
         /// Leave out the skills the steps trigger by themselves (Virulent
         /// Burst after an Ambush, Impaling Blade, Cloud of Vipers).
         #[arg(long)]
@@ -727,6 +739,9 @@ enum Command {
         /// Enemies in the pack (1 to 50) for the rotation's pack DPS.
         #[arg(long, value_name = "N")]
         pack: Option<u32>,
+        /// As `rotation --layout`.
+        #[arg(long, value_name = "LAYOUT[@SPACING]")]
+        layout: Option<String>,
         /// As `rotation --no-triggers`.
         #[arg(long)]
         no_triggers: bool,
@@ -1313,6 +1328,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             goal,
             rotation,
             pack,
+            layout,
             skill,
             no_gems,
             no_items,
@@ -1415,6 +1431,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 find_passive,
                 rotation,
                 pack,
+                layout,
                 ask_file,
                 json,
             };
@@ -1441,6 +1458,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             filler_unpoisoned,
             wait,
             pack,
+            layout,
             no_triggers,
             serpent_targets,
             kills,
@@ -1458,6 +1476,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 filler_unpoisoned,
                 wait,
                 pack,
+                layout,
                 no_triggers,
                 serpent_targets,
                 kills,
@@ -1480,6 +1499,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             filler_unpoisoned,
             wait,
             pack,
+            layout,
             no_triggers,
             serpent_targets,
             kills,
@@ -1504,6 +1524,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     filler_unpoisoned,
                     wait,
                     pack,
+                    layout,
                     no_triggers,
                     serpent_targets,
                     kills,

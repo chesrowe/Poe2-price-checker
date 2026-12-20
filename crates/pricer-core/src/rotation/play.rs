@@ -57,6 +57,8 @@ pub(super) struct Play<'a> {
     pub(super) pack_hits: Vec<f64>,
     pub(super) uses: Vec<u32>,
     pub(super) poisoned_uses: Vec<u32>,
+    /// The enemies each step's uses reached, summed over the play-out.
+    pub(super) reached: Vec<f64>,
     /// When each of a skill's stored uses is up (one for most skills):
     /// the skill is ready when the soonest is.
     pub(super) ready: BTreeMap<String, Vec<f64>>,
@@ -475,6 +477,7 @@ impl Play<'_> {
         let hit = n.hit.unwrap_or(0.0).max(0.0);
         self.hits[i] += hit;
         self.pack_hits[i] += hit * first.len() as f64;
+        self.reached[i] += first.len() as f64;
         let fires = self.hook(|m, play| m.hit(play, u));
         self.fire(fires);
         // A burst may have killed some of the pack (when enemies die):
@@ -863,6 +866,9 @@ pub(super) fn simulate_all(
         .find(|t| t.kind == TriggerKind::OnDeath)
         .map(|t| t.step);
     let life = life.filter(|l| l.is_finite() && *l > 0.0);
+    // A real layout: steps reach by their areas. Not a pack on one spot
+    // (reached by count, as before the grid), nor one enemy.
+    let grid = !matches!(layout.preset, Preset::Stacked { .. }) && layout.count() > 1;
     let mut play = Play {
         steps,
         numbers,
@@ -871,6 +877,7 @@ pub(super) fn simulate_all(
         pack_hits: vec![0.0; steps.len()],
         uses: vec![0; steps.len()],
         poisoned_uses: vec![0; steps.len()],
+        reached: vec![0.0; steps.len()],
         ready: BTreeMap::new(),
         now: 0.0,
         waited: 0.0,
@@ -883,7 +890,7 @@ pub(super) fn simulate_all(
         filler_unpoisoned,
         life,
         spots: layout.enemies(),
-        grid: !matches!(layout.preset, Preset::Stacked { .. }) && layout.count() > 1,
+        grid,
         next_id: 0,
         dead_by_step: vec![0.0; steps.len()],
         dead_main_by_step: vec![0.0; steps.len()],
@@ -966,6 +973,7 @@ pub(super) fn simulate_all(
     let measured = (cycles - from) as f64;
     let mut result = RotationResult {
         pack: pack as u32,
+        layout: grid.then_some(layout),
         cycle_seconds: span / measured,
         waiting: (w1 - w0) / measured,
         first_cycle_dps: first_cycle_damage / cycle_starts[1].max(1e-9),
@@ -1025,6 +1033,8 @@ pub(super) fn simulate_all(
             uses_per_cycle: (u1[i] - u0[i]) as f64 / measured,
             pack_dps: (ph1[i] - ph0[i] + pa1[i] - pa0[i]) / span,
             conditions,
+            reached: play.reached[i] / play.uses[i].max(1) as f64,
+            radius: most.radius,
         };
         result.hit_dps += r.hit_dps;
         result.pack_dps += r.pack_dps;

@@ -301,12 +301,13 @@ pub struct Optimizer {
     /// that window's kept rotations, so a rotation edited or picked there
     /// is what the next search uses (none: the goal isn't offered).
     pub rotation: Option<Rotation>,
-    /// Enemies in the pack for the rotation goal (0: the rotation's own).
-    /// Kept here rather than written to the rotation: Ches asked to set it
-    /// for a search, and the Skill rotation window's own pack shouldn't
-    /// change behind its back. 0 so a later change of the rotation's pack
-    /// still shows here until this one is set.
-    pack: u32,
+    /// Where the rotation goal's enemies stand (none: the rotation's own,
+    /// as the Skill rotation window has it). Kept here rather than written
+    /// to the rotation: Ches asked to set the pack for a search, and the
+    /// Skill rotation window's own shouldn't change behind its back. None
+    /// so a later change of the rotation's still shows here until this one
+    /// is set. (A pack size until the pack layout, 2026-12-20.)
+    layout: Option<pricer_core::pack_layout::Layout>,
     /// The Long search tab's state.
     pub long: long::LongPage,
 }
@@ -384,7 +385,7 @@ impl Optimizer {
             run_started: None,
             plan_done: None,
             rotation: None,
-            pack: 0,
+            layout: None,
             long: long::LongPage::default(),
         }
     }
@@ -636,9 +637,9 @@ impl Optimizer {
         if ask.goal == ROTATION_GOAL {
             ask.rotation = self.rotation.clone();
             if let Some(r) = ask.rotation.as_mut()
-                && self.pack > 0
+                && let Some(l) = self.layout
             {
-                r.pack = self.pack;
+                r.layout = Some(l);
             }
         }
         // The slots left alone, and each slot's budget. No overall
@@ -674,10 +675,10 @@ impl Optimizer {
 
     /// Enemies in the pack the rotation goal counts.
     fn pack_shown(&self) -> u32 {
-        match (self.pack, &self.rotation) {
-            (0, Some(r)) => r.pack(),
-            (0, None) => 1,
-            (n, _) => n,
+        match (self.layout, &self.rotation) {
+            (Some(l), _) => l.count() as u32,
+            (None, Some(r)) => r.pack(),
+            (None, None) => 1,
         }
     }
 
@@ -1360,22 +1361,40 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
         });
         if rotation_goal && o.rotation.is_some() {
             ui.horizontal(|ui| {
-                ui.label("Enemies in the pack");
-                let mut n = o.pack_shown();
-                let r =
-                    ui.add(egui::DragValue::new(&mut n).range(1..=pricer_core::rotation::PACK_MAX));
-                if r.changed() {
-                    o.pack = n;
-                }
-                r.on_hover_text(
-                    "1: one target. More: the DPS to the whole pack, each step reaching as \
-                     many as it does in the Skill rotation window",
+                use pricer_core::pack_layout::{Layout, Preset};
+                ui.label("Where the enemies stand").on_hover_text(
+                    "The pack the rotation's DPS is counted on: one target, or dots on a grid \
+                     in metres, each step reaching the enemies within its area (so increased \
+                     Area of Effect counts). As in the Skill rotation window to start with.",
                 );
-                ui.label(
-                    RichText::new("(the Skill rotation window's to start with)")
-                        .small()
-                        .color(MUTED),
-                );
+                let own = o
+                    .rotation
+                    .as_ref()
+                    .map(|r| r.layout().label())
+                    .unwrap_or_default();
+                let shown = match o.layout {
+                    Some(l) => l.label(),
+                    None => format!("as the rotation's ({own})"),
+                };
+                egui::ComboBox::from_id_salt("optimizer-layout")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(
+                                o.layout.is_none(),
+                                format!("as the rotation's ({own})"),
+                            )
+                            .clicked()
+                        {
+                            o.layout = None;
+                        }
+                        for p in Preset::OFFERED {
+                            let on = o.layout.map(|l| l.preset) == Some(p);
+                            if ui.selectable_label(on, p.label()).clicked() {
+                                o.layout = Some(Layout::of(p));
+                            }
+                        }
+                    });
             });
         }
         if !matches!(o.ask.goal.as_str(), "defence" | "both") {

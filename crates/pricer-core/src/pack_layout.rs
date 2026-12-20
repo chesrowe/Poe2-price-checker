@@ -238,6 +238,41 @@ impl Layout {
             .collect()
     }
 
+    /// A layout from the command line: a preset's name (`boss`, `clump`,
+    /// `loose`, `line`, `adds`), optionally `@` and a spacing (`loose@1.5`).
+    pub fn parse(text: &str) -> Result<Layout, String> {
+        let text = text.trim().to_ascii_lowercase();
+        let (name, spacing) = match text.split_once('@') {
+            Some((n, s)) => {
+                let s: f64 = s
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("{text:?}: the spacing after @ is a number"))?;
+                if !(SPACING_RANGE.0..=SPACING_RANGE.1).contains(&s) {
+                    return Err(format!(
+                        "{text:?}: spacing {} to {}",
+                        SPACING_RANGE.0, SPACING_RANGE.1
+                    ));
+                }
+                (n.trim().to_owned(), s)
+            }
+            None => (text.clone(), 1.0),
+        };
+        let preset = match name.as_str() {
+            "boss" | "alone" | "single" => Preset::BossAlone,
+            "clump" | "tight" => Preset::TightClump,
+            "loose" | "pack" => Preset::LoosePack,
+            "line" | "corridor" => Preset::Line,
+            "adds" | "boss+adds" => Preset::BossAndAdds,
+            _ => {
+                return Err(format!(
+                    "{text:?} isn't a layout: boss, clump, loose, line or adds (and @spacing)"
+                ));
+            }
+        };
+        Ok(Layout { preset, spacing })
+    }
+
     /// How many enemies it has.
     pub fn count(&self) -> usize {
         self.preset.offsets().len()
@@ -381,6 +416,20 @@ mod tests {
         // Spacing is held within its range.
         l.spacing = 100.0;
         assert!(close(l.enemies()[0].distance(l.enemies()[1]), 1.5 * 4.0));
+    }
+
+    #[test]
+    fn layouts_read_from_the_command_line() {
+        assert_eq!(Layout::parse("loose"), Ok(Layout::of(Preset::LoosePack)));
+        assert_eq!(
+            Layout::parse(" Line@1.5 "),
+            Ok(Layout {
+                preset: Preset::Line,
+                spacing: 1.5
+            })
+        );
+        assert!(Layout::parse("loose@9").is_err());
+        assert!(Layout::parse("crowd").is_err());
     }
 
     #[test]

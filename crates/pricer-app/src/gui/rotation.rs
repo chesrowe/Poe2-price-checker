@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, RichText, Ui};
 use pricer_core::pob::dps_number;
 use pricer_core::rotation::{
-    EFFECT_CHOICES, Effect, Kept, Lasts, PACK_MAX, Poisoned, Rotation, RotationWorked,
-    SERPENT_PARTS, Step, setting_label,
+    EFFECT_CHOICES, Effect, Kept, Lasts, Poisoned, Rotation, RotationWorked, SERPENT_PARTS, Step,
+    setting_label,
 };
 use serde_json::{Value, json};
 
@@ -61,6 +61,8 @@ pub struct RotationWindow {
     /// Whether the window has the keyboard now (`keyboard_while_typing`'s
     /// note of what it last did, so it activates a window only on a change).
     pub keyboard: bool,
+    /// The step whose area the pack picture draws (its skill's name).
+    area_of: Option<String>,
 }
 
 impl RotationWindow {
@@ -82,6 +84,7 @@ impl RotationWindow {
             name_edit: String::new(),
             typing: false,
             keyboard: false,
+            area_of: None,
         }
     }
 
@@ -233,6 +236,8 @@ impl RotationWindow {
             "wait": self.rotation.wait,
             "no_triggers": self.rotation.no_triggers,
             "pack": self.rotation.pack(),
+            "layout": self.rotation.layout.map(|l| l.label()),
+            "area_of": self.area_of,
             "serpent_targets": self.rotation.serpent_targets,
             "kills": self.rotation.kills,
             "enemy_life": self.rotation.enemy_life,
@@ -259,6 +264,8 @@ impl RotationWindow {
                                 "hit_dps": s.hit_dps,
                                 "ailment_dps": s.ailment_dps,
                                 "pack_dps": s.pack_dps,
+                                "reached": s.reached,
+                                "radius": s.radius,
                             "conditions": s.conditions,
                             }))
                             .collect::<Vec<_>>()
@@ -692,7 +699,14 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
             let mut change = None;
             for i in 0..count {
                 let parts = worked.parts_of(&r.rotation.steps[i].skill).to_vec();
-                let pack = r.rotation.pack();
+                // How many a step reaches and spreads to is set by count
+                // only on a pack on one spot (kept before the grid): on a
+                // layout each step's area decides.
+                let pack = if r.rotation.layout.is_some() {
+                    1
+                } else {
+                    r.rotation.pack()
+                };
                 if let Some(c) = step_row(
                     ui,
                     i,
@@ -837,22 +851,56 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                             });
                     });
                 }
-                ui.horizontal(|ui| {
-                    let n = r.rotation.pack();
-                    ui.label("Enemies in the pack:").on_hover_text(
-                        "1: a single target. More: each step reaches as many as it says, \
-                         and the pack's damage shows beside the main target's",
+                // Where the enemies stand (the pack layout, 2026-12-20):
+                // a preset and its spacing, and a picture of it with a
+                // step's area drawn round the main target.
+                if super::pack_grid::picker(ui, &mut r.rotation) {
+                    edited = true;
+                }
+                let layout = r.rotation.layout();
+                if r.rotation.layout.is_some() && layout.count() > 1 {
+                    // The steps with an area, from the last outcome: one is
+                    // drawn (the one picked, else the first).
+                    let areas: Vec<(String, f64)> = worked
+                        .result
+                        .iter()
+                        .flat_map(|res| &res.steps)
+                        .filter_map(|s| s.radius.map(|rad| (s.name.clone(), rad)))
+                        .fold(Vec::new(), |mut v, (n, rad)| {
+                            if !v.iter().any(|(m, _)| *m == n) {
+                                v.push((n, rad));
+                            }
+                            v
+                        });
+                    let shown = areas
+                        .iter()
+                        .find(|(n, _)| Some(n) == r.area_of.as_ref())
+                        .or(areas.first())
+                        .cloned();
+                    if !areas.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.label("Show the area of:");
+                            egui::ComboBox::from_id_salt("rotation-area-of")
+                                .selected_text(shown.as_ref().map_or("", |(n, _)| n.as_str()))
+                                .show_ui(ui, |ui| {
+                                    for (n, rad) in &areas {
+                                        let on = shown.as_ref().is_some_and(|(m, _)| m == n);
+                                        if ui
+                                            .selectable_label(on, format!("{n} ({rad:.1} m)"))
+                                            .clicked()
+                                        {
+                                            r.area_of = Some(n.clone());
+                                        }
+                                    }
+                                });
+                        });
+                    }
+                    super::pack_grid::picture(
+                        ui,
+                        layout,
+                        shown.as_ref().map(|(n, rad)| (n.as_str(), *rad)),
                     );
-                    if ui.small_button("Fewer").clicked() && n > 1 {
-                        r.rotation.pack = n - 1;
-                        edited = true;
-                    }
-                    ui.label(n.to_string());
-                    if ui.small_button("More").clicked() && n < PACK_MAX {
-                        r.rotation.pack = n + 1;
-                        edited = true;
-                    }
-                });
+                }
                 // Enemies that die (Ches, 2026-12-20: what Bursting Plague
                 // does for a pack only shows when they do). Off: they never
                 // die, as before. On: each has a life, PoB's normal monster
@@ -934,7 +982,7 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                     .iter()
                     .any(|s| SERPENT_PARTS.iter().any(|(k, _)| *k == s.skill));
                 let pack = r.rotation.pack();
-                if pack > 1 && bites {
+                if pack > 1 && bites && r.rotation.layout.is_none() {
                     ui.horizontal(|ui| {
                         ui.label("Viper's Bite's serpent reaches").on_hover_text(
                             "The serpent a Viper's Bite lures hits in an area around the \
@@ -1024,7 +1072,14 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
                     .color(RISING),
             );
             ui.label(
-                RichText::new(format!("to the pack of {} (all of it summed)", r.pack)).color(MUTED),
+                RichText::new(format!(
+                    "to the pack of {} (all of it summed){}",
+                    r.pack,
+                    r.layout
+                        .map(|l| format!(", standing as: {}", l.label()))
+                        .unwrap_or_default()
+                ))
+                .color(MUTED),
             );
         });
     }
@@ -1097,7 +1152,19 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
                 ui.label(dps_number(s.hit_dps));
                 ui.label(dps_number(s.ailment_dps));
                 if pack {
-                    ui.label(dps_number(s.pack_dps));
+                    // On a layout, beside it how many its area reached a
+                    // use.
+                    if r.layout.is_some() {
+                        ui.label(dps_number(s.pack_dps)).on_hover_text(format!(
+                            "{:.1} enemies reached a use{}",
+                            s.reached,
+                            s.radius
+                                .map(|rad| format!(", {rad:.1} m area"))
+                                .unwrap_or_default()
+                        ));
+                    } else {
+                        ui.label(dps_number(s.pack_dps));
+                    }
                 }
                 ui.label(RichText::new(s.conditions.join(", ")).small().color(MUTED));
                 ui.end_row();

@@ -66,6 +66,8 @@ pub struct Request {
     pub wait: bool,
     /// Enemies in the pack (none: as kept, else one).
     pub pack: Option<u32>,
+    /// Where the enemies stand ([`Overrides::layout`]).
+    pub layout: Option<String>,
     /// Leave out the skills the steps trigger by themselves.
     pub no_triggers: bool,
     /// Enemies Viper's Bite's serpent reaches: a number, or `all`.
@@ -134,6 +136,7 @@ pub fn run(req: Request) -> Result<()> {
         filler_unpoisoned: req.filler_unpoisoned.clone(),
         wait: req.wait,
         pack: req.pack,
+        layout: req.layout.clone(),
         no_triggers: req.no_triggers,
         serpent_targets: req.serpent_targets.clone(),
         kills: req.kills.clone(),
@@ -157,6 +160,7 @@ pub fn run(req: Request) -> Result<()> {
         || req.filler_unpoisoned.is_some()
         || req.wait
         || req.pack.is_some()
+        || req.layout.is_some()
         || req.serpent_targets.is_some()
         || req.kills.is_some()
         || req.no_triggers;
@@ -193,6 +197,10 @@ pub struct Overrides {
     pub filler_unpoisoned: Option<String>,
     pub wait: bool,
     pub pack: Option<u32>,
+    /// Where the enemies stand (`loose`, `clump`, `line`, `adds`, `boss`,
+    /// `@spacing`; pricer_core::pack_layout::Layout::parse), or `none`:
+    /// the pack on one spot, reached by count, as before the grid.
+    pub layout: Option<String>,
     pub no_triggers: bool,
     /// A number, or `all`.
     pub serpent_targets: Option<String>,
@@ -225,6 +233,18 @@ impl Overrides {
                 anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
             }
             rotation.pack = n;
+            // A pack size alone: on one spot, as before the grid (a
+            // layout sets its own size).
+            rotation.layout = None;
+        }
+        if let Some(l) = &self.layout {
+            rotation.layout = match l.trim().to_ascii_lowercase().as_str() {
+                "none" | "stacked" | "off" => None,
+                _ => Some(
+                    pricer_core::pack_layout::Layout::parse(l)
+                        .map_err(|e| anyhow::anyhow!("--layout {e}"))?,
+                ),
+            };
         }
         if let Some(k) = &self.kills {
             match k.trim().to_ascii_lowercase().as_str() {
@@ -327,10 +347,14 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
     if r.pack > 1 {
         let _ = writeln!(
             out,
-            "  {} DPS to a pack of {} (the main target's {} counted in)",
+            "  {} DPS to a pack of {} (the main target's {} counted in){}",
             dps_number(r.pack_dps),
             r.pack,
-            dps_number(r.dps)
+            dps_number(r.dps),
+            match &r.layout {
+                Some(l) => format!(", standing as: {}", l.label()),
+                None => ", all on one spot".into(),
+            }
         );
     }
     if let Some(k) = &r.kills {
@@ -374,10 +398,11 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             (t, _) if t > 0.0 => format!("{t:.2}s"),
             _ => "trig.".into(),
         };
-        let pack = if r.pack > 1 {
-            format!(" {:>9}", dps_number(s.pack_dps))
-        } else {
-            String::new()
+        // On a layout, how many each step's area reached a use.
+        let pack = match (r.pack > 1, &r.layout) {
+            (true, Some(_)) => format!(" {:>9} ({:.1} hit)", dps_number(s.pack_dps), s.reached),
+            (true, None) => format!(" {:>9}", dps_number(s.pack_dps)),
+            _ => String::new(),
         };
         let _ = writeln!(
             out,
