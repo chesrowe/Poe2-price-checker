@@ -3289,9 +3289,71 @@ end
 -- memory stays as it was. Ascendancy passives, attribute passives (the
 -- game asks which attribute) and jewel sockets are left out.
 local PASSIVE_KINDS = { Normal = true, Notable = true, Keystone = true }
+-- The Next passives list (ops.passives), once "crit recently" is decided.
+local passives_of
+
+-- "Have you Crit Recently?" for a list ranked by PoB's own numbers (Next
+-- passives). PoB has no play-out of it: it's a Configuration tick, off
+-- unless ticked, so "if you haven't dealt a Critical Hit Recently" (Moment
+-- of Truth: 40% increased Critical Damage Bonus) counted on every hit of a
+-- build that crits on most uses, and Next passives ranked Moment of Truth
+-- near the top of Ches's list (2026-12-19). The skill rotation decides it
+-- use by use (rotation.rs CRIT_RECENTLY); here the main skill is used on
+-- its own, so: the chance one use crits (CritChance x HitChance), the uses
+-- in the game's "recently" (4 s at the skill's speed), and the condition
+-- on when a crit in that time is more likely than not (the rotation's
+-- rule). It is turned on for the list only, never written to the build:
+-- the returned function puts the build's own setting back. A build that
+-- already ticks it is left alone, and so is one that never crits. One hit
+-- a use is counted (a use with several hits crits more often), so a build
+-- near the middle is if anything still given "haven't" a little too often.
+local function crit_recently_for_list(b)
+	local input = b.configTab.input
+	local out = b.calcsTab.mainOutput or {}
+	local function share(v, default)
+		v = tonumber(v) or default
+		if v ~= v then v = 0 end
+		return math.max(0, math.min(v, 100)) / 100
+	end
+	local chance = share(out.CritChance, 0) * share(out.HitChance, 100)
+	local speed = tonumber(out.HitSpeed) or tonumber(out.Speed) or 0
+	if speed ~= speed or speed == math.huge then speed = 0 end
+	local info = {
+		chance = chance,
+		uses = 4 * speed,
+		ticked = input.conditionCritRecently == true,
+		assumed = false,
+	}
+	local nothing = function() end
+	if info.ticked or chance <= 0 or info.uses <= 0 then return info, nothing end
+	if 1 - (1 - math.min(chance, 1)) ^ info.uses < 0.5 then return info, nothing end
+	info.assumed = true
+	local was = input.conditionCritRecently
+	input.conditionCritRecently = true
+	b.configTab:BuildModList()
+	recalc(b)
+	return info, function()
+		input.conditionCritRecently = was
+		b.configTab:BuildModList()
+		recalc(b)
+	end
+end
+
 function ops.passives(req)
 	local b = build()
 	pick_main(b, main_asked(req))
+	local crit_recently, put_back = crit_recently_for_list(b)
+	-- Whatever goes wrong below, the build's own setting is put back
+	-- before the error is passed on: the helper keeps the build loaded for
+	-- every later ask.
+	local ok, answer = pcall(passives_of, b, req)
+	put_back()
+	if not ok then error(answer, 0) end
+	answer.crit_recently = crit_recently
+	return build_facts(b, answer)
+end
+
+passives_of = function(b, req)
 	local spec = b.spec
 	local depth = math.max(1, math.min(tonumber(req.depth) or 5, 10))
 	local granted = (b.calcsTab.mainEnv and b.calcsTab.mainEnv.grantedPassives) or {}
@@ -3377,7 +3439,7 @@ function ops.passives(req)
 			stat_base[entry.stat] = base_stats[entry.stat]
 		end
 	end
-	return build_facts(b, {
+	return {
 		ok = true,
 		stat_list = stat_list,
 		stat_base = stat_base,
@@ -3386,7 +3448,7 @@ function ops.passives(req)
 		considered = considered,
 		used = used,
 		level = b.characterLevel,
-	})
+	}
 end
 
 -- What a calculation's output changes against the base: the headline
