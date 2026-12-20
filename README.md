@@ -951,7 +951,8 @@ skill's poisons build Plague on each enemy they're on (their damage per
 second, up to 20% of its life), and an enemy that dies with Plague bursts
 for physical damage equal to it on the rest of the pack (PoB works the
 burst out with every modifier of the build, its crits and the enemy's
-armour; 0.1 s cooldown). Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
+armour; 0.1 s cooldown). The enemies are worked out as map monsters, not a
+boss. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
 the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
 "New rotation" starts another, the box beside the list renames it and
 "Delete rotation" drops it. The window follows the character you play,

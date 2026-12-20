@@ -867,7 +867,8 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                              beside it and drops when the rotation's damage reaches it; once the \
                              whole pack is dead a fresh one stands there (mapping, no walk between \
                              packs). Bursting Plague's Plague Burst goes off only when an enemy \
-                             dies, so it counts only with this on.",
+                             dies, so it counts only with this on. The enemies are worked out as \
+                             map monsters, not a boss.",
                         )
                         .changed()
                     {

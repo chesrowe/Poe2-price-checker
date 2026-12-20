@@ -64,6 +64,10 @@ pub const DARKNESS_EXPENDED: &str = "darknessExpended";
 /// burst of that size.
 pub const PLAGUE_STORED: &str = "plagueStored";
 
+/// PoB's "Is the enemy a Boss?" (None, Boss, Pinnacle; unset: Pinnacle).
+/// A rotation whose enemies die sets it to None ([`Rotation::kills`]).
+pub const ENEMY_IS_BOSS: &str = "enemyIsBoss";
+
 /// How long [`AILMENT_RECENTLY`] lasts.
 pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;
 
@@ -1012,6 +1016,19 @@ impl Rotation {
                     by: vec![(*skill).to_owned()],
                     kind: TriggerKind::Serpent { hits: SERPENT_HITS },
                 });
+            }
+        }
+        // Enemies that die are a map's packs, not a boss: PoB works every
+        // step out against a non-boss enemy (its "Is the enemy a Boss?"
+        // left unset is a Pinnacle boss: more resistance, less damage
+        // taken). Found on Ches's build (2026-12-20): his pack of 5 took
+        // 8.31 s against PoB's default, 2.91 s against map monsters. A
+        // step that sets it itself keeps its own.
+        if self.kills {
+            for step in &mut steps {
+                step.settings
+                    .entry(ENEMY_IS_BOSS.to_owned())
+                    .or_insert_with(|| serde_json::json!("None"));
             }
         }
         Played {
@@ -4650,6 +4667,23 @@ mod tests {
         assert_eq!(
             played.steps[t.step].settings[PLAGUE_STORED],
             serde_json::json!(1000.0)
+        );
+        // Enemies that die are map monsters, not a boss, on every step.
+        for s in &played.steps {
+            assert_eq!(
+                s.settings[ENEMY_IS_BOSS],
+                serde_json::json!("None"),
+                "{}",
+                s.skill
+            );
+        }
+        rotation.kills = false;
+        let played = rotation.played_with(&build);
+        assert!(
+            played
+                .steps
+                .iter()
+                .all(|s| !s.settings.contains_key(ENEMY_IS_BOSS))
         );
     }
 
