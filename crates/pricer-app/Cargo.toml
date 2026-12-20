@@ -24,6 +24,7 @@ serde.workspace = true
 sha1.workspace = true
 serde_json.workspace = true
 image-webp.workspace = true
+ruzstd.workspace = true
 # `compare`'s scratch copy of the build, removed when it ends.
 tempfile.workspace = true
 tokio.workspace = true

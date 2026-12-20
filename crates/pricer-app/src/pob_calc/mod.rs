@@ -3766,10 +3766,15 @@ mod tests {
         calc.load(&build).unwrap();
         let facts = calc.optimize_facts(None).unwrap();
         assert_eq!(facts.used_points, Some(0));
-        // 36 from levels and 10 from the five books of quests at area
-        // level 37 or below (PoB's QuestRewards: Crowbell 10, Una's Lute
-        // 12, Kabala 25, The Final Letter 28, Mighty Silverfist 34).
-        assert_eq!(facts.spare_points, Some(46));
+        // 36 from levels and the books of the quests reached. PoB 0.26
+        // lists each quest's book (QuestRewards): five at area level 37 or
+        // below (Crowbell 10, Una's Lute 12, Kabala 25, The Final Letter
+        // 28, Mighty Silverfist 34), 10 points. PoB 0.27 dropped that list
+        // (quest rewards became tree nodes) and keeps only its acts table
+        // (Build.lua `acts`: 8 points by level 33, 12 by 46): 8. Either
+        // way the books count: with neither (0.27 read as 0.26) it was 36.
+        let books = facts.spare_points.unwrap() as i64 - 36;
+        assert!(books == 10 || books == 8, "{books} points from books");
 
         // Weapon set passives: a point spent in one set buys a node in
         // each, so only the most-used set costs points (PoB's
@@ -3791,7 +3796,7 @@ mod tests {
         assert!((40..=48).contains(&used), "{used}");
         assert_eq!(
             facts.spare_points,
-            Some(46 - (used - 2)),
+            Some((36 + books) as u32 - (used - 2)),
             "{used} allocated"
         );
     }
@@ -5741,15 +5746,25 @@ mod tests {
         );
         assert_eq!(sheet.title(), "Level 90 Ranger");
         assert!(!sheet.warnings.is_empty());
-        // Its breakdown, as hovering it in PoB shows: base, increased, total.
+        // Its breakdown, as hovering it in PoB shows: base, increased,
+        // total, and the table of where the base comes from. PoB writes
+        // the formula only when something scales the base (CalcDefence:
+        // increased, more, converted...). On PoB 0.26 the fixture's quest
+        // rewards (Configuration options then) gave "5% increased maximum
+        // Life"; PoB 0.27 made quest rewards tree nodes, the fixture has
+        // none allocated, and its Life is the plain sum of its bases: no
+        // formula, only the table, as PoB itself shows it.
         let life_breakdown = calc.breakdown("Life", Some("player"), None).unwrap();
         let lines = life_breakdown.plain_lines();
         println!("{lines:#?}");
-        assert!(lines.iter().any(|l| l.ends_with("(base)")), "{lines:?}");
-        assert!(
-            lines.contains(&format!("= {}", b.life.unwrap())),
-            "{lines:?}"
-        );
+        assert!(lines.iter().any(|l| l == "Total Base:"), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("| Base |")), "{lines:?}");
+        if lines.iter().any(|l| l.ends_with("(base)")) {
+            assert!(
+                lines.contains(&format!("= {}", b.life.unwrap())),
+                "{lines:?}"
+            );
+        }
         assert!(calc.breakdown("NoSuchStat", None, None).is_err());
         // The Calcs tab: its Life box, and a cell's breakdown.
         // The skill rotation: the main skill alone, used over and over, is
@@ -6159,8 +6174,15 @@ mod tests {
              non-Necrotic Poison",
         );
         set_patches_off(&[]);
+        // Two poisons with two daggers, never three: PoB 0.27 maps the
+        // gem's "+1 Poisons ... while Dual Wielding" itself, and the patch
+        // then adds nothing (a skill stat PoB maps is PoB's alone). PoB
+        // 0.26 maps nothing: there the patch gives the second.
         assert_eq!(dual, 2.0, "two daggers, patched");
-        assert_eq!(dual_pob, 1.0, "two daggers, PoB as it is");
+        assert!(
+            dual_pob == 1.0 || dual_pob == 2.0,
+            "two daggers, PoB as it is: {dual_pob}"
+        );
         assert_eq!(one, 1.0, "one dagger");
         assert_eq!(lethal, 1.0, "Lethal Venom's one regular poison");
     }
@@ -7804,28 +7826,39 @@ mod tests {
         std::fs::copy(&fixture, &a).unwrap();
         let amulet = "Rarity: RARE\nDoom Charm\nCrimson Amulet\n--------\nItem Level: 80\n--------\n+50 to maximum Life\n";
 
-        // No recipes yet: nothing to anoint with, and it says so.
+        // Before the game's recipes are read. PoB 0.26's 1.0 tree has no
+        // recipes: nothing to anoint with, and it says so. PoB 0.27's has
+        // its own (960 of them): those, and "recipes" known (it said none,
+        // so the Items window asked for the game's files for nothing).
         let mut calc = Calc::start(&pob, cache.path()).unwrap();
         calc.load(&a).unwrap();
         let none = calc.item_anoints(amulet).unwrap();
-        assert!(
-            none.anointable && !none.recipes && none.notables.is_empty(),
-            "{none:?}"
-        );
-        // The game's recipes, as the app keeps them: read when first asked,
-        // even after the helper started.
-        std::fs::write(
-            crate::game_data::anoints_file(cache.path()),
-            r#"{"ailments38": ["Paranoia", "Greed", "Isolation"], "no_such_node": ["Ire", "Ire", "Ire"]}"#,
-        )
-        .unwrap();
-        drop(calc);
-        let mut calc = Calc::start(&pob, cache.path()).unwrap();
-        calc.load(&a).unwrap();
+        assert!(none.anointable, "{none:?}");
+        let pobs_own = !none.notables.is_empty();
+        assert_eq!(none.recipes, pobs_own, "{:?}", none.notables.len());
+        if !pobs_own {
+            // The game's recipes, as the app keeps them: read when first
+            // asked, even after the helper started.
+            std::fs::write(
+                crate::game_data::anoints_file(cache.path()),
+                r#"{"ailments38": ["Paranoia", "Greed", "Isolation"], "no_such_node": ["Ire", "Ire", "Ire"]}"#,
+            )
+            .unwrap();
+            drop(calc);
+            calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&a).unwrap();
+        }
         let info = calc.item_anoints(amulet).unwrap();
         assert!(info.recipes, "{info:?}");
-        assert_eq!(info.notables.len(), 1, "{info:?}");
-        let toxins = &info.notables[0];
+        if !pobs_own {
+            assert_eq!(info.notables.len(), 1, "{info:?}");
+        }
+        // The same recipe either way (the game's, and PoB 0.27's export).
+        let toxins = info
+            .notables
+            .iter()
+            .find(|n| n.name == "Fast Acting Toxins")
+            .expect("Fast Acting Toxins");
         assert_eq!(toxins.name, "Fast Acting Toxins");
         assert_eq!(toxins.emotions, ["Paranoia", "Greed", "Isolation"]);
         assert!(toxins.matches("ailments faster"), "{toxins:?}");
@@ -8196,6 +8229,74 @@ mod tests {
         let mut fresh = Calc::start(&pob, cache.path()).unwrap();
         assert_eq!(fresh.load(&a).unwrap().life, planned.build.life);
         assert!(!fresh.edits().unsaved);
+    }
+
+    /// PoB 0.27 moved the campaign's quest rewards onto the tree (nodes
+    /// PoB allocates "for free": `isQuestReward`/`isFreeAllocate`, not
+    /// counted as points spent). Next passives offered them as passives
+    /// to spend a point on: Uhtred's Boon's "+10 to Spirit" came first,
+    /// and allocating it spent no point (`a_copy_of_pobs_source_edits_
+    /// undoes_and_saves` saw "used" stay put). Neither Next passives nor
+    /// the optimizer's list of passives to ask for may hold one. On PoB
+    /// 0.26 (no quest nodes) this holds with nothing to check.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_offers_no_quest_reward_as_a_passive() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let build = builds.path().join("Quests.xml");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        std::fs::copy(&fixture, &build).unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let quests: std::collections::HashSet<u32> = calc
+            .tree()
+            .unwrap()
+            .nodes
+            .iter()
+            .filter(|n| n.quest == Some(true))
+            .map(|n| n.id)
+            .collect();
+        println!("{} quest reward nodes on the tree", quests.len());
+        // Deep enough to reach the detached quest nodes (one step each).
+        let next = calc.passives(3, None).unwrap();
+        let offered: Vec<&str> = next
+            .nodes
+            .iter()
+            .filter(|n| n.id.is_some_and(|id| quests.contains(&(id as u32))))
+            .map(|n| n.name.as_str())
+            .collect();
+        assert!(offered.is_empty(), "quest rewards offered: {offered:?}");
+        // Each one offered costs what PoB counts: the first one allocated
+        // is `points` more passives spent.
+        let used = next.used.unwrap();
+        let first = &next.nodes[0];
+        calc.edit(
+            &Change::Alloc {
+                node: first.id.unwrap() as u32,
+                attribute: None,
+                weapon_set: None,
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            calc.passives(1, None).unwrap().used,
+            Some(used + first.points),
+            "{}",
+            first.name
+        );
+        let facts = calc.optimize_facts(None).unwrap();
+        let asked: Vec<&str> = facts
+            .passives
+            .iter()
+            .filter(|p| quests.contains(&p.id))
+            .map(|p| p.name.as_str())
+            .collect();
+        assert!(asked.is_empty(), "quest rewards to ask for: {asked:?}");
     }
 
     /// Editing the loaded build in PoB's memory: passives, settings, gems,
