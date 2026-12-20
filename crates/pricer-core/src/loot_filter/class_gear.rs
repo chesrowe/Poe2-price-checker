@@ -33,14 +33,18 @@ pub enum Attr {
     Int,
 }
 
-/// Each PoE2 class's attributes (its starting point on the tree): the ones
-/// its armour is chosen by. A class not here (a new one, a typo) hides no
-/// armour, and the caller says so.
+/// Each PoE2 class's attributes: the ones its armour is chosen by. Taken
+/// from PoB-PoE2's passive tree for 1.0 (`src/TreeData/1_0/tree.json`,
+/// `classes[].base_str/base_dex/base_int`, read 2026-12-20): an attribute
+/// a class starts high in (11 or 15, against 7) is one it uses. So the
+/// Huntress, who shares the Ranger's start, is Dexterity alone (she
+/// leans on spears and evasion, not armour). Every class of 1.0 is here;
+/// a class not here (a new one, a typo) hides no armour, and the caller
+/// says so.
 const CLASS_ATTRIBUTES: &[(&str, &[Attr])] = &[
     ("Warrior", &[Attr::Str]),
-    ("Marauder", &[Attr::Str]),
     ("Ranger", &[Attr::Dex]),
-    ("Huntress", &[Attr::Str, Attr::Dex]),
+    ("Huntress", &[Attr::Dex]),
     ("Witch", &[Attr::Int]),
     ("Sorceress", &[Attr::Int]),
     ("Mercenary", &[Attr::Str, Attr::Dex]),
@@ -48,7 +52,6 @@ const CLASS_ATTRIBUTES: &[(&str, &[Attr])] = &[
     ("Monk", &[Attr::Dex, Attr::Int]),
     ("Shadow", &[Attr::Dex, Attr::Int]),
     ("Druid", &[Attr::Str, Attr::Int]),
-    ("Templar", &[Attr::Str, Attr::Int]),
 ];
 
 /// The classes the window offers when not following the character.
@@ -182,6 +185,32 @@ mod tests {
             Some(&[Attr::Dex, Attr::Int][..])
         );
         assert_eq!(class_attributes("Nobody"), None);
+    }
+
+    #[test]
+    fn every_class_of_1_0_is_known_with_its_trees_attributes() {
+        // PoB's tree for 1.0: (class, base str, dex, int).
+        let tree = [
+            ("Ranger", 7, 15, 7),
+            ("Huntress", 7, 15, 7),
+            ("Warrior", 15, 7, 7),
+            ("Duelist", 11, 11, 7),
+            ("Mercenary", 11, 11, 7),
+            ("Druid", 11, 7, 11),
+            ("Witch", 7, 7, 15),
+            ("Sorceress", 7, 7, 15),
+            ("Shadow", 7, 11, 11),
+            ("Monk", 7, 11, 11),
+        ];
+        for (class, s, d, i) in tree {
+            let want: Vec<Attr> = [(s, Attr::Str), (d, Attr::Dex), (i, Attr::Int)]
+                .into_iter()
+                .filter(|(n, _)| *n > 7)
+                .map(|(_, a)| a)
+                .collect();
+            assert_eq!(class_attributes(class), Some(&want[..]), "{class}");
+        }
+        assert_eq!(classes().count(), tree.len());
     }
 
     #[test]

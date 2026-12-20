@@ -182,10 +182,17 @@ impl LootFilter {
     /// Takes the class and weapons from the character's build. A change is
     /// saved and the filter written again by `tick`, like a change made in
     /// the window. No build (none saved yet) keeps what was last read.
-    pub fn follow_build(&mut self, build: Option<&pricer_core::pob::Build>) {
+    /// `name` is the build's name (its file's), which tells characters
+    /// apart: each keeps its own extra weapons.
+    pub fn follow_build(&mut self, build: Option<&pricer_core::pob::Build>, name: Option<&str>) {
         let Some(build) = build else {
             return;
         };
+        if let Some(name) = name
+            && name != self.settings.character
+        {
+            self.settings.switch_character(name);
+        }
         if let Some(class) = build.class.as_deref().filter(|c| !c.trim().is_empty())
             && self.settings.class != class
         {
@@ -930,8 +937,8 @@ fn class_gear_ui(ui: &mut Ui, s: &mut Settings) {
         "Hide white and blue gear your character can't use",
     )
     .on_hover_text(
-        "Normal and magic armour of a defence your class doesn't use (a Shadow wears evasion \
-         and energy shield, so armour pieces go), and weapons you don't wield. Rares, uniques \
+        "Normal and magic armour of a defence your class doesn't use (a Warrior keeps armour \
+         bases, a Shadow evasion and energy shield ones), and weapons you don't wield. Rares, uniques \
          and valuable bases are never hidden by it",
     );
     ui.add_enabled_ui(s.hide_off_class, |ui| {
@@ -980,7 +987,14 @@ fn class_gear_ui(ui: &mut Ui, s: &mut Settings) {
                 .color(MUTED),
             );
         }
-        ui.label("Weapons you use (the rest hidden)");
+        ui.label(if s.character.is_empty() {
+            "Weapons you use (the rest hidden)".to_owned()
+        } else {
+            format!(
+                "Weapons {} uses (the rest hidden; each character keeps its own)",
+                s.character
+            )
+        });
         ui.horizontal_wrapped(|ui| {
             for w in class_gear::weapon_classes() {
                 let in_build = s.build_weapons.iter().any(|b| b == w);

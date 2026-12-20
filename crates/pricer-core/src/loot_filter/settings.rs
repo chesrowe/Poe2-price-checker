@@ -354,8 +354,16 @@ pub struct Settings {
     /// with no build at hand, still knows them.
     pub build_weapons: Vec<String>,
     /// Weapon classes the player keeps besides the build's ("Traps" for a
-    /// weapon set still to come).
+    /// weapon set still to come), for the character played now. Each
+    /// character has its own (Ches, 2026-12-20: more than his Shadow uses
+    /// the filter): see [`Self::switch_character`].
     pub keep_weapons: Vec<String>,
+    /// The character [`Self::keep_weapons`] belongs to: its build's name,
+    /// set by the app while following. Empty: none known yet.
+    pub character: String,
+    /// Every character's kept weapons, by [`Self::character`], the current
+    /// one's included (kept in step by [`Self::normalize`]).
+    pub keep_weapons_by: BTreeMap<String, Vec<String>>,
     /// Unidentified rare equipment from this tier up (`UnidentifiedItemTier`).
     pub rare_tier: Slider,
     /// The same for rare jewels.
@@ -418,6 +426,8 @@ impl Default for Settings {
             class: String::new(),
             build_weapons: Vec::new(),
             keep_weapons: Vec::new(),
+            character: String::new(),
+            keep_weapons_by: BTreeMap::new(),
             rare_tier: Slider::Off,
             rare_jewel_tier: Slider::Off,
             quality: 0,
@@ -457,6 +467,24 @@ impl Settings {
         }
         s.normalize();
         Ok(s)
+    }
+
+    /// The character played is now `key` (its build's name): its own kept
+    /// weapons come in. The first character ever named takes the ones set
+    /// before characters were told apart (a file from before 2026-12-20,
+    /// or ticks made before any build was read), so they aren't lost.
+    pub fn switch_character(&mut self, key: &str) {
+        let key = clean_text(key);
+        if key.is_empty() || key == self.character {
+            return;
+        }
+        if !self.character.is_empty() {
+            self.keep_weapons = self.keep_weapons_by.get(&key).cloned().unwrap_or_default();
+        } else if let Some(theirs) = self.keep_weapons_by.get(&key) {
+            self.keep_weapons = theirs.clone();
+        }
+        self.character = key;
+        self.normalize();
     }
 
     /// What applies to the currency `name` of the category `kind`: its own
@@ -518,6 +546,17 @@ impl Settings {
                 .map(str::to_owned)
                 .collect();
             *list = known;
+        }
+        // The current character's kept weapons are stored under its name
+        // too, so switching away and back finds them.
+        self.character = clean_text(&self.character);
+        if !self.character.is_empty() {
+            if self.keep_weapons.is_empty() {
+                self.keep_weapons_by.remove(&self.character);
+            } else {
+                self.keep_weapons_by
+                    .insert(self.character.clone(), self.keep_weapons.clone());
+            }
         }
         // "By price" is what a missing entry means: kept out, so the file
         // holds only what the player changed. Names are cleaned like any
@@ -688,6 +727,28 @@ mod tests {
         assert_eq!(s.build_weapons, ["Bows"]);
         assert_eq!(s.class, "Shadow");
         assert!(s.follow_character && !s.hide_off_class);
+    }
+
+    #[test]
+    fn each_character_keeps_its_own_extra_weapons() {
+        // A file from before characters were told apart: Traps, unnamed.
+        let mut s = Settings::from_json(r#"{"keep_weapons": ["Traps"]}"#).unwrap();
+        s.switch_character("Poison Shadow");
+        assert_eq!(s.keep_weapons, ["Traps"]);
+        // Another character starts with none, and ticks its own.
+        s.switch_character("Friend's Warrior");
+        assert!(s.keep_weapons.is_empty());
+        s.keep_weapons.push("Spears".into());
+        s.normalize();
+        // Back and forth: each finds its own.
+        s.switch_character("Poison Shadow");
+        assert_eq!(s.keep_weapons, ["Traps"]);
+        s.switch_character("Friend's Warrior");
+        assert_eq!(s.keep_weapons, ["Spears"]);
+        // Kept in the file under each name.
+        let again = Settings::from_json(&s.to_json()).unwrap();
+        assert_eq!(again.keep_weapons_by.len(), 2);
+        assert_eq!(again.character, "Friend's Warrior");
     }
 
     #[test]
