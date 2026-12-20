@@ -4,9 +4,9 @@
     "pob"
   ],
   "steps": [
-    {"pob_plan": {"kind": "add_gem", "group": 1, "name": "Brutality I"}},
-    {"wait": "ready"},
     "optimizer",
+    {"wait": "ready"},
+    {"pob_plan": {"kind": "add_gem", "group": 1, "name": "Brutality I"}},
     {"wait": "ready"},
     {"click": {"label": "Uniques", "role": "CheckBox", "exact": true}},
     {"click": "Passives"},

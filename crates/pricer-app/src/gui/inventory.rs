@@ -412,6 +412,10 @@ fn tooltip(ui: &mut Ui, slot: &Slot, moves: &[Move], priced: Option<&UniquePrice
 /// A column of the comparison: the room for an item's longest mod lines
 /// without each wrapping onto three.
 const COLUMN_W: f32 = 270.0;
+/// The narrowest a column is worth: below it, the columns stack.
+const MIN_COLUMN_W: f32 = 200.0;
+/// The space between the two columns.
+const GAP: f32 = 16.0;
 
 /// What a change of item does, as the inventory's slot and the change
 /// list's row both show it on hover: the new item and the one it replaces
@@ -434,20 +438,27 @@ pub fn compare(
     ui.label(RichText::new(slot).color(MUTED).small());
     // Two columns, each its own width, side by side: a tooltip's default
     // width wraps every mod line, and egui's `columns` would split the
-    // tooltip's (narrow) width rather than grow it.
-    ui.horizontal_top(|ui| {
+    // tooltip's (narrow) width rather than grow it. The tooltip can't go
+    // past the window it's in (the panel), so the columns share what the
+    // window has; too narrow for two readable columns (seen on Ches's
+    // PC: the second ran off the panel), the old item goes under the new.
+    let room = ui.ctx().content_rect().width() - 40.0;
+    let side_by_side = room >= 2.0 * MIN_COLUMN_W + GAP;
+    let column_w = if side_by_side {
+        ((room - GAP) / 2.0).min(COLUMN_W)
+    } else {
+        room.clamp(MIN_COLUMN_W, 2.0 * COLUMN_W)
+    };
+    let pick = |ui: &mut Ui| {
         ui.vertical(|ui| {
-            ui.set_width(COLUMN_W);
+            ui.set_width(column_w);
             ui.label(RichText::new("The search's pick").color(MUTED).small());
             describe(ui, new, worn.map(|w| (w, true)));
         });
-        // A gap, not a separator: in a row, egui's separator is a
-        // vertical line as tall as the room below, and a tooltip's room
-        // is the whole screen's, so it pushed everything under the
-        // columns some 20,000 points down (seen on Ches's PC).
-        ui.add_space(16.0);
+    };
+    let old = |ui: &mut Ui| {
         ui.vertical(|ui| {
-            ui.set_width(COLUMN_W);
+            ui.set_width(column_w);
             ui.label(RichText::new("Instead of").color(MUTED).small());
             match worn {
                 Some(w) => describe(ui, w, Some((new, false))),
@@ -456,7 +467,22 @@ pub fn compare(
                 }
             }
         });
-    });
+    };
+    if side_by_side {
+        ui.horizontal_top(|ui| {
+            pick(ui);
+            // A gap, not a separator: in a row, egui's separator is a
+            // vertical line as tall as the room below, and a tooltip's
+            // room is the whole screen's, so it pushed everything under
+            // the columns some 20,000 points down (seen on Ches's PC).
+            ui.add_space(GAP);
+            old(ui);
+        });
+    } else {
+        pick(ui);
+        ui.separator();
+        old(ui);
+    }
     if !new.mods.is_empty() && worn.is_some_and(|w| !w.mods.is_empty()) {
         ui.label(
             RichText::new("+ a mod the old item hasn't got; - one the pick hasn't")
