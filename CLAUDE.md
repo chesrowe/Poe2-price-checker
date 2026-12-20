@@ -127,8 +127,13 @@ crates/
     optimize.rs                        the build optimizer: what's asked, its answer, its numbers
     long_search.rs                     the long search's state: best ten finds, the tally of
                                        new bests, workers' cursors (resume)
-    rotation.rs                        the skill rotation: steps, PoB's numbers per step,
-                                       played out over time (cooldowns, poison limit, Necrotic)
+    rotation/                          the skill rotation: steps, PoB's numbers per step,
+                                       played out over time (play.rs: cooldowns, poison limit,
+                                       Necrotic, deaths); mechanics/: one plug-in per mechanic
+                                       (Darkness, traps, Impale, Plague Burst, Herald of Plague,
+                                       Whispers...) behind the Mechanic trait's hooks
+    pack_layout.rs                     where the enemies stand: preset layouts in metres,
+                                       who's within a radius, area modifiers on a radius
     trader.rs                          PoB's "Trade for these items": listings as PoB text,
                                        the weighted search's least weight, sort orders
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
@@ -212,7 +217,8 @@ crates/
                                        optimizer.rs: the build optimizer (its search on
                                        a helper of its own: pob_calc::OptimizeRun;
                                        optimizer_long.rs: its Long search tab);
-                                       rotation.rs: the Skill rotation window;
+                                       rotation.rs: the Skill rotation window
+                                       (pack_grid.rs: its layout picker and grid picture);
                                        dropdown.rs: long drop-down lists with a search box;
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:

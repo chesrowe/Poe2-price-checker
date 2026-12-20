@@ -935,21 +935,32 @@ gas clouds at a time, as Pestilent Volley's spread). It shows
 the DPS once ailments have built up, the first cycle's, each step's hit
 and ailment DPS and uses per cycle, and each skill used alone for
 comparison. A step can be used several times in a row, or marked
-"Triggered" (Virulent Burst: it takes no time). "Enemies in the pack"
-(1 to 50) adds a pack: each step says how many enemies it reaches (one,
-some or the whole pack) and how many it spreads poison to (Pestilent
-Volley's gas: the main target's strongest poison lands on the others as
-Necrotic, the whole pack by default), and the pack's DPS shows beside the
-main target's. PoB's numbers are for one target; a skill part PoB doesn't
+"Triggered" (Virulent Burst: it takes no time). "Where the enemies
+stand" puts the enemies on a grid in metres, you at its centre: Boss
+alone, Tight clump, Loose pack, Line or Boss + adds, with a Spacing slider
+that spreads or squeezes them. The picture beside it shows the grid (1 m
+squares), you in blue, the enemies in red, the main target (the enemy
+nearest you) ringed, and the area of the step picked under "Show the area
+of:". Each step reaches the enemies within its area round the main target,
+using Path of Building's radius with your area modifiers counted, so
+increased Area of Effect makes a difference. Pestilent Volley's gas
+spreads the main target's strongest poison as Necrotic to the enemies
+inside its cloud, Plague Burst and Herald of Plague reach the enemies
+round the one that dies, and Whispers of the Damned links the enemies
+round you and shares part of each one's poison damage with the others.
+When the main target dies, the nearest enemy left takes over. The pack's
+DPS shows beside the main target's, and hovering it shows how many
+enemies each step reached. A rotation kept before the grid keeps its
+"N enemies on one spot", reached by count as before. PoB's numbers are for one target; a skill part PoB doesn't
 model (Pestilent Volley's own poison) counts only what PoB has. "Enemies
 die" gives each enemy a life (PoB's normal monster at its enemy level, or
 the life you type): an enemy drops when the rotation's damage reaches it,
-a fresh pack stands there once the whole pack is dead, and the window
+a fresh pack stands in the same places once the whole pack is dead, and the window
 says how often a pack dies ("A pack of 5 dies every 3.20 s"). That's the
 number for mapping. Bursting Plague counts only with it on: the supported
 skill's poisons build Plague on each enemy they're on (their damage per
 second, up to 20% of its life), and an enemy that dies with Plague bursts
-for physical damage equal to it on the rest of the pack (PoB works the
+for physical damage equal to it on the enemies round it (PoB works the
 burst out with every modifier of the build, its crits and the enemy's
 armour; 0.1 s cooldown). The enemies are worked out as map monsters, not a
 boss. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
@@ -962,7 +973,7 @@ From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+then=conditionEnemyHindered/4` (`/next`, `/after4`), `+targets=all`,
-`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--pack 5`; `--serpent-targets 3` (or `all`); `--kills` (or `--kills 5000`, an enemy's life; `--kills off`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
+`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--layout loose` (`boss`, `clump`, `loose`, `line`, `adds`; `loose@1.5` for spacing 1.5); `--pack 5` for N enemies on one spot; `--serpent-targets 3` (or `all`); `--kills` (or `--kills 5000`, an enemy's life; `--kills off`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
 
 **Comparing build variants (command line, for agents):** `poe2-pricer
@@ -974,7 +985,7 @@ the build, its plan, the kept rotations and the backups folder are never
 touched, and there's nothing to clean up. It prints PoB's stats (the
 headline DPS, Life, EnergyShield, TotalEHP; any of PoB's output keys with
 `--stat`, every one with `--all-stats`) and the rotation's DPS, single
-target and pack (`--pack 5`), with each variant's change against the base;
+target and pack (`--layout clump`, or `--pack 5` on one spot), with each variant's change against the base;
 `--json` for the same as JSON. For example: `poe2-pricer compare --pack 5
 --variant 'lvl50=[{"kind":"level","level":50}]' --variant
 'trap={"changes":[{"kind":"add_gem","group":0,"name":"Poison Trap"}],"steps":["Poison
@@ -1177,9 +1188,10 @@ changes that give the most of what you pick: the skill's damage, defence
 poison and the like are offered even before the build has any), or
 "Skill rotation DPS": the rotation picked in the Skill rotation window,
 each change worked out over all its steps (slower, as each try is
-several calculations). "Enemies in the pack" beside it starts at the
-rotation's own pack and can be changed for the search (above 1, it's the
-whole pack's DPS; `--pack N` from the command line). Tick what
+several calculations). "Where the enemies stand" beside it starts at the
+rotation's own layout and can be changed for the search (with more than
+one enemy, it's the whole pack's DPS; `--layout loose` or `--pack N` from
+the command line). Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold), rares
