@@ -645,11 +645,23 @@ impl UniquePrices {
     }
 }
 
+/// A number the helper may send as null: its JSON writes an infinite or
+/// NaN number (PoB's output holds math.huge for an EHP nothing gets
+/// through, NaN after a 0/0) as null. Read as 0. These numbers are only
+/// shown, and a whole answer or long-search find lost to one of them is
+/// worse: Ches's overnight run (2026-12-20) dropped finds to "invalid
+/// type: null, expected f64".
+fn null_as_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Ok(Option::<f64>::deserialize(d)?.unwrap_or(0.0))
+}
+
 /// A build's numbers, before or after.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Numbers {
     /// The goal's value (for `both`: damage and EHP against the build's,
-    /// added: 2 at the start).
+    /// added: 2 at the start). Null from the helper (not a finite number)
+    /// reads as 0.
+    #[serde(deserialize_with = "null_as_zero")]
     pub score: f64,
     #[serde(default)]
     pub dps: Option<f64>,
@@ -703,7 +715,9 @@ pub struct Move {
     pub change: Change,
     /// What it gained toward the goal (`+4.2%`); a refund loses.
     pub gain: String,
-    #[serde(default)]
+    /// The score after it (null from the helper, not a finite number,
+    /// reads as 0: it's only shown).
+    #[serde(default, deserialize_with = "null_as_zero")]
     pub score_after: f64,
     /// A unique's price, in the request's prices' currency (none: not
     /// priced, or not an item).

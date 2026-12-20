@@ -451,6 +451,30 @@ mod tests {
     use super::*;
     use crate::pob::Change;
 
+    /// A find whose numbers PoB couldn't put a figure on: the helper's
+    /// JSON writes an infinite or NaN number (a 0/0 in PoB's output) as
+    /// null. Ches's overnight run (2026-12-20) lost finds to "invalid
+    /// type: null, expected f64": the find is kept, its unknown numbers
+    /// read as 0 (they're only shown).
+    #[test]
+    fn a_find_with_numbers_pob_couldnt_figure_still_reads() {
+        let find: Find = serde_json::from_value(serde_json::json!({
+            "combo": {"Belt": "Ryslatha's Coil, Ornate Belt"},
+            "stage": "jewelry",
+            "score": 1234.5,
+            "after": {"score": null, "dps": null, "mana_seconds": null},
+            "moves": [{
+                "kind": "item", "text": "Ryslatha's Coil in Belt",
+                "change": {"kind": "dealloc", "node": 1},
+                "gain": "+1%", "score_after": null
+            }],
+        }))
+        .unwrap();
+        assert_eq!(find.score, 1234.5);
+        assert_eq!(find.after.unwrap().score, 0.0);
+        assert_eq!(find.moves[0].score_after, 0.0);
+    }
+
     fn item_move(text: &str) -> Move {
         Move {
             kind: "item".into(),
