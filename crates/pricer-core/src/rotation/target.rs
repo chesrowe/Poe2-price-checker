@@ -1,0 +1,425 @@
+//! One enemy: the ailments on it, its Impales, its life, and how they tick.
+
+use std::collections::BTreeMap;
+
+use super::*;
+
+/// An ailment on the target.
+#[derive(Debug, Clone)]
+pub(super) struct Instance {
+    pub(super) kind: String,
+    /// How many (averages make fractions).
+    pub(super) weight: f64,
+    /// PoB's damage per second for one, as the strongest of `pob_stacks`
+    /// overlapping ([`AilmentNumbers::each_dps`]).
+    pub(super) each_dps: f64,
+    /// One application's own, at the average roll
+    /// ([`AilmentNumbers::single_dps`]; `each_dps` if PoB had none).
+    pub(super) single_dps: f64,
+    /// The overlap PoB's `each_dps` is for (0: none known, `each_dps` is
+    /// one application's).
+    pub(super) pob_stacks: f64,
+    pub(super) duration: f64,
+    pub(super) ends: f64,
+    pub(super) necrotic: bool,
+    /// The step that inflicted it.
+    pub(super) source: usize,
+    pub(super) reinflict: Option<Reinflict>,
+    /// Spread by a gas cloud (one at a time on a target).
+    pub(super) gas: bool,
+}
+
+/// Impales on an enemy, by the step that inflicted them.
+#[derive(Debug, Clone)]
+pub(super) struct Impale {
+    /// How many (averages make fractions).
+    pub(super) weight: f64,
+    pub(super) magnitude: f64,
+    pub(super) spectral: bool,
+    pub(super) source: usize,
+}
+
+/// The target: its ailments, and the limit on each kind.
+#[derive(Default)]
+pub(super) struct Target {
+    pub(super) on: Vec<Instance>,
+    /// Its Impales, the strongest first. They're taken as lasting until
+    /// Extracted: the game's text gives Impale no duration of its own.
+    pub(super) impales: Vec<Impale>,
+    pub(super) limits: BTreeMap<String, f64>,
+    /// Damage dealt, by source step and by ailment name.
+    pub(super) by_step: Vec<f64>,
+    pub(super) by_kind: BTreeMap<String, f64>,
+    /// Its life, when the rotation's enemies die ([`Rotation::kills`]);
+    /// none: it never dies.
+    pub(super) life: Option<f64>,
+    /// All the damage it has taken (hits and ailments), against `life`.
+    pub(super) taken: f64,
+    /// When it died (it takes nothing more from then on).
+    pub(super) died: Option<f64>,
+    /// Its Plague (Bursting Plague), and the share of each step's poisons'
+    /// damage per second that builds it (0: a step without the support),
+    /// up to `plague_cap` of its life.
+    pub(super) plague: f64,
+    pub(super) plague_share: Vec<f64>,
+    pub(super) plague_cap: f64,
+    /// What it had taken (by step, by ailment) when it became the main
+    /// target, after the one before it died: only what it takes as the
+    /// main target counts as the main target's ([`Play::mark`]).
+    pub(super) main_base: Vec<f64>,
+    pub(super) main_kinds_base: BTreeMap<String, f64>,
+}
+
+pub(super) fn kind_name(i: &Instance) -> String {
+    if i.necrotic {
+        format!("Necrotic {}", i.kind)
+    } else {
+        i.kind.clone()
+    }
+}
+
+/// How far up its roll range the strongest of `n` overlapping ailments
+/// is, with `limit` of them counted (PoB's ailmentRollAverage, as a share):
+/// the middle unless more overlap than count.
+pub(super) fn roll_up(n: f64, limit: f64) -> f64 {
+    if n > limit && limit.is_finite() {
+        (n - (limit - 1.0) / 2.0) / (n + 1.0)
+    } else {
+        0.5
+    }
+}
+
+/// `i`'s damage per second as one of the `n` overlapping that `limit`
+/// counts the strongest of ([`Target::rates`]); PoB's number is for its
+/// `pob_stacks` overlapping under the limit `pob_limit` (the same, but
+/// for a gas cloud's spread: the single strongest of the overlap).
+pub(super) fn strongest_of(i: &Instance, n: f64, limit: f64, pob_limit: f64) -> f64 {
+    let pob = roll_up(i.pob_stacks, pob_limit) - 0.5;
+    if pob <= 1e-9 {
+        // PoB's number is one application's (no overlap past the limit
+        // when used over and over): nothing to move along.
+        return i.each_dps;
+    }
+    let here = roll_up(n, limit) - 0.5;
+    (i.single_dps + (i.each_dps - i.single_dps) * here / pob).max(0.0)
+}
+
+impl Target {
+    /// Each instance's share of its weight that deals damage now: all of a
+    /// Necrotic one; the strongest of the rest, up to the limit.
+    pub(super) fn counted(&self) -> Vec<f64> {
+        let mut share = vec![0.0; self.on.len()];
+        let mut order: Vec<usize> = (0..self.on.len()).collect();
+        order.sort_by(|&a, &b| self.on[b].each_dps.total_cmp(&self.on[a].each_dps));
+        let mut used: BTreeMap<&str, f64> = BTreeMap::new();
+        for i in order {
+            let inst = &self.on[i];
+            if inst.necrotic {
+                share[i] = inst.weight;
+                continue;
+            }
+            let limit = self
+                .limits
+                .get(&inst.kind)
+                .copied()
+                .unwrap_or(f64::INFINITY);
+            let u = used.entry(inst.kind.as_str()).or_insert(0.0);
+            let take = inst.weight.min((limit - *u).max(0.0));
+            *u += take;
+            share[i] = take;
+        }
+        share
+    }
+
+    /// Each instance's damage per second for one of it, now. One that
+    /// always counts (Necrotic: turned, re-inflicted, spread) is one
+    /// application at the average roll. One the limit picks from is the
+    /// strongest of those overlapping, as PoB has it: PoB shifts the roll
+    /// towards the top by how many overlap ("only top applications
+    /// apply", CalcOffence's ailmentRollAverage: (n - (limit - 1) / 2) /
+    /// (n + 1) of the way up past the limit, the middle at or under it).
+    /// PoB's number is for the skill used over and over (`pob_stacks`
+    /// overlapping); the overlap here is what the rotation plays out, so
+    /// the number is moved along that same line from one application
+    /// (the middle) to PoB's (its overlap). The damage is linear in the
+    /// roll, so this is PoB's own rule at the rotation's overlap. Until the
+    /// skill rotation audit (2026-12-18) every instance counted PoB's
+    /// strongest-of-the-overlap number, Necrotic ones too, all of which
+    /// count: about 1.5x too much for each of Ches's Necrotic poisons.
+    ///
+    /// The overlap is counted per step that inflicted them (since
+    /// 2026-12-20): PoB's top-shifted roll is for one skill's own
+    /// applications overlapping, and a weaker poison from another skill
+    /// never becomes the strongest, so it can't push this one's roll up.
+    /// Counting every poison of the kind let Cloud of Vipers' rare 373/s
+    /// poison count as a second roll of Viper Strike's 11,445/s one on
+    /// Ches's build (Atsak's Sight read +31% on packs, about +2% real).
+    pub(super) fn rates(&self) -> Vec<f64> {
+        let mut overlap: BTreeMap<(&str, usize), f64> = BTreeMap::new();
+        for i in self.on.iter().filter(|i| !i.necrotic) {
+            *overlap.entry((i.kind.as_str(), i.source)).or_insert(0.0) += i.weight;
+        }
+        self.on
+            .iter()
+            .map(|i| {
+                if i.necrotic {
+                    return i.single_dps;
+                }
+                let limit = self.limits.get(&i.kind).copied().unwrap_or(f64::INFINITY);
+                let n = overlap
+                    .get(&(i.kind.as_str(), i.source))
+                    .copied()
+                    .unwrap_or(0.0);
+                strongest_of(i, n, limit, limit)
+            })
+            .collect()
+    }
+
+    pub(super) fn regular_poison(&self) -> f64 {
+        self.on
+            .iter()
+            .filter(|i| i.kind == "Poison" && !i.necrotic)
+            .map(|i| i.weight)
+            .sum()
+    }
+
+    /// Whether the enemy counts as Poisoned now: more likely than not.
+    /// Weights are averages (a 10% chance leaves a tenth of a poison), so
+    /// each instance is taken as its chance of being there, and the enemy
+    /// is Poisoned when at least one more likely than not is. Until the
+    /// skill rotation audit (2026-12-18) any trace counted: one use of a
+    /// 10% poison chance made every later use "on a Poisoned enemy". The
+    /// same "more likely than not" flips [`Play::ailment_lately`].
+    pub(super) fn poisoned(&mut self, now: f64) -> bool {
+        self.expire(now);
+        let none: f64 = self
+            .on
+            .iter()
+            .filter(|i| i.kind == "Poison")
+            .map(|i| 1.0 - i.weight.clamp(0.0, 1.0))
+            .product();
+        1.0 - none >= 0.5
+    }
+
+    /// Ailments that have run out by `now` go, some coming back as
+    /// Necrotic (from when each ran out).
+    pub(super) fn expire(&mut self, now: f64) {
+        let mut back = Vec::new();
+        self.on.retain(|i| {
+            if i.ends > now + 1e-12 {
+                return true;
+            }
+            if let (false, "Poison", Some(r)) = (i.necrotic, i.kind.as_str(), i.reinflict) {
+                back.push(Instance {
+                    weight: i.weight * r.chance,
+                    duration: r.seconds,
+                    ends: i.ends + r.seconds,
+                    necrotic: true,
+                    reinflict: None,
+                    ..i.clone()
+                });
+            }
+            false
+        });
+        let any = !back.is_empty();
+        self.on.extend(back.into_iter().filter(|i| i.weight > 1e-9));
+        if any {
+            // One re-inflicted can itself have run out already.
+            self.expire(now);
+        }
+    }
+
+    /// Time passes from `now` to `until`: ailments deal damage, expire,
+    /// and are re-inflicted.
+    pub(super) fn pass(&mut self, mut now: f64, until: f64) {
+        // A dead enemy deals itself no more damage; it's taken off the
+        // pack when the play-out next looks (Play::resolve_deaths).
+        if self.died.is_some() {
+            return;
+        }
+        self.expire(now);
+        while now < until {
+            let next = self
+                .on
+                .iter()
+                .map(|i| i.ends)
+                .filter(|&e| e > now && e < until)
+                .fold(until, f64::min);
+            let share = self.counted();
+            let rates = self.rates();
+            let mut dt = next - now;
+            // An enemy that dies part way: its ailments deal damage only
+            // until then. The rates hold over the slice (nothing runs out
+            // in it), so the moment its life runs out is exact.
+            let total: f64 = rates.iter().zip(&share).map(|(r, s)| r * s).sum();
+            let mut dies = false;
+            if let Some(life) = self.life
+                && total > 0.0
+                && self.taken + total * dt >= life
+            {
+                dt = ((life - self.taken) / total).clamp(0.0, dt);
+                dies = true;
+            }
+            for ((inst, s), rate) in self.on.iter().zip(share).zip(rates) {
+                let dealt = rate * s * dt;
+                if dealt > 0.0 {
+                    self.by_step[inst.source] += dealt;
+                    *self.by_kind.entry(kind_name(inst)).or_insert(0.0) += dealt;
+                    self.taken += dealt;
+                    // "Poisoned enemies gain Plague over time": each
+                    // second, the supported skill's poison adds its share
+                    // of its damage per second, as the damage it deals
+                    // (Necrotic ones too: a poison the supported skill
+                    // inflicted stays its poison when Viper's Bite turns
+                    // it, and so do Lethal Venom's re-inflicted ones;
+                    // assumed, not checked in game). Its damage counted
+                    // here is after the enemy's resistance, as PoB's
+                    // poison DPS is: the game's text says "Damage per
+                    // Second", which the tooltip shows the same way.
+                    if inst.kind == "Poison" {
+                        let s = self.plague_share.get(inst.source).copied().unwrap_or(0.0);
+                        self.plague += dealt * s;
+                    }
+                }
+            }
+            if let Some(life) = self.life {
+                self.plague = self.plague.min(self.plague_cap * life);
+            }
+            if dies {
+                self.died = Some(now + dt);
+                return;
+            }
+            now = next;
+            self.expire(now);
+        }
+    }
+
+    /// A hit of `damage` lands on it now: it dies if its life runs out.
+    pub(super) fn take_hit(&mut self, damage: f64, now: f64) {
+        if self.died.is_some() || damage <= 0.0 {
+            return;
+        }
+        self.taken += damage;
+        if self.life.is_some_and(|l| self.taken >= l) {
+            self.died = Some(now);
+        }
+    }
+
+    /// A use's ailments land on the target at `now`: the chance that at
+    /// least one did (each ailment's average per use taken as its chance,
+    /// so 1 for a use that surely lands one).
+    pub(super) fn inflict(&mut self, numbers: &StepNumbers, source: usize, now: f64) -> f64 {
+        self.expire(now);
+        let mut missed = 1.0;
+        for a in &numbers.ailments {
+            if a.per_use <= 0.0 || a.each_dps <= 0.0 || a.duration <= 0.0 {
+                continue;
+            }
+            let necrotic = a.kind == "Poison" && a.necrotic == Some(true);
+            let mut weight = a.per_use;
+            if !necrotic {
+                if let Some(limit) = a.limit {
+                    self.limits.insert(a.kind.clone(), limit);
+                }
+                // Only while none is on the target: one use's first hit
+                // lands it, the rest can't.
+                if a.kind == "Poison" && numbers.one_regular_poison {
+                    weight = weight.min(1.0) * (1.0 - self.regular_poison().min(1.0));
+                }
+            }
+            missed *= 1.0 - weight.clamp(0.0, 1.0);
+            let gas = necrotic && a.gas == Some(true);
+            if gas && weight > 1e-9 {
+                // One from gas clouds at a time: the new one replaces it.
+                self.on.retain(|i| !i.gas);
+            }
+            let duration = if gas {
+                a.duration + a.cloud.filter(|c| c.is_finite() && *c > 0.0).unwrap_or(0.0)
+            } else {
+                a.duration
+            };
+            if weight > 1e-9 {
+                self.on.push(Instance {
+                    kind: a.kind.clone(),
+                    weight,
+                    each_dps: a.each_dps,
+                    single_dps: a.single_dps.filter(|d| *d > 0.0).unwrap_or(a.each_dps),
+                    pob_stacks: a.stacks.unwrap_or(0.0),
+                    duration,
+                    ends: now + duration,
+                    necrotic,
+                    source,
+                    // A gas poison isn't re-inflicted (Lethal Venom's 50%
+                    // chance is for a Necrotic Poison ending: a gas one
+                    // would only take a cloud's slot again).
+                    reinflict: if gas { None } else { numbers.reinflict },
+                    gas,
+                });
+            }
+        }
+        1.0 - missed
+    }
+
+    /// A use leaves its Impales; past the limit ([`IMPALE_LIMIT`], or the
+    /// use's own when lines raise it) the weakest go.
+    pub(super) fn impale(&mut self, n: &ImpaleNumbers, source: usize) {
+        if n.per_use <= 1e-12 || n.magnitude <= 0.0 {
+            return;
+        }
+        self.impales.push(Impale {
+            weight: n.per_use,
+            magnitude: n.magnitude,
+            spectral: n.spectral,
+            source,
+        });
+        self.impales
+            .sort_by(|a, b| b.magnitude.total_cmp(&a.magnitude));
+        // The newest use's limit stands for the user's: one build's
+        // Impales, so every use has the same, the lines being global.
+        let mut room = n.limit.unwrap_or(IMPALE_LIMIT).max(1.0);
+        for i in &mut self.impales {
+            i.weight = i.weight.min(room);
+            room -= i.weight;
+        }
+        self.impales.retain(|i| i.weight > 1e-12);
+    }
+
+    /// `hits` attack hits Extract one Impale each, the strongest first
+    /// ("Each extraction removes one, prioritizing stronger ones"): what
+    /// came off, as Impales of the weight taken.
+    pub(super) fn extract(&mut self, hits: f64) -> Vec<Impale> {
+        let mut left = hits;
+        let mut out = Vec::new();
+        for i in &mut self.impales {
+            if left <= 1e-12 {
+                break;
+            }
+            let take = i.weight.min(left);
+            left -= take;
+            i.weight -= take;
+            out.push(Impale {
+                weight: take,
+                ..i.clone()
+            });
+        }
+        self.impales.retain(|i| i.weight > 1e-12);
+        out
+    }
+
+    /// The target's regular poisons become Necrotic, refreshed. Returns
+    /// the damage those turned have still to deal (each at one
+    /// application's rate, as a Necrotic one counts: [`Target::rates`],
+    /// over its refreshed duration): the "total predicted damage" of the
+    /// Necrotic Poison inflicted, which Viper's Bite's serpent asks for.
+    pub(super) fn turn_necrotic(&mut self, now: f64) -> f64 {
+        let mut predicted = 0.0;
+        for i in &mut self.on {
+            if i.kind == "Poison" && !i.necrotic {
+                i.necrotic = true;
+                i.ends = now + i.duration;
+                predicted += i.single_dps * i.weight * i.duration;
+            }
+        }
+        predicted
+    }
+}

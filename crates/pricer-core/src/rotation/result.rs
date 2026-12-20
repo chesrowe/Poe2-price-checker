@@ -1,0 +1,185 @@
+//! The helper's answer and what a played-out rotation comes to.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::*;
+use crate::pob::CalcBuild;
+
+/// The helper's answer to the `rotation` op.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RotationAnswer {
+    #[serde(flatten)]
+    pub build: CalcBuild,
+    #[serde(default)]
+    pub steps: Vec<StepAnswer>,
+    /// Settings a step named that this PoB doesn't have (a patch off).
+    #[serde(default)]
+    pub unknown_settings: Vec<String>,
+    /// Every skill, with its parts if it has several.
+    #[serde(default)]
+    pub skill_parts: Vec<SkillParts>,
+}
+
+/// A skill of the build and its parts (Viper's Bite in a later PoB:
+/// Strike, Serpent), if it has several.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SkillParts {
+    pub name: String,
+    #[serde(default)]
+    pub parts: Vec<String>,
+}
+
+/// A rotation worked out: the build's skills (for picking steps), and the
+/// outcome, or why there is none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RotationWorked {
+    pub build: CalcBuild,
+    pub result: Option<RotationResult>,
+    pub problem: Option<String>,
+    /// Each step's skill used alone, by the same timeline: on the main
+    /// target, and on the pack.
+    pub alone: Vec<(String, f64, f64)>,
+    pub unknown_settings: Vec<String>,
+    pub skill_parts: Vec<SkillParts>,
+    /// PoB's numbers for each step played (the rotation's, the filler's,
+    /// the triggered ones), as the play-out used them. Only in the
+    /// command line's `--json`: with them and the rotation, a play-out can
+    /// be run again anywhere (a test, a machine without PoB), which is how
+    /// a wrong count of a triggered step is traced without the build's PoB
+    /// at hand (added 2026-12-19, chasing the serpent's count in Shroud
+    /// cycles). Left out of the window's state, so empty by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<StepAnswer>,
+}
+
+impl RotationWorked {
+    /// No outcome: only the build's skills, and why.
+    pub fn without(build: CalcBuild, problem: Option<String>) -> RotationWorked {
+        RotationWorked {
+            build,
+            result: None,
+            problem,
+            alone: Vec::new(),
+            unknown_settings: Vec::new(),
+            skill_parts: Vec::new(),
+            numbers: Vec::new(),
+        }
+    }
+
+    /// What PoB has worked out for `rotation`'s steps (`known`, see
+    /// [`learn`]), played out; `last` is PoB's last answer (the build's
+    /// facts after it).
+    pub fn from_known(
+        rotation: &Rotation,
+        known: &[StepAnswer],
+        last: RotationAnswer,
+        unknown_settings: Vec<String>,
+    ) -> RotationWorked {
+        let played = rotation.played_with(&last.build);
+        let mut worked = RotationWorked::without(last.build, None);
+        worked.unknown_settings = unknown_settings;
+        worked.skill_parts = last.skill_parts;
+        match simulate_rotation(rotation, &played, known) {
+            Ok(mut r) => {
+                // PoB's rounds ran out before every setting a step was used
+                // under was worked out. Said here, so the window says it
+                // too (only the command line did, until the skill rotation
+                // audit, 2026-12-18).
+                if !r.missing.is_empty() {
+                    r.notes.push(format!(
+                        "{} step setting{} weren't worked out by Path of Building in time: those uses count the closest settings' numbers.",
+                        r.missing.len(),
+                        if r.missing.len() == 1 { "" } else { "s" }
+                    ));
+                }
+                worked.result = Some(r);
+                worked.alone = alone(&played.steps, known, rotation.pack());
+                worked.numbers = known.to_vec();
+            }
+            Err(e) => worked.problem = Some(e),
+        }
+        worked
+    }
+
+    /// The parts of the skill `name`, if it has several.
+    pub fn parts_of(&self, name: &str) -> &[String] {
+        self.skill_parts
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.parts.as_slice())
+            .unwrap_or(&[])
+    }
+}
+
+/// What one step came to over the measured cycles.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StepResult {
+    pub label: String,
+    /// The skill PoB worked out (its display name).
+    pub name: String,
+    /// Seconds per use (0 for a triggered step).
+    pub use_time: f64,
+    pub cooldown: Option<f64>,
+    /// Hit damage per use, for the variant used most.
+    pub hit: f64,
+    /// Damage per second the step's hits deal, over the rotation.
+    pub hit_dps: f64,
+    /// Damage per second its ailments deal (re-inflicted ones counted to
+    /// the step that first inflicted them).
+    pub ailment_dps: f64,
+    /// It was used with the enemy Poisoned (`Auto`), of its uses.
+    pub poisoned_share: f64,
+    /// Uses a cycle (fillers counted).
+    pub uses_per_cycle: f64,
+    /// Damage per second it deals to the whole pack (hits and ailments).
+    pub pack_dps: f64,
+    /// The conditions it was used under most (what earlier steps left,
+    /// its own, the enemy Poisoned), by their names.
+    pub conditions: Vec<String>,
+}
+
+/// The rotation's outcome.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RotationResult {
+    /// Damage per second once ailments have built up, on the main target.
+    pub dps: f64,
+    /// Enemies in the pack.
+    pub pack: u32,
+    /// Damage per second to the whole pack (as `dps` with one enemy).
+    pub pack_dps: f64,
+    /// Over the first cycle alone (the ramp up).
+    pub first_cycle_dps: f64,
+    pub cycle_seconds: f64,
+    /// Seconds a cycle waits for cooldowns.
+    pub waiting: f64,
+    pub hit_dps: f64,
+    /// By ailment: `Poison`, `Necrotic Poison`, `Bleed`, `Ignite`.
+    pub ailment_dps: BTreeMap<String, f64>,
+    pub steps: Vec<StepResult>,
+    /// Poisons on the target at the end of a cycle: regular, Necrotic.
+    pub poisons_at_end: (f64, f64),
+    pub notes: Vec<String>,
+    /// Settings a step was used under that PoB hasn't worked out yet (by
+    /// step): the play-out used the step's first numbers for them.
+    pub missing: Vec<(usize, Settings)>,
+    /// When the enemies die ([`Rotation::kills`]): how fast they do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kills: Option<Kills>,
+}
+
+/// How fast a rotation whose enemies die kills them, over the same
+/// stretch the DPS is measured over.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kills {
+    /// Each enemy's life.
+    pub life: f64,
+    /// Enemies killed a second.
+    pub killed_per_second: f64,
+    /// Seconds to kill a whole pack (none: no enemy died).
+    pub pack_seconds: Option<f64>,
+    /// Plague Bursts a pack (none: no enemy died).
+    pub bursts_per_pack: Option<f64>,
+}
