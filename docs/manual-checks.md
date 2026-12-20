@@ -1194,6 +1194,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       patches list shows the tree's and gear's "with Ambushing Skills"
       and "Maximum Darkness" lines. An open plan survives turning a patch
       off and on.
+- [ ] Darkness, against the game (2026-12-20): with no Conceal, Dark
+      Fortune or Grim Bargain, does the Darkness bar stay empty (the
+      rotation then gives ambushes no Darkness damage)? With Conceal on
+      Shroud, does each Shroud give 10? With Dark Torture on Viper Strike
+      and 30 Darkness, does a strike out of Stealth Empower the next melee
+      attacks (count as Ambushing), and does it expend the 30 (the bar
+      empties) for its damage? The rotation assumes all three.
 - [ ] Necrotic Poison, against the game: with Viper Strike's poisons and
       "Are your Poisons Necrotic (Viper's Bite)?" ticked, the Poison DPS
       has no stack limit (the Calcs window's poison stacks are all

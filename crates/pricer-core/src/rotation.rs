@@ -45,6 +45,15 @@ pub const AILMENT_RECENTLY: &str = "conditionInflictedDamagingAilmentPast8Sec";
 /// lets PoB make them all Necrotic: see [`MODELLED`].
 pub const NECROTIC_ALL: &str = "necroticFromVipersBite";
 
+/// "Darkness expended by the hit:" (the app's `darkness` patch): how much
+/// Darkness an Ambushing use expends, each giving 2% more damage. Left
+/// empty, PoB counts it all (30 and any Maximum Darkness), as though the
+/// pool were always full; but Darkness has no regeneration of its own in
+/// the game, only what something gives you (Conceal, Dark Fortune, Grim
+/// Bargain), so the rotation keeps the pool ([`DarknessFacts`]) and sets
+/// this on each Ambushing use to what it had.
+pub const DARKNESS_EXPENDED: &str = "darknessExpended";
+
 /// How long [`AILMENT_RECENTLY`] lasts.
 pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;
 
@@ -1129,6 +1138,35 @@ impl GloryFacts {
     }
 }
 
+/// Darkness (the app's `darkness` patch): the build's pool, how it fills,
+/// and what a step's skill does with it. None from a helper without the
+/// patch (or with it off): PoB's own number stands then (every ambush
+/// expends a full pool).
+///
+/// The game's rules (keyword popup "Darkness", poe2db, 2026-12-20):
+/// "Ambushing Attacks expend all of your Darkness to deal 2% more damage
+/// per Darkness expended"; 30 maximum by default; there is no
+/// regeneration of its own, only what passives, gems and items give.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DarknessFacts {
+    /// Maximum Darkness (30 plus "+N to Maximum Darkness").
+    pub max: f64,
+    /// Darkness regenerated per second (Dark Fortune: "Regenerate 3
+    /// Darkness per second").
+    pub regen: f64,
+    /// Darkness regenerated per second while you've dealt a Critical Hit
+    /// recently (Grim Bargain's buff: 180 a minute).
+    pub regen_crit: f64,
+    /// Darkness gained when this skill puts you in Stealth (Conceal: 10;
+    /// Domhan Bodach's "Gain (10-15) Darkness when you enter Stealth").
+    pub on_stealth: f64,
+    /// Dark Torture: the Darkness this melee attack spends, when you have
+    /// it, to count as Attacking from Stealth (30). None: it can't.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+}
+
 /// A Glory skill gains Glory from the same monster at most once every
 /// half second (poe2db's Monster Power page, 2026-12-18).
 const GLORY_PER_ENEMY_SECONDS: f64 = 0.5;
@@ -1217,6 +1255,10 @@ pub struct StepNumbers {
     /// (no hit), or an answer from before the app read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crit_chance: Option<f64>,
+    /// Darkness: the build's pool and this skill's use of it
+    /// ([`DarknessFacts`]). None: the darkness patch is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub darkness: Option<DarknessFacts>,
 }
 
 /// The Impales one use of a skill leaves on an enemy.
@@ -1919,6 +1961,13 @@ struct Play<'a> {
     later: Vec<(f64, usize)>,
     /// The filler used instead while the main target isn't Poisoned.
     filler_unpoisoned: Option<usize>,
+    /// The build's Darkness (any step's facts: the pool and its
+    /// regeneration are the build's, the same on every step), none with
+    /// the darkness patch off; the Darkness you have now, and when it was
+    /// last brought up to date by its regeneration.
+    darkness_build: Option<DarknessFacts>,
+    darkness: f64,
+    darkness_at: f64,
 }
 
 impl Play<'_> {
@@ -1997,6 +2046,69 @@ impl Play<'_> {
                 by_use: this,
             });
         }
+    }
+
+    /// Darkness regenerates up to `now` (Dark Fortune's always; Grim
+    /// Bargain's while you've crit recently, taken as it is at `now` for
+    /// the whole time since the last use: uses are a second or less apart).
+    fn regen_darkness(&mut self, now: f64) {
+        let Some(b) = &self.darkness_build else {
+            return;
+        };
+        let dt = (now - self.darkness_at).max(0.0);
+        self.darkness_at = now;
+        let mut rate = b.regen.max(0.0);
+        if b.regen_crit > 0.0 && self.crit_lately(now) {
+            rate += b.regen_crit;
+        }
+        self.darkness = (self.darkness + rate * dt).min(b.max.max(0.0));
+    }
+
+    /// A use of step `i` under `settings` and the Darkness: a Dark Torture
+    /// attack not already Ambushing spends its cost, when you have it, to
+    /// count as Attacking from Stealth (Ambushing); an Ambushing use
+    /// expends all the Darkness you have, which PoB is told
+    /// ([`DARKNESS_EXPENDED`]). Nothing with the darkness patch off.
+    ///
+    /// Taken as the game's text reads, not yet checked in the game
+    /// (2026-12-20): Dark Torture's 30 are part of the Darkness the ambush
+    /// expends (its "30% less effect of Darkness" would mean nothing at the
+    /// default 30 maximum otherwise), and its Ambush counts as any other
+    /// (Viper Strike's Empowered attacks too). A triggered use (Virulent
+    /// Burst) spends nothing: it is told what is there.
+    fn spend_darkness(&mut self, i: usize, settings: &mut Settings) {
+        let Some(b) = &self.darkness_build else {
+            return;
+        };
+        let max = b.max.max(0.0);
+        let step = &self.steps[i];
+        let ambushing = |s: &Settings| s.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
+        // The step's own facts: Dark Torture is a support on its skill, the
+        // same whatever the settings, so the first variant says.
+        let cost = self.numbers[i]
+            .variants
+            .first()
+            .and_then(|v| v.darkness.as_ref())
+            .and_then(|d| d.cost)
+            .filter(|c| *c > 0.0);
+        if !ambushing(settings)
+            && !step.free
+            && let Some(c) = cost
+            && self.darkness + 1e-9 >= c
+        {
+            settings.insert(AMBUSHING.into(), true.into());
+        }
+        if !ambushing(settings) {
+            return;
+        }
+        let expended = self.darkness.clamp(0.0, max);
+        if !step.free {
+            self.darkness = 0.0;
+        }
+        settings.insert(
+            DARKNESS_EXPENDED.into(),
+            darkness_setting(expended, max).into(),
+        );
     }
 
     /// Whether step `i`'s skill lacks the Glory to be used now.
@@ -2159,6 +2271,7 @@ impl Play<'_> {
         let answer = &self.numbers[i];
         let now = self.now;
         self.uses_made += 1;
+        self.regen_darkness(now);
         let (settings, poisoned) = self.settings_for(i, now);
         let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
         let n = answer.closest(&settings);
@@ -2182,6 +2295,14 @@ impl Play<'_> {
         }
         if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
             self.spend_use(step, n, cd, now);
+        }
+        // A skill that puts you in Stealth (it leaves "in Stealth" for the
+        // next attack: Shroud, Bloodstalker) gains its Darkness as it does
+        // (Conceal), for the ambush after it to expend.
+        if step.effects.iter().any(|e| e.setting == IN_STEALTH)
+            && let (Some(b), Some(d)) = (&self.darkness_build, &n.darkness)
+        {
+            self.darkness = (self.darkness + d.on_stealth.max(0.0)).min(b.max.max(0.0));
         }
         let t = use_time(n, step);
         self.after_use(step, now, n.keeps_stealth);
@@ -2214,7 +2335,8 @@ impl Play<'_> {
         if self.crit_lately(now) {
             active.push(CRIT_RECENTLY);
         }
-        let settings = step.settings_with(&active, poisoned);
+        let mut settings = step.settings_with(&active, poisoned);
+        self.spend_darkness(i, &mut settings);
         if self.numbers[i].under(&settings).is_none()
             && !self
                 .missing
@@ -2738,6 +2860,15 @@ pub fn simulate_fillers(
         skipped: vec![0; steps.len()],
         later: Vec::new(),
         filler_unpoisoned,
+        darkness_build: numbers
+            .iter()
+            .find_map(|a| a.variants.iter().find_map(|v| v.darkness.clone())),
+        // You start with none: Darkness is only ever gained. (It decays
+        // after 30 seconds without a gain; a rotation that gains any
+        // gains it more often than that, and one that gains none has
+        // none to lose, so the decay isn't played out.)
+        darkness: 0.0,
+        darkness_at: 0.0,
     };
     // Cycles: until the ailments have long settled (a minute and a half,
     // and at least 6), measured over the second half.
@@ -2826,17 +2957,18 @@ pub fn simulate_fillers(
     for (i, (step, answer)) in steps.iter().zip(numbers).enumerate() {
         let used = (u1[i] - u0[i]).max(1);
         let share = (p1[i] - p0[i]) as f64 / used as f64;
-        let (most, conditions) = match play.used_under[i].values().max_by_key(|(n, _)| *n) {
+        let (most, mut conditions) = match play.used_under[i].values().max_by_key(|(n, _)| *n) {
             Some((_, settings)) => (
                 answer.closest(settings),
                 settings
                     .iter()
                     .filter(|(_, v)| **v == serde_json::Value::Bool(true))
                     .map(|(k, _)| setting_label(k))
-                    .collect(),
+                    .collect::<Vec<_>>(),
             ),
             None => (&answer.variants[0], Vec::new()),
         };
+        conditions.extend(darkness_notes(&play.used_under[i]));
         if i >= cycle && u1[i] == u0[i] {
             continue;
         }
@@ -2949,6 +3081,54 @@ pub fn simulate_fillers(
 /// its step key: steps of one skill share one pool, as they share a
 /// cooldown). Read from each step's first variant: a skill's Glory stats
 /// don't change with the step's settings.
+/// What a step's uses did with Darkness, for its conditions: how often it
+/// Ambushed when that wasn't most of the time (a Dark Torture strike
+/// Ambushing once in a while doesn't show among the conditions it was
+/// used under most), and the Darkness its ambushes expended on average.
+/// Over the whole play-out, the first cycles too. Nothing when no use
+/// was told the Darkness (the darkness patch off).
+fn darkness_notes(used: &BTreeMap<String, (u32, Settings)>) -> Vec<String> {
+    let (mut uses, mut ambushes, mut told, mut expended) = (0u32, 0u32, 0u32, 0.0);
+    for (n, s) in used.values() {
+        uses += n;
+        if s.get(AMBUSHING) == Some(&serde_json::Value::Bool(true)) {
+            ambushes += n;
+            if let Some(d) = s.get(DARKNESS_EXPENDED).and_then(|v| v.as_f64()) {
+                told += n;
+                expended += d * *n as f64;
+            }
+        }
+    }
+    let mut notes = Vec::new();
+    if told == 0 {
+        return notes;
+    }
+    if ambushes * 2 <= uses {
+        notes.push(format!(
+            "Ambushing on {:.0}% of uses",
+            100.0 * ambushes as f64 / uses as f64
+        ));
+    }
+    notes.push(format!(
+        "{:.0} Darkness expended an ambush",
+        expended / told as f64
+    ));
+    notes
+}
+
+/// The Darkness expended, as PoB is asked for it: a whole pool when it
+/// is full (the maximum, whatever it is: 30, 37 with a Phantom Kris),
+/// else to the nearest 5. Rounded so a few settings cover a rotation: each
+/// one is a separate PoB calculation, the rounds of asks are capped (four),
+/// and regeneration fills the pool to a different fraction every use. Off
+/// by at most 2.5 Darkness: 5% more damage on that one Ambushing hit.
+fn darkness_setting(expended: f64, max: f64) -> i64 {
+    if expended >= max - 1e-6 {
+        return max.round() as i64;
+    }
+    ((expended / 5.0).round() * 5.0).min(max) as i64
+}
+
 fn glory_skills(steps: &[Step], numbers: &[StepAnswer]) -> BTreeMap<String, GloryFacts> {
     let mut out = BTreeMap::new();
     for (step, answer) in steps.iter().zip(numbers) {
@@ -3025,6 +3205,7 @@ mod tests {
             swap_time: None,
             trap: false,
             crit_chance: None,
+            darkness: None,
         }
     }
 
@@ -5032,6 +5213,153 @@ mod tests {
                 && strike.conditions.contains(&"Ambushing".to_owned()),
             "{:?}",
             strike.conditions
+        );
+    }
+
+    // Darkness (Ches asked 2026-12-20: Dark Torture and Conceal). An
+    // Ambushing attack expends all the Darkness you have; you only have
+    // what something gave you (Conceal on entering Stealth, Dark
+    // Fortune's or Grim Bargain's regeneration), so the rotation keeps
+    // the pool and tells PoB how much each ambush expended.
+
+    /// Darkness facts as the darkness patch reports them.
+    fn dark(max: f64, regen: f64, on_stealth: f64, cost: Option<f64>) -> DarknessFacts {
+        DarknessFacts {
+            max,
+            regen,
+            regen_crit: 0.0,
+            on_stealth,
+            cost,
+        }
+    }
+
+    /// A step's answer under each of `list`'s settings: the hit for it.
+    fn answer_for(list: Vec<(Settings, StepNumbers)>) -> StepAnswer {
+        let mut a = StepAnswer::default();
+        for (s, n) in list {
+            a.asked.push(s);
+            a.variants.push(n);
+        }
+        a
+    }
+
+    /// `step`'s settings with these on, and the Darkness expended.
+    fn with_darkness(step: &Step, active: &[&str], expended: Option<i64>) -> Settings {
+        let mut s = step.settings_with(active, false);
+        if let Some(d) = expended {
+            s.insert(DARKNESS_EXPENDED.into(), d.into());
+        }
+        s
+    }
+
+    /// Shroud leaving Stealth and Ambushing for the next attack (nothing
+    /// after it, to keep the settings few), gaining `conceal` Darkness.
+    fn dark_shroud(conceal: f64) -> (Step, StepAnswer) {
+        let shroud = Step {
+            effects: vec![
+                Effect {
+                    setting: IN_STEALTH.into(),
+                    lasts: Lasts::NextAttack,
+                },
+                Effect {
+                    setting: AMBUSHING.into(),
+                    lasts: Lasts::NextAttack,
+                },
+            ],
+            ..step("Shroud")
+        };
+        let mut n = numbers(1.0, 0.0, vec![]);
+        n.darkness = Some(dark(30.0, 0.0, conceal, None));
+        let a = answer_for(vec![(shroud.settings_with(&[], false), n)]);
+        (shroud, a)
+    }
+
+    /// An attack: 10 a hit, 100 Ambushing with no Darkness, and 2 more
+    /// per Darkness expended (as PoB's 2% more would, on a 100 hit).
+    fn dark_attack(name: &str, facts: DarknessFacts, expended: &[i64]) -> (Step, StepAnswer) {
+        let a = step(name);
+        let mut n = melee(1.0, 10.0, vec![]);
+        n.darkness = Some(facts);
+        let mut list = vec![(with_darkness(&a, &[], None), n.clone())];
+        for &d in expended {
+            let mut amb = n.clone();
+            amb.hit = Some(100.0 + 2.0 * d as f64);
+            list.push((with_darkness(&a, &[AMBUSHING], Some(d)), amb.clone()));
+            list.push((with_darkness(&a, &[IN_STEALTH, AMBUSHING], Some(d)), amb));
+        }
+        (a, answer_for(list))
+    }
+
+    #[test]
+    fn an_ambush_expends_only_the_darkness_you_have() {
+        // No Conceal, nothing that regenerates it: the ambush expends
+        // none (PoB on its own would give it all 30: 60% more).
+        let (shroud, sa) = dark_shroud(0.0);
+        let (a, aa) = dark_attack("A", dark(30.0, 0.0, 0.0, None), &[0, 10, 30]);
+        let r = sim(
+            &[shroud.clone(), a.clone()],
+            &[sa.clone(), aa.clone()],
+            None,
+        )
+        .unwrap();
+        assert!(r.missing.iter().all(|(i, _)| *i != 1), "{:?}", r.missing);
+        assert!(
+            close(r.steps[1].hit_dps, 100.0 / 2.0),
+            "{}",
+            r.steps[1].hit_dps
+        );
+        // Conceal: 10 Darkness each time Shroud puts you in Stealth, all
+        // of it expended by the ambush right after.
+        let (shroud, sa) = dark_shroud(10.0);
+        let r = sim(&[shroud, a], &[sa, aa], None).unwrap();
+        assert!(
+            close(r.steps[1].hit_dps, 120.0 / 2.0),
+            "{}",
+            r.steps[1].hit_dps
+        );
+    }
+
+    #[test]
+    fn dark_torture_spends_darkness_to_ambush() {
+        // 15 Darkness a second, a 1 s melee attack with Dark Torture (30
+        // Darkness): every other use has the 30 and Ambushes, expending
+        // it. (The measured span needn't hold a whole number of pairs:
+        // between one more plain use and one more ambush.)
+        let (a, aa) = dark_attack("A", dark(30.0, 15.0, 0.0, Some(30.0)), &[30]);
+        let r = sim(&[a], &[aa], None).unwrap();
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+        assert!(r.dps > 80.0 && r.dps < 90.0, "{}", r.dps);
+        // Shown with the step: half its uses Ambush, each expending 30.
+        assert!(
+            r.steps[0]
+                .conditions
+                .iter()
+                .any(|c| c.starts_with("Ambushing on 4") || c.starts_with("Ambushing on 5"))
+                && r.steps[0]
+                    .conditions
+                    .contains(&"30 Darkness expended an ambush".to_owned()),
+            "{:?}",
+            r.steps[0].conditions
+        );
+        // Without the cost's worth of Darkness, never.
+        let (a, aa) = dark_attack("A", dark(30.0, 0.0, 0.0, Some(30.0)), &[30]);
+        let r = sim(&[a], &[aa], None).unwrap();
+        assert!(close(r.dps, 10.0), "{}", r.dps);
+    }
+
+    #[test]
+    fn dark_torture_needs_its_whole_cost() {
+        // Conceal's 10 a Shroud, but the Shroud's own ambush expends it
+        // all: Dark Torture never has 30, and the strikes after it don't
+        // Ambush.
+        let (shroud, sa) = dark_shroud(10.0);
+        let (mut a, aa) = dark_attack("A", dark(30.0, 0.0, 0.0, Some(30.0)), &[10, 30]);
+        a.times = 3;
+        let r = sim(&[shroud, a], &[sa, aa], None).unwrap();
+        assert!(
+            close(r.steps[1].hit_dps, (120.0 + 10.0 + 10.0) / 4.0),
+            "{}",
+            r.steps[1].hit_dps
         );
     }
 }
