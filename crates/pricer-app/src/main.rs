@@ -649,6 +649,13 @@ enum Command {
         /// default: it hits in an area around the bitten enemy).
         #[arg(long, value_name = "N|all")]
         serpent_targets: Option<String>,
+        /// The enemies die, a fresh pack following each one killed (for
+        /// Bursting Plague's Plague Burst, which goes off on a death): each
+        /// one's life (`--kills 5000`), or `pob` (the default with no value:
+        /// Path of Building's normal monster at its enemy level), or `off`.
+        /// The answer says how fast a pack dies.
+        #[arg(long, value_name = "LIFE|pob|off", num_args = 0..=1, default_missing_value = "pob")]
+        kills: Option<String>,
         /// Which of the build's named rotations (default: the one picked
         /// in the Skill rotation window). With --step and --save, a name
         /// the build hasn't yet makes a new rotation.
@@ -673,7 +680,7 @@ enum Command {
     /// "group":0,"name":"Poison Trap"}]', or a variant object: {"name":
     /// "trap","changes":[...],"steps":["Poison Trap","Viper Strike"],
     /// "filler":"..","filler_unpoisoned":"..","wait":false,"pack":5,
-    /// "no_triggers":false,"serpent_targets":"all"}. Exits 1 if a variant
+    /// "no_triggers":false,"serpent_targets":"all","kills":"pob"|5000|"off"}. Exits 1 if a variant
     /// failed (its error is in the output; the others still run).
     Compare {
         /// The build file (default: the config's pob_build, else the
@@ -726,6 +733,9 @@ enum Command {
         /// As `rotation --serpent-targets`.
         #[arg(long, value_name = "N|all")]
         serpent_targets: Option<String>,
+        /// As `rotation --kills`.
+        #[arg(long, value_name = "LIFE|pob|off", num_args = 0..=1, default_missing_value = "pob")]
+        kills: Option<String>,
         /// Only PoB's stats: leave the rotation out (quicker).
         #[arg(long, conflicts_with_all = ["step", "name"])]
         no_rotation: bool,
@@ -1433,6 +1443,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             pack,
             no_triggers,
             serpent_targets,
+            kills,
             name,
             save,
             json,
@@ -1449,6 +1460,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 pack,
                 no_triggers,
                 serpent_targets,
+                kills,
                 name,
                 save,
                 json,
@@ -1470,6 +1482,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             pack,
             no_triggers,
             serpent_targets,
+            kills,
             no_rotation,
             saved,
             json,
@@ -1493,6 +1506,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     pack,
                     no_triggers,
                     serpent_targets,
+                    kills,
                 },
                 no_rotation,
                 saved,

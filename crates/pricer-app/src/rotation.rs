@@ -70,6 +70,9 @@ pub struct Request {
     pub no_triggers: bool,
     /// Enemies Viper's Bite's serpent reaches: a number, or `all`.
     pub serpent_targets: Option<String>,
+    /// The enemies die: `pob` (PoB's normal monster's life), a life, or
+    /// `off` ([`Overrides::kills`]).
+    pub kills: Option<String>,
     /// Which of the build's rotations (none: the picked one). With steps
     /// and `save`, a name it hasn't yet makes a new one.
     pub name: Option<String>,
@@ -133,6 +136,7 @@ pub fn run(req: Request) -> Result<()> {
         pack: req.pack,
         no_triggers: req.no_triggers,
         serpent_targets: req.serpent_targets.clone(),
+        kills: req.kills.clone(),
     }
     .apply(&mut rotation)?;
     let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
@@ -154,6 +158,7 @@ pub fn run(req: Request) -> Result<()> {
         || req.wait
         || req.pack.is_some()
         || req.serpent_targets.is_some()
+        || req.kills.is_some()
         || req.no_triggers;
     let changed = changed || picked_other;
     if req.save && changed {
@@ -191,6 +196,10 @@ pub struct Overrides {
     pub no_triggers: bool,
     /// A number, or `all`.
     pub serpent_targets: Option<String>,
+    /// The enemies die (Rotation::kills): `pob` (or `on`) at Path of
+    /// Building's normal monster's life, a number for each one's life, or
+    /// `off`: they never die.
+    pub kills: Option<String>,
 }
 
 impl Overrides {
@@ -216,6 +225,30 @@ impl Overrides {
                 anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
             }
             rotation.pack = n;
+        }
+        if let Some(k) = &self.kills {
+            match k.trim().to_ascii_lowercase().as_str() {
+                "off" | "no" | "false" => {
+                    rotation.kills = false;
+                    rotation.enemy_life = None;
+                }
+                "on" | "pob" | "yes" | "true" | "" => {
+                    rotation.kills = true;
+                    rotation.enemy_life = None;
+                }
+                n => {
+                    let life: f64 = n
+                        .replace(',', "")
+                        .parse()
+                        .ok()
+                        .filter(|l: &f64| l.is_finite() && *l >= 1.0)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("--kills: an enemy's life (1 or more), pob, or off")
+                        })?;
+                    rotation.kills = true;
+                    rotation.enemy_life = Some(life.round());
+                }
+            }
         }
         if let Some(n) = &self.serpent_targets {
             rotation.serpent_targets = match n.trim() {
@@ -298,6 +331,21 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             dps_number(r.pack_dps),
             r.pack,
             dps_number(r.dps)
+        );
+    }
+    if let Some(k) = &r.kills {
+        let _ = writeln!(
+            out,
+            "  enemies die ({} life each): {}{}",
+            dps_number(k.life),
+            match k.pack_seconds {
+                Some(s) => format!("a pack of {} every {s:.2} s", r.pack),
+                None => "none died".into(),
+            },
+            match k.bursts_per_pack {
+                Some(b) if b > 0.0 => format!(", {b:.1} Plague Bursts a pack"),
+                _ => String::new(),
+            }
         );
     }
     let mut parts = vec![format!("hits {}", dps_number(r.hit_dps))];

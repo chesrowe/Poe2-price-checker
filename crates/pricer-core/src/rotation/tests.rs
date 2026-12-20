@@ -1,0 +1,2492 @@
+//! The rotation's tests.
+
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::pob::{CalcBuild, SkillAt};
+
+fn numbers(use_time: f64, hit: f64, ailments: Vec<AilmentNumbers>) -> StepNumbers {
+    StepNumbers {
+        name: None,
+        use_time: Some(use_time),
+        cooldown: None,
+        hit: Some(hit),
+        mana_cost: None,
+        ailments,
+        reinflict: None,
+        one_regular_poison: false,
+        melee: false,
+        projectile: false,
+        glory: None,
+        empowers: None,
+        serpent_threshold: None,
+        impales: None,
+        attack_hit: false,
+        extracts: None,
+        keeps_stealth: false,
+        stored_uses: None,
+        weapon_set: None,
+        swap_time: None,
+        trap: false,
+        crit_chance: None,
+        darkness: None,
+        plague: None,
+        plague_burst: None,
+        enemy_life: None,
+    }
+}
+
+/// A step's numbers with Glory: what it needs (0: not a Glory skill),
+/// the share of Life spent it turns into Glory, the share of an
+/// enemy's Power per attack hit, and what one use does.
+fn glory(
+    use_time: f64,
+    hit: f64,
+    required: f64,
+    life_share: f64,
+    attack_hit_share: f64,
+    life_spent: f64,
+) -> StepNumbers {
+    let mut share = BTreeMap::new();
+    if life_share > 0.0 {
+        share.insert("life".to_string(), life_share);
+    }
+    let mut power_share = BTreeMap::new();
+    if attack_hit_share > 0.0 {
+        power_share.insert("attack_hit".to_string(), attack_hit_share);
+    }
+    StepNumbers {
+        glory: Some(GloryFacts {
+            required: (required > 0.0).then_some(required),
+            spent: (required > 0.0).then_some(required),
+            share,
+            power_share,
+            hits: vec!["hit".into(), "attack_hit".into()],
+            life_spent,
+            enemy_power: 20.0,
+            ..GloryFacts::default()
+        }),
+        ..numbers(use_time, hit, Vec::new())
+    }
+}
+
+/// Zerphi's Infamy on a skill (50 Glory, 5% of Life spent) beside a
+/// skill that costs Mana: nothing builds its Glory, so it's never used
+/// (Ches's Viper Strike, 2026-12-18), and the rotation says why.
+#[test]
+fn a_glory_skill_nothing_feeds_is_left_out() {
+    let steps = [step("Mana skill"), step("Zerphi skill")];
+    let n = [
+        one(glory(1.0, 100.0, 0.0, 0.0, 0.0, 0.0)),
+        one(glory(1.0, 1000.0, 50.0, 0.05, 0.0, 0.0)),
+    ];
+    let r = sim(&steps, &n, None).unwrap();
+    assert!(close(r.dps, 100.0), "{}", r.dps);
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains("Zerphi skill was left out")),
+        "{:?}",
+        r.notes
+    );
+}
+
+/// A step spending 200 Life a use feeds 10 Glory to the 50 the Glory
+/// skill needs: it's used once every 5 cycles.
+#[test]
+fn life_spent_by_another_step_builds_glory() {
+    let steps = [step("Blood skill"), step("Zerphi skill")];
+    let n = [
+        one(glory(1.0, 100.0, 0.0, 0.0, 0.0, 200.0)),
+        one(glory(1.0, 1000.0, 50.0, 0.05, 0.0, 0.0)),
+    ];
+    let r = sim(&steps, &n, None).unwrap();
+    let per = |name: &str| {
+        r.steps
+            .iter()
+            .find(|s| s.label.starts_with(name))
+            .map(|s| s.uses_per_cycle)
+            .unwrap_or(0.0)
+    };
+    let ratio = per("Zerphi skill") / per("Blood skill");
+    assert!((ratio - 0.2).abs() < 0.02, "{ratio}");
+}
+
+/// Meginord's Pride (30 Glory, half the enemy's Power per attack hit)
+/// builds from every attack hit, its own skill's too: against a boss
+/// (Power 20) another attack's hit and its own give 10 each. A use
+/// leaves 10 (30 spent, its own hit back), the next cycle's attack
+/// makes 20 (left out), the one after 30: used every other cycle.
+/// Each enemy feeds it at most once every half
+/// second: an attack taking 0.1 s gives far less than one taking 1 s.
+#[test]
+fn attack_hits_build_glory_by_the_enemys_power_at_most_twice_a_second() {
+    let steps = [step("Attack"), step("Meginord skill")];
+    let n = [
+        one(glory(1.0, 100.0, 0.0, 0.0, 0.0, 0.0)),
+        one(glory(1.0, 1000.0, 30.0, 0.0, 0.5, 0.0)),
+    ];
+    let r = sim(&steps, &n, None).unwrap();
+    let uses = r
+        .steps
+        .iter()
+        .find(|s| s.label.starts_with("Meginord skill"))
+        .unwrap()
+        .uses_per_cycle;
+    assert!((uses - 0.5).abs() < 0.05, "{uses}");
+    // The fast attack: three in 0.3 s give 10, not 30.
+    let steps = [
+        Step {
+            times: 3,
+            ..step("Attack")
+        },
+        step("Meginord skill"),
+    ];
+    let n = [
+        one(glory(0.1, 100.0, 0.0, 0.0, 0.0, 0.0)),
+        one(glory(1.0, 1000.0, 30.0, 0.0, 0.5, 0.0)),
+    ];
+    let fast = sim(&steps, &n, None).unwrap();
+    let uses = fast
+        .steps
+        .iter()
+        .find(|s| s.label.starts_with("Meginord skill"))
+        .unwrap()
+        .uses_per_cycle;
+    assert!(uses < 0.9, "{uses}");
+}
+
+/// Hammer of the Gods builds Glory from heavy stuns, which the
+/// rotation can't count: it's played as PoB has it (always ready),
+/// not left out, and the rotation says so.
+#[test]
+fn a_glory_skill_whose_sources_cant_be_counted_is_always_ready() {
+    let steps = [step("Attack"), step("Hammer")];
+    let mut hammer = glory(1.0, 1000.0, 20.0, 0.0, 0.0, 0.0);
+    if let Some(g) = hammer.glory.as_mut() {
+        g.not_modelled = vec!["heavy_stun".into()];
+    }
+    let n = [one(glory(1.0, 100.0, 0.0, 0.0, 0.0, 0.0)), one(hammer)];
+    let r = sim(&steps, &n, None).unwrap();
+    assert!(close(r.dps, 550.0), "{}", r.dps);
+    assert!(
+        r.notes.iter().any(|n| n.contains("heavy stun")),
+        "{:?}",
+        r.notes
+    );
+}
+
+fn poison(per_use: f64, each_dps: f64, duration: f64, limit: Option<f64>) -> AilmentNumbers {
+    AilmentNumbers {
+        kind: "Poison".into(),
+        per_use,
+        each_dps,
+        single_dps: None,
+        stacks: None,
+        duration,
+        limit,
+        necrotic: None,
+        gas: None,
+        cloud: None,
+    }
+}
+
+fn sim(
+    steps: &[Step],
+    numbers: &[StepAnswer],
+    filler: Option<usize>,
+) -> Result<RotationResult, String> {
+    simulate(steps, numbers, steps.len(), filler, 1)
+}
+
+fn one(n: StepNumbers) -> StepAnswer {
+    StepAnswer {
+        variants: vec![n],
+        asked: Vec::new(),
+    }
+}
+
+fn step(skill: &str) -> Step {
+    Step {
+        skill: skill.into(),
+        poisoned: Poisoned::No,
+        ..Step::default()
+    }
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-6 * b.abs().max(1.0)
+}
+
+#[test]
+fn one_target_steps_leave_the_pack_alone() {
+    let steps = [step("A")];
+    let n = [one(numbers(1.0, 100.0, vec![poison(1.0, 50.0, 2.0, None)]))];
+    let single = simulate(&steps, &n, 1, None, 1).unwrap();
+    let pack = simulate(&steps, &n, 1, None, 5).unwrap();
+    assert!(close(pack.dps, single.dps));
+    assert!(close(pack.pack_dps, single.dps));
+    assert_eq!(pack.pack, 5);
+    assert!(close(single.pack_dps, single.dps));
+}
+
+#[test]
+fn a_step_reaching_the_pack_deals_its_damage_to_each() {
+    let steps = [Step {
+        targets: 0,
+        ..step("A")
+    }];
+    let n = [one(numbers(1.0, 100.0, vec![poison(1.0, 50.0, 2.0, None)]))];
+    let r = simulate(&steps, &n, 1, None, 4).unwrap();
+    // 100 hit + 2 stacks of 50 (no limit) a second, on each of 4.
+    assert!(close(r.dps, 200.0), "{}", r.dps);
+    assert!(close(r.pack_dps, 800.0), "{}", r.pack_dps);
+    let three = simulate(
+        &[Step {
+            targets: 3,
+            ..step("A")
+        }],
+        &n,
+        1,
+        None,
+        4,
+    )
+    .unwrap();
+    assert!(close(three.pack_dps, 600.0), "{}", three.pack_dps);
+}
+
+#[test]
+fn a_spread_puts_the_strongest_poison_on_the_others_as_necrotic() {
+    // A poisons the main target (1 s, 10 s poison of 30/s); B spreads it.
+    let steps = [
+        step("A"),
+        Step {
+            spread: Some(0),
+            ..step("B")
+        },
+    ];
+    let n = [
+        one(numbers(1.0, 0.0, vec![poison(1.0, 30.0, 10.0, Some(1.0))])),
+        one(numbers(1.0, 0.0, vec![])),
+    ];
+    let r = simulate(&steps, &n, 2, None, 3).unwrap();
+    // Main target: one poison held at the limit (30/s). The other two:
+    // one Necrotic copy from the gas at a time, 30/s each.
+    assert!(close(r.dps, 30.0), "{}", r.dps);
+    assert!(close(r.pack_dps, 90.0), "{}", r.pack_dps);
+    // Counted to the step that spread it.
+    assert!(close(r.steps[1].pack_dps, 60.0), "{}", r.steps[1].pack_dps);
+    let two = simulate(
+        &[
+            steps[0].clone(),
+            Step {
+                spread: Some(1),
+                ..step("B")
+            },
+        ],
+        &n,
+        2,
+        None,
+        3,
+    )
+    .unwrap();
+    assert!(close(two.pack_dps, 60.0), "{}", two.pack_dps);
+    // A Necrotic poison doesn't spread: after a step turns it, nothing.
+    let turned = simulate(
+        &[
+            steps[0].clone(),
+            Step {
+                necrotic: true,
+                ..step("C")
+            },
+            steps[1].clone(),
+        ],
+        &[n[0].clone(), one(numbers(1.0, 0.0, vec![])), n[1].clone()],
+        3,
+        None,
+        3,
+    )
+    .unwrap();
+    assert!(
+        close(turned.steps[2].pack_dps, 0.0),
+        "{}",
+        turned.steps[2].pack_dps
+    );
+}
+
+/// A weak poison from another skill on the main target doesn't make
+/// the strongest poison a gas cloud spreads any stronger (found on
+/// Ches's build, 2026-12-20: with Atsak's Sight, Cloud of Vipers' rare
+/// Ambushing poison of 373/s counted as a second roll of Viper
+/// Strike's 11,445/s, and Pestilent Volley's spread rose 1.55x). PoB's
+/// top-shifted roll is for one skill's own applications overlapping: a
+/// poison that never beats the strongest doesn't move its roll.
+#[test]
+fn a_weak_poison_from_another_skill_doesnt_roll_the_spread_up() {
+    // A: a poison of 50/s on average, 100/s as the strongest of 3
+    // overlapping (PoB's number), limit 1, 10 s; used once a cycle.
+    let mut strong = poison(1.0, 100.0, 10.0, Some(1.0));
+    strong.single_dps = Some(50.0);
+    strong.stacks = Some(3.0);
+    let mut weak = poison(1.0, 1.0, 10.0, Some(1.0));
+    weak.single_dps = Some(1.0);
+    weak.stacks = Some(1.0);
+    let spread = Step {
+        spread: Some(0),
+        ..step("B")
+    };
+    let run = |with_weak: bool| {
+        let second = if with_weak {
+            one(numbers(1.0, 0.0, vec![weak.clone()]))
+        } else {
+            one(numbers(1.0, 0.0, vec![]))
+        };
+        simulate(
+            &[step("A"), step("W"), spread.clone()],
+            &[
+                one(numbers(1.0, 0.0, vec![strong.clone()])),
+                second,
+                one(numbers(1.0, 0.0, vec![])),
+            ],
+            3,
+            None,
+            3,
+        )
+        .unwrap()
+    };
+    let (alone, with_weak) = (run(false), run(true));
+    assert!(
+        close(with_weak.steps[2].pack_dps, alone.steps[2].pack_dps),
+        "spread {} -> {}",
+        alone.steps[2].pack_dps,
+        with_weak.steps[2].pack_dps
+    );
+    // Nor A's own poison on the main target.
+    assert!(
+        close(with_weak.steps[0].ailment_dps, alone.steps[0].ailment_dps),
+        "A {} -> {}",
+        alone.steps[0].ailment_dps,
+        with_weak.steps[0].ailment_dps
+    );
+}
+
+#[test]
+fn pack_settings_read_from_the_command_line() {
+    let s = Step::parse("Pestilent Volley+targets=all+spread=2").unwrap();
+    assert_eq!((s.targets, s.spread), (0, Some(2)));
+    assert_eq!(
+        s.label(),
+        "Pestilent Volley (reaches the whole pack, spreads poison to 2 enemies)"
+    );
+    assert_eq!(Step::parse("Pestilent Volley").unwrap().spread, Some(0));
+    assert_eq!(
+        Step::parse("Pestilent Volley+spread=none").unwrap().spread,
+        None
+    );
+    assert!(Step::parse("A+targets=many").is_err());
+    let r = Rotation::default();
+    assert_eq!(r.pack(), 1);
+}
+
+#[test]
+fn rotations_kept_before_the_pack_spread_as_their_skill_does() {
+    let old =
+        r#"{"builds":{"b":{"steps":[{"skill":"Pestilent Volley"},{"skill":"Viper Strike"}]}}}"#;
+    let kept = Kept::read(old).unwrap();
+    let steps = &kept.builds["b"].steps;
+    assert_eq!((steps[0].spread, steps[1].spread), (Some(0), None));
+    // Kept since: none stays none.
+    let mut r = kept.builds["b"].clone();
+    r.steps[0].spread = None;
+    let text = serde_json::to_string(&Kept {
+        builds: [("b".to_owned(), r)].into(),
+        ..Kept::default()
+    })
+    .unwrap();
+    assert_eq!(Kept::read(&text).unwrap().builds["b"].steps[0].spread, None);
+}
+
+#[test]
+fn a_build_keeps_several_named_rotations_one_picked() {
+    let mut kept = Kept::default();
+    let key = "b";
+    // A rotation kept before names: shown as the first.
+    kept.set_picked(
+        key,
+        &Rotation {
+            steps: vec![Step::new("Viper Strike")],
+            ..Rotation::default()
+        },
+    );
+    assert_eq!(kept.names(key), vec!["Rotation"]);
+    assert_eq!(kept.add(key), "Rotation 2");
+    assert_eq!(kept.names(key), vec!["Rotation 2", "Rotation"]);
+    assert!(kept.builds[key].steps.is_empty());
+    // Renamed and given steps.
+    let mut boss = kept.builds[key].clone();
+    boss.name = "Bossing".into();
+    boss.steps = vec![Step::new("Shroud")];
+    kept.set_picked(key, &boss);
+    assert!(kept.pick(key, "Rotation"));
+    assert_eq!(kept.names(key), vec!["Rotation", "Bossing"]);
+    assert_eq!(kept.builds[key].steps[0].skill, "Viper Strike");
+    assert!(!kept.pick(key, "Nothing"));
+    // Kept and read back.
+    let again = Kept::read(&serde_json::to_string(&kept).unwrap()).unwrap();
+    assert_eq!(again, kept);
+    // Removing the picked one picks the next.
+    kept.remove_picked(key);
+    assert_eq!(kept.names(key), vec!["Bossing"]);
+    assert!(kept.others.is_empty());
+    kept.remove_picked(key);
+    assert!(kept.builds.is_empty());
+    // An empty, unnamed rotation alone isn't kept.
+    kept.set_picked(key, &Rotation::default());
+    assert!(kept.builds.is_empty());
+}
+
+#[test]
+fn one_hit_skill_alone_is_hit_over_time() {
+    let r = sim(&[step("A")], &[one(numbers(0.5, 100.0, vec![]))], None).unwrap();
+    assert!(close(r.dps, 200.0), "{}", r.dps);
+    assert!(close(r.cycle_seconds, 0.5));
+    assert!(close(r.first_cycle_dps, 200.0));
+}
+
+#[test]
+fn cooldown_makes_the_cycle_wait() {
+    let mut a = numbers(0.5, 100.0, vec![]);
+    a.cooldown = Some(2.0);
+    let r = sim(
+        &[step("A"), step("B")],
+        &[one(a.clone()), one(numbers(0.5, 10.0, vec![]))],
+        None,
+    )
+    .unwrap();
+    assert!(close(r.cycle_seconds, 2.0), "{}", r.cycle_seconds);
+    assert!(close(r.waiting, 1.0), "{}", r.waiting);
+    assert!(close(r.dps, 55.0), "{}", r.dps);
+    assert!(r.notes.iter().any(|n| n.contains("waits")));
+}
+
+#[test]
+fn a_filler_fills_the_cooldown() {
+    // A (2 s cooldown) then B; B is used again while A cools down.
+    let mut a = numbers(0.5, 100.0, vec![]);
+    a.cooldown = Some(2.0);
+    let b = numbers(0.5, 10.0, vec![]);
+    let r = sim(&[step("A"), step("B")], &[one(a), one(b)], Some(1)).unwrap();
+    assert!(close(r.cycle_seconds, 2.0), "{}", r.cycle_seconds);
+    assert!(close(r.waiting, 0.0), "{}", r.waiting);
+    assert!(
+        close(r.steps[1].uses_per_cycle, 3.0),
+        "{}",
+        r.steps[1].uses_per_cycle
+    );
+    assert!(close(r.dps, (100.0 + 30.0) / 2.0), "{}", r.dps);
+    // The rotation's own filler: the last step, unless told to wait.
+    let mut rot = Rotation {
+        steps: vec![step("A"), step("B")],
+        ..Rotation::default()
+    };
+    assert_eq!(rot.filler_step().unwrap().skill, "B");
+    rot.steps[0].ambush = true;
+    rot.steps[0].effects = default_effects("Shroud");
+    rot.filler = Some("A".into());
+    let f = rot.filler_step().unwrap();
+    assert!(f.skill == "A" && !f.ambush && f.effects.is_empty());
+    let (played, at) = rot.played();
+    assert_eq!((played.len(), at), (3, Some(2)));
+    rot.wait = true;
+    assert_eq!(rot.filler_step(), None);
+    assert_eq!(rot.played().1, None);
+}
+
+/// Audit (2026-12-18): a cooldown an exact multiple of the filler's
+/// use time (6 s, 0.6 s uses) left the step "not ready" by a float's
+/// rounding after ten fills, so an eleventh went in: a 6.375 s cycle.
+#[test]
+fn a_cooldown_a_multiple_of_the_fillers_time_takes_no_extra_use() {
+    let mut a = numbers(0.6, 100.0, vec![]);
+    a.cooldown = Some(6.0);
+    let b = numbers(0.6, 10.0, vec![]);
+    let r = sim(&[step("A"), step("B")], &[one(a), one(b)], Some(1)).unwrap();
+    assert!(close(r.cycle_seconds, 6.0), "{}", r.cycle_seconds);
+    assert!(close(r.waiting, 0.0), "{}", r.waiting);
+}
+
+/// A filler whose numbers under the settings it's used with take no
+/// time (PoB had no use time for that variant) fills nothing: the
+/// cooldown is waited out. Before, the filler was used over and over
+/// at the same instant, and the rotation never ended (the PoB helper's
+/// thread hung). Seventh audit, finding 2.
+#[test]
+fn a_filler_that_takes_no_time_under_its_settings_doesnt_hang() {
+    let mut a = numbers(0.5, 100.0, vec![poison(1.0, 10.0, 10.0, None)]);
+    a.cooldown = Some(2.0);
+    // B: half a second with the enemy not Poisoned, no use time when
+    // Poisoned (which A sees to).
+    let mut b = step("B");
+    b.poisoned = Poisoned::Auto;
+    let mut timeless = numbers(0.5, 1.0, vec![]);
+    timeless.use_time = None;
+    let answer = StepAnswer {
+        variants: vec![numbers(0.5, 1.0, vec![]), timeless],
+        asked: b.variants(),
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(sim(&[step("A"), b], &[one(a), answer], Some(1)));
+    });
+    let r = rx
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the rotation ends")
+        .unwrap();
+    assert!(close(r.cycle_seconds, 2.0), "{}", r.cycle_seconds);
+}
+
+#[test]
+fn a_filler_after_the_cycle_has_its_own_row() {
+    let mut a = numbers(0.5, 100.0, vec![]);
+    a.cooldown = Some(2.0);
+    let steps = [step("A"), step("B"), step("B")];
+    let answers = [
+        one(a),
+        one(numbers(0.5, 10.0, vec![])),
+        one(numbers(0.5, 4.0, vec![])),
+    ];
+    let r = simulate(&steps, &answers, 2, Some(2), 1).unwrap();
+    assert_eq!(r.steps.len(), 3);
+    assert!(r.steps[2].label.ends_with("while a cooldown runs"));
+    assert!(
+        close(r.steps[2].uses_per_cycle, 2.0),
+        "{}",
+        r.steps[2].uses_per_cycle
+    );
+    assert!(close(r.dps, (100.0 + 10.0 + 8.0) / 2.0), "{}", r.dps);
+}
+
+#[test]
+fn poison_limit_keeps_the_strongest() {
+    // A strong poison (100/s, 4 s), then a weak one (10/s) used for
+    // the rest of the 4 s cycle: with a limit of 1 only the strong one
+    // counts while it lasts.
+    let strong = numbers(1.0, 0.0, vec![poison(1.0, 100.0, 4.0, Some(1.0))]);
+    let weak = numbers(1.0, 0.0, vec![poison(1.0, 10.0, 4.0, Some(1.0))]);
+    let mut w = step("W");
+    w.times = 3;
+    let r = sim(&[step("S"), w], &[one(strong), one(weak)], None).unwrap();
+    assert!(close(r.cycle_seconds, 4.0));
+    // The strong poison covers the whole cycle.
+    assert!(close(r.dps, 100.0), "{}", r.dps);
+    assert!(close(r.steps[0].ailment_dps, 100.0));
+    assert!(
+        close(r.steps[1].ailment_dps, 0.0),
+        "{}",
+        r.steps[1].ailment_dps
+    );
+}
+
+#[test]
+fn necrotic_poisons_have_no_limit() {
+    let mut p = poison(1.0, 10.0, 4.0, None);
+    p.necrotic = Some(true);
+    let r = sim(&[step("A")], &[one(numbers(1.0, 0.0, vec![p]))], None).unwrap();
+    // 4 stacks of 10/s once built up.
+    assert!(close(r.dps, 40.0), "{}", r.dps);
+    assert!(close(r.ailment_dps["Necrotic Poison"], 40.0));
+    assert!(r.first_cycle_dps < r.dps);
+}
+
+#[test]
+fn turning_necrotic_lifts_the_limit_and_refreshes() {
+    // A poisons (limit 1, 2 s); B, 1 s later, turns it Necrotic and
+    // refreshes it: each cycle of 2 s adds a poison that lasts 1 + 2 s.
+    let a = numbers(1.0, 0.0, vec![poison(1.0, 10.0, 2.0, Some(1.0))]);
+    let b = numbers(1.0, 0.0, vec![]);
+    let mut bite = step("Viper's Bite");
+    bite.necrotic = true;
+    let r = sim(&[step("A"), bite], &[one(a.clone()), one(b.clone())], None).unwrap();
+    // 3 s of 10/s per 2 s cycle.
+    assert!(close(r.dps, 15.0), "{}", r.dps);
+    assert!(r.ailment_dps.contains_key("Necrotic Poison"));
+    // Without the turn: 2 s of 10/s per 2 s.
+    let r = sim(&[step("A"), step("B")], &[one(a), one(b)], None).unwrap();
+    assert!(close(r.dps, 10.0), "{}", r.dps);
+}
+
+#[test]
+fn expired_poison_comes_back_as_necrotic() {
+    let mut a = numbers(10.0, 0.0, vec![poison(1.0, 10.0, 2.0, Some(1.0))]);
+    a.reinflict = Some(Reinflict {
+        chance: 0.5,
+        seconds: 4.0,
+    });
+    let r = sim(&[step("A")], &[one(a)], None).unwrap();
+    // Per 10 s: 2 s at 10/s, then half a poison for 4 s at 10/s.
+    assert!(close(r.dps, (20.0 + 20.0) / 10.0), "{}", r.dps);
+}
+
+#[test]
+fn one_regular_poison_blocks_a_second() {
+    let mut a = numbers(1.0, 0.0, vec![poison(1.0, 10.0, 3.0, Some(1.0))]);
+    a.one_regular_poison = true;
+    // Used every second, but a new poison lands only once the last is
+    // gone: still 10/s, and the uses that land are every third.
+    let r = sim(&[step("A")], &[one(a)], None).unwrap();
+    assert!(close(r.dps, 10.0), "{}", r.dps);
+}
+
+#[test]
+fn auto_poisoned_picks_the_poisoned_numbers() {
+    let a = numbers(1.0, 0.0, vec![poison(1.0, 10.0, 5.0, Some(1.0))]);
+    let mut s = step("B");
+    s.poisoned = Poisoned::Auto;
+    let b = StepAnswer {
+        variants: vec![numbers(1.0, 10.0, vec![]), numbers(1.0, 50.0, vec![])],
+        asked: s.variants(),
+    };
+    let r = sim(&[step("A"), s], &[one(a), b], None).unwrap();
+    assert!(close(r.steps[1].hit, 50.0));
+    assert!(close(r.steps[1].poisoned_share, 1.0));
+    assert!(close(r.hit_dps, 25.0), "{}", r.hit_dps);
+}
+
+#[test]
+fn triggered_steps_take_no_time() {
+    let mut t = step("T");
+    t.free = true;
+    let r = sim(
+        &[step("A"), t],
+        &[
+            one(numbers(1.0, 10.0, vec![])),
+            one(numbers(1.0, 5.0, vec![])),
+        ],
+        None,
+    )
+    .unwrap();
+    assert!(close(r.cycle_seconds, 1.0));
+    assert!(close(r.dps, 15.0));
+}
+
+#[test]
+fn new_steps_follow_the_skill() {
+    let shroud = Step::new("Shroud");
+    assert!(!shroud.ambush);
+    assert_eq!(shroud.effects, default_effects("Shroud"));
+    assert_eq!(shroud.label(), "Shroud");
+    assert_eq!(Step::new("Bloodstalker").effects, default_effects("Shroud"));
+    let strike = Step::new("Viper Strike");
+    assert!(!strike.ambush && strike.effects.is_empty());
+    let bite = Step::new("Viper's Bite");
+    assert!(bite.necrotic && !bite.ambush);
+    let v = strike.variants();
+    assert_eq!(v.len(), 2);
+    assert_eq!(v[1][ENEMY_POISONED], serde_json::Value::Bool(true));
+    // Off, said outright: not left to the build's own Configuration.
+    assert_eq!(v[0][AMBUSHING], serde_json::Value::Bool(false));
+}
+
+/// Numbers for a step under each settings, by which conditions are on.
+fn by_conditions(base: f64, more: &[(&str, f64)], step: &Step, actives: &[&[&str]]) -> StepAnswer {
+    let mut a = StepAnswer::default();
+    for act in actives {
+        for poisoned in [false, true] {
+            let settings = step.settings_with(act, poisoned);
+            let hit = base
+                + more
+                    .iter()
+                    .filter(|(c, _)| act.contains(c))
+                    .map(|(_, m)| m)
+                    .sum::<f64>();
+            a.asked.push(settings);
+            a.variants.push(numbers(1.0, hit, vec![]));
+        }
+    }
+    a
+}
+
+#[test]
+fn conditions_follow_from_step_to_step() {
+    // Shroud (stealth until the next attack, Stealth broken for 4 s
+    // after it), then A twice, then B: A's first use Ambushes, its
+    // second doesn't; B sees Stealth broken recently and the enemy
+    // Hindered A left for 1.5 s.
+    let shroud = Step {
+        poisoned: Poisoned::No,
+        ..Step::new("Shroud")
+    };
+    let mut a = step("A");
+    a.times = 2;
+    a.effects = vec![Effect {
+        setting: "conditionEnemyHindered".into(),
+        lasts: Lasts::Seconds(1.5),
+    }];
+    let b = step("B");
+    let all: &[&[&str]] = &[
+        &[],
+        &[IN_STEALTH, AMBUSHING],
+        &[STEALTH_BROKEN, "conditionEnemyHindered"],
+        &[STEALTH_BROKEN],
+    ];
+    let answers = [
+        by_conditions(0.0, &[], &shroud, all),
+        by_conditions(
+            10.0,
+            &[
+                (AMBUSHING, 100.0),
+                (STEALTH_BROKEN, 1.0),
+                ("conditionEnemyHindered", 1000.0),
+            ],
+            &a,
+            all,
+        ),
+        by_conditions(
+            5.0,
+            &[(STEALTH_BROKEN, 50.0), ("conditionEnemyHindered", 500.0)],
+            &b,
+            all,
+        ),
+    ];
+    let r = sim(&[shroud, a, b], &answers, None).unwrap();
+    assert!(r.missing.is_empty(), "{:?}", r.missing);
+    // Shroud at 0; A Ambushes at 1 (110); A at 2 sees Stealth broken
+    // and the Hindered its first use left (1,011); B at 3: Stealth
+    // broken, Hindered from A's second use until 3.5 (555). 4 s a cycle.
+    assert!(close(r.cycle_seconds, 4.0));
+    assert!(
+        close(r.steps[1].hit_dps, (110.0 + 1011.0) / 4.0),
+        "{}",
+        r.steps[1].hit_dps
+    );
+    assert!(
+        close(r.steps[2].hit_dps, 555.0 / 4.0),
+        "{}",
+        r.steps[2].hit_dps
+    );
+    assert!(
+        r.steps[2]
+            .conditions
+            .contains(&"Stealth broken recently".to_owned())
+    );
+    // Settings PoB hasn't worked out are asked for.
+    let answers = [
+        by_conditions(0.0, &[], &Step::new("Shroud"), &[&[]]),
+        by_conditions(10.0, &[], &step("A"), &[&[]]),
+    ];
+    let r = sim(
+        &[
+            Step {
+                poisoned: Poisoned::No,
+                ..Step::new("Shroud")
+            },
+            step("A"),
+        ],
+        &answers,
+        None,
+    )
+    .unwrap();
+    assert!(
+        r.missing
+            .iter()
+            .any(|(i, s)| *i == 1 && s.get(AMBUSHING) == Some(&true.into())),
+        "{:?}",
+        r.missing
+    );
+}
+
+#[test]
+fn steps_read_from_the_command_line() {
+    let strike = Step::parse("Viper Strike + x2 + not-poisoned + ambush").unwrap();
+    assert!(strike.ambush);
+    assert_eq!(strike.times, 2);
+    assert_eq!(strike.poisoned, Poisoned::No);
+    let bite = Step::parse("Viper's Bite+no-necrotic+part2+triggered").unwrap();
+    assert!(!bite.necrotic && bite.free);
+    assert_eq!(bite.part, Some(2));
+    assert!(Step::parse("Viper Strike+fast").is_err());
+    assert!(Step::parse("+x2").is_err());
+    assert!(Step::parse("A+x0").is_err());
+    let volley = Step::parse("Pestilent Volley+then=enemy Hindered (slowed)/3").unwrap();
+    assert_eq!(
+        volley.effects,
+        vec![Effect {
+            setting: "conditionEnemyHindered".into(),
+            lasts: Lasts::Seconds(3.0)
+        }]
+    );
+    let shroud = Step::parse("Shroud+no-effects+then=conditionOpeningBlow/next").unwrap();
+    assert_eq!(shroud.effects.len(), 1);
+    assert_eq!(shroud.effects[0].lasts, Lasts::NextAttack);
+    assert!(Step::parse("A+then=x/soon").is_err());
+    // Audit (2026-12-18): "inf" and "NaN" read as numbers, and a step
+    // lasting forever was kept as `null`, which made the whole kept
+    // file unreadable (every build's rotations lost on the next save).
+    for bad in ["inf", "NaN", "-3", "afterinf", "after-1"] {
+        assert!(Step::parse(&format!("A+then=x/{bad}")).is_err(), "{bad}");
+    }
+    assert!(Step::parse("A+then=x/0").is_ok());
+}
+
+#[test]
+fn alone_sets_each_skill_beside() {
+    let steps = [step("A"), step("B")];
+    let answers = [
+        one(numbers(0.5, 10.0, vec![])),
+        one(numbers(1.0, 30.0, vec![])),
+    ];
+    let a = alone(&steps, &answers, 1);
+    assert_eq!(a.len(), 2);
+    assert!(close(a[0].1, 20.0) && close(a[1].1, 30.0));
+}
+
+fn melee(use_time: f64, hit: f64, ailments: Vec<AilmentNumbers>) -> StepNumbers {
+    StepNumbers {
+        melee: true,
+        ..numbers(use_time, hit, ailments)
+    }
+}
+
+fn triggered(skill: &str) -> Step {
+    Step {
+        free: true,
+        ..step(skill)
+    }
+}
+
+// Enemies that die (Rotation::kills) and Bursting Plague's Plague
+// Burst (Ches asked 2026-12-20: what the support does for a pack).
+
+/// Step A reaching `targets` (0: the whole pack) with a hit, and a
+/// poison on each enemy it reaches; Bursting Plague on it or not.
+fn plague_step(targets: u32, hit: f64, poison_dps: f64, plague: bool) -> (Step, StepAnswer) {
+    let mut n = numbers(1.0, hit, vec![]);
+    if poison_dps > 0.0 {
+        n.ailments.push(poison(1.0, poison_dps, 10.0, None));
+    }
+    if plague {
+        n.plague = Some(PlagueFacts {
+            share: 1.0,
+            cap: 0.2,
+        });
+    }
+    (
+        Step {
+            targets,
+            ..step("A")
+        },
+        one(n),
+    )
+}
+
+/// Plague Burst's step: `per` damage for each Plague, PoB's 0.1 s
+/// cooldown.
+fn burst_step(per: f64) -> (Step, StepAnswer, Triggered) {
+    let mut n = numbers(0.0, 0.0, vec![]);
+    n.hit = None;
+    n.cooldown = Some(0.1);
+    n.plague_burst = Some(per);
+    (
+        Step {
+            free: true,
+            targets: 0,
+            ..step(PLAGUE_BURST)
+        },
+        one(n),
+        Triggered {
+            step: 1,
+            by: vec!["A".into()],
+            kind: TriggerKind::OnDeath,
+        },
+    )
+}
+
+fn kills_of(
+    steps: &[Step],
+    answers: &[StepAnswer],
+    pack: u32,
+    triggered: &[Triggered],
+    life: f64,
+) -> RotationResult {
+    simulate_all(steps, answers, 1, None, None, pack, triggered, Some(life)).unwrap()
+}
+
+#[test]
+fn enemies_that_die_are_followed_by_a_fresh_pack() {
+    // 100 a second on each of 2 enemies of 250 life: both die on the
+    // third hit, a pack every 3 s, and the next pack is hit on.
+    let (a, n) = plague_step(0, 100.0, 0.0, false);
+    let r = kills_of(&[a], &[n], 2, &[], 250.0);
+    let k = r.kills.expect("kills");
+    assert!(close(k.pack_seconds.unwrap(), 3.0), "{:?}", k);
+    assert!(close(k.killed_per_second, 2.0 / 3.0), "{:?}", k);
+    assert_eq!(k.bursts_per_pack, Some(0.0));
+    // The DPS is still every hit's: the fresh packs take them.
+    assert!(close(r.pack_dps, 200.0), "{}", r.pack_dps);
+    // Enemies that never die: no kills.
+    let (a, n) = plague_step(0, 100.0, 0.0, false);
+    assert!(simulate(&[a], &[n], 1, None, 2).unwrap().kills.is_none());
+}
+
+#[test]
+fn a_poison_kills_part_way_and_the_dead_take_no_more() {
+    // One enemy of 150 life: 100 hit then a 100/s poison. The hit and
+    // half a second of poison kill it; the next enemy is hit at 1 s.
+    let (a, n) = plague_step(1, 100.0, 100.0, false);
+    let r = kills_of(&[a], &[n], 1, &[], 150.0);
+    let k = r.kills.unwrap();
+    assert!(close(k.pack_seconds.unwrap(), 1.0), "{:?}", k);
+    // Half a second of poison a use, not the second a use it lasts.
+    let poison = r.ailment_dps.values().sum::<f64>();
+    assert!(close(poison, 50.0), "{}", poison);
+}
+
+#[test]
+fn plague_burst_hits_the_rest_of_the_pack_when_a_plagued_enemy_dies() {
+    // A hits the main target only (100) and poisons it (100/s): it
+    // builds Plague, at most 20% of 1000 life. Each death bursts for
+    // its Plague on the rest, which then die sooner.
+    let (a, n) = plague_step(1, 100.0, 100.0, true);
+    let (b, bn, t) = burst_step(1.0);
+    let with = kills_of(
+        &[a.clone(), b.clone()],
+        &[n.clone(), bn.clone()],
+        3,
+        std::slice::from_ref(&t),
+        1000.0,
+    );
+    let k = with.kills.clone().unwrap();
+    assert!(k.bursts_per_pack.unwrap() > 0.9, "{:?}", k);
+    let burst = with
+        .steps
+        .iter()
+        .find(|s| s.name == PLAGUE_BURST)
+        .expect("burst row");
+    assert!(burst.label.contains("dies"), "{}", burst.label);
+    // Every burst is of a full 200 Plague, on each enemy left.
+    assert!(burst.pack_dps > 0.0);
+    // Without the support on A: no Plague, no burst, slower.
+    let (a0, n0) = plague_step(1, 100.0, 100.0, false);
+    let without = kills_of(&[a0, b], &[n0, bn], 3, &[], 1000.0);
+    let k0 = without.kills.unwrap();
+    assert_eq!(k0.bursts_per_pack, Some(0.0));
+    assert!(
+        k.pack_seconds.unwrap() < k0.pack_seconds.unwrap(),
+        "{:?} vs {:?}",
+        k,
+        k0
+    );
+}
+
+#[test]
+fn plague_is_capped_at_its_share_of_life() {
+    // A huge poison: Plague stops at 20% of 1000. Two enemies, the
+    // main one poisoned, so each burst hits the one other for 200.
+    let (a, n) = plague_step(1, 0.0, 10_000.0, true);
+    let (b, bn, t) = burst_step(1.0);
+    let r = kills_of(&[a, b], &[n, bn], 2, &[t], 1000.0);
+    let burst = r.steps.iter().find(|s| s.name == PLAGUE_BURST).unwrap();
+    let k = r.kills.unwrap();
+    // Each pack: the first death bursts on the other for a full 200
+    // (not the 10,000 a second the poison deals); the second's has no
+    // one left to hit.
+    // (Counted over a window that starts and ends mid-pack: near.)
+    let near = |a: f64, b: f64| (a - b).abs() <= 0.02 * b;
+    assert!(near(k.bursts_per_pack.unwrap(), 2.0), "{:?}", k);
+    let packs_per_second = k.killed_per_second / 2.0;
+    assert!(
+        near(burst.pack_dps, packs_per_second * 200.0),
+        "{} vs {}",
+        burst.pack_dps,
+        packs_per_second * 200.0
+    );
+}
+
+#[test]
+fn an_enemy_killed_without_plague_doesnt_burst() {
+    // The support is on A, but A only hits: no poison, no Plague.
+    let (a, n) = plague_step(0, 600.0, 0.0, true);
+    let (b, bn, t) = burst_step(1.0);
+    let r = kills_of(&[a, b], &[n, bn], 3, &[t], 1000.0);
+    assert_eq!(r.kills.unwrap().bursts_per_pack, Some(0.0));
+}
+
+#[test]
+fn plague_burst_without_kills_says_how_to_count_it() {
+    let (a, n) = plague_step(1, 100.0, 100.0, true);
+    let (b, bn, t) = burst_step(1.0);
+    let r = simulate_with(&[a, b], &[n, bn], 1, None, 3, &[t]).unwrap();
+    assert!(r.kills.is_none());
+    assert!(
+        r.notes.iter().any(|n| n.contains("Enemies die")),
+        "{:?}",
+        r.notes
+    );
+}
+
+#[test]
+fn bursting_plague_in_a_group_triggers_plague_burst_on_death() {
+    let build = calc_build(&[("Viper Strike", 1, 1), (PLAGUE_BURST, 1, 2)]);
+    let mut rotation = Rotation {
+        steps: vec![step("Viper Strike")],
+        pack: 5,
+        ..Rotation::default()
+    };
+    let played = rotation.played_with(&build);
+    let t = played
+        .triggered
+        .iter()
+        .find(|t| t.kind == TriggerKind::OnDeath)
+        .expect("burst");
+    assert_eq!(played.steps[t.step].skill, PLAGUE_BURST);
+    assert_eq!(t.by, vec!["Viper Strike".to_owned()]);
+    assert_eq!(played.steps[t.step].targets, 0);
+    // PoB works it out at its own normal monster's life...
+    assert!(!played.steps[t.step].settings.contains_key(PLAGUE_STORED));
+    // ...or at the rotation's, when the enemies die at one it gives.
+    rotation.kills = true;
+    rotation.enemy_life = Some(5000.0);
+    let played = rotation.played_with(&build);
+    let t = played
+        .triggered
+        .iter()
+        .find(|t| t.kind == TriggerKind::OnDeath)
+        .unwrap();
+    assert_eq!(
+        played.steps[t.step].settings[PLAGUE_STORED],
+        serde_json::json!(1000.0)
+    );
+    // Enemies that die are map monsters, not a boss, on every step.
+    for s in &played.steps {
+        assert_eq!(
+            s.settings[ENEMY_IS_BOSS],
+            serde_json::json!("None"),
+            "{}",
+            s.skill
+        );
+    }
+    rotation.kills = false;
+    let played = rotation.played_with(&build);
+    assert!(
+        played
+            .steps
+            .iter()
+            .all(|s| !s.settings.contains_key(ENEMY_IS_BOSS))
+    );
+}
+
+#[test]
+fn a_rotation_whose_enemies_die_takes_pobs_life_unless_given() {
+    let rotation = Rotation {
+        steps: vec![step("A")],
+        kills: true,
+        ..Rotation::default()
+    };
+    let played = rotation.played_with(&CalcBuild::default());
+    let mut n = numbers(1.0, 100.0, vec![]);
+    n.enemy_life = Some(300.0);
+    let all = vec![one(n.clone()); played.steps.len()];
+    let r = simulate_rotation(&rotation, &played, &all).unwrap();
+    assert!(close(r.kills.unwrap().life, 300.0));
+    let given = Rotation {
+        enemy_life: Some(200.0),
+        ..rotation.clone()
+    };
+    let r = simulate_rotation(&given, &played, &all).unwrap();
+    let k = r.kills.unwrap();
+    assert!(close(k.life, 200.0));
+    assert!(close(k.pack_seconds.unwrap(), 2.0), "{:?}", k);
+    // No life anywhere: said, not guessed.
+    let none = vec![one(numbers(1.0, 1.0, vec![])); played.steps.len()];
+    assert!(simulate_rotation(&rotation, &played, &none).is_err());
+    // Kept rotations from before read as enemies that never die.
+    let old: Rotation = serde_json::from_str(r#"{"steps":[]}"#).unwrap();
+    assert!(!old.kills && old.enemy_life.is_none());
+}
+
+fn calc_build(skills: &[(&str, u32, u32)]) -> CalcBuild {
+    CalcBuild {
+        skills: skills
+            .iter()
+            .map(|(name, group, active)| crate::pob::CalcSkill {
+                name: (*name).into(),
+                at: SkillAt {
+                    group: *group,
+                    active: *active,
+                },
+            })
+            .collect(),
+        ..CalcBuild::default()
+    }
+}
+
+#[test]
+fn an_ambush_empowers_the_next_melee_attacks_to_trigger_virulent_burst() {
+    // Shroud, an Ambushing Viper Strike, Viper's Bite twice: the three
+    // melee attacks after the ambush (Bite, Bite, the next cycle's
+    // Viper Strike) each trigger Virulent Burst.
+    let steps = [
+        Step::new("Shroud"),
+        step("Viper Strike"),
+        step("Viper's Bite"),
+        step("Viper's Bite"),
+        triggered("Virulent Burst"),
+    ];
+    let answers = [
+        one(numbers(1.0, 0.0, vec![])),
+        one(melee(1.0, 10.0, vec![])),
+        one(melee(1.0, 10.0, vec![])),
+        one(melee(1.0, 10.0, vec![])),
+        one(numbers(0.5, 6.0, vec![])),
+    ];
+    let by = vec!["Viper Strike".to_owned()];
+    let trig = [Triggered {
+        step: 4,
+        by,
+        kind: TriggerKind::AfterAmbush { attacks: 3 },
+    }];
+    let r = simulate_with(&steps, &answers, 4, None, 1, &trig).unwrap();
+    let burst = r.steps.iter().find(|s| s.name == "Virulent Burst").unwrap();
+    assert!(close(burst.uses_per_cycle, 3.0), "{}", burst.uses_per_cycle);
+    assert!(burst.label.contains("triggered"), "{}", burst.label);
+    // The count is the gem's, not written into the label.
+    assert!(!burst.label.contains('3'), "{}", burst.label);
+    // 4 s a cycle: 30 from the three attacks, 18 from the bursts.
+    assert!(close(r.dps, 48.0 / 4.0), "{}", r.dps);
+    // Without an ambush, nothing is empowered.
+    let r = simulate_with(
+        &steps[1..],
+        &answers[1..],
+        3,
+        None,
+        1,
+        &[Triggered {
+            step: 3,
+            by: vec!["Viper Strike".into()],
+            kind: TriggerKind::AfterAmbush { attacks: 3 },
+        }],
+    )
+    .unwrap();
+    assert!(r.steps.iter().all(|s| s.name != "Virulent Burst"));
+}
+
+#[test]
+fn a_hit_triggers_a_skill_whenever_its_cooldown_is_up() {
+    // Viper's Bite every second; Impaling Blade (5 s cooldown) on its hits.
+    let mut blade = numbers(0.6, 50.0, vec![]);
+    blade.cooldown = Some(5.0);
+    let steps = [step("Viper's Bite"), triggered("Impaling Blade")];
+    let answers = [one(melee(1.0, 10.0, vec![])), one(blade)];
+    let trig = [Triggered {
+        step: 1,
+        by: vec!["Viper's Bite".into()],
+        kind: TriggerKind::OnHit,
+    }];
+    let r = simulate_with(&steps, &answers, 1, None, 1, &trig).unwrap();
+    assert!(close(r.dps, 10.0 + 50.0 / 5.0), "{}", r.dps);
+}
+
+#[test]
+fn a_cloud_on_a_poisoned_target_lets_its_vipers_bite_while_it_lasts() {
+    // A poisons (10 s), then the Volley makes a cloud of 8 s; its
+    // vipers bite every 0.5 s for 4 each: 64 a 2 s cycle.
+    let steps = [
+        step("A"),
+        Step {
+            poisoned: Poisoned::Auto,
+            ..step("Pestilent Volley")
+        },
+        triggered("Cloud of Vipers (Attack)"),
+    ];
+    let answers = [
+        one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 10.0, Some(1.0))])),
+        one(numbers(1.0, 0.0, vec![])),
+        one(numbers(0.5, 4.0, vec![])),
+    ];
+    let trig = [Triggered {
+        step: 2,
+        by: vec!["Pestilent Volley".into()],
+        kind: TriggerKind::InCloud { seconds: 8.0 },
+    }];
+    let r = simulate_with(&steps, &answers, 2, None, 1, &trig).unwrap();
+    let vipers = r
+        .steps
+        .iter()
+        .find(|s| s.name.starts_with("Cloud"))
+        .unwrap();
+    assert!(close(vipers.hit_dps, 64.0 / 2.0), "{}", vipers.hit_dps);
+    // No poison, no cloud.
+    let r = simulate_with(
+        &steps[1..],
+        &answers[1..],
+        1,
+        None,
+        1,
+        &[Triggered {
+            step: 1,
+            by: vec!["Pestilent Volley".into()],
+            kind: TriggerKind::InCloud { seconds: 8.0 },
+        }],
+    )
+    .unwrap();
+    assert!(r.steps.iter().all(|s| !s.name.starts_with("Cloud")));
+}
+
+#[test]
+fn the_skills_a_rotation_triggers_come_from_the_build() {
+    let build = calc_build(&[
+        ("Viper's Bite", 2, 1),
+        ("Impaling Blade", 2, 2),
+        ("Pestilent Volley", 3, 1),
+        ("Cloud of Vipers (Attack)", 3, 2),
+        ("Viper Strike", 5, 1),
+        ("Virulent Burst", 5, 2),
+        ("Shroud", 6, 1),
+    ]);
+    let rot = Rotation {
+        steps: vec![
+            Step::new("Shroud"),
+            Step::new("Viper Strike"),
+            Step::new("Viper's Bite"),
+        ],
+        ..Rotation::default()
+    };
+    let p = rot.played_with(&build);
+    // The filler (Viper's Bite), then what the steps trigger; the
+    // Volley isn't in the rotation, so its vipers aren't either.
+    let names: Vec<&str> = p.steps.iter().map(|s| s.skill.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Shroud",
+            "Viper Strike",
+            "Viper's Bite",
+            "Viper's Bite",
+            "Impaling Blade",
+            "Virulent Burst",
+            "Viper's Bite"
+        ]
+    );
+    assert!(p.steps[4].free && p.steps[5].free && p.steps[6].free);
+    // The last: Viper's Bite's serpent (its own part).
+    assert_eq!(p.steps[6].part, Some(2));
+    // Virulent Burst explodes in an area: the whole pack; Impaling
+    // Blade's single strike one enemy.
+    assert_eq!((p.steps[4].targets, p.steps[5].targets), (1, 0));
+    assert_eq!(p.triggered.len(), 3);
+    assert_eq!(p.triggered[0].by, ["Viper's Bite"]);
+    assert_eq!(p.triggered[1].kind, TriggerKind::AfterAmbush { attacks: 3 });
+    // A triggered skill the user made a step of isn't added again.
+    let mut own = rot.clone();
+    own.steps.push(Step {
+        free: true,
+        ..Step::new("Virulent Burst")
+    });
+    assert_eq!(
+        own.played_with(&build).triggered.len(),
+        2,
+        "Impaling Blade and the serpent"
+    );
+    // Turned off: none.
+    let off = Rotation {
+        no_triggers: true,
+        ..rot
+    };
+    assert!(off.played_with(&build).triggered.is_empty());
+    // The helper is asked about each.
+    assert_eq!(off.asks(&build).unwrap().len(), 4);
+}
+
+#[test]
+fn hits_after_an_ailment_count_as_inflicted_in_the_past_8_seconds() {
+    // A poisons (1 s, 3 s poison); B then hits under the condition.
+    let steps = [step("A"), step("B")];
+    let answers = [
+        one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 3.0, Some(1.0))])),
+        one(numbers(1.0, 5.0, vec![])),
+    ];
+    let r = sim(&steps, &answers, None).unwrap();
+    assert!(
+        r.steps[1].conditions.iter().any(|c| c.contains("past 8")),
+        "{:?}",
+        r.steps[1].conditions
+    );
+    assert!(
+        r.missing
+            .iter()
+            .any(|(at, s)| *at == 1 && s.get(AILMENT_RECENTLY) == Some(&true.into()))
+    );
+}
+
+/// (build-math audit) A skill that poisons on 40% of its hits, twice a second,
+/// lands about 6 poisons every 8 seconds, so its hits are always
+/// "after a Damaging Ailment inflicted in the past 8 seconds" (the
+/// Shadow's Weak Points). The play-out used to count an ailment as landed only
+/// when one use's average is half a poison or more, so the condition
+/// never came on, and PoB never worked the skill out under it.
+#[test]
+fn poisons_on_a_chance_under_half_still_count_as_inflicted_lately() {
+    let steps = [step("A")];
+    let answers = [one(numbers(
+        0.5,
+        10.0,
+        vec![poison(0.4, 10.0, 2.0, Some(1.0))],
+    ))];
+    let r = sim(&steps, &answers, None).unwrap();
+    assert!(
+        r.steps[0].conditions.iter().any(|c| c.contains("past 8")),
+        "never under the condition: {:?}; missing {:?}",
+        r.steps[0].conditions,
+        r.missing
+    );
+}
+
+/// (Ches, 2026-12-19: "Why is it telling me Moment of Truth will give
+/// me 11k dps?") PoB has no play-out of "Have you Crit Recently?": it
+/// is a Configuration tick, off by default, so "40% increased Critical
+/// Damage Bonus if you haven't dealt a Critical Hit Recently" (Moment
+/// of Truth) counted on every hit of a skill that crits most uses,
+/// and the optimizer offered it as +21% rotation DPS. The rotation
+/// plays it out instead, as it does an ailment inflicted lately: a
+/// skill critting on half its uses, twice a second, has almost surely
+/// crit in the last 4 seconds, so its uses are worked out with the
+/// condition on.
+#[test]
+fn hits_after_likely_crits_count_as_crit_recently() {
+    let steps = [step("A")];
+    let crit = "conditionCritRecently";
+    let mut answer = by_conditions(100.0, &[(crit, -90.0)], &steps[0], &[&[], &[crit]]);
+    for n in &mut answer.variants {
+        n.use_time = Some(0.5);
+        n.crit_chance = Some(0.5);
+    }
+    let r = sim(&steps, &[answer], None).unwrap();
+    assert!(
+        r.steps[0].conditions.contains(&"crit recently".to_owned()),
+        "never under the condition: {:?}; missing {:?}",
+        r.steps[0].conditions,
+        r.missing
+    );
+    // The steady state is the crit-recently numbers (10 a hit, twice a
+    // second), the first use's 100 aside.
+    assert!(r.steps[0].hit_dps < 25.0, "{}", r.steps[0].hit_dps);
+}
+
+/// The other side: a step that can't crit is worked out with "crit
+/// recently" off, said outright, even when the build's Configuration
+/// has it ticked (as with Ambushing: the build's tick can't leak into
+/// a step the rotation plays out itself).
+#[test]
+fn steps_that_cant_crit_never_count_as_crit_recently() {
+    let a = step("A");
+    let v = a.variants();
+    assert_eq!(
+        v[0].get("conditionCritRecently"),
+        Some(&serde_json::Value::Bool(false)),
+        "{:?}",
+        v[0]
+    );
+}
+
+/// A rare crit (5% a use, one use a second: about 19% to have crit in
+/// any 4 seconds) leaves "haven't crit recently" mostly true: off.
+#[test]
+fn rare_crits_dont_count_as_crit_recently() {
+    let steps = [step("A")];
+    let crit = "conditionCritRecently";
+    let mut answer = by_conditions(100.0, &[(crit, -90.0)], &steps[0], &[&[], &[crit]]);
+    for n in &mut answer.variants {
+        n.crit_chance = Some(0.05);
+    }
+    let r = sim(&steps, &[answer], None).unwrap();
+    assert!(
+        !r.steps[0].conditions.contains(&"crit recently".to_owned()),
+        "{:?}",
+        r.steps[0].conditions
+    );
+    assert!(close(r.steps[0].hit_dps, 100.0), "{}", r.steps[0].hit_dps);
+}
+
+#[test]
+fn hits_after_a_projectile_attack_count_as_hit_with_one_recently() {
+    // A, a projectile attack, hits; B then hits under the condition
+    // (Pursuit on Viper's Bite after Pestilent Volley). C after B
+    // without A: no projectile hit counted from a melee one.
+    let mut a = numbers(1.0, 5.0, vec![]);
+    a.projectile = true;
+    let steps = [step("A"), step("B")];
+    let answers = [one(a), one(numbers(1.0, 5.0, vec![]))];
+    let r = sim(&steps, &answers, None).unwrap();
+    assert!(
+        r.missing
+            .iter()
+            .any(|(at, s)| *at == 1 && s.get(HIT_PROJECTILE_RECENTLY) == Some(&true.into())),
+        "{:?}",
+        r.missing
+    );
+    let plain = [
+        one(numbers(1.0, 5.0, vec![])),
+        one(numbers(1.0, 5.0, vec![])),
+    ];
+    let r = sim(&steps, &plain, None).unwrap();
+    assert!(
+        r.missing
+            .iter()
+            .all(|(_, s)| s.get(HIT_PROJECTILE_RECENTLY) != Some(&true.into()))
+    );
+}
+
+// The skill rotation audit (Ches asked, 2026-12-18): each test below
+// failed before its fix.
+
+/// PoB's poison DPS for a skill used over and over is the strongest of
+/// the poisons overlapping then (its roll shifted towards the top),
+/// which is right for the one the limit counts while the skill is used
+/// that often. A poison that always counts (turned Necrotic, or
+/// re-inflicted) is one application at the average roll, and a skill
+/// used less often overlaps fewer: each counted the top-shifted number
+/// (Ches's Viper Strike: about 1.5x for every Necrotic poison).
+#[test]
+fn poisons_that_all_count_deal_one_applications_damage() {
+    // PoB: 3 overlapping (used every 0.5 s, 1.5 s each), the strongest
+    // of them 150 a second; one on its own 100.
+    let mut p = poison(1.0, 150.0, 1.5, Some(1.0));
+    p.single_dps = Some(100.0);
+    p.stacks = Some(3.0);
+    let every = |t: f64| one(numbers(t, 0.0, vec![p.clone()]));
+    // Used as PoB assumes, the limit counting the strongest: PoB's own.
+    let r = sim(&[step("A")], &[every(0.5)], None).unwrap();
+    assert!(close(r.dps, 150.0), "{}", r.dps);
+    // Each turned Necrotic as it lands: all three count, each one
+    // application (not 3 x 150).
+    let turned = Step {
+        necrotic: true,
+        ..step("A")
+    };
+    let r = sim(&[turned], &[every(0.5)], None).unwrap();
+    assert!(close(r.dps, 300.0), "{}", r.dps);
+    // Used every 1.5 s: never more than one on, so no stronger than one.
+    let r = sim(&[step("A")], &[every(1.5)], None).unwrap();
+    assert!(close(r.dps, 100.0), "{}", r.dps);
+}
+
+/// A 10% poison chance leaves a tenth of a poison on average: the enemy
+/// is not "Poisoned" for every use after the first, as it was (any
+/// trace counted). More likely than not, as for an ailment inflicted
+/// lately.
+#[test]
+fn a_rarely_poisoned_enemy_isnt_counted_as_poisoned() {
+    let mut s = step("A");
+    s.poisoned = Poisoned::Auto;
+    let p = vec![poison(0.1, 10.0, 2.0, Some(1.0))];
+    let answer = StepAnswer {
+        variants: vec![numbers(1.0, 10.0, p.clone()), numbers(1.0, 1000.0, p)],
+        asked: s.variants(),
+    };
+    let r = sim(&[s], &[answer], None).unwrap();
+    assert!(
+        r.steps[0].poisoned_share < 0.01,
+        "{}",
+        r.steps[0].poisoned_share
+    );
+    assert!(close(r.hit_dps, 10.0), "{}", r.hit_dps);
+}
+
+/// Cloud of Vipers' vipers bite once every use time while the cloud
+/// lasts, not all at once when the Volley lands: with a poison limit
+/// of 1, eight bites at once counted one poison for its 1 s, where
+/// eight a second apart keep one on the whole 8 s.
+#[test]
+fn a_clouds_vipers_bite_over_its_whole_duration() {
+    let steps = [
+        Step {
+            poisoned: Poisoned::Auto,
+            ..step("Pestilent Volley")
+        },
+        triggered("Cloud of Vipers (Attack)"),
+    ];
+    // The Volley keeps the enemy Poisoned (a weak poison of 100 s).
+    let answers = [
+        one(numbers(
+            8.0,
+            0.0,
+            vec![poison(1.0, 0.001, 100.0, Some(1.0))],
+        )),
+        one(numbers(1.0, 0.0, vec![poison(1.0, 100.0, 1.0, Some(1.0))])),
+    ];
+    let trig = [Triggered {
+        step: 1,
+        by: vec!["Pestilent Volley".into()],
+        kind: TriggerKind::InCloud { seconds: 8.0 },
+    }];
+    let r = simulate_with(&steps, &answers, 1, None, 1, &trig).unwrap();
+    let vipers = r
+        .steps
+        .iter()
+        .find(|s| s.name.starts_with("Cloud"))
+        .unwrap();
+    assert!(
+        close(vipers.uses_per_cycle, 8.0),
+        "{}",
+        vipers.uses_per_cycle
+    );
+    assert!(vipers.ailment_dps > 99.0, "{}", vipers.ailment_dps);
+}
+
+/// Pestilent Volley used while a cooldown runs still leaves its gas:
+/// the filler kept the step's skill but dropped its spread.
+#[test]
+fn a_pestilent_volley_filler_spreads_its_gas_too() {
+    let rot = Rotation {
+        steps: vec![Step::new("Viper Strike"), Step::new("Pestilent Volley")],
+        filler: Some("Pestilent Volley".into()),
+        ..Rotation::default()
+    };
+    assert_eq!(rot.filler_step().unwrap().spread, Some(0));
+}
+
+/// A filler with a cooldown of its own is used again once that is up,
+/// rather than the rest of the other step's cooldown waited out.
+#[test]
+fn a_filler_with_a_cooldown_is_used_again_when_ready() {
+    let a = StepNumbers {
+        cooldown: Some(5.0),
+        ..numbers(1.0, 0.0, vec![])
+    };
+    let b = StepNumbers {
+        cooldown: Some(1.0),
+        ..numbers(0.5, 10.0, vec![])
+    };
+    let r = simulate(&[step("A"), step("B")], &[one(a), one(b)], 1, Some(1), 1).unwrap();
+    assert!(close(r.cycle_seconds, 5.0), "{}", r.cycle_seconds);
+    let filler = r.steps.iter().find(|s| s.label.starts_with("B")).unwrap();
+    // B at 1, 2, 3 and 4 s (not only at 1 s, then a wait to 5).
+    assert!(
+        close(filler.uses_per_cycle, 4.0),
+        "{}",
+        filler.uses_per_cycle
+    );
+}
+
+/// A use under settings PoB hasn't worked out yet takes the numbers of
+/// the settings closest to them, not the step's first (the Ambushing
+/// Viper Strike counted as a plain one): the optimizer works every try
+/// out under the settings asked once, so this is its answer too.
+#[test]
+fn settings_not_worked_out_take_the_closest_numbers() {
+    let mut shroud = Step::new("Shroud");
+    shroud.effects.push(Effect {
+        setting: "conditionEnemyBlinded".into(),
+        lasts: Lasts::NextAttack,
+    });
+    let mut strike = step("Viper Strike");
+    strike.poisoned = Poisoned::Auto;
+    let strike_answer = StepAnswer {
+        variants: vec![
+            numbers(1.0, 10.0, vec![]),
+            numbers(1.0, 20.0, vec![]),
+            numbers(1.0, 100.0, vec![]),
+        ],
+        asked: vec![
+            strike.settings_with(&[], false),
+            strike.settings_with(&[AILMENT_RECENTLY], true),
+            strike.settings_with(&[AMBUSHING, IN_STEALTH], false),
+        ],
+    };
+    let r = sim(
+        &[shroud, strike],
+        &[one(numbers(1.0, 0.0, vec![])), strike_answer],
+        None,
+    )
+    .unwrap();
+    // Ambushing, in Stealth, the enemy Blinded: not worked out, the
+    // Ambushing numbers are closest.
+    assert!(!r.missing.is_empty());
+    assert!(close(r.steps[1].hit, 100.0), "{}", r.steps[1].hit);
+}
+
+/// Settings PoB never worked out (its rounds ran out) say so in the
+/// window too, not only on the command line.
+#[test]
+fn a_rotation_with_settings_not_worked_out_notes_it() {
+    let build = calc_build(&[("A", 1, 1)]);
+    let rot = Rotation {
+        steps: vec![step("A")],
+        ..Rotation::default()
+    };
+    let answer = StepAnswer {
+        variants: vec![numbers(1.0, 10.0, vec![])],
+        asked: vec![Settings::new()],
+    };
+    let worked = RotationWorked::from_known(
+        &rot,
+        &[answer.clone(), answer],
+        RotationAnswer {
+            build,
+            steps: Vec::new(),
+            unknown_settings: Vec::new(),
+            skill_parts: Vec::new(),
+        },
+        Vec::new(),
+    );
+    let r = worked.result.unwrap();
+    assert!(!r.missing.is_empty());
+    assert!(
+        r.notes.iter().any(|n| n.contains("worked out")),
+        "{:?}",
+        r.notes
+    );
+}
+
+/// Ches plays Viper's Bite only on a Poisoned enemy, Viper Strike when
+/// it isn't (2026-12-19): while a cooldown runs, the filler for an
+/// unpoisoned enemy takes over whenever the poison has run out.
+#[test]
+fn the_filler_for_an_unpoisoned_enemy_poisons_it_again() {
+    let a = StepNumbers {
+        cooldown: Some(5.0),
+        ..numbers(1.0, 0.0, vec![poison(1.0, 10.0, 1.5, Some(1.0))])
+    };
+    let bite = Step {
+        necrotic: true,
+        ..step("Viper's Bite")
+    };
+    let steps = [step("A"), bite, step("Viper Strike")];
+    let answers = [
+        one(a),
+        one(numbers(1.0, 5.0, vec![])),
+        one(numbers(1.0, 7.0, vec![poison(1.0, 10.0, 1.5, Some(1.0))])),
+    ];
+    let rows = |r: &RotationResult| {
+        let uses = |start: &str| {
+            r.steps
+                .iter()
+                .filter(|s| s.label.starts_with(start))
+                .map(|s| s.uses_per_cycle)
+                .sum::<f64>()
+        };
+        (uses("Viper's Bite"), uses("Viper Strike"))
+    };
+    // Bite alone: bites at 1, 2, 3 and 4 s, the poison gone from 2.5 s.
+    let r = simulate_fillers(&steps, &answers, 1, Some(1), None, 1, &[]).unwrap();
+    assert_eq!(rows(&r), (4.0, 0.0));
+    // A poisons to 1.5 s; Bite at 1 s turns it and refreshes it to
+    // 2.5 s; Bite at 2 s; at 3 s it has run out: Viper Strike; Bite at 4 s.
+    let r = simulate_fillers(&steps, &answers, 1, Some(1), Some(2), 1, &[]).unwrap();
+    assert_eq!(rows(&r), (3.0, 1.0));
+    let strike = r
+        .steps
+        .iter()
+        .find(|s| s.label.starts_with("Viper Strike"))
+        .unwrap();
+    assert!(strike.label.contains("isn't Poisoned"), "{}", strike.label);
+}
+
+/// The rotation keeps the second filler, and plays it after the first.
+#[test]
+fn a_rotation_names_its_filler_for_an_unpoisoned_enemy() {
+    let build = calc_build(&[
+        ("Shroud", 1, 1),
+        ("Viper Strike", 2, 1),
+        ("Viper's Bite", 3, 1),
+    ]);
+    let mut rot = Rotation {
+        steps: vec![
+            Step::new("Shroud"),
+            Step::new("Viper Strike"),
+            Step::new("Viper's Bite"),
+        ],
+        filler_unpoisoned: Some("Viper Strike".into()),
+        ..Rotation::default()
+    };
+    let p = rot.played_with(&build);
+    assert_eq!(p.filler, Some(3));
+    assert_eq!(p.filler_unpoisoned, Some(4));
+    assert_eq!(p.steps[3].skill, "Viper's Bite");
+    assert_eq!(p.steps[4].skill, "Viper Strike");
+    assert!(!p.steps[4].ambush);
+    let text = serde_json::to_string(&rot).unwrap();
+    assert!(text.contains("filler_unpoisoned"));
+    assert_eq!(serde_json::from_str::<Rotation>(&text).unwrap(), rot);
+    // The same skill as the filler, or waiting: no second filler.
+    rot.filler_unpoisoned = Some("Viper's Bite".into());
+    assert_eq!(rot.played_with(&build).filler_unpoisoned, None);
+    rot.filler_unpoisoned = Some("Viper Strike".into());
+    rot.wait = true;
+    assert_eq!(rot.played_with(&build).filler_unpoisoned, None);
+}
+
+/// Viper Strike's gem says how many melee attacks an Ambush Empowers:
+/// 3 at gem levels 1 to 9, 4 from 10, 5 from 20 (PoB's skill data,
+/// `viper_strike_on_first_hit_from_stealth_empower_the_next_X_...`).
+/// Ches saw a 4 over the skill in game (2026-12-19) while the
+/// rotation always counted 3: the count PoB reads from the gem wins.
+#[test]
+fn an_ambush_empowers_as_many_attacks_as_the_gem_says() {
+    let steps = [
+        Step::new("Shroud"),
+        step("Viper Strike"),
+        Step {
+            times: 4,
+            ..step("Viper's Bite")
+        },
+        triggered("Virulent Burst"),
+    ];
+    let strike = StepNumbers {
+        empowers: Some(4.0),
+        ..melee(1.0, 10.0, vec![])
+    };
+    let answers = [
+        one(numbers(1.0, 0.0, vec![])),
+        one(strike),
+        one(melee(1.0, 10.0, vec![])),
+        one(numbers(0.5, 6.0, vec![])),
+    ];
+    let trig = [Triggered {
+        step: 3,
+        by: vec!["Viper Strike".into()],
+        kind: TriggerKind::AfterAmbush {
+            attacks: EMPOWERED_ATTACKS,
+        },
+    }];
+    let r = simulate_with(&steps, &answers, 3, None, 1, &trig).unwrap();
+    let burst = r.steps.iter().find(|s| s.name == "Virulent Burst").unwrap();
+    assert!(close(burst.uses_per_cycle, 4.0), "{}", burst.uses_per_cycle);
+}
+
+/// The numbers of Viper's Bite's serpent: a hit of 5 and one Necrotic
+/// Poison of 6 a second for 2 s per hit.
+fn serpent_numbers() -> StepNumbers {
+    StepNumbers {
+        name: Some("Viper's Bite".into()),
+        ..numbers(
+            1.0,
+            5.0,
+            vec![AilmentNumbers {
+                necrotic: Some(true),
+                limit: None,
+                ..poison(1.0, 6.0, 2.0, None)
+            }],
+        )
+    }
+}
+
+/// A poisons (10 a second for 4 s, one at a time), then Viper's Bite
+/// turns it Necrotic: 40 damage to come, past the 20 the serpent asks
+/// for, so the serpent comes and hits twice ("deals damage when it
+/// emerges and again when its jaws slam shut"), each hit leaving a
+/// Necrotic Poison. PoB has the serpent as Viper's Bite's second part
+/// but nothing uses it: until now the rotation left it out, so a Bite
+/// rotation lost to Viper Strike alone, the other way round from what
+/// Ches finds in game (2026-12-19).
+#[test]
+fn a_bite_that_turns_enough_poison_lures_the_serpent() {
+    let bite = StepNumbers {
+        serpent_threshold: Some(20.0),
+        ..melee(1.0, 0.0, vec![])
+    };
+    let steps = [
+        step("A"),
+        Step {
+            necrotic: true,
+            ..step("Viper's Bite")
+        },
+        Step {
+            part: Some(2),
+            targets: 0,
+            ..triggered("Viper's Bite")
+        },
+    ];
+    let answers = [
+        one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 4.0, Some(1.0))])),
+        one(bite.clone()),
+        one(serpent_numbers()),
+    ];
+    let trig = [Triggered {
+        step: 2,
+        by: vec!["Viper's Bite".into()],
+        kind: TriggerKind::Serpent { hits: SERPENT_HITS },
+    }];
+    let r = simulate_with(&steps, &answers, 2, None, 1, &trig).unwrap();
+    let serpent = r
+        .steps
+        .iter()
+        .find(|s| s.label.contains("serpent"))
+        .expect("the serpent is played");
+    // Two hits of 5 and two poisons of 6 x 2 s each, every 2 s cycle.
+    assert!(
+        close(serpent.uses_per_cycle, 2.0),
+        "{}",
+        serpent.uses_per_cycle
+    );
+    assert!(close(serpent.hit_dps, 10.0 / 2.0), "{}", serpent.hit_dps);
+    assert!(
+        close(serpent.ailment_dps, 24.0 / 2.0),
+        "{}",
+        serpent.ailment_dps
+    );
+    // Its area: on a pack of 3, both hits land on all three.
+    let pack = simulate_with(&steps, &answers, 2, None, 3, &trig).unwrap();
+    let s = pack
+        .steps
+        .iter()
+        .find(|s| s.label.contains("serpent"))
+        .unwrap();
+    assert!(
+        close(s.pack_dps, 3.0 * (10.0 + 24.0) / 2.0),
+        "{}",
+        s.pack_dps
+    );
+    // Too little poison turned: no serpent.
+    let mut weak = answers.clone();
+    weak[1] = one(StepNumbers {
+        serpent_threshold: Some(50.0),
+        ..bite
+    });
+    let r = simulate_with(&steps, &weak, 2, None, 1, &trig).unwrap();
+    assert!(r.steps.iter().all(|s| !s.label.contains("serpent")));
+}
+
+/// An Empowered Viper's Bite: its Virulent Burst lands with the
+/// Bite's hit, and the Bite turns every regular poison on the target,
+/// the burst's too. Until 2026-12-19 the burst came after the turn:
+/// its weak regular poison stayed, Lethal Venom's one-regular-poison
+/// rule refused the next Viper Strike's strong one, and the Bite after
+/// turned only the burst's, too little for the serpent. So only 2 of
+/// the 4 Bites in Ches's Shroud cycle lured it, where in game (Ches,
+/// 2026-12-19) every Bite after a Viper Strike does.
+#[test]
+fn an_empowered_bite_turns_its_own_bursts_poison_too() {
+    let steps = [
+        Step::new("Shroud"),
+        Step {
+            ambush: true,
+            ..step("Viper Strike")
+        },
+        Step {
+            necrotic: true,
+            ..step("Viper's Bite")
+        },
+        step("Viper Strike"),
+        Step {
+            necrotic: true,
+            ..step("Viper's Bite")
+        },
+        step("Viper Strike"),
+        Step {
+            necrotic: true,
+            ..step("Viper's Bite")
+        },
+        triggered("Virulent Burst"),
+        Step {
+            part: Some(2),
+            targets: 0,
+            ..triggered("Viper's Bite")
+        },
+    ];
+    // Viper Strike: 300 a second for 2 s (600 to come); the burst's:
+    // 100 a second (200); the serpent asks for 400.
+    let strike = StepNumbers {
+        empowers: Some(4.0),
+        one_regular_poison: true,
+        ..melee(0.8, 0.0, vec![poison(1.0, 300.0, 2.0, Some(1.0))])
+    };
+    let bite = StepNumbers {
+        serpent_threshold: Some(400.0),
+        one_regular_poison: true,
+        ..melee(0.8, 0.0, vec![])
+    };
+    let burst = StepNumbers {
+        one_regular_poison: true,
+        ..numbers(0.5, 0.0, vec![poison(1.0, 100.0, 2.0, Some(1.0))])
+    };
+    let shroud = StepNumbers {
+        cooldown: Some(4.0),
+        ..numbers(0.5, 0.0, vec![])
+    };
+    let answers = [
+        one(shroud),
+        one(strike.clone()),
+        one(bite.clone()),
+        one(strike.clone()),
+        one(bite.clone()),
+        one(strike),
+        one(bite),
+        one(burst),
+        one(serpent_numbers()),
+    ];
+    let trig = [
+        Triggered {
+            step: 7,
+            by: vec!["Viper Strike".into()],
+            kind: TriggerKind::AfterAmbush {
+                attacks: EMPOWERED_ATTACKS,
+            },
+        },
+        Triggered {
+            step: 8,
+            by: vec!["Viper's Bite".into()],
+            kind: TriggerKind::Serpent { hits: SERPENT_HITS },
+        },
+    ];
+    let r = simulate_with(&steps, &answers, 7, None, 1, &trig).unwrap();
+    let serpent = r
+        .steps
+        .iter()
+        .find(|s| s.label.contains("serpent"))
+        .expect("the serpent is played");
+    // Every one of the 3 Bites lures it: 2 hits each.
+    assert!(
+        close(serpent.uses_per_cycle, 6.0),
+        "{}",
+        serpent.uses_per_cycle
+    );
+    // Each Viper Strike after the first Bite lands its poison.
+    assert!(r.steps[3].ailment_dps > 0.0, "{}", r.steps[3].ailment_dps);
+    assert!(r.steps[5].ailment_dps > 0.0, "{}", r.steps[5].ailment_dps);
+}
+
+/// A skill with stored uses (Shrapnel Trap: 4 against a 3 s
+/// cooldown) is used that many times in a row, and they come back one
+/// at a time: four thrown at once are all back 4 cooldowns later.
+#[test]
+fn stored_uses_go_in_a_row_and_come_back_one_at_a_time() {
+    let trap = StepNumbers {
+        cooldown: Some(3.0),
+        stored_uses: Some(4.0),
+        ..numbers(0.5, 10.0, vec![])
+    };
+    let steps = [
+        Step {
+            times: 4,
+            ..step("Trap")
+        },
+        step("B"),
+    ];
+    let answers = [one(trap.clone()), one(numbers(5.0, 0.0, vec![]))];
+    // Four throws (2 s), B (5 s), then the uses come back at 3, 6, 9
+    // and 12 s after the first throw: a cycle every 12 s.
+    let r = simulate(&steps, &answers, 2, None, 1).unwrap();
+    assert!(close(r.cycle_seconds, 12.0), "{}", r.cycle_seconds);
+    assert!(close(r.steps[0].uses_per_cycle, 4.0));
+    // With one use: a throw every 3 s, then B: 9.5 + 5 s.
+    let one_use = [
+        one(StepNumbers {
+            stored_uses: None,
+            ..trap
+        }),
+        answers[1].clone(),
+    ];
+    let r = simulate(&steps, &one_use, 2, None, 1).unwrap();
+    assert!(close(r.cycle_seconds, 14.5), "{}", r.cycle_seconds);
+}
+
+/// Steps in two weapon sets: each change of set swaps weapons first,
+/// which takes PoB's weapon swap time, and the result says so.
+#[test]
+fn a_step_in_the_other_weapon_set_swaps_weapons_first() {
+    let set = |s: f64| StepNumbers {
+        weapon_set: Some(s),
+        swap_time: Some(0.25),
+        ..numbers(1.0, 10.0, vec![])
+    };
+    let steps = [step("A"), step("B")];
+    let r = simulate(&steps, &[one(set(1.0)), one(set(2.0))], 2, None, 1).unwrap();
+    // Two uses of 1 s and two swaps of 0.25 s a cycle.
+    assert!(close(r.cycle_seconds, 2.5), "{}", r.cycle_seconds);
+    assert!(
+        r.notes.iter().any(|n| n.contains("Swapping weapons")),
+        "{:?}",
+        r.notes
+    );
+    // Both in one set: no swap.
+    let r = simulate(&steps, &[one(set(1.0)), one(set(1.0))], 2, None, 1).unwrap();
+    assert!(close(r.cycle_seconds, 2.0), "{}", r.cycle_seconds);
+    assert!(!r.notes.iter().any(|n| n.contains("Swapping weapons")));
+}
+
+/// A trap thrown in Stealth goes off only once Stealth ends ("Traps
+/// cannot be triggered while you are in Stealth"), and throwing it
+/// doesn't end Stealth: Shroud, the trap, then Viper Strike ambushes,
+/// and the trap's poison comes after Viper Strike's. With Lethal
+/// Venom (one regular poison), the trap's weaker poison is the one
+/// refused, where landing first it would refuse Viper Strike's.
+#[test]
+fn a_trap_thrown_in_stealth_goes_off_when_stealth_ends() {
+    let steps = [
+        Step::new("Shroud"),
+        step("Trap"),
+        Step {
+            ambush: true,
+            ..step("Viper Strike")
+        },
+    ];
+    let trap = StepNumbers {
+        trap: true,
+        keeps_stealth: true,
+        one_regular_poison: true,
+        ..numbers(0.5, 5.0, vec![poison(1.0, 10.0, 2.0, Some(1.0))])
+    };
+    let strike = StepNumbers {
+        one_regular_poison: true,
+        ..melee(1.0, 20.0, vec![poison(1.0, 100.0, 2.0, Some(1.0))])
+    };
+    let answers = [
+        one(numbers(0.5, 0.0, vec![])),
+        one(trap.clone()),
+        one(strike),
+    ];
+    let r = simulate(&steps, &answers, 3, None, 1).unwrap();
+    // Viper Strike ambushed: the trap kept Stealth.
+    assert!(
+        r.steps[2].conditions.contains(&"Ambushing".to_owned()),
+        "{:?}",
+        r.steps[2].conditions
+    );
+    // Its poison landed; the trap's, after it, was refused.
+    assert!(r.steps[2].ailment_dps > 50.0, "{}", r.steps[2].ailment_dps);
+    assert!(r.steps[1].ailment_dps < 1e-9, "{}", r.steps[1].ailment_dps);
+    // The trap's hit still counts.
+    assert!(r.steps[1].hit_dps > 0.0);
+    // Not a trap: it lands as thrown, and its poison refuses Viper
+    // Strike's.
+    let mut plain = answers.clone();
+    plain[1] = one(StepNumbers {
+        trap: false,
+        ..trap
+    });
+    let r = simulate(&steps, &plain, 3, None, 1).unwrap();
+    assert!(r.steps[1].ailment_dps > 0.0, "{}", r.steps[1].ailment_dps);
+    assert!(r.steps[2].ailment_dps < 1e-9, "{}", r.steps[2].ailment_dps);
+}
+
+/// A trap's gas cloud (Poison Trap) keeps one Necrotic Poison on the
+/// enemy while the cloud lasts, the last one then running out: "a
+/// target has one Necrotic Poison from gas clouds at a time", so a
+/// second cloud replaces it rather than adding one.
+#[test]
+fn a_gas_clouds_poison_is_one_at_a_time_and_lasts_the_cloud() {
+    let gas = AilmentNumbers {
+        necrotic: Some(true),
+        limit: None,
+        gas: Some(true),
+        cloud: Some(8.0),
+        ..poison(1.0, 10.0, 2.0, None)
+    };
+    let trap = numbers(1.0, 0.0, vec![gas]);
+    // Thrown every 20 s: 10 a second for 8 + 2 s, then nothing.
+    let r = simulate(
+        &[step("Trap"), step("Wait")],
+        &[one(trap.clone()), one(numbers(19.0, 0.0, vec![]))],
+        2,
+        None,
+        1,
+    )
+    .unwrap();
+    assert!(close(r.dps, 10.0 * 10.0 / 20.0), "{}", r.dps);
+    // Thrown every second: still one at a time, 10 a second.
+    let r = simulate(&[step("Trap")], &[one(trap.clone())], 1, None, 1).unwrap();
+    assert!(close(r.dps, 10.0), "{}", r.dps);
+    // A trap goes off in an area: the cloud reaches the whole pack.
+    let thrown = StepNumbers { trap: true, ..trap };
+    let r = simulate(&[step("Trap")], &[one(thrown)], 1, None, 3).unwrap();
+    assert!(close(r.pack_dps, 30.0), "{}", r.pack_dps);
+}
+
+/// A rotation with Viper's Bite plays its serpent: the Bite worked out
+/// as its Strike part, the serpent as its Serpent part, used by itself
+/// and reaching what the rotation says (the whole pack unless told).
+#[test]
+fn a_rotation_with_vipers_bite_has_its_serpent() {
+    let build = calc_build(&[("Viper Strike", 1, 1), ("Viper's Bite", 2, 1)]);
+    let rot = Rotation {
+        steps: vec![Step::new("Viper Strike"), Step::new("Viper's Bite")],
+        ..Rotation::default()
+    };
+    let p = rot.played_with(&build);
+    let serpent = p
+        .triggered
+        .iter()
+        .find(|t| matches!(t.kind, TriggerKind::Serpent { .. }))
+        .expect("the serpent is played");
+    let s = &p.steps[serpent.step];
+    assert_eq!(
+        (s.skill.as_str(), s.part, s.free),
+        ("Viper's Bite", Some(2), true)
+    );
+    assert_eq!(s.targets, 0);
+    assert_eq!(serpent.by, ["Viper's Bite"]);
+    let asks = rot.asks(&build).unwrap();
+    assert_eq!(asks[1].part, Some(1), "the Bite itself is its Strike");
+    assert_eq!(asks[serpent.step].part, Some(2));
+    // Told to reach 2 enemies; told to leave triggers out: none.
+    let two = Rotation {
+        serpent_targets: 2,
+        ..rot.clone()
+    };
+    let p = two.played_with(&build);
+    let t = p
+        .triggered
+        .iter()
+        .find(|t| matches!(t.kind, TriggerKind::Serpent { .. }))
+        .unwrap();
+    assert_eq!(p.steps[t.step].targets, 2);
+    let off = Rotation {
+        no_triggers: true,
+        ..rot
+    };
+    assert!(off.played_with(&build).triggered.is_empty());
+}
+
+/// Ethereal Knives' Impales: an attack step that leaves 3 Impales of
+/// 30 each per use, then a step whose attack hit Extracts one (Viper's
+/// Bite): 30 a Bite, counted to the knives. PoB-PoE2 0.26 has no
+/// Impale at all (Ches's 6 Impale nodes counted 0, 2026-12-17).
+#[test]
+fn an_attack_hit_extracts_one_impale_a_hit() {
+    let knives = StepNumbers {
+        impales: Some(ImpaleNumbers {
+            per_use: 3.0,
+            magnitude: 30.0,
+            spectral: false,
+            limit: None,
+        }),
+        ..numbers(1.0, 0.0, vec![])
+    };
+    let bite = StepNumbers {
+        attack_hit: true,
+        ..numbers(1.0, 10.0, vec![])
+    };
+    let steps = [step("Ethereal Knives"), step("Viper's Bite")];
+    let r = sim(&steps, &[one(knives.clone()), one(bite.clone())], None).unwrap();
+    let k = r
+        .steps
+        .iter()
+        .find(|s| s.label.starts_with("Ethereal"))
+        .unwrap();
+    // One Bite a 2 s cycle extracts one Impale of 30.
+    assert!(close(k.hit_dps, 30.0 / 2.0), "{}", k.hit_dps);
+    // Three Bites a cycle extract three, never more than were left.
+    let steps = [
+        step("Ethereal Knives"),
+        Step {
+            times: 5,
+            ..step("Viper's Bite")
+        },
+    ];
+    let r = sim(&steps, &[one(knives.clone()), one(bite)], None).unwrap();
+    let k = r
+        .steps
+        .iter()
+        .find(|s| s.label.starts_with("Ethereal"))
+        .unwrap();
+    assert!(close(k.hit_dps, 90.0 / 6.0), "{}", k.hit_dps);
+    // A hit that can Impale can't Extract: knives alone deal nothing.
+    let r = sim(&[step("Ethereal Knives")], &[one(knives)], None).unwrap();
+    assert!(close(r.dps, 0.0), "{}", r.dps);
+}
+
+/// At most 20 Impales on an enemy; each Extraction takes the strongest.
+#[test]
+fn impales_stop_at_twenty_and_the_strongest_goes_first() {
+    let mut t = Target::default();
+    t.impale(
+        &ImpaleNumbers {
+            per_use: 15.0,
+            magnitude: 10.0,
+            spectral: false,
+            limit: None,
+        },
+        0,
+    );
+    t.impale(
+        &ImpaleNumbers {
+            per_use: 15.0,
+            magnitude: 50.0,
+            spectral: false,
+            limit: None,
+        },
+        1,
+    );
+    assert!(close(t.impales.iter().map(|i| i.weight).sum::<f64>(), 20.0));
+    let got = t.extract(1.0);
+    assert_eq!(got.len(), 1);
+    assert!(close(got[0].magnitude, 50.0) && got[0].source == 1);
+}
+
+/// "You can apply +N Maximum Impales on targets" raises the limit;
+/// "N% Surpassing chance to extract an additional Impale" makes each
+/// attack hit Extract 1 + N/100 on average (the impale patch's lines,
+/// found unread by the PoB gap scan, 2026-12-19).
+#[test]
+fn impale_lines_raise_the_limit_and_extract_more() {
+    let mut t = Target::default();
+    t.impale(
+        &ImpaleNumbers {
+            per_use: 30.0,
+            magnitude: 10.0,
+            spectral: false,
+            limit: Some(25.0),
+        },
+        0,
+    );
+    assert!(close(t.impales.iter().map(|i| i.weight).sum::<f64>(), 25.0));
+    let knives = StepNumbers {
+        impales: Some(ImpaleNumbers {
+            per_use: 3.0,
+            magnitude: 30.0,
+            spectral: false,
+            limit: None,
+        }),
+        ..numbers(1.0, 0.0, vec![])
+    };
+    let bite = StepNumbers {
+        attack_hit: true,
+        extracts: Some(1.5),
+        ..numbers(1.0, 10.0, vec![])
+    };
+    let steps = [step("Ethereal Knives"), step("Viper's Bite")];
+    let r = sim(&steps, &[one(knives), one(bite)], None).unwrap();
+    let k = r
+        .steps
+        .iter()
+        .find(|s| s.label.starts_with("Ethereal"))
+        .unwrap();
+    // One Bite a 2 s cycle extracts 1.5 Impales of 30 (was 1).
+    assert!(close(k.hit_dps, 45.0 / 2.0), "{}", k.hit_dps);
+}
+
+/// Spectral Impales explode for 60% on the enemy and the pack; any
+/// Impale Extracted from a Poisoned enemy erupts for 20% on them all.
+#[test]
+fn spectral_impales_explode_and_poisoned_ones_erupt_on_the_pack() {
+    let knives = StepNumbers {
+        impales: Some(ImpaleNumbers {
+            per_use: 1.0,
+            magnitude: 100.0,
+            spectral: true,
+            limit: None,
+        }),
+        ..numbers(1.0, 0.0, vec![])
+    };
+    let bite = StepNumbers {
+        attack_hit: true,
+        ..numbers(1.0, 0.0, vec![])
+    };
+    let steps = [step("Ethereal Knives"), step("Viper's Bite")];
+    let answers = [one(knives), one(bite)];
+    // One target: 100 + 60 a 2 s cycle.
+    let r = sim(&steps, &answers, None).unwrap();
+    assert!(close(r.dps, 160.0 / 2.0), "{}", r.dps);
+    // A pack of 3, the Bite on the main target: the explosion's 60 on
+    // each of the three.
+    let r = simulate(&steps, &answers, 2, None, 3).unwrap();
+    assert!(
+        close(r.pack_dps, (100.0 + 3.0 * 60.0) / 2.0),
+        "{}",
+        r.pack_dps
+    );
+    // Poisoned: the eruption adds 20 on each.
+    let poisoner = StepNumbers {
+        impales: Some(ImpaleNumbers {
+            per_use: 1.0,
+            magnitude: 100.0,
+            spectral: false,
+            limit: None,
+        }),
+        ..numbers(1.0, 0.0, vec![poison(1.0, 0.0001, 10.0, Some(1.0))])
+    };
+    let answers = [one(poisoner), answers[1].clone()];
+    let r = simulate(&steps, &answers, 2, None, 3).unwrap();
+    assert!(
+        close(r.pack_dps, (100.0 + 3.0 * 20.0) / 2.0 + 0.0001),
+        "{}",
+        r.pack_dps
+    );
+}
+
+/// Ethereal Knives "Using this Skill from Stealth does not break
+/// Stealth" (PoB's skill type DoesNotBreakStealth): Shroud, the
+/// knives, then Viper Strike still Ambushes from Stealth. Until
+/// 2026-12-19 any attack ended what Shroud left "until the next
+/// attack", so the strike after the knives counted Stealth as broken
+/// (found on Ches's PC: its poison 3,987 -> 3,492).
+#[test]
+fn an_attack_that_keeps_stealth_leaves_the_next_one_ambushing() {
+    let knives = StepNumbers {
+        keeps_stealth: true,
+        ..numbers(1.0, 0.0, vec![])
+    };
+    let steps = [
+        Step {
+            poisoned: Poisoned::No,
+            ..Step::new("Shroud")
+        },
+        step("Ethereal Knives"),
+        step("Viper Strike"),
+    ];
+    let answers = [
+        one(numbers(1.0, 0.0, vec![])),
+        one(knives),
+        one(numbers(1.0, 10.0, vec![])),
+    ];
+    let r = sim(&steps, &answers, None).unwrap();
+    let strike = r
+        .steps
+        .iter()
+        .find(|s| s.label.starts_with("Viper Strike"))
+        .unwrap();
+    assert!(
+        strike.conditions.contains(&"in Stealth".to_owned())
+            && strike.conditions.contains(&"Ambushing".to_owned()),
+        "{:?}",
+        strike.conditions
+    );
+}
+
+// Darkness (Ches asked 2026-12-20: Dark Torture and Conceal). An
+// Ambushing attack expends all the Darkness you have; you only have
+// what something gave you (Conceal on entering Stealth, Dark
+// Fortune's or Grim Bargain's regeneration), so the rotation keeps
+// the pool and tells PoB how much each ambush expended.
+
+/// Darkness facts as the darkness patch reports them.
+fn dark(max: f64, regen: f64, on_stealth: f64, cost: Option<f64>) -> DarknessFacts {
+    DarknessFacts {
+        max,
+        regen,
+        regen_crit: 0.0,
+        on_stealth,
+        cost,
+    }
+}
+
+/// A step's answer under each of `list`'s settings: the hit for it.
+fn answer_for(list: Vec<(Settings, StepNumbers)>) -> StepAnswer {
+    let mut a = StepAnswer::default();
+    for (s, n) in list {
+        a.asked.push(s);
+        a.variants.push(n);
+    }
+    a
+}
+
+/// `step`'s settings with these on, and the Darkness expended.
+fn with_darkness(step: &Step, active: &[&str], expended: Option<i64>) -> Settings {
+    let mut s = step.settings_with(active, false);
+    if let Some(d) = expended {
+        s.insert(DARKNESS_EXPENDED.into(), d.into());
+    }
+    s
+}
+
+/// Shroud leaving Stealth and Ambushing for the next attack (nothing
+/// after it, to keep the settings few), gaining `conceal` Darkness.
+fn dark_shroud(conceal: f64) -> (Step, StepAnswer) {
+    let shroud = Step {
+        effects: vec![
+            Effect {
+                setting: IN_STEALTH.into(),
+                lasts: Lasts::NextAttack,
+            },
+            Effect {
+                setting: AMBUSHING.into(),
+                lasts: Lasts::NextAttack,
+            },
+        ],
+        ..step("Shroud")
+    };
+    let mut n = numbers(1.0, 0.0, vec![]);
+    n.darkness = Some(dark(30.0, 0.0, conceal, None));
+    let a = answer_for(vec![(shroud.settings_with(&[], false), n)]);
+    (shroud, a)
+}
+
+/// An attack: 10 a hit, 100 Ambushing with no Darkness, and 2 more
+/// per Darkness expended (as PoB's 2% more would, on a 100 hit).
+fn dark_attack(name: &str, facts: DarknessFacts, expended: &[i64]) -> (Step, StepAnswer) {
+    let a = step(name);
+    let mut n = melee(1.0, 10.0, vec![]);
+    n.darkness = Some(facts);
+    let mut list = vec![(with_darkness(&a, &[], None), n.clone())];
+    for &d in expended {
+        let mut amb = n.clone();
+        amb.hit = Some(100.0 + 2.0 * d as f64);
+        list.push((with_darkness(&a, &[AMBUSHING], Some(d)), amb.clone()));
+        list.push((with_darkness(&a, &[IN_STEALTH, AMBUSHING], Some(d)), amb));
+    }
+    (a, answer_for(list))
+}
+
+#[test]
+fn an_ambush_expends_only_the_darkness_you_have() {
+    // No Conceal, nothing that regenerates it: the ambush expends
+    // none (PoB on its own would give it all 30: 60% more).
+    let (shroud, sa) = dark_shroud(0.0);
+    let (a, aa) = dark_attack("A", dark(30.0, 0.0, 0.0, None), &[0, 10, 30]);
+    let r = sim(
+        &[shroud.clone(), a.clone()],
+        &[sa.clone(), aa.clone()],
+        None,
+    )
+    .unwrap();
+    assert!(r.missing.iter().all(|(i, _)| *i != 1), "{:?}", r.missing);
+    assert!(
+        close(r.steps[1].hit_dps, 100.0 / 2.0),
+        "{}",
+        r.steps[1].hit_dps
+    );
+    // Conceal: 10 Darkness each time Shroud puts you in Stealth, all
+    // of it expended by the ambush right after.
+    let (shroud, sa) = dark_shroud(10.0);
+    let r = sim(&[shroud, a], &[sa, aa], None).unwrap();
+    assert!(
+        close(r.steps[1].hit_dps, 120.0 / 2.0),
+        "{}",
+        r.steps[1].hit_dps
+    );
+}
+
+#[test]
+fn dark_torture_spends_darkness_to_ambush() {
+    // 15 Darkness a second, a 1 s melee attack with Dark Torture (30
+    // Darkness): every other use has the 30 and Ambushes, expending
+    // it. (The measured span needn't hold a whole number of pairs:
+    // between one more plain use and one more ambush.)
+    let (a, aa) = dark_attack("A", dark(30.0, 15.0, 0.0, Some(30.0)), &[30]);
+    let r = sim(&[a], &[aa], None).unwrap();
+    assert!(r.missing.is_empty(), "{:?}", r.missing);
+    assert!(r.dps > 80.0 && r.dps < 90.0, "{}", r.dps);
+    // Shown with the step: half its uses Ambush, each expending 30.
+    assert!(
+        r.steps[0]
+            .conditions
+            .iter()
+            .any(|c| c.starts_with("Ambushing on 4") || c.starts_with("Ambushing on 5"))
+            && r.steps[0]
+                .conditions
+                .contains(&"30 Darkness expended an ambush".to_owned()),
+        "{:?}",
+        r.steps[0].conditions
+    );
+    // Without the cost's worth of Darkness, never.
+    let (a, aa) = dark_attack("A", dark(30.0, 0.0, 0.0, Some(30.0)), &[30]);
+    let r = sim(&[a], &[aa], None).unwrap();
+    assert!(close(r.dps, 10.0), "{}", r.dps);
+}
+
+#[test]
+fn dark_torture_needs_its_whole_cost() {
+    // Conceal's 10 a Shroud, but the Shroud's own ambush expends it
+    // all: Dark Torture never has 30, and the strikes after it don't
+    // Ambush.
+    let (shroud, sa) = dark_shroud(10.0);
+    let (mut a, aa) = dark_attack("A", dark(30.0, 0.0, 0.0, Some(30.0)), &[10, 30]);
+    a.times = 3;
+    let r = sim(&[shroud, a], &[sa, aa], None).unwrap();
+    assert!(
+        close(r.steps[1].hit_dps, (120.0 + 10.0 + 10.0) / 4.0),
+        "{}",
+        r.steps[1].hit_dps
+    );
+}

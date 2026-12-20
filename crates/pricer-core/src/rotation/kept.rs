@@ -1,0 +1,469 @@
+//! The rotations kept per build, a rotation, and what PoB is asked for it.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use super::*;
+use crate::pob::{CalcBuild, SkillAt};
+
+/// Each build's rotations, by the build file's path (kept in the cache):
+/// the one picked (what the window shows, and the support gem list ranks
+/// by), and the build's others, by name.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub builds: BTreeMap<String, Rotation>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub others: BTreeMap<String, Vec<Rotation>>,
+}
+
+/// The name a rotation is shown by when it has none of its own.
+pub const FIRST_NAME: &str = "Rotation";
+
+impl Kept {
+    /// The build's rotations' names: the picked one's first, then the
+    /// others' in order.
+    pub fn names(&self, key: &str) -> Vec<String> {
+        let mut out = vec![
+            self.builds
+                .get(key)
+                .map(Rotation::shown_name)
+                .unwrap_or_else(|| FIRST_NAME.to_owned()),
+        ];
+        out.extend(
+            self.others
+                .get(key)
+                .into_iter()
+                .flatten()
+                .map(Rotation::shown_name),
+        );
+        out
+    }
+
+    /// A name none of the build's rotations has: `base`, else `base 2`...
+    pub fn fresh_name(&self, key: &str, base: &str) -> String {
+        let names = self.names(key);
+        if !names.iter().any(|n| n == base) {
+            return base.to_owned();
+        }
+        (2..)
+            .map(|i| format!("{base} {i}"))
+            .find(|n| !names.contains(n))
+            .unwrap_or_default()
+    }
+
+    /// The picked rotation goes to the others; `next` becomes the picked one.
+    pub(super) fn put_aside(&mut self, key: &str, next: Rotation) {
+        let mut now = self.builds.remove(key).unwrap_or_default();
+        if now.name.is_empty() {
+            now.name = FIRST_NAME.to_owned();
+        }
+        self.others.entry(key.to_owned()).or_default().push(now);
+        self.builds.insert(key.to_owned(), next);
+    }
+
+    /// Picks the build's rotation named `name`: the one picked so far goes
+    /// to the others. False if it has none by that name (or it's picked).
+    pub fn pick(&mut self, key: &str, name: &str) -> bool {
+        let Some(list) = self.others.get_mut(key) else {
+            return false;
+        };
+        let Some(at) = list.iter().position(|r| r.shown_name() == name) else {
+            return false;
+        };
+        let next = list.remove(at);
+        self.put_aside(key, next);
+        true
+    }
+
+    /// A new empty rotation for the build, picked; its name.
+    pub fn add(&mut self, key: &str) -> String {
+        let name = self.fresh_name(key, FIRST_NAME);
+        self.put_aside(
+            key,
+            Rotation {
+                name: name.clone(),
+                ..Rotation::default()
+            },
+        );
+        name
+    }
+
+    /// The picked rotation goes; the first of the others is picked instead
+    /// (none left: nothing is kept for the build).
+    pub fn remove_picked(&mut self, key: &str) {
+        self.builds.remove(key);
+        if let Some(list) = self.others.get_mut(key) {
+            if !list.is_empty() {
+                let next = list.remove(0);
+                self.builds.insert(key.to_owned(), next);
+            }
+            if list.is_empty() {
+                self.others.remove(key);
+            }
+        }
+    }
+
+    /// `rotation` kept as the build's picked one. One with no steps and no
+    /// name of its own, and no others beside it, isn't kept at all.
+    pub fn set_picked(&mut self, key: &str, rotation: &Rotation) {
+        let alone = self.others.get(key).is_none_or(Vec::is_empty);
+        if rotation.steps.is_empty() && rotation.name.is_empty() && alone {
+            self.builds.remove(key);
+        } else {
+            self.builds.insert(key.to_owned(), rotation.clone());
+        }
+    }
+
+    /// Kept rotations from their JSON. A step kept before steps could
+    /// spread poison gets its skill's default (Pestilent Volley spreads to
+    /// the pack); one kept since says for itself, `null` for none.
+    pub fn read(text: &str) -> Option<Kept> {
+        let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
+        if let Some(builds) = v.get_mut("builds").and_then(|b| b.as_object_mut()) {
+            for rotation in builds.values_mut() {
+                let Some(steps) = rotation.get_mut("steps").and_then(|s| s.as_array_mut()) else {
+                    continue;
+                };
+                for step in steps.iter_mut().filter_map(|s| s.as_object_mut()) {
+                    let spreads = step
+                        .get("skill")
+                        .and_then(|s| s.as_str())
+                        .is_some_and(|s| SPREADS_NECROTIC.contains(&s));
+                    if spreads && !step.contains_key("spread") {
+                        step.insert("spread".into(), 0.into());
+                    }
+                }
+            }
+        }
+        serde_json::from_value(v).ok()
+    }
+}
+
+/// A rotation: its steps, in order, repeated.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rotation {
+    /// Its name, among the build's rotations (none: [`FIRST_NAME`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub steps: Vec<Step>,
+    /// While a step waits for its cooldown: the skill of the step used
+    /// meanwhile (none: the last step's).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filler: Option<String>,
+    /// While a step waits for its cooldown and the enemy isn't Poisoned:
+    /// the skill used instead of [`Rotation::filler`] (none: the filler
+    /// whatever the poison). Ches plays it so (2026-12-19): "I exclusively
+    /// use Viper's Bite on poisoned enemies, Viper Strike if they aren't"
+    /// (Bite only turns poison that is there; without this, the Bite
+    /// filler kept biting an enemy whose poisons had run out).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filler_unpoisoned: Option<String>,
+    /// Wait out cooldowns, using nothing meanwhile.
+    pub wait: bool,
+    /// Enemies in the pack (0 or 1: one target).
+    #[serde(skip_serializing_if = "is_le_one")]
+    pub pack: u32,
+    /// Leave out the skills the steps trigger by themselves (Virulent
+    /// Burst, Impaling Blade, Cloud of Vipers: [`trigger_of`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_triggers: bool,
+    /// How many enemies of the pack Viper's Bite's serpent reaches (0: the
+    /// whole pack, as it hits in an area around the bitten enemy; its area
+    /// grows by 5% for each enemy it kills there, up to 50%, which only
+    /// makes it more likely to reach them all).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub serpent_targets: u32,
+    /// The enemies die: each has [`Rotation::enemy_life`] and drops when
+    /// the rotation's damage reaches it, and a fresh pack stands there
+    /// once the whole pack is dead (mapping, one pack after another, with
+    /// no walk between). Off (the default, and every rotation kept before
+    /// 2026-12-20): the enemies never die, as a boss or a training dummy.
+    /// Ches asked for it (2026-12-20) to see what Bursting Plague does for
+    /// a pack, which only shows when enemies die: its Plague Burst goes
+    /// off on a death and can kill the rest.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kills: bool,
+    /// Each enemy's life when they die. None: PoB's normal monster at the
+    /// Configuration's enemy level ([`StepNumbers::enemy_life`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enemy_life: Option<f64>,
+}
+
+pub(super) fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+pub(super) fn is_le_one(n: &u32) -> bool {
+    *n <= 1
+}
+
+/// What the helper is sent for one step: where the skill is and the
+/// settings of each variant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StepAsk {
+    pub group: u32,
+    pub active: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<u32>,
+    pub variants: Vec<Settings>,
+}
+
+impl Rotation {
+    /// Its name, or [`FIRST_NAME`].
+    pub fn shown_name(&self) -> String {
+        if self.name.trim().is_empty() {
+            FIRST_NAME.to_owned()
+        } else {
+            self.name.clone()
+        }
+    }
+
+    /// The life the rotation gives its enemies, when they die and it
+    /// gives one (none: PoB's, from its answer).
+    pub fn life_given(&self) -> Option<f64> {
+        self.enemy_life
+            .filter(|l| self.kills && l.is_finite() && *l > 0.0)
+    }
+
+    /// Enemies in the pack, at least 1.
+    pub fn pack(&self) -> u32 {
+        self.pack.clamp(1, PACK_MAX)
+    }
+
+    /// The step used while another waits for its cooldown, as its own
+    /// step: the named step's skill (none: the last step's), used once at
+    /// a time, never Ambushing, leaving no conditions of its own (a filler
+    /// Shroud would make every next step Ambush). What the skill does on
+    /// every use stays: Viper's Bite still turns poisons Necrotic and
+    /// Pestilent Volley still leaves its gas (the filler dropped the
+    /// spread until the skill rotation audit, 2026-12-18, so a Volley
+    /// filler spread nothing). None if told to wait.
+    pub fn filler_step(&self) -> Option<Step> {
+        if self.wait {
+            return None;
+        }
+        let at = match &self.filler {
+            Some(name) => self.steps.iter().position(|s| s.skill == *name),
+            None => self.steps.iter().rposition(|s| !s.free),
+        }?;
+        self.filler_from(at)
+    }
+
+    /// The filler used while the enemy isn't Poisoned, as its own step
+    /// (as [`Rotation::filler_step`]); none if unset, told to wait, or the
+    /// same skill as the filler.
+    pub fn filler_unpoisoned_step(&self) -> Option<Step> {
+        let name = self.filler_unpoisoned.as_ref()?;
+        let filler = self.filler_step()?;
+        if filler.skill == *name {
+            return None;
+        }
+        let at = self.steps.iter().position(|s| s.skill == *name)?;
+        self.filler_from(at)
+    }
+
+    /// Step `at` as a filler.
+    pub(super) fn filler_from(&self, at: usize) -> Option<Step> {
+        let mut filler = Step {
+            times: 1,
+            ambush: false,
+            free: false,
+            effects: Vec::new(),
+            ..self.steps[at].clone()
+        };
+        // "Never Ambushing" holds for a step whose own settings tick it too.
+        filler.settings.remove(AMBUSHING);
+        Some(filler)
+    }
+
+    /// The steps PoB works out: the rotation's, then the filler's (its
+    /// place in the list, if any), then the one used instead while the
+    /// enemy isn't Poisoned (it comes right after the filler's).
+    pub fn played(&self) -> (Vec<Step>, Option<usize>) {
+        let mut steps = self.steps.clone();
+        let filler = self.filler_step().map(|f| {
+            steps.push(f);
+            steps.len() - 1
+        });
+        if let Some(u) = self.filler_unpoisoned_step() {
+            steps.push(u);
+        }
+        (steps, filler)
+    }
+
+    /// [`Rotation::played`], then the skills of the build that the steps
+    /// trigger by themselves ([`trigger_of`]): each one whose socket
+    /// group has a step's skill, unless a step uses it already (or the
+    /// rotation leaves them out).
+    pub fn played_with(&self, build: &CalcBuild) -> Played {
+        let (mut steps, filler) = self.played();
+        let filler_unpoisoned = filler.filter(|&f| f + 1 < steps.len()).map(|f| f + 1);
+        let mut triggered = Vec::new();
+        if !self.no_triggers {
+            for s in &build.skills {
+                let Some(kind) = trigger_of(&s.name) else {
+                    continue;
+                };
+                if self.steps.iter().any(|x| x.skill == s.name) {
+                    continue;
+                }
+                let by: Vec<String> = build
+                    .skills
+                    .iter()
+                    .filter(|o| o.at.group == s.at.group && o.at != s.at)
+                    .filter(|o| trigger_of(&o.name).is_none())
+                    .filter(|o| self.steps.iter().any(|x| x.skill == o.name))
+                    .map(|o| o.name.clone())
+                    .collect();
+                if by.is_empty()
+                    || triggered
+                        .iter()
+                        .any(|t: &Triggered| steps[t.step].skill == s.name)
+                {
+                    continue;
+                }
+                // Virulent Burst "explodes in an area" (1.5 m) around the
+                // enemy an Empowered attack hits, poisoning everything it
+                // hits: the whole pack, as the serpent. Until 2026-12-19 it
+                // reached one enemy, so a pack of 10 got barely more of its
+                // poison than one target (found on Ches's PC).
+                // Plague Burst too: it "deals Physical damage around" the
+                // enemy that died (1.8 m, up to twice the area at full
+                // Plague), and a pack stands close.
+                let targets = match kind {
+                    TriggerKind::AfterAmbush { .. } | TriggerKind::OnDeath => 0,
+                    _ => 1,
+                };
+                let mut settings = Settings::new();
+                if let (TriggerKind::OnDeath, Some(life)) = (&kind, self.life_given()) {
+                    settings.insert(
+                        PLAGUE_STORED.to_owned(),
+                        serde_json::json!((PLAGUE_CAP * life).round().max(1.0)),
+                    );
+                }
+                steps.push(Step {
+                    skill: s.name.clone(),
+                    free: true,
+                    targets,
+                    settings,
+                    ..Step::default()
+                });
+                triggered.push(Triggered {
+                    step: steps.len() - 1,
+                    by,
+                    kind,
+                });
+            }
+        }
+        if !self.no_triggers {
+            // Viper's Bite's serpent: its own part of the skill, used by
+            // itself when a Bite turns enough poison (TriggerKind::Serpent).
+            // PoB has the part but nothing in PoB uses it, so a rotation
+            // without it had Viper's Bite only turning poison, and Viper
+            // Strike alone beat every Bite rotation, where Ches finds the
+            // opposite in game (2026-12-19).
+            for (skill, part) in SERPENT_PARTS {
+                let lures = self
+                    .steps
+                    .iter()
+                    .any(|s| s.skill == *skill && s.necrotic && s.part != Some(*part));
+                let own = self
+                    .steps
+                    .iter()
+                    .any(|s| s.skill == *skill && s.part == Some(*part));
+                if !lures || own || build.skill_named(skill).is_none() {
+                    continue;
+                }
+                steps.push(Step {
+                    skill: (*skill).to_owned(),
+                    part: Some(*part),
+                    free: true,
+                    targets: self.serpent_targets,
+                    ..Step::default()
+                });
+                triggered.push(Triggered {
+                    step: steps.len() - 1,
+                    by: vec![(*skill).to_owned()],
+                    kind: TriggerKind::Serpent { hits: SERPENT_HITS },
+                });
+            }
+        }
+        // Enemies that die are a map's packs, not a boss: PoB works every
+        // step out against a non-boss enemy (its "Is the enemy a Boss?"
+        // left unset is a Pinnacle boss: more resistance, less damage
+        // taken). Found on Ches's build (2026-12-20): his pack of 5 took
+        // 8.31 s against PoB's default, 2.91 s against map monsters. A
+        // step that sets it itself keeps its own.
+        if self.kills {
+            for step in &mut steps {
+                step.settings
+                    .entry(ENEMY_IS_BOSS.to_owned())
+                    .or_insert_with(|| serde_json::json!("None"));
+            }
+        }
+        Played {
+            steps,
+            filler,
+            filler_unpoisoned,
+            triggered,
+        }
+    }
+
+    /// The helper's request for each step, the skills found by name in
+    /// the build; an error names a skill the build doesn't have.
+    pub fn asks(&self, build: &CalcBuild) -> Result<Vec<StepAsk>, String> {
+        self.asks_for(build, |_, step| step.variants())
+    }
+
+    /// The helper's request for the settings the last play-out was
+    /// missing ([`RotationResult::missing`]); steps with none ask nothing.
+    pub fn more_asks(
+        &self,
+        build: &CalcBuild,
+        missing: &[(usize, Settings)],
+    ) -> Result<Vec<StepAsk>, String> {
+        self.asks_for(build, |i, _| {
+            missing
+                .iter()
+                .filter(|(at, _)| *at == i)
+                .map(|(_, s)| s.clone())
+                .collect()
+        })
+    }
+
+    pub(super) fn asks_for(
+        &self,
+        build: &CalcBuild,
+        variants: impl Fn(usize, &Step) -> Vec<Settings>,
+    ) -> Result<Vec<StepAsk>, String> {
+        self.played_with(build)
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(i, step)| {
+                let at: SkillAt = build
+                    .skill_named(&step.skill)
+                    .ok_or_else(|| format!("the build has no skill {:?}", step.skill))?;
+                // A skill with a serpent part is worked out as its strike
+                // (part 1) unless the step names a part: the build's own
+                // pick in PoB may be the serpent, which would count the
+                // serpent's hit and poison as every Bite's.
+                let part = step.part.or_else(|| {
+                    SERPENT_PARTS
+                        .iter()
+                        .any(|(s, _)| *s == step.skill)
+                        .then_some(1)
+                });
+                Ok(StepAsk {
+                    group: at.group,
+                    active: at.active,
+                    part,
+                    variants: variants(i, step),
+                })
+            })
+            .collect()
+    }
+}
