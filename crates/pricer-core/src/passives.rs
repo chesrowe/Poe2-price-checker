@@ -40,8 +40,48 @@ pub struct PassivesInfo {
     /// Those stats' values now, higher better (PoB's heat map's reading).
     #[serde(default, deserialize_with = "map_or_empty_list")]
     pub stat_base: BTreeMap<String, f64>,
+    /// How "Have you Crit Recently?" was decided for the list: PoB only has
+    /// a Configuration tick for it (off unless ticked), which credited "if
+    /// you haven't dealt a Critical Hit Recently" (Moment of Truth) to a
+    /// build that crits all the time (Ches, 2026-12-19). None: an answer
+    /// from before the helper decided it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crit_recently: Option<CritRecently>,
     #[serde(flatten)]
     pub build: CalcBuild,
+}
+
+/// How the passives list decided "Have you Crit Recently?" for the main
+/// skill used on its own: the chance one use crits (crit chance times
+/// chance to hit), the uses in the game's "recently" (4 seconds at the
+/// skill's speed), and whether a crit in that time is more likely than
+/// not, so the list was worked out with the condition on. The skill
+/// rotation decides it the same way, use by use
+/// (`rotation::CRIT_RECENTLY`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CritRecently {
+    pub chance: f64,
+    pub uses: f64,
+    /// Worked out as having crit recently. False also when the build's
+    /// own Configuration already had it ticked (`ticked`).
+    pub assumed: bool,
+    /// The build's Configuration has it ticked already.
+    pub ticked: bool,
+}
+
+impl CritRecently {
+    /// A line for the window, when the list was worked out as having crit
+    /// recently: why, in numbers.
+    pub fn note(&self) -> Option<String> {
+        self.assumed.then(|| {
+            format!(
+                "Counted as having crit recently: {:.0}% a use, {:.1} uses in 4 s",
+                self.chance * 100.0,
+                self.uses
+            )
+        })
+    }
 }
 
 /// The damage over time stats a build may be told by, and their names.
