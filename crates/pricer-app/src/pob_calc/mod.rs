@@ -574,10 +574,14 @@ impl Calc {
 
     /// The Trader's facts: the build's slots and what each wears, and the
     /// stats a search can be told by, for the skill `main`.
-    pub fn trader(&mut self, main: Option<SkillAt>) -> Result<TraderInfo> {
+    pub fn trader(&mut self, main: Option<SkillAt>, weapon_set: Option<u8>) -> Result<TraderInfo> {
         let mut request = json!({ "op": "trader" });
         if let Some(at) = main {
             request["main"] = json!(at);
+        }
+        // The weapon set's slots and numbers (none: the one in use).
+        if let Some(w) = weapon_set {
+            request["weapon_set"] = json!(w);
         }
         let v = self.ask(request, COMPARE_TIMEOUT)?;
         serde_json::from_value(v).context("PoB's Trader answer")
@@ -623,6 +627,10 @@ impl Calc {
         });
         if let Some(at) = main {
             request["main"] = json!(at);
+        }
+        // Scored in the weapon set searched in.
+        if let Some(w) = options.weapon_set {
+            request["weapon_set"] = json!(w);
         }
         let rotating = self.trader_rotation(&mut request, options, rotation, main)?;
         let v = self.ask_rotating(request, SCORE_TIMEOUT, rotating)?;
@@ -1961,7 +1969,7 @@ fn run_trader(
     };
     let main = build.skill_named(&job.skill);
     let answer = match ask {
-        TraderAsk::Info => c.trader(main).map(|mut info| {
+        TraderAsk::Info { weapon_set } => c.trader(main, *weapon_set).map(|mut info| {
             // "Skill rotation DPS" offered beside PoB's stats when the
             // build keeps a rotation with steps (the Skill rotation
             // window's picked one, named: a build can keep several).
@@ -2366,8 +2374,11 @@ impl OptimizeRun {
 /// What the Trader asks the helper.
 #[derive(Debug, Clone)]
 pub enum TraderAsk {
-    /// The build's slots and the stats a search can weigh.
-    Info,
+    /// The build's slots and the stats a search can weigh, in a weapon set
+    /// (none: the one the build has in use).
+    Info {
+        weapon_set: Option<u8>,
+    },
     /// PoB's weighted search for a slot.
     Query {
         slot: String,
@@ -6715,6 +6726,68 @@ mod tests {
         );
     }
 
+    /// The Trader on weapon set II (Ches, 2026-12-21: a build with other
+    /// weapons on each set must let one pick the set): set II's weapon
+    /// slots are listed, PoB's numbers are worked out in set II, a search
+    /// for its weapon slot is made, and afterwards the build is back on
+    /// the set it had in use (the helper keeps the build between asks).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_trades_in_another_weapon_set() {
+        use pricer_core::trader::{Augments, SearchOptions};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let slots = |info: &TraderInfo| -> Vec<String> {
+            info.slots.iter().map(|s| s.slot.clone()).collect()
+        };
+        let one = calc.trader(None, None).unwrap();
+        assert!(
+            slots(&one).contains(&"Weapon 1".to_owned()),
+            "{:?}",
+            slots(&one)
+        );
+        assert_eq!(one.weapon_set_in_use, Some(1));
+        assert!(one.weapon_sets.unwrap_or(0) >= 2, "{:?}", one.weapon_sets);
+        let two = calc.trader(None, Some(2)).unwrap();
+        eprintln!("set II: {:?}, worked in {:?}", slots(&two), two.weapon_set);
+        assert!(
+            !slots(&two).contains(&"Weapon 1".to_owned()),
+            "{:?}",
+            slots(&two)
+        );
+        assert!(
+            slots(&two).contains(&"Weapon 1 Swap".to_owned()),
+            "{:?}",
+            slots(&two)
+        );
+        assert!(slots(&two).contains(&"Helmet".to_owned()));
+        assert_eq!(two.weapon_set, Some(2));
+        let options = SearchOptions {
+            status: "securable".into(),
+            weights: pricer_core::trader::default_weights(),
+            corrupted: false,
+            mirrored: false,
+            augments: Augments::Remove,
+            max_price: None,
+            max_price_type: None,
+            max_level: None,
+            weapon_set: Some(2),
+        };
+        let query = calc
+            .trade_query("Weapon 1 Swap", &options, None, None)
+            .unwrap();
+        assert_eq!(query["stats"][0]["type"], "weight", "{query}");
+        // Put back: set I's slots again.
+        let again = calc.trader(None, None).unwrap();
+        assert_eq!(slots(&again), slots(&one));
+        assert_eq!(again.weapon_set, one.weapon_set);
+    }
+
     /// The Trader by the skill rotation's DPS (Ches, 2026-12-21: "give you
     /// the option to search by skill rotation dps"): with "RotationDPS" in
     /// the weights, PoB's own Trader weighs the slot's mods and scores the
@@ -6771,6 +6844,7 @@ mod tests {
             max_price: None,
             max_price_type: None,
             max_level: None,
+            weapon_set: None,
         };
         // No rotation: refused, saying where to make one.
         let e = calc

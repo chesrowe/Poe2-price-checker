@@ -1202,10 +1202,8 @@ local function slot_named(b, name)
 	return slot
 end
 
--- The slots and what is worn in each, and the stats a search can be told by.
-function ops.trader(req)
-	local b = build()
-	pick_main(b, main_asked(req))
+-- ops.trader's answer on the build as it stands.
+local function trader_info(b)
 	local itemsTab = b.itemsTab
 	local slots = setmetatable({}, { __jsontype = "array" })
 	for _, name in ipairs(TRADER_SLOTS) do
@@ -1228,6 +1226,96 @@ function ops.trader(req)
 		end
 	end
 	return build_facts(b, { ok = true, slots = slots, stats = stats, level = b.characterLevel })
+end
+
+-- The Trader on one weapon set (Ches, 2026-12-21: "If I have a build that
+-- runs 2 different weapons on each weapon set, the Trade for these items
+-- screen need to let you choose your weapon set"). PoB's own Trader works
+-- on the set its Items tab has in use: the weapon slots it lists are that
+-- set's (a slot's shown() follows the item set's weaponSet), and its
+-- calculations are made in it, since PoB's initEnv takes the weapon set
+-- from the item set's, unless the main skill's group can't be used in
+-- that set. So `fn` runs with the item set switched to `set` and PoB's
+-- outputs (and its misc calculator, which the Trader's ops take) worked
+-- out again, then everything is put back and worked out again: the
+-- helper keeps the build loaded between requests, and a save
+-- (trade_equip, pob-edit) must write the set the build had.
+--
+-- A main skill that can't be used in the set (a group ticked for set I
+-- only) would make PoB fall back to that skill's own set: every number
+-- would be set I's while the slots were set II's. The first group that
+-- can be used in the set and has a skill is made the main one instead
+-- (one used only in that set first: on a build with a skill per set,
+-- that set's own), and the answer names it (build_facts' main skill).
+-- Returns what `fn` returns. `set` none, or the set in use: `fn` alone.
+local function in_weapon_set(b, set, fn)
+	set = tonumber(set)
+	local itemSet = b.itemsTab.activeItemSet
+	if not set or not itemSet or set == weapon_set(itemSet) then return fn() end
+	local was = { num = itemSet.weaponSet, flag = itemSet.useSecondWeaponSet, main = b.mainSocketGroup }
+	local function refresh()
+		b.buildFlag = true
+		runCallback("OnFrame")
+	end
+	local ok, res = pcall(function()
+		-- PoB 0.25 on numbers the sets (1.0 added a third); before, a
+		-- flag for the second.
+		if was.num ~= nil then itemSet.weaponSet = set else itemSet.useSecondWeaponSet = set == 2 end
+		local groups = b.skillsTab.socketGroupList or {}
+		local function usable(g)
+			return g and g.enabled ~= false and g["set" .. set] ~= false
+				and g.displaySkillList and #g.displaySkillList > 0
+		end
+		if not usable(groups[b.mainSocketGroup or 0]) then
+			local pick
+			for i, g in ipairs(groups) do
+				if usable(g) then
+					local only_here = true
+					for other = 1, 3 do
+						if other ~= set and g["set" .. other] ~= false then only_here = false end
+					end
+					if only_here then pick = i break end
+					pick = pick or i
+				end
+			end
+			if pick then b.mainSocketGroup = pick end
+		end
+		refresh()
+		return fn()
+	end)
+	if was.num ~= nil then itemSet.weaponSet = was.num else itemSet.useSecondWeaponSet = was.flag end
+	b.mainSocketGroup = was.main
+	refresh()
+	if not ok then error(res, 0) end
+	return res
+end
+
+-- How many weapon sets the build has (PoB 0.27's third comes with a
+-- passive), for the Trader's picker.
+local function weapon_set_count(b)
+	local itemsTab = b.itemsTab
+	if itemsTab.GetWeaponSetCount then
+		local ok, n = pcall(itemsTab.GetWeaponSetCount, itemsTab, b.calcsTab.mainEnv and b.calcsTab.mainEnv.modDB)
+		if ok and tonumber(n) then return tonumber(n) end
+	end
+	return 2
+end
+
+-- The slots and what is worn in each, and the stats a search can be told
+-- by; for the weapon set `weapon_set` asks (none: the one in use).
+function ops.trader(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local in_use = weapon_set(b.itemsTab.activeItemSet)
+	return in_weapon_set(b, req.weapon_set, function()
+		local info = trader_info(b)
+		info.weapon_sets = weapon_set_count(b)
+		-- The set PoB's numbers are worked out in (its env's), and the
+		-- one the build has in use.
+		info.weapon_set = tonumber(b.calcsTab.mainEnv and b.calcsTab.mainEnv.weaponSet) or weapon_set(b.itemsTab.activeItemSet)
+		info.weapon_set_in_use = in_use
+		return info
+	end)
 end
 
 -- PoB's weighted search for a slot of the build as it stands, as its
@@ -1313,10 +1401,15 @@ local function rotation_calculator(b, req)
 	end
 end
 
--- PoB's weighted search for a slot, as its "Find best" makes it.
+-- PoB's weighted search for a slot, as its "Find best" makes it, in the
+-- weapon set asked (in_weapon_set: the numbers are that set's).
+local trade_query_in
 function ops.trade_query(req)
 	local b = build()
 	pick_main(b, main_asked(req))
+	return in_weapon_set(b, req.weapon_set, function() return trade_query_in(b, req) end)
+end
+trade_query_in = function(b, req)
 	local slot = slot_named(b, req.slot)
 	local rawCalc = b.calcsTab:GetMiscCalculator()
 	local calcFunc, baseOutput, raise = rotation_calculator(b, req)
@@ -1365,9 +1458,14 @@ end
 
 -- How each listing (PoB's item text) would change the build in the slot:
 -- PoB's weighted score, each weighted stat's change, and its tooltip lines.
+-- In the weapon set asked, as trade_query.
+local trade_score_in
 function ops.trade_score(req)
 	local b = build()
 	pick_main(b, main_asked(req))
+	return in_weapon_set(b, req.weapon_set, function() return trade_score_in(b, req) end)
+end
+trade_score_in = function(b, req)
 	local itemsTab = b.itemsTab
 	local slot = slot_named(b, req.slot)
 	local gen = trade_generator(b)

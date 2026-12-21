@@ -364,6 +364,11 @@ enum Command {
         /// try weights without changing the config the overlay uses.
         #[arg(long)]
         weights: Option<String>,
+        /// The weapon set (1, 2, or 3 where the build has a third) whose
+        /// weapon slots are listed and whose numbers PoB works out;
+        /// default: the one the build has in use.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
+        weapon_set: Option<u8>,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -1273,6 +1278,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             listings,
             status,
             weights,
+            weapon_set,
             json,
         }) => {
             let config = load_config(&config_path)?.config;
@@ -1285,6 +1291,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 listings,
                 status,
                 weights,
+                weapon_set,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)

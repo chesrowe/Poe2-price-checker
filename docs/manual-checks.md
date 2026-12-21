@@ -1643,6 +1643,10 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       Without a rotation, "Find best" says to make one in the Skill
       rotation window. `poe2-pricer trader --slot "Ring 1" --weights
       "RotationDPS:1"` does the same from the command line.
+- [ ] On a build with other weapons in weapon set II: the Trader shows
+      "Weapon set I / II"; II lists "Weapon 1 Swap" / "Weapon 2 Swap"
+      with set II's weapons, "Find best" there scores by set II's skill,
+      and PoB's own Items tab is still on the set it was on afterwards.
 - [ ] (Harness, `trader_stat_search`, `trader_required`) "Add a stat"
       and "Add a mod" take typing at once and list only what matches;
       Enter adds the first; a required mod goes with the next search.

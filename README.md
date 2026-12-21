@@ -1479,7 +1479,11 @@ stats), whether your
 item's runes and anoint are put on each listing before it's scored (PoB's
 default), corruption mods, mirrored items and the most to pay. "Highest
 level" starts at your character's level in the build (change it, or
-empty it for any). "Must have..." adds mods every search must have, each
+empty it for any). A build with more than one weapon set gets "Weapon
+set I / II": the rows show that set's weapons, and every search and score
+is worked out with that set in use (its own skill when the main one isn't
+used in it), as PoB's Items tab's I / II buttons would; picking another
+set clears what was found. "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
 every slot's results. "Open" by the picked listing shows that listing
@@ -1501,7 +1505,7 @@ the Trader came can't trade: sign out and in again once. Needs Path of
 Building installed, a saved build and that sign-in. `poe2-pricer trader` does the same from the command line
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
 it finds, scored; `--weights "RotationDPS:1"` weighs by other stats than
-the config's).
+the config's; `--weapon-set 2` works in weapon set II).
 
 ### Campaign tracker and the game's log
 

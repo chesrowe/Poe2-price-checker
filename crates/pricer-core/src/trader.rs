@@ -40,6 +40,16 @@ pub struct TraderInfo {
     /// starts at it).
     #[serde(default)]
     pub level: Option<u32>,
+    /// How many weapon sets the build has (2; PoB 0.27's third comes with
+    /// a passive): the Trader's "Weapon set" picker offers them.
+    #[serde(default)]
+    pub weapon_sets: Option<u8>,
+    /// The weapon set PoB's numbers (and the weapon slots listed) are for.
+    #[serde(default)]
+    pub weapon_set: Option<u8>,
+    /// The weapon set the build has in use (PoB's Items tab's I / II).
+    #[serde(default)]
+    pub weapon_set_in_use: Option<u8>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -207,6 +217,10 @@ pub struct SearchOptions {
     pub max_price_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_level: Option<u32>,
+    /// The weapon set to search and score in (none: the one the build has
+    /// in use): its weapon slots, and PoB's numbers worked out in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weapon_set: Option<u8>,
 }
 
 impl SearchOptions {
@@ -236,6 +250,9 @@ impl SearchOptions {
         }
         if let Some(l) = self.max_level {
             v["max_level"] = json!(l);
+        }
+        if let Some(w) = self.weapon_set {
+            v["weapon_set"] = json!(w);
         }
         v
     }
@@ -980,8 +997,11 @@ mod tests {
             max_price: None,
             max_price_type: None,
             max_level: None,
+            weapon_set: Some(2),
         };
         assert!(options.wants_rotation());
+        // The weapon set goes with it.
+        assert_eq!(options.query_request("Weapon 1 Swap")["weapon_set"], 2);
         // It goes to the helper as it is: driver.lua knows the id.
         assert_eq!(
             options.query_request("Helmet")["weights"][0]["stat"],

@@ -152,6 +152,10 @@ pub struct Trader {
     pub sort: SortBy,
     pub weights: Vec<StatWeight>,
     pub listings: u32,
+    /// The weapon set searched and scored in (none: the one the build has
+    /// in use). Not kept in the config: it belongs to the build, and the
+    /// window starts on the set the build has in use, as PoB's Trader does.
+    pub weapon_set: Option<u8>,
     show_options: bool,
     /// What "Add a stat"'s search box holds.
     stat_search: String,
@@ -202,6 +206,7 @@ impl Trader {
             sort: SortBy::StatValue,
             weights: trader::default_weights(),
             listings: trader::DEFAULT_LISTINGS as u32,
+            weapon_set: None,
             show_options: false,
             stat_search: String::new(),
             required: Vec::new(),
@@ -305,7 +310,12 @@ impl Trader {
         }
         self.asking_info = true;
         let id = self.id(Pending::Info);
-        self.asks.push((id, TraderAsk::Info));
+        self.asks.push((
+            id,
+            TraderAsk::Info {
+                weapon_set: self.weapon_set,
+            },
+        ));
     }
 
     /// Whether the build's facts have been asked for since opening.
@@ -351,6 +361,7 @@ impl Trader {
             max_price,
             max_price_type: max_price.and((!kind.is_empty()).then(|| kind.to_owned())),
             max_level: self.max_level.trim().parse().ok().filter(|l| *l > 0),
+            weapon_set: self.weapon_set,
         }
     }
 
@@ -622,6 +633,18 @@ impl Trader {
         self.info = Some(Ok(info));
     }
 
+    /// Another weapon set picked: its weapon slots and numbers are asked
+    /// for, and what was found goes (as for another build): every score
+    /// was worked out in the old set, and its weapon rows aren't this
+    /// set's slots.
+    pub fn pick_weapon_set(&mut self, set: u8) {
+        if self.weapon_set == Some(set) {
+            return;
+        }
+        self.weapon_set = Some(set);
+        self.build_changed(true);
+    }
+
     /// The build changed (`other_build`: another file, not just saved):
     /// asked again. For another build, every slot's results go, and what
     /// was on its way for the old one is forgotten: its listings were
@@ -726,7 +749,12 @@ impl Trader {
             .collect();
         let info = match &self.info {
             None => json!(null),
-            Some(Ok(i)) => json!({ "skill": i.build.main_name(), "stats": i.stats.len() }),
+            Some(Ok(i)) => json!({
+                "skill": i.build.main_name(),
+                "stats": i.stats.len(),
+                "weapon_sets": i.weapon_sets,
+                "weapon_set": i.weapon_set,
+            }),
             Some(Err(e)) => json!({ "error": e }),
         };
         json!({
@@ -814,6 +842,7 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
             );
         }
     }
+    weapon_set_picker(ui, t);
     options(ui, t);
     super::look::separator(ui);
     let mut clicked: Option<(String, RowClick)> = None;
@@ -874,6 +903,65 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
     });
     if clear_all {
         t.clear_all();
+    }
+}
+
+/// "Weapon set: I / II (/ III)", as PoB's Items tab's buttons: the weapon
+/// slots listed are that set's, and PoB's numbers are worked out in it
+/// (driver.lua's in_weapon_set). Shown only for a build with more than one
+/// set. When PoB's numbers came out in another set than the one picked
+/// (no skill of the build can be used in it), it says so.
+fn weapon_set_picker(ui: &mut Ui, t: &mut Trader) {
+    let Some(Ok(info)) = &t.info else {
+        return;
+    };
+    let count = info.weapon_sets.unwrap_or(0);
+    if count < 2 {
+        return;
+    }
+    let in_use = info.weapon_set_in_use.unwrap_or(1);
+    let shown = t.weapon_set.unwrap_or(in_use);
+    let worked = info.weapon_set;
+    let mut pick = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Weapon set");
+        for set in 1..=count {
+            let label = roman(set);
+            if ui
+                .selectable_label(shown == set, label)
+                .on_hover_text(if set == in_use {
+                    format!("Weapon set {label}: the one your build has in use")
+                } else {
+                    format!("Weapon set {label}: its weapons, and PoB's numbers worked out in it")
+                })
+                .clicked()
+                && shown != set
+            {
+                pick = Some(set);
+            }
+        }
+        if let Some(w) = worked.filter(|w| *w != shown) {
+            ui.label(
+                RichText::new(format!(
+                    "no skill of the build can be used in set {}: numbers are for set {}",
+                    roman(shown),
+                    roman(w)
+                ))
+                .color(BAD),
+            );
+        }
+    });
+    if let Some(set) = pick {
+        t.pick_weapon_set(set);
+    }
+}
+
+/// I, II, III: PoB's names for the weapon sets.
+fn roman(set: u8) -> &'static str {
+    match set {
+        1 => "I",
+        2 => "II",
+        _ => "III",
     }
 }
 
@@ -1532,7 +1620,7 @@ mod tests {
         let mut t = Trader::new();
         t.open = true;
         t.refresh();
-        let [(info_id, TraderAsk::Info)] = t.take_asks()[..] else {
+        let [(info_id, TraderAsk::Info { .. })] = t.take_asks()[..] else {
             panic!("the build's facts first");
         };
         t.answered(info_id, Ok(info(&["Helmet", "Ring 1"])));
@@ -1571,7 +1659,7 @@ mod tests {
         let mut t = Trader::new();
         t.open = true;
         t.refresh();
-        let [(info_id, TraderAsk::Info)] = t.take_asks()[..] else {
+        let [(info_id, TraderAsk::Info { .. })] = t.take_asks()[..] else {
             panic!("the build's facts first");
         };
         t.answered(info_id, Ok(info(slots)));
@@ -1662,7 +1750,40 @@ mod tests {
         );
         assert!(!t.answered(stale, Ok(TraderAnswer::Query(json!({})))));
         // The new build's facts are asked for afresh.
-        assert!(matches!(t.take_asks()[..], [(_, TraderAsk::Info)]));
+        assert!(matches!(t.take_asks()[..], [(_, TraderAsk::Info { .. })]));
+    }
+
+    /// Weapon set II picked (Ches, 2026-12-21: a build with other weapons
+    /// on each set): what was found in set I goes, set II's slots are
+    /// asked for, and the searches and scores after go in set II.
+    #[test]
+    fn another_weapon_set_asks_its_slots_and_searches_in_it() {
+        let mut t = scored(&["Weapon 1", "Helmet"]);
+        t.pick_weapon_set(2);
+        assert!(t.rows.is_empty(), "set I's results and weapon rows go");
+        let [
+            (
+                info_id,
+                TraderAsk::Info {
+                    weapon_set: Some(2),
+                },
+            ),
+        ] = t.take_asks()[..]
+        else {
+            panic!("set II's slots asked for");
+        };
+        t.answered(info_id, Ok(info(&["Weapon 1 Swap", "Helmet"])));
+        assert_eq!(t.rows[0].slot, "Weapon 1 Swap");
+        t.find_best("Helmet");
+        let asks = t.take_asks();
+        let (_, TraderAsk::Query { options, .. }) = &asks[0] else {
+            panic!("PoB's search");
+        };
+        assert_eq!(options.weapon_set, Some(2));
+        assert_eq!(options.query_request("Helmet")["weapon_set"], 2);
+        // The same set again changes nothing.
+        t.pick_weapon_set(2);
+        assert!(t.take_asks().is_empty());
     }
 
     // Audit: a double-click on "Put in build" put the item in twice.
@@ -1682,7 +1803,7 @@ mod tests {
         let mut t = Trader::new();
         t.open = true;
         t.refresh();
-        let [(info_id, TraderAsk::Info)] = t.take_asks()[..] else {
+        let [(info_id, TraderAsk::Info { .. })] = t.take_asks()[..] else {
             panic!("the build's facts first");
         };
         assert!(t.answered(info_id, Ok(info(&["Helmet", "Ring 1"]))));

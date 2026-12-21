@@ -22,6 +22,7 @@ pub fn options(config: &Config, status: Option<&str>) -> SearchOptions {
         max_price: None,
         max_price_type: None,
         max_level: None,
+        weapon_set: None,
     }
 }
 
@@ -47,6 +48,8 @@ pub struct Request {
     pub status: Option<String>,
     /// `--weights`: in place of the config's `trader_weights`.
     pub weights: Option<String>,
+    /// `--weapon-set`: the weapon set to list, search and score in.
+    pub weapon_set: Option<u8>,
     pub json: bool,
 }
 
@@ -76,7 +79,7 @@ pub fn run(req: Request) -> Result<()> {
     let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let main = calc.load(&path)?.skill_named(&req.config.pob_skill);
-    let mut info = calc.trader(main)?;
+    let mut info = calc.trader(main, req.weapon_set)?;
     // The build's kept skill rotation: offered as "RotationDPS", and what
     // that weight plays out (the overlay's Trader does the same).
     let rotation = crate::pob_calc::kept_rotation_of(&req.cache_dir, &path);
@@ -91,6 +94,13 @@ pub fn run(req: Request) -> Result<()> {
         println!("build: {}", path.display());
         if let Some(skill) = info.build.main_name() {
             println!("for {skill}");
+        }
+        if let Some(n) = info.weapon_sets {
+            println!(
+                "weapon set {} of {n} (in use: {}; --weapon-set to pick)",
+                info.weapon_set.unwrap_or(1),
+                info.weapon_set_in_use.unwrap_or(1)
+            );
         }
         for s in &info.slots {
             println!(
@@ -107,6 +117,7 @@ pub fn run(req: Request) -> Result<()> {
     if let Some(w) = &req.weights {
         options.weights = trader::parse_weights(w);
     }
+    options.weapon_set = req.weapon_set;
     let started = std::time::Instant::now();
     let query = calc
         .trade_query(&slot, &options, main, rotation.as_ref())
@@ -192,7 +203,15 @@ pub fn run(req: Request) -> Result<()> {
 #[cfg(not(windows))]
 pub fn run(req: Request) -> Result<()> {
     let path = build_path(&req.config, req.file.as_deref())?;
-    let _ = (req.slot, req.search, req.listings, req.status, req.weights, req.json);
+    let _ = (
+        req.slot,
+        req.search,
+        req.listings,
+        req.status,
+        req.weights,
+        req.weapon_set,
+        req.json,
+    );
     anyhow::bail!(
         "the Trader needs Path of Building's calculations, which need Windows (build {}, cache {})",
         path.display(),
