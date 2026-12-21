@@ -374,46 +374,54 @@ fn step_card(
     pack: u32,
 ) -> Option<RowChange> {
     let mut change = None;
-    ui.horizontal(|ui| {
-        ui.add_space(CARD_INDENT);
-        // The picked card's edge in gold, as the grid's ring round the
-        // main target, so the two read as one thing.
-        let stroke = if picked {
-            egui::Stroke::new(2.0, PICKED)
-        } else {
-            ui.visuals().widgets.noninteractive.bg_stroke
-        };
-        let card = egui::Frame::new()
-            .fill(ui.visuals().faint_bg_color)
-            .stroke(stroke)
-            .corner_radius(4.0)
-            .inner_margin(8.0)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                stable(ui, ("rotation-step", i), |ui| {
-                    change = step_card_inside(ui, i, count, step, open, skills, parts, pack);
-                });
+    // The picked card's edge in gold, as the grid's ring round the main
+    // target, so the two read as one thing.
+    let stroke = if picked {
+        egui::Stroke::new(2.0, PICKED)
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    // Indented by an outer margin, not by space in a `ui.horizontal`: a
+    // frame inside a horizontal row lays its own contents out left to
+    // right too, which put the card's lines side by side and squeezed
+    // the summary into a column one letter wide (seen on the PC harness).
+    let card = egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(stroke)
+        .corner_radius(4.0)
+        .inner_margin(8.0)
+        .outer_margin(egui::Margin {
+            left: CARD_INDENT as i8,
+            ..Default::default()
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            stable(ui, ("rotation-step", i), |ui| {
+                change = step_card_inside(ui, i, count, step, open, skills, parts, pack);
             });
-        // A click anywhere on the card picks it, its buttons and boxes
-        // included (editing a step shows it on the grid too). Read from
-        // the pointer rather than a click sense over the card: a sense
-        // added after the card's widgets would sit on top of them and
-        // take their clicks. Only a click on this window's own layer
-        // counts, not one on a drop-down list open over the card.
-        let rect = card.response.rect;
-        let layer = ui.layer_id();
-        let ctx = ui.ctx().clone();
-        let hit = ui.input(|inp| {
-            inp.pointer.primary_clicked()
-                && inp
-                    .pointer
-                    .interact_pos()
-                    .is_some_and(|p| rect.contains(p) && ctx.layer_id_at(p) == Some(layer))
         });
-        if hit {
-            *clicked = true;
-        }
+    // A click anywhere on the card picks it, its buttons and boxes
+    // included (editing a step shows it on the grid too). Read from the
+    // pointer rather than a click sense over the card: a sense added after
+    // the card's widgets would sit on top of them and take their clicks.
+    // Only a click on this window's own layer counts, not one on a
+    // drop-down list open over the card. The click is copied out of
+    // `ui.input` before `layer_id_at` is asked: `input` holds the
+    // context's lock while its closure runs and `layer_id_at` takes it
+    // again, which froze the window on the first click over a card.
+    let rect = card.response.rect;
+    let click = ui.input(|inp| {
+        inp.pointer
+            .primary_clicked()
+            .then(|| inp.pointer.interact_pos())
+            .flatten()
     });
+    if let Some(p) = click
+        && rect.contains(p)
+        && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
+    {
+        *clicked = true;
+    }
     ui.add_space(4.0);
     change
 }
@@ -433,6 +441,9 @@ fn step_card_inside(
     let mut change = None;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("{}.", i + 1)).strong());
+        // The skill's gem picture (Ches's rule, 2026-12-21: a skill's
+        // icon wherever it's named).
+        super::gem_icons::show(ui, &step.skill, super::skills::ICON);
         let shown = step.skill.clone();
         super::dropdown::combo(
             ui,
@@ -1390,7 +1401,10 @@ fn grid(ui: &mut Ui, rotation: &Rotation, shown: Option<usize>, r: &RotationResu
         });
         ui.vertical(|ui| {
             if let (Some(i), Some(s)) = (shown, row) {
-                ui.label(RichText::new(format!("{}. {}", i + 1, s.label)).strong());
+                ui.horizontal(|ui| {
+                    super::gem_icons::show(ui, &s.name, super::skills::ICON);
+                    ui.label(RichText::new(format!("{}. {}", i + 1, s.label)).strong());
+                });
                 if r.pack > 1 {
                     let area = s
                         .radius
@@ -1578,7 +1592,12 @@ fn breakdown(ui: &mut Ui, w: &RotationWorked, r: &RotationResult) {
                 // What the step was worked out under (Ambushing, enemy
                 // Poisoned...) on a hover over its name: as a column it was
                 // the widest of all and ran past the window's edge.
-                let name = ui.label(&s.label);
+                let name = ui
+                    .horizontal(|ui| {
+                        super::gem_icons::show(ui, &s.name, super::skills::ICON);
+                        ui.label(&s.label)
+                    })
+                    .inner;
                 if !s.conditions.is_empty() {
                     name.on_hover_text(format!("Worked out with: {}", s.conditions.join(", ")));
                 }

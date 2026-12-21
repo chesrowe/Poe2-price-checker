@@ -3180,6 +3180,7 @@ fn a_steps_summary_names_what_is_set() {
     let mut bite = Step::new("Viper's Bite");
     bite.necrotic = true;
     assert_eq!(bite.summary(1), "Turns poison Necrotic");
+}
 
 // Shroud's cooldown resets on a kill out of Stealth (Ches asked
 // 2026-12-21). The gem (1.0, poe2db): "Killing an enemy resets this
