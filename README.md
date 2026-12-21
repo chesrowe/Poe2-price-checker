@@ -1391,9 +1391,13 @@ held back again a minute later. It runs as its own program in the background, be
 priority, pauses while the game is in front, and goes on from where it
 was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best
-ten builds found (each against the optimizer's own answer, with "Put in
-plan" to try it and "Show on tree"; the search goes on meanwhile), and
-the tally of each find that beat the best before it. It follows the
+ten builds found (each against the optimizer's own answer, laid out on
+the game's inventory as the "Optimize build" results are: the slots a
+find changes lit green, hover one to compare with what you wear; its
+gems, passives and runes folded beside it, repeats counted once; with
+"Put in plan" to try it and "Show on tree"; the search goes on
+meanwhile), and the tally of each find that beat the best before it
+(hover a line for its items). It follows the
 character as it's played: when the build changes (a level, passives,
 sockets or gear, from the app's import or a save) and stays so for 10
 minutes, the search moves to it by itself, runs the optimizer's own

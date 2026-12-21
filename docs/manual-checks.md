@@ -1434,8 +1434,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       it runs (it uses one core).
 - [ ] (Harness, `optimizer_long`) The Long search tab starts a long search
       with the set-up, shows it running, the optimizer's own answer and
-      the best builds found; "Put in plan" puts a find in while it keeps
-      running; Stop stops it and Continue is offered. Needs PoB.
+      the best builds found, each on the game's inventory; "Put in plan"
+      puts a find in while it keeps running; Stop stops it and Continue
+      is offered. Needs PoB.
+- [ ] With a long search's finds showing: each find's inventory lights
+      the slots it changes, hovering one compares with what's worn, and
+      the inventory sits beside the find's other changes in a wide window,
+      above them in a narrow one.
 - [ ] (Harness, `optimizer_slots`) Weapon 1 set to "Only these: Bow",
       then "Any kind", then "The kind worn" shows in the set-up's state.
 - [ ] On your own character: main hand "Only these: Dagger", off-hand
