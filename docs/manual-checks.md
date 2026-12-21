@@ -1100,7 +1100,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       window at its usual size; each step is an indented card, its
       settings folded with a line saying what's set; clicking a card (or
       anything on it) edges it in gold and the grid shows that step's
-      area and numbers; the grid shows even for Boss alone. Rename takes
+      area (or, with none, the enemies it reaches) and numbers; the grid
+      shows even for Boss alone. Rename takes
       typing at once, from the real keyboard, not only the harness.
 - [ ] Switch characters in game: the window shows the new character's own
       rotations, and switching back shows the first one's again.

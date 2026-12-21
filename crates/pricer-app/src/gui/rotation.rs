@@ -1396,6 +1396,7 @@ fn grid(ui: &mut Ui, rotation: &Rotation, shown: Option<usize>, r: &RotationResu
                 ui,
                 rotation.layout(),
                 row.and_then(|s| s.radius.map(|rad| (s.name.as_str(), rad))),
+                row.map(|s| s.reached),
                 rotation.tough_given().is_some(),
             );
         });

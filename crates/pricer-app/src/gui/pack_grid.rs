@@ -135,7 +135,17 @@ pub fn picker(ui: &mut Ui, rotation: &mut Rotation) -> bool {
 /// enemies inside it lit. `tough`: the main target is the pack's tough
 /// one ([`Rotation::tough`]), drawn larger in a rare's yellow (it stands
 /// where the main target of a fresh pack does: the play-out's rule).
-pub fn picture(ui: &mut Ui, layout: Layout, area: Option<(&str, f64)>, tough: bool) {
+/// `reaches`: for a step with no area, how many enemies it reached a use
+/// (the main target and those nearest it are lit), so the grid shows
+/// the step whose card was clicked even when it hits by count (Ches,
+/// 2026-12-21: the grid should show the picked step's state).
+pub fn picture(
+    ui: &mut Ui,
+    layout: Layout,
+    area: Option<(&str, f64)>,
+    reaches: Option<f64>,
+    tough: bool,
+) {
     let enemies = layout.enemies();
     let main = pack_layout::main_target(&enemies, |_| true);
     // What to show: you, every enemy, and the area, with a metre round.
@@ -183,8 +193,16 @@ pub fn picture(ui: &mut Ui, layout: Layout, area: Option<(&str, f64)>, tough: bo
         painter.line_segment([a, b], Stroke::new(1.0, GRID));
         y += 1.0;
     }
-    let reached: Vec<usize> = match (main, area) {
-        (Some(m), Some((_, r))) => pack_layout::within(&enemies, enemies[m], r),
+    let reached: Vec<usize> = match (main, area, reaches) {
+        (Some(m), Some((_, r)), _) => pack_layout::within(&enemies, enemies[m], r),
+        // By count: the nearest to the main target (itself first), as
+        // `within` orders them, taking every enemy and keeping the first
+        // `n` (a use's average, rounded).
+        (Some(m), None, Some(n)) => {
+            let mut all = pack_layout::within(&enemies, enemies[m], f64::INFINITY);
+            all.truncate(n.round().max(0.0) as usize);
+            all
+        }
         _ => Vec::new(),
     };
     if let (Some(m), Some((_, r))) = (main, area) {
@@ -212,6 +230,11 @@ pub fn picture(ui: &mut Ui, layout: Layout, area: Option<(&str, f64)>, tough: bo
     let note = match area {
         Some((name, r)) => format!(
             "1 m squares · you in blue · {name}: {r:.1} m round the main target (ringed), {} of {} reached",
+            reached.len(),
+            enemies.len()
+        ),
+        None if !reached.is_empty() => format!(
+            "1 m squares · you in blue · the main target ringed · {} of {} reached",
             reached.len(),
             enemies.len()
         ),
