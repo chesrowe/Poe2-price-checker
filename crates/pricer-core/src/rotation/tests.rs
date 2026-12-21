@@ -1853,10 +1853,13 @@ fn a_bite_that_turns_enough_poison_lures_the_serpent() {
         "{}",
         s.pack_dps
     );
-    // Too little poison turned: no serpent.
+    // Too little poison on the target: no serpent. (What counts is all the
+    // poison still to come once the Bite has turned it: the 40 it turns
+    // and the 20 left of the one it turned a cycle before, 60, short of
+    // 100.)
     let mut weak = answers.clone();
     weak[1] = one(StepNumbers {
-        serpent_threshold: Some(50.0),
+        serpent_threshold: Some(100.0),
         ..bite
     });
     let r = simulate_with(&steps, &weak, 2, None, 1, &trig).unwrap();
@@ -2782,5 +2785,187 @@ fn whispers_of_the_damned_shares_the_poison_on_one_linked_enemy() {
     assert!(
         (shared - 0.2 * main_poison).abs() < 0.05 * main_poison,
         "{shared} vs {main_poison}"
+    );
+}
+
+/// Viper's Bite's serpent on a line of enemies `gap` metres apart, each
+/// of its hits killing the enemy it bites (100 life, a hit of 1,000):
+/// enemies killed a second.
+fn serpent_kills_on_a_line(gap: f64) -> RotationResult {
+    let mut serpent = serpent_numbers();
+    serpent.hit = Some(1000.0);
+    serpent.radius = Some(1.8);
+    let steps = [
+        step("A"),
+        Step {
+            necrotic: true,
+            ..step("Viper's Bite")
+        },
+        Step {
+            part: Some(2),
+            targets: 0,
+            ..triggered("Viper's Bite")
+        },
+    ];
+    let answers = [
+        one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 4.0, Some(1.0))])),
+        one(melee(1.0, 0.0, vec![])),
+        one(serpent),
+    ];
+    let trig = [Triggered {
+        step: 2,
+        by: vec!["Viper's Bite".into()],
+        kind: TriggerKind::Serpent {
+            hits: SERPENT_HITS,
+            threshold: false,
+        },
+    }];
+    let line = Layout {
+        // The line preset stands 1.5 m apart at spacing 1.
+        spacing: gap / 1.5,
+        ..Layout::of(Preset::Line)
+    };
+    simulate_all(&steps, &answers, 2, None, None, line, &trig, Some(100.0)).unwrap()
+}
+
+/// "Serpent gains 5% more Area of Effect for each enemy it has killed in
+/// this area, up to 50%" (the gem's Serpent tooltip, Ches 2026-12-21).
+/// Enemies 2.0 m apart are out of its 1.8 m bite at first, inside it
+/// from its 5th kill (1.8 m x sqrt(1.25) = 2.01 m): from then on each
+/// bite kills two, so it kills faster than on a line 2.3 m apart, which
+/// even its 50% more (2.2 m) never reaches. Before the growth both lines
+/// died one enemy a bite, at the same rate.
+#[test]
+fn the_serpents_bite_grows_with_the_enemies_it_kills() {
+    let near = serpent_kills_on_a_line(2.0);
+    let far = serpent_kills_on_a_line(2.3);
+    let (kn, kf) = (
+        near.kills.clone().unwrap().killed_per_second,
+        far.kills.clone().unwrap().killed_per_second,
+    );
+    assert!(kn > kf * 1.2, "near {kn} vs far {kf}");
+    // Out of reach whatever it grows to: one enemy a bite, 2 bites every
+    // 2 s cycle.
+    assert!(close(kf, 1.0), "{kf}");
+    assert!(
+        near.notes.iter().any(|n| n.contains("50% more area")),
+        "{:?}",
+        near.notes
+    );
+}
+
+/// A Viper's Bite right after another, on a target still heavily
+/// Poisoned: the first turned every regular poison Necrotic, so the
+/// second turns nothing, yet in game (Ches, 2026-12-21) it lures the
+/// serpent while the target is still heavily Poisoned. Until then only
+/// the poison a Bite turned counted, and the second Bite of a pair never
+/// brought it.
+#[test]
+fn a_second_bite_in_a_row_lures_the_serpent_while_the_target_is_heavily_poisoned() {
+    let bite = StepNumbers {
+        serpent_threshold: Some(20.0),
+        ..melee(1.0, 0.0, vec![])
+    };
+    let steps = [
+        step("A"),
+        Step {
+            necrotic: true,
+            ..step("Viper's Bite")
+        },
+        Step {
+            necrotic: true,
+            ..step("Viper's Bite")
+        },
+        Step {
+            part: Some(2),
+            targets: 0,
+            ..triggered("Viper's Bite")
+        },
+    ];
+    // A's poison: 10 a second for 8 s, so plenty is left at the second Bite.
+    let answers = [
+        one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 8.0, Some(1.0))])),
+        one(bite.clone()),
+        one(bite),
+        one(serpent_numbers()),
+    ];
+    let trig = [Triggered {
+        step: 3,
+        by: vec!["Viper's Bite".into()],
+        kind: TriggerKind::Serpent {
+            hits: SERPENT_HITS,
+            threshold: true,
+        },
+    }];
+    let r = simulate_with(&steps, &answers, 3, None, 1, &trig).unwrap();
+    let serpent = r
+        .steps
+        .iter()
+        .find(|s| s.label.contains("serpent"))
+        .expect("the serpent is played");
+    // Both Bites lure it: 2 hits each, every 3 s cycle.
+    assert!(
+        close(serpent.uses_per_cycle, 4.0),
+        "{}",
+        serpent.uses_per_cycle
+    );
+}
+
+/// A Viper's Bite whose own hit kills the poisoned enemy it stabs still
+/// lures the serpent (the stab is what lures it), which bites the rest
+/// of the pack. Found measuring Ches's build (2026-12-21): with the
+/// serpent's lure read after the deaths, a loose pack of fast-dying
+/// enemies lost nearly every serpent.
+#[test]
+fn a_bite_that_kills_its_target_still_lures_the_serpent() {
+    let mut serpent = serpent_numbers();
+    serpent.radius = Some(10.0);
+    let steps = [
+        step("A"),
+        Step {
+            necrotic: true,
+            ..step("Viper's Bite")
+        },
+        Step {
+            part: Some(2),
+            targets: 0,
+            ..triggered("Viper's Bite")
+        },
+    ];
+    // A poisons (no hit); the Bite's hit (1,000) kills an enemy of 1,000,
+    // whom nothing else comes near killing.
+    let answers = [
+        one(numbers(1.0, 0.0, vec![poison(1.0, 10.0, 4.0, Some(1.0))])),
+        one(melee(1.0, 1000.0, vec![])),
+        one(serpent),
+    ];
+    let trig = [Triggered {
+        step: 2,
+        by: vec!["Viper's Bite".into()],
+        kind: TriggerKind::Serpent {
+            hits: SERPENT_HITS,
+            threshold: false,
+        },
+    }];
+    let r = simulate_all(
+        &steps,
+        &answers,
+        2,
+        None,
+        None,
+        Layout::of(Preset::LoosePack),
+        &trig,
+        Some(1000.0),
+    )
+    .unwrap();
+    let serpent = r
+        .steps
+        .iter()
+        .find(|s| s.label.contains("serpent"))
+        .expect("the serpent comes though the Bite killed its target");
+    assert!(
+        close(serpent.uses_per_cycle, 2.0),
+        "{}",
+        serpent.uses_per_cycle
     );
 }

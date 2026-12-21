@@ -224,15 +224,19 @@ pub enum TriggerKind {
     /// in once every use time, for `seconds` (Cloud of Vipers: vipers
     /// bite in Pestilent Volley's gas cloud, which lasts 8 s).
     InCloud { seconds: f64 },
-    /// A use of `by` that turns enough poison Necrotic on the target lures
-    /// a serpent, which hits `hits` times (Viper's Bite: "Inflicting
-    /// Necrotic Poison with total predicted damage of at least 10% of
-    /// target's Ailment Threshold lures a serpent"; "The serpent deals
+    /// A use of `by` (one that turns poison Necrotic) on a heavily Poisoned
+    /// target lures a serpent, which hits `hits` times (Viper's Bite:
+    /// "Targets that are heavily Poisoned are highlighted, and stabbing one
+    /// of these targets will lure a massive serpent"; its tooltip:
+    /// "Predicted Poison damage to lure serpent: 10% Ailment Threshold":
+    /// all the poison on the target counts, Necrotic too, Ches
+    /// 2026-12-21); "The serpent deals
     /// damage when it emerges and again when its jaws slam shut"). The
     /// triggered step is `by`'s own skill at its serpent part
     /// ([`SERPENT_PARTS`]), reaching [`Rotation::serpent_targets`].
     /// `threshold`: the Ailment Threshold counts
-    /// ([`Rotation::serpent_threshold`]); otherwise any poison turned lures it.
+    /// ([`Rotation::serpent_threshold`]); otherwise any poison on the
+    /// target lures it.
     Serpent { hits: u32, threshold: bool },
     /// An enemy that dies with Plague on it explodes (Bursting Plague's
     /// Plague Burst: "Triggered when an enemy Poisoned by a supported
@@ -259,8 +263,8 @@ impl TriggerKind {
                 format!("triggered in {by}'s gas cloud, {seconds} s")
             }
             TriggerKind::Serpent { hits, threshold } => {
-                let enough = if *threshold { "enough " } else { "" };
-                format!("its serpent, lured when {by} turns {enough}poison Necrotic: {hits} hits")
+                let how = if *threshold { "heavily " } else { "" };
+                format!("its serpent, lured when {by} stabs a {how}Poisoned target: {hits} hits")
             }
             TriggerKind::OnDeath => {
                 format!("when an enemy dies with the Plague {by}'s poisons built up")
