@@ -1398,9 +1398,13 @@ held back again a minute later. It runs as its own program in the background, be
 priority, pauses while the game is in front, and goes on from where it
 was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best
-ten builds found (each against the optimizer's own answer, with "Put in
-plan" to try it and "Show on tree"; the search goes on meanwhile), and
-the tally of each find that beat the best before it. It follows the
+ten builds found (each against the optimizer's own answer, laid out on
+the game's inventory as the "Optimize build" results are: the slots a
+find changes lit green, hover one to compare with what you wear; its
+gems, passives and runes folded beside it, repeats counted once; with
+"Put in plan" to try it and "Show on tree"; the search goes on
+meanwhile), and the tally of each find that beat the best before it
+(hover a line for its items). It follows the
 character as it's played: when the build changes (a level, passives,
 sockets or gear, from the app's import or a save) and stays so for 10
 minutes, the search moves to it by itself, runs the optimizer's own
@@ -1477,11 +1481,22 @@ Pool, PoB's default weights). Hover a listing for the change in each
 stat, PoB's own comparison lines and the item. "Sort by" orders them by
 most gain, gain for the price, cheapest, or the search's own weight;
 "Search weights..." changes what counts (any of PoB's stats, 0 to 1,
-kept as `trader_weights`; "Add a stat" has a search box), whether your
+kept as `trader_weights`; "Add a stat" has a search box; "Skill rotation
+DPS" is offered when your build keeps a skill rotation: the one picked
+beside it (the Skill rotation window's at first) is played out for every
+mod PoB weighs and
+every listing it scores, so a search can look for what raises the damage
+of the skills you actually use in turn, which is slower than PoB's own
+stats; a rotation whose enemies die measures clear speed, so once a hit
+kills, more damage adds nothing and its searches weigh mostly speed), whether your
 item's runes and anoint are put on each listing before it's scored (PoB's
 default), corruption mods, mirrored items and the most to pay. "Highest
 level" starts at your character's level in the build (change it, or
-empty it for any). "Must have..." adds mods every search must have, each
+empty it for any). A build with more than one weapon set gets "Weapon
+set I / II": the rows show that set's weapons, and every search and score
+is worked out with that set in use (its own skill when the main one isn't
+used in it), as PoB's Items tab's I / II buttons would; picking another
+set clears what was found. "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
 every slot's results. "Open" by the picked listing shows that listing
@@ -1502,7 +1517,9 @@ own Trader's do (nothing else is sent signed in). A sign-in made before
 the Trader came can't trade: sign out and in again once. Needs Path of
 Building installed, a saved build and that sign-in. `poe2-pricer trader` does the same from the command line
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
-it finds, scored).
+it finds, scored; `--weights "RotationDPS:1"` weighs by other stats than
+the config's; `--weapon-set 2` works in weapon set II; `--rotation Bossing` picks the
+rotation).
 
 ### Campaign tracker and the game's log
 

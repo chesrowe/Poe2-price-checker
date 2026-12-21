@@ -278,7 +278,13 @@ fn paint_slot(ui: &Ui, slot: &Slot, moves: &[Move], rect: Rect, hovered: bool, f
     };
     paint_art(ui, item, rect.shrink(2.0));
     paint_sockets(ui, item, rect);
-    if let Some(m) = slot.move_at.and_then(|at| moves.get(at)) {
+    // A move with no gain written (the long search's finds clear them:
+    // see optimizer_long::find_row) has no badge.
+    if let Some(m) = slot
+        .move_at
+        .and_then(|at| moves.get(at))
+        .filter(|m| !m.gain.is_empty())
+    {
         let colour = if m.gain.starts_with('-') { BAD } else { RISING };
         let galley =
             painter.layout_no_wrap(m.gain.clone(), egui::FontId::proportional(10.0), colour);
@@ -491,8 +497,10 @@ pub fn compare(
         );
     }
     ui.add_space(4.0);
-    let colour = if m.gain.starts_with('-') { BAD } else { RISING };
-    ui.label(RichText::new(format!("The search puts it on: {}", m.gain)).color(colour));
+    if !m.gain.is_empty() {
+        let colour = if m.gain.starts_with('-') { BAD } else { RISING };
+        ui.label(RichText::new(format!("The search puts it on: {}", m.gain)).color(colour));
+    }
     // A bought rare's price is its listing's asking price; a unique's,
     // poe.ninja's.
     if let Some(asking) = m.listing.as_ref().and_then(|b| b.asking()) {

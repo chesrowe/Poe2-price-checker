@@ -3180,4 +3180,66 @@ fn a_steps_summary_names_what_is_set() {
     let mut bite = Step::new("Viper's Bite");
     bite.necrotic = true;
     assert_eq!(bite.summary(1), "Turns poison Necrotic");
+
+// Shroud's cooldown resets on a kill out of Stealth (Ches asked
+// 2026-12-21). The gem (1.0, poe2db): "Killing an enemy resets this
+// Skill's Cooldown if it has no uses available and you are not in
+// Stealth"; 1.0.0C fixed Shroud's own damage resetting it.
+
+/// Shroud (1 s, 10 s cooldown, hitting for `shroud_hit`), then step A
+/// (1 s, hitting for `a_hit`, keeping Stealth or not): no filler, so a
+/// cycle lasts until Shroud is back, one enemy of 50 life at a time.
+fn shroud_cycle(shroud_hit: f64, a_hit: f64, a_keeps_stealth: bool) -> RotationResult {
+    let shroud = Step {
+        poisoned: Poisoned::No,
+        ..Step::new("Shroud")
+    };
+    let mut sn = numbers(1.0, shroud_hit, vec![]);
+    sn.cooldown = Some(10.0);
+    let a = step("A");
+    let mut an = numbers(1.0, a_hit, vec![]);
+    an.keeps_stealth = a_keeps_stealth;
+    simulate_all(
+        &[shroud, a],
+        &[one(sn), one(an)],
+        2,
+        None,
+        None,
+        Layout::from_pack(1),
+        &[],
+        Some(50.0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_kill_out_of_stealth_resets_shroud() {
+    // Shroud at 0, A's attack at 1 ends Stealth and kills: Shroud is
+    // back at once, so a cycle is the two uses, 2 s, not 10.
+    let r = shroud_cycle(0.0, 100.0, false);
+    assert!(
+        close(r.cycle_seconds, 2.0),
+        "{} {:?}",
+        r.cycle_seconds,
+        r.notes
+    );
+    assert!(
+        r.notes.iter().any(|n| n.contains("reset Shroud")),
+        "{:?}",
+        r.notes
+    );
+}
+
+#[test]
+fn shroud_isnt_reset_by_its_own_kill_or_one_in_stealth() {
+    // Shroud's own hit kills (1.0.0C: it can't reset itself).
+    let own = shroud_cycle(100.0, 0.0, false);
+    assert!(close(own.cycle_seconds, 10.0), "{}", own.cycle_seconds);
+    // A kill by a use that keeps Stealth (a trap): still in Stealth.
+    let hidden = shroud_cycle(0.0, 100.0, true);
+    assert!(
+        close(hidden.cycle_seconds, 10.0),
+        "{}",
+        hidden.cycle_seconds
+    );
 }
