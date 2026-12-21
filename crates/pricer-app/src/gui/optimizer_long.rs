@@ -562,15 +562,35 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
     let slots = pricer_core::inventory::slots(o.gear.as_ref(), &find.moves);
     let shows_items = slots.iter().any(|s| s.move_at.is_some());
     let priced = o.priced_ok().cloned();
-    // Side by side when there's room for the inventory and a readable
-    // column of changes; else one under the other (a narrow window).
+    // Without the moves' own gains: a move's gain is what it added at
+    // the moment the search made it, on top of the changes before it,
+    // and a find's moves were polished in another order than the
+    // inventory lays them out. On the slots they read as each item's
+    // share of the find's "+41.9%" and didn't add up to it (+129.5% on a
+    // weapon, -7.1% in red on a helmet the find picked: seen on Ches's
+    // build, 2026-12-21), so here the find's total says it alone.
+    let moves: Vec<pricer_core::optimize::Move> = find
+        .moves
+        .iter()
+        .cloned()
+        .map(|mut m| {
+            m.gain.clear();
+            m
+        })
+        .collect();
+    // Side by side whenever a smaller inventory and a readable column of
+    // changes both fit: stacked, the inventory took the whole width of
+    // the window (about 700 points on Ches's PC) and each find became a
+    // block a screen tall. Narrower than that, one under the other.
     let (panel_w, _) = pricer_core::inventory::size();
-    let inv_w = panel_w * super::super::inventory::SCALE;
-    let side_by_side = shows_items && ui.available_width() >= inv_w + 320.0;
-    if side_by_side {
+    let full_w = panel_w * super::super::inventory::SCALE;
+    let room = ui.available_width();
+    let inv_w = (room - CHANGES_W).min(full_w);
+    if shows_items && inv_w >= MIN_INVENTORY_W {
         ui.horizontal_top(|ui| {
             ui.allocate_ui(egui::vec2(inv_w, 0.0), |ui| {
-                super::super::inventory::show(ui, &slots, &find.moves, priced.as_ref());
+                ui.set_width(inv_w);
+                super::super::inventory::show(ui, &slots, &moves, priced.as_ref());
             });
             ui.add_space(12.0);
             ui.vertical(|ui| find_changes(ui, find, &slots, at));
@@ -578,12 +598,19 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
     } else {
         if shows_items {
             ui.vertical_centered(|ui| {
-                super::super::inventory::show(ui, &slots, &find.moves, priced.as_ref());
+                super::super::inventory::show(ui, &slots, &moves, priced.as_ref());
             });
         }
         find_changes(ui, find, &slots, at);
     }
 }
+
+/// The room a find's changes are given beside its inventory (a column of
+/// short lines: "Allocate Shatter Palm", "Refund Ambush Damage ×4").
+const CHANGES_W: f32 = 280.0;
+/// The smallest the inventory is drawn beside the changes: below this its
+/// item pictures get too small to tell apart, and it goes above them.
+const MIN_INVENTORY_W: f32 = 300.0;
 
 /// A find's changes in words, beside its inventory: the items the
 /// inventory can't show (jewels, slots the build hasn't got), then the
@@ -631,6 +658,9 @@ fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot]
         .small(),
     )
     .id_salt(("long-find", at, find.found_at))
+    // Open: the gems and passives are half of what a find is, and folded
+    // they were missed (seen on the PC, 2026-12-21).
+    .default_open(true)
     .show(ui, |ui| {
         for line in lines {
             ui.label(RichText::new(line).small().color(MUTED));
