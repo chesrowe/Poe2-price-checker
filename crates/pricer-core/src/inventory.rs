@@ -239,6 +239,38 @@ pub fn slots(gear: Option<&ItemsInfo>, moves: &[Move]) -> Vec<Slot> {
     out
 }
 
+/// The item changes of `moves` that `slots` (as [`slots`] laid them out
+/// for the same moves) doesn't show, by their place in `moves`: a jewel
+/// (its sockets are on the tree, not in the inventory), or an item for a
+/// slot the build's inventory hasn't got. The long search's finds list
+/// these in words under their inventory (Ches, 2026-12-21, asked for the
+/// optimizer's inventory on each find), so nothing a find buys goes
+/// unseen. A move whose slot is laid out but which a later move in the
+/// same slot replaced isn't listed: the slot shows what the find ends
+/// up wearing, and the replaced item is never worn.
+pub fn not_laid_out(slots: &[Slot], moves: &[Move]) -> Vec<usize> {
+    moves
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| matches!(m.kind.as_str(), "item" | "rare" | "jewel" | "flask"))
+        .filter(|(at, m)| {
+            if slots.iter().any(|s| s.move_at == Some(*at)) {
+                return false;
+            }
+            let slot = match &m.change {
+                Change::AddItem {
+                    slot: Some(slot), ..
+                }
+                | Change::Equip { slot, .. } => Some(slot.as_str()),
+                _ => None,
+            };
+            // Replaced by a later move in a slot that's shown: not listed.
+            !slot.is_some_and(|slot| slots.iter().any(|s| s.place.slot == slot))
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
 /// The item a change puts on (added, worn, or one of the build's
 /// rewritten), as the inventory shows it; `None` for any other change.
 /// The optimizer's change list draws its rows' item pictures from it,
@@ -419,6 +451,24 @@ mod tests {
             tip: Vec::new(),
             item_text: None,
         }
+    }
+
+    #[test]
+    fn a_finds_items_the_inventory_doesnt_show_are_listed() {
+        // A jewel (no inventory slot), a ring later replaced by another
+        // in the same slot, and a ring that stays.
+        let mut jewel = add_unique("Grand Spectrum, Ruby", "Jewel 1");
+        jewel.kind = "jewel".into();
+        let moves = vec![
+            add_unique("Andvarius, Gold Ring", "Ring 1"),
+            jewel,
+            add_unique("Blackflame, Amethyst Ring", "Ring 1"),
+        ];
+        let slots = slots(None, &moves);
+        // Ring 1 shows the later ring; the jewel is the one left over.
+        let ring = slots.iter().find(|s| s.place.slot == "Ring 1").unwrap();
+        assert_eq!(ring.move_at, Some(2));
+        assert_eq!(not_laid_out(&slots, &moves), vec![1]);
     }
 
     #[test]

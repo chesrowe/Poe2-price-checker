@@ -108,6 +108,16 @@ impl LongPage {
                 "seed": s.seed.as_ref().map(|f| f.score),
                 "top": s.top.len(),
                 "tally": s.tally.len(),
+                // The slots the best find lights on its inventory (laid
+                // out without the build's gear: the slots its items go
+                // in), for the harness to see the inventory is there.
+                "top_slots": s.top.first().map(|f| {
+                    pricer_core::inventory::slots(None, &f.moves)
+                        .iter()
+                        .filter(|x| x.move_at.is_some())
+                        .map(|x| x.place.slot)
+                        .collect::<Vec<_>>()
+                }),
                 "doing": s.workers.values().map(|w| w.doing().to_owned()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "problem": self.problem,
@@ -396,11 +406,17 @@ fn search_card(
             egui::CollapsingHeader::new(format!("Each new best ({})", state.tally.len()))
                 .id_salt(("long-tally", file))
                 .show(ui, |ui| {
+                    // One short line per new best (when, how good, how it
+                    // was found); its items on hover. They were written out
+                    // on the line, which made the list a wall of item
+                    // names (Ches, 2026-12-21: keep screens simple to read
+                    // without losing anything). The best ones are laid
+                    // out on their inventories above.
                     for t in state.tally.iter().rev() {
                         let text = match &t.note {
                             Some(note) => format!("{} · {note}", ago(t.at, now)),
                             None => format!(
-                                "{} · {}{} · {}{}",
+                                "{} · {}{} · {}",
                                 ago(t.at, now),
                                 pricer_core::pob::thousands(t.score),
                                 state
@@ -408,14 +424,12 @@ fn search_card(
                                     .map(|g| format!(" ({g})"))
                                     .unwrap_or_default(),
                                 stage_label(&t.stage),
-                                if t.items.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(": {}", t.items.join(", "))
-                                }
                             ),
                         };
-                        ui.label(RichText::new(text).small());
+                        let line = ui.label(RichText::new(text).small());
+                        if !t.items.is_empty() {
+                            line.on_hover_text(t.items.join("\n"));
+                        }
                     }
                 });
         }
@@ -537,25 +551,130 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
             });
         }
     });
-    let items = find.items();
-    if !items.is_empty() {
-        ui.label(RichText::new(items.join(" · ")).small());
+    // The find laid out as the optimizer's own results are: the game's
+    // inventory with what the find wears lit green (hover a slot to
+    // compare with what's worn now), beside the rest of its changes.
+    // Ches (2026-12-21): a line of item names per find was "kind of hard
+    // to read"; he asked for "the same inventory view as in the normal
+    // optimizer" on each result. What's worn is the build as it is now
+    // (o.gear): the slots a find leaves alone show today's items, and a
+    // find of an older build is marked as such above.
+    let slots = pricer_core::inventory::slots(o.gear.as_ref(), &find.moves);
+    let shows_items = slots.iter().any(|s| s.move_at.is_some());
+    let priced = o.priced_ok().cloned();
+    // Side by side when there's room for the inventory and a readable
+    // column of changes; else one under the other (a narrow window).
+    let (panel_w, _) = pricer_core::inventory::size();
+    let inv_w = panel_w * super::super::inventory::SCALE;
+    let side_by_side = shows_items && ui.available_width() >= inv_w + 320.0;
+    if side_by_side {
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui(egui::vec2(inv_w, 0.0), |ui| {
+                super::super::inventory::show(ui, &slots, &find.moves, priced.as_ref());
+            });
+            ui.add_space(12.0);
+            ui.vertical(|ui| find_changes(ui, find, &slots, at));
+        });
+    } else {
+        if shows_items {
+            ui.vertical_centered(|ui| {
+                super::super::inventory::show(ui, &slots, &find.moves, priced.as_ref());
+            });
+        }
+        find_changes(ui, find, &slots, at);
     }
-    // The rest of its changes, folded (gems, passives, runes).
-    let others: Vec<&pricer_core::optimize::Move> = find
+}
+
+/// A find's changes in words, beside its inventory: the items the
+/// inventory can't show (jewels, slots the build hasn't got), then the
+/// rest (gems, passives, runes), folded, with repeats counted once
+/// ("Refund Ambush Damage ×4", as the screenshot Ches sent listed the same
+/// line four times: Ches's rule, 2026-12-21, every screen as simple to
+/// read as it can be without losing anything).
+fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot], at: usize) {
+    let shows_items = slots.iter().any(|s| s.move_at.is_some());
+    let left_over: Vec<&str> = pricer_core::inventory::not_laid_out(slots, &find.moves)
+        .into_iter()
+        .map(|i| find.moves[i].text.as_str())
+        .collect();
+    if !left_over.is_empty() {
+        let lead = if shows_items { "Also: " } else { "" };
+        ui.label(RichText::new(format!("{lead}{}", left_over.join(" · "))).small());
+    }
+    let others: Vec<&str> = find
         .moves
         .iter()
         .filter(|m| !matches!(m.kind.as_str(), "item" | "rare" | "jewel" | "flask"))
+        .map(|m| m.text.as_str())
         .collect();
-    if !others.is_empty() {
-        egui::CollapsingHeader::new(
-            RichText::new(format!("{} other changes", others.len())).small(),
-        )
-        .id_salt(("long-find", at, find.found_at))
-        .show(ui, |ui| {
-            for m in others {
-                ui.label(RichText::new(&m.text).small().color(MUTED));
+    if others.is_empty() {
+        if !shows_items && left_over.is_empty() {
+            ui.label(
+                RichText::new("No changes: the build as it is.")
+                    .small()
+                    .color(MUTED),
+            );
+        }
+        return;
+    }
+    let lines = counted(&others);
+    egui::CollapsingHeader::new(
+        RichText::new(format!(
+            "{} other {}",
+            others.len(),
+            if others.len() == 1 {
+                "change"
+            } else {
+                "changes"
             }
-        });
+        ))
+        .small(),
+    )
+    .id_salt(("long-find", at, find.found_at))
+    .show(ui, |ui| {
+        for line in lines {
+            ui.label(RichText::new(line).small().color(MUTED));
+        }
+    });
+}
+
+/// Lines in their first order, each said once, a repeat counted
+/// (`Refund Ambush Damage ×4`): the driver writes one move per passive,
+/// and several passives of a build share a name.
+fn counted(lines: &[&str]) -> Vec<String> {
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    for line in lines {
+        match seen.iter_mut().find(|(l, _)| l == line) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((line, 1)),
+        }
+    }
+    seen.into_iter()
+        .map(|(l, n)| {
+            if n > 1 {
+                format!("{l} ×{n}")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_changes_are_said_once_with_a_count() {
+        let lines = [
+            "Refund Ambush Damage",
+            "Allocate Shatter Palm",
+            "Refund Ambush Damage",
+            "Refund Ambush Damage",
+        ];
+        assert_eq!(
+            counted(&lines),
+            ["Refund Ambush Damage ×3", "Allocate Shatter Palm"]
+        );
     }
 }
