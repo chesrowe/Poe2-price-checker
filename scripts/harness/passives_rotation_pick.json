@@ -1,0 +1,146 @@
+{
+  "about": "Next passives picks which skill rotation it ranks by (Ches, 2026-12-21: it only followed the Skill rotation window's pick, and said \"the rotation deals no damage\" for a rotation whose enemies die). Two rotations on the fixture build: the first with Enemies die (PoB's monster life, none typed), the second picked in the Skill rotation window. Next passives starts on the second, the picker beside Rank by switches to the first without picking it in the Skill rotation window, and the first is worked out (it used to fail).",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "rotation",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Add a step..."
+    },
+    {
+      "wait_for": "High Velocity Rounds"
+    },
+    {
+      "click": {
+        "label": "High Velocity Rounds",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Enemies die"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/kills",
+        "equals": true
+      }
+    },
+    {
+      "click": "New rotation"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Add a step..."
+    },
+    {
+      "wait_for": "Fragmentation Rounds"
+    },
+    {
+      "click": {
+        "label": "Fragmentation Rounds",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/name",
+        "equals": "Rotation 2"
+      }
+    },
+    "passives",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Damage and defence"
+    },
+    {
+      "click": {
+        "label": "Skill rotation DPS",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "% rotation"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/rotation_name",
+        "equals": "Rotation 2"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/rotations/1",
+        "equals": "Rotation"
+      }
+    },
+    {
+      "tree": "passives-rotation-pick-tree.txt"
+    },
+    {
+      "click": {
+        "label": "Rotation 2",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Rotation",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "wait_for": "% rotation"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/rotation_name",
+        "equals": "Rotation"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/rotation_base",
+        "exists": true
+      }
+    },
+    {
+      "shot": "passives-rotation-pick.png"
+    },
+    "rotation",
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/name",
+        "equals": "Rotation 2"
+      }
+    }
+  ]
+}

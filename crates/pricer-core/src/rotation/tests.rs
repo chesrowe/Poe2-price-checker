@@ -640,6 +640,36 @@ fn one_regular_poison_blocks_a_second() {
     assert!(close(r.dps, 10.0), "{}", r.dps);
 }
 
+/// The Next passives window asks for a rotation by name, without
+/// changing which one the Skill rotation window has picked: a name the
+/// build doesn't have (renamed, removed) falls back to the picked one.
+#[test]
+fn a_rotation_is_found_by_name_without_picking_it() {
+    let mut kept = Kept::default();
+    let key = "b";
+    let mut boss = Rotation {
+        name: "Bossing".into(),
+        steps: vec![Step::new("Shroud")],
+        ..Rotation::default()
+    };
+    kept.set_picked(key, &boss);
+    kept.add(key);
+    boss.name = "Mapping".into();
+    boss.steps = vec![Step::new("Viper Strike")];
+    kept.set_picked(key, &boss);
+    assert_eq!(kept.names(key), vec!["Mapping", "Bossing"]);
+    let shown = |name| kept.named(key, name).map(Rotation::shown_name);
+    assert_eq!(shown(Some("Bossing")).as_deref(), Some("Bossing"));
+    assert_eq!(shown(Some("Mapping")).as_deref(), Some("Mapping"));
+    // None, blank or a name gone: the picked one.
+    assert_eq!(shown(None).as_deref(), Some("Mapping"));
+    assert_eq!(shown(Some("  ")).as_deref(), Some("Mapping"));
+    assert_eq!(shown(Some("Gone")).as_deref(), Some("Mapping"));
+    // Nothing was picked by asking.
+    assert_eq!(kept.names(key), vec!["Mapping", "Bossing"]);
+    assert!(kept.named("other build", Some("Bossing")).is_none());
+}
+
 #[test]
 fn auto_poisoned_picks_the_poisoned_numbers() {
     let a = numbers(1.0, 0.0, vec![poison(1.0, 10.0, 5.0, Some(1.0))]);

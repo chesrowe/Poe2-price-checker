@@ -3741,6 +3741,11 @@ impl App {
                 c.passives_rank = rank.clone();
             });
         }
+        if let Some(name) = self.pob_tree.take_keep_rotation() {
+            self.change_config("the skill rotation Next passives ranks by", |c| {
+                c.passives_rotation = name.clone();
+            });
+        }
         for ask in self.pob_tree.take_edits() {
             if self.ask_plan(tree::TREE, ask) {
                 self.pob_tree.editing += 1;

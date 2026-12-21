@@ -670,17 +670,28 @@ impl Calc {
             .write_all(line.as_bytes())
             .and_then(|()| self.stdin.flush())
             .context("the helper isn't listening")?;
+        // Why the build's own rotation (the first numbers the helper asks
+        // for: driver.lua works the build out as it is before any passive)
+        // came to nothing. The helper only hears 0 and says "the rotation
+        // deals no damage", which told Ches nothing (2026-12-21); the
+        // simulation's own reason is put in its place below.
+        let mut base_problem: Option<String> = None;
+        let mut asked_base = false;
         let v = loop {
             let v = self.answer(PASSIVES_TIMEOUT)?;
             // A passive's rotation numbers (driver.lua make_rotation_dps):
             // the helper waits for one line back, 0 when they don't read.
             if v["rotation_numbers"].as_bool() == Some(true) {
-                let dps = match &rotating {
+                let worked = match &rotating {
                     Some((rotation, played, steps)) => {
                         rotation_dps(rotation, played, steps, &v["steps"])
                     }
-                    None => 0.0,
+                    None => Err("no rotation was sent".to_owned()),
                 };
+                if !std::mem::replace(&mut asked_base, true) {
+                    base_problem = worked.as_ref().err().cloned();
+                }
+                let dps = worked.unwrap_or(0.0);
                 let mut back = json!({ "dps": dps }).to_string();
                 back.push('\n');
                 self.stdin
@@ -694,6 +705,11 @@ impl Calc {
         let mut info: PassivesInfo = serde_json::from_value(v).context("PoB's passives answer")?;
         if info.rotation_problem.is_none() {
             info.rotation_problem = problem;
+        }
+        if info.rotation_problem.as_deref() == Some(NO_ROTATION_DAMAGE)
+            && let Some(why) = base_problem
+        {
+            info.rotation_problem = Some(why);
         }
         Ok(info)
     }
@@ -1297,7 +1313,9 @@ impl Calc {
             if v["rotation_numbers"].as_bool() == Some(true) {
                 let dps = match &rotating {
                     Some((rotation, played, steps)) => {
-                        rotation_dps(rotation, played, steps, &v["steps"])
+                        // A try that can't be played out counts as no
+                        // damage: the search just moves on.
+                        rotation_dps(rotation, played, steps, &v["steps"]).unwrap_or(0.0)
                     }
                     None => 0.0,
                 };
@@ -1838,24 +1856,51 @@ fn run_trader(
         TraderAsk::Passives {
             depth,
             rotation,
+            rotation_name,
             small,
         } => {
-            // Ranked by the skill rotation: the build's kept one (the Skill
-            // rotation window's), as the support gems list reads it.
+            // Ranked by the skill rotation: the one of the build's kept
+            // rotations picked beside Rank by (`rotation_name`), else the
+            // Skill rotation window's picked one. Asking by name picks
+            // nothing in the Skill rotation window: the two windows can
+            // look at different rotations (mapping, bossing).
             let kept = rotation
                 .then(|| crate::rotation::read_kept(&crate::rotation::store(job.cache_dir())));
+            let key = crate::rotation::build_key(&job.build);
             let picked = kept
                 .as_ref()
-                .and_then(|k| k.builds.get(&crate::rotation::build_key(&job.build)))
+                .and_then(|k| k.named(&key, rotation_name.as_deref()))
                 .map(|r| (r, *small));
             let mut answer = c.passives_with(*depth, main, picked);
             if let Ok(info) = answer.as_mut()
                 && *rotation
-                && picked.is_none()
-                && info.rotation_problem.is_none()
             {
-                info.rotation_problem =
-                    Some("no skill rotation is kept for this build: make one in the Skill rotation window".into());
+                // The picker's choices, and which one these numbers are.
+                if let Some(kept) = kept.as_ref().filter(|k| k.builds.contains_key(&key)) {
+                    info.rotations = kept.names(&key);
+                }
+                info.rotation_name = picked.map(|(r, _)| r.shown_name());
+                if info.rotation_problem.is_none() {
+                    match picked {
+                        None => {
+                            info.rotation_problem = Some(
+                                "no skill rotation is kept for this build: make one in the Skill rotation window"
+                                    .into(),
+                            );
+                        }
+                        // Before, a picked rotation with no steps (a new
+                        // one, or the window's pick moved to an empty one)
+                        // was never worked out and the list said it was
+                        // "working out" for ever.
+                        Some((r, _)) if r.steps.is_empty() => {
+                            info.rotation_problem = Some(format!(
+                                "the rotation \"{}\" has no steps: add some in the Skill rotation window",
+                                r.shown_name()
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
             }
             answer.map(TraderAnswer::Passives)
         }
@@ -1988,19 +2033,27 @@ fn rotation_dps(
     played: &pricer_core::rotation::Played,
     steps: &[pricer_core::rotation::StepAsk],
     answers: &Value,
-) -> f64 {
+) -> Result<f64, String> {
     use pricer_core::rotation::{StepAnswer, learn, simulate_rotation};
-    let Ok(answers) = serde_json::from_value::<Vec<StepAnswer>>(answers.clone()) else {
-        return 0.0;
-    };
+    let answers = serde_json::from_value::<Vec<StepAnswer>>(answers.clone())
+        .map_err(|e| format!("Path of Building's rotation numbers couldn't be read: {e}"))?;
     let mut known = Vec::new();
     learn(&mut known, steps, answers);
-    match simulate_rotation(rotation, played, &known) {
-        Ok(r) if rotation.pack() > 1 => r.pack_dps,
-        Ok(r) => r.dps,
-        Err(_) => 0.0,
-    }
+    // Played out, it is an error rather than a 0 (the passive's numbers
+    // still go back to the helper as 0): the caller keeps the build's own
+    // rotation's reason to show instead of "deals no damage".
+    simulate_rotation(rotation, played, &known).map(|r| {
+        if rotation.pack() > 1 {
+            r.pack_dps
+        } else {
+            r.dps
+        }
+    })
 }
+
+/// What driver.lua's passives op says when the build's own rotation
+/// worked out to 0 DPS (kept in step with it: the app swaps in the reason).
+const NO_ROTATION_DAMAGE: &str = "the rotation deals no damage";
 
 /// A slot's listings for the optimizer to buy rares from: each found
 /// listing with its price in the request's currency (none: it couldn't be
@@ -2192,6 +2245,10 @@ pub enum TraderAsk {
         /// Each passive's skill rotation DPS too (Rank by "Skill rotation
         /// DPS", or node power by it): slower, one PoB pass per step.
         rotation: bool,
+        /// With `rotation`: which of the build's kept rotations, by name
+        /// (none, or a name it no longer has: the Skill rotation window's
+        /// picked one).
+        rotation_name: Option<String>,
         /// With `rotation`: small passives' too (the list shows them).
         small: bool,
     },
@@ -7753,6 +7810,51 @@ mod tests {
         assert!(small.nodes.iter().all(|n| n.rotation_after.is_some()));
         // The helper is still in step after the passives' asks: another
         // ask answers.
+        assert!(calc.passives(1, None).is_ok());
+    }
+
+    /// (Ches, 2026-12-21) Next passives said "the rotation deals no
+    /// damage" for his "Mapping" rotation, which the Skill rotation window
+    /// works out fine: its enemies die, at PoB's normal monster's life (no
+    /// life given). The passives' quicker path (driver.lua
+    /// make_rotation_dps, the optimizer's too) never sent that life, so
+    /// the play-out failed, its DPS came back as 0, and the reason was
+    /// lost. Now each step's numbers carry PoB's life there too, and the
+    /// list's base is the Skill rotation window's DPS.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_ranks_passives_by_a_rotation_whose_enemies_die() {
+        use pricer_core::rotation::{Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let rotation = Rotation {
+            steps: vec![
+                Step::new("High Velocity Rounds"),
+                Step::new("Fragmentation Rounds"),
+            ],
+            pack: 5,
+            kills: true,
+            ..Rotation::default()
+        };
+        assert!(rotation.life_given().is_none(), "PoB's life, not one given");
+        let base = calc
+            .work_rotation(&b, &rotation, None)
+            .unwrap()
+            .result
+            .unwrap()
+            .pack_dps;
+        assert!(base > 0.0);
+        let info = calc
+            .passives_with(3, None, Some((&rotation, false)))
+            .unwrap();
+        assert_eq!(info.rotation_problem, None);
+        let got = info.rotation_base.unwrap();
+        assert!((got - base).abs() <= 1e-6 * base, "{got} vs {base}");
         assert!(calc.passives(1, None).is_ok());
     }
 

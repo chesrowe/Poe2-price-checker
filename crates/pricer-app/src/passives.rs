@@ -16,6 +16,10 @@ pub struct Request {
     pub depth: u32,
     pub by: RankBy,
     pub small: bool,
+    /// With rotation ranking: which kept rotation, by name (none: the
+    /// Skill rotation window's picked one). Unlike the window, a name the
+    /// build doesn't have is refused here: an agent asked for that one.
+    pub rotation: Option<String>,
     pub top: usize,
     pub json: bool,
 }
@@ -32,14 +36,23 @@ pub fn run(req: Request) -> Result<()> {
     // rotation window's, or `rotation --save`'s).
     let kept = (req.by == RankBy::Rotation)
         .then(|| crate::rotation::read_kept(&crate::rotation::store(&req.cache_dir)));
+    let key = crate::rotation::build_key(&path);
+    if let (Some(kept), Some(name)) = (&kept, &req.rotation)
+        && !kept.names(&key).contains(name)
+    {
+        anyhow::bail!(
+            "this build has no skill rotation named {name:?}; its rotations: {}",
+            kept.names(&key).join(", ")
+        );
+    }
     let rotation = kept
         .as_ref()
-        .and_then(|k| k.builds.get(&crate::rotation::build_key(&path)))
+        .and_then(|k| k.named(&key, req.rotation.as_deref()))
         .map(|r| (r, req.small));
-    if req.by == RankBy::Rotation && rotation.is_none() {
+    if req.by == RankBy::Rotation && rotation.is_none_or(|(r, _)| r.steps.is_empty()) {
         anyhow::bail!(
-            "no skill rotation is kept for this build: make one in the Skill rotation window \
-             (or `rotation --step ... --save`)"
+            "no skill rotation with steps is kept for this build: make one in the Skill rotation \
+             window (or `rotation --step ... --save`)"
         );
     }
     let info = calc.passives_with(req.depth, main, rotation)?;

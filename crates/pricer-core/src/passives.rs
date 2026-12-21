@@ -59,6 +59,17 @@ pub struct PassivesInfo {
     /// notables and keystones only).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rotation_small: bool,
+    /// The build's kept skill rotations' names (the Skill rotation
+    /// window's picked one first), for the Next passives window's own
+    /// rotation picker beside Rank by (Ches, 2026-12-21: it only followed
+    /// the Skill rotation window's pick, with no way to choose there).
+    /// Filled in by the app, not PoB; empty when the rotation wasn't asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rotations: Vec<String>,
+    /// Which of them the numbers were worked out with (the one asked for,
+    /// or the picked one when it's gone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_name: Option<String>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }

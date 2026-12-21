@@ -86,6 +86,17 @@ struct Next {
     /// A new choice of what to rank by, for the app to keep
     /// (`passives_rank`).
     keep_rank: Option<String>,
+    /// Which of the build's skill rotations ranks them (and colours the
+    /// tree by Power "Rotation DPS"), by name; empty: the Skill rotation
+    /// window's picked one. Ches (2026-12-21) found no way to choose it
+    /// here: the list silently followed that window's pick, so a renamed
+    /// or newly added rotation there changed what this ranked by. He
+    /// chose a picker beside Rank by over folding rotations into "PoB's
+    /// numbers for" (that one is the app-wide main skill, which a
+    /// rotation doesn't use: each step has its own skill).
+    rotation: String,
+    /// A new rotation picked, for the app to keep (`passives_rotation`).
+    keep_rotation: Option<String>,
 }
 
 /// What a click in the Next passives list asks.
@@ -197,6 +208,8 @@ impl Tree {
                 depth: passives::DEFAULT_DEPTH,
                 configured: false,
                 keep_rank: None,
+                rotation: String::new(),
+                keep_rotation: None,
             },
             power: Power::Off,
             power_info: None,
@@ -216,7 +229,14 @@ impl Tree {
         self.skill = Some(skill);
         if !std::mem::replace(&mut self.next_list.configured, true) {
             self.next_list.by = RankBy::parse(&config.passives_rank);
+            self.next_list.rotation = config.passives_rotation.trim().to_owned();
         }
+    }
+
+    /// The skill rotation picked beside Rank by, when it was changed: for
+    /// the config.
+    pub fn take_keep_rotation(&mut self) -> Option<String> {
+        self.next_list.keep_rotation.take()
     }
 
     /// What Next passives ranks by, when it was changed: for the config.
@@ -254,6 +274,7 @@ impl Tree {
             self.asking_power = Some(self.ask(TraderAsk::Passives {
                 depth: self.next_list.depth,
                 rotation: self.wants_rotation(),
+                rotation_name: Some(self.next_list.rotation.clone()).filter(|n| !n.is_empty()),
                 small: self.next_list.small,
             }));
         }
@@ -466,6 +487,10 @@ impl Tree {
                 // by it): its DPS now, or why it couldn't be worked out.
                 v["next"]["rotation_base"] = json!(info.rotation_base);
                 v["next"]["rotation_problem"] = json!(info.rotation_problem);
+                // The rotations to pick from beside Rank by, and the one
+                // these numbers are for.
+                v["next"]["rotations"] = json!(info.rotations);
+                v["next"]["rotation_name"] = json!(info.rotation_name);
                 v["next"]["rotation_nodes"] = json!(
                     info.nodes
                         .iter()
@@ -875,6 +900,15 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                  window's), slower to work out",
             );
         want_power = t.power != before && t.power != Power::Off;
+        // Coloured by a rotation's DPS: which one, unless Next passives
+        // shows the same picker beside Rank by (one state, one picker).
+        if t.power == Power::Rotation
+            && !(t.next_list.shown && t.next_list.by == RankBy::Rotation)
+            && let Some(Ok(info)) = t.power_info.as_ref()
+        {
+            let info = info.clone();
+            want_power |= rotation_picker(ui, &mut t.next_list, &info, "pob-tree-power-rotation");
+        }
         // Rotation DPS wanted and not in the numbers yet: asked again.
         if want_power
             && power_lacks(t.power_info.as_ref(), t.power, &t.next_list)
@@ -1481,6 +1515,11 @@ fn next_list(
         if nx.by != before {
             nx.keep_rank = Some(nx.by.word().to_owned());
         }
+        // Ranked by a rotation: which one, right beside it (the numbers
+        // are asked again for it: power_lacks sees the other name).
+        if nx.by == RankBy::Rotation {
+            rotation_picker(ui, nx, info, "pob-tree-next-rotation");
+        }
         ui.label("within");
         let before = nx.depth;
         egui::ComboBox::from_id_salt("pob-tree-next-depth")
@@ -1633,9 +1672,59 @@ fn power_lacks(info: Option<&Result<PassivesInfo, String>>, power: Power, nx: &N
     let Some(Ok(info)) = info else {
         return false;
     };
-    wants_rotation(power, nx)
-        && info.rotation_problem.is_none()
-        && (!info.has_rotation() || (nx.small && !info.rotation_small))
+    if !wants_rotation(power, nx) {
+        return false;
+    }
+    // Another of the build's rotations was picked than the numbers are
+    // for: asked again, even when this one couldn't be worked out (the
+    // other may well be). Only a name the build has: one it doesn't is
+    // answered with the Skill rotation window's pick, so asking again
+    // would never end.
+    let other = !nx.rotation.is_empty()
+        && info.rotations.contains(&nx.rotation)
+        && info.rotation_name.as_deref() != Some(nx.rotation.as_str());
+    other
+        || (info.rotation_problem.is_none()
+            && (!info.has_rotation() || (nx.small && !info.rotation_small)))
+}
+
+/// The build's skill rotations to rank by, picked by name, when it has
+/// more than nothing kept (`info.rotations`, filled in only when the
+/// rotation was asked). Shows the one the numbers are for when none was
+/// picked here (the Skill rotation window's), or the picked one's name
+/// is gone. True when another was picked.
+fn rotation_picker(ui: &mut Ui, nx: &mut Next, info: &PassivesInfo, salt: &str) -> bool {
+    if info.rotations.is_empty() {
+        return false;
+    }
+    let shown = if info.rotations.contains(&nx.rotation) {
+        nx.rotation.clone()
+    } else {
+        info.rotation_name
+            .clone()
+            .unwrap_or_else(|| info.rotations[0].clone())
+    };
+    let before = nx.rotation.clone();
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(&shown)
+        .show_ui(ui, |ui| {
+            for name in &info.rotations {
+                if ui.selectable_label(*name == shown, name).clicked() {
+                    nx.rotation = name.clone();
+                }
+            }
+        })
+        .response
+        .on_hover_text(
+            "Which of your skill rotations (made in the Skill rotation window) the \
+             passives are ranked by. Each step uses its own skill, so \"PoB's numbers \
+             for\" doesn't change it.",
+        );
+    if nx.rotation != before {
+        nx.keep_rotation = Some(nx.rotation.clone());
+        return true;
+    }
+    false
 }
 
 /// Each passive's gain (more than nothing) in what `power` shows.
