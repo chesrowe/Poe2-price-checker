@@ -1356,7 +1356,10 @@ fn goal_card(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
             } else if facts.build.skills.len() < 2
                 && let Some(name) = facts.build.main_name()
             {
-                ui.label(RichText::new(format!("for {name}")).size(16.0));
+                ui.label(RichText::new("for").size(16.0));
+                let size = super::gem_icons::size_for(ui, egui::TextStyle::Heading);
+                super::gem_icons::paint_skill(ui, name, size);
+                ui.label(RichText::new(name).size(16.0));
             }
         });
         if rotation_goal && o.rotation.is_some() {
@@ -1509,14 +1512,32 @@ fn weapon_sets_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                     names.push(&s.name);
                 }
             }
+            let icon = super::gem_icons::size_for(ui, egui::TextStyle::Body);
+            let picked = ws.skill.clone();
             super::dropdown::combo(
                 ui,
                 "optimizer-set2-skill",
                 names.len(),
-                |c| c.selected_text(RichText::new(skill_shown).size(14.0)),
+                |c| {
+                    if picked.is_empty() {
+                        c.selected_text(RichText::new(skill_shown).size(14.0))
+                    } else {
+                        c.selected_text((
+                            super::gem_icons::skill_atom(&picked, icon),
+                            RichText::new(skill_shown).size(14.0),
+                        ))
+                    }
+                },
                 |ui, search| {
                     for name in &names {
-                        search.value(ui, &mut ws.skill, (*name).to_owned(), *name);
+                        let on = ws.skill == *name;
+                        if search
+                            .skill_row(ui, on, name, *name)
+                            .is_some_and(|r| r.picked)
+                            && !on
+                        {
+                            ws.skill = (*name).to_owned();
+                        }
                     }
                 },
             );
@@ -2299,11 +2320,17 @@ fn setup_line(ui: &mut Ui, o: &mut Optimizer, facts: &OptimizeInfo) {
                     ui.set_min_width(words);
                     ui.set_max_width(words);
                     ui.label(RichText::new(goal).strong());
-                    // One label, so the "·" never ends a line alone.
-                    ui.label(format!(
-                        "for {skill} · {}",
-                        ticked.join(", ").to_lowercase()
-                    ));
+                    // One label, so the "·" never ends a line alone; the
+                    // skill's icon before it (none for "the main skill").
+                    let rest = format!("for {skill} · {}", ticked.join(", ").to_lowercase());
+                    match facts.build.main_name() {
+                        Some(name) => {
+                            super::gem_icons::skill_label(ui, name, rest);
+                        }
+                        None => {
+                            ui.label(rest);
+                        }
+                    }
                 },
             );
             if ui
@@ -2613,16 +2640,23 @@ fn headline(ui: &mut Ui, best: &OptimizeInfo) {
                     .iter()
                     .map(|l| l.trim_start_matches("Set 2: "))
                     .collect();
-                let skill = best
-                    .weapon_set2
-                    .as_ref()
-                    .and_then(|w| w.skill.as_deref())
-                    .map(|s| format!(" ({s})"))
-                    .unwrap_or_default();
-                ui.label(
-                    RichText::new(format!("Weapon set 2{skill}: {}", two.join(" · ")))
-                        .color(RISING),
-                );
+                let skill = best.weapon_set2.as_ref().and_then(|w| w.skill.as_deref());
+                match skill {
+                    Some(skill) => {
+                        super::gem_icons::skill_label(
+                            ui,
+                            skill,
+                            RichText::new(format!("Weapon set 2 ({skill}): {}", two.join(" · ")))
+                                .color(RISING),
+                        );
+                    }
+                    None => {
+                        ui.label(
+                            RichText::new(format!("Weapon set 2: {}", two.join(" · ")))
+                                .color(RISING),
+                        );
+                    }
+                }
             }
         }
         None => {

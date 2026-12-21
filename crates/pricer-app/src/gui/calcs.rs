@@ -316,7 +316,14 @@ fn section(
                     !sub.collapsed,
                 )
                 .show_header(ui, |ui| {
-                    ui.label(RichText::new(format!("{}:", sub.label)).strong());
+                    // A debuff's box ("Poison", "Bleed", "Shock") gets its
+                    // symbol; the rows inside don't, so the box isn't a
+                    // column of the same picture.
+                    super::gem_icons::debuff_label(
+                        ui,
+                        RichText::new(format!("{}:", sub.label)).strong(),
+                        egui::TextStyle::Body,
+                    );
                     if let Some(extra) = &sub.extra {
                         ui.label(coloured(ui, extra));
                     }

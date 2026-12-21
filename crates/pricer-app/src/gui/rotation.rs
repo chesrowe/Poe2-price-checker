@@ -441,19 +441,19 @@ fn step_card_inside(
     let mut change = None;
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(format!("{}.", i + 1)).strong());
-        // The skill's gem picture (Ches's rule, 2026-12-21: a skill's
-        // icon wherever it's named).
-        super::gem_icons::show(ui, &step.skill, super::skills::ICON);
+        // The skill's icon on the box and each row of its list (Ches's
+        // rule, 2026-12-21: a skill's icon wherever it's named).
         let shown = step.skill.clone();
+        let icon = super::gem_icons::size_for(ui, egui::TextStyle::Body);
         super::dropdown::combo(
             ui,
             ("rotation-skill", i),
             skills.len(),
-            |c| c.selected_text(shown),
+            |c| c.selected_text((super::gem_icons::skill_atom(&shown, icon), shown.clone())),
             |ui, search| {
                 for s in skills {
                     if search
-                        .row(ui, step.skill == *s, s)
+                        .skill_row(ui, step.skill == *s, s, s.as_str())
                         .is_some_and(|r| r.picked)
                         && step.skill != *s
                     {
@@ -541,7 +541,16 @@ fn step_card_inside(
             change = Some(RowChange::Edited);
         }
         if ui
-            .checkbox(&mut step.necrotic, "Turns poison Necrotic")
+            .checkbox(
+                &mut step.necrotic,
+                (
+                    super::gem_icons::debuff_atoms(
+                        "Necrotic Poison",
+                        super::gem_icons::size_for(ui, egui::TextStyle::Body),
+                    ),
+                    "Turns poison Necrotic",
+                ),
+            )
             .on_hover_text(
                 "As Viper's Bite: the target's regular poisons become Necrotic \
                  (no limit) and last again",
@@ -559,7 +568,7 @@ fn step_card_inside(
         }
     });
     ui.horizontal(|ui| {
-        ui.label("Enemy Poisoned:").on_hover_text(
+        super::gem_icons::debuff_label(ui, "Enemy Poisoned:", egui::TextStyle::Body).on_hover_text(
             "As it is then: as the rotation has played out by this use. \
              Always or never: whatever came before",
         );
@@ -664,7 +673,11 @@ fn effects_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
             let then = if e == 0 { "Then:" } else { "and:" };
             ui.label(RichText::new(then).color(MUTED))
                 .on_hover_text("What this step leaves for the steps after it");
-            ui.label(setting_label(&effect.setting));
+            super::gem_icons::debuff_label(
+                ui,
+                setting_label(&effect.setting),
+                egui::TextStyle::Body,
+            );
             egui::ComboBox::from_id_salt(("rotation-lasts", i, e))
                 .selected_text(effect.lasts.label())
                 .show_ui(ui, |ui| {
@@ -700,7 +713,9 @@ fn effects_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
                     if step.effects.iter().any(|e| e.setting == *setting) {
                         continue;
                     }
-                    if ui.selectable_label(false, *label).clicked() {
+                    let icon = super::gem_icons::size_for(ui, egui::TextStyle::Body);
+                    let row = (super::gem_icons::debuff_atoms(label, icon), *label);
+                    if ui.selectable_label(false, row).clicked() {
                         step.effects.push(Effect {
                             setting: (*setting).to_owned(),
                             lasts: Lasts::Seconds(4.0),
@@ -934,7 +949,10 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                     |c| c.selected_text("Add a step..."),
                     |ui, search| {
                         for s in &skills {
-                            if search.row(ui, false, s).is_some_and(|r| r.picked) {
+                            if search
+                                .skill_row(ui, false, s, s.as_str())
+                                .is_some_and(|r| r.picked)
+                            {
                                 let step = Step::new(s);
                                 r.rotation.steps.push(step);
                                 edited = true;
@@ -1159,7 +1177,8 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
     }
     group(ui, "While a cooldown runs");
     ui.horizontal(|ui| {
-        ui.label("While a cooldown runs:");
+        // "Use:" under the group's heading, which already says when.
+        ui.label("Use:");
         let now = if r.rotation.wait {
             "wait".to_owned()
         } else {
@@ -1168,8 +1187,23 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
                 None => "use the last step's skill".to_owned(),
             }
         };
-        egui::ComboBox::from_id_salt("rotation-filler")
-            .selected_text(now)
+        let icon = super::gem_icons::size_for(ui, egui::TextStyle::Body);
+        // The skill the filler uses, for its icon: the one picked, else
+        // the last step's.
+        let filler_skill = (!r.rotation.wait)
+            .then(|| {
+                r.rotation
+                    .filler
+                    .clone()
+                    .or_else(|| r.rotation.steps.last().map(|s| s.skill.clone()))
+            })
+            .flatten();
+        let combo = egui::ComboBox::from_id_salt("rotation-filler");
+        let combo = match &filler_skill {
+            Some(skill) => combo.selected_text((super::gem_icons::skill_atom(skill, icon), now)),
+            None => combo.selected_text(now),
+        };
+        combo
             .show_ui(ui, |ui| {
                 if ui
                     .selectable_label(
@@ -1191,7 +1225,13 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
                     let on =
                         !r.rotation.wait && r.rotation.filler.as_deref() == Some(s.skill.as_str());
                     if ui
-                        .selectable_label(on, format!("use {}", s.skill))
+                        .selectable_label(
+                            on,
+                            (
+                                super::gem_icons::skill_atom(&s.skill, icon),
+                                format!("use {}", s.skill),
+                            ),
+                        )
                         .clicked()
                     {
                         r.rotation.wait = false;
@@ -1210,17 +1250,26 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
     // Viper Strike when it isn't). Only while a filler is used.
     if !r.rotation.wait {
         ui.horizontal(|ui| {
-            ui.label("If the enemy isn't Poisoned:").on_hover_text(
+            super::gem_icons::debuff_label(
+                ui,
+                "If the enemy isn't Poisoned:",
+                egui::TextStyle::Body,
+            )
+            .on_hover_text(
                 "While a cooldown runs, use this skill instead whenever the \
                  enemy's poisons have run out (say Viper Strike, to poison it \
                  again for Viper's Bite)",
             );
-            let now = match &r.rotation.filler_unpoisoned {
-                Some(s) => format!("use {s}"),
-                None => "the same".to_owned(),
+            let icon = super::gem_icons::size_for(ui, egui::TextStyle::Body);
+            let combo = egui::ComboBox::from_id_salt("rotation-filler-unpoisoned");
+            let combo = match &r.rotation.filler_unpoisoned {
+                Some(s) => combo.selected_text((
+                    super::gem_icons::skill_atom(s, icon),
+                    format!("use {s}"),
+                )),
+                None => combo.selected_text("the same"),
             };
-            egui::ComboBox::from_id_salt("rotation-filler-unpoisoned")
-                .selected_text(now)
+            combo
                 .show_ui(ui, |ui| {
                     if ui
                         .selectable_label(r.rotation.filler_unpoisoned.is_none(), "the same")
@@ -1237,7 +1286,13 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
                         seen.push(&s.skill);
                         let on = r.rotation.filler_unpoisoned.as_deref() == Some(s.skill.as_str());
                         if ui
-                            .selectable_label(on, format!("use {}", s.skill))
+                            .selectable_label(
+                                on,
+                                (
+                                    super::gem_icons::skill_atom(&s.skill, icon),
+                                    format!("use {}", s.skill),
+                                ),
+                            )
                             .clicked()
                         {
                             r.rotation.filler_unpoisoned = Some(s.skill.clone());
@@ -1402,10 +1457,11 @@ fn grid(ui: &mut Ui, rotation: &Rotation, shown: Option<usize>, r: &RotationResu
         });
         ui.vertical(|ui| {
             if let (Some(i), Some(s)) = (shown, row) {
-                ui.horizontal(|ui| {
-                    super::gem_icons::show(ui, &s.name, super::skills::ICON);
-                    ui.label(RichText::new(format!("{}. {}", i + 1, s.label)).strong());
-                });
+                super::gem_icons::skill_label(
+                    ui,
+                    &s.name,
+                    RichText::new(format!("{}. {}", i + 1, s.label)).strong(),
+                );
                 if r.pack > 1 {
                     let area = s
                         .radius
@@ -1427,10 +1483,12 @@ fn grid(ui: &mut Ui, rotation: &Rotation, shown: Option<usize>, r: &RotationResu
                 }
                 ui.label(damage);
                 if !s.conditions.is_empty() {
-                    ui.label(
+                    super::gem_icons::debuff_label(
+                        ui,
                         RichText::new(format!("Worked out with: {}", s.conditions.join(", ")))
                             .small()
                             .color(MUTED),
+                        egui::TextStyle::Small,
                     );
                 }
             }
@@ -1549,22 +1607,32 @@ fn headline(ui: &mut Ui, r: &RotationResult, working: bool) {
 /// target, the poisons left as a cycle ends, each step's share, each skill
 /// used alone, and the notes on what Path of Building can't count.
 fn breakdown(ui: &mut Ui, w: &RotationWorked, r: &RotationResult) {
-    let mut parts = vec![format!("Hits {}", dps_number(r.hit_dps))];
-    for (kind, dps) in &r.ailment_dps {
-        if *dps >= 0.05 {
-            parts.push(format!("{kind} {}", dps_number(*dps)));
+    // Each ailment's DPS with its debuff's symbol before it.
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let main = if r.pack > 1 { "Main target: " } else { "" };
+        ui.label(format!("{main}Hits {}", dps_number(r.hit_dps)));
+        for (kind, dps) in &r.ailment_dps {
+            if *dps >= 0.05 {
+                ui.label("·");
+                super::gem_icons::debuff_label(
+                    ui,
+                    format!("{kind} {}", dps_number(*dps)),
+                    egui::TextStyle::Body,
+                );
+            }
         }
-    }
-    let main = if r.pack > 1 { "Main target: " } else { "" };
-    ui.label(format!("{main}{}", parts.join(" · ")));
+    });
     if r.poisons_at_end.0 + r.poisons_at_end.1 > 0.0 {
-        ui.label(
+        super::gem_icons::debuff_label(
+            ui,
             RichText::new(format!(
                 "On the target as a cycle ends: {:.1} Poison, {:.1} Necrotic Poison",
                 r.poisons_at_end.0, r.poisons_at_end.1
             ))
             .small()
             .color(MUTED),
+            egui::TextStyle::Small,
         );
     }
     ui.add_space(4.0);
@@ -1593,12 +1661,7 @@ fn breakdown(ui: &mut Ui, w: &RotationWorked, r: &RotationResult) {
                 // What the step was worked out under (Ambushing, enemy
                 // Poisoned...) on a hover over its name: as a column it was
                 // the widest of all and ran past the window's edge.
-                let name = ui
-                    .horizontal(|ui| {
-                        super::gem_icons::show(ui, &s.name, super::skills::ICON);
-                        ui.label(&s.label)
-                    })
-                    .inner;
+                let name = super::gem_icons::skill_label(ui, &s.name, &s.label);
                 if !s.conditions.is_empty() {
                     name.on_hover_text(format!("Worked out with: {}", s.conditions.join(", ")));
                 }
@@ -1631,11 +1694,15 @@ fn breakdown(ui: &mut Ui, w: &RotationWorked, r: &RotationResult) {
             }
         });
     if !w.alone.is_empty() {
-        let each: Vec<String> = w
-            .alone
-            .iter()
-            .map(|(name, dps, on_pack)| {
-                if pack {
+        // Each skill with its icon, wrapping as the words did.
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(RichText::new("Each used alone, over and over:").color(MUTED));
+            for (i, (name, dps, on_pack)) in w.alone.iter().enumerate() {
+                if i > 0 {
+                    ui.label(RichText::new("·").color(MUTED));
+                }
+                let text = if pack {
                     format!(
                         "{name} {} (pack {})",
                         dps_number(*dps),
@@ -1643,16 +1710,10 @@ fn breakdown(ui: &mut Ui, w: &RotationWorked, r: &RotationResult) {
                     )
                 } else {
                     format!("{name} {}", dps_number(*dps))
-                }
-            })
-            .collect();
-        ui.label(
-            RichText::new(format!(
-                "Each used alone, over and over: {}",
-                each.join(" · ")
-            ))
-            .color(MUTED),
-        );
+                };
+                super::gem_icons::skill_label(ui, name, RichText::new(text).color(MUTED));
+            }
+        });
     }
     for note in &r.notes {
         ui.label(RichText::new(note).color(MUTED));

@@ -572,6 +572,12 @@ fn describe(ui: &mut Ui, item: &Shown, against: Option<(&Shown, bool)>) {
             if let Some((sign, c)) = mark {
                 ui.label(RichText::new(sign).color(c).strong());
             }
+            // A skill the item grants gets the skill's icon.
+            if let Some(skill) = pricer_core::items::granted_skill(&m.text) {
+                let size = super::gem_icons::size_for(ui, egui::TextStyle::Body);
+                super::gem_icons::paint_skill(ui, skill, size);
+                ui.add_space(3.0);
+            }
             ui.label(RichText::new(&m.text).color(mod_colour(m.kind)));
         });
     }

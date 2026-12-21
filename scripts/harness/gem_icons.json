@@ -5,10 +5,10 @@
     "skills",
     {"wait": "ready"},
     {"expect_state": {"path": "/skills/groups/0/gems/0", "equals": "Fragmentation Rounds 20/0"}},
-    {"expect_state": {"path": "/gem_icons/asked/0", "contains": "Art/2DItems/Gems/"}},
+    {"expect_state": {"path": "/gem_icons/asked", "contains": "Art/2DItems/Gems/"}},
     {"wait_ms": 4000},
     {"wait": "ready"},
-    {"expect_state": {"path": "/gem_icons/shown/0", "contains": "Art/2DItems/Gems/"}},
+    {"expect_state": {"path": "/gem_icons/shown", "contains": "Art/2DItems/Gems/"}},
     {"expect_state": {"path": "/gem_icons/from_game", "equals": true}},
     {"shot": "gem-icons.png"}
   ]

@@ -1,5 +1,5 @@
 //! The game's data tables the overlay uses (areas, the Currency
-//! Exchange's categories, gems' pictures), read from the install once and kept in the cache
+//! Exchange's categories, gems' pictures, skills' icons), read from the install once and kept in the cache
 //! folder as `game/data.json`; read again when the game's index changes (a
 //! patch), as the icons are.
 
@@ -16,7 +16,7 @@ const FILE: &str = "data.json";
 
 /// Bumped when the way a table is read changes: the cache is read again
 /// from the game's files then, not only after a patch.
-const LAYOUT: &str = "5";
+const LAYOUT: &str = "6";
 
 /// What `data.json` holds: the tables, and which install and index they
 /// came from.
@@ -81,6 +81,10 @@ pub fn apply(data: &GameData) {
     }
     pricer_core::items::use_gem_art(&data.gem_art);
     pricer_core::items::use_item_art(&data.item_art);
+    if let Some(e) = &data.skill_art_error {
+        tracing::warn!(error = %e, "no skills' icons from the game's tables: gems' pictures are used");
+    }
+    pricer_core::items::use_skill_art(&data.skill_art);
     let unknown = pricer_core::route::use_exchange(&data.exchange);
     if !unknown.is_empty() {
         tracing::warn!(
