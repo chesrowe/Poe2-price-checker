@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, Ui};
+use pricer_core::pack_layout::Preset;
 use pricer_core::pob::dps_number;
 use pricer_core::rotation::{
     EFFECT_CHOICES, Effect, Kept, Lasts, Poisoned, Rotation, RotationWorked, SERPENT_PARTS, Step,
@@ -242,6 +243,7 @@ impl RotationWindow {
             "serpent_threshold": self.rotation.serpent_threshold,
             "kills": self.rotation.kills,
             "enemy_life": self.rotation.enemy_life,
+            "tough": self.rotation.tough,
             "typing": self.typing,
         });
         match &self.info {
@@ -255,6 +257,7 @@ impl RotationWindow {
                     v["cycle_seconds"] = json!(r.cycle_seconds);
                     v["waiting"] = json!(r.waiting);
                     v["result_kills"] = json!(r.kills);
+                    v["one_target"] = json!(r.one_target);
                     v["rows"] = json!(
                         r.steps
                             .iter()
@@ -900,6 +903,7 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                         ui,
                         layout,
                         shown.as_ref().map(|(n, rad)| (n.as_str(), *rad)),
+                        r.rotation.tough_given().is_some(),
                     );
                 }
                 // Enemies that die (Ches, 2026-12-20: what Bursting Plague
@@ -974,6 +978,58 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                         }
                     }
                 });
+                // One tougher enemy (Ches, 2026-12-21: "set up a tanky
+                // rare or boss there also, so I can compare the skill
+                // rotation DPS on a pack vs single target"). Only with
+                // deaths on: without them life changes nothing. A multiple
+                // of the others' life, as the game's rarity multipliers
+                // aren't published nor in PoB: the player picks.
+                if r.rotation.kills {
+                    ui.horizontal(|ui| {
+                        let whose = if layout.preset == Preset::BossAndAdds {
+                            "The boss"
+                        } else if layout.count() > 1 {
+                            "One enemy (a rare)"
+                        } else {
+                            "The enemy"
+                        };
+                        let mut on = r.rotation.tough.is_some();
+                        if ui
+                            .checkbox(&mut on, format!("{whose} is tougher"))
+                            .on_hover_text(
+                                "Gives one enemy more life than the rest: the one nearest you,                                  struck first (on Boss + adds, the boss). The rest die fast and                                  it's left standing alone, as a rare's pack plays. The outcome                                  says how long it takes to die. Path of Building still works                                  every hit out against a map monster, so damage against Rare                                  or Unique enemies doesn't count on it.",
+                            )
+                            .changed()
+                        {
+                            // 5 times to start: a guess at a rare, to change.
+                            r.rotation.tough = on.then_some(5.0);
+                            edited = true;
+                        }
+                        if let Some(mut t) = r.rotation.tough {
+                            ui.label("with");
+                            // Worked out before the DragValue borrows `t`.
+                            let speed = (t * 0.02).max(0.1);
+                            let resp = ui
+                                .add(
+                                    egui::DragValue::new(&mut t)
+                                        .range(1.0..=1000.0)
+                                        .speed(speed)
+                                        .max_decimals(1)
+                                        .prefix("x")
+                                        .suffix(" the life"),
+                                )
+                                .on_hover_text(
+                                    "How many times the others' life it has. The game doesn't                                      publish rare or boss life, so pick it: a few times for a                                      rare, far more for a boss",
+                                );
+                            if resp.changed() {
+                                r.rotation.tough = Some(t);
+                            }
+                            if (resp.changed() && !resp.dragged()) || resp.drag_stopped() {
+                                edited = true;
+                            }
+                        }
+                    });
+                }
                 // Viper's Bite's serpent hits in an area around the bitten
                 // enemy: shown with a pack and a Bite step, for the rare
                 // pack spread too wide for it to reach every enemy.
@@ -1107,6 +1163,9 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
         let what = match k.pack_seconds {
             Some(s) if r.pack > 1 => format!("A pack of {} dies every {s:.2} s", r.pack),
             Some(s) => format!("An enemy dies every {s:.2} s"),
+            // A tough one that never died: the others may have, but no
+            // whole pack did.
+            None if k.tough_life.is_some() && r.pack > 1 => "No whole pack dies".into(),
             None => "No enemy dies".into(),
         };
         let mut more = format!("{} life each", dps_number(k.life));
@@ -1117,6 +1176,39 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
             ui.label(RichText::new(what).size(16.0).strong().color(RISING));
             ui.label(RichText::new(more).color(MUTED));
         });
+        // The tough one: how long it stands in its pack.
+        if let Some(life) = k.tough_life {
+            let who = if r.layout.map(|l| l.preset) == Some(Preset::BossAndAdds) {
+                "The boss"
+            } else {
+                "The tough one"
+            };
+            let text = match k.tough_seconds {
+                Some(s) => format!("{who} dies {s:.2} s after its pack stands"),
+                None => format!("{who} never died"),
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(text).strong().color(RISING));
+                ui.label(RichText::new(format!("{} life", dps_number(life))).color(MUTED));
+            });
+        }
+    }
+    // A pack set beside the same rotation on its main enemy alone (the
+    // tough one, when there is one), so pack and single target read
+    // side by side without switching the layout back and forth.
+    if let Some(one) = &r.one_target {
+        let mut text = format!(
+            "On one target alone: {} DPS (the same rotation, no pack)",
+            dps_number(one.dps)
+        );
+        match (one.life, one.seconds) {
+            (Some(l), Some(s)) => {
+                text.push_str(&format!(" · {} life dies every {s:.2} s", dps_number(l)))
+            }
+            (Some(l), None) => text.push_str(&format!(" · {} life never died", dps_number(l))),
+            _ => {}
+        }
+        ui.label(RichText::new(text).color(MUTED));
     }
     let mut parts = vec![format!("Hits {}", dps_number(r.hit_dps))];
     for (kind, dps) in &r.ailment_dps {

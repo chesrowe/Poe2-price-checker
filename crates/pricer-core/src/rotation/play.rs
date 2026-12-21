@@ -81,6 +81,19 @@ pub(super) struct Play<'a> {
     /// The enemies' life when they die ([`Rotation::kills`]); none: they
     /// never do.
     pub(super) life: Option<f64>,
+    /// The tough one of each fresh pack ([`Rotation::tough`]): its spot
+    /// (by number in [`Play::spots`]) and how many times `life` it has.
+    pub(super) tough: Option<(usize, f64)>,
+    /// When the pack standing now stood fresh: a tough enemy's time to
+    /// kill is from then.
+    pub(super) pack_began: f64,
+    /// Each tough enemy killed: when it died, and how long it took from
+    /// its pack standing fresh. Only the ones dying in the measured
+    /// stretch count ([`simulate_enemies`]).
+    pub(super) tough_deaths: Vec<(f64, f64)>,
+    /// When each pack stood fresh (the first at the start): with a tough
+    /// one, a pack's time is the gap between two of these.
+    pub(super) pack_starts: Vec<f64>,
     /// Where a fresh pack's enemies stand ([`Rotation::layout`]), the
     /// player at [`pack_layout::PLAYER`].
     pub(super) spots: Vec<Point>,
@@ -242,11 +255,18 @@ impl Play<'_> {
     /// A fresh enemy, at full life with nothing on it (and what the
     /// mechanics put on a new one: the share of poison that builds
     /// Plague).
-    pub(super) fn new_target(&mut self, at: Point) -> Target {
+    /// It stands on spot `spot` of the layout, which may be the tough
+    /// one's ([`Rotation::tough`]).
+    fn new_target(&mut self, at: Point, spot: usize) -> Target {
+        let tough = self
+            .tough
+            .filter(|(t, _)| *t == spot)
+            .map(|(_, times)| times);
         let mut t = Target {
             by_step: vec![0.0; self.steps.len()],
             main_base: vec![0.0; self.steps.len()],
-            life: self.life,
+            life: self.life.map(|l| l * tough.unwrap_or(1.0)),
+            tough: tough.is_some(),
             at,
             id: self.next_id,
             ..Target::default()
@@ -260,8 +280,14 @@ impl Play<'_> {
 
     /// A fresh pack, standing on the layout's spots.
     pub(super) fn fresh_pack(&mut self) -> Vec<Target> {
+        self.pack_began = self.now;
+        self.pack_starts.push(self.now);
         let spots = self.spots.clone();
-        spots.into_iter().map(|at| self.new_target(at)).collect()
+        spots
+            .into_iter()
+            .enumerate()
+            .map(|(k, at)| self.new_target(at, k))
+            .collect()
     }
 
     /// The enemies within `radius` metres of `centre`, by their place in
@@ -336,6 +362,10 @@ impl Play<'_> {
         while let Some(k) = self.enemies.iter().position(|e| e.died.is_some()) {
             let dead = self.enemies.remove(k);
             self.killed += 1;
+            if dead.tough {
+                let when = dead.died.unwrap_or(now);
+                self.tough_deaths.push((when, when - self.pack_began));
+            }
             for (t, d) in self.dead_by_step.iter_mut().zip(&dead.by_step) {
                 *t += d;
             }
@@ -833,7 +863,7 @@ pub fn simulate_rotation(
     } else {
         None
     };
-    simulate_all(
+    simulate_enemies(
         &played.steps,
         known,
         rotation.steps.len(),
@@ -842,6 +872,7 @@ pub fn simulate_rotation(
         rotation.layout(),
         &played.triggered,
         life,
+        rotation.tough_given(),
     )
 }
 
@@ -856,6 +887,35 @@ pub(super) fn simulate_all(
     layout: Layout,
     triggered: &[Triggered],
     life: Option<f64>,
+) -> Result<RotationResult, String> {
+    simulate_enemies(
+        steps,
+        numbers,
+        cycle,
+        filler,
+        filler_unpoisoned,
+        layout,
+        triggered,
+        life,
+        None,
+    )
+}
+
+/// [`simulate_all`], one enemy of each pack `tough` times as hard to kill
+/// ([`Rotation::tough`]; only counts with a `life`). Kept apart so the
+/// many callers that never have a tough enemy (the tests, the skills used
+/// alone) keep their arguments.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn simulate_enemies(
+    steps: &[Step],
+    numbers: &[StepAnswer],
+    cycle: usize,
+    filler: Option<usize>,
+    filler_unpoisoned: Option<usize>,
+    layout: Layout,
+    triggered: &[Triggered],
+    life: Option<f64>,
+    tough: Option<f64>,
 ) -> Result<RotationResult, String> {
     let triggered: Vec<Triggered> = triggered
         .iter()
@@ -924,6 +984,14 @@ pub(super) fn simulate_all(
         later: Vec::new(),
         filler_unpoisoned,
         life,
+        // The tough one stands where the main target of a fresh pack
+        // does (nearest the player): the enemy struck first, and on
+        // "Boss + adds" the boss.
+        tough: pack_layout::main_target(&layout.enemies(), |_| true)
+            .zip(tough.filter(|t| life.is_some() && t.is_finite() && *t > 1.0)),
+        pack_began: 0.0,
+        tough_deaths: Vec::new(),
+        pack_starts: Vec::new(),
         spots: layout.enemies(),
         grid,
         next_id: 0,
@@ -943,7 +1011,15 @@ pub(super) fn simulate_all(
     let mut cycles = 0;
     // A cycle starts when its first step is used: the wait for that
     // step's cooldown (or the filler) belongs to the cycle before.
-    while (cycles < 6 || play.now < 90.0) && cycles < 1000 {
+    // A tough enemy (Rotation::tough) can outlast that: played on until
+    // two whole packs have died (three fresh packs stood; at most half an
+    // hour of play), so its death is timed and a pack's time measured
+    // whole. Without this a boss needing minutes was reported as never
+    // dying, and its adds' deaths alone made "a pack every 749 s" (found
+    // on Ches's PC, 2026-12-21, at 5x a stand-in build's life).
+    let tough_pending =
+        |play: &Play| play.tough.is_some() && play.pack_starts.len() < 3 && play.now < 1800.0;
+    while (cycles < 6 || play.now < 90.0 || tough_pending(&play)) && cycles < 1000 {
         let cycle_began = play.now;
         for (i, step) in steps[..cycle].iter().enumerate() {
             for _ in 0..step.times.max(1) {
@@ -1079,14 +1155,51 @@ pub(super) fn simulate_all(
     if let Some(life) = play.life {
         let killed = kill1 - kill0;
         let packs = killed / pack as f64;
+        // The tough ones that died in the measured stretch: their
+        // average time from their pack standing fresh. One that died
+        // before it began belongs to the ramp-up, as the DPS's does.
+        let from_time = cycle_starts[from];
+        let mut tough_times: Vec<f64> = play
+            .tough_deaths
+            .iter()
+            .filter(|(when, _)| *when >= from_time)
+            .map(|(_, took)| *took)
+            .collect();
+        // A boss needing minutes may die only before the measured half:
+        // every death then (its time is its own, not a rate over the
+        // window, so the ramp-up hardly matters to it).
+        if tough_times.is_empty() {
+            tough_times = play.tough_deaths.iter().map(|(_, took)| *took).collect();
+        }
+        // With a tough one, a pack's time is from one fresh pack to the
+        // next, whole: the smoothed count below weighs every enemy alike,
+        // so a boss five times as tough counted as one add, and a window
+        // holding the boss's death and a few adds' read as a fraction of
+        // a pack.
+        // The first pack left out when there are others: it started with
+        // the play-out, a use's landing out of step with the ones after.
+        let mut whole_packs: Vec<f64> = play.pack_starts.windows(2).map(|w| w[1] - w[0]).collect();
+        if whole_packs.len() > 1 {
+            whole_packs.remove(0);
+        }
         result.kills = Some(Kills {
             life,
             killed_per_second: killed / span,
-            pack_seconds: (packs > 0.0).then(|| span / packs),
+            // With a tough one that never died, no pack was cleared: the
+            // adds' deaths alone would read as a (slow) pack.
+            pack_seconds: if play.tough.is_some() {
+                (!whole_packs.is_empty())
+                    .then(|| whole_packs.iter().sum::<f64>() / whole_packs.len() as f64)
+            } else {
+                (packs > 0.0).then(|| span / packs)
+            },
             bursts_per_pack: (packs > 0.0).then(|| match burst {
                 Some(b) => (u1[b] - u0[b]) as f64 / packs,
                 None => 0.0,
             }),
+            tough_life: play.tough.map(|(_, t)| life * t),
+            tough_seconds: (!tough_times.is_empty())
+                .then(|| tough_times.iter().sum::<f64>() / tough_times.len() as f64),
         });
         if killed <= 0.0 {
             result.notes.push(format!(

@@ -228,6 +228,29 @@ pub struct Rotation {
     /// Configuration's enemy level ([`StepNumbers::enemy_life`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enemy_life: Option<f64>,
+    /// One enemy of the pack is tougher: it has this many times the
+    /// others' life (a rare among the pack, or the boss among its adds).
+    /// None (the default, and every rotation kept before 2026-12-21):
+    /// all alike. Only counts when the enemies die ([`Rotation::kills`]):
+    /// without deaths life changes nothing.
+    ///
+    /// The tough one is the enemy nearest the player when a pack stands
+    /// fresh ([`crate::pack_layout::main_target`]), the one struck first: on
+    /// "Boss + adds" the boss. Ches asked (2026-12-21) "to set up a tanky
+    /// rare or boss there also, so I can compare the skill rotation DPS on
+    /// a pack vs single target": with it, a pack's normal monsters melt
+    /// and the rare is left standing alone, which is how a rare pack
+    /// plays. A multiple of the others' life rather than a life of its
+    /// own, so it follows the life the others are given (PoB's, or
+    /// typed): the game's rarity life multipliers aren't in PoB, and
+    /// GGG doesn't publish them, so the player picks how tough.
+    ///
+    /// PoB still works every step out against the same enemy (map
+    /// monsters: [`Rotation::kills`] asks without "Is the enemy a Boss"),
+    /// so damage "against Rare or Unique enemies" doesn't count on the
+    /// tough one: it is tougher, not a different kind of enemy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tough: Option<f64>,
 }
 
 pub(super) fn is_zero(n: &u32) -> bool {
@@ -264,6 +287,14 @@ impl Rotation {
     pub fn life_given(&self) -> Option<f64> {
         self.enemy_life
             .filter(|l| self.kills && l.is_finite() && *l > 0.0)
+    }
+
+    /// How many times the others' life the tough enemy has
+    /// ([`Rotation::tough`]), when the enemies die and one is tougher
+    /// (more than 1 times: 1 is no different).
+    pub fn tough_given(&self) -> Option<f64> {
+        self.tough
+            .filter(|t| self.kills && t.is_finite() && *t > 1.0)
     }
 
     /// Enemies in the pack, at least 1.

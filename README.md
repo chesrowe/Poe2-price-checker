@@ -982,7 +982,15 @@ die" gives each enemy a life (PoB's normal monster at its enemy level, or
 the life you type): an enemy drops when the rotation's damage reaches it,
 a fresh pack stands in the same places once the whole pack is dead, and the window
 says how often a pack dies ("A pack of 5 dies every 3.20 s"). That's the
-number for mapping. Bursting Plague counts only with it on: the supported
+number for mapping. With it on, "The boss is tougher" (on Boss + adds; "One
+enemy (a rare) is tougher" on other layouts) gives the enemy nearest you
+some times the others' life (5 to start; the game doesn't publish rare or
+boss life, so you pick it): the rest die fast and it's left standing, and
+the window says how long it takes to die. On a pack, a line below the
+pack's numbers shows the same rotation on that one enemy alone ("On one
+target alone: ... DPS", and with enemies dying how often it dies), so
+pack and single target read side by side; the picture draws the tough one
+large and yellow. Bursting Plague counts only with it on: the supported
 skill's poisons build Plague on each enemy they're on (their damage per
 second, up to 20% of its life), and an enemy that dies with Plague bursts
 for physical damage equal to it on the enemies round it (PoB works the
@@ -998,7 +1006,7 @@ From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+then=conditionEnemyHindered/4` (`/next`, `/after4`), `+targets=all`,
-`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--layout loose` (`boss`, `clump`, `loose`, `line`, `adds`; `loose@1.5` for spacing 1.5); `--pack 5` for N enemies on one spot; `--serpent-targets 3` (or `all`); `--kills` (or `--kills 5000`, an enemy's life; `--kills off`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
+`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--layout loose` (`boss`, `clump`, `loose`, `line`, `adds`; `loose@1.5` for spacing 1.5); `--pack 5` for N enemies on one spot; `--serpent-targets 3` (or `all`); `--kills` (or `--kills 5000`, an enemy's life; `--kills off`); `--tough 8` (with `--kills`: the nearest enemy, the boss on `adds`, has 8 times the life); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
 
 **Comparing build variants (command line, for agents):** `poe2-pricer

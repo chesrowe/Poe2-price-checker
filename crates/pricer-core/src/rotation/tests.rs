@@ -2999,3 +2999,156 @@ fn a_bite_that_kills_its_target_still_lures_the_serpent() {
         serpent.uses_per_cycle
     );
 }
+
+/// One step hitting the main target alone for 100 a second (no area, no
+/// ailment), on Boss + adds, the enemies dying at 100 life each (one hit)
+/// and the boss `tough` times that.
+fn boss_with_adds(tough: Option<f64>) -> (Rotation, Played, Vec<StepAnswer>) {
+    let rotation = Rotation {
+        steps: vec![Step {
+            targets: 1,
+            ..step("A")
+        }],
+        layout: Some(Layout::of(Preset::BossAndAdds)),
+        kills: true,
+        enemy_life: Some(100.0),
+        tough,
+        ..Rotation::default()
+    };
+    let played = rotation.played_with(&CalcBuild::default());
+    let all = vec![one(numbers(1.0, 100.0, vec![])); played.steps.len()];
+    (rotation, played, all)
+}
+
+#[test]
+fn a_tough_enemy_has_its_multiple_of_the_others_life() {
+    // All alike: the boss and its four adds die one a hit, a pack of 5
+    // every 5 s, and no tough one is timed.
+    let (rotation, played, all) = boss_with_adds(None);
+    let k = simulate_rotation(&rotation, &played, &all)
+        .unwrap()
+        .kills
+        .unwrap();
+    assert!(close(k.pack_seconds.unwrap(), 5.0), "{k:?}");
+    assert_eq!((k.tough_life, k.tough_seconds), (None, None));
+    // The boss 5 times as tough: 5 hits for it, then 4 for the adds, a
+    // pack every 9 s; the boss (struck first, nearest) dies 5 s in.
+    let (rotation, played, all) = boss_with_adds(Some(5.0));
+    let k = simulate_rotation(&rotation, &played, &all)
+        .unwrap()
+        .kills
+        .unwrap();
+    assert!(close(k.pack_seconds.unwrap(), 9.0), "{k:?}");
+    assert_eq!(k.tough_life, Some(500.0));
+    assert!(close(k.tough_seconds.unwrap(), 5.0), "{k:?}");
+}
+
+#[test]
+fn a_tough_enemy_counts_only_when_enemies_die() {
+    // Without deaths life changes nothing: the same outcome either way,
+    // and the tough setting isn't "given".
+    let (mut rotation, played, all) = boss_with_adds(Some(5.0));
+    rotation.kills = false;
+    assert_eq!(rotation.tough_given(), None);
+    let with = simulate_rotation(&rotation, &played, &all).unwrap();
+    rotation.tough = None;
+    let without = simulate_rotation(&rotation, &played, &all).unwrap();
+    assert_eq!(with, without);
+    // 1 times the life is no tougher.
+    rotation.kills = true;
+    rotation.tough = Some(1.0);
+    assert_eq!(rotation.tough_given(), None);
+}
+
+#[test]
+fn a_tough_enemy_reads_back_and_old_rotations_have_none() {
+    let (rotation, _, _) = boss_with_adds(Some(8.0));
+    let text = serde_json::to_string(&rotation).unwrap();
+    let back: Rotation = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.tough, Some(8.0));
+    let old: Rotation = serde_json::from_str(r#"{"steps":[],"kills":true}"#).unwrap();
+    assert_eq!(old.tough, None);
+}
+
+#[test]
+fn a_pack_is_set_beside_the_same_rotation_on_one_target() {
+    // A step reaching the whole pack: on a pack of 5 it deals 5 times
+    // what it deals one enemy alone.
+    let rotation = Rotation {
+        steps: vec![Step {
+            targets: 0,
+            ..step("A")
+        }],
+        layout: Some(Layout::of(Preset::BossAndAdds)),
+        ..Rotation::default()
+    };
+    let played = rotation.played_with(&CalcBuild::default());
+    let all = vec![one(numbers(1.0, 100.0, vec![])); played.steps.len()];
+    let answer = RotationAnswer {
+        build: CalcBuild::default(),
+        steps: Vec::new(),
+        unknown_settings: Vec::new(),
+        skill_parts: Vec::new(),
+    };
+    let worked = RotationWorked::from_known(&rotation, &all, answer.clone(), Vec::new());
+    let r = worked.result.unwrap();
+    assert!(close(r.pack_dps, 500.0), "{}", r.pack_dps);
+    let one = r.one_target.unwrap();
+    assert!(close(one.dps, 100.0), "{one:?}");
+    assert_eq!((one.life, one.seconds), (None, None));
+    // With deaths and a tough boss: alone, the boss (500 life) dies every
+    // 5 s, the time it takes in the pack too, since the step hits all.
+    let tough = Rotation {
+        kills: true,
+        enemy_life: Some(100.0),
+        tough: Some(5.0),
+        ..rotation.clone()
+    };
+    let played = tough.played_with(&CalcBuild::default());
+    let all = vec![one_answer(); played.steps.len()];
+    let r = RotationWorked::from_known(&tough, &all, answer.clone(), Vec::new())
+        .result
+        .unwrap();
+    let one = r.one_target.unwrap();
+    assert_eq!(one.life, Some(500.0));
+    assert!(close(one.seconds.unwrap(), 5.0), "{one:?}");
+    // One target already: nothing to set beside it.
+    let single = Rotation {
+        layout: Some(Layout::of(Preset::BossAlone)),
+        ..rotation
+    };
+    let r = RotationWorked::from_known(&single, &all, answer, Vec::new())
+        .result
+        .unwrap();
+    assert_eq!(r.one_target, None);
+}
+
+fn one_answer() -> StepAnswer {
+    one(numbers(1.0, 100.0, vec![]))
+}
+
+#[test]
+fn a_boss_needing_minutes_is_played_until_it_dies() {
+    // The boss 300 times as tough: 300 hits, 300 s, far past the usual
+    // 90 s play-out. It must still be seen dying, and the pack (boss then
+    // 4 adds, 304 s) counted whole, not from its adds' deaths alone.
+    let (rotation, played, all) = boss_with_adds(Some(300.0));
+    let k = simulate_rotation(&rotation, &played, &all)
+        .unwrap()
+        .kills
+        .unwrap();
+    assert!(close(k.tough_seconds.unwrap(), 300.0), "{k:?}");
+    assert!(close(k.pack_seconds.unwrap(), 304.0), "{k:?}");
+}
+
+#[test]
+fn a_boss_that_never_dies_clears_no_pack() {
+    // 100,000 times as tough: half an hour isn't enough. The adds never
+    // die either (the boss is struck first), and no pack is reported.
+    let (rotation, played, all) = boss_with_adds(Some(100_000.0));
+    let k = simulate_rotation(&rotation, &played, &all)
+        .unwrap()
+        .kills
+        .unwrap();
+    assert_eq!((k.tough_seconds, k.pack_seconds), (None, None), "{k:?}");
+}

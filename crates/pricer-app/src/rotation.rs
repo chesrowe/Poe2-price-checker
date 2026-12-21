@@ -75,6 +75,8 @@ pub struct Request {
     /// The enemies die: `pob` (PoB's normal monster's life), a life, or
     /// `off` ([`Overrides::kills`]).
     pub kills: Option<String>,
+    /// One enemy's life as a multiple of the others' ([`Overrides::tough`]).
+    pub tough: Option<String>,
     /// Which of the build's rotations (none: the picked one). With steps
     /// and `save`, a name it hasn't yet makes a new one.
     pub name: Option<String>,
@@ -140,6 +142,7 @@ pub fn run(req: Request) -> Result<()> {
         no_triggers: req.no_triggers,
         serpent_targets: req.serpent_targets.clone(),
         kills: req.kills.clone(),
+        tough: req.tough.clone(),
     }
     .apply(&mut rotation)?;
     let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
@@ -163,6 +166,7 @@ pub fn run(req: Request) -> Result<()> {
         || req.layout.is_some()
         || req.serpent_targets.is_some()
         || req.kills.is_some()
+        || req.tough.is_some()
         || req.no_triggers;
     let changed = changed || picked_other;
     if req.save && changed {
@@ -208,6 +212,10 @@ pub struct Overrides {
     /// Building's normal monster's life, a number for each one's life, or
     /// `off`: they never die.
     pub kills: Option<String>,
+    /// One enemy of the pack has this many times the others' life
+    /// (Rotation::tough; a rare, or the boss among adds), or `off`. Only
+    /// counts when the enemies die.
+    pub tough: Option<String>,
 }
 
 impl Overrides {
@@ -269,6 +277,22 @@ impl Overrides {
                     rotation.enemy_life = Some(life.round());
                 }
             }
+        }
+        if let Some(t) = &self.tough {
+            rotation.tough = match t.trim().to_ascii_lowercase().as_str() {
+                "off" | "no" | "none" | "1" => None,
+                n => Some(
+                    n.trim_end_matches('x')
+                        .parse()
+                        .ok()
+                        .filter(|t: &f64| t.is_finite() && (1.0..=1000.0).contains(t))
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "--tough: how many times the others' life (1 to 1000), or off"
+                            )
+                        })?,
+                ),
+            };
         }
         if let Some(n) = &self.serpent_targets {
             rotation.serpent_targets = match n.trim() {
@@ -364,10 +388,36 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             dps_number(k.life),
             match k.pack_seconds {
                 Some(s) => format!("a pack of {} every {s:.2} s", r.pack),
+                None if k.tough_life.is_some() => "no whole pack died".into(),
                 None => "none died".into(),
             },
             match k.bursts_per_pack {
                 Some(b) if b > 0.0 => format!(", {b:.1} Plague Bursts a pack"),
+                _ => String::new(),
+            }
+        );
+        if let Some(t) = k.tough_life {
+            let _ = writeln!(
+                out,
+                "  the tough one ({} life): {}",
+                dps_number(t),
+                match k.tough_seconds {
+                    Some(s) => format!("dies {s:.2} s after its pack stands"),
+                    None => "never died".into(),
+                }
+            );
+        }
+    }
+    // A pack set beside the same rotation on its main enemy alone.
+    if let Some(one) = &r.one_target {
+        let _ = writeln!(
+            out,
+            "  on one target alone: {} DPS{}",
+            dps_number(one.dps),
+            match (one.life, one.seconds) {
+                (Some(l), Some(s)) =>
+                    format!(", one of {} life dies every {s:.2} s", dps_number(l)),
+                (Some(l), None) => format!(", one of {} life never died", dps_number(l)),
                 _ => String::new(),
             }
         );
