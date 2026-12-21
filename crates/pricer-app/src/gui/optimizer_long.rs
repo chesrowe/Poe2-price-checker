@@ -580,13 +580,15 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
         .collect();
     // Side by side whenever a smaller inventory and a readable column of
     // changes both fit: stacked, the inventory took the whole width of
-    // the window (about 700 points on Ches's PC) and each find became a
-    // block a screen tall. Narrower than that, one under the other.
+    // the window (its card is about 560 points inside on Ches's PC) and
+    // each find became a block a screen tall. So the inventory takes a
+    // little over half the room (never more than its full size), the
+    // changes the rest; only a window too narrow for both stacks them.
     let (panel_w, _) = pricer_core::inventory::size();
     let full_w = panel_w * super::super::inventory::SCALE;
     let room = ui.available_width();
-    let inv_w = (room - CHANGES_W).min(full_w);
-    if shows_items && inv_w >= MIN_INVENTORY_W {
+    let inv_w = (room * INVENTORY_SHARE).min(full_w);
+    if shows_items && room - inv_w >= MIN_CHANGES_W {
         ui.horizontal_top(|ui| {
             ui.allocate_ui(egui::vec2(inv_w, 0.0), |ui| {
                 ui.set_width(inv_w);
@@ -605,28 +607,34 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
     }
 }
 
-/// The room a find's changes are given beside its inventory (a column of
-/// short lines: "Allocate Shatter Palm", "Refund Ambush Damage ×4").
-const CHANGES_W: f32 = 280.0;
-/// The smallest the inventory is drawn beside the changes: below this its
-/// item pictures get too small to tell apart, and it goes above them.
-const MIN_INVENTORY_W: f32 = 300.0;
+/// The share of a find's width its inventory takes beside its changes.
+const INVENTORY_SHARE: f32 = 0.55;
+/// The least room a find's changes need beside its inventory (a column of
+/// short lines: "Allocate Shatter Palm", "Refund Ambush Damage ×4"); with
+/// less, the inventory goes above them.
+const MIN_CHANGES_W: f32 = 200.0;
 
-/// A find's changes in words, beside its inventory: the items the
-/// inventory can't show (jewels, slots the build hasn't got), then the
-/// rest (gems, passives, runes), folded, with repeats counted once
+/// A find's changes in words, beside its inventory: its items by name
+/// (those the inventory can't show too: jewels, slots the build hasn't
+/// got), then the rest (gems, passives, runes), with repeats counted once
 /// ("Refund Ambush Damage ×4", as the screenshot Ches sent listed the same
 /// line four times: Ches's rule, 2026-12-21, every screen as simple to
 /// read as it can be without losing anything).
 fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot], at: usize) {
-    let shows_items = slots.iter().any(|s| s.move_at.is_some());
-    let left_over: Vec<&str> = pricer_core::inventory::not_laid_out(slots, &find.moves)
-        .into_iter()
-        .map(|i| find.moves[i].text.as_str())
+    // The items by name, one a line: the inventory shows their pictures,
+    // but a picture alone had to be hovered to be named (seen on the PC,
+    // 2026-12-21). Those it can't lay out (jewels, a slot the build
+    // hasn't got) are named here as well, so this list is every item.
+    let left_over = pricer_core::inventory::not_laid_out(slots, &find.moves);
+    let items: Vec<&str> = find
+        .moves
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| slots.iter().any(|s| s.move_at == Some(*i)) || left_over.contains(i))
+        .map(|(_, m)| m.text.as_str())
         .collect();
-    if !left_over.is_empty() {
-        let lead = if shows_items { "Also: " } else { "" };
-        ui.label(RichText::new(format!("{lead}{}", left_over.join(" · "))).small());
+    for line in counted(&items) {
+        ui.label(RichText::new(line).small());
     }
     let others: Vec<&str> = find
         .moves
@@ -635,7 +643,7 @@ fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot]
         .map(|m| m.text.as_str())
         .collect();
     if others.is_empty() {
-        if !shows_items && left_over.is_empty() {
+        if items.is_empty() {
             ui.label(
                 RichText::new("No changes: the build as it is.")
                     .small()
