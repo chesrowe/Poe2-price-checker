@@ -187,10 +187,12 @@ impl Choice {
         }
     }
 
-    /// How one currency's row names it (its `Price` follows the kind).
+    /// How one currency's row names it. Its `Price` follows whatever its
+    /// kind is set to; it read "As its kind" until Ches asked (2026-12-21)
+    /// for the plainer "Default", the usual word for "no choice of its own".
     pub fn item_label(self) -> &'static str {
         match self {
-            Choice::Price => "As its kind",
+            Choice::Price => "Default",
             Choice::Show => "Show",
             Choice::Hide => "Hide",
         }

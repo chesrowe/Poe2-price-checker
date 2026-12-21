@@ -528,8 +528,8 @@ app's written on top from poe.ninja's prices. The rules are ported from
   (the threshold decides), **Show all** (cheap ones shown too, in their
   kind's colours, even where NeverSink's stricter levels hide them) or
   **Hide all** (valuable ones too). Open a kind to set single currencies
-  the same way (Lesser Jeweller's Orb: Hide); a single one's choice beats
-  its kind's. The list fills in once the filter has been written. Gold has
+  the same way (Lesser Jeweller's Orb: Hide; **Default** follows its
+  kind); a single one's choice beats its kind's. The list fills in once the filter has been written. Gold has
   its own switch.
 - **Drops:** unidentified rares from a tier, rare jewels, waystones from a
   tier, uncut gems and uncut support gems from a level (each "Off" leaves it
