@@ -57,6 +57,9 @@ pub(super) struct Target {
     pub(super) taken: f64,
     /// When it died (it takes nothing more from then on).
     pub(super) died: Option<f64>,
+    /// It is the pack's tough one ([`Rotation::tough`]): its `life` is
+    /// already the tougher one; this only marks whose death to time.
+    pub(super) tough: bool,
     /// The step that killed it, when one is known: the hit that took the
     /// last of its life ([`Target::take_hit_by`]), or the ailment that
     /// dealt the most in the moment its ailments did ([`Target::pass`]).

@@ -104,6 +104,9 @@ pub struct VariantSpec {
     /// As `rotation --kills`: a life, `"pob"` or `"off"`.
     #[serde(default)]
     pub kills: Option<Value>,
+    /// As `rotation --tough`: a multiple of the others' life, or `"off"`.
+    #[serde(default)]
+    pub tough: Option<Value>,
 }
 
 impl VariantSpec {
@@ -123,6 +126,10 @@ impl VariantSpec {
                 Value::String(s) => s.clone(),
                 Value::Bool(true) => "pob".into(),
                 Value::Bool(false) => "off".into(),
+                other => other.to_string(),
+            }),
+            tough: self.tough.as_ref().map(|v| match v {
+                Value::String(s) => s.clone(),
                 other => other.to_string(),
             }),
         }
@@ -155,6 +162,7 @@ pub fn parse_variant_arg(arg: &str) -> Result<VariantSpec> {
             no_triggers: false,
             serpent_targets: None,
             kills: None,
+            tough: None,
         },
         Value::Object(mut map) => {
             map.entry("name")
@@ -228,6 +236,16 @@ pub struct RotationOut {
     pub pack_seconds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bursts_per_pack: Option<f64>,
+    /// With a tough enemy (`tough`): seconds from its pack standing to
+    /// its death.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tough_seconds: Option<f64>,
+    /// On a pack: the same rotation's DPS on its main enemy alone, and
+    /// (enemies dying) seconds to kill it alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one_target_dps: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one_target_seconds: Option<f64>,
     /// Why there's no outcome (a step naming a skill the variant lacks...).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -363,6 +381,7 @@ pub fn run(req: Request) -> Result<ExitCode> {
         no_triggers: false,
         serpent_targets: None,
         kills: None,
+        tough: None,
     };
     let all =
         std::iter::once((&base_spec, rotations.clone())).chain(specs.iter().zip(variant_rotations));
@@ -553,6 +572,9 @@ fn work_variant(
                     cycle_seconds: Some(res.cycle_seconds),
                     pack_seconds: res.kills.as_ref().and_then(|k| k.pack_seconds),
                     bursts_per_pack: res.kills.as_ref().and_then(|k| k.bursts_per_pack),
+                    tough_seconds: res.kills.as_ref().and_then(|k| k.tough_seconds),
+                    one_target_dps: res.one_target.as_ref().map(|o| o.dps),
+                    one_target_seconds: res.one_target.as_ref().and_then(|o| o.seconds),
                     problem: None,
                     notes: res.notes.clone(),
                 },

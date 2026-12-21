@@ -673,6 +673,12 @@ enum Command {
         /// The answer says how fast a pack dies.
         #[arg(long, value_name = "LIFE|pob|off", num_args = 0..=1, default_missing_value = "pob")]
         kills: Option<String>,
+        /// With --kills: one enemy of the pack (the one nearest you, struck
+        /// first; on `adds` the boss) has N times the others' life, a rare
+        /// or a boss (`--tough 8`), or `off`. The answer says when it dies,
+        /// and on a pack the same rotation on it alone.
+        #[arg(long, value_name = "N|off")]
+        tough: Option<String>,
         /// Which of the build's named rotations (default: the one picked
         /// in the Skill rotation window). With --step and --save, a name
         /// the build hasn't yet makes a new rotation.
@@ -697,7 +703,8 @@ enum Command {
     /// "group":0,"name":"Poison Trap"}]', or a variant object: {"name":
     /// "trap","changes":[...],"steps":["Poison Trap","Viper Strike"],
     /// "filler":"..","filler_unpoisoned":"..","wait":false,"pack":5,
-    /// "no_triggers":false,"serpent_targets":"all","kills":"pob"|5000|"off"}. Exits 1 if a variant
+    /// "no_triggers":false,"serpent_targets":"all","kills":"pob"|5000|"off",
+    /// "tough":8|"off"}. Exits 1 if a variant
     /// failed (its error is in the output; the others still run).
     Compare {
         /// The build file (default: the config's pob_build, else the
@@ -756,6 +763,9 @@ enum Command {
         /// As `rotation --kills`.
         #[arg(long, value_name = "LIFE|pob|off", num_args = 0..=1, default_missing_value = "pob")]
         kills: Option<String>,
+        /// As `rotation --tough`.
+        #[arg(long, value_name = "N|off")]
+        tough: Option<String>,
         /// Only PoB's stats: leave the rotation out (quicker).
         #[arg(long, conflicts_with_all = ["step", "name"])]
         no_rotation: bool,
@@ -1470,6 +1480,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             no_triggers,
             serpent_targets,
             kills,
+            tough,
             name,
             save,
             json,
@@ -1488,6 +1499,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 no_triggers,
                 serpent_targets,
                 kills,
+                tough,
                 name,
                 save,
                 json,
@@ -1511,6 +1523,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             no_triggers,
             serpent_targets,
             kills,
+            tough,
             no_rotation,
             saved,
             json,
@@ -1536,6 +1549,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     no_triggers,
                     serpent_targets,
                     kills,
+                    tough,
                 },
                 no_rotation,
                 saved,

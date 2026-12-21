@@ -94,6 +94,22 @@ impl RotationWorked {
                         if r.missing.len() == 1 { "" } else { "s" }
                     ));
                 }
+                // On a pack, the same rotation on its main enemy alone
+                // (the tough one, if it has one): the same steps and
+                // numbers, the layout the only change. A failure here
+                // only loses the comparison, never the pack's outcome.
+                if rotation.pack() > 1 {
+                    let mut single = rotation.clone();
+                    single.layout = Some(Layout::of(Preset::BossAlone));
+                    single.pack = 1;
+                    if let Ok(one) = simulate_rotation(&single, &played, known) {
+                        r.one_target = Some(OneTarget {
+                            dps: one.dps,
+                            life: one.kills.as_ref().map(|k| k.tough_life.unwrap_or(k.life)),
+                            seconds: one.kills.as_ref().and_then(|k| k.pack_seconds),
+                        });
+                    }
+                }
                 worked.result = Some(r);
                 worked.alone = alone(&played.steps, known, rotation.layout());
                 worked.numbers = known.to_vec();
@@ -178,6 +194,12 @@ pub struct RotationResult {
     /// When the enemies die ([`Rotation::kills`]): how fast they do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kills: Option<Kills>,
+    /// On a pack: the same rotation on one enemy alone ([`OneTarget`]).
+    /// Filled in for the window and the command line
+    /// ([`RotationWorked::from_known`]), not by every play-out: the
+    /// optimizer plays the rotation thousands of times and never shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_target: Option<OneTarget>,
 }
 
 /// How fast a rotation whose enemies die kills them, over the same
@@ -193,4 +215,32 @@ pub struct Kills {
     pub pack_seconds: Option<f64>,
     /// Plague Bursts a pack (none: no enemy died).
     pub bursts_per_pack: Option<f64>,
+    /// The tough enemy's life ([`Rotation::tough`]); none: all alike.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tough_life: Option<f64>,
+    /// Seconds from its pack standing fresh to the tough enemy's death,
+    /// on average (none: no tough one, or none died).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tough_seconds: Option<f64>,
+}
+
+/// The same rotation on one enemy standing alone, to set beside a pack's
+/// outcome (Ches, 2026-12-21: "compare the skill rotation DPS on a pack
+/// vs single target"). PoB's numbers are the pack's own, so the only
+/// difference is the enemies: what the pack adds (spreads, areas, deaths
+/// feeding Plague Burst and the serpent) and what it costs (the main
+/// target changing as enemies die).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OneTarget {
+    /// Damage per second to it, once ailments have built up.
+    pub dps: f64,
+    /// When the enemies die: its life (the tough one's, if the pack has
+    /// one, so it's the same enemy fought alone).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub life: Option<f64>,
+    /// When the enemies die: seconds to kill it, on average (none: it
+    /// didn't die, or they don't).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
 }

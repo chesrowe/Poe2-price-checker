@@ -18,6 +18,8 @@ const PLAYER_DOT: Color32 = Color32::from_rgb(110, 170, 240);
 const ENEMY_DOT: Color32 = Color32::from_rgb(200, 90, 80);
 const ENEMY_REACHED: Color32 = Color32::from_rgb(250, 150, 90);
 const MAIN_RING: Color32 = Color32::from_rgb(232, 196, 104);
+/// The tough enemy (a rare's yellow), drawn larger.
+const TOUGH_DOT: Color32 = Color32::from_rgb(240, 210, 80);
 const AREA: Color32 = Color32::from_rgba_premultiplied(60, 50, 20, 60);
 const AREA_EDGE: Color32 = Color32::from_rgb(232, 196, 104);
 const GRID: Color32 = Color32::from_rgb(45, 46, 54);
@@ -130,8 +132,10 @@ pub fn picker(ui: &mut Ui, rotation: &mut Rotation) -> bool {
 
 /// The picture: the layout's grid in metres, you and the enemies, and
 /// `area` (a step's name and radius) drawn round the main target, the
-/// enemies inside it lit.
-pub fn picture(ui: &mut Ui, layout: Layout, area: Option<(&str, f64)>) {
+/// enemies inside it lit. `tough`: the main target is the pack's tough
+/// one ([`Rotation::tough`]), drawn larger in a rare's yellow (it stands
+/// where the main target of a fresh pack does: the play-out's rule).
+pub fn picture(ui: &mut Ui, layout: Layout, area: Option<(&str, f64)>, tough: bool) {
     let enemies = layout.enemies();
     let main = pack_layout::main_target(&enemies, |_| true);
     // What to show: you, every enemy, and the area, with a metre round.
@@ -190,14 +194,18 @@ pub fn picture(ui: &mut Ui, layout: Layout, area: Option<(&str, f64)>) {
     }
     let dot = (0.22 * scale).clamp(3.0, 7.0);
     for (k, p) in enemies.iter().enumerate() {
-        let colour = if reached.contains(&k) {
+        let is_tough = tough && Some(k) == main;
+        let colour = if is_tough {
+            TOUGH_DOT
+        } else if reached.contains(&k) {
             ENEMY_REACHED
         } else {
             ENEMY_DOT
         };
-        painter.circle_filled(to(*p), dot, colour);
+        let size = if is_tough { dot * 1.6 } else { dot };
+        painter.circle_filled(to(*p), size, colour);
         if Some(k) == main {
-            painter.circle_stroke(to(*p), dot + 2.5, Stroke::new(1.5, MAIN_RING));
+            painter.circle_stroke(to(*p), size + 2.5, Stroke::new(1.5, MAIN_RING));
         }
     }
     painter.circle_filled(to(PLAYER), dot, PLAYER_DOT);
@@ -208,6 +216,11 @@ pub fn picture(ui: &mut Ui, layout: Layout, area: Option<(&str, f64)>) {
             enemies.len()
         ),
         None => "1 m squares · you in blue · the main target ringed".to_owned(),
+    };
+    let note = if tough {
+        format!("{note} · the tough one large and yellow")
+    } else {
+        note
     };
     ui.label(RichText::new(note).small().color(MUTED));
 }
