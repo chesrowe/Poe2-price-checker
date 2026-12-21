@@ -1508,6 +1508,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       colour, and the points PoB counts aren't over what you have. Swap
       weapons in game after making the changes: each set's DPS matches
       what the optimizer said for it.
+- [ ] On a character with a skill kept to weapon set 2 only (its group's
+      set 1 box off in PoB's Skills tab, a Duelist's Cyclone, say): the
+      optimizer with that skill and "Weapon set 2 too" off tries weapons
+      in "weapon set 2's main hand", never set 1's; with the skill
+      rotation goal and both sets on, the "Right now" rotation DPS
+      matches the Skill rotation window's.
 - [ ] On your own character: after a search with refunds, "Show on tree"
       rings the passives to take in green and to refund in red, matching
       the moves listed; clicking a passive there changes nothing. Put it
