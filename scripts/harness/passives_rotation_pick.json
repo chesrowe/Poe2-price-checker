@@ -24,6 +24,9 @@
       "wait": "ready"
     },
     {
+      "click": "The fight"
+    },
+    {
       "click": "Enemies die"
     },
     {
@@ -36,7 +39,7 @@
       }
     },
     {
-      "click": "New rotation"
+      "click": {"label": "New", "exact": true}
     },
     {
       "wait": "ready"
