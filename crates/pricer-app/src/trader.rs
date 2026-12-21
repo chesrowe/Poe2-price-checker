@@ -23,6 +23,7 @@ pub fn options(config: &Config, status: Option<&str>) -> SearchOptions {
         max_price_type: None,
         max_level: None,
         weapon_set: None,
+        rotation: None,
     }
 }
 
@@ -50,6 +51,8 @@ pub struct Request {
     pub weights: Option<String>,
     /// `--weapon-set`: the weapon set to list, search and score in.
     pub weapon_set: Option<u8>,
+    /// `--rotation`: which kept rotation RotationDPS plays out.
+    pub rotation: Option<String>,
     pub json: bool,
 }
 
@@ -82,9 +85,11 @@ pub fn run(req: Request) -> Result<()> {
     let mut info = calc.trader(main, req.weapon_set)?;
     // The build's kept skill rotation: offered as "RotationDPS", and what
     // that weight plays out (the overlay's Trader does the same).
-    let rotation = crate::pob_calc::kept_rotation_of(&req.cache_dir, &path);
-    if let Some(r) = &rotation {
-        info.stats.push(trader::rotation_choice(&r.shown_name()));
+    let rotation =
+        crate::pob_calc::kept_rotation_of(&req.cache_dir, &path, req.rotation.as_deref());
+    info.rotations = crate::pob_calc::rotation_choices(&req.cache_dir, &path);
+    if !info.rotations.is_empty() {
+        info.stats.push(trader::rotation_choice());
     }
     let Some(slot) = req.slot else {
         if req.json {
@@ -109,6 +114,20 @@ pub fn run(req: Request) -> Result<()> {
                 s.item.as_deref().unwrap_or("(empty)")
             );
         }
+        if !info.rotations.is_empty() {
+            let names: Vec<String> = info
+                .rotations
+                .iter()
+                .map(|r| {
+                    if r.kills {
+                        format!("{} (enemies die)", r.name)
+                    } else {
+                        r.name.clone()
+                    }
+                })
+                .collect();
+            println!("rotations (--rotation): {}", names.join(", "));
+        }
         let stats: Vec<&str> = info.stats.iter().map(|s| s.stat.as_str()).collect();
         println!("\nstats to weigh (trader_weights): {}", stats.join(", "));
         return Ok(());
@@ -118,6 +137,7 @@ pub fn run(req: Request) -> Result<()> {
         options.weights = trader::parse_weights(w);
     }
     options.weapon_set = req.weapon_set;
+    options.rotation = req.rotation.clone();
     let started = std::time::Instant::now();
     let query = calc
         .trade_query(&slot, &options, main, rotation.as_ref())
@@ -210,6 +230,7 @@ pub fn run(req: Request) -> Result<()> {
         req.status,
         req.weights,
         req.weapon_set,
+        req.rotation,
         req.json,
     );
     anyhow::bail!(

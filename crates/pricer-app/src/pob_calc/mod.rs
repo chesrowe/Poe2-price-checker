@@ -1938,21 +1938,48 @@ fn run(
     answer.map_err(|e| format!("{e:#}"))
 }
 
-/// The build's kept skill rotation (the Skill rotation window's picked
-/// one), if it has steps: what the Trader's "Skill rotation DPS" plays out.
-/// Read afresh for each job, so a rotation changed in its window counts
-/// from the next search or scoring on.
-fn kept_rotation(job: &Job) -> Option<pricer_core::rotation::Rotation> {
-    kept_rotation_of(job.cache_dir(), &job.build)
+/// The build's kept skill rotation named `name` (none, or a name it no
+/// longer has: the Skill rotation window's picked one), if it has steps:
+/// what the Trader's "Skill rotation DPS" plays out. Read afresh for each
+/// job, so a rotation changed in its window counts from the next search
+/// or scoring on.
+fn kept_rotation(job: &Job, name: Option<&str>) -> Option<pricer_core::rotation::Rotation> {
+    kept_rotation_of(job.cache_dir(), &job.build, name)
 }
 
 /// [`kept_rotation`] for a build file and the app's cache (the `trader`
 /// command's, which has no job).
-pub fn kept_rotation_of(cache_dir: &Path, build: &Path) -> Option<pricer_core::rotation::Rotation> {
-    let mut kept = crate::rotation::read_kept(&crate::rotation::store(cache_dir));
-    kept.builds
-        .remove(&crate::rotation::build_key(build))
+pub fn kept_rotation_of(
+    cache_dir: &Path,
+    build: &Path,
+    name: Option<&str>,
+) -> Option<pricer_core::rotation::Rotation> {
+    let kept = crate::rotation::read_kept(&crate::rotation::store(cache_dir));
+    kept.named(&crate::rotation::build_key(build), name)
         .filter(|r| !r.steps.is_empty())
+        .cloned()
+}
+
+/// The build's kept rotations with steps, the picked one first: the
+/// Trader's rotation picker.
+pub fn rotation_choices(
+    cache_dir: &Path,
+    build: &Path,
+) -> Vec<pricer_core::trader::RotationChoice> {
+    let kept = crate::rotation::read_kept(&crate::rotation::store(cache_dir));
+    let key = crate::rotation::build_key(build);
+    kept.names(&key)
+        .into_iter()
+        .filter_map(|name| {
+            let r = kept
+                .named(&key, Some(&name))
+                .filter(|r| !r.steps.is_empty())?;
+            Some(pricer_core::trader::RotationChoice {
+                name,
+                kills: r.kills,
+            })
+        })
+        .collect()
 }
 
 /// Does a Trader job, as [`run`] does a panel's.
@@ -1971,18 +1998,18 @@ fn run_trader(
     let answer = match ask {
         TraderAsk::Info { weapon_set } => c.trader(main, *weapon_set).map(|mut info| {
             // "Skill rotation DPS" offered beside PoB's stats when the
-            // build keeps a rotation with steps (the Skill rotation
-            // window's picked one, named: a build can keep several).
-            if let Some(r) = kept_rotation(job) {
-                info.stats
-                    .push(pricer_core::trader::rotation_choice(&r.shown_name()));
+            // build keeps a rotation with steps, with the build's
+            // rotations to pick from (a build can keep several).
+            info.rotations = rotation_choices(job.cache_dir(), &job.build);
+            if !info.rotations.is_empty() {
+                info.stats.push(pricer_core::trader::rotation_choice());
             }
             TraderAnswer::Info(info)
         }),
         TraderAsk::Query { slot, options } => {
             let rotation = options
                 .wants_rotation()
-                .then(|| kept_rotation(job))
+                .then(|| kept_rotation(job, options.rotation.as_deref()))
                 .flatten();
             c.trade_query(slot, options, main, rotation.as_ref())
                 .map(TraderAnswer::Query)
@@ -1994,7 +2021,7 @@ fn run_trader(
         } => {
             let rotation = options
                 .wants_rotation()
-                .then(|| kept_rotation(job))
+                .then(|| kept_rotation(job, options.rotation.as_deref()))
                 .flatten();
             c.trade_score(slot, items, options, main, rotation.as_ref())
                 .map(TraderAnswer::Scores)
@@ -6777,6 +6804,7 @@ mod tests {
             max_price_type: None,
             max_level: None,
             weapon_set: Some(2),
+            rotation: None,
         };
         let query = calc
             .trade_query("Weapon 1 Swap", &options, None, None)
@@ -6845,6 +6873,7 @@ mod tests {
             max_price_type: None,
             max_level: None,
             weapon_set: None,
+            rotation: None,
         };
         // No rotation: refused, saying where to make one.
         let e = calc

@@ -369,6 +369,10 @@ enum Command {
         /// default: the one the build has in use.
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
         weapon_set: Option<u8>,
+        /// Which of the build's kept skill rotations RotationDPS plays
+        /// out, by name; default: the Skill rotation window's picked one.
+        #[arg(long)]
+        rotation: Option<String>,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -1279,6 +1283,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             status,
             weights,
             weapon_set,
+            rotation,
             json,
         }) => {
             let config = load_config(&config_path)?.config;
@@ -1292,6 +1297,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 status,
                 weights,
                 weapon_set,
+                rotation,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)

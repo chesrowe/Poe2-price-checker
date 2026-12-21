@@ -50,6 +50,11 @@ pub struct TraderInfo {
     /// The weapon set the build has in use (PoB's Items tab's I / II).
     #[serde(default)]
     pub weapon_set_in_use: Option<u8>,
+    /// The build's kept skill rotations (the app's, not PoB's): what the
+    /// "Skill rotation DPS" weight can play out, the Skill rotation
+    /// window's picked one first.
+    #[serde(default)]
+    pub rotations: Vec<RotationChoice>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -100,13 +105,26 @@ impl StatChoice {
 /// other), and driver.lua's Trader ops put it in each of PoB's outputs.
 pub const ROTATION_STAT: &str = "RotationDPS";
 
-/// The rotation's stat as the "Add a stat" list offers it, naming the
-/// rotation used (a build can keep several: mapping, bossing).
-pub fn rotation_choice(name: &str) -> StatChoice {
+/// The rotation's stat as the "Add a stat" list offers it. Which of the
+/// build's rotations it plays out is picked beside it (a build can keep
+/// several: mapping, bossing), as in the Next passives window.
+pub fn rotation_choice() -> StatChoice {
     StatChoice {
         stat: ROTATION_STAT.to_owned(),
-        label: format!("Skill rotation DPS ({name})"),
+        label: "Skill rotation DPS".to_owned(),
     }
+}
+
+/// One of the build's kept rotations, as the Trader offers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RotationChoice {
+    pub name: String,
+    /// Its enemies die (the Skill rotation window's "Enemies die"): its
+    /// DPS is a clear speed, so damage past what kills a monster adds
+    /// nothing and mostly speed counts. Found on Ches's "Mapping"
+    /// rotation (2026-12-21): a ring search by it weighed only Skill
+    /// Speed. The window says so beside the pick.
+    pub kills: bool,
 }
 
 /// A stat and how much it counts in a search and in the scores.
@@ -221,6 +239,11 @@ pub struct SearchOptions {
     /// in use): its weapon slots, and PoB's numbers worked out in it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weapon_set: Option<u8>,
+    /// With the rotation's stat weighed: which of the build's kept
+    /// rotations, by name (none, or one it no longer has: the Skill
+    /// rotation window's picked one). Read by the app, not sent to PoB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<String>,
 }
 
 impl SearchOptions {
@@ -998,6 +1021,7 @@ mod tests {
             max_price_type: None,
             max_level: None,
             weapon_set: Some(2),
+            rotation: None,
         };
         assert!(options.wants_rotation());
         // The weapon set goes with it.
@@ -1009,8 +1033,8 @@ mod tests {
         );
         options.weights = default_weights();
         assert!(!options.wants_rotation());
-        let choice = rotation_choice("Bossing");
-        assert_eq!(choice.label, "Skill rotation DPS (Bossing)");
+        let choice = rotation_choice();
+        assert_eq!(choice.label, "Skill rotation DPS");
         // The "Add a stat" search finds it by its words.
         assert!(choice.matches("rotation"));
     }

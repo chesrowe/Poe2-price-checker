@@ -156,6 +156,10 @@ pub struct Trader {
     /// in use). Not kept in the config: it belongs to the build, and the
     /// window starts on the set the build has in use, as PoB's Trader does.
     pub weapon_set: Option<u8>,
+    /// Which of the build's kept rotations "Skill rotation DPS" plays out
+    /// (none: the Skill rotation window's picked one). Not kept in the
+    /// config, as the weapon set.
+    pub rotation: Option<String>,
     show_options: bool,
     /// What "Add a stat"'s search box holds.
     stat_search: String,
@@ -207,6 +211,7 @@ impl Trader {
             weights: trader::default_weights(),
             listings: trader::DEFAULT_LISTINGS as u32,
             weapon_set: None,
+            rotation: None,
             show_options: false,
             stat_search: String::new(),
             required: Vec::new(),
@@ -362,6 +367,7 @@ impl Trader {
             max_price_type: max_price.and((!kind.is_empty()).then(|| kind.to_owned())),
             max_level: self.max_level.trim().parse().ok().filter(|l| *l > 0),
             weapon_set: self.weapon_set,
+            rotation: self.rotation.clone(),
         }
     }
 
@@ -956,6 +962,58 @@ fn weapon_set_picker(ui: &mut Ui, t: &mut Trader) {
     }
 }
 
+/// With "Skill rotation DPS" weighed: which of the build's kept rotations
+/// it plays out, as Next passives' picker beside Rank by. A rotation whose
+/// enemies die measures clear speed: once a hit kills, more damage adds
+/// nothing, so a search by it weighs mostly speed (Ches's "Mapping",
+/// 2026-12-21: a ring search weighed only Skill Speed). That is said
+/// beside it, so the search isn't taken for broken.
+fn rotation_picker(ui: &mut Ui, t: &mut Trader) {
+    if !t.weights.iter().any(|w| w.stat == trader::ROTATION_STAT) {
+        return;
+    }
+    let Some(Ok(info)) = &t.info else {
+        return;
+    };
+    let choices = info.rotations.clone();
+    if choices.is_empty() {
+        ui.label(
+            RichText::new(
+                "No skill rotation is kept for this build: make one in the Skill rotation window.",
+            )
+            .color(BAD),
+        );
+        return;
+    }
+    // The pick, or the Skill rotation window's (first) when none or gone.
+    let shown = t
+        .rotation
+        .as_ref()
+        .and_then(|n| choices.iter().find(|c| &c.name == n))
+        .unwrap_or(&choices[0])
+        .clone();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Rotation");
+        egui::ComboBox::from_id_salt("trader-rotation")
+            .selected_text(&shown.name)
+            .show_ui(ui, |ui| {
+                for c in &choices {
+                    if ui.selectable_label(c.name == shown.name, &c.name).clicked() {
+                        t.rotation = Some(c.name.clone());
+                    }
+                }
+            });
+        if shown.kills {
+            ui.label(
+                RichText::new(
+                    "its enemies die: damage past a kill adds nothing, so mostly speed counts",
+                )
+                .color(MUTED),
+            );
+        }
+    });
+}
+
 /// I, II, III: PoB's names for the weapon sets.
 fn roman(set: u8) -> &'static str {
     match set {
@@ -976,7 +1034,12 @@ enum RowClick {
 
 /// The search's options: status, sort, listings, and the weights.
 fn options(ui: &mut Ui, t: &mut Trader) {
-    let before = (t.weights.clone(), t.augments, t.listings);
+    let before = (
+        t.weights.clone(),
+        t.augments,
+        t.listings,
+        t.rotation.clone(),
+    );
     ui.horizontal_wrapped(|ui| {
         let shown = STATUSES
             .iter()
@@ -1036,7 +1099,7 @@ fn options(ui: &mut Ui, t: &mut Trader) {
     let changed_weights = before.0 != t.weights;
     let held = ui.input(|i| i.pointer.any_down());
     t.options_changed(
-        changed_weights || before.1 != t.augments,
+        changed_weights || before.1 != t.augments || before.3 != t.rotation,
         changed_weights || before.2 != t.listings || required_before != t.required,
         held,
     );
@@ -1222,6 +1285,7 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
     {
         t.weights.remove(i);
     }
+    rotation_picker(ui, t);
     ui.horizontal(|ui| {
         let mut added: Option<String> = None;
         egui::ComboBox::from_id_salt("trader-add-stat")
@@ -1784,6 +1848,20 @@ mod tests {
         // The same set again changes nothing.
         t.pick_weapon_set(2);
         assert!(t.take_asks().is_empty());
+    }
+
+    /// The rotation picked beside "Skill rotation DPS" goes with the
+    /// searches, and picking another scores what was found again.
+    #[test]
+    fn the_picked_rotation_goes_with_the_search_and_rescores() {
+        let mut t = scored(&["Helmet"]);
+        t.rotation = Some("Bossing".into());
+        t.options_changed(true, false, false);
+        let asks = t.take_asks();
+        let (_, TraderAsk::Score { options, .. }) = &asks[0] else {
+            panic!("scored again for the other rotation: {asks:?}");
+        };
+        assert_eq!(options.rotation.as_deref(), Some("Bossing"));
     }
 
     // Audit: a double-click on "Put in build" put the item in twice.

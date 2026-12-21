@@ -1637,7 +1637,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       trade site takes the weighted search (every mod PoB weighs), and the listings' scores read like PoB's
       own Trader's for the same build and weights.
 - [ ] With a skill rotation kept for the build: "Add a stat" offers
-      "Skill rotation DPS (its name)"; with it as the only weight, "Find
+      "Skill rotation DPS", and a "Rotation" pick appears beside it (with
+      a note when its enemies die); with it as the only weight, "Find
       best" on a ring weighs mods that raise the rotation (slower than
       Full DPS), and each listing's tooltip has "+N% Skill rotation DPS".
       Without a rotation, "Find best" says to make one in the Skill
