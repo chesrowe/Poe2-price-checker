@@ -11,6 +11,8 @@
     {"click": {"label": "High Velocity Rounds", "exact": true}},
     {"wait": "ready"},
     {"expect_state": {"path": "/rotation/steps/0", "equals": "High Velocity Rounds"}},
+    {"click": {"label": "Settings", "nth": 0}},
+    {"wait": "ready"},
     {"expect_state": {"path": "/gem_icons/asked", "contains": "Art/2DArt/SkillIcons/iconpoisoned.dds"}},
     {"click": {"label": "leaves...", "nth": 0}},
     {"wait_for": "enemy Hindered (slowed)"},
