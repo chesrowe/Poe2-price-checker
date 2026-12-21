@@ -1358,6 +1358,10 @@ passives get each its own for one point. Each change says what it did for
 each set ("set 1 +4.2%, set 2 ±0"), and set 2's numbers have a line of
 their own. Kept for each build. The skill picked for set 2 is turned on
 for set 2 in the plan if the build has it off there.
+A skill kept to one weapon set in PoB's Skills tab (a Duelist's Cyclone on
+set 2 only) is worked out in that set: searched alone, its set's weapons
+are the ones tried, and a skill rotation step with it uses that set's
+weapons and passives, as the Skill rotation window does.
 Optional
 hotkey: `optimizer_hotkey`.
 

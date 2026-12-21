@@ -3180,6 +3180,189 @@ mod tests {
         );
     }
 
+    /// The fixture build with High Velocity Rounds locked to weapon set 2
+    /// (its group's "I" box off in PoB's Skills tab, `set1="false"`), as a
+    /// Duelist keeps Cyclone on set 2 only (Ches, 2026-12-21: the
+    /// optimizer "would say that it was being used on set 1"). Set 2's
+    /// main hand holds a Normal crossbow of set 1's base, so set 2's
+    /// weapon has room to get better and set 1's (the rare) doesn't count
+    /// for set 2 at all. Written to `dir`, its path answered.
+    fn set_locked_fixture(dir: &Path) -> std::path::PathBuf {
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let xml = std::fs::read_to_string(build).unwrap();
+        // The second group (High Velocity Rounds) only: set1 off.
+        let hv = xml.find("nameSpec=\"High Velocity Rounds\"").unwrap();
+        let group = xml[..hv].rfind("<Skill ").unwrap();
+        let mut xml = format!(
+            "{}{}",
+            &xml[..group],
+            xml[group..].replacen("set1=\"true\"", "set1=\"false\"", 1)
+        );
+        // A Normal crossbow for set 2 (item 40), in place of the rare
+        // both sets shared.
+        xml = xml.replacen(
+            "<Slot itemPbURL=\"\" name=\"Weapon 1 Swap\" itemId=\"13\"/>",
+            "<Slot itemPbURL=\"\" name=\"Weapon 1 Swap\" itemId=\"40\"/>",
+            1,
+        );
+        let items_end = xml.find("\t\t<ItemSet ").unwrap();
+        xml.insert_str(
+            items_end,
+            "\t\t<Item id=\"40\">\n\t\t\tRarity: NORMAL\nElegant Crossbow\nItem Level: 81\n\t\t</Item>\n",
+        );
+        assert!(xml.contains("set1=\"false\""));
+        let path = dir.join("set-locked.xml");
+        std::fs::write(&path, xml).unwrap();
+        path
+    }
+
+    /// A skill rotation with a step locked to weapon set 2, searched over
+    /// both weapon sets: each step is worked out in the set its skill is
+    /// used in, as the Skill rotation window works it out. The search
+    /// worked every step out in weapon set 1, so set 2's skill, which
+    /// set 1 doesn't have, came out as dealing nothing (or with set 1's
+    /// weapon), and the search started from a rotation that wasn't the
+    /// window's.
+    #[test]
+    #[ignore]
+    fn a_rotation_step_locked_to_weapon_set_2_is_worked_out_in_set_2() {
+        use pricer_core::optimize::{OptimizeRequest, ROTATION_GOAL, WeaponSets};
+        use pricer_core::rotation::{Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = set_locked_fixture(cache.path());
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let b = calc.load(&build).unwrap().clone();
+        let set1 = b.skill_named("Fragmentation Rounds");
+        let set2 = b.skill_named("High Velocity Rounds").unwrap();
+        let rotation = Rotation {
+            steps: vec![
+                Step::new("Fragmentation Rounds"),
+                Step::new("High Velocity Rounds"),
+            ],
+            ..Rotation::default()
+        };
+        let window = calc.work_rotation(&b, &rotation, set1).unwrap();
+        let window_dps = window.result.as_ref().unwrap().dps;
+        // Set 2's step does deal damage, in set 2.
+        let hv_alone = Rotation {
+            steps: vec![Step::new("High Velocity Rounds")],
+            ..Rotation::default()
+        };
+        let hv = calc.work_rotation(&b, &hv_alone, set1).unwrap();
+        assert!(hv.result.as_ref().unwrap().dps > 0.0, "{:?}", hv.problem);
+        let ask = OptimizeRequest {
+            goal: ROTATION_GOAL.into(),
+            gems: false,
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 0,
+            respec: 0,
+            rotation: Some(rotation.clone()),
+            weapon_sets: Some(WeaponSets {
+                skill: "High Velocity Rounds".into(),
+                main: Some(set2),
+                goal: "damage".into(),
+                weight: 0.5,
+            }),
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, set1, &mut |_| {}).unwrap();
+        let before = info.before.as_ref().unwrap().score;
+        assert!(
+            (before - window_dps).abs() <= 1e-3 * window_dps,
+            "the search's rotation {before} vs the window's {window_dps}"
+        );
+        // Set 2's skill picked as set 1's: refused, saying which set the
+        // skill is in and what to pick instead.
+        let wrong = OptimizeRequest {
+            goal: "damage".into(),
+            rotation: None,
+            ..ask.clone()
+        };
+        let e = calc.optimize(&wrong, Some(set2), &mut |_| {}).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("High Velocity Rounds is used in weapon set 2 only"),
+            "{e:#}"
+        );
+    }
+
+    /// One weapon set searched, its skill locked to weapon set 2 (a
+    /// Duelist's Cyclone): set 2's weapon is the one that counts, so the
+    /// unique weapons are tried in set 2's slots. The search tried them
+    /// in set 1's (which can't change set 2's skill) and never in set 2's.
+    #[test]
+    #[ignore]
+    fn a_skill_locked_to_weapon_set_2_gets_set_2s_weapons_searched() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = set_locked_fixture(cache.path());
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let b = calc.load(&build).unwrap().clone();
+        let hv = b.skill_named("High Velocity Rounds");
+        let ask = OptimizeRequest {
+            gems: false,
+            items: true,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 0,
+            respec: 0,
+            keep: 0.0,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, hv, &mut |_| {}).unwrap();
+        for m in &info.moves {
+            println!("{:<10} {:<60} {}", m.kind, m.text, m.gain);
+        }
+        let slots: Vec<String> = info
+            .changes()
+            .iter()
+            .filter_map(|c| match c {
+                Change::AddItem { slot, .. } => slot.clone(),
+                Change::Wear { slot, .. } => Some(slot.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            slots.iter().any(|s| s == "Weapon 1 Swap"),
+            "no weapon for set 2: {slots:?}"
+        );
+        assert!(
+            !slots.iter().any(|s| s == "Weapon 1" || s == "Weapon 2"),
+            "set 1's weapons don't count for set 2's skill: {slots:?}"
+        );
+        // Put in as edits, set 2's weapon is set 2's: the skill gains by
+        // it. (Not checked to the digit: the weapon the fixture's search
+        // picks, Penance, grants a skill of its own, which PoB makes a
+        // skill group of only once the item is really worn, so the edited
+        // build comes out a little above the search's try. That is PoB's
+        // calculator, and the same in weapon set 1.)
+        let start = calc.optimize_facts(hv).unwrap().build.dps.unwrap();
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, hv).unwrap());
+        }
+        let planned = last.unwrap().build.dps.unwrap();
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        assert!(
+            after > start && planned >= after * 0.999,
+            "{start} -> {after}, edited {planned}"
+        );
+    }
+
     #[test]
     #[ignore]
     fn the_optimizer_over_both_weapon_sets() {
