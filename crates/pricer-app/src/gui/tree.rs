@@ -443,6 +443,9 @@ impl Tree {
             "attribute": ATTRIBUTES[self.attribute],
             "hovered": self.hovered,
             "power": self.power.label(),
+            // "PoB's numbers for" dimmed: ranked by the rotation, it only
+            // sets the header's DPS and the list's "+% DPS".
+            "skill_dimmed": self.wants_rotation(),
         });
         if let Some(p) = &self.preview {
             v["preview"] = json!(p.alloc.len());
@@ -942,8 +945,34 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             want_power = true;
         }
     });
-    if let Some(skill) = super::panel::skill_picker(ui, &alloc.build) {
+    // Ranked (or coloured) by a skill rotation, "PoB's numbers for" no
+    // longer decides the ranking: each rotation step is worked out for its
+    // own skill. Ches asked (2026-12-21) whether it should be greyed out
+    // then. Not disabled: it still picks the skill for the DPS in the line
+    // above the tree, the "+% DPS" beside each passive and the crit
+    // recently guess, so it is dimmed (still usable) with a note saying
+    // what it's still for.
+    let by_rotation = t.wants_rotation();
+    let picked = ui
+        .scope(|ui| {
+            if by_rotation {
+                ui.multiply_opacity(0.45);
+            }
+            super::panel::skill_picker(ui, &alloc.build)
+        })
+        .inner;
+    if let Some(skill) = picked {
         t.picked_skill = Some(skill);
+    }
+    if by_rotation && alloc.build.skills.len() >= 2 {
+        ui.label(
+            RichText::new(
+                "Ranked by your skill rotation: each step uses its own skill. The skill \
+                 above only sets the DPS at the top and the \"+% DPS\" beside each passive.",
+            )
+            .small()
+            .weak(),
+        );
     }
     // The allocated jewel sockets: what's in each, picked from the build's
     // jewels (PoB's Items tab's socket slots).

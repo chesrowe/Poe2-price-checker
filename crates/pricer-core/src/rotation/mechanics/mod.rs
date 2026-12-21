@@ -55,6 +55,7 @@ mod on_hit;
 mod plague;
 mod recently;
 mod serpent;
+mod shroud_reset;
 mod traps;
 mod weapon_swap;
 mod whispers;
@@ -260,6 +261,9 @@ pub(super) fn build(
     }
     if let Some(w) = whispers::Whispers::new(steps) {
         list.push(Box::new(w));
+    }
+    if let Some(s) = shroud_reset::ShroudReset::new(steps) {
+        list.push(Box::new(s));
     }
     list
 }

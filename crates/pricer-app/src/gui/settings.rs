@@ -156,14 +156,28 @@ const STATUSES: [(ListingStatus, &str); 4] = [
 /// The Settings window's viewport (to bring it to the front).
 pub const VIEWPORT: &str = "settings";
 
-pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status: &str) -> Outcome {
-    let builder = super::title_bar::undecorated(egui::ViewportBuilder::default())
+/// How the Settings window is made.
+///
+/// Always on top, as every other window of ours is (Market, Campaign,
+/// Character...). It used to be a plain window, and that is why the menu's
+/// Settings row took two clicks (Ches, 2026-12-21): the menu is used with
+/// the game in front, and Windows won't let a window of a program that isn't
+/// in front take the foreground, so a plain window opened *behind* the
+/// game, unseen. Only the second click, which finds the Settings open and
+/// sends them a Focus, brought them up. On top, they show over the game on
+/// the first click, like the rest.
+fn viewport_builder() -> egui::ViewportBuilder {
+    super::title_bar::undecorated(egui::ViewportBuilder::default())
         .with_title("poe2-pricer settings")
+        .with_always_on_top()
         .with_inner_size([560.0, 680.0])
-        .with_min_inner_size([420.0, 360.0]);
+        .with_min_inner_size([420.0, 360.0])
+}
+
+pub fn show(ctx: &egui::Context, s: &mut Settings, paths: &Paths, hotkey_status: &str) -> Outcome {
     ctx.show_viewport_immediate(
         egui::ViewportId::from_hash_of(VIEWPORT),
-        builder,
+        viewport_builder(),
         |ui, _class| {
             let mut outcome = Outcome::Open;
             if super::title_bar::show(ui, "poe2-pricer settings")
@@ -715,6 +729,16 @@ pub fn pob_copy_line(cache_dir: &std::path::Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The menu's Settings row opened the window behind the game until a
+    /// second click (Ches, 2026-12-21): it must be on top, as the others are.
+    #[test]
+    fn the_settings_window_stays_on_top_of_the_game() {
+        assert_eq!(
+            super::viewport_builder().window_level,
+            Some(egui::WindowLevel::AlwaysOnTop)
+        );
+    }
+
     use super::*;
 
     #[test]
