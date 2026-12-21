@@ -521,6 +521,64 @@ impl Step {
         }
         s
     }
+
+    /// What the step's settings do, in one line for its card in the Skill
+    /// rotation window while the settings are folded away: "Always
+    /// Ambushing · leaves in Stealth until the next attack". Ches asked
+    /// (2026-12-21) for every screen to be as readable as it can be, and
+    /// the window showed every setting of every step at once (four rows a
+    /// step), which pushed the result off the screen. Folded, a card still
+    /// has to say what's set, or a step that Ambushes looks the same as one
+    /// that doesn't; so this names only what a step does beyond a plain
+    /// use, unlike [`Step::label`], which leaves out what the skill does by
+    /// default (Shroud's Stealth) because the command line reads it back.
+    ///
+    /// `pack`: the enemies the step can reach by count (1 on a layout,
+    /// where each step's area decides; then reach and spread aren't shown,
+    /// as the window doesn't offer them either). Empty when nothing is set.
+    pub fn summary(&self, pack: u32) -> String {
+        let mut notes: Vec<String> = Vec::new();
+        if self.ambush {
+            notes.push("Always Ambushing".into());
+        }
+        match self.poisoned {
+            Poisoned::Yes => notes.push("enemy always Poisoned".into()),
+            Poisoned::No => notes.push("enemy never Poisoned".into()),
+            Poisoned::Auto => {}
+        }
+        if self.necrotic {
+            notes.push("turns poison Necrotic".into());
+        }
+        if self.free {
+            notes.push("triggered (takes no time)".into());
+        }
+        if pack > 1 {
+            if self.targets != 1 {
+                notes.push(format!(
+                    "reaches {}",
+                    enemies(self.targets, "the whole pack")
+                ));
+            }
+            if let Some(n) = self.spread {
+                notes.push(format!(
+                    "spreads poison to {}",
+                    enemies(n, "the rest of the pack")
+                ));
+            }
+        }
+        if !self.effects.is_empty() {
+            let then: Vec<String> = self.effects.iter().map(Effect::label).collect();
+            notes.push(format!("leaves {}", then.join(", ")));
+        }
+        let line = notes.join(" · ");
+        // Capitalised as a sentence on its own ("Turns poison Necrotic"),
+        // without touching a name that already starts with a capital.
+        let mut chars = line.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect(),
+            None => line,
+        }
+    }
 }
 
 impl Step {

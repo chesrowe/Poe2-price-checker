@@ -893,7 +893,15 @@ number for PoB's breakdown of it. Optional hotkey: `calcs_hotkey`.
 **Skill rotation:** "Skill rotation (PoB)" in the menu button's list or
 the tray: list the skills you use in order (say Shroud, Viper Strike, Pestilent Volley,
 Viper's Bite) and get the damage per second of the whole rotation, with
-what each step adds. Conditions carry from step to step: Shroud (and the
+what each step adds. The window shows the result first (with a pack, the
+pack's DPS, then the main target's, how fast a pack dies and the same
+rotation on one target alone), the pack's grid under it, then each step
+on a card of its own: its skill, times in a row, Up, Down and Remove,
+and its settings folded under "Settings" with a line saying what's set.
+Click a card to show that step on the grid: its area, the enemies it
+reaches and its numbers. Where the enemies stand, whether they die,
+what fills a cooldown and the serpent are under "The fight"; each
+step's share and each skill used alone are under "Breakdown". Conditions carry from step to step: Shroud (and the
 Assassin's Bloodstalker) leaves
 Stealth until your next attack, so that attack is Ambushing and breaks
 it (Stealth broken recently, 4 s); any step can leave more ("Then:":
@@ -963,10 +971,9 @@ comparison. A step can be used several times in a row, or marked
 "Triggered" (Virulent Burst: it takes no time). "Where the enemies
 stand" puts the enemies on a grid in metres, you at its centre: Boss
 alone, Tight clump, Loose pack, Line or Boss + adds, with a Spacing slider
-that spreads or squeezes them. The picture beside it shows the grid (1 m
-squares), you in blue, the enemies in red, the main target (the enemy
-nearest you) ringed, and the area of the step picked under "Show the area
-of:". Each step reaches the enemies within its area round the main target,
+that spreads or squeezes them. The grid under the result shows (1 m
+squares) you in blue, the enemies in red, the main target (the enemy
+nearest you) ringed, and the area of the step whose card was clicked. Each step reaches the enemies within its area round the main target,
 using Path of Building's radius with your area modifiers counted, so
 increased Area of Effect makes a difference. Pestilent Volley's gas
 spreads the main target's strongest poison as Necrotic to the enemies

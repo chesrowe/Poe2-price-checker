@@ -3152,3 +3152,32 @@ fn a_boss_that_never_dies_clears_no_pack() {
         .unwrap();
     assert_eq!((k.tough_seconds, k.pack_seconds), (None, None), "{k:?}");
 }
+
+/// A step's folded card in the Skill rotation window says what's set: a
+/// plain step says nothing, Shroud names the Stealth it leaves, and reach
+/// and spread show only with a pack counted by number.
+#[test]
+fn a_steps_summary_names_what_is_set() {
+    assert_eq!(Step::new("Viper Strike").summary(1), "");
+    assert_eq!(
+        Step::new("Shroud").summary(1),
+        "Leaves in Stealth until the next attack, Ambushing until the next attack, \
+         Stealth broken recently for 4 s after the next attack"
+    );
+    let mut vs = Step::new("Viper Strike");
+    vs.ambush = true;
+    vs.poisoned = Poisoned::Yes;
+    vs.targets = 0;
+    assert_eq!(
+        vs.summary(5),
+        "Always Ambushing · enemy always Poisoned · reaches the whole pack"
+    );
+    // On a layout (pack 1 here) each step's area decides its reach.
+    assert_eq!(vs.summary(1), "Always Ambushing · enemy always Poisoned");
+    let mut pv = Step::new("Pestilent Volley");
+    pv.spread = Some(0);
+    assert_eq!(pv.summary(10), "Spreads poison to the rest of the pack");
+    let mut bite = Step::new("Viper's Bite");
+    bite.necrotic = true;
+    assert_eq!(bite.summary(1), "Turns poison Necrotic");
+}

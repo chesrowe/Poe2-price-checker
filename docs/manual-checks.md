@@ -1089,10 +1089,19 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       build's skills, the rotation worked out (a cycle, rows per step),
       "+" uses a step twice in a row, a condition left for the next step,
       the enemies standing in a tight clump (6 enemies, the grid picture,
-      Spacing, each step's reach), Remove drops a step. Needs PoB.
+      Spacing, each step's reach), Remove drops a step; Settings unfolds
+      a step's card and picks it for the grid, The fight and Breakdown
+      unfold. Needs PoB.
 - [ ] (Harness, `rotation_named`) Several rotations for one build: New
-      rotation makes an empty "Rotation 2", it's renamed, the first is
-      picked back with its steps, Delete rotation drops the other.
+      makes an empty "Rotation 2", Rename shows its name box and it's
+      renamed, the first is picked back with its steps, Delete drops the
+      other.
+- [ ] Layout (2026-12-21): the result is at the top and in sight with the
+      window at its usual size; each step is an indented card, its
+      settings folded with a line saying what's set; clicking a card (or
+      anything on it) edges it in gold and the grid shows that step's
+      area and numbers; the grid shows even for Boss alone. Rename takes
+      typing at once, from the real keyboard, not only the harness.
 - [ ] Switch characters in game: the window shows the new character's own
       rotations, and switching back shows the first one's again.
 - [ ] On your own character (Shroud, Viper Strike, Pestilent Volley,
@@ -1155,8 +1164,8 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] Pack layout (2026-12-20): in the Skill rotation window, "Where the
       enemies stand" offers Boss alone, Tight clump, Loose pack, Line and
       Boss + adds; the picture shows 1 m squares, you in blue, the enemies,
-      the main target ringed and the area picked under "Show the area
-      of:"; Spacing stretches the pack and fewer enemies are reached; a
+      the main target ringed and the area of the step whose card was
+      clicked; Spacing stretches the pack and fewer enemies are reached; a
       rotation saved before the grid shows "N enemies on one spot" with
       the same numbers as before. On your own character, check that each
       step's radius (hover the pack DPS) matches Path of Building's "Area

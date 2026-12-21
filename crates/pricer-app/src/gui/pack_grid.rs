@@ -26,7 +26,7 @@ const GRID: Color32 = Color32::from_rgb(45, 46, 54);
 const GRID_BACK: Color32 = Color32::from_rgb(24, 25, 30);
 
 /// The picture's side, in points.
-const SIDE: f32 = 190.0;
+pub(super) const SIDE: f32 = 190.0;
 
 /// What the layout picker offers: one target, each preset, and (only for
 /// a rotation kept before the grid) its pack on one spot.

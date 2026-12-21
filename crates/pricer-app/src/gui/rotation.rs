@@ -11,14 +11,15 @@
 //! helper's jobs, and their answers come back through
 //! [`RotationWindow::answered`].
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText, Ui};
 use pricer_core::pack_layout::Preset;
 use pricer_core::pob::dps_number;
 use pricer_core::rotation::{
-    EFFECT_CHOICES, Effect, Kept, Lasts, Poisoned, Rotation, RotationWorked, SERPENT_PARTS, Step,
-    setting_label,
+    EFFECT_CHOICES, Effect, Kept, Lasts, Poisoned, Rotation, RotationResult, RotationWorked,
+    SERPENT_PARTS, Step, setting_label,
 };
 use serde_json::{Value, json};
 
@@ -62,8 +63,20 @@ pub struct RotationWindow {
     /// Whether the window has the keyboard now (`keyboard_while_typing`'s
     /// note of what it last did, so it activates a window only on a change).
     pub keyboard: bool,
-    /// The step whose area the pack picture draws (its skill's name).
-    area_of: Option<String>,
+    /// The step whose card was clicked (by place in the rotation): its
+    /// card is highlighted and the pack's grid shows that step, its area
+    /// and the enemies it reaches (Ches, 2026-12-21). None: the first step
+    /// with an area, else the first step.
+    picked_step: Option<usize>,
+    /// The steps whose settings are unfolded on their cards (by place in
+    /// the rotation). Folded by default: Ches found the window unreadable
+    /// with every step's four rows of settings showing at once
+    /// (2026-12-21), the result pushed off the bottom; a folded card says
+    /// in one line what's set ([`Step::summary`]).
+    open_steps: BTreeSet<usize>,
+    /// The name box shows (Rename clicked) in place of the picker. Before,
+    /// the box sat beside the picker always, showing the same name twice.
+    renaming: bool,
 }
 
 impl RotationWindow {
@@ -85,7 +98,9 @@ impl RotationWindow {
             name_edit: String::new(),
             typing: false,
             keyboard: false,
-            area_of: None,
+            picked_step: None,
+            open_steps: BTreeSet::new(),
+            renaming: false,
         }
     }
 
@@ -161,6 +176,10 @@ impl RotationWindow {
             Switch::Remove => self.kept.remove_picked(&key),
         }
         self.rotation = self.kept.builds.get(&key).cloned().unwrap_or_default();
+        // Another rotation's steps: what was unfolded was this one's.
+        self.open_steps.clear();
+        self.picked_step = None;
+        self.renaming = false;
         self.info = None;
         self.edited();
     }
@@ -238,7 +257,7 @@ impl RotationWindow {
             "no_triggers": self.rotation.no_triggers,
             "pack": self.rotation.pack(),
             "layout": self.rotation.layout.map(|l| l.label()),
-            "area_of": self.area_of,
+            "picked_step": self.picked_step,
             "serpent_targets": self.rotation.serpent_targets,
             "serpent_threshold": self.rotation.serpent_threshold,
             "kills": self.rotation.kills,
@@ -324,136 +343,235 @@ enum RowChange {
 
 fn poisoned_label(p: Poisoned) -> &'static str {
     match p {
-        Poisoned::Auto => "enemy Poisoned: as it is then",
-        Poisoned::Yes => "enemy Poisoned: always",
-        Poisoned::No => "enemy Poisoned: never",
+        Poisoned::Auto => "as it is then",
+        Poisoned::Yes => "always",
+        Poisoned::No => "never",
     }
 }
 
-/// One step's row: its skill and settings, and buttons to move it.
-fn step_row(
+/// How far a step's card is indented from the window's edge: Ches asked
+/// (2026-12-21) for each step to be its own indented card, so the steps
+/// read as a list under their heading.
+const CARD_INDENT: f32 = 18.0;
+
+/// The picked step's card edge: the gold of the grid's main-target ring.
+const PICKED: egui::Color32 = egui::Color32::from_rgb(232, 196, 104);
+
+/// One step's card: its number, skill (and part), times in a row, buttons
+/// to move or remove it, and its settings, folded under "Settings" with a
+/// line saying what's set ([`Step::summary`]). `open`: its settings show.
+#[allow(clippy::too_many_arguments)]
+fn step_card(
     ui: &mut Ui,
     i: usize,
     count: usize,
     step: &mut Step,
+    open: &mut bool,
+    picked: bool,
+    clicked: &mut bool,
     skills: &[String],
     parts: &[String],
     pack: u32,
 ) -> Option<RowChange> {
     let mut change = None;
-    stable(ui, ("rotation-step", i), |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format!("{}.", i + 1)).strong());
-            let shown = step.skill.clone();
-            super::dropdown::combo(
-                ui,
-                ("rotation-skill", i),
-                skills.len(),
-                |c| c.selected_text(shown),
-                |ui, search| {
-                    for s in skills {
-                        if search
-                            .row(ui, step.skill == *s, s)
-                            .is_some_and(|r| r.picked)
-                            && step.skill != *s
-                        {
-                            *step = Step::new(s);
-                            change = Some(RowChange::Edited);
-                        }
-                    }
-                },
-            );
-            if parts.len() > 1 {
-                let now = step.part.unwrap_or(1) as usize;
-                egui::ComboBox::from_id_salt(("rotation-part", i))
-                    .selected_text(parts.get(now - 1).cloned().unwrap_or_default())
-                    .show_ui(ui, |ui| {
-                        for (p, name) in parts.iter().enumerate() {
-                            if ui.selectable_label(now == p + 1, name).clicked() {
-                                step.part = Some(p as u32 + 1);
-                                change = Some(RowChange::Edited);
-                            }
-                        }
-                    });
-            }
-            if ui
-                .small_button("-")
-                .on_hover_text("Used once fewer in a row")
-                .clicked()
-                && step.times > 1
-            {
-                step.times -= 1;
-                change = Some(RowChange::Edited);
-            }
-            ui.label(format!("x{}", step.times));
-            if ui
-                .small_button("+")
-                .on_hover_text("Used once more in a row")
-                .clicked()
-            {
-                step.times += 1;
-                change = Some(RowChange::Edited);
-            }
-            if i > 0 && ui.small_button("Up").on_hover_text("Earlier").clicked() {
-                change = Some(RowChange::Up(i));
-            }
-            if i + 1 < count && ui.small_button("Down").on_hover_text("Later").clicked() {
-                change = Some(RowChange::Down(i));
-            }
-            if ui.small_button("Remove").clicked() {
-                change = Some(RowChange::Remove(i));
-            }
+    ui.horizontal(|ui| {
+        ui.add_space(CARD_INDENT);
+        // The picked card's edge in gold, as the grid's ring round the
+        // main target, so the two read as one thing.
+        let stroke = if picked {
+            egui::Stroke::new(2.0, PICKED)
+        } else {
+            ui.visuals().widgets.noninteractive.bg_stroke
+        };
+        let card = egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .stroke(stroke)
+            .corner_radius(4.0)
+            .inner_margin(8.0)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                stable(ui, ("rotation-step", i), |ui| {
+                    change = step_card_inside(ui, i, count, step, open, skills, parts, pack);
+                });
+            });
+        // A click anywhere on the card picks it, its buttons and boxes
+        // included (editing a step shows it on the grid too). Read from
+        // the pointer rather than a click sense over the card: a sense
+        // added after the card's widgets would sit on top of them and
+        // take their clicks. Only a click on this window's own layer
+        // counts, not one on a drop-down list open over the card.
+        let rect = card.response.rect;
+        let layer = ui.layer_id();
+        let ctx = ui.ctx().clone();
+        let hit = ui.input(|inp| {
+            inp.pointer.primary_clicked()
+                && inp
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|p| rect.contains(p) && ctx.layer_id_at(p) == Some(layer))
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.add_space(18.0);
-            if ui
-                .checkbox(&mut step.ambush, "Always Ambushing")
-                .on_hover_text(
-                    "Its hit is Ambushing whatever came before (without this, it Ambushes \
-                     when an earlier step, such as Shroud, left Stealth for it)",
-                )
-                .changed()
-            {
-                change = Some(RowChange::Edited);
-            }
-            egui::ComboBox::from_id_salt(("rotation-poisoned", i))
-                .selected_text(poisoned_label(step.poisoned))
+        if hit {
+            *clicked = true;
+        }
+    });
+    ui.add_space(4.0);
+    change
+}
+
+/// The card's contents ([`step_card`] draws the card round them).
+#[allow(clippy::too_many_arguments)]
+fn step_card_inside(
+    ui: &mut Ui,
+    i: usize,
+    count: usize,
+    step: &mut Step,
+    open: &mut bool,
+    skills: &[String],
+    parts: &[String],
+    pack: u32,
+) -> Option<RowChange> {
+    let mut change = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(format!("{}.", i + 1)).strong());
+        let shown = step.skill.clone();
+        super::dropdown::combo(
+            ui,
+            ("rotation-skill", i),
+            skills.len(),
+            |c| c.selected_text(shown),
+            |ui, search| {
+                for s in skills {
+                    if search
+                        .row(ui, step.skill == *s, s)
+                        .is_some_and(|r| r.picked)
+                        && step.skill != *s
+                    {
+                        *step = Step::new(s);
+                        change = Some(RowChange::Edited);
+                    }
+                }
+            },
+        );
+        if parts.len() > 1 {
+            let now = step.part.unwrap_or(1) as usize;
+            egui::ComboBox::from_id_salt(("rotation-part", i))
+                .selected_text(parts.get(now - 1).cloned().unwrap_or_default())
                 .show_ui(ui, |ui| {
-                    for p in [Poisoned::Auto, Poisoned::Yes, Poisoned::No] {
-                        if ui
-                            .selectable_label(step.poisoned == p, poisoned_label(p))
-                            .clicked()
-                        {
-                            step.poisoned = p;
+                    for (p, name) in parts.iter().enumerate() {
+                        if ui.selectable_label(now == p + 1, name).clicked() {
+                            step.part = Some(p as u32 + 1);
                             change = Some(RowChange::Edited);
                         }
                     }
                 });
-            if ui
-                .checkbox(&mut step.necrotic, "Turns poison Necrotic")
-                .on_hover_text(
-                    "As Viper's Bite: the target's regular poisons become Necrotic \
-                     (no limit) and last again",
-                )
-                .changed()
-            {
-                change = Some(RowChange::Edited);
-            }
-            if ui
-                .checkbox(&mut step.free, "Triggered")
-                .on_hover_text("Another skill triggers it (Virulent Burst): it takes no time")
-                .changed()
-            {
-                change = Some(RowChange::Edited);
-            }
-        });
-        if pack > 1 && pack_row(ui, i, step, pack) {
+        }
+        if ui
+            .small_button("-")
+            .on_hover_text("Used once fewer in a row")
+            .clicked()
+            && step.times > 1
+        {
+            step.times -= 1;
             change = Some(RowChange::Edited);
         }
-        if effects_row(ui, i, step) {
+        ui.label(format!("x{}", step.times));
+        if ui
+            .small_button("+")
+            .on_hover_text("Used once more in a row")
+            .clicked()
+        {
+            step.times += 1;
+            change = Some(RowChange::Edited);
+        }
+        if i > 0 && ui.small_button("Up").on_hover_text("Earlier").clicked() {
+            change = Some(RowChange::Up(i));
+        }
+        if i + 1 < count && ui.small_button("Down").on_hover_text("Later").clicked() {
+            change = Some(RowChange::Down(i));
+        }
+        if ui.small_button("Remove").clicked() {
+            change = Some(RowChange::Remove(i));
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        // A toggle of our own, not a CollapsingHeader: the folded card
+        // shows the summary on the same line as "Settings", which a
+        // header can't hold beside it.
+        let arrow = if *open { "▾" } else { "▸" };
+        if ui
+            .selectable_label(*open, format!("{arrow} Settings"))
+            .on_hover_text("This step's settings: Ambushing, Poisoned, what it reaches and leaves")
+            .clicked()
+        {
+            *open = !*open;
+        }
+        if !*open {
+            let summary = step.summary(pack);
+            let text = if summary.is_empty() {
+                "as Path of Building has it".to_owned()
+            } else {
+                summary
+            };
+            ui.label(RichText::new(text).color(MUTED));
+        }
+    });
+    if !*open {
+        return change;
+    }
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .checkbox(&mut step.ambush, "Always Ambushing")
+            .on_hover_text(
+                "Its hit is Ambushing whatever came before (without this, it Ambushes \
+                 when an earlier step, such as Shroud, left Stealth for it)",
+            )
+            .changed()
+        {
+            change = Some(RowChange::Edited);
+        }
+        if ui
+            .checkbox(&mut step.necrotic, "Turns poison Necrotic")
+            .on_hover_text(
+                "As Viper's Bite: the target's regular poisons become Necrotic \
+                 (no limit) and last again",
+            )
+            .changed()
+        {
+            change = Some(RowChange::Edited);
+        }
+        if ui
+            .checkbox(&mut step.free, "Triggered")
+            .on_hover_text("Another skill triggers it (Virulent Burst): it takes no time")
+            .changed()
+        {
             change = Some(RowChange::Edited);
         }
     });
+    ui.horizontal(|ui| {
+        ui.label("Enemy Poisoned:").on_hover_text(
+            "As it is then: as the rotation has played out by this use. \
+             Always or never: whatever came before",
+        );
+        egui::ComboBox::from_id_salt(("rotation-poisoned", i))
+            .selected_text(poisoned_label(step.poisoned))
+            .show_ui(ui, |ui| {
+                for p in [Poisoned::Auto, Poisoned::Yes, Poisoned::No] {
+                    if ui
+                        .selectable_label(step.poisoned == p, poisoned_label(p))
+                        .clicked()
+                    {
+                        step.poisoned = p;
+                        change = Some(RowChange::Edited);
+                    }
+                }
+            });
+    });
+    if pack > 1 && pack_row(ui, i, step, pack) {
+        change = Some(RowChange::Edited);
+    }
+    if effects_row(ui, i, step) {
+        change = Some(RowChange::Edited);
+    }
     change
 }
 
@@ -470,7 +588,6 @@ fn enemies_label(n: u32, whole: &str) -> String {
 fn pack_row(ui: &mut Ui, i: usize, step: &mut Step, pack: u32) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.add_space(18.0);
         ui.label("Reaches")
             .on_hover_text("How many enemies of the pack its hit and ailments land on");
         egui::ComboBox::from_id_salt(("rotation-targets", i))
@@ -533,7 +650,6 @@ fn effects_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
     let mut gone = None;
     for (e, effect) in step.effects.iter_mut().enumerate() {
         ui.horizontal(|ui| {
-            ui.add_space(18.0);
             let then = if e == 0 { "Then:" } else { "and:" };
             ui.label(RichText::new(then).color(MUTED))
                 .on_hover_text("What this step leaves for the steps after it");
@@ -562,7 +678,6 @@ fn effects_row(ui: &mut Ui, i: usize, step: &mut Step) -> bool {
         changed = true;
     }
     ui.horizontal(|ui| {
-        ui.add_space(18.0);
         if step.effects.is_empty() {
             ui.label(RichText::new("Then:").color(MUTED))
                 .on_hover_text("What this step leaves for the steps after it");
@@ -594,54 +709,76 @@ enum Switch {
     Remove,
 }
 
-/// The build's rotations: which is shown, its name, a new one, removing it.
+/// The build's rotations: which is shown, renaming it, a new one,
+/// removing it, and whose build it is (right, muted).
 fn rotations_row(ui: &mut Ui, r: &mut RotationWindow) {
     let names = r.names();
     let mut switch = None;
     ui.horizontal(|ui| {
         ui.label("Rotation:");
-        egui::ComboBox::from_id_salt("rotation-pick")
-            .selected_text(r.rotation.shown_name())
-            .show_ui(ui, |ui| {
-                for (i, name) in names.iter().enumerate() {
-                    if ui.selectable_label(i == 0, name).clicked() && i > 0 {
-                        switch = Some(Switch::Pick(name.clone()));
-                    }
-                }
-            })
-            .response
-            .on_hover_text("Each character can keep several rotations (mapping, bossing...)");
         let id = ui.make_persistent_id("rotation-name");
-        if !ui.memory(|m| m.has_focus(id)) {
-            r.name_edit = r.rotation.shown_name();
-        }
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut r.name_edit)
-                .id(id)
-                .desired_width(120.0)
-                .hint_text("its name"),
-        );
-        if edit.changed() {
-            // Taken while typing ("Rotation" on the way to "Rotation 2")
-            // or empty: kept once it's a name of its own.
-            let name = r.name_edit.trim().to_owned();
-            let taken = names.iter().skip(1).any(|n| *n == name);
-            if !name.is_empty() && !taken && name != r.rotation.shown_name() {
-                r.rotation.name = name;
-                r.keep();
+        if r.renaming {
+            // The name box takes the picker's place while renaming, so the
+            // name isn't shown twice (Ches, 2026-12-21: the row read as a
+            // mess); it gets the keyboard at once, and Enter, a click
+            // elsewhere or Done ends it.
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut r.name_edit)
+                    .id(id)
+                    .desired_width(160.0)
+                    .hint_text("its name"),
+            );
+            if edit.changed() {
+                // Taken while typing ("Rotation" on the way to "Rotation 2")
+                // or empty: kept once it's a name of its own.
+                let name = r.name_edit.trim().to_owned();
+                let taken = names.iter().skip(1).any(|n| *n == name);
+                if !name.is_empty() && !taken && name != r.rotation.shown_name() {
+                    r.rotation.name = name;
+                    r.keep();
+                }
+            }
+            if edit.lost_focus() || ui.button("Done").clicked() {
+                r.renaming = false;
+            }
+        } else {
+            egui::ComboBox::from_id_salt("rotation-pick")
+                .selected_text(r.rotation.shown_name())
+                .show_ui(ui, |ui| {
+                    for (i, name) in names.iter().enumerate() {
+                        if ui.selectable_label(i == 0, name).clicked() && i > 0 {
+                            switch = Some(Switch::Pick(name.clone()));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Each character can keep several rotations (mapping, bossing...)");
+            if ui.button("Rename").clicked() {
+                r.name_edit = r.rotation.shown_name();
+                r.renaming = true;
+                // Typing goes straight in, without a second click.
+                ui.memory_mut(|m| m.request_focus(id));
             }
         }
-        edit.on_hover_text("Rename it");
-        if ui.button("New rotation").clicked() {
+        if ui
+            .button("New")
+            .on_hover_text("Start a new, empty rotation")
+            .clicked()
+        {
             switch = Some(Switch::New);
         }
         if (names.len() > 1 || !r.rotation.steps.is_empty())
             && ui
-                .button("Delete rotation")
+                .button("Delete")
                 .on_hover_text("Drop this rotation (the next one is shown)")
                 .clicked()
         {
             switch = Some(Switch::Remove);
+        }
+        if let Some(whose) = &r.whose {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(whose).small().color(MUTED));
+            });
         }
     });
     if let Some(s) = switch {
@@ -673,9 +810,6 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
         }
         Some(Ok(w)) => w.clone(),
     };
-    if let Some(whose) = &r.whose {
-        ui.label(RichText::new(format!("The skill rotation of {whose}.")).color(MUTED));
-    }
     rotations_row(ui, r);
     if let Some(m) = &r.mismatch {
         ui.colored_label(BAD, m);
@@ -689,46 +823,85 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
         .max_height(height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            ui.label(
-                RichText::new(
-                    "Your skills in the order you use them; the rotation repeats. What a step \
-                     leaves (Shroud: Stealth, so the next attack Ambushes) carries to the steps \
-                     after it, and Path of Building works each use out under the conditions on \
-                     then. Played out over time: cooldowns, the poison limit, Necrotic Poison.",
-                )
-                .small()
-                .color(MUTED),
-            );
+            // The result first (Ches, 2026-12-21: below the steps and the
+            // fight's settings it was off the bottom of the window, "not
+            // seeing it"), so it stays in sight while the steps are edited.
+            let shown_step = shown_step(&r.rotation, r.picked_step, &worked);
+            outcome(ui, &worked, &r.rotation, shown_step, working);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Steps").strong().size(16.0));
+                ui.label(
+                    RichText::new("in the order you use them; the rotation repeats").color(MUTED),
+                );
+            });
             let count = r.rotation.steps.len();
+            // How many a step reaches and spreads to is set by count only
+            // on a pack on one spot (kept before the grid): on a layout
+            // each step's area decides.
+            let pack = if r.rotation.layout.is_some() {
+                1
+            } else {
+                r.rotation.pack()
+            };
             let mut change = None;
             for i in 0..count {
                 let parts = worked.parts_of(&r.rotation.steps[i].skill).to_vec();
-                // How many a step reaches and spreads to is set by count
-                // only on a pack on one spot (kept before the grid): on a
-                // layout each step's area decides.
-                let pack = if r.rotation.layout.is_some() {
-                    1
-                } else {
-                    r.rotation.pack()
-                };
-                if let Some(c) = step_row(
+                let mut open = r.open_steps.contains(&i);
+                let mut clicked = false;
+                if let Some(c) = step_card(
                     ui,
                     i,
                     count,
                     &mut r.rotation.steps[i],
+                    &mut open,
+                    shown_step == Some(i),
+                    &mut clicked,
                     &skills,
                     &parts,
                     pack,
                 ) {
                     change = Some(c);
                 }
-                ui.add_space(2.0);
+                if clicked {
+                    r.picked_step = Some(i);
+                }
+                if open {
+                    r.open_steps.insert(i);
+                } else {
+                    r.open_steps.remove(&i);
+                }
             }
+            // The unfolded steps follow their steps when moved or removed.
+            let swap = |set: &mut BTreeSet<usize>, a: usize, b: usize| {
+                let (has_a, has_b) = (set.remove(&a), set.remove(&b));
+                if has_a {
+                    set.insert(b);
+                }
+                if has_b {
+                    set.insert(a);
+                }
+            };
             match change {
-                Some(RowChange::Up(i)) => r.rotation.steps.swap(i, i - 1),
-                Some(RowChange::Down(i)) => r.rotation.steps.swap(i, i + 1),
+                Some(RowChange::Up(i)) => {
+                    r.rotation.steps.swap(i, i - 1);
+                    swap(&mut r.open_steps, i, i - 1);
+                    r.picked_step = Some(i - 1);
+                }
+                Some(RowChange::Down(i)) => {
+                    r.rotation.steps.swap(i, i + 1);
+                    swap(&mut r.open_steps, i, i + 1);
+                    r.picked_step = Some(i + 1);
+                }
                 Some(RowChange::Remove(i)) => {
                     let gone = r.rotation.steps.remove(i);
+                    r.picked_step = None;
+                    r.open_steps = r
+                        .open_steps
+                        .iter()
+                        .filter(|&&j| j != i)
+                        .map(|&j| if j > i { j - 1 } else { j })
+                        .collect();
                     if !r.rotation.steps.iter().any(|s| s.skill == gone.skill) {
                         if r.rotation.filler.as_deref() == Some(gone.skill.as_str()) {
                             r.rotation.filler = None;
@@ -742,6 +915,7 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
             }
             edited |= change.is_some();
             ui.horizontal(|ui| {
+                ui.add_space(CARD_INDENT);
                 super::dropdown::combo(
                     ui,
                     "rotation-add",
@@ -757,360 +931,393 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                         }
                     },
                 );
-                if working {
-                    ui.spinner();
-                }
             });
             if !r.rotation.steps.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.label("While a cooldown runs:");
-                    let now = if r.rotation.wait {
-                        "wait".to_owned()
-                    } else {
-                        match &r.rotation.filler {
-                            Some(s) => format!("use {s}"),
-                            None => "use the last step's skill".to_owned(),
-                        }
-                    };
-                    egui::ComboBox::from_id_salt("rotation-filler")
-                        .selected_text(now)
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(
-                                    !r.rotation.wait && r.rotation.filler.is_none(),
-                                    "use the last step's skill",
-                                )
-                                .clicked()
-                            {
-                                r.rotation.wait = false;
-                                r.rotation.filler = None;
-                                edited = true;
-                            }
-                            let mut seen: Vec<&str> = Vec::new();
-                            for s in &r.rotation.steps {
-                                if seen.contains(&s.skill.as_str()) {
-                                    continue;
-                                }
-                                seen.push(&s.skill);
-                                let on = !r.rotation.wait
-                                    && r.rotation.filler.as_deref() == Some(s.skill.as_str());
-                                if ui
-                                    .selectable_label(on, format!("use {}", s.skill))
-                                    .clicked()
-                                {
-                                    r.rotation.wait = false;
-                                    r.rotation.filler = Some(s.skill.clone());
-                                    edited = true;
-                                }
-                            }
-                            if ui.selectable_label(r.rotation.wait, "wait").clicked() {
-                                r.rotation.wait = true;
-                                edited = true;
-                            }
-                        });
-                });
-                // A second filler for when the enemy isn't Poisoned (Ches's
-                // play, 2026-12-19: Viper's Bite only on a Poisoned enemy,
-                // Viper Strike when it isn't). Only while a filler is used.
-                if !r.rotation.wait {
-                    ui.horizontal(|ui| {
-                        ui.label("If the enemy isn't Poisoned:").on_hover_text(
-                            "While a cooldown runs, use this skill instead whenever the \
-                             enemy's poisons have run out (say Viper Strike, to poison it \
-                             again for Viper's Bite)",
-                        );
-                        let now = match &r.rotation.filler_unpoisoned {
-                            Some(s) => format!("use {s}"),
-                            None => "the same".to_owned(),
-                        };
-                        egui::ComboBox::from_id_salt("rotation-filler-unpoisoned")
-                            .selected_text(now)
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_label(
-                                        r.rotation.filler_unpoisoned.is_none(),
-                                        "the same",
-                                    )
-                                    .clicked()
-                                {
-                                    r.rotation.filler_unpoisoned = None;
-                                    edited = true;
-                                }
-                                let mut seen: Vec<&str> = Vec::new();
-                                for s in &r.rotation.steps {
-                                    if seen.contains(&s.skill.as_str()) {
-                                        continue;
-                                    }
-                                    seen.push(&s.skill);
-                                    let on = r.rotation.filler_unpoisoned.as_deref()
-                                        == Some(s.skill.as_str());
-                                    if ui
-                                        .selectable_label(on, format!("use {}", s.skill))
-                                        .clicked()
-                                    {
-                                        r.rotation.filler_unpoisoned = Some(s.skill.clone());
-                                        edited = true;
-                                    }
-                                }
-                            });
-                    });
-                }
-                // Where the enemies stand (the pack layout, 2026-12-20):
-                // a preset and its spacing, and a picture of it with a
-                // step's area drawn round the main target.
-                if super::pack_grid::picker(ui, &mut r.rotation) {
+                super::look::separator(ui);
+                let summary = fight_summary(&r.rotation);
+                let header =
+                    egui::CollapsingHeader::new(RichText::new("The fight").strong().size(16.0))
+                        .id_salt("rotation-fight")
+                        .show(ui, |ui| fight(ui, r, &worked));
+                if header.body_returned == Some(true) {
                     edited = true;
                 }
-                let layout = r.rotation.layout();
-                if r.rotation.layout.is_some() && layout.count() > 1 {
-                    // The steps with an area, from the last outcome: one is
-                    // drawn (the one picked, else the first).
-                    let areas: Vec<(String, f64)> = worked
-                        .result
-                        .iter()
-                        .flat_map(|res| &res.steps)
-                        .filter_map(|s| s.radius.map(|rad| (s.name.clone(), rad)))
-                        .fold(Vec::new(), |mut v, (n, rad)| {
-                            if !v.iter().any(|(m, _)| *m == n) {
-                                v.push((n, rad));
-                            }
-                            v
-                        });
-                    let shown = areas
-                        .iter()
-                        .find(|(n, _)| Some(n) == r.area_of.as_ref())
-                        .or(areas.first())
-                        .cloned();
-                    if !areas.is_empty() {
-                        ui.horizontal(|ui| {
-                            ui.label("Show the area of:");
-                            egui::ComboBox::from_id_salt("rotation-area-of")
-                                .selected_text(shown.as_ref().map_or("", |(n, _)| n.as_str()))
-                                .show_ui(ui, |ui| {
-                                    for (n, rad) in &areas {
-                                        let on = shown.as_ref().is_some_and(|(m, _)| m == n);
-                                        if ui
-                                            .selectable_label(on, format!("{n} ({rad:.1} m)"))
-                                            .clicked()
-                                        {
-                                            r.area_of = Some(n.clone());
-                                        }
-                                    }
-                                });
-                        });
-                    }
-                    super::pack_grid::picture(
-                        ui,
-                        layout,
-                        shown.as_ref().map(|(n, rad)| (n.as_str(), *rad)),
-                        r.rotation.tough_given().is_some(),
-                    );
-                }
-                // Enemies that die (Ches, 2026-12-20: what Bursting Plague
-                // does for a pack only shows when they do). Off: they never
-                // die, as before. On: each has a life, PoB's normal monster
-                // at its enemy level unless one is typed, and the outcome
-                // says how fast a pack goes.
-                ui.horizontal(|ui| {
-                    let mut on = r.rotation.kills;
-                    if ui
-                        .checkbox(&mut on, "Enemies die")
-                        .on_hover_text(
-                            "Off: the enemies never die (a boss, a dummy). On: each has the life \
-                             beside it and drops when the rotation's damage reaches it; once the \
-                             whole pack is dead a fresh one stands there (mapping, no walk between \
-                             packs). Bursting Plague's Plague Burst goes off only when an enemy \
-                             dies, so it counts only with this on. The enemies are worked out as \
-                             map monsters, not a boss.",
-                        )
-                        .changed()
-                    {
-                        r.rotation.kills = on;
-                        edited = true;
-                    }
-                    if r.rotation.kills {
-                        // PoB's life for a normal monster, from any step's
-                        // answer (the build's, the same on every step).
-                        let pob = worked
-                            .numbers
-                            .iter()
-                            .flat_map(|a| &a.variants)
-                            .find_map(|v| v.enemy_life)
-                            .filter(|l| l.is_finite() && *l > 0.0);
-                        let mut life = r.rotation.enemy_life.or(pob).unwrap_or(1000.0);
-                        // Worked out before the DragValue borrows `life`
-                        // mutably: a drag moves about 1% of the life a pixel,
-                        // so a 1k and a 1M enemy both take a few hundred
-                        // pixels to double.
-                        let speed = (life * 0.01).max(1.0);
-                        ui.label("each with");
-                        let resp = ui
-                            .add(
-                                egui::DragValue::new(&mut life)
-                                    .range(1.0..=100_000_000.0)
-                                    .speed(speed)
-                                    .max_decimals(0)
-                                    .suffix(" life"),
-                            )
-                            .on_hover_text(
-                                "Each enemy's life. Path of Building's own, until you change \
-                                 it: a normal monster at the Configuration's enemy level (magic \
-                                 and rare monsters, and the map's mods, have more)",
-                            );
-                        if resp.changed() {
-                            r.rotation.enemy_life = Some(life.round().max(1.0));
-                        }
-                        // Worked out again once the number is set, not on
-                        // every step of a drag (each is a round of PoB).
-                        if (resp.changed() && !resp.dragged()) || resp.drag_stopped() {
-                            edited = true;
-                        }
-                        if let (Some(_), Some(p)) = (r.rotation.enemy_life, pob)
-                            && ui
-                                .small_button("Path of Building's")
-                                .on_hover_text(format!(
-                                    "A normal monster at the Configuration's enemy level: {p:.0} life"
-                                ))
-                                .clicked()
-                        {
-                            r.rotation.enemy_life = None;
-                            edited = true;
-                        }
-                    }
-                });
-                // One tougher enemy (Ches, 2026-12-21: "set up a tanky
-                // rare or boss there also, so I can compare the skill
-                // rotation DPS on a pack vs single target"). Only with
-                // deaths on: without them life changes nothing. A multiple
-                // of the others' life, as the game's rarity multipliers
-                // aren't published nor in PoB: the player picks.
-                if r.rotation.kills {
-                    ui.horizontal(|ui| {
-                        let whose = if layout.preset == Preset::BossAndAdds {
-                            "The boss"
-                        } else if layout.count() > 1 {
-                            "One enemy (a rare)"
-                        } else {
-                            "The enemy"
-                        };
-                        let mut on = r.rotation.tough.is_some();
-                        if ui
-                            .checkbox(&mut on, format!("{whose} is tougher"))
-                            .on_hover_text(
-                                "Gives one enemy more life than the rest: the one nearest you,                                  struck first (on Boss + adds, the boss). The rest die fast and                                  it's left standing alone, as a rare's pack plays. The outcome                                  says how long it takes to die. Path of Building still works                                  every hit out against a map monster, so damage against Rare                                  or Unique enemies doesn't count on it.",
-                            )
-                            .changed()
-                        {
-                            // 5 times to start: a guess at a rare, to change.
-                            r.rotation.tough = on.then_some(5.0);
-                            edited = true;
-                        }
-                        if let Some(mut t) = r.rotation.tough {
-                            ui.label("with");
-                            // Worked out before the DragValue borrows `t`.
-                            let speed = (t * 0.02).max(0.1);
-                            let resp = ui
-                                .add(
-                                    egui::DragValue::new(&mut t)
-                                        .range(1.0..=1000.0)
-                                        .speed(speed)
-                                        .max_decimals(1)
-                                        .prefix("x")
-                                        .suffix(" the life"),
-                                )
-                                .on_hover_text(
-                                    "How many times the others' life it has. The game doesn't                                      publish rare or boss life, so pick it: a few times for a                                      rare, far more for a boss",
-                                );
-                            if resp.changed() {
-                                r.rotation.tough = Some(t);
-                            }
-                            if (resp.changed() && !resp.dragged()) || resp.drag_stopped() {
-                                edited = true;
-                            }
-                        }
-                    });
-                }
-                // Viper's Bite's serpent hits in an area around the bitten
-                // enemy: shown with a pack and a Bite step, for the rare
-                // pack spread too wide for it to reach every enemy.
-                let bites = r
-                    .rotation
-                    .steps
-                    .iter()
-                    .any(|s| SERPENT_PARTS.iter().any(|(k, _)| *k == s.skill));
-                let pack = r.rotation.pack();
-                if pack > 1 && bites && r.rotation.layout.is_none() {
-                    ui.horizontal(|ui| {
-                        ui.label("Viper's Bite's serpent reaches").on_hover_text(
-                            "The serpent a Viper's Bite lures hits in an area around the \
-                             bitten enemy (its area grows 5% for each enemy it kills there, \
-                             up to 50%): how many of the pack it hits",
-                        );
-                        egui::ComboBox::from_id_salt("rotation-serpent-targets")
-                            .selected_text(enemies_label(
-                                r.rotation.serpent_targets,
-                                "the whole pack",
-                            ))
-                            .show_ui(ui, |ui| {
-                                for n in (1..pack).chain([0]) {
-                                    let label = enemies_label(n, "the whole pack");
-                                    if ui
-                                        .selectable_label(r.rotation.serpent_targets == n, label)
-                                        .clicked()
-                                    {
-                                        r.rotation.serpent_targets = n;
-                                        edited = true;
-                                    }
-                                }
-                            });
-                    });
-                }
-                // Off by default: Ches's serpent comes on every Bite in game
-                // (2026-12-20), where PoB's threshold (the configured
-                // enemy's, a boss by default) kept it away half the time.
-                if bites
-                    && ui
-                        .checkbox(
-                            &mut r.rotation.serpent_threshold,
-                            "Serpent only on a heavily Poisoned enemy",
-                        )
-                        .on_hover_text(
-                            "The gem's rule: a Viper's Bite lures its serpent only when the \
-                             poison on the enemy (Necrotic too) comes to 10% of its Ailment \
-                             Threshold (Path of Building's, for the Configuration's enemy). \
-                             Off: every Bite on a Poisoned enemy lures it",
-                        )
-                        .changed()
-                {
-                    edited = true;
-                }
-                let mut on = !r.rotation.no_triggers;
-                if ui
-                    .checkbox(&mut on, "Count skills the steps trigger by themselves")
-                    .on_hover_text(
-                        "Virulent Burst on the melee attacks after an Ambushing Viper Strike \
-                         (3, 4 from gem level 10, 5 from 20), Viper's Bite's serpent (two \
-                         hits) when a Bite stabs a heavily Poisoned enemy, \
-                         Impaling Blade on its strike's hits when its cooldown is up, Cloud of \
-                         Vipers biting in Pestilent Volley's gas cloud on a Poisoned target",
-                    )
-                    .changed()
-                {
-                    r.rotation.no_triggers = !on;
-                    edited = true;
+                if header.body_returned.is_none() {
+                    ui.label(RichText::new(summary).color(MUTED));
                 }
             }
-            super::look::separator(ui);
-            outcome(ui, &worked, r.rotation.steps.is_empty());
+            if !worked.unknown_settings.is_empty() {
+                ui.colored_label(
+                    BAD,
+                    format!(
+                        "This Path of Building has no setting {} (a patch turned off in the \
+                         Configuration window?): those steps are worked out without it.",
+                        worked.unknown_settings.join(", ")
+                    ),
+                );
+            }
         });
     if edited {
         r.edited();
     }
 }
 
-/// The rotation's damage and each step's share.
-fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
-    if empty {
+/// A sub-heading inside "The fight": a muted, small-caps word or two over
+/// the settings it groups, so the list reads as a few short groups rather
+/// than one long column of controls.
+fn group(ui: &mut Ui, text: &str) {
+    ui.add_space(4.0);
+    ui.label(RichText::new(text).strong().color(MUTED));
+}
+
+/// A one-line summary of the fight's settings, shown beside "The fight"
+/// while it's folded: where the enemies stand, whether they die, the
+/// tougher one, and what fills a cooldown. Only what's set, in the words
+/// the controls use.
+fn fight_summary(r: &Rotation) -> String {
+    let mut parts = Vec::new();
+    parts.push(match r.layout {
+        Some(l) => format!("{} ({})", l.preset.label(), enemies_label(r.pack(), "")),
+        None if r.pack() > 1 => format!("{} enemies on one spot", r.pack()),
+        None => "one enemy".to_owned(),
+    });
+    if r.kills {
+        parts.push(match r.enemy_life {
+            Some(l) => format!("enemies die ({} life)", dps_number(l)),
+            None => "enemies die".to_owned(),
+        });
+        if let Some(t) = r.tough {
+            parts.push(format!("a tougher one (x{t:.1} life)"));
+        }
+    }
+    parts.push(if r.wait {
+        "waits out cooldowns".to_owned()
+    } else {
+        match &r.filler {
+            Some(s) => format!("{s} while a cooldown runs"),
+            None => "the last step's skill while a cooldown runs".to_owned(),
+        }
+    });
+    if r.no_triggers {
+        parts.push("triggered skills not counted".to_owned());
+    }
+    parts.join(" · ")
+}
+
+/// "The fight": everything about the enemies and the time between steps,
+/// the same for every step (where they stand, whether they die, what
+/// fills a cooldown, the serpent, triggered skills). Folded by default
+/// with [`fight_summary`] beside it, as these are set once and then left:
+/// shown open they filled half the window (Ches, 2026-12-21). True if
+/// anything changed.
+fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
+    let mut edited = false;
+    group(ui, "Enemies");
+    // Where the enemies stand (the pack layout, 2026-12-20):
+    // a preset and its spacing, and a picture of it with a
+    // step's area drawn round the main target.
+    if super::pack_grid::picker(ui, &mut r.rotation) {
+        edited = true;
+    }
+    // The grid itself is drawn with the result, always (Ches,
+    // 2026-12-21), showing the step whose card was clicked.
+    let layout = r.rotation.layout();
+    // Enemies that die (Ches, 2026-12-20: what Bursting Plague
+    // does for a pack only shows when they do). Off: they never
+    // die, as before. On: each has a life, PoB's normal monster
+    // at its enemy level unless one is typed, and the outcome
+    // says how fast a pack goes.
+    ui.horizontal(|ui| {
+        let mut on = r.rotation.kills;
+        if ui
+            .checkbox(&mut on, "Enemies die")
+            .on_hover_text(
+                "Off: the enemies never die (a boss, a dummy). On: each has the life \
+                 beside it and drops when the rotation's damage reaches it; once the \
+                 whole pack is dead a fresh one stands there (mapping, no walk between \
+                 packs). Bursting Plague's Plague Burst goes off only when an enemy \
+                 dies, so it counts only with this on. The enemies are worked out as \
+                 map monsters, not a boss.",
+            )
+            .changed()
+        {
+            r.rotation.kills = on;
+            edited = true;
+        }
+        if r.rotation.kills {
+            // PoB's life for a normal monster, from any step's
+            // answer (the build's, the same on every step).
+            let pob = worked
+                .numbers
+                .iter()
+                .flat_map(|a| &a.variants)
+                .find_map(|v| v.enemy_life)
+                .filter(|l| l.is_finite() && *l > 0.0);
+            let mut life = r.rotation.enemy_life.or(pob).unwrap_or(1000.0);
+            // Worked out before the DragValue borrows `life`
+            // mutably: a drag moves about 1% of the life a pixel,
+            // so a 1k and a 1M enemy both take a few hundred
+            // pixels to double.
+            let speed = (life * 0.01).max(1.0);
+            ui.label("each with");
+            let resp = ui
+                .add(
+                    egui::DragValue::new(&mut life)
+                        .range(1.0..=100_000_000.0)
+                        .speed(speed)
+                        .max_decimals(0)
+                        .suffix(" life"),
+                )
+                .on_hover_text(
+                    "Each enemy's life. Path of Building's own, until you change \
+                     it: a normal monster at the Configuration's enemy level (magic \
+                     and rare monsters, and the map's mods, have more)",
+                );
+            if resp.changed() {
+                r.rotation.enemy_life = Some(life.round().max(1.0));
+            }
+            // Worked out again once the number is set, not on
+            // every step of a drag (each is a round of PoB).
+            if (resp.changed() && !resp.dragged()) || resp.drag_stopped() {
+                edited = true;
+            }
+            if let (Some(_), Some(p)) = (r.rotation.enemy_life, pob)
+                && ui
+                    .small_button("Path of Building's")
+                    .on_hover_text(format!(
+                        "A normal monster at the Configuration's enemy level: {p:.0} life"
+                    ))
+                    .clicked()
+            {
+                r.rotation.enemy_life = None;
+                edited = true;
+            }
+        }
+    });
+    // One tougher enemy (Ches, 2026-12-21: "set up a tanky
+    // rare or boss there also, so I can compare the skill
+    // rotation DPS on a pack vs single target"). Only with
+    // deaths on: without them life changes nothing. A multiple
+    // of the others' life, as the game's rarity multipliers
+    // aren't published nor in PoB: the player picks.
+    if r.rotation.kills {
+        ui.horizontal(|ui| {
+            let whose = if layout.preset == Preset::BossAndAdds {
+                "The boss"
+            } else if layout.count() > 1 {
+                "One enemy (a rare)"
+            } else {
+                "The enemy"
+            };
+            let mut on = r.rotation.tough.is_some();
+            if ui
+                .checkbox(&mut on, format!("{whose} is tougher"))
+                .on_hover_text(
+                    "Gives one enemy more life than the rest: the one nearest you, struck first (on Boss + adds, the boss). The rest die fast and it's left standing alone, as a rare's pack plays. The outcome says how long it takes to die. Path of Building still works every hit out against a map monster, so damage against Rare or Unique enemies doesn't count on it.",
+                )
+                .changed()
+            {
+                // 5 times to start: a guess at a rare, to change.
+                r.rotation.tough = on.then_some(5.0);
+                edited = true;
+            }
+            if let Some(mut t) = r.rotation.tough {
+                ui.label("with");
+                // Worked out before the DragValue borrows `t`.
+                let speed = (t * 0.02).max(0.1);
+                let resp = ui
+                    .add(
+                        egui::DragValue::new(&mut t)
+                            .range(1.0..=1000.0)
+                            .speed(speed)
+                            .max_decimals(1)
+                            .prefix("x")
+                            .suffix(" the life"),
+                    )
+                    .on_hover_text(
+                        "How many times the others' life it has. The game doesn't publish rare or boss life, so pick it: a few times for a rare, far more for a boss",
+                    );
+                if resp.changed() {
+                    r.rotation.tough = Some(t);
+                }
+                if (resp.changed() && !resp.dragged()) || resp.drag_stopped() {
+                    edited = true;
+                }
+            }
+        });
+    }
+    group(ui, "While a cooldown runs");
+    ui.horizontal(|ui| {
+        ui.label("While a cooldown runs:");
+        let now = if r.rotation.wait {
+            "wait".to_owned()
+        } else {
+            match &r.rotation.filler {
+                Some(s) => format!("use {s}"),
+                None => "use the last step's skill".to_owned(),
+            }
+        };
+        egui::ComboBox::from_id_salt("rotation-filler")
+            .selected_text(now)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(
+                        !r.rotation.wait && r.rotation.filler.is_none(),
+                        "use the last step's skill",
+                    )
+                    .clicked()
+                {
+                    r.rotation.wait = false;
+                    r.rotation.filler = None;
+                    edited = true;
+                }
+                let mut seen: Vec<&str> = Vec::new();
+                for s in &r.rotation.steps {
+                    if seen.contains(&s.skill.as_str()) {
+                        continue;
+                    }
+                    seen.push(&s.skill);
+                    let on =
+                        !r.rotation.wait && r.rotation.filler.as_deref() == Some(s.skill.as_str());
+                    if ui
+                        .selectable_label(on, format!("use {}", s.skill))
+                        .clicked()
+                    {
+                        r.rotation.wait = false;
+                        r.rotation.filler = Some(s.skill.clone());
+                        edited = true;
+                    }
+                }
+                if ui.selectable_label(r.rotation.wait, "wait").clicked() {
+                    r.rotation.wait = true;
+                    edited = true;
+                }
+            });
+    });
+    // A second filler for when the enemy isn't Poisoned (Ches's
+    // play, 2026-12-19: Viper's Bite only on a Poisoned enemy,
+    // Viper Strike when it isn't). Only while a filler is used.
+    if !r.rotation.wait {
+        ui.horizontal(|ui| {
+            ui.label("If the enemy isn't Poisoned:").on_hover_text(
+                "While a cooldown runs, use this skill instead whenever the \
+                 enemy's poisons have run out (say Viper Strike, to poison it \
+                 again for Viper's Bite)",
+            );
+            let now = match &r.rotation.filler_unpoisoned {
+                Some(s) => format!("use {s}"),
+                None => "the same".to_owned(),
+            };
+            egui::ComboBox::from_id_salt("rotation-filler-unpoisoned")
+                .selected_text(now)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(r.rotation.filler_unpoisoned.is_none(), "the same")
+                        .clicked()
+                    {
+                        r.rotation.filler_unpoisoned = None;
+                        edited = true;
+                    }
+                    let mut seen: Vec<&str> = Vec::new();
+                    for s in &r.rotation.steps {
+                        if seen.contains(&s.skill.as_str()) {
+                            continue;
+                        }
+                        seen.push(&s.skill);
+                        let on = r.rotation.filler_unpoisoned.as_deref() == Some(s.skill.as_str());
+                        if ui
+                            .selectable_label(on, format!("use {}", s.skill))
+                            .clicked()
+                        {
+                            r.rotation.filler_unpoisoned = Some(s.skill.clone());
+                            edited = true;
+                        }
+                    }
+                });
+        });
+    }
+    // Viper's Bite's serpent hits in an area around the bitten
+    // enemy: shown with a pack and a Bite step, for the rare
+    // pack spread too wide for it to reach every enemy.
+    let bites = r
+        .rotation
+        .steps
+        .iter()
+        .any(|s| SERPENT_PARTS.iter().any(|(k, _)| *k == s.skill));
+    let pack = r.rotation.pack();
+    if pack > 1 && bites && r.rotation.layout.is_none() {
+        ui.horizontal(|ui| {
+            ui.label("Viper's Bite's serpent reaches").on_hover_text(
+                "The serpent a Viper's Bite lures hits in an area around the \
+                 bitten enemy (its area grows 5% for each enemy it kills there, \
+                 up to 50%): how many of the pack it hits",
+            );
+            egui::ComboBox::from_id_salt("rotation-serpent-targets")
+                .selected_text(enemies_label(r.rotation.serpent_targets, "the whole pack"))
+                .show_ui(ui, |ui| {
+                    for n in (1..pack).chain([0]) {
+                        let label = enemies_label(n, "the whole pack");
+                        if ui
+                            .selectable_label(r.rotation.serpent_targets == n, label)
+                            .clicked()
+                        {
+                            r.rotation.serpent_targets = n;
+                            edited = true;
+                        }
+                    }
+                });
+        });
+    }
+    // Off by default: Ches's serpent comes on every Bite in game
+    // (2026-12-20), where PoB's threshold (the configured
+    // enemy's, a boss by default) kept it away half the time.
+    if bites
+        && ui
+            .checkbox(
+                &mut r.rotation.serpent_threshold,
+                "Serpent only on a heavily Poisoned enemy",
+            )
+            .on_hover_text(
+                "The gem's rule: a Viper's Bite lures its serpent only when the \
+                 poison on the enemy (Necrotic too) comes to 10% of its Ailment \
+                 Threshold (Path of Building's, for the Configuration's enemy). \
+                 Off: every Bite on a Poisoned enemy lures it",
+            )
+            .changed()
+    {
+        edited = true;
+    }
+    let mut on = !r.rotation.no_triggers;
+    if ui
+        .checkbox(&mut on, "Count skills the steps trigger by themselves")
+        .on_hover_text(
+            "Virulent Burst on the melee attacks after an Ambushing Viper Strike \
+             (3, 4 from gem level 10, 5 from 20), Viper's Bite's serpent (two \
+             hits) when a Bite stabs a heavily Poisoned enemy, \
+             Impaling Blade on its strike's hits when its cooldown is up, Cloud of \
+             Vipers biting in Pestilent Volley's gas cloud on a Poisoned target",
+        )
+        .changed()
+    {
+        r.rotation.no_triggers = !on;
+        edited = true;
+    }
+    edited
+}
+
+/// The rotation's damage, first in the window: the headline numbers in a
+/// box of their own, and the details (each step's share, each skill used
+/// alone, the notes) folded under "Breakdown", which most looks don't need.
+/// `working`: Path of Building is working a change out (the numbers shown
+/// are the last ones until it answers).
+fn outcome(
+    ui: &mut Ui,
+    w: &RotationWorked,
+    rotation: &Rotation,
+    shown_step: Option<usize>,
+    working: bool,
+) {
+    if rotation.steps.is_empty() {
         ui.label(
             RichText::new("Add your skills in the order you use them, e.g. Shroud, Viper Strike, Pestilent Volley, Viper's Bite.")
                 .color(MUTED),
@@ -1121,32 +1328,114 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
         ui.colored_label(BAD, p);
     }
     let Some(r) = &w.result else {
+        if working {
+            ui.spinner();
+        }
         return;
     };
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(format!("{} DPS", dps_number(r.dps)))
-                .size(20.0)
-                .strong()
-                .color(RISING),
-        );
-        ui.label(
-            RichText::new(format!(
-                "once built up · first cycle {} · a cycle every {:.2} s",
-                dps_number(r.first_cycle_dps),
-                r.cycle_seconds
-            ))
-            .color(MUTED),
-        );
-    });
-    if r.pack > 1 {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("{} DPS", dps_number(r.pack_dps)))
-                    .size(16.0)
-                    .strong()
-                    .color(RISING),
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(4.0)
+        .inner_margin(10.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            headline(ui, r, working);
+            ui.add_space(6.0);
+            grid(ui, rotation, shown_step, r);
+            egui::CollapsingHeader::new("Breakdown")
+                .id_salt("rotation-breakdown")
+                .show(ui, |ui| breakdown(ui, w, r));
+        });
+}
+
+/// The step the grid shows and whose card is highlighted: the one
+/// clicked, else the first with an area (the grid's circle says the most
+/// then), else the first.
+fn shown_step(rotation: &Rotation, picked: Option<usize>, w: &RotationWorked) -> Option<usize> {
+    let count = rotation.steps.len();
+    if let Some(i) = picked.filter(|i| *i < count) {
+        return Some(i);
+    }
+    let has_area = |i: &usize| {
+        let skill = &rotation.steps[*i].skill;
+        w.result
+            .iter()
+            .flat_map(|res| &res.steps)
+            .any(|s| s.name == *skill && s.radius.is_some())
+    };
+    (0..count).find(has_area).or((count > 0).then_some(0))
+}
+
+/// The pack's grid, always drawn (Ches, 2026-12-21: it had been folded
+/// away with the fight's settings), with the shown step on it: its area
+/// round the main target and the enemies inside lit; beside it that
+/// step's numbers (how many it reached a use, its damage, what it was
+/// worked out under).
+fn grid(ui: &mut Ui, rotation: &Rotation, shown: Option<usize>, r: &RotationResult) {
+    // The step's row of the outcome: by its skill, the first such row
+    // (a skill used in two steps is worked out the same way in both).
+    let row = shown
+        .and_then(|i| rotation.steps.get(i))
+        .and_then(|st| r.steps.iter().find(|s| s.name == st.skill));
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_max_width(super::pack_grid::SIDE);
+            super::pack_grid::picture(
+                ui,
+                rotation.layout(),
+                row.and_then(|s| s.radius.map(|rad| (s.name.as_str(), rad))),
+                rotation.tough_given().is_some(),
             );
+        });
+        ui.vertical(|ui| {
+            if let (Some(i), Some(s)) = (shown, row) {
+                ui.label(RichText::new(format!("{}. {}", i + 1, s.label)).strong());
+                if r.pack > 1 {
+                    let area = s
+                        .radius
+                        .map(|rad| format!(" ({rad:.1} m round the main target)"))
+                        .unwrap_or_default();
+                    ui.label(format!(
+                        "Reaches {:.1} of {} enemies a use{area}",
+                        s.reached, r.pack
+                    ));
+                }
+                let mut damage = format!(
+                    "Hit {} · Hit DPS {} · Ailment DPS {}",
+                    dps_number(s.hit),
+                    dps_number(s.hit_dps),
+                    dps_number(s.ailment_dps)
+                );
+                if r.pack > 1 {
+                    damage.push_str(&format!(" · Pack DPS {}", dps_number(s.pack_dps)));
+                }
+                ui.label(damage);
+                if !s.conditions.is_empty() {
+                    ui.label(
+                        RichText::new(format!("Worked out with: {}", s.conditions.join(", ")))
+                            .small()
+                            .color(MUTED),
+                    );
+                }
+            }
+            ui.label(
+                RichText::new("Click a step's card to show it here.")
+                    .small()
+                    .color(MUTED),
+            );
+        });
+    });
+}
+
+/// The numbers that answer "how good is it": with a pack, the whole
+/// pack's DPS first (what mapping is about), then the main target's; how
+/// fast a pack dies, the tough one, and the same rotation on one target.
+fn headline(ui: &mut Ui, r: &RotationResult, working: bool) {
+    let big = |text: String| RichText::new(text).size(20.0).strong().color(RISING);
+    if r.pack > 1 {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(big(format!("{} DPS", dps_number(r.pack_dps))));
             ui.label(
                 RichText::new(format!(
                     "to the pack of {} (all of it summed){}",
@@ -1157,6 +1446,26 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
                 ))
                 .color(MUTED),
             );
+            if working {
+                ui.spinner();
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("{} DPS", dps_number(r.dps)))
+                    .size(16.0)
+                    .strong()
+                    .color(RISING),
+            );
+            ui.label(RichText::new("on the main target, once built up").color(MUTED));
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(big(format!("{} DPS", dps_number(r.dps))));
+            ui.label(RichText::new("once built up").color(MUTED));
+            if working {
+                ui.spinner();
+            }
         });
     }
     if let Some(k) = &r.kills {
@@ -1210,6 +1519,21 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
         }
         ui.label(RichText::new(text).color(MUTED));
     }
+    ui.label(
+        RichText::new(format!(
+            "First cycle {} DPS · a cycle every {:.2} s",
+            dps_number(r.first_cycle_dps),
+            r.cycle_seconds
+        ))
+        .small()
+        .color(MUTED),
+    );
+}
+
+/// The details under "Breakdown": hits and each ailment on the main
+/// target, the poisons left as a cycle ends, each step's share, each skill
+/// used alone, and the notes on what Path of Building can't count.
+fn breakdown(ui: &mut Ui, w: &RotationWorked, r: &RotationResult) {
     let mut parts = vec![format!("Hits {}", dps_number(r.hit_dps))];
     for (kind, dps) in &r.ailment_dps {
         if *dps >= 0.05 {
@@ -1231,7 +1555,7 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
     ui.add_space(4.0);
     let pack = r.pack > 1;
     egui::Grid::new("rotation-outcome")
-        .num_columns(if pack { 8 } else { 7 })
+        .num_columns(if pack { 7 } else { 6 })
         .spacing([10.0, 2.0])
         .striped(true)
         .show(ui, |ui| {
@@ -1243,7 +1567,6 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
                 "Hit DPS",
                 "Ailment DPS",
                 "Pack DPS",
-                "Under",
             ] {
                 if h == "Pack DPS" && !pack {
                     continue;
@@ -1252,7 +1575,13 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
             }
             ui.end_row();
             for s in &r.steps {
-                ui.label(&s.label);
+                // What the step was worked out under (Ambushing, enemy
+                // Poisoned...) on a hover over its name: as a column it was
+                // the widest of all and ran past the window's edge.
+                let name = ui.label(&s.label);
+                if !s.conditions.is_empty() {
+                    name.on_hover_text(format!("Worked out with: {}", s.conditions.join(", ")));
+                }
                 ui.label(format!("{:.1}", s.uses_per_cycle));
                 let time = match (s.use_time, s.cooldown) {
                     (t, Some(cd)) if t > 0.0 => format!("{t:.2} s (cooldown {cd:.1} s)"),
@@ -1278,7 +1607,6 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
                         ui.label(dps_number(s.pack_dps));
                     }
                 }
-                ui.label(RichText::new(s.conditions.join(", ")).small().color(MUTED));
                 ui.end_row();
             }
         });
@@ -1308,16 +1636,6 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
     }
     for note in &r.notes {
         ui.label(RichText::new(note).color(MUTED));
-    }
-    if !w.unknown_settings.is_empty() {
-        ui.colored_label(
-            BAD,
-            format!(
-                "This Path of Building has no setting {} (a patch turned off in the \
-                 Configuration window?): those steps are worked out without it.",
-                w.unknown_settings.join(", ")
-            ),
-        );
     }
     ui.label(
         RichText::new(

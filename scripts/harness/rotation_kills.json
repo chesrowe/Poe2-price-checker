@@ -25,6 +25,12 @@
     },
     {
       "click": {
+        "label": "The fight",
+        "exact": true
+      }
+    },
+    {
+      "click": {
         "label": "Boss alone",
         "exact": true
       }
