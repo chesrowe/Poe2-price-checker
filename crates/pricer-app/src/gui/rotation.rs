@@ -1203,47 +1203,45 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
             Some(skill) => combo.selected_text((super::gem_icons::skill_atom(skill, icon), now)),
             None => combo.selected_text(now),
         };
-        combo
-            .show_ui(ui, |ui| {
+        combo.show_ui(ui, |ui| {
+            if ui
+                .selectable_label(
+                    !r.rotation.wait && r.rotation.filler.is_none(),
+                    "use the last step's skill",
+                )
+                .clicked()
+            {
+                r.rotation.wait = false;
+                r.rotation.filler = None;
+                edited = true;
+            }
+            let mut seen: Vec<&str> = Vec::new();
+            for s in &r.rotation.steps {
+                if seen.contains(&s.skill.as_str()) {
+                    continue;
+                }
+                seen.push(&s.skill);
+                let on = !r.rotation.wait && r.rotation.filler.as_deref() == Some(s.skill.as_str());
                 if ui
                     .selectable_label(
-                        !r.rotation.wait && r.rotation.filler.is_none(),
-                        "use the last step's skill",
+                        on,
+                        (
+                            super::gem_icons::skill_atom(&s.skill, icon),
+                            format!("use {}", s.skill),
+                        ),
                     )
                     .clicked()
                 {
                     r.rotation.wait = false;
-                    r.rotation.filler = None;
+                    r.rotation.filler = Some(s.skill.clone());
                     edited = true;
                 }
-                let mut seen: Vec<&str> = Vec::new();
-                for s in &r.rotation.steps {
-                    if seen.contains(&s.skill.as_str()) {
-                        continue;
-                    }
-                    seen.push(&s.skill);
-                    let on =
-                        !r.rotation.wait && r.rotation.filler.as_deref() == Some(s.skill.as_str());
-                    if ui
-                        .selectable_label(
-                            on,
-                            (
-                                super::gem_icons::skill_atom(&s.skill, icon),
-                                format!("use {}", s.skill),
-                            ),
-                        )
-                        .clicked()
-                    {
-                        r.rotation.wait = false;
-                        r.rotation.filler = Some(s.skill.clone());
-                        edited = true;
-                    }
-                }
-                if ui.selectable_label(r.rotation.wait, "wait").clicked() {
-                    r.rotation.wait = true;
-                    edited = true;
-                }
-            });
+            }
+            if ui.selectable_label(r.rotation.wait, "wait").clicked() {
+                r.rotation.wait = true;
+                edited = true;
+            }
+        });
     });
     // A second filler for when the enemy isn't Poisoned (Ches's
     // play, 2026-12-19: Viper's Bite only on a Poisoned enemy,
@@ -1263,43 +1261,41 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
             let icon = super::gem_icons::size_for(ui, egui::TextStyle::Body);
             let combo = egui::ComboBox::from_id_salt("rotation-filler-unpoisoned");
             let combo = match &r.rotation.filler_unpoisoned {
-                Some(s) => combo.selected_text((
-                    super::gem_icons::skill_atom(s, icon),
-                    format!("use {s}"),
-                )),
+                Some(s) => {
+                    combo.selected_text((super::gem_icons::skill_atom(s, icon), format!("use {s}")))
+                }
                 None => combo.selected_text("the same"),
             };
-            combo
-                .show_ui(ui, |ui| {
+            combo.show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(r.rotation.filler_unpoisoned.is_none(), "the same")
+                    .clicked()
+                {
+                    r.rotation.filler_unpoisoned = None;
+                    edited = true;
+                }
+                let mut seen: Vec<&str> = Vec::new();
+                for s in &r.rotation.steps {
+                    if seen.contains(&s.skill.as_str()) {
+                        continue;
+                    }
+                    seen.push(&s.skill);
+                    let on = r.rotation.filler_unpoisoned.as_deref() == Some(s.skill.as_str());
                     if ui
-                        .selectable_label(r.rotation.filler_unpoisoned.is_none(), "the same")
+                        .selectable_label(
+                            on,
+                            (
+                                super::gem_icons::skill_atom(&s.skill, icon),
+                                format!("use {}", s.skill),
+                            ),
+                        )
                         .clicked()
                     {
-                        r.rotation.filler_unpoisoned = None;
+                        r.rotation.filler_unpoisoned = Some(s.skill.clone());
                         edited = true;
                     }
-                    let mut seen: Vec<&str> = Vec::new();
-                    for s in &r.rotation.steps {
-                        if seen.contains(&s.skill.as_str()) {
-                            continue;
-                        }
-                        seen.push(&s.skill);
-                        let on = r.rotation.filler_unpoisoned.as_deref() == Some(s.skill.as_str());
-                        if ui
-                            .selectable_label(
-                                on,
-                                (
-                                    super::gem_icons::skill_atom(&s.skill, icon),
-                                    format!("use {}", s.skill),
-                                ),
-                            )
-                            .clicked()
-                        {
-                            r.rotation.filler_unpoisoned = Some(s.skill.clone());
-                            edited = true;
-                        }
-                    }
-                });
+                }
+            });
         });
     }
     // Viper's Bite's serpent hits in an area around the bitten
