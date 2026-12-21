@@ -1,5 +1,5 @@
 {
-  "about": "Next passives picks which skill rotation it ranks by (Ches, 2026-12-21: it only followed the Skill rotation window's pick, and said \"the rotation deals no damage\" for a rotation whose enemies die). Two rotations on the fixture build: the first with Enemies die (PoB's monster life, none typed), the second picked in the Skill rotation window. Next passives starts on the second, the picker beside Rank by switches to the first without picking it in the Skill rotation window, and the first is worked out (it used to fail).",
+  "about": "Next passives picks which skill rotation it ranks by (Ches, 2026-12-21: it only followed the Skill rotation window's pick, and said \"the rotation deals no damage\" for a rotation whose enemies die). Two rotations on the fixture build: the first with Enemies die (PoB's monster life, none typed), the second picked in the Skill rotation window. Next passives starts on the second, the picker beside Rank by switches to the first without picking it in the Skill rotation window, and the first is worked out (it used to fail). Ranked by the rotation, \"PoB's numbers for\" is dimmed (it only sets the header's DPS and the list's \"+% DPS\").",
   "needs": [
     "pob"
   ],
@@ -94,6 +94,12 @@
       "expect_state": {
         "path": "/pob_tree/next/rotations/1",
         "equals": "Rotation"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/skill_dimmed",
+        "equals": true
       }
     },
     {
