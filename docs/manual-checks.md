@@ -1697,3 +1697,9 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - The stand-in game test, once run with Path of Exile 2 closed.
 - Being fixed: the `bulk_offers_tabs`, `waystone_marks` and
   `net_exact_search_fails_keeps_ninja` scripts.
+- Skills' icons and debuffs' symbols (2026-12-21): look over the Skill
+  rotation, Character, Calcs, Configuration, optimizer and Trader windows
+  on your build: each skill named has its skill-bar icon, each enemy
+  debuff (Poisoned, Necrotic Poison, Hindered...) the game's symbol, and
+  none is the wrong picture. After a game patch, that they're still there
+  (a renamed picture leaves only the words).

@@ -58,6 +58,14 @@ pub struct GameData {
     /// name: EE2's list misses many.
     #[serde(default)]
     pub item_art: Vec<GemArt>,
+    /// Every active skill's icon (the skill bar's), by the name the game
+    /// shows: skills with no gem (granted by an item or the ascendancy)
+    /// have one too.
+    #[serde(default)]
+    pub skill_art: Vec<GemArt>,
+    /// Why the skills' icons weren't read (the rest still was).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_art_error: Option<String>,
     /// Why the gems' pictures weren't read (the rest still was).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gem_art_error: Option<String>,
@@ -95,6 +103,8 @@ mod tests {
             gem_art: Vec::new(),
             item_art: Vec::new(),
             gem_art_error: None,
+            skill_art: Vec::new(),
+            skill_art_error: None,
             anoints: Vec::new(),
             anoint_error: None,
         };

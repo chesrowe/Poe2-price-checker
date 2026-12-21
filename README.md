@@ -56,7 +56,10 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   missable permanent reward and quest item, act by act, ticked by itself
   from the game's log.
 - **Looks like the game.** Fonts, tooltip frames, item pictures and
-  currency icons are read from your game install (read-only), and every
+  currency icons are read from your game install (read-only). Wherever a
+  window names a skill, the skill's own icon from the game's skill bar is
+  drawn beside it, and an enemy debuff (Poisoned, Necrotic Poison, Shocked,
+  Withered, Hindered...) gets the game's symbol for it. Every
   window has a [menu button](#the-menu-button-and-window-hotkeys) and
   optional hotkey of its own.
 - **Updates itself** from GitHub releases, and shows what changed.

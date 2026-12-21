@@ -127,6 +127,82 @@ fn texture(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
     art_texture(ctx, &pricer_core::items::gem_art(name)?)
 }
 
+// Skills by name, wherever a window mentions one (Ches, 2026-12-21:
+// "anywhere a skill is mentioned, that skill's icon should be drawn").
+//
+// Why a separate lookup from `texture`: a gem's picture is found by the
+// gem's exact name, but windows name skills as Path of Building does
+// ("Viper Strike", "Raise Zombie: Slam", a skill an item or the
+// ascendancy grants that has no gem at all). `pricer_core::items::skill_art`
+// takes the gem's picture first (the one the Skills window already shows,
+// so a skill looks the same everywhere) and the game's own skill-bar icon
+// for the rest, trimming PoB's part names.
+
+/// The skill's icon, once extracted.
+pub fn skill_texture(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
+    art_texture(ctx, &pricer_core::items::skill_art(name)?)
+}
+
+/// The skill's icon as an atom, `size` points square, for egui's widgets
+/// that take atoms (buttons, selectable rows, a drop-down's shown text):
+/// `ui.selectable_label(on, (skill_atom(name, 16.0), name))`.
+///
+/// The atom always takes its space, drawn or not, so rows line up and a
+/// row doesn't jump sideways the frame its picture arrives from the
+/// worker. The texture is looked up while painting (not now), because
+/// the atom is built before the `Ui` it lands in hands out its context.
+pub fn skill_atom<'a>(name: &str, size: f32) -> egui::Atom<'a> {
+    let name = name.to_owned();
+    egui::Atom::paint(egui::vec2(size, size), move |ui, args| {
+        if let Some(t) = skill_texture(ui.ctx(), &name) {
+            egui::Image::new(&t).paint_at(ui, args.rect);
+        }
+    })
+}
+
+/// The icon size that sits on a line of `text`'s size: a little taller
+/// than the letters, as the game's own skill names sit beside their icons.
+pub fn size_for(ui: &Ui, style: egui::TextStyle) -> f32 {
+    (ui.text_style_height(&style) * 1.25).round()
+}
+
+/// A skill's icon, then `text` (usually the skill's name; any words around
+/// it are the caller's), on one line. The label's response, for hover text.
+pub fn skill_label(ui: &mut Ui, name: &str, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let text = text.into();
+    let size = size_for(ui, egui::TextStyle::Body);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        paint_skill(ui, name, size);
+        ui.label(text)
+    })
+    .inner
+}
+
+/// A small-text [`skill_label`] (the size most windows' lists use).
+pub fn skill_label_small(
+    ui: &mut Ui,
+    name: &str,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    let text = text.into();
+    let size = size_for(ui, egui::TextStyle::Small);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        paint_skill(ui, name, size);
+        ui.label(text)
+    })
+    .inner
+}
+
+/// Only the skill's icon, `size` points square, its space taken either way.
+pub fn paint_skill(ui: &mut Ui, name: &str, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    if let Some(t) = skill_texture(ui.ctx(), name) {
+        egui::Image::new(&t).paint_at(ui, rect);
+    }
+}
+
 /// Any item picture from the game's files (`Art/2DItems/...dds`: an item,
 /// a rune...), once the worker has extracted it; asked for the first time
 /// it's wanted.
@@ -151,4 +227,63 @@ pub fn art_texture(ctx: &egui::Context, art: &str) -> Option<egui::TextureHandle
         .map(|image| ctx.load_texture(format!("gem-{art}"), image, egui::TextureOptions::LINEAR));
     state.loaded.insert(art, texture.clone());
     texture
+}
+
+// Enemy debuffs' symbols (Ches, 2026-12-21: "Debuffs put on enemies
+// should draw that debuff's symbol"): the game's own buff icons, which
+// `pricer_core::debuffs` names. They come through the same worker and
+// cache as every other picture here ([`art_texture`]).
+
+/// A debuff's symbol as an atom, `size` points square, its space taken
+/// either way (see [`skill_atom`]).
+pub fn debuff_atom<'a>(debuff: &'static pricer_core::debuffs::Debuff, size: f32) -> egui::Atom<'a> {
+    egui::Atom::paint(egui::vec2(size, size), move |ui, args| {
+        if let Some(t) = art_texture(ui.ctx(), debuff.art) {
+            egui::Image::new(&t).paint_at(ui, args.rect);
+        }
+    })
+}
+
+/// Only a debuff's symbol, `size` points square; its name on hover.
+pub fn paint_debuff(ui: &mut Ui, debuff: &'static pricer_core::debuffs::Debuff, size: f32) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    if let Some(t) = art_texture(ui.ctx(), debuff.art) {
+        egui::Image::new(&t).paint_at(ui, rect);
+    }
+    response.on_hover_text(debuff.name);
+}
+
+/// `text` with the symbol of each debuff it names before it ("Poisoned,
+/// Shocked": both symbols, then the words), sized for `style`. Text that
+/// names none is a plain label. The label's response, for hover text.
+pub fn debuff_label(
+    ui: &mut Ui,
+    text: impl Into<egui::WidgetText>,
+    style: egui::TextStyle,
+) -> egui::Response {
+    let text = text.into();
+    let found = pricer_core::debuffs::find_all(text.text());
+    if found.is_empty() {
+        return ui.label(text);
+    }
+    let size = size_for(ui, style);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        for d in found {
+            paint_debuff(ui, d, size);
+        }
+        ui.label(text)
+    })
+    .inner
+}
+
+/// The debuff `words` name's symbol as an atom, or nothing: for a
+/// checkbox or a drop-down row whose words may name one
+/// (`ui.checkbox(&mut on, (debuff_atoms("Turns poison Necrotic", 16.0), text))`).
+pub fn debuff_atoms<'a>(words: &str, size: f32) -> egui::Atoms<'a> {
+    let mut atoms = egui::Atoms::default();
+    if let Some(d) = pricer_core::debuffs::find(words) {
+        atoms.push_right(debuff_atom(d, size));
+    }
+    atoms
 }

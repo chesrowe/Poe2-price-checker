@@ -469,7 +469,23 @@ pub fn contents(ui: &mut Ui, s: &mut Sheet, height: f32) {
                                 let label = ui
                                     .with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| ui.label(coloured(ui, &line.label)),
+                                        |ui| {
+                                            let label = ui.label(coloured(ui, &line.label));
+                                            // An ailment's line ("Poison DPS",
+                                            // "Bleed DPS") gets the debuff's
+                                            // symbol, left of it (the layout
+                                            // runs right to left).
+                                            if let Some(d) =
+                                                pricer_core::debuffs::find(&plain(&line.label))
+                                            {
+                                                let size = super::gem_icons::size_for(
+                                                    ui,
+                                                    egui::TextStyle::Body,
+                                                );
+                                                super::gem_icons::paint_debuff(ui, d, size);
+                                            }
+                                            label
+                                        },
                                     )
                                     .inner;
                                 let value = ui.label(coloured(ui, value));
@@ -580,13 +596,23 @@ fn minion_picker(ui: &mut Ui, build: &pricer_core::pob::CalcBuild) -> Option<Cha
             ui.label(RichText::new("its skill").small().color(MUTED));
             let at = choices.skill.unwrap_or(1) as usize;
             let current = choices.skills.get(at - 1).map_or("?", String::as_str);
+            let icon = super::gem_icons::size_for(ui, egui::TextStyle::Small);
             egui::ComboBox::from_id_salt("pob minion skill")
-                .selected_text(RichText::new(current).small())
+                .selected_text((
+                    super::gem_icons::skill_atom(current, icon),
+                    RichText::new(current).small(),
+                ))
                 .show_ui(ui, |ui| {
                     for (i, name) in choices.skills.iter().enumerate() {
                         let on = i + 1 == at;
                         if ui
-                            .selectable_label(on, RichText::new(name).small())
+                            .selectable_label(
+                                on,
+                                (
+                                    super::gem_icons::skill_atom(name, icon),
+                                    RichText::new(name).small(),
+                                ),
+                            )
                             .clicked()
                             && !on
                         {
@@ -600,7 +626,11 @@ fn minion_picker(ui: &mut Ui, build: &pricer_core::pob::CalcBuild) -> Option<Cha
                 .response
                 .on_hover_text("The minion's skill Path of Building works the numbers out for");
         } else if let Some(name) = choices.skills.first() {
-            ui.label(RichText::new(format!("using {name}")).small().color(MUTED));
+            super::gem_icons::skill_label_small(
+                ui,
+                name,
+                RichText::new(format!("using {name}")).small().color(MUTED),
+            );
         }
     });
     change
