@@ -3416,6 +3416,23 @@ local make_rotation_dps
 -- after it would be a global nil inside it).
 local normal_monster_life
 
+-- The weapon set a skill group is used in when weapon set `prefer` is the
+-- one asked for: `prefer` itself if the group is in it, else the first
+-- set the group is in (PoB's SkillsTab:GetSocketGroupWeaponSet, with
+-- `prefer` in place of the item set's set in use). A group whose "I" box
+-- is off in PoB's Skills tab (a Duelist's Cyclone kept for weapon set 2)
+-- is never worked out in set 1: PoB leaves a group out of a set it isn't
+-- in (CalcSetup: usingSkillSet ~= env.weaponSet), so set 1's calculation
+-- of it is some other skill, or set 1's weapon under its name.
+local function group_weapon_set(group, prefer)
+	prefer = tonumber(prefer) or 1
+	if not group or group["set" .. prefer] ~= false then return prefer end
+	for set = 1, 3 do
+		if group["set" .. set] ~= false then return set end
+	end
+	return prefer
+end
+
 -- "Have you Crit Recently?" for a list ranked by PoB's own numbers (Next
 -- passives). PoB has no play-out of it: it's a Configuration tick, off
 -- unless ticked, so "if you haven't dealt a Critical Hit Recently" (Moment
@@ -3990,6 +4007,16 @@ make_rotation_dps = function(b, rot_steps)
 					local o = {}
 					for k, val in pairs(override or {}) do o[k] = val end
 					o.mainSocketGroup = g
+					-- The optimizer over both weapon sets asks for set 1
+					-- (its rotation is set 1's goal), but a step whose skill
+					-- is locked to another set is used there, with that
+					-- set's weapons and passives, as the Skill rotation
+					-- window works it out (ops.rotation lets PoB pick the
+					-- set from the group). Forcing set 1 had a set 2 only
+					-- Cyclone worked out with set 1's weapon, or as nothing
+					-- (Ches, 2026-12-21). With no set asked, PoB picks the
+					-- group's own set already.
+					if o.weaponSet then o.weaponSet = group_weapon_set(grp, o.weaponSet) end
 					local env = b.calcsTab.calcs.initEnv(b, "CALCULATOR", o)
 					b.calcsTab.calcs.perform(env)
 					local skill = env.player and env.player.mainSkill
@@ -4118,8 +4145,15 @@ function ops.optimize(req)
 			error("the build has no skill group " .. tostring(want2.group) .. " for weapon set 2", 0)
 		end
 		local group1 = W.groups_all[W.g1]
+		-- Set 1's goal is told by set 1's skill: a skill locked to
+		-- another set (a Duelist's Cyclone kept for set 2) has nothing in
+		-- set 1 to tell it by. Said plainly, with what to pick instead:
+		-- the window's first skill is the build's main one, which may be
+		-- just that skill.
 		if group1 and group1.set1 == false then
-			error("the main skill isn't used in weapon set 1 (its group is off for set 1 in the Skills tab)", 0)
+			error((main_skill_name(b) or "The main skill") .. " is used in weapon set "
+				.. group_weapon_set(group1, 1) .. " only (its group is off for set 1 in the Skills tab):"
+				.. " pick a weapon set 1 skill above, and it as weapon set 2's", 0)
 		end
 		-- One group, one main skill in it: PoB keeps a group's pick in
 		-- the group, so the same group in both sets uses the same skill.
@@ -4536,6 +4570,26 @@ function ops.optimize(req)
 	--   quietly work out the group's first skill instead. The name check
 	--   below catches that and counts the step as dealing nothing.
 	local rotation_dps = rot_steps and make_rotation_dps(b, rot_steps)
+	-- The weapon sets the goal's skills are used in: the main skill's
+	-- (PoB works the main skill out in its group's set, so a skill locked
+	-- to weapon set 2 is told by set 2's weapons and passives), and each
+	-- rotation step's. With both sets searched, set 1's goal is set 1's,
+	-- but a rotation step locked to set 2 is still used in set 2 (see
+	-- make_rotation_dps). Which weapon slots count (W.in_play) and whether
+	-- a set 2 passive can move the rotation (calc's `only`) go by these.
+	W.sets_used = {}
+	if W.dual then
+		W.sets_used[1] = true
+	else
+		W.sets_used[b.skillsTab:GetSocketGroupWeaponSet(group)] = true
+	end
+	for _, step in ipairs(rot_steps or {}) do
+		local grp = (b.skillsTab.socketGroupList or {})[tonumber(step.group) or 0]
+		if grp then
+			local set = W.dual and group_weapon_set(grp, 1) or b.skillsTab:GetSocketGroupWeaponSet(grp)
+			W.sets_used[set] = true
+		end
+	end
 	-- Where the search stands: its output (set 1's, with set 2's in
 	-- pair_of when both are searched) and score (set below).
 	local current
@@ -4582,7 +4636,11 @@ function ops.optimize(req)
 		-- rotation), and one the guards refuse is never taken anyway.
 		-- It's done here, inside calc, because the gem search puts its
 		-- gem back right after calling calc: later would see the old gem.
-		if ok and type(output) == "table" and rot_steps and not (W.dual and only == 2) and allowed(output) then
+		-- A passive for weapon set 2 alone can't move set 1's numbers, but
+		-- it does move a rotation step locked to set 2: then the rotation
+		-- is worked out again for it.
+		if ok and type(output) == "table" and rot_steps
+			and not (W.dual and only == 2 and not W.sets_used[2]) and allowed(output) then
 			local ok_rot, dps = pcall(rotation_dps, o1)
 			if ok_rot then rot_of[output] = dps end
 		end
@@ -4901,7 +4959,16 @@ function ops.optimize(req)
 		if name:match("^Jewel") then return "Jewels" end
 		return name
 	end
-	local function searched(name) return not skipped[slot_key(name)] end
+	-- With one set searched, the window's inventory shows set 1's weapon
+	-- slots only; for a skill locked to weapon set 2 they stand for set
+	-- 2's (W.in_play), so a weapon slot left out there leaves its set 2
+	-- twin out too. With both sets searched, set 2's slots are shown and
+	-- picked on their own.
+	local function searched(name)
+		if skipped[slot_key(name)] then return false end
+		local twin = not W.dual and name:match("^(Weapon %d) Swap$")
+		return not (twin and skipped[twin])
+	end
 	-- Slots a long search's try holds to its combination of uniques: the
 	-- phases that would put another item there (uniques, crafted rares)
 	-- leave them alone while the try is polished. The rest still may
@@ -4924,9 +4991,16 @@ function ops.optimize(req)
 	-- 2 is the set in use. An item there counts in set 2's calculation
 	-- only (PoB's initEnv skips a slot of another weapon set), so it is
 	-- judged on set 2's goal, while armour and jewellery count in both.
+	-- With one set searched, the weapon slots in play are those of the
+	-- set(s) the goal's skills are used in (W.sets_used), not the ones PoB
+	-- shows: a skill locked to weapon set 2 (a Duelist's Cyclone) is told
+	-- by set 2's weapons only, so set 1's can't change it and set 2's are
+	-- the ones worth trying (Ches, 2026-12-21: the search tried set 1's).
+	-- The jewels socketed in a weapon (slot.parentSlot) follow it.
 	function W.in_play(slot)
 		if slot.inactive then return false end
 		if W.dual and slot.weaponSet then return slot.weaponSet == 1 or slot.weaponSet == 2 end
+		if slot.weaponSet then return W.sets_used[slot.weaponSet] == true end
 		if slot.slotName:match("Swap") then return false end
 		return not slot.shown or slot.shown()
 	end
@@ -6153,12 +6227,13 @@ function ops.optimize(req)
 			for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 				if time_up() then break end
 				local name = slot.slotName
-				local visible = not slot.inactive and (not slot.shown or slot.shown())
 				local kind = name:match("^(%a+)")
 				-- Only slots PoB's Trader searches (its weighted search
-				-- refuses others, such as 0.26's Arm and Leg slots).
-				if visible and not done[name] and TRADER_SLOT_SET[name] and not slot.parentSlot
-					and not slot.nodeId and not OPT_SKIP_SLOTS[kind] and not name:match("Swap")
+				-- refuses others, such as 0.26's Arm and Leg slots), and
+				-- of the weapon slots those of the set the goal's skills
+				-- are used in (W.in_play: set 2's for a skill locked to it).
+				if W.in_play(slot) and not done[name] and TRADER_SLOT_SET[name] and not slot.parentSlot
+					and not slot.nodeId and not OPT_SKIP_SLOTS[kind]
 					and searched(name) then
 					local tried, refused = 0, nil
 					for _, l in ipairs(long_fns.listings_for(slot) or {}) do
@@ -6991,10 +7066,11 @@ function ops.optimize(req)
 		end
 		for _, slot in ipairs(itemsTab.orderedSlots or {}) do
 			local name = slot.slotName
-			local visible = not slot.inactive and (not slot.shown or slot.shown())
 			local kind = name:match("^(%a+)")
-			if visible and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
-				and not OPT_SKIP_SLOTS[kind] and not name:match("Swap") and searched(name) then
+			-- The weapon slots of the set the goal's skills are used in
+			-- (W.in_play), as the window's search tries them.
+			if W.in_play(slot) and not name:match("^Jewel") and not slot.parentSlot and not slot.nodeId
+				and not OPT_SKIP_SLOTS[kind] and searched(name) then
 				local worn = itemsTab.items[slot.selItemId or 0]
 				local us = {}
 				for _, u in ipairs(optimizer_uniques()) do
