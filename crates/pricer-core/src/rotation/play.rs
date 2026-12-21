@@ -114,6 +114,11 @@ pub(super) struct Play<'a> {
     /// ([`super::mechanics::build`]). Taken out while a hook runs
     /// ([`Play::hook`]).
     pub(super) mechanics: Vec<Box<dyn Mechanic>>,
+    /// A use that ends Stealth (an attack that doesn't keep it) is
+    /// landing: Stealth is still among the conditions until the use is
+    /// over ([`Play::after_use`]), but its kills are made out of Stealth
+    /// (Shroud's reset, [`mechanics`]).
+    pub(super) ending_stealth: bool,
 }
 
 impl Play<'_> {
@@ -462,8 +467,12 @@ impl Play<'_> {
             early: step.necrotic && !step.free,
         };
         if !held {
+            // Its hit lands with Stealth already ended when it is an
+            // attack that ends it: what it kills, it kills out of Stealth.
+            self.ending_stealth = !step.free && !n.keeps_stealth;
             (u.turned, u.heavy) = self.land(&u);
             self.resolve_deaths(now);
+            self.ending_stealth = false;
         }
         if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
             self.spend_use(step, n, cd, now);
@@ -1000,6 +1009,7 @@ pub(super) fn simulate_enemies(
         dead_main_kinds: BTreeMap::new(),
         killed: 0,
         mechanics: mechanics::build(steps, numbers, triggered),
+        ending_stealth: false,
     };
     play.enemies = play.fresh_pack();
     // Cycles: until the ailments have long settled (a minute and a half,
