@@ -4,6 +4,7 @@
 mod backtest;
 mod campaign;
 mod check;
+mod clip_watch;
 mod compare;
 mod config_file;
 mod craft_data;

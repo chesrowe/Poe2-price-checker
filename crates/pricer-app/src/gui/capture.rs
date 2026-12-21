@@ -13,6 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 use super::win::{self, Window};
+use crate::clip_watch::ClipWatch;
 
 /// How long to wait for the hotkey's keys to be let go before copying.
 const RELEASE_WAIT: Duration = Duration::from_millis(300);
@@ -148,7 +149,15 @@ const PASTE_WAIT: Duration = Duration::from_millis(400);
 /// while the user holds a modifier (the keys would become other
 /// combinations). The clipboard is put back afterwards, unless something
 /// else was copied meanwhile.
-pub fn send_chat_line(window_title: &str, line: &str) -> Result<(), CaptureError> {
+///
+/// `clip` is told these writes are the app's own. Without that, an item put
+/// back looked like one just copied in the game, and its price window opened
+/// again after the loading screen (Ches, 2026-12-21).
+pub fn send_chat_line(
+    window_title: &str,
+    line: &str,
+    clip: &ClipWatch,
+) -> Result<(), CaptureError> {
     let in_front = || match win::foreground() {
         Some((_, title)) if title == window_title => Ok(()),
         Some((_, title)) => Err(CaptureError::NotTheGame(title)),
@@ -165,6 +174,10 @@ pub fn send_chat_line(window_title: &str, line: &str) -> Result<(), CaptureError
         }
         sleep(POLL);
     }
+    // From here, not from the top: nothing is written while waiting for the
+    // keys, and an item the player copies then should still be priced.
+    // Dropped on every way out, after the clipboard is put back.
+    let _own = clip.own_writes();
     let previous = super::clip::save();
     let mut clipboard =
         arboard::Clipboard::new().map_err(|e| CaptureError::Clipboard(e.to_string()))?;

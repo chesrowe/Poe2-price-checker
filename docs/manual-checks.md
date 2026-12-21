@@ -942,7 +942,7 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       next loading screen". Take a waypoint: about a second after the area
       shows, the chat opens, `/reloaditemfilter` is sent, the chat closes,
       and the window says "Reloaded in the game". Your clipboard is as it
-      was. With the game in the background at that loading screen nothing
+      was, and if it held an item no price window opens for it. With the game in the background at that loading screen nothing
       is typed, and the next loading screen does it. Untick "Reload it in
       the game": nothing is typed.
 - [ ] Set Waystones to "Tier 15 and up": lower waystones are hidden after the
