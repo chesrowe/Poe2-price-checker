@@ -358,6 +358,21 @@ enum Command {
         /// The trade site's listing status (default: the config's).
         #[arg(long, value_parser = ["securable", "available", "online", "any"])]
         status: Option<String>,
+        /// The stats to weigh, as `trader_weights` takes them
+        /// (`RotationDPS:1, TotalEHP:0.3`; RotationDPS is the build's
+        /// kept skill rotation's DPS); default: the config's. Lets a run
+        /// try weights without changing the config the overlay uses.
+        #[arg(long)]
+        weights: Option<String>,
+        /// The weapon set (1, 2, or 3 where the build has a third) whose
+        /// weapon slots are listed and whose numbers PoB works out;
+        /// default: the one the build has in use.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
+        weapon_set: Option<u8>,
+        /// Which of the build's kept skill rotations RotationDPS plays
+        /// out, by name; default: the Skill rotation window's picked one.
+        #[arg(long)]
+        rotation: Option<String>,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -1266,6 +1281,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             search,
             listings,
             status,
+            weights,
+            weapon_set,
+            rotation,
             json,
         }) => {
             let config = load_config(&config_path)?.config;
@@ -1277,6 +1295,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 search,
                 listings,
                 status,
+                weights,
+                weapon_set,
+                rotation,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)

@@ -22,6 +22,9 @@
 --     (PoB's Trader's "Find best": its weighted search for the slot)
 --   {"op":"trade_score","slot":"Helmet","items":["<PoB item text>",...],"weights":[...]}
 --                                       -> {"ok":true,"scores":[{weight,score,details,lines}|{error}]}
+--     (both Trader ops take "rotation_steps" too, for the weight
+--     "RotationDPS": each calculation then asks the app for the skill
+--     rotation's DPS, {"rotation_numbers":true,...}, as the optimizer does)
 --   {"op":"trade_equip","slot":"Helmet","item":"<PoB item text>"} -> {"ok":true,"xml":"<the build>"}
 --   {"op":"passives","depth":5} -> {"ok":true,"nodes":[{id,name,kind,stats,points,via,dps_after,...}],...}
 --     (each passive within `depth` points, and what it and the passives on
@@ -1135,6 +1138,12 @@ local function new_object(class, ...)
 	error(obj, 0)
 end
 
+-- The skill rotation's scorer for CALCULATOR tries (defined before
+-- ops.optimize). Declared this early because the Trader's ops below use
+-- it too ("Skill rotation DPS" as a search weight): a local declared
+-- after them would be a global nil inside them.
+local make_rotation_dps
+
 local generator = nil
 local function trade_generator(b)
 	if not generator then
@@ -1146,12 +1155,26 @@ local function trade_generator(b)
 	return generator
 end
 
+-- The Trader's own stat beside PoB's power stats: the DPS of the build's
+-- skill rotation (the Skill rotation window's), played out by the app for
+-- each calculation (Ches, 2026-12-21: "give you the option to search by
+-- skill rotation dps"). PoB knows nothing of it: the Trader's ops put it
+-- in each output PoB's Trader reads (rotation_outputs below), so PoB's
+-- own weighting and scoring take it like any of its stats.
+local ROTATION_STAT = "RotationDPS"
+
 -- The stats a search is told by: PoB's power stats, each with the weight
 -- asked ({stat, weight}); PoB's default (Full DPS 1, EHP 0.5) without.
-local function stat_weights(asked)
+-- The rotation's stat counts only when `rotating` (a rotation was sent):
+-- without one the app refuses the search before asking (pob_calc's
+-- rotation_for), so it is never quietly dropped for PoB's default here.
+local function stat_weights(asked, rotating)
 	local list = {}
 	for _, want in ipairs(type(asked) == "table" and asked or {}) do
 		local weight = tonumber(want.weight) or 0
+		if want.stat == ROTATION_STAT and rotating and weight > 0 then
+			list[#list + 1] = { label = "Skill rotation DPS", stat = ROTATION_STAT, weightMult = weight }
+		end
 		for _, entry in ipairs(data.powerStatList) do
 			if entry.stat and entry.stat == want.stat and not entry.ignoreForItems then
 				if weight > 0 then
@@ -1179,10 +1202,8 @@ local function slot_named(b, name)
 	return slot
 end
 
--- The slots and what is worn in each, and the stats a search can be told by.
-function ops.trader(req)
-	local b = build()
-	pick_main(b, main_asked(req))
+-- ops.trader's answer on the build as it stands.
+local function trader_info(b)
 	local itemsTab = b.itemsTab
 	local slots = setmetatable({}, { __jsontype = "array" })
 	for _, name in ipairs(TRADER_SLOTS) do
@@ -1205,6 +1226,96 @@ function ops.trader(req)
 		end
 	end
 	return build_facts(b, { ok = true, slots = slots, stats = stats, level = b.characterLevel })
+end
+
+-- The Trader on one weapon set (Ches, 2026-12-21: "If I have a build that
+-- runs 2 different weapons on each weapon set, the Trade for these items
+-- screen need to let you choose your weapon set"). PoB's own Trader works
+-- on the set its Items tab has in use: the weapon slots it lists are that
+-- set's (a slot's shown() follows the item set's weaponSet), and its
+-- calculations are made in it, since PoB's initEnv takes the weapon set
+-- from the item set's, unless the main skill's group can't be used in
+-- that set. So `fn` runs with the item set switched to `set` and PoB's
+-- outputs (and its misc calculator, which the Trader's ops take) worked
+-- out again, then everything is put back and worked out again: the
+-- helper keeps the build loaded between requests, and a save
+-- (trade_equip, pob-edit) must write the set the build had.
+--
+-- A main skill that can't be used in the set (a group ticked for set I
+-- only) would make PoB fall back to that skill's own set: every number
+-- would be set I's while the slots were set II's. The first group that
+-- can be used in the set and has a skill is made the main one instead
+-- (one used only in that set first: on a build with a skill per set,
+-- that set's own), and the answer names it (build_facts' main skill).
+-- Returns what `fn` returns. `set` none, or the set in use: `fn` alone.
+local function in_weapon_set(b, set, fn)
+	set = tonumber(set)
+	local itemSet = b.itemsTab.activeItemSet
+	if not set or not itemSet or set == weapon_set(itemSet) then return fn() end
+	local was = { num = itemSet.weaponSet, flag = itemSet.useSecondWeaponSet, main = b.mainSocketGroup }
+	local function refresh()
+		b.buildFlag = true
+		runCallback("OnFrame")
+	end
+	local ok, res = pcall(function()
+		-- PoB 0.25 on numbers the sets (1.0 added a third); before, a
+		-- flag for the second.
+		if was.num ~= nil then itemSet.weaponSet = set else itemSet.useSecondWeaponSet = set == 2 end
+		local groups = b.skillsTab.socketGroupList or {}
+		local function usable(g)
+			return g and g.enabled ~= false and g["set" .. set] ~= false
+				and g.displaySkillList and #g.displaySkillList > 0
+		end
+		if not usable(groups[b.mainSocketGroup or 0]) then
+			local pick
+			for i, g in ipairs(groups) do
+				if usable(g) then
+					local only_here = true
+					for other = 1, 3 do
+						if other ~= set and g["set" .. other] ~= false then only_here = false end
+					end
+					if only_here then pick = i break end
+					pick = pick or i
+				end
+			end
+			if pick then b.mainSocketGroup = pick end
+		end
+		refresh()
+		return fn()
+	end)
+	if was.num ~= nil then itemSet.weaponSet = was.num else itemSet.useSecondWeaponSet = was.flag end
+	b.mainSocketGroup = was.main
+	refresh()
+	if not ok then error(res, 0) end
+	return res
+end
+
+-- How many weapon sets the build has (PoB 0.27's third comes with a
+-- passive), for the Trader's picker.
+local function weapon_set_count(b)
+	local itemsTab = b.itemsTab
+	if itemsTab.GetWeaponSetCount then
+		local ok, n = pcall(itemsTab.GetWeaponSetCount, itemsTab, b.calcsTab.mainEnv and b.calcsTab.mainEnv.modDB)
+		if ok and tonumber(n) then return tonumber(n) end
+	end
+	return 2
+end
+
+-- The slots and what is worn in each, and the stats a search can be told
+-- by; for the weapon set `weapon_set` asks (none: the one in use).
+function ops.trader(req)
+	local b = build()
+	pick_main(b, main_asked(req))
+	local in_use = weapon_set(b.itemsTab.activeItemSet)
+	return in_weapon_set(b, req.weapon_set, function()
+		local info = trader_info(b)
+		info.weapon_sets = weapon_set_count(b)
+		-- The set PoB's numbers are worked out in (its env's), and the
+		-- one the build has in use.
+		info.weapon_set = tonumber(b.calcsTab.mainEnv and b.calcsTab.mainEnv.weaponSet) or weapon_set(b.itemsTab.activeItemSet)
+		info.weapon_set_in_use = in_use
+		return info
+	end)
 end
 
 -- PoB's weighted search for a slot of the build as it stands, as its
@@ -1233,7 +1344,7 @@ local function weighted_query(b, slot, req)
 		maxPriceType = req.max_price_type,
 		maxLevel = tonumber(req.max_level),
 		sockets = tonumber(req.sockets),
-		statWeights = stat_weights(req.weights),
+		statWeights = stat_weights(req.weights, req.rotating),
 	}
 	gen:StartQuery(slot, options)
 	if not gen.calcContext.co then
@@ -1248,11 +1359,73 @@ local function weighted_query(b, slot, req)
 	return made.query
 end
 
--- PoB's weighted search for a slot, as its "Find best" makes it.
+-- The rotation's DPS put in an output PoB's Trader reads: a table of its
+-- own that falls back to `out` for everything else. Not written into
+-- `out` itself: the misc calculator's base output is PoB's own, shared
+-- with every other calculation of the build, and must stay as PoB made it.
+local function with_rotation_dps(out, dps)
+	return setmetatable({ [ROTATION_STAT] = dps }, { __index = out })
+end
+
+-- The Trader's calculations with the skill rotation's DPS in each output,
+-- when the request has a rotation (`rotation_steps`: the steps the app
+-- settled, as for the optimizer's rotation goal). Returns a calculator
+-- that stands in for PoB's misc calculator, the base output with the
+-- build's own rotation DPS, and a function that raises the first error
+-- the rotation met (none: nil). Without a rotation, PoB's own.
+--
+-- An error inside PoB's Trader (its weights are worked out in a
+-- coroutine) would end that coroutine quietly, and the search would go
+-- out weighted by whatever was done; so a try whose rotation fails counts
+-- 0 there and the error is kept, to be raised once PoB is done.
+local function rotation_calculator(b, req)
+	local calcFunc, baseOutput = b.calcsTab:GetMiscCalculator()
+	if type(req.rotation_steps) ~= "table" or #req.rotation_steps == 0 then
+		return calcFunc, baseOutput, function() end
+	end
+	-- Settled once (errors here, e.g. a step's skill gone, end the op).
+	local rotation_dps = make_rotation_dps(b, req.rotation_steps)
+	local first_err
+	local function dps(override)
+		local ok, v = pcall(rotation_dps, override)
+		if ok then return v end
+		first_err = first_err or tostring(v)
+		return 0
+	end
+	local wrapped = function(override, ...)
+		return with_rotation_dps(calcFunc(override, ...), dps(override))
+	end
+	local base = with_rotation_dps(baseOutput, dps(nil))
+	return wrapped, base, function()
+		if first_err then error("the skill rotation: " .. first_err, 0) end
+	end
+end
+
+-- PoB's weighted search for a slot, as its "Find best" makes it, in the
+-- weapon set asked (in_weapon_set: the numbers are that set's).
+local trade_query_in
 function ops.trade_query(req)
 	local b = build()
 	pick_main(b, main_asked(req))
-	local query = weighted_query(b, slot_named(b, req.slot), req)
+	return in_weapon_set(b, req.weapon_set, function() return trade_query_in(b, req) end)
+end
+trade_query_in = function(b, req)
+	local slot = slot_named(b, req.slot)
+	local rawCalc = b.calcsTab:GetMiscCalculator()
+	local calcFunc, baseOutput, raise = rotation_calculator(b, req)
+	-- PoB's Trader takes its calculator from the calcs tab when it
+	-- starts (TradeQueryGenerator:StartQuery); for a rotation weight it
+	-- is handed the one above for this search only, then PoB's own is
+	-- back (the method is the class's: the build's own field is removed).
+	local tab = b.calcsTab
+	req.rotating = calcFunc ~= rawCalc
+	if req.rotating then
+		tab.GetMiscCalculator = function() return calcFunc, baseOutput end
+	end
+	local ok, query = pcall(weighted_query, b, slot, req)
+	if req.rotating then tab.GetMiscCalculator = nil end
+	if not ok then error(query, 0) end
+	raise()
 	local weights = query.stats and query.stats[1] and query.stats[1].filters or {}
 	return { ok = true, query = query, mods = #weights }
 end
@@ -1285,14 +1458,21 @@ end
 
 -- How each listing (PoB's item text) would change the build in the slot:
 -- PoB's weighted score, each weighted stat's change, and its tooltip lines.
+-- In the weapon set asked, as trade_query.
+local trade_score_in
 function ops.trade_score(req)
 	local b = build()
 	pick_main(b, main_asked(req))
+	return in_weapon_set(b, req.weapon_set, function() return trade_score_in(b, req) end)
+end
+trade_score_in = function(b, req)
 	local itemsTab = b.itemsTab
 	local slot = slot_named(b, req.slot)
-	local weights = stat_weights(req.weights)
 	local gen = trade_generator(b)
-	local calcFunc, baseOutput = b.calcsTab:GetMiscCalculator()
+	local rawCalc, rawBase = b.calcsTab:GetMiscCalculator()
+	local calcFunc, baseOutput, raise = rotation_calculator(b, req)
+	local rotating = calcFunc ~= rawCalc
+	local weights = stat_weights(req.weights, rotating)
 	local out = setmetatable({}, { __jsontype = "array" })
 	for i, raw in ipairs(type(req.items) == "table" and req.items or {}) do
 		local entry = {}
@@ -1314,6 +1494,9 @@ function ops.trade_score(req)
 			end
 			entry.text = item.raw or item:BuildRaw()
 			local output = calcFunc({ repSlotName = slot.slotName, repItem = item })
+			-- A listing whose rotation can't be worked out isn't scored
+			-- as if it took the rotation to nothing: it says why.
+			raise()
 			entry.weight = gen.WeightedRatioOutputs(baseOutput, output, weights)
 			local details = setmetatable({}, { __jsontype = "array" })
 			local total, score = 0, 0
@@ -1330,8 +1513,23 @@ function ops.trade_score(req)
 			entry.details = details
 			entry.score = total > 0 and score / total or nil
 			local tip = recorder()
-			b:AddStatComparesToTooltip(tip, baseOutput, output, "")
+			-- PoB's own lines, from its own outputs (the rotation's are
+			-- tables of the app's: PoB's tooltip only needs to read them,
+			-- but it is given exactly what it made).
+			local rawOut = rotating and getmetatable(output).__index or output
+			b:AddStatComparesToTooltip(tip, rawBase, rawOut, "")
 			local lines = setmetatable({}, { __jsontype = "array" })
+			if rotating then
+				-- PoB has no line for the rotation: the app's, in PoB's
+				-- manner ("+5.1% Skill rotation DPS"), first.
+				local before, after = baseOutput[ROTATION_STAT] or 0, output[ROTATION_STAT] or 0
+				if before > 0 and math.abs(after - before) > before * 1e-4 then
+					lines[1] = {
+						text = string.format("%+.1f%% Skill rotation DPS (%s)", (after / before - 1) * 100, formatNumSep(string.format("%.0f", after))),
+						good = after > before,
+					}
+				end
+			end
 			for _, line in ipairs(tip.lines) do
 				local good = line:sub(1, #colorCodes.POSITIVE) == colorCodes.POSITIVE
 				local text = StripEscapes(line):gsub("^%s+", "")
@@ -3409,8 +3607,8 @@ end
 local PASSIVE_KINDS = { Normal = true, Notable = true, Keystone = true }
 -- The Next passives list (ops.passives), once "crit recently" is decided.
 local passives_of
--- The skill rotation's scorer for CALCULATOR tries (defined before ops.optimize).
-local make_rotation_dps
+-- The skill rotation's scorer for CALCULATOR tries: declared with the
+-- Trader's ops (which score listings by it), defined before ops.optimize.
 -- A normal monster's life at the build's enemy level (defined with
 -- ops.rotation, which make_rotation_dps comes before: a local declared
 -- after it would be a global nil inside it).

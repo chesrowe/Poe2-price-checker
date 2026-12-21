@@ -22,6 +22,8 @@ pub fn options(config: &Config, status: Option<&str>) -> SearchOptions {
         max_price: None,
         max_price_type: None,
         max_level: None,
+        weapon_set: None,
+        rotation: None,
     }
 }
 
@@ -45,6 +47,12 @@ pub struct Request {
     pub search: bool,
     pub listings: Option<usize>,
     pub status: Option<String>,
+    /// `--weights`: in place of the config's `trader_weights`.
+    pub weights: Option<String>,
+    /// `--weapon-set`: the weapon set to list, search and score in.
+    pub weapon_set: Option<u8>,
+    /// `--rotation`: which kept rotation RotationDPS plays out.
+    pub rotation: Option<String>,
     pub json: bool,
 }
 
@@ -74,7 +82,15 @@ pub fn run(req: Request) -> Result<()> {
     let dir = crate::pob_calc::resolve(&req.config.pob_dir, &req.cache_dir)?;
     let mut calc = crate::pob_calc::Calc::start(&dir, &req.cache_dir.join("pob-calc"))?;
     let main = calc.load(&path)?.skill_named(&req.config.pob_skill);
-    let info = calc.trader(main)?;
+    let mut info = calc.trader(main, req.weapon_set)?;
+    // The build's kept skill rotation: offered as "RotationDPS", and what
+    // that weight plays out (the overlay's Trader does the same).
+    let rotation =
+        crate::pob_calc::kept_rotation_of(&req.cache_dir, &path, req.rotation.as_deref());
+    info.rotations = crate::pob_calc::rotation_choices(&req.cache_dir, &path);
+    if !info.rotations.is_empty() {
+        info.stats.push(trader::rotation_choice());
+    }
     let Some(slot) = req.slot else {
         if req.json {
             println!("{}", serde_json::to_string_pretty(&info)?);
@@ -84,6 +100,13 @@ pub fn run(req: Request) -> Result<()> {
         if let Some(skill) = info.build.main_name() {
             println!("for {skill}");
         }
+        if let Some(n) = info.weapon_sets {
+            println!(
+                "weapon set {} of {n} (in use: {}; --weapon-set to pick)",
+                info.weapon_set.unwrap_or(1),
+                info.weapon_set_in_use.unwrap_or(1)
+            );
+        }
         for s in &info.slots {
             println!(
                 "  {:<14} {}",
@@ -91,14 +114,33 @@ pub fn run(req: Request) -> Result<()> {
                 s.item.as_deref().unwrap_or("(empty)")
             );
         }
+        if !info.rotations.is_empty() {
+            let names: Vec<String> = info
+                .rotations
+                .iter()
+                .map(|r| {
+                    if r.kills {
+                        format!("{} (enemies die)", r.name)
+                    } else {
+                        r.name.clone()
+                    }
+                })
+                .collect();
+            println!("rotations (--rotation): {}", names.join(", "));
+        }
         let stats: Vec<&str> = info.stats.iter().map(|s| s.stat.as_str()).collect();
         println!("\nstats to weigh (trader_weights): {}", stats.join(", "));
         return Ok(());
     };
-    let options = options(&req.config, req.status.as_deref());
+    let mut options = options(&req.config, req.status.as_deref());
+    if let Some(w) = &req.weights {
+        options.weights = trader::parse_weights(w);
+    }
+    options.weapon_set = req.weapon_set;
+    options.rotation = req.rotation.clone();
     let started = std::time::Instant::now();
     let query = calc
-        .trade_query(&slot, &options, main)
+        .trade_query(&slot, &options, main, rotation.as_ref())
         .context("Path of Building's search")?;
     // The mods every search must have (`trader_required`).
     let query = trader::with_required(&query, &trader::parse_required(&req.config.trader_required));
@@ -134,7 +176,7 @@ pub fn run(req: Request) -> Result<()> {
     })?;
     let mut list: Vec<Found> = found.results.into_iter().map(Found::new).collect();
     let texts: Vec<String> = list.iter().map(|f| f.text.clone()).collect();
-    let scores = calc.trade_score(&slot, &texts, &options, main)?;
+    let scores = calc.trade_score(&slot, &texts, &options, main, rotation.as_ref())?;
     for (f, s) in list.iter_mut().zip(scores) {
         f.scored(s);
     }
@@ -181,7 +223,16 @@ pub fn run(req: Request) -> Result<()> {
 #[cfg(not(windows))]
 pub fn run(req: Request) -> Result<()> {
     let path = build_path(&req.config, req.file.as_deref())?;
-    let _ = (req.slot, req.search, req.listings, req.status, req.json);
+    let _ = (
+        req.slot,
+        req.search,
+        req.listings,
+        req.status,
+        req.weights,
+        req.weapon_set,
+        req.rotation,
+        req.json,
+    );
     anyhow::bail!(
         "the Trader needs Path of Building's calculations, which need Windows (build {}, cache {})",
         path.display(),
