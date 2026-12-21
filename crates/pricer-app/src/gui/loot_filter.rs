@@ -843,7 +843,7 @@ fn currency(ui: &mut Ui, lf: &mut LootFilter) {
         RichText::new(
             "Show or hide every currency of a kind, or open a kind to choose single ones. \
              \"By price\" leaves it to the threshold above; a single currency's choice beats \
-             its kind's.",
+             its kind's (\"Default\" follows its kind).",
         )
         .small()
         .color(MUTED),
