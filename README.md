@@ -924,14 +924,18 @@ poison's average damage. The enemy counts as Poisoned when it more likely
 than not is, and Cloud of Vipers' vipers bite one after another while
 the gas cloud lasts. An Ambushing Viper Strike Empowers as many melee
 attacks to trigger Virulent Burst as its gem says (3, 4 from gem level
-10, 5 from 20). A Viper's Bite that turns poison Necrotic lures its
-serpent (as in game, on every Bite after a Viper Strike; tick "Serpent
-only when enough poison is turned" for the gem's rule, at least 10% of
-the enemy's Ailment Threshold as PoB has it for the Configuration's
-enemy, a boss by default): PoB's "Serpent" part of the skill,
-hitting twice (as it emerges and as its jaws shut), each hit leaving a
-Necrotic Poison, on the whole pack unless "Viper's Bite's serpent
-reaches" says fewer. An Empowered Viper's Bite's Virulent Burst lands
+10, 5 from 20). A Viper's Bite on a Poisoned enemy lures its serpent
+(as in game, on every Bite after a Viper Strike, and on a Bite after a
+Bite while the enemy is still heavily Poisoned; tick "Serpent only on a
+heavily Poisoned enemy" for the gem's rule: all the poison on it,
+Necrotic too, at least 10% of the enemy's Ailment Threshold as PoB has
+it for the Configuration's enemy, a boss by default): PoB's "Serpent"
+part of the skill, hitting twice (as it emerges and as its jaws shut),
+each hit leaving a Necrotic Poison on every enemy within its 1.8 m bite
+(the whole pack on one spot unless "Viper's Bite's serpent reaches"
+says fewer). On a layout with enemies dying, its bite grows 5% in area
+for each enemy it has killed, up to 50% (the gem's text; a kill by its
+poison counts as its kill). An Empowered Viper's Bite's Virulent Burst lands
 with its hit, so the Bite turns the burst's poison too (else, with
 Lethal Venom, the burst's weak poison would block the next Viper
 Strike's). A Viper's Bite step itself is its "Strike" part. Impale, as

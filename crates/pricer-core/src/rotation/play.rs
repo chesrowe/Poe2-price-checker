@@ -300,6 +300,11 @@ impl Play<'_> {
             return Vec::new();
         };
         if let Some(r) = n.radius.filter(|r| r.is_finite() && *r > 0.0) {
+            // What the mechanics add to its area now (Viper's Bite's
+            // serpent, by the enemies it has killed): PoB's radius is the
+            // skill's before anything the play-out knows of.
+            let more: f64 = self.mechanics.iter().map(|m| m.more_area(i)).sum();
+            let r = pack_layout::radius_with_area(r, more);
             let mut got = self.within(main.at, r);
             // The main target first, even with another enemy on its very
             // spot (both at distance 0).
@@ -423,10 +428,11 @@ impl Play<'_> {
             ambushing,
             poisoned,
             turned: 0.0,
+            heavy: 0.0,
             early: step.necrotic && !step.free,
         };
         if !held {
-            u.turned = self.land(&u);
+            (u.turned, u.heavy) = self.land(&u);
             self.resolve_deaths(now);
         }
         if let Some(cd) = n.cooldown.filter(|c| *c > 0.0) {
@@ -481,8 +487,9 @@ impl Play<'_> {
     /// first (the poison spread, an Empowered Bite's burst), its
     /// ailments, poison turned Necrotic, then what the mechanics do with
     /// it (Impales, Glory). Returns the Necrotic Poison damage turned on
-    /// the main target.
-    fn land(&mut self, u: &Use<'_>) -> f64 {
+    /// the main target, and the poison damage still to come on it after
+    /// ([`Use::heavy`]).
+    fn land(&mut self, u: &Use<'_>) -> (f64, f64) {
         let (i, n, now) = (u.step, u.numbers, u.now);
         let step = &self.steps[i];
         // A trap goes off in an area (Shrapnel Trap's shards 1.8 m, Poison
@@ -510,6 +517,14 @@ impl Play<'_> {
         // The Necrotic Poison damage this use turned on the main target
         // (the one it stabs): what lures Viper's Bite's serpent.
         let mut turned = 0.0;
+        // How heavily Poisoned the main target is once this use's poisons
+        // and its turn have landed (Use::heavy). Taken here, before the
+        // deaths are looked at: a Bite whose own hit kills the target it
+        // stabs still lures the serpent (the stab is what lures it), which
+        // then bites the enemies around. Read after the deaths (as first
+        // written, 2026-12-21), a loose pack whose enemies die fast lost
+        // nearly every serpent: Ches's pack took 10.2 s, not 6.3 s.
+        let mut heavy = 0.0;
         let mut main_chance = 0.0;
         for &k in &targets {
             let e = &mut self.enemies[k];
@@ -518,7 +533,7 @@ impl Play<'_> {
             if e.died.is_some() {
                 continue;
             }
-            e.take_hit(hit, now);
+            e.take_hit_by(hit, now, Some(i));
             let chance = e.inflict(n, i, now);
             if k == 0 {
                 main_chance = chance;
@@ -529,13 +544,16 @@ impl Play<'_> {
                     turned = t;
                 }
             }
+            if k == 0 {
+                heavy = e.poison_to_come(now);
+            }
         }
         let landing = Landing {
             targets,
             main_chance,
         };
         self.each(|m, play| m.landed(play, u, &landing));
-        turned
+        (turned, heavy)
     }
 
     /// A use held back (a trap thrown in Stealth) lands now, under the
@@ -553,9 +571,10 @@ impl Play<'_> {
             ambushing: false,
             poisoned,
             turned: 0.0,
+            heavy: 0.0,
             early: step.necrotic && !step.free,
         };
-        u.turned = self.land(&u);
+        (u.turned, u.heavy) = self.land(&u);
         self.resolve_deaths(now);
         self.trigger(&u);
         self.resolve_deaths(now);

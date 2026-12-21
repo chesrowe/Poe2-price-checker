@@ -1121,7 +1121,15 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       10 to 19 (the 4 shown over the skill in game). In a Shroud cycle
       (Shroud, ambushing Viper Strike, then Viper Strike / Viper's Bite
       pairs) every Bite lures the serpent (Ches, from play): check that
-      the serpent row has 2 uses per Bite.
+      the serpent row has 2 uses per Bite. Confirmed in game 2026-12-21:
+      every Bite after a Viper Strike lures it (after an Ambush too); a
+      Bite after a Bite lures it while the enemy is still heavily
+      Poisoned; its poison is Necrotic on every enemy in its 1.8 m bite.
+- [ ] The serpent's growing bite (2026-12-21): "5% more area for each
+      enemy it has killed in this area, up to 50%". In the Skill rotation
+      window with a layout and "Enemies die", a note says how many the
+      serpent killed and how much more area it reached. Not checked in
+      game: whether a kill by its poison (not only its two hits) counts.
 - [ ] Enemies die, Bursting Plague (2026-12-20): in the Skill rotation
       window, "Enemies die" with a pack of 5 shows "A pack of 5 dies every
       N s" and a life box (Path of Building's normal monster at its enemy

@@ -87,6 +87,10 @@ pub(super) struct Use<'n> {
     /// The Necrotic Poison damage it turned on the main target (Viper's
     /// Bite): what lures the serpent.
     pub(super) turned: f64,
+    /// The poison damage still to come on the main target once the use
+    /// landed (its turn included: [`Target::poison_to_come`]): how heavily
+    /// Poisoned it is, which lures Viper's Bite's serpent.
+    pub(super) heavy: f64,
     /// It turns poison Necrotic and takes time (not triggered): its
     /// Empowered burst was used with its hit, before the turn
     /// ([`empowered`]), and not again after it.
@@ -178,6 +182,13 @@ pub(super) trait Mechanic {
     /// A fresh enemy joins the pack.
     fn fresh(&self, _target: &mut Target) {}
 
+    /// More Area of Effect for a use of step `step` now (a fraction: 0.5
+    /// = 50% more), on top of PoB's radius ([`Play::targets`]): what the
+    /// play-out has done grows it (the serpent's kills).
+    fn more_area(&self, _step: usize) -> f64 {
+        0.0
+    }
+
     /// Whether step `step` can't be used now (short of Glory).
     fn holds_back(&self, _play: &Play<'_>, _step: usize) -> bool {
         false
@@ -234,8 +245,8 @@ pub(super) fn build(
     if cloud_vipers::CloudVipers::wanted(triggered) {
         list.push(Box::new(cloud_vipers::CloudVipers));
     }
-    if serpent::Serpent::wanted(triggered) {
-        list.push(Box::new(serpent::Serpent));
+    if let Some(s) = serpent::Serpent::new(triggered) {
+        list.push(Box::new(s));
     }
     if let Some(p) = plague::Plague::new(steps, numbers, triggered) {
         list.push(Box::new(p));

@@ -57,6 +57,12 @@ pub(super) struct Target {
     pub(super) taken: f64,
     /// When it died (it takes nothing more from then on).
     pub(super) died: Option<f64>,
+    /// The step that killed it, when one is known: the hit that took the
+    /// last of its life ([`Target::take_hit_by`]), or the ailment that
+    /// dealt the most in the moment its ailments did ([`Target::pass`]).
+    /// Viper's Bite's serpent grows with the enemies it has killed
+    /// (added 2026-12-21, from the gem's Serpent text Ches showed).
+    pub(super) killed_by: Option<usize>,
     /// Its Plague (Bursting Plague), and the share of each step's poisons'
     /// damage per second that builds it (0: a step without the support),
     /// up to `plague_cap` of its life.
@@ -181,6 +187,26 @@ impl Target {
             .collect()
     }
 
+    /// The damage its poisons (regular and Necrotic) have still to deal
+    /// from `now`, each as it counts now ([`Target::counted`],
+    /// [`Target::rates`]) until it runs out: how heavily Poisoned it is.
+    /// Viper's Bite lures its serpent on a "heavily Poisoned" target, and
+    /// Ches found in game (2026-12-21) that a second Bite in a row brings
+    /// it too while the target still is, though the first Bite left no
+    /// regular poison to turn: so it is all the poison on it that counts,
+    /// not only what a Bite turns.
+    pub(super) fn poison_to_come(&self, now: f64) -> f64 {
+        let share = self.counted();
+        let rates = self.rates();
+        self.on
+            .iter()
+            .zip(share)
+            .zip(rates)
+            .filter(|((i, _), _)| i.kind == "Poison")
+            .map(|((i, s), r)| s * r * (i.ends - now).max(0.0))
+            .sum()
+    }
+
     pub(super) fn regular_poison(&self) -> f64 {
         self.on
             .iter()
@@ -266,8 +292,16 @@ impl Target {
                 dt = ((life - self.taken) / total).clamp(0.0, dt);
                 dies = true;
             }
+            // The killer, when it dies in this slice: the ailment dealing
+            // the most in it (every ailment on it took its life together;
+            // the biggest share is the game's "killed by" as near as a
+            // play-out of averages can say).
+            let mut most: Option<(usize, f64)> = None;
             for ((inst, s), rate) in self.on.iter().zip(share).zip(rates) {
                 let dealt = rate * s * dt;
+                if dealt > 0.0 && most.is_none_or(|(_, m)| dealt > m) {
+                    most = Some((inst.source, dealt));
+                }
                 if dealt > 0.0 {
                     self.by_step[inst.source] += dealt;
                     *self.by_kind.entry(kind_name(inst)).or_insert(0.0) += dealt;
@@ -293,6 +327,7 @@ impl Target {
             }
             if dies {
                 self.died = Some(now + dt);
+                self.killed_by = most.map(|(k, _)| k);
                 return;
             }
             now = next;
@@ -301,13 +336,22 @@ impl Target {
     }
 
     /// A hit of `damage` lands on it now: it dies if its life runs out.
+    /// The hit's step isn't known here (an Impale's extraction, Plague
+    /// Burst, Whispers' share): no step is named as its killer.
     pub(super) fn take_hit(&mut self, damage: f64, now: f64) {
+        self.take_hit_by(damage, now, None);
+    }
+
+    /// A hit of `damage` from step `by` lands on it now: it dies if its
+    /// life runs out, `by` its killer.
+    pub(super) fn take_hit_by(&mut self, damage: f64, now: f64, by: Option<usize>) {
         if self.died.is_some() || damage <= 0.0 {
             return;
         }
         self.taken += damage;
         if self.life.is_some_and(|l| self.taken >= l) {
             self.died = Some(now);
+            self.killed_by = by;
         }
     }
 

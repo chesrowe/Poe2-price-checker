@@ -202,10 +202,11 @@ pub struct Rotation {
     /// makes it more likely to reach them all).
     #[serde(skip_serializing_if = "is_zero")]
     pub serpent_targets: u32,
-    /// Viper's Bite lures its serpent only when the poison it turns
-    /// Necrotic reaches 10% of the enemy's Ailment Threshold (the gem's
-    /// rule, by PoB's threshold for the Configuration's enemy). Off (the
-    /// default): every Bite that turns any poison lures it. Ches
+    /// Viper's Bite lures its serpent only when the poison still to come
+    /// on the target (Necrotic included, once the Bite has turned it)
+    /// reaches 10% of the enemy's Ailment Threshold (the gem's "heavily
+    /// Poisoned", by PoB's threshold for the Configuration's enemy). Off
+    /// (the default): every Bite on a Poisoned target lures it. Ches
     /// (2026-12-20): in game his serpent comes on every Bite after a Viper
     /// Strike; PoB's threshold is the configured enemy's (a boss by
     /// default), far above the monsters of a pack, and his build sat right
@@ -407,7 +408,8 @@ impl Rotation {
         }
         if !self.no_triggers {
             // Viper's Bite's serpent: its own part of the skill, used by
-            // itself when a Bite turns enough poison (TriggerKind::Serpent).
+            // itself when a Bite stabs a heavily Poisoned target
+            // (TriggerKind::Serpent).
             // PoB has the part but nothing in PoB uses it, so a rotation
             // without it had Viper's Bite only turning poison, and Viper
             // Strike alone beat every Bite rotation, where Ches finds the

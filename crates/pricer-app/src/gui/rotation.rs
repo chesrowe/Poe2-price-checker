@@ -1016,13 +1016,13 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                     && ui
                         .checkbox(
                             &mut r.rotation.serpent_threshold,
-                            "Serpent only when enough poison is turned",
+                            "Serpent only on a heavily Poisoned enemy",
                         )
                         .on_hover_text(
                             "The gem's rule: a Viper's Bite lures its serpent only when the \
-                             poison it turns Necrotic reaches 10% of the enemy's Ailment \
+                             poison on the enemy (Necrotic too) comes to 10% of its Ailment \
                              Threshold (Path of Building's, for the Configuration's enemy). \
-                             Off: every Bite that turns poison lures it",
+                             Off: every Bite on a Poisoned enemy lures it",
                         )
                         .changed()
                 {
@@ -1034,7 +1034,7 @@ pub fn contents(ui: &mut Ui, r: &mut RotationWindow, height: f32) {
                     .on_hover_text(
                         "Virulent Burst on the melee attacks after an Ambushing Viper Strike \
                          (3, 4 from gem level 10, 5 from 20), Viper's Bite's serpent (two \
-                         hits) when a Bite turns enough poison Necrotic, \
+                         hits) when a Bite stabs a heavily Poisoned enemy, \
                          Impaling Blade on its strike's hits when its cooldown is up, Cloud of \
                          Vipers biting in Pestilent Volley's gas cloud on a Poisoned target",
                     )
