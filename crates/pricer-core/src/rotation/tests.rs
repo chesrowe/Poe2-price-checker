@@ -3126,3 +3126,29 @@ fn a_pack_is_set_beside_the_same_rotation_on_one_target() {
 fn one_answer() -> StepAnswer {
     one(numbers(1.0, 100.0, vec![]))
 }
+
+#[test]
+fn a_boss_needing_minutes_is_played_until_it_dies() {
+    // The boss 300 times as tough: 300 hits, 300 s, far past the usual
+    // 90 s play-out. It must still be seen dying, and the pack (boss then
+    // 4 adds, 304 s) counted whole, not from its adds' deaths alone.
+    let (rotation, played, all) = boss_with_adds(Some(300.0));
+    let k = simulate_rotation(&rotation, &played, &all)
+        .unwrap()
+        .kills
+        .unwrap();
+    assert!(close(k.tough_seconds.unwrap(), 300.0), "{k:?}");
+    assert!(close(k.pack_seconds.unwrap(), 304.0), "{k:?}");
+}
+
+#[test]
+fn a_boss_that_never_dies_clears_no_pack() {
+    // 100,000 times as tough: half an hour isn't enough. The adds never
+    // die either (the boss is struck first), and no pack is reported.
+    let (rotation, played, all) = boss_with_adds(Some(100_000.0));
+    let k = simulate_rotation(&rotation, &played, &all)
+        .unwrap()
+        .kills
+        .unwrap();
+    assert_eq!((k.tough_seconds, k.pack_seconds), (None, None), "{k:?}");
+}

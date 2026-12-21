@@ -388,6 +388,7 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
             dps_number(k.life),
             match k.pack_seconds {
                 Some(s) => format!("a pack of {} every {s:.2} s", r.pack),
+                None if k.tough_life.is_some() => "no whole pack died".into(),
                 None => "none died".into(),
             },
             match k.bursts_per_pack {

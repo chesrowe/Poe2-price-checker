@@ -1163,6 +1163,9 @@ fn outcome(ui: &mut Ui, w: &RotationWorked, empty: bool) {
         let what = match k.pack_seconds {
             Some(s) if r.pack > 1 => format!("A pack of {} dies every {s:.2} s", r.pack),
             Some(s) => format!("An enemy dies every {s:.2} s"),
+            // A tough one that never died: the others may have, but no
+            // whole pack did.
+            None if k.tough_life.is_some() && r.pack > 1 => "No whole pack dies".into(),
             None => "No enemy dies".into(),
         };
         let mut more = format!("{} life each", dps_number(k.life));
