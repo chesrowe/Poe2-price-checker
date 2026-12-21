@@ -1470,7 +1470,12 @@ Pool, PoB's default weights). Hover a listing for the change in each
 stat, PoB's own comparison lines and the item. "Sort by" orders them by
 most gain, gain for the price, cheapest, or the search's own weight;
 "Search weights..." changes what counts (any of PoB's stats, 0 to 1,
-kept as `trader_weights`; "Add a stat" has a search box), whether your
+kept as `trader_weights`; "Add a stat" has a search box; "Skill rotation
+DPS (name)" is offered when your build keeps a skill rotation: the Skill
+rotation window's picked one is played out for every mod PoB weighs and
+every listing it scores, so a search can look for what raises the damage
+of the skills you actually use in turn, which is slower than PoB's own
+stats), whether your
 item's runes and anoint are put on each listing before it's scored (PoB's
 default), corruption mods, mirrored items and the most to pay. "Highest
 level" starts at your character's level in the build (change it, or
@@ -1495,7 +1500,8 @@ own Trader's do (nothing else is sent signed in). A sign-in made before
 the Trader came can't trade: sign out and in again once. Needs Path of
 Building installed, a saved build and that sign-in. `poe2-pricer trader` does the same from the command line
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
-it finds, scored).
+it finds, scored; `--weights "RotationDPS:1"` weighs by other stats than
+the config's).
 
 ### Campaign tracker and the game's log
 

@@ -1636,6 +1636,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
 - [ ] `poe2-pricer trader --slot Helmet --search`, signed in: the live
       trade site takes the weighted search (every mod PoB weighs), and the listings' scores read like PoB's
       own Trader's for the same build and weights.
+- [ ] With a skill rotation kept for the build: "Add a stat" offers
+      "Skill rotation DPS (its name)"; with it as the only weight, "Find
+      best" on a ring weighs mods that raise the rotation (slower than
+      Full DPS), and each listing's tooltip has "+N% Skill rotation DPS".
+      Without a rotation, "Find best" says to make one in the Skill
+      rotation window. `poe2-pricer trader --slot "Ring 1" --weights
+      "RotationDPS:1"` does the same from the command line.
 - [ ] (Harness, `trader_stat_search`, `trader_required`) "Add a stat"
       and "Add a mod" take typing at once and list only what matches;
       Enter adds the first; a required mod goes with the next search.

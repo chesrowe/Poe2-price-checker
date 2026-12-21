@@ -1089,10 +1089,19 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
         _ => Vec::new(),
     };
     let label = |stat: &str| {
-        stats
-            .iter()
-            .find(|s| s.stat == stat)
-            .map_or(stat.to_owned(), |s| s.label.clone())
+        stats.iter().find(|s| s.stat == stat).map_or_else(
+            || {
+                // The rotation's stat is offered only while the build
+                // keeps a rotation; a weight kept from before still
+                // reads as words (its search then says what's missing).
+                if stat == trader::ROTATION_STAT {
+                    "Skill rotation DPS".to_owned()
+                } else {
+                    stat.to_owned()
+                }
+            },
+            |s| s.label.clone(),
+        )
     };
     ui.label(
         RichText::new(
@@ -1105,7 +1114,14 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
         .num_columns(3)
         .show(ui, |ui| {
             for (i, w) in t.weights.iter_mut().enumerate() {
-                ui.label(label(&w.stat));
+                let name = ui.label(label(&w.stat));
+                if w.stat == trader::ROTATION_STAT {
+                    name.on_hover_text(
+                        "The DPS of the build's skill rotation (the Skill rotation window's), \
+                         played out for every mod PoB weighs and every listing it scores. \
+                         Slower than PoB's own stats: one calculation per step.",
+                    );
+                }
                 ui.add(egui::Slider::new(&mut w.weight, 0.01..=1.0).fixed_decimals(2));
                 if t_remove_button(ui) {
                     remove = Some(i);

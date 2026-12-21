@@ -584,29 +584,35 @@ impl Calc {
     }
 
     /// PoB's weighted search for `slot` ("Find best"): each mod the slot can
-    /// roll weighted by what PoB says it adds, one at a time.
+    /// roll weighted by what PoB says it adds, one at a time. With the
+    /// skill rotation's DPS in the weights, `rotation` is the build's
+    /// rotation it is played out from (see [`Calc::trader_rotation`]).
     pub fn trade_query(
         &mut self,
         slot: &str,
         options: &SearchOptions,
         main: Option<SkillAt>,
+        rotation: Option<&pricer_core::rotation::Rotation>,
     ) -> Result<Value> {
         let mut request = options.query_request(slot);
         if let Some(at) = main {
             request["main"] = json!(at);
         }
-        let v = self.ask(request, QUERY_TIMEOUT)?;
+        let rotating = self.trader_rotation(&mut request, options, rotation, main)?;
+        let v = self.ask_rotating(request, QUERY_TIMEOUT, rotating)?;
         let query = v.get("query").cloned().context("PoB made no search")?;
         Ok(query)
     }
 
-    /// PoB's score for each listing (its item text) in `slot`, in order.
+    /// PoB's score for each listing (its item text) in `slot`, in order;
+    /// `rotation` as for [`Calc::trade_query`].
     pub fn trade_score(
         &mut self,
         slot: &str,
         items: &[String],
         options: &SearchOptions,
         main: Option<SkillAt>,
+        rotation: Option<&pricer_core::rotation::Rotation>,
     ) -> Result<Vec<Score>> {
         let mut request = json!({
             "op": "trade_score",
@@ -618,10 +624,106 @@ impl Calc {
         if let Some(at) = main {
             request["main"] = json!(at);
         }
-        let v = self.ask(request, SCORE_TIMEOUT)?;
+        let rotating = self.trader_rotation(&mut request, options, rotation, main)?;
+        let v = self.ask_rotating(request, SCORE_TIMEOUT, rotating)?;
         let scores: Vec<Score> =
             serde_json::from_value(v["scores"].clone()).context("PoB's scores")?;
         Ok(scores)
+    }
+
+    /// For a Trader op whose weights count the skill rotation's DPS: the
+    /// rotation settled once on the build as it is (each step's settings,
+    /// as the optimizer's rotation goal does), its steps put in `request`
+    /// for driver.lua, and what [`Calc::ask_rotating`] needs to play out
+    /// each calculation PoB asks about. None when the weights don't count
+    /// it. Refused when they do and there is no rotation to play, or it
+    /// can't be worked out: a search weighted by a rotation that isn't
+    /// there would be weighted by nothing, and look like PoB's own.
+    fn trader_rotation(
+        &mut self,
+        request: &mut Value,
+        options: &SearchOptions,
+        rotation: Option<&pricer_core::rotation::Rotation>,
+        main: Option<SkillAt>,
+    ) -> Result<Option<Rotating>> {
+        if !options.wants_rotation() {
+            return Ok(None);
+        }
+        let Some(rotation) = rotation else {
+            bail!(
+                "no skill rotation is kept for this build: make one in the Skill rotation window, \
+                 or take \"Skill rotation DPS\" out of the search weights"
+            );
+        };
+        if rotation.steps.is_empty() {
+            bail!(
+                "the rotation \"{}\" has no steps: add some in the Skill rotation window",
+                rotation.shown_name()
+            );
+        }
+        let build = self.build.clone().context("no build loaded")?;
+        let (worked, steps) = self.settle_rotation(&build, rotation, main, None)?;
+        if let Some(problem) = worked.problem {
+            bail!("the skill rotation: {problem}");
+        }
+        request["rotation_steps"] = json!(steps);
+        Ok(Some((
+            rotation.clone(),
+            rotation.played_with(&build),
+            steps,
+        )))
+    }
+
+    /// Asks the helper, answering each rotation's numbers it sends back
+    /// on the way (driver.lua's make_rotation_dps waits on its stdin for
+    /// the rotation's DPS, so exactly one line must go back for each,
+    /// 0 when they can't be played out) until its real answer comes.
+    ///
+    /// The first numbers asked for are the build's own (driver.lua works
+    /// the base out before any try). If those can't be played out, or
+    /// deal nothing, every try's gain would be measured against nothing:
+    /// the answer is refused with the reason, rather than shown as a
+    /// search or scores that mean nothing.
+    fn ask_rotating(
+        &mut self,
+        request: Value,
+        timeout: Duration,
+        rotating: Option<Rotating>,
+    ) -> Result<Value> {
+        let mut line = request.to_string();
+        line.push('\n');
+        self.stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| self.stdin.flush())
+            .context("the helper isn't listening")?;
+        let mut base: Option<Result<f64, String>> = None;
+        let v = loop {
+            // Each line back is its own wait: a long search's many tries
+            // aren't held to one answer's time.
+            let v = self.answer(timeout)?;
+            if v["rotation_numbers"].as_bool() != Some(true) {
+                break v;
+            }
+            let worked = match &rotating {
+                Some((rotation, played, steps)) => {
+                    rotation_dps(rotation, played, steps, &v["steps"])
+                }
+                None => Err("no rotation was sent".to_owned()),
+            };
+            let dps = worked.clone().unwrap_or(0.0);
+            base.get_or_insert(worked);
+            let mut back = json!({ "dps": dps }).to_string();
+            back.push('\n');
+            self.stdin
+                .write_all(back.as_bytes())
+                .and_then(|()| self.stdin.flush())
+                .context("the helper isn't listening")?;
+        };
+        match base {
+            Some(Err(why)) => bail!("the skill rotation: {why}"),
+            Some(Ok(dps)) if dps <= 0.0 => bail!("the skill rotation: {NO_ROTATION_DAMAGE}"),
+            _ => Ok(v),
+        }
     }
 
     /// The passives within `depth` points of the build's tree, and what
@@ -1828,6 +1930,23 @@ fn run(
     answer.map_err(|e| format!("{e:#}"))
 }
 
+/// The build's kept skill rotation (the Skill rotation window's picked
+/// one), if it has steps: what the Trader's "Skill rotation DPS" plays out.
+/// Read afresh for each job, so a rotation changed in its window counts
+/// from the next search or scoring on.
+fn kept_rotation(job: &Job) -> Option<pricer_core::rotation::Rotation> {
+    kept_rotation_of(job.cache_dir(), &job.build)
+}
+
+/// [`kept_rotation`] for a build file and the app's cache (the `trader`
+/// command's, which has no job).
+pub fn kept_rotation_of(cache_dir: &Path, build: &Path) -> Option<pricer_core::rotation::Rotation> {
+    let mut kept = crate::rotation::read_kept(&crate::rotation::store(cache_dir));
+    kept.builds
+        .remove(&crate::rotation::build_key(build))
+        .filter(|r| !r.steps.is_empty())
+}
+
 /// Does a Trader job, as [`run`] does a panel's.
 fn run_trader(
     calc: &mut Option<Calc>,
@@ -1842,17 +1961,36 @@ fn run_trader(
     };
     let main = build.skill_named(&job.skill);
     let answer = match ask {
-        TraderAsk::Info => c.trader(main).map(TraderAnswer::Info),
+        TraderAsk::Info => c.trader(main).map(|mut info| {
+            // "Skill rotation DPS" offered beside PoB's stats when the
+            // build keeps a rotation with steps (the Skill rotation
+            // window's picked one, named: a build can keep several).
+            if let Some(r) = kept_rotation(job) {
+                info.stats
+                    .push(pricer_core::trader::rotation_choice(&r.shown_name()));
+            }
+            TraderAnswer::Info(info)
+        }),
         TraderAsk::Query { slot, options } => {
-            c.trade_query(slot, options, main).map(TraderAnswer::Query)
+            let rotation = options
+                .wants_rotation()
+                .then(|| kept_rotation(job))
+                .flatten();
+            c.trade_query(slot, options, main, rotation.as_ref())
+                .map(TraderAnswer::Query)
         }
         TraderAsk::Score {
             slot,
             items,
             options,
-        } => c
-            .trade_score(slot, items, options, main)
-            .map(TraderAnswer::Scores),
+        } => {
+            let rotation = options
+                .wants_rotation()
+                .then(|| kept_rotation(job))
+                .flatten();
+            c.trade_score(slot, items, options, main, rotation.as_ref())
+                .map(TraderAnswer::Scores)
+        }
         TraderAsk::Passives {
             depth,
             rotation,
@@ -2028,6 +2166,14 @@ pub enum OptimizeEvent {
 /// The rotation's DPS from PoB's numbers for each step (`answers`, the
 /// helper's for `steps`): the whole pack's when the rotation has one.
 /// Nothing (0) when they don't read or the rotation can't be played out.
+/// A rotation being played out for the helper's calculations: the
+/// rotation, how it is played on the build, and its settled steps.
+type Rotating = (
+    pricer_core::rotation::Rotation,
+    pricer_core::rotation::Played,
+    Vec<pricer_core::rotation::StepAsk>,
+);
+
 fn rotation_dps(
     rotation: &pricer_core::rotation::Rotation,
     played: &pricer_core::rotation::Played,
@@ -6567,6 +6713,127 @@ mod tests {
                 .iter()
                 .any(|s| s.name == PLAGUE_BURST && s.pack_dps > 0.0)
         );
+    }
+
+    /// The Trader by the skill rotation's DPS (Ches, 2026-12-21: "give you
+    /// the option to search by skill rotation dps"): with "RotationDPS" in
+    /// the weights, PoB's own Trader weighs the slot's mods and scores the
+    /// listings by the rotation the app plays out for each calculation. A
+    /// ring adding attack damage raises the rotation (Viper Strike on a
+    /// dagger) and says so in its lines; a ring of life doesn't; asked
+    /// without a rotation, the search is refused with what to do.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_trades_by_the_rotations_dps() {
+        use pricer_core::rotation::{Rotation, Step};
+        use pricer_core::trader::{Augments, ROTATION_STAT, SearchOptions, StatWeight};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        calc.edit(
+            &Change::Equip {
+                slot: "Weapon 1".into(),
+                item: dagger.into(),
+            },
+            None,
+        )
+        .unwrap();
+        calc.edit(
+            &Change::AddGem {
+                group: 0,
+                name: "Viper Strike".into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+        let b = calc.config(None).unwrap().build;
+        let strike = b.skill_named("Viper Strike").expect("Viper Strike");
+        let main = Some(strike);
+        let rotation = Rotation {
+            steps: vec![Step::new("Viper Strike")],
+            ..Rotation::default()
+        };
+        let options = SearchOptions {
+            status: "securable".into(),
+            weights: vec![StatWeight {
+                stat: ROTATION_STAT.into(),
+                weight: 1.0,
+            }],
+            corrupted: false,
+            mirrored: false,
+            augments: Augments::Remove,
+            max_price: None,
+            max_price_type: None,
+            max_level: None,
+        };
+        // No rotation: refused, saying where to make one.
+        let e = calc
+            .trade_query("Ring 1", &options, main, None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Skill rotation window"), "{e}");
+        // PoB's search, weighted by the rotation.
+        let started = std::time::Instant::now();
+        let query = calc
+            .trade_query("Ring 1", &options, main, Some(&rotation))
+            .unwrap();
+        let filters = query["stats"][0]["filters"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        eprintln!(
+            "{} mods weighed in {:.1}s",
+            filters.len(),
+            started.elapsed().as_secs_f64()
+        );
+        assert_eq!(query["stats"][0]["type"], "weight", "{query}");
+        assert!(!filters.is_empty(), "{query}");
+        // The listings, scored by it.
+        let attack = "Rarity: RARE\nTest Loop\nRuby Ring\n--------\nItem Level: 80\n--------\n\
+                      Adds 10 to 20 Physical Damage to Attacks\n";
+        let life = "Rarity: RARE\nTest Band\nRuby Ring\n--------\nItem Level: 80\n--------\n\
+                    +50 to maximum Life\n";
+        let scores = calc
+            .trade_score(
+                "Ring 1",
+                &[attack.to_owned(), life.to_owned()],
+                &options,
+                main,
+                Some(&rotation),
+            )
+            .unwrap();
+        eprintln!("{scores:#?}");
+        let (a, l) = (&scores[0], &scores[1]);
+        assert!(a.error.is_none() && l.error.is_none(), "{scores:?}");
+        let gain = |s: &Score| {
+            s.details
+                .iter()
+                .find(|d| d.stat == ROTATION_STAT)
+                .map(|d| d.change)
+                .expect("the rotation's change")
+        };
+        assert!(gain(a) > 1.0, "{a:?}");
+        assert!(gain(l).abs() < 0.5, "{l:?}");
+        assert!(gain(a) > gain(l));
+        assert!(
+            a.lines
+                .iter()
+                .any(|x| x.text.contains("Skill rotation DPS") && x.good),
+            "{:?}",
+            a.lines
+        );
+        // The helper is still in step: PoB's own weights work after.
+        let plain = SearchOptions {
+            weights: pricer_core::trader::default_weights(),
+            ..options
+        };
+        calc.trade_query("Ring 1", &plain, main, None).unwrap();
     }
 
     /// Darkness for the skill rotation (the darkness patch, Ches asked

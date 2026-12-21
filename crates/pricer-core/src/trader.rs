@@ -77,6 +77,28 @@ impl StatChoice {
     }
 }
 
+/// The Trader's own stat beside PoB's power stats: the DPS of the build's
+/// skill rotation (the Skill rotation window's picked one), played out by
+/// the app for every calculation PoB's Trader makes (Ches, 2026-12-21:
+/// search "by skill rotation dps"). A build whose damage comes from
+/// several skills used in turn isn't served by PoB's Full DPS, which adds
+/// each skill up as if all were used at once; the rotation is what the
+/// app already plays out for the optimizer and Next passives, so the
+/// same number weighs a search's mods and scores its listings.
+///
+/// It goes in the weights by this id (kept in `trader_weights` like any
+/// other), and driver.lua's Trader ops put it in each of PoB's outputs.
+pub const ROTATION_STAT: &str = "RotationDPS";
+
+/// The rotation's stat as the "Add a stat" list offers it, naming the
+/// rotation used (a build can keep several: mapping, bossing).
+pub fn rotation_choice(name: &str) -> StatChoice {
+    StatChoice {
+        stat: ROTATION_STAT.to_owned(),
+        label: format!("Skill rotation DPS ({name})"),
+    }
+}
+
 /// A stat and how much it counts in a search and in the scores.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StatWeight {
@@ -188,6 +210,15 @@ pub struct SearchOptions {
 }
 
 impl SearchOptions {
+    /// Whether the weights count the skill rotation's DPS: the search and
+    /// the scores then need the build's rotation (and take longer: every
+    /// calculation plays it out, one PoB pass per step).
+    pub fn wants_rotation(&self) -> bool {
+        self.weights
+            .iter()
+            .any(|w| w.stat == ROTATION_STAT && w.weight > 0.0)
+    }
+
     /// The helper's request for the slot's search.
     pub fn query_request(&self, slot: &str) -> Value {
         let mut v = json!({
@@ -933,6 +964,35 @@ mod tests {
         assert!(text.contains("Charm Slots: 2\nArmour: 120\n"));
         assert!(text.contains("Sockets: S S\n"));
         assert!(text.ends_with("Implicits: 0\nMirrored"));
+    }
+
+    #[test]
+    fn the_rotation_stat_is_kept_like_any_weight_and_asks_for_the_rotation() {
+        let weights = parse_weights("RotationDPS:1, TotalEHP:0.3");
+        assert_eq!(weights[0].stat, ROTATION_STAT);
+        assert_eq!(weights_text(&weights), "RotationDPS:1, TotalEHP:0.3");
+        let mut options = SearchOptions {
+            status: "securable".into(),
+            weights,
+            corrupted: true,
+            mirrored: false,
+            augments: Augments::CopyCurrent,
+            max_price: None,
+            max_price_type: None,
+            max_level: None,
+        };
+        assert!(options.wants_rotation());
+        // It goes to the helper as it is: driver.lua knows the id.
+        assert_eq!(
+            options.query_request("Helmet")["weights"][0]["stat"],
+            ROTATION_STAT
+        );
+        options.weights = default_weights();
+        assert!(!options.wants_rotation());
+        let choice = rotation_choice("Bossing");
+        assert_eq!(choice.label, "Skill rotation DPS (Bossing)");
+        // The "Add a stat" search finds it by its words.
+        assert!(choice.matches("rotation"));
     }
 
     #[test]

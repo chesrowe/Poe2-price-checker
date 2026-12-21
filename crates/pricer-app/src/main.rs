@@ -358,6 +358,12 @@ enum Command {
         /// The trade site's listing status (default: the config's).
         #[arg(long, value_parser = ["securable", "available", "online", "any"])]
         status: Option<String>,
+        /// The stats to weigh, as `trader_weights` takes them
+        /// (`RotationDPS:1, TotalEHP:0.3`; RotationDPS is the build's
+        /// kept skill rotation's DPS); default: the config's. Lets a run
+        /// try weights without changing the config the overlay uses.
+        #[arg(long)]
+        weights: Option<String>,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -1266,6 +1272,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             search,
             listings,
             status,
+            weights,
             json,
         }) => {
             let config = load_config(&config_path)?.config;
@@ -1277,6 +1284,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 search,
                 listings,
                 status,
+                weights,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)
