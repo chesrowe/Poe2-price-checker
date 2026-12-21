@@ -3411,6 +3411,10 @@ local PASSIVE_KINDS = { Normal = true, Notable = true, Keystone = true }
 local passives_of
 -- The skill rotation's scorer for CALCULATOR tries (defined before ops.optimize).
 local make_rotation_dps
+-- A normal monster's life at the build's enemy level (defined with
+-- ops.rotation, which make_rotation_dps comes before: a local declared
+-- after it would be a global nil inside it).
+local normal_monster_life
 
 -- "Have you Crit Recently?" for a list ranked by PoB's own numbers (Next
 -- passives). PoB has no play-out of it: it's a Configuration tick, off
@@ -3993,6 +3997,14 @@ make_rotation_dps = function(b, rot_steps)
 						and skill.activeEffect.grantedEffect.name
 					if grp and name == rot_expect[i] then
 						variants[v] = rotation_numbers_of(env, env.player.output)
+						-- The enemies' life when the rotation's enemies die
+						-- and it gives none (rotation.rs Rotation::kills), as
+						-- ops.rotation sends it. Without it the play-out was
+						-- refused and every try scored 0: Next passives said
+						-- "the rotation deals no damage" for Ches's mapping
+						-- rotation (2026-12-21), and the optimizer's rotation
+						-- goal found nothing better for it.
+						variants[v].enemy_life = normal_monster_life(b)
 					else
 						variants[v] = { name = "(gone)", use_time = 0, hit = 0,
 							ailments = setmetatable({}, { __jsontype = "array" }) }
@@ -8015,7 +8027,7 @@ end
 -- rotation's enemies have this life when they die and no life is given
 -- (rotation.rs Rotation::kills), and Plague Burst is worked out at 20%
 -- of it.
-local function normal_monster_life(b)
+normal_monster_life = function(b)
 	local d = b.data or data
 	local level = b.configTab.enemyLevel
 		or math.min((d.misc and d.misc.MaxEnemyLevel) or 100, b.characterLevel or 1)

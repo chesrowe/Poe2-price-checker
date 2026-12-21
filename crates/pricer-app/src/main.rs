@@ -384,6 +384,11 @@ enum Command {
         /// List small passives too.
         #[arg(long)]
         small: bool,
+        /// With `--by rotation`: which of the build's kept skill rotations,
+        /// by name (default: the config's passives_rotation, else the one
+        /// picked in the Skill rotation window).
+        #[arg(long)]
+        rotation: Option<String>,
         /// The skill PoB's numbers are for (default: the config's
         /// pob_skill, else the build's own main skill).
         #[arg(long)]
@@ -1271,6 +1276,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             depth,
             by,
             small,
+            rotation,
             skill,
             top,
             json,
@@ -1282,7 +1288,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let by = pricer_core::passives::RankBy::parse(
                 by.as_deref().unwrap_or(&config.passives_rank),
             );
+            let rotation = rotation.unwrap_or_else(|| config.passives_rotation.clone());
             passives::run(passives::Request {
+                rotation: Some(rotation).filter(|r| !r.trim().is_empty()),
                 config,
                 cache_dir: paths.cache_dir.clone(),
                 file,

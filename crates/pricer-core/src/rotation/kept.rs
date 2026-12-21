@@ -41,6 +41,27 @@ impl Kept {
         out
     }
 
+    /// The build's rotation named `name`, else its picked one (`name`
+    /// none, or one the build no longer has: renamed or removed in the
+    /// Skill rotation window since it was picked elsewhere). The Next
+    /// passives window asks by name (Ches, 2026-12-21: pick the rotation
+    /// beside Rank by rather than only in the Skill rotation window), and
+    /// falling back keeps it ranking by something rather than failing
+    /// over a name that went away; the answer says which one was used.
+    pub fn named(&self, key: &str, name: Option<&str>) -> Option<&Rotation> {
+        let picked = self.builds.get(key);
+        let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) else {
+            return picked;
+        };
+        if picked.is_some_and(|r| r.shown_name() == name) {
+            return picked;
+        }
+        self.others
+            .get(key)
+            .and_then(|list| list.iter().find(|r| r.shown_name() == name))
+            .or(picked)
+    }
+
     /// A name none of the build's rotations has: `base`, else `base 2`...
     pub fn fresh_name(&self, key: &str, base: &str) -> String {
         let names = self.names(key);
