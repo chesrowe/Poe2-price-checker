@@ -17,6 +17,7 @@ pub const ANOINT_RECIPES: &str = "Data/Balance/BlightCraftingRecipes.datc64";
 pub const ANOINT_RESULTS: &str = "Data/Balance/BlightCraftingResults.datc64";
 pub const EMOTIONS: &str = "Data/Balance/BlightCraftingItems.datc64";
 pub const PASSIVES: &str = "Data/Balance/PassiveSkills.datc64";
+pub const ACTIVE_SKILLS: &str = "Data/Balance/ActiveSkills.datc64";
 
 /// Every table [`read`] needs, for `GameFiles::open_for`.
 pub const ALL: &[&str] = &[
@@ -29,6 +30,7 @@ pub const ALL: &[&str] = &[
     ANOINT_RESULTS,
     EMOTIONS,
     PASSIVES,
+    ACTIVE_SKILLS,
 ];
 
 /// Reads everything `GameData` holds.
@@ -53,7 +55,11 @@ pub fn read(files: &GameFiles) -> Result<GameData, Error> {
             &dat(PASSIVES)?,
         )
     })();
+    // And skills' icons.
+    let skills = dat(ACTIVE_SKILLS).and_then(|active| skill_icons(&active));
     Ok(GameData {
+        skill_art: skills.as_ref().map(Clone::clone).unwrap_or_default(),
+        skill_art_error: skills.err().map(|e| e.to_string()),
         item_art: items,
         areas: areas(&dat(WORLD_AREAS)?)?,
         exchange: exchange(&dat(EXCHANGE)?, &dat(EXCHANGE_CATEGORIES)?, &bases)?,
@@ -248,6 +254,68 @@ pub fn pictures(bases: &Dat, visuals: &Dat) -> Result<(Vec<GemArt>, Vec<GemArt>)
         out
     };
     Ok((arts(gems, ""), arts(others, "Art/2DItems/")))
+}
+
+/// A skill every patch has, to find `ActiveSkills`' name column by: its
+/// id, and the name the game shows.
+const KNOWN_SKILL: (&str, &str) = ("viper_strike", "Viper Strike");
+/// Where skills' icons are (the skill bar's pictures).
+const SKILL_ICONS: &str = "Art/2DArt/SkillIcons/";
+
+/// Every active skill's icon, by the name the game shows it under:
+/// `ActiveSkills` (id 0; the name 8 and the icon 40 in PoE2 1.0, a `.dds`
+/// path under `Art/2DArt/SkillIcons/`). Neither column is trusted by
+/// number: the name's is the column holding "Viper Strike" on
+/// `viper_strike`'s row, the icon's the column most rows hold a skill
+/// icon's path in, so a patch that adds a column before them still reads
+/// right, and one that leaves neither is an error. Names with a
+/// placeholder in them ("Cloud of Vipers (<<support_context_attack>>)",
+/// a support's own attack) are left out; a name used by several rows
+/// keeps the first row's icon. Each name once, sorted.
+pub fn skill_icons(active: &Dat) -> Result<Vec<GemArt>, Error> {
+    let last_col = active.row_size().saturating_sub(7);
+    let known = (0..active.rows())
+        .find(|&r| active.string(r, 0).is_ok_and(|id| id == KNOWN_SKILL.0))
+        .ok_or_else(|| changed(active, "no viper_strike row"))?;
+    let name_col = (8..last_col)
+        .find(|&c| active.string(known, c).is_ok_and(|n| n == KNOWN_SKILL.1))
+        .ok_or_else(|| changed(active, "no column names Viper Strike"))?;
+    let icon_of = |r: usize, c: usize| {
+        active
+            .string(r, c)
+            .ok()
+            .filter(|s| s.starts_with(SKILL_ICONS) && s.ends_with(".dds"))
+    };
+    let (icon_col, icons) = (0..last_col)
+        .map(|c| {
+            (
+                c,
+                (0..active.rows())
+                    .filter(|&r| icon_of(r, c).is_some())
+                    .count(),
+            )
+        })
+        .max_by_key(|&(_, n)| n)
+        .unwrap_or((0, 0));
+    if icons * 2 < active.rows() {
+        return Err(changed(active, "no column of skill icons"));
+    }
+    let mut out: Vec<GemArt> = (0..active.rows())
+        .filter_map(|r| {
+            let name = active.string(r, name_col).ok()?;
+            if name.trim().is_empty() || name.contains("<<") {
+                return None;
+            }
+            Some(GemArt {
+                name,
+                art: icon_of(r, icon_col)?,
+            })
+        })
+        .collect();
+    // Stable: among rows of one name, the first row's stays first.
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out.dedup_by(|a, b| a.name == b.name);
+    Ok(out)
 }
 
 /// A Distilled Emotion every anoint is made of (the game's short names).
@@ -510,6 +578,101 @@ mod tests {
         let visuals = Dat::parse(table(&rows, &vis_var), "visuals").unwrap();
         let err = gem_art(&bases, &visuals).unwrap_err().to_string();
         assert!(err.contains("the game changed this table"), "{err}");
+    }
+
+    /// Skills' icons: the name column found by Viper Strike's row, the
+    /// icon column by the paths it holds; placeholders left out, a name
+    /// kept once (its first row's icon).
+    #[test]
+    fn skills_icons_are_found_by_the_columns_that_read_right() {
+        let mut var = Vec::new();
+        let skill = |var: &mut Vec<u8>, id: &str, name: &str, icon: &str| {
+            let mut row = put(var, id).to_vec();
+            row.extend(put(var, "a description, not a name"));
+            row.extend(put(var, name));
+            row.extend([0; 12]);
+            row.extend(put(var, icon));
+            row.extend([1; 9]);
+            row
+        };
+        let rows = vec![
+            skill(
+                &mut var,
+                "shroud",
+                "Shroud",
+                "Art/2DArt/SkillIcons/ShadowSmokeBomb.dds",
+            ),
+            skill(
+                &mut var,
+                "viper_strike",
+                "Viper Strike",
+                "Art/2DArt/SkillIcons/ShadowVirulentStrike.dds",
+            ),
+            skill(
+                &mut var,
+                "viper_strike_2",
+                "Viper Strike",
+                "Art/2DArt/SkillIcons/Other.dds",
+            ),
+            skill(
+                &mut var,
+                "cloud_attack",
+                "Cloud of Vipers (<<support_context_attack>>)",
+                "Art/2DArt/SkillIcons/iconbasicattack.dds",
+            ),
+            skill(&mut var, "no_icon", "Nothing Drawn", ""),
+        ];
+        let active = Dat::parse(table(&rows, &var), "ActiveSkills.datc64").unwrap();
+        let icons = skill_icons(&active).unwrap();
+        assert_eq!(
+            icons,
+            [
+                GemArt {
+                    name: "Shroud".into(),
+                    art: "Art/2DArt/SkillIcons/ShadowSmokeBomb.dds".into()
+                },
+                GemArt {
+                    name: "Viper Strike".into(),
+                    art: "Art/2DArt/SkillIcons/ShadowVirulentStrike.dds".into()
+                },
+            ]
+        );
+
+        // No Viper Strike: the read says the table changed.
+        let rows = vec![skill(
+            &mut var,
+            "shroud",
+            "Shroud",
+            "Art/2DArt/SkillIcons/A.dds",
+        )];
+        let active = Dat::parse(table(&rows, &var), "ActiveSkills.datc64").unwrap();
+        let err = skill_icons(&active).unwrap_err().to_string();
+        assert!(err.contains("the game changed this table"), "{err}");
+    }
+
+    /// Read from the game's own table, when one is at hand
+    /// (`POE2_ACTIVE_SKILLS=<ActiveSkills.datc64>`): Ches's build's skills
+    /// get their skill-bar icons.
+    #[test]
+    #[ignore]
+    fn the_games_skills_have_icons() {
+        let path = std::env::var("POE2_ACTIVE_SKILLS").expect("POE2_ACTIVE_SKILLS");
+        let active = Dat::parse(std::fs::read(path).unwrap(), "ActiveSkills.datc64").unwrap();
+        let icons = skill_icons(&active).unwrap();
+        let of = |n: &str| icons.iter().find(|g| g.name == n).map(|g| g.art.as_str());
+        assert_eq!(
+            of("Viper Strike"),
+            Some("Art/2DArt/SkillIcons/ShadowVirulentStrike.dds")
+        );
+        assert_eq!(
+            of("Bloodstalker"),
+            Some("Art/2DArt/SkillIcons/AssassinBloodstalkerSkill.dds")
+        );
+        assert_eq!(
+            of("Shroud"),
+            Some("Art/2DArt/SkillIcons/ShadowSmokeBomb.dds")
+        );
+        println!("{} skills with icons", icons.len());
     }
 
     /// A list field: the offset its row references will have in `var`.

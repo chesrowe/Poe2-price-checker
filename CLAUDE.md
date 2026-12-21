@@ -114,6 +114,8 @@ crates/
     market.rs                          Market at a glance: tabs, boards, key rates
     alerts.rs                          price-move alerts on favourites
     links.rs                           poe2db and wiki links
+    debuffs.rs                         enemy debuffs and the game's symbol for each (drawn
+                                       beside the words); skills' icons are items::skill_art
     live.rs                            the live-search socket's messages
     waystone.rs                        the waystone check: mods to avoid / want
     versus.rs                          each listing's rolls against the item's
@@ -211,7 +213,10 @@ crates/
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window (gems.rs: its support gems; gem_icons.rs: gems'
-                                       pictures, from the game's tables); items.rs: the Items window; tree.rs:
+                                       pictures, from the game's tables, and every skill's icon
+                                       and enemy debuff's symbol wherever one is named:
+                                       skill_label, debuff_label, Search::skill_row); items.rs:
+                                       the Items window; tree.rs:
                                        the passive tree window (a painted canvas); build.rs:
                                        the Build window (notes, build code, share);
                                        optimizer.rs: the build optimizer (its search on

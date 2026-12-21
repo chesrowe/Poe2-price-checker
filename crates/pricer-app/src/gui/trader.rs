@@ -806,7 +806,9 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
         Some(Ok(info)) => {
             let skill = info.build.main_name().unwrap_or("the build's main skill");
             let whose = if info.build.minion { "'s minion" } else { "" };
-            ui.label(
+            super::gem_icons::skill_label(
+                ui,
+                skill,
                 RichText::new(format!(
                     "The best upgrade for each slot, by Path of Building's numbers for {skill}{whose}."
                 ))

@@ -1,0 +1,27 @@
+{
+  "about": "Skills' icons and enemy debuffs' symbols wherever they're mentioned (Ches, 2026-12-21): in the Skill rotation window on the fixture build, a step's skill is drawn with its skill-bar icon from the game's ActiveSkills table (Art/2DArt/SkillIcons/), the step's 'enemy Poisoned' choice with Poisoned's symbol, and a condition a step leaves (enemy Hindered) with Hindered's; each asked of the worker, extracted into the cache, then shown.",
+  "needs": ["pob", "game"],
+  "steps": [
+    "rotation",
+    {"wait": "ready"},
+    {"expect_state": {"path": "/rotation/skills/0", "equals": "Fragmentation Rounds"}},
+    {"click": "Add a step..."},
+    {"wait_for": "High Velocity Rounds"},
+    {"expect_state": {"path": "/gem_icons/asked", "contains": "Art/2DArt/SkillIcons/"}},
+    {"click": {"label": "High Velocity Rounds", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/rotation/steps/0", "equals": "High Velocity Rounds"}},
+    {"expect_state": {"path": "/gem_icons/asked", "contains": "Art/2DArt/SkillIcons/iconpoisoned.dds"}},
+    {"click": {"label": "leaves...", "nth": 0}},
+    {"wait_for": "enemy Hindered (slowed)"},
+    {"click": {"label": "enemy Hindered (slowed)", "exact": true}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/gem_icons/asked", "contains": "CrippleDebuff.dds"}},
+    {"wait_ms": 4000},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/gem_icons/shown", "contains": "Art/2DArt/SkillIcons/"}},
+    {"expect_state": {"path": "/gem_icons/shown", "contains": "CrippleDebuff.dds"}},
+    {"expect_state": {"path": "/gem_icons/shown", "contains": "iconpoisoned.dds"}},
+    {"shot": "skill-debuff-icons.png"}
+  ]
+}

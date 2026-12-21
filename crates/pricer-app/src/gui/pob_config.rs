@@ -264,7 +264,16 @@ fn option_row(ui: &mut Ui, o: &ConfigOption) -> Option<Option<Value>> {
     } else {
         ui.visuals().text_color()
     };
-    let mut label = ui.label(RichText::new(&o.label).color(colour));
+    // An option about the enemy ("Is the enemy Poisoned?": PoB's var says
+    // so, `conditionEnemyPoisoned`) gets the debuff's symbol before it
+    // (Ches: debuffs put on enemies are drawn with their symbol). One
+    // about you ("Are you Shocked?") doesn't: that's no enemy's debuff.
+    let text = RichText::new(&o.label).color(colour);
+    let mut label = if o.var.to_lowercase().contains("enemy") {
+        super::gem_icons::debuff_label(ui, text, egui::TextStyle::Body)
+    } else {
+        ui.label(text)
+    };
     if let Some(tip) = &o.tooltip {
         label = label.on_hover_text(tip);
     }
