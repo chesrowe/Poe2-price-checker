@@ -177,6 +177,7 @@ crates/
     loot_filter.rs                     the loot filter written to the game's folder; `loot-filter`
     exceptional_scan.rs                exceptional bases' prices: MrW's or our own slow weekly
                                        scan (one search a minute), which to use, when to sweep
+    clip_watch.rs                      which clipboard changes are the app's own (not priced)
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
     game_data.rs                       the game's tables -> cache game/data.json, applied

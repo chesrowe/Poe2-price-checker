@@ -38,6 +38,7 @@ use pricer_core::loot_filter::{Settings, utc_text};
 
 use super::look;
 use super::panel::{BAD, MUTED, PRICE};
+use crate::clip_watch::ClipWatch;
 use crate::loot_filter::{self as lf, Written};
 
 pub const WINDOW_TITLE: &str = "Loot filter";
@@ -120,6 +121,9 @@ pub struct LootFilter {
     adding: Vec<String>,
     /// The in-game reload (see the module's comment).
     reload: Arc<Mutex<ReloadState>>,
+    /// Told when the reload writes the clipboard, so the item it puts back
+    /// isn't priced as a new copy.
+    clip: Arc<ClipWatch>,
     /// Whether the game may be sent the reload: never on a harness or
     /// preview run, which must send the game nothing.
     may_reload: bool,
@@ -139,7 +143,12 @@ pub struct LootFilter {
 impl LootFilter {
     /// `config_file`: the config's path (the settings sit beside it).
     /// `scripted`: a harness or preview run.
-    pub fn new(config_file: &std::path::Path, may_save: bool, scripted: bool) -> Self {
+    pub fn new(
+        config_file: &std::path::Path,
+        may_save: bool,
+        scripted: bool,
+        clip: Arc<ClipWatch>,
+    ) -> Self {
         let settings_file = lf::settings_path(config_file);
         let settings = lf::load_settings(&settings_file);
         let may_write = !scripted || std::env::var_os(lf::DIR_VAR).is_some_and(|v| !v.is_empty());
@@ -154,6 +163,7 @@ impl LootFilter {
             write_at: None,
             adding: Vec::new(),
             reload: Arc::default(),
+            clip,
             may_reload: !scripted,
             following: false,
             scan: Arc::default(),
@@ -240,10 +250,11 @@ impl LootFilter {
             && !std::mem::replace(&mut self.following, true)
         {
             let reload = Arc::clone(&self.reload);
+            let clip = Arc::clone(&self.clip);
             let ctx = ctx.clone();
             if let Err(e) = std::thread::Builder::new()
                 .name("loot filter reload".into())
-                .spawn(move || follow_log(&reload, &ctx))
+                .spawn(move || follow_log(&reload, &clip, &ctx))
             {
                 tracing::warn!(error = %e, "the loot filter's reload didn't start");
             }
@@ -457,7 +468,7 @@ impl LootFilter {
 /// [`LOG_POLL`] and types the reload after a loading screen when one is
 /// due. Only the new lines are read (from the end of the file as it was
 /// at start), and nothing of them is kept.
-fn follow_log(state: &Mutex<ReloadState>, ctx: &egui::Context) {
+fn follow_log(state: &Mutex<ReloadState>, clip: &ClipWatch, ctx: &egui::Context) {
     let mut path: Option<PathBuf> = None;
     let mut offset = 0u64;
     loop {
@@ -491,7 +502,7 @@ fn follow_log(state: &Mutex<ReloadState>, ctx: &egui::Context) {
                 continue;
             }
             std::thread::sleep(RELOAD_SETTLE);
-            let sent = super::capture::send_chat_line(&follow.window_title, reload::COMMAND)
+            let sent = super::capture::send_chat_line(&follow.window_title, reload::COMMAND, clip)
                 .map_err(|e| e.to_string());
             match &sent {
                 Ok(()) => tracing::info!("the game was told to reload the loot filter"),
