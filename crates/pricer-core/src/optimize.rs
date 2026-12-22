@@ -610,20 +610,30 @@ impl UniquePrices {
         let Some(from) = currency else {
             return Some(amount);
         };
-        if from == self.currency {
+        self.convert(amount, from, &self.currency)
+    }
+
+    /// `amount` of `from` as `to`, by these prices' rates. The optimizer
+    /// window keeps its budgets in the currency the user picked for them
+    /// (Ches, 2026-12-19: not only exalted), which needn't be the prices'
+    /// own, so it converts both ways: a budget to the prices' currency
+    /// for the search, and the budgets to a newly picked currency so
+    /// "50 ex" stays worth 50 ex. `None` when nothing converts it: better
+    /// no budget than a wrong one.
+    pub fn convert(&self, amount: f64, from: &str, to: &str) -> Option<f64> {
+        if from == to {
             return Some(amount);
         }
         // Conversion lives in Rates (CLAUDE.md: one source of truth).
         if let Some(r) = &self.rates {
-            return Some(
-                r.from_primary(r.to_primary(amount, from)?, &self.currency)?
-                    .amount,
-            );
+            return Some(r.from_primary(r.to_primary(amount, from)?, to)?.amount);
         }
         // A price file has no rates, only how many of its currency a
-        // divine is worth.
+        // divine is worth: divines and its own currency convert, nothing
+        // else does.
         match self.per_divine {
-            Some(d) if d > 0.0 && from == BIG_CURRENCY => Some(amount * d),
+            Some(d) if d > 0.0 && from == BIG_CURRENCY && to == self.currency => Some(amount * d),
+            Some(d) if d > 0.0 && from == self.currency && to == BIG_CURRENCY => Some(amount / d),
             _ => None,
         }
     }
@@ -1571,6 +1581,36 @@ mod tests {
         };
         assert!(close(file.budget_from(0.5, Some("divine")), 200.0));
         assert_eq!(file.budget_from(5.0, Some("chaos")), None);
+    }
+
+    /// Ches (2026-12-19): budgets can be set in any currency, not only
+    /// exalted, so the window converts between two currencies neither of
+    /// which need be the prices' own (exalted budgets, divine prices).
+    #[test]
+    fn a_budget_converts_between_any_two_currencies() {
+        let rates: crate::ninja::ExchangeOverview = serde_json::from_str(
+            r#"{"core": {"primary": "divine", "secondary": "exalted", "items": [],
+                         "rates": {"exalted": 400, "chaos": 20}},
+                "lines": [], "items": []}"#,
+        )
+        .unwrap();
+        let rates = Rates::from_overview(&rates).unwrap();
+        let p = UniquePrices::from_overviews(&[], Some(&rates), "exalted");
+        let close = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 1e-9);
+        // 2 divines are 40 chaos, and 40 chaos are 800 exalted.
+        assert!(close(p.convert(2.0, "divine", "chaos"), 40.0));
+        assert!(close(p.convert(40.0, "chaos", "exalted"), 800.0));
+        assert!(close(p.convert(3.0, "chaos", "chaos"), 3.0));
+        assert_eq!(p.convert(1.0, "mirror", "divine"), None);
+        // A price file converts its own currency and divines, both ways.
+        let file = UniquePrices {
+            currency: "exalted".into(),
+            per_divine: Some(400.0),
+            ..UniquePrices::default()
+        };
+        assert!(close(file.convert(200.0, "exalted", "divine"), 0.5));
+        assert!(close(file.convert(0.5, "divine", "exalted"), 200.0));
+        assert_eq!(file.convert(1.0, "chaos", "divine"), None);
     }
 
     #[test]
