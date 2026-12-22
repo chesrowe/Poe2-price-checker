@@ -152,6 +152,11 @@ pub struct Config {
     /// `damage`, `defence` or one of Path of Building's stats
     /// (`PoisonDPS`); picked there.
     pub passives_rank: String,
+    /// Which of the build's skill rotations Next passives ranks by (and
+    /// the tree's Power colours by), by name, when ranked by the rotation;
+    /// empty, or a name the build doesn't have, = the one picked in the
+    /// Skill rotation window. Picked there, beside Rank by.
+    pub passives_rotation: String,
     /// What the build optimizer's Support gems tab ranks by: `damage`, `both`, `defence`
     /// or one of Path of Building's stats; empty = damage. Picked there.
     pub gems_rank: String,
@@ -286,6 +291,7 @@ impl Default for Config {
             loot_filter_hotkey: String::new(),
             settings_hotkey: String::new(),
             passives_rank: String::new(),
+            passives_rotation: String::new(),
             gems_rank: String::new(),
             campaign_hide_done: false,
             trader_weights: "FullDPS:1, TotalEHP:0.5".into(),
@@ -554,6 +560,10 @@ const KEYS: &[(&str, &str)] = &[
     (
         "passives_rank",
         "what Next passives (beside the tree) ranks by (pick it there); empty = both",
+    ),
+    (
+        "passives_rotation",
+        "the skill rotation Next passives ranks by, by name (pick it there); empty = the Skill rotation window's",
     ),
     (
         "gems_rank",
@@ -1015,6 +1025,7 @@ mod tests {
             loot_filter_hotkey: "F10".into(),
             settings_hotkey: "Ctrl+Shift+S".into(),
             passives_rank: "PoisonDPS".into(),
+            passives_rotation: "Bossing".into(),
             gems_rank: "BleedDPS".into(),
             campaign_hide_done: true,
             trader_weights: "Life:1".into(),

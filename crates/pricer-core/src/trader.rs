@@ -40,6 +40,21 @@ pub struct TraderInfo {
     /// starts at it).
     #[serde(default)]
     pub level: Option<u32>,
+    /// How many weapon sets the build has (2; PoB 0.27's third comes with
+    /// a passive): the Trader's "Weapon set" picker offers them.
+    #[serde(default)]
+    pub weapon_sets: Option<u8>,
+    /// The weapon set PoB's numbers (and the weapon slots listed) are for.
+    #[serde(default)]
+    pub weapon_set: Option<u8>,
+    /// The weapon set the build has in use (PoB's Items tab's I / II).
+    #[serde(default)]
+    pub weapon_set_in_use: Option<u8>,
+    /// The build's kept skill rotations (the app's, not PoB's): what the
+    /// "Skill rotation DPS" weight can play out, the Skill rotation
+    /// window's picked one first.
+    #[serde(default)]
+    pub rotations: Vec<RotationChoice>,
     #[serde(flatten)]
     pub build: CalcBuild,
 }
@@ -75,6 +90,41 @@ impl StatChoice {
             .map(str::to_lowercase)
             .all(|w| label.contains(&w) || stat.contains(&w))
     }
+}
+
+/// The Trader's own stat beside PoB's power stats: the DPS of the build's
+/// skill rotation (the Skill rotation window's picked one), played out by
+/// the app for every calculation PoB's Trader makes (Ches, 2026-12-21:
+/// search "by skill rotation dps"). A build whose damage comes from
+/// several skills used in turn isn't served by PoB's Full DPS, which adds
+/// each skill up as if all were used at once; the rotation is what the
+/// app already plays out for the optimizer and Next passives, so the
+/// same number weighs a search's mods and scores its listings.
+///
+/// It goes in the weights by this id (kept in `trader_weights` like any
+/// other), and driver.lua's Trader ops put it in each of PoB's outputs.
+pub const ROTATION_STAT: &str = "RotationDPS";
+
+/// The rotation's stat as the "Add a stat" list offers it. Which of the
+/// build's rotations it plays out is picked beside it (a build can keep
+/// several: mapping, bossing), as in the Next passives window.
+pub fn rotation_choice() -> StatChoice {
+    StatChoice {
+        stat: ROTATION_STAT.to_owned(),
+        label: "Skill rotation DPS".to_owned(),
+    }
+}
+
+/// One of the build's kept rotations, as the Trader offers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RotationChoice {
+    pub name: String,
+    /// Its enemies die (the Skill rotation window's "Enemies die"): its
+    /// DPS is a clear speed, so damage past what kills a monster adds
+    /// nothing and mostly speed counts. Found on Ches's "Mapping"
+    /// rotation (2026-12-21): a ring search by it weighed only Skill
+    /// Speed. The window says so beside the pick.
+    pub kills: bool,
 }
 
 /// A stat and how much it counts in a search and in the scores.
@@ -185,9 +235,27 @@ pub struct SearchOptions {
     pub max_price_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_level: Option<u32>,
+    /// The weapon set to search and score in (none: the one the build has
+    /// in use): its weapon slots, and PoB's numbers worked out in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weapon_set: Option<u8>,
+    /// With the rotation's stat weighed: which of the build's kept
+    /// rotations, by name (none, or one it no longer has: the Skill
+    /// rotation window's picked one). Read by the app, not sent to PoB.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<String>,
 }
 
 impl SearchOptions {
+    /// Whether the weights count the skill rotation's DPS: the search and
+    /// the scores then need the build's rotation (and take longer: every
+    /// calculation plays it out, one PoB pass per step).
+    pub fn wants_rotation(&self) -> bool {
+        self.weights
+            .iter()
+            .any(|w| w.stat == ROTATION_STAT && w.weight > 0.0)
+    }
+
     /// The helper's request for the slot's search.
     pub fn query_request(&self, slot: &str) -> Value {
         let mut v = json!({
@@ -205,6 +273,9 @@ impl SearchOptions {
         }
         if let Some(l) = self.max_level {
             v["max_level"] = json!(l);
+        }
+        if let Some(w) = self.weapon_set {
+            v["weapon_set"] = json!(w);
         }
         v
     }
@@ -933,6 +1004,39 @@ mod tests {
         assert!(text.contains("Charm Slots: 2\nArmour: 120\n"));
         assert!(text.contains("Sockets: S S\n"));
         assert!(text.ends_with("Implicits: 0\nMirrored"));
+    }
+
+    #[test]
+    fn the_rotation_stat_is_kept_like_any_weight_and_asks_for_the_rotation() {
+        let weights = parse_weights("RotationDPS:1, TotalEHP:0.3");
+        assert_eq!(weights[0].stat, ROTATION_STAT);
+        assert_eq!(weights_text(&weights), "RotationDPS:1, TotalEHP:0.3");
+        let mut options = SearchOptions {
+            status: "securable".into(),
+            weights,
+            corrupted: true,
+            mirrored: false,
+            augments: Augments::CopyCurrent,
+            max_price: None,
+            max_price_type: None,
+            max_level: None,
+            weapon_set: Some(2),
+            rotation: None,
+        };
+        assert!(options.wants_rotation());
+        // The weapon set goes with it.
+        assert_eq!(options.query_request("Weapon 1 Swap")["weapon_set"], 2);
+        // It goes to the helper as it is: driver.lua knows the id.
+        assert_eq!(
+            options.query_request("Helmet")["weights"][0]["stat"],
+            ROTATION_STAT
+        );
+        options.weights = default_weights();
+        assert!(!options.wants_rotation());
+        let choice = rotation_choice();
+        assert_eq!(choice.label, "Skill rotation DPS");
+        // The "Add a stat" search finds it by its words.
+        assert!(choice.matches("rotation"));
     }
 
     #[test]

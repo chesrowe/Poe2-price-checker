@@ -1,0 +1,107 @@
+{
+  "about": "Enemies that die in the Skill rotation window (Bursting Plague counts only then): \"Enemies die\" ticked with the enemies standing in a line of 6 shows a life box (PoB's normal monster at its enemy level) and how often a pack dies; the state has the kills; unticked, they're gone.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "rotation",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Add a step..."
+    },
+    {
+      "wait_for": "High Velocity Rounds"
+    },
+    {
+      "click": {
+        "label": "High Velocity Rounds",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "The fight",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Boss alone",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "Line (6 enemies)"
+    },
+    {
+      "click": {
+        "label": "Line (6 enemies)",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/pack",
+        "equals": 6
+      }
+    },
+    {
+      "click": {
+        "label": "Enemies die",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/kills",
+        "equals": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/result_kills/life",
+        "exists": true
+      }
+    },
+    {
+      "expect_text": "each with"
+    },
+    {
+      "shot": "rotation-kills.png"
+    },
+    {
+      "click": {
+        "label": "Enemies die",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/kills",
+        "equals": false
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/result_kills",
+        "equals": null
+      }
+    }
+  ]
+}

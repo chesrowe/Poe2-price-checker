@@ -33,6 +33,23 @@ enum Layout {
 
 /// Decodes a DDS file's top mip level.
 pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
+    decode_layer(bytes, 0)
+}
+
+/// How many images a DDS file holds: 1, or a texture array's layers.
+pub fn layers(bytes: &[u8]) -> Result<u32, Error> {
+    let dds = Dds::read(bytes).map_err(|e| Error::Image(format!("not a DDS file: {e}")))?;
+    Ok(dds.get_num_array_layers())
+}
+
+/// Decodes the top mip level of image `layer` (from 0) of a DDS texture
+/// array; layer 0 of a plain DDS file is its one image.
+///
+/// Path of Building 0.27 ships its passive tree's art as texture arrays
+/// (`skills_64_64_BC1.dds.zst`: every 64x64 icon a layer of its own,
+/// each with its mips), where 0.26 had WebP sprite sheets: the tree
+/// window decodes the layers its nodes use from these.
+pub fn decode_layer(bytes: &[u8], layer: u32) -> Result<Image, Error> {
     let dds = Dds::read(bytes).map_err(|e| Error::Image(format!("not a DDS file: {e}")))?;
     let layout = layout(&dds)?;
     let (width, height) = (dds.get_width(), dds.get_height());
@@ -42,7 +59,20 @@ pub fn decode(bytes: &[u8]) -> Result<Image, Error> {
     if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
         return Err(Error::Image(format!("an image of {w}x{h} pixels")));
     }
-    let data = &dds.data;
+    // A layer's data starts with its top mip (its smaller mips follow,
+    // then the next layer's).
+    let layers = dds.get_num_array_layers();
+    if layer >= layers {
+        return Err(Error::Image(format!(
+            "no layer {layer}: the file has {layers}"
+        )));
+    }
+    let data = if layers == 1 {
+        &dds.data[..]
+    } else {
+        dds.get_data(layer)
+            .map_err(|e| Error::Image(format!("layer {layer}: {e}")))?
+    };
     let rgba = match layout {
         Layout::Rgba | Layout::Bgra | Layout::Bgrx => {
             let top = data

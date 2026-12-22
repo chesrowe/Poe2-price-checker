@@ -319,7 +319,10 @@ impl GemsInfo {
         let ehp = self.ehp_pct(o).unwrap_or(0.0);
         match by {
             RankBy::Both => dps + ehp,
-            RankBy::Damage => dps,
+            // The support gems list has its rotation numbers of its own
+            // (rotate_gems): ranked by the passives list's "Skill
+            // rotation", it goes by damage.
+            RankBy::Damage | RankBy::Rotation => dps,
             RankBy::Defence => ehp,
             RankBy::Stat(stat) => self.stat_change(o, stat),
         }
@@ -331,7 +334,7 @@ impl GemsInfo {
         let o = s.without.as_ref()?;
         let back = |before: Option<f64>, now: Option<f64>| pct(before, now);
         Some(match by {
-            RankBy::Damage => back(o.dps_after, self.build.dps).unwrap_or(0.0),
+            RankBy::Damage | RankBy::Rotation => back(o.dps_after, self.build.dps).unwrap_or(0.0),
             RankBy::Defence => back(o.ehp_after, self.build.ehp).unwrap_or(0.0),
             RankBy::Both => {
                 back(o.dps_after, self.build.dps).unwrap_or(0.0)

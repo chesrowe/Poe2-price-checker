@@ -27,6 +27,7 @@ mod loot_filter;
 mod market;
 mod menu;
 mod optimizer;
+mod pack_grid;
 mod panel;
 mod pob_config;
 mod preview;
@@ -58,6 +59,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder};
 
+use crate::clip_watch::ClipWatch;
 use crate::paths::Paths;
 pub use harness::Harness;
 use panel::{Action, Bulk, Content, Failure};
@@ -154,12 +156,9 @@ struct Shared {
     /// The game (or one of our windows) is the foreground window: the
     /// menu button shows only then.
     game_in_front: AtomicBool,
-    /// A hotkey copy is under way: the clipboard changes it makes (the
-    /// game's copy, then what was there put back) aren't the game's own.
-    capturing: AtomicBool,
-    /// The clipboard's sequence number last looked at by the clipboard
-    /// thread (or left by a hotkey copy).
-    clip_seen: AtomicU32,
+    /// Which clipboard changes are the game's (or another program's) and
+    /// which the app made itself: a hotkey copy, the filter's reload.
+    clip: Arc<ClipWatch>,
     /// The windows' hotkeys in place: each one's id and its window.
     window_keys: Mutex<Vec<(u32, menu::Entry)>>,
     /// Windows whose hotkey was pressed, for the UI to open or close.
@@ -425,9 +424,16 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         // A preview or a harness run: no tray, no hotkey, no saved session.
         let scripted = job.is_some() || harness.is_some();
+        // One watcher for everything that writes the clipboard: the hotkey's
+        // copy and the loot filter's reload both tell it.
+        let clip = Arc::new(ClipWatch::new(capture::clipboard_sequence));
         // Read before `paths` moves into the app.
-        let loot_filter =
-            loot_filter::LootFilter::new(&paths.config_file, !paths.config_read_only, scripted);
+        let loot_filter = loot_filter::LootFilter::new(
+            &paths.config_file,
+            !paths.config_read_only,
+            scripted,
+            Arc::clone(&clip),
+        );
         let stage = job
             .as_ref()
             .map(|j| j.screen)
@@ -467,8 +473,7 @@ impl App {
             config: Mutex::new(config.clone()),
             hotkey_id: AtomicU32::new(0),
             game_in_front: AtomicBool::new(false),
-            capturing: AtomicBool::new(false),
-            clip_seen: AtomicU32::new(capture::clipboard_sequence()),
+            clip: Arc::clone(&clip),
             window_keys: Mutex::new(Vec::new()),
             window_pressed: Mutex::new(Vec::new()),
         });
@@ -3740,6 +3745,11 @@ impl App {
                 c.passives_rank = rank.clone();
             });
         }
+        if let Some(name) = self.pob_tree.take_keep_rotation() {
+            self.change_config("the skill rotation Next passives ranks by", |c| {
+                c.passives_rotation = name.clone();
+            });
+        }
         for ask in self.pob_tree.take_edits() {
             if self.ask_plan(tree::TREE, ask) {
                 self.pob_tree.editing += 1;
@@ -3922,6 +3932,20 @@ impl App {
     /// window while open.
     fn show_loot_filter(&mut self, ctx: &egui::Context) {
         let config = self.config();
+        // "Gear your character can't use" follows the character being
+        // played: its class and weapons, from the build the app is on.
+        if self.loot_filter.wants_build() {
+            let build = self.pob.current(&config.pob_build);
+            // The build's file name names the character (one build per
+            // character, the app's rule): its extra weapons are its own.
+            let name = self
+                .pob
+                .path()
+                .and_then(|p| p.file_stem())
+                .map(|n| n.to_string_lossy().into_owned());
+            self.loot_filter
+                .follow_build(build.as_deref(), name.as_deref());
+        }
         self.loot_filter.tick(ctx, &config, &self.paths.cache_dir);
         // A preview or harness run shows it in the panel.
         if self.preview.is_some() || self.harness.is_some() {
@@ -4891,11 +4915,7 @@ fn spawn_clipboard_thread(shared: Arc<Shared>, worker: Arc<Worker>) {
         .spawn(move || {
             loop {
                 std::thread::sleep(CLIPBOARD_EVERY);
-                let now = capture::clipboard_sequence();
-                if shared.capturing.load(Ordering::SeqCst) {
-                    continue;
-                }
-                if shared.clip_seen.swap(now, Ordering::SeqCst) == now {
+                if !shared.clip.changed() {
                     continue;
                 }
                 let (enabled, title) = {
@@ -4976,12 +4996,11 @@ fn spawn_hotkey_thread(shared: Arc<Shared>, worker: Arc<Worker>, ctx: egui::Cont
                 }
                 let config = shared.config.lock().unwrap().clone();
                 let started = Instant::now();
-                shared.capturing.store(true, Ordering::SeqCst);
+                // What the copy does to the clipboard (the game's copy, then
+                // what was there put back) isn't a copy of the game's own.
+                let own = shared.clip.own_writes();
                 let result = capture::capture(&config.window_title, capture::main_key_vk(&config.hotkey), config.restore_clipboard);
-                // What the copy did to the clipboard is seen, before the
-                // clipboard thread may look again.
-                shared.clip_seen.store(capture::clipboard_sequence(), Ordering::SeqCst);
-                shared.capturing.store(false, Ordering::SeqCst);
+                drop(own);
                 match result {
                     Ok(captured) => {
                         let anchor = Anchor { area: win::work_area_of(captured.game) };

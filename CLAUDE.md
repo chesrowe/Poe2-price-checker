@@ -114,6 +114,8 @@ crates/
     market.rs                          Market at a glance: tabs, boards, key rates
     alerts.rs                          price-move alerts on favourites
     links.rs                           poe2db and wiki links
+    debuffs.rs                         enemy debuffs and the game's symbol for each (drawn
+                                       beside the words); skills' icons are items::skill_art
     live.rs                            the live-search socket's messages
     waystone.rs                        the waystone check: mods to avoid / want
     versus.rs                          each listing's rolls against the item's
@@ -127,8 +129,13 @@ crates/
     optimize.rs                        the build optimizer: what's asked, its answer, its numbers
     long_search.rs                     the long search's state: best ten finds, the tally of
                                        new bests, workers' cursors (resume)
-    rotation.rs                        the skill rotation: steps, PoB's numbers per step,
-                                       played out over time (cooldowns, poison limit, Necrotic)
+    rotation/                          the skill rotation: steps, PoB's numbers per step,
+                                       played out over time (play.rs: cooldowns, poison limit,
+                                       Necrotic, deaths); mechanics/: one plug-in per mechanic
+                                       (Darkness, traps, Impale, Plague Burst, Herald of Plague,
+                                       Whispers...) behind the Mechanic trait's hooks
+    pack_layout.rs                     where the enemies stand: preset layouts in metres,
+                                       who's within a radius, area modifiers on a radius
     trader.rs                          PoB's "Trade for these items": listings as PoB text,
                                        the weighted search's least weight, sort orders
     account.rs                         GGG's account API: OAuth as PoB, characters, which one
@@ -170,6 +177,7 @@ crates/
     loot_filter.rs                     the loot filter written to the game's folder; `loot-filter`
     exceptional_scan.rs                exceptional bases' prices: MrW's or our own slow weekly
                                        scan (one search a minute), which to use, when to sweep
+    clip_watch.rs                      which clipboard changes are the app's own (not priced)
     icons.rs                           currency and item icons: game files -> cache PNGs
     game_ui.rs                         the game's fonts and tooltip art -> cache `ui/`
     game_data.rs                       the game's tables -> cache game/data.json, applied
@@ -206,13 +214,17 @@ crates/
                                        (PoB's sidebar); calcs.rs: the Calcs window; pob_config.rs:
                                        the Configuration window; skills.rs: the Skills
                                        window (gems.rs: its support gems; gem_icons.rs: gems'
-                                       pictures, from the game's tables); items.rs: the Items window; tree.rs:
+                                       pictures, from the game's tables, and every skill's icon
+                                       and enemy debuff's symbol wherever one is named:
+                                       skill_label, debuff_label, Search::skill_row); items.rs:
+                                       the Items window; tree.rs:
                                        the passive tree window (a painted canvas); build.rs:
                                        the Build window (notes, build code, share);
                                        optimizer.rs: the build optimizer (its search on
                                        a helper of its own: pob_calc::OptimizeRun;
                                        optimizer_long.rs: its Long search tab);
-                                       rotation.rs: the Skill rotation window;
+                                       rotation.rs: the Skill rotation window
+                                       (pack_grid.rs: its layout picker and grid picture);
                                        dropdown.rs: long drop-down lists with a search box;
                                        menu.rs: the floating
                                        menu button and its list of windows; trader.rs:

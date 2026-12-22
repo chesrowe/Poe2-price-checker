@@ -655,11 +655,23 @@ impl UniquePrices {
     }
 }
 
+/// A number the helper may send as null: its JSON writes an infinite or
+/// NaN number (PoB's output holds math.huge for an EHP nothing gets
+/// through, NaN after a 0/0) as null. Read as 0. These numbers are only
+/// shown, and a whole answer or long-search find lost to one of them is
+/// worse: Ches's overnight run (2026-12-20) dropped finds to "invalid
+/// type: null, expected f64".
+fn null_as_zero<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    Ok(Option::<f64>::deserialize(d)?.unwrap_or(0.0))
+}
+
 /// A build's numbers, before or after.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Numbers {
     /// The goal's value (for `both`: damage and EHP against the build's,
-    /// added: 2 at the start).
+    /// added: 2 at the start). Null from the helper (not a finite number)
+    /// reads as 0.
+    #[serde(deserialize_with = "null_as_zero")]
     pub score: f64,
     #[serde(default)]
     pub dps: Option<f64>,
@@ -713,12 +725,22 @@ pub struct Move {
     pub change: Change,
     /// What it gained toward the goal (`+4.2%`); a refund loses.
     pub gain: String,
-    #[serde(default)]
+    /// The score after it (null from the helper, not a finite number,
+    /// reads as 0: it's only shown).
+    #[serde(default, deserialize_with = "null_as_zero")]
     pub score_after: f64,
     /// A unique's price, in the request's prices' currency (none: not
     /// priced, or not an item).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<f64>,
+    /// A respec's row: what it is worth in the finished plan, in percent
+    /// (the plan with it against the plan without it). The rows' own
+    /// gains add up from the tree before the respec, so a passive bought
+    /// after refunds counts from the low point they leave (Ches,
+    /// 2026-12-20: a Poison Duration path shown at +84% was worth under
+    /// 1%: a refund had dropped his serpent under its threshold).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<f64>,
     /// A passive taken because it was asked for, not for what it adds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wanted: bool,
@@ -733,6 +755,24 @@ pub struct Move {
     /// The trade site's listing of a bought rare, and its search's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listing: Option<Box<Bought>>,
+    /// An item's move: PoB's own comparison of the build with the item
+    /// and without (`+12.3% Poison DPS`, `-8% Fire Resistance`), as its
+    /// item tooltips list them. The optimizer's item tooltips show them
+    /// as what makes the new item better than the one it replaces (Ches
+    /// asked, 2026-12-19): the goal's single number doesn't say why.
+    /// Empty for other moves, and for a search from before they came.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<crate::pob::CalcLine>,
+    /// A gem's move: PoB's own tooltip for the gem put in (its name,
+    /// tags, level, what it does), each line with PoB's colour codes,
+    /// `""` between parts. Shown when the gem's row is hovered, as the
+    /// game shows a gem's text (Ches asked, 2026-12-19).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tip: Vec<String>,
+    /// A unique's move: the unique's text as PoB holds it, for its mod
+    /// lines in the tooltip (the change names the unique only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_text: Option<String>,
 }
 
 /// A listing the search picked: what the trade site said of it, and the
@@ -1341,10 +1381,14 @@ mod tests {
             gain: String::new(),
             score_after: 0.0,
             price: None,
+            net: None,
             wanted: false,
             rare: None,
             trade_ref: None,
             listing: None,
+            lines: Vec::new(),
+            tip: Vec::new(),
+            item_text: None,
         };
         let mut info = OptimizeInfo {
             moves: vec![
@@ -1770,10 +1814,14 @@ mod tests {
                 gain: "set 1 +20.0%, set 2 ±0".into(),
                 score_after: 0.0,
                 price: None,
+                net: None,
                 wanted: false,
                 rare: None,
                 trade_ref: None,
                 listing: None,
+                lines: Vec::new(),
+                tip: Vec::new(),
+                item_text: None,
             }],
             ..Default::default()
         };

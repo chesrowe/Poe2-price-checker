@@ -93,11 +93,20 @@ pub struct VariantSpec {
     pub wait: bool,
     #[serde(default)]
     pub pack: Option<u32>,
+    /// As `rotation --layout`.
+    #[serde(default)]
+    pub layout: Option<String>,
     #[serde(default)]
     pub no_triggers: bool,
     /// A number, or `"all"`.
     #[serde(default)]
     pub serpent_targets: Option<Value>,
+    /// As `rotation --kills`: a life, `"pob"` or `"off"`.
+    #[serde(default)]
+    pub kills: Option<Value>,
+    /// As `rotation --tough`: a multiple of the others' life, or `"off"`.
+    #[serde(default)]
+    pub tough: Option<Value>,
 }
 
 impl VariantSpec {
@@ -107,8 +116,19 @@ impl VariantSpec {
             filler_unpoisoned: self.filler_unpoisoned.clone(),
             wait: self.wait,
             pack: self.pack,
+            layout: self.layout.clone(),
             no_triggers: self.no_triggers,
             serpent_targets: self.serpent_targets.as_ref().map(|v| match v {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            }),
+            kills: self.kills.as_ref().map(|v| match v {
+                Value::String(s) => s.clone(),
+                Value::Bool(true) => "pob".into(),
+                Value::Bool(false) => "off".into(),
+                other => other.to_string(),
+            }),
+            tough: self.tough.as_ref().map(|v| match v {
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
             }),
@@ -138,8 +158,11 @@ pub fn parse_variant_arg(arg: &str) -> Result<VariantSpec> {
             filler_unpoisoned: None,
             wait: false,
             pack: None,
+            layout: None,
             no_triggers: false,
             serpent_targets: None,
+            kills: None,
+            tough: None,
         },
         Value::Object(mut map) => {
             map.entry("name")
@@ -207,6 +230,22 @@ pub struct RotationOut {
     pub pack_dps: Option<f64>,
     pub first_cycle_dps: Option<f64>,
     pub cycle_seconds: Option<f64>,
+    /// When the enemies die (`kills`): seconds to kill a whole pack, and
+    /// Plague Bursts a pack.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pack_seconds: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bursts_per_pack: Option<f64>,
+    /// With a tough enemy (`tough`): seconds from its pack standing to
+    /// its death.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tough_seconds: Option<f64>,
+    /// On a pack: the same rotation's DPS on its main enemy alone, and
+    /// (enemies dying) seconds to kill it alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one_target_dps: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub one_target_seconds: Option<f64>,
     /// Why there's no outcome (a step naming a skill the variant lacks...).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -338,8 +377,11 @@ pub fn run(req: Request) -> Result<ExitCode> {
         filler_unpoisoned: None,
         wait: false,
         pack: None,
+        layout: None,
         no_triggers: false,
         serpent_targets: None,
+        kills: None,
+        tough: None,
     };
     let all =
         std::iter::once((&base_spec, rotations.clone())).chain(specs.iter().zip(variant_rotations));
@@ -528,6 +570,11 @@ fn work_variant(
                     pack_dps: Some(res.pack_dps),
                     first_cycle_dps: Some(res.first_cycle_dps),
                     cycle_seconds: Some(res.cycle_seconds),
+                    pack_seconds: res.kills.as_ref().and_then(|k| k.pack_seconds),
+                    bursts_per_pack: res.kills.as_ref().and_then(|k| k.bursts_per_pack),
+                    tough_seconds: res.kills.as_ref().and_then(|k| k.tough_seconds),
+                    one_target_dps: res.one_target.as_ref().map(|o| o.dps),
+                    one_target_seconds: res.one_target.as_ref().and_then(|o| o.seconds),
                     problem: None,
                     notes: res.notes.clone(),
                 },
@@ -583,6 +630,9 @@ pub fn fill_deltas(outs: &mut [VariantOut]) {
             }
             if let (Some(b), Some(n)) = (br.pack_dps, vr.pack_dps) {
                 v.rotation_deltas.insert("pack_dps".into(), delta(b, n));
+            }
+            if let (Some(b), Some(n)) = (br.pack_seconds, vr.pack_seconds) {
+                v.rotation_deltas.insert("pack_seconds".into(), delta(b, n));
             }
         }
     }
@@ -687,6 +737,25 @@ pub fn report(c: &Compared, all: bool) -> String {
         rows.push(("rotation DPS".into(), single));
         if pack > 1 {
             rows.push((format!("rotation DPS, pack of {pack}"), packs));
+        }
+        // When the enemies die: how long a pack takes (lower is better).
+        if ok.iter().any(|v| {
+            v.rotation
+                .as_ref()
+                .is_some_and(|r| r.pack_seconds.is_some())
+        }) {
+            let secs = ok
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    cell(
+                        v.rotation.as_ref().and_then(|r| r.pack_seconds),
+                        v.rotation_deltas.get("pack_seconds"),
+                        i == 0,
+                    )
+                })
+                .collect();
+            rows.push((format!("seconds to kill a pack of {pack}"), secs));
         }
     }
     let label_w = rows

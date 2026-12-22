@@ -252,6 +252,23 @@ pub fn currency_looks(category: &str) -> (Style, Style) {
     (apex, high)
 }
 
+/// The look of a cheap currency the player chose to show: its category's
+/// colours, so it reads as that kind at a glance, but without the beam,
+/// minimap icon and sound the valuable looks have (it's shown because the
+/// player wants to see it, not because it's worth stopping for).
+pub fn shown_currency_look(category: &str) -> Style {
+    let th = category_theme(category);
+    Style {
+        font: 36,
+        text: th.text,
+        border: th.border,
+        bg: th.bg,
+        beam: "",
+        icon: "",
+        sound: "",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

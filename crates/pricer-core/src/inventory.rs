@@ -4,6 +4,7 @@
 //! worn there and what the search would wear instead,
 //! with the item's picture and its sockets' socketables.
 
+use crate::item::ModKind;
 use crate::items::{Namespace, index};
 use crate::optimize::Move;
 use crate::pob::{Change, NewItem};
@@ -101,6 +102,49 @@ pub struct Shown {
     pub art: Option<String>,
     /// Each socket's socketable ("None": empty), as PoB writes them.
     pub sockets: Vec<Socket>,
+    /// Its mod lines, as PoB's text holds them (rolled to the range PoB
+    /// was told): the tooltips set an item the search picks beside the
+    /// one it replaces, mod by mod (Ches, 2026-12-19: "I should see a
+    /// comparison of the items"). Empty when only the item's name is
+    /// known (a unique PoB adds by name) or its text isn't PoB's.
+    pub mods: Vec<ShownMod>,
+}
+
+/// One of an item's mod lines, and what kind of mod it is (an implicit,
+/// a rune's...), which the tooltip colours as the game does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShownMod {
+    pub text: String,
+    pub kind: ModKind,
+}
+
+impl ShownMod {
+    /// Whether `other` has a line of the same mod (its numbers aside):
+    /// the tooltips mark the lines only one of the two items has, as
+    /// what one gives and the other doesn't.
+    pub fn on(&self, other: &[ShownMod]) -> bool {
+        let me = template(&self.text);
+        other.iter().any(|o| template(&o.text) == me)
+    }
+}
+
+/// A mod line with its numbers taken out (`+42 to maximum Life` ->
+/// `+# to maximum Life`): two rolls of one mod match.
+pub fn template(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_number = false;
+    for c in text.chars() {
+        if c.is_ascii_digit() || (in_number && c == '.') {
+            if !in_number {
+                out.push('#');
+            }
+            in_number = true;
+        } else {
+            in_number = false;
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// A socket, and what's in it.
@@ -164,23 +208,24 @@ pub fn slots(gear: Option<&ItemsInfo>, moves: &[Move]) -> Vec<Slot> {
         })
         .collect();
     for (at, m) in moves.iter().enumerate() {
-        let (slot, new) = match &m.change {
+        let Some(new) = move_item(m) else {
+            continue;
+        };
+        let slot = match &m.change {
             Change::AddItem {
-                item,
-                slot: Some(slot),
-                ..
-            } => (slot, new_item(item)),
-            Change::Equip { slot, item } => (slot, shown_text(item)),
+                slot: Some(slot), ..
+            }
+            | Change::Equip { slot, .. } => slot,
             // An item of the build's changed (an anoint, socketables): in
             // the slot it's worn in.
-            Change::EditItem { id, item } => {
+            Change::EditItem { id, .. } => {
                 let worn_in = gear.and_then(|g| {
                     g.slots
                         .iter()
                         .find(|s| s.item.as_ref().is_some_and(|i| i.id == *id))
                 });
                 match worn_in {
-                    Some(s) => (&s.slot, shown_text(item)),
+                    Some(s) => &s.slot,
                     None => continue,
                 }
             }
@@ -192,6 +237,65 @@ pub fn slots(gear: Option<&ItemsInfo>, moves: &[Move]) -> Vec<Slot> {
         }
     }
     out
+}
+
+/// The item changes of `moves` that `slots` (as [`slots`] laid them out
+/// for the same moves) doesn't show, by their place in `moves`: a jewel
+/// (its sockets are on the tree, not in the inventory), or an item for a
+/// slot the build's inventory hasn't got. The long search's finds list
+/// these in words under their inventory (Ches, 2026-12-21, asked for the
+/// optimizer's inventory on each find), so nothing a find buys goes
+/// unseen. A move whose slot is laid out but which a later move in the
+/// same slot replaced isn't listed: the slot shows what the find ends
+/// up wearing, and the replaced item is never worn.
+pub fn not_laid_out(slots: &[Slot], moves: &[Move]) -> Vec<usize> {
+    moves
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| matches!(m.kind.as_str(), "item" | "rare" | "jewel" | "flask"))
+        .filter(|(at, m)| {
+            if slots.iter().any(|s| s.move_at == Some(*at)) {
+                return false;
+            }
+            let slot = match &m.change {
+                Change::AddItem {
+                    slot: Some(slot), ..
+                }
+                | Change::Equip { slot, .. } => Some(slot.as_str()),
+                _ => None,
+            };
+            // Replaced by a later move in a slot that's shown: not listed.
+            !slot.is_some_and(|slot| slots.iter().any(|s| s.place.slot == slot))
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// The item a change puts on (added, worn, or one of the build's
+/// rewritten), as the inventory shows it; `None` for any other change.
+/// The optimizer's change list draws its rows' item pictures from it,
+/// so a row shows the same picture as its slot above (Ches asked for
+/// pictures on the item rows, 2026-12-19), also for a change whose slot
+/// the inventory doesn't lay out.
+pub fn change_item(change: &Change) -> Option<Shown> {
+    match change {
+        Change::AddItem { item, .. } => Some(new_item(item)),
+        Change::Equip { item, .. } | Change::EditItem { item, .. } => Some(shown_text(item)),
+        _ => None,
+    }
+}
+
+/// The item a move puts on ([`change_item`]), with a unique's mods from
+/// the text PoB sent with the move (`item_text`): the change itself names
+/// the unique only.
+pub fn move_item(m: &Move) -> Option<Shown> {
+    let mut item = change_item(&m.change)?;
+    if item.mods.is_empty()
+        && let Some(text) = &m.item_text
+    {
+        item.mods = item_mods(text);
+    }
+    Some(item)
 }
 
 /// An item the search adds.
@@ -245,7 +349,32 @@ fn shown(name: &str, base: Option<&str>, rarity: Option<&str>, raw: &str) -> Sho
                 Socket { name, art }
             })
             .collect(),
+        mods: item_mods(raw),
     }
+}
+
+/// An item's mod lines from PoB's text. Only PoB's form is read: the
+/// game's copy (`Item Class:` first, `--------` between sections) would
+/// have its headers and separators read as mods by PoB's parser, and the
+/// optimizer's items all come as PoB's text anyway.
+fn item_mods(raw: &str) -> Vec<ShownMod> {
+    let raw = raw.trim_start();
+    if !raw.starts_with("Rarity: ") || raw.contains("--------") {
+        return Vec::new();
+    }
+    crate::pob::parse_item(raw, None)
+        .map(|item| {
+            item.mods
+                .into_iter()
+                .flat_map(|m| {
+                    let kind = m.kind;
+                    m.lines
+                        .into_iter()
+                        .map(move |l| ShownMod { text: l.text, kind })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// An item's picture: a unique's (or relic's) own, else its base's.
@@ -313,11 +442,33 @@ mod tests {
             gain: "+5%".into(),
             score_after: 0.0,
             price: None,
+            net: None,
             wanted: false,
             rare: None,
             trade_ref: None,
             listing: None,
+            lines: Vec::new(),
+            tip: Vec::new(),
+            item_text: None,
         }
+    }
+
+    #[test]
+    fn a_finds_items_the_inventory_doesnt_show_are_listed() {
+        // A jewel (no inventory slot), a ring later replaced by another
+        // in the same slot, and a ring that stays.
+        let mut jewel = add_unique("Grand Spectrum, Ruby", "Jewel 1");
+        jewel.kind = "jewel".into();
+        let moves = vec![
+            add_unique("Andvarius, Gold Ring", "Ring 1"),
+            jewel,
+            add_unique("Blackflame, Amethyst Ring", "Ring 1"),
+        ];
+        let slots = slots(None, &moves);
+        // Ring 1 shows the later ring; the jewel is the one left over.
+        let ring = slots.iter().find(|s| s.place.slot == "Ring 1").unwrap();
+        assert_eq!(ring.move_at, Some(2));
+        assert_eq!(not_laid_out(&slots, &moves), vec![1]);
     }
 
     #[test]
@@ -410,10 +561,14 @@ mod tests {
             gain: "+2%".into(),
             score_after: 0.0,
             price: None,
+            net: None,
             wanted: false,
             rare: None,
             trade_ref: None,
             listing: None,
+            lines: Vec::new(),
+            tip: Vec::new(),
+            item_text: None,
         };
         let s = slots(Some(&gear), &[edit(1)]);
         assert_eq!(s[0].move_at, Some(0));
@@ -461,5 +616,65 @@ mod tests {
         assert_eq!(s.base.as_deref(), Some("Vaal Mitts"));
         assert_eq!(s.rarity.as_deref(), Some("RARE"));
         assert_eq!(s.sockets.len(), 1);
+    }
+
+    #[test]
+    fn an_items_mods_come_from_pobs_text_and_match_by_their_words() {
+        let worn = shown_text(
+            "Rarity: RARE\nGrim Grip\nVaal Mitts\nItem Level: 70\nImplicits: 1\n\
+             +10 to Strength\n+42 to maximum Life\n12% increased Attack Speed\n",
+        );
+        let kinds: Vec<(ModKind, &str)> = worn
+            .mods
+            .iter()
+            .map(|m| (m.kind, m.text.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (ModKind::Implicit, "+10 to Strength"),
+                (ModKind::Explicit, "+42 to maximum Life"),
+                (ModKind::Explicit, "12% increased Attack Speed"),
+            ]
+        );
+        let new = shown_text(
+            "Rarity: RARE\nDoom Grasp\nVaal Mitts\nImplicits: 0\n\
+             +71 to maximum Life\n+25% to Fire Resistance\n",
+        );
+        // The same mod, another roll: on both. A mod only one has: not.
+        assert!(new.mods[0].on(&worn.mods));
+        assert!(!new.mods[1].on(&worn.mods));
+        assert!(!worn.mods[2].on(&new.mods));
+        // The game's copy isn't read for mods (its separators aren't).
+        let game =
+            shown_text("Item Class: Gloves\nRarity: Rare\nX\nVaal Mitts\n--------\n+5 to Life\n");
+        assert!(game.mods.is_empty());
+        assert_eq!(
+            template("Adds 3 to 5.5 Fire Damage"),
+            "Adds # to # Fire Damage"
+        );
+    }
+
+    #[test]
+    fn a_changes_item_is_the_one_it_puts_on() {
+        let m = add_unique("Andvarius, Gold Ring", "Ring 1");
+        let item = change_item(&m.change).unwrap();
+        assert_eq!(item.name, "Andvarius");
+        assert!(item.art.is_some());
+        assert!(change_item(&Change::Dealloc { node: 1 }).is_none());
+        // A unique's mods come with the move, as PoB's text.
+        assert!(move_item(&m).unwrap().mods.is_empty());
+        let mut m = m;
+        m.item_text = Some(
+            "Rarity: UNIQUE\nAndvarius\nGold Ring\nImplicits: 1\n\
+             {tags:drop}12% increased Rarity of Items found\n+(50-70)% increased Rarity of Items found\n"
+                .into(),
+        );
+        let item = move_item(&m).unwrap();
+        assert_eq!(item.mods.len(), 2, "{:?}", item.mods);
+        assert_eq!(item.mods[0].kind, ModKind::Implicit);
+        let slots = slots(None, &[m]);
+        let ring = slots.iter().find(|s| s.place.slot == "Ring 1").unwrap();
+        assert_eq!(ring.new.as_ref().unwrap().mods.len(), 2);
     }
 }

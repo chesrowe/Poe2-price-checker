@@ -28,7 +28,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
 use pricer_core::gems::GemsInfo;
-use pricer_core::passives::PassivesInfo;
+use pricer_core::passives::{PassivesInfo, SmallRotation};
 use pricer_core::pob::{
     CalcAnswer, CalcBuild, CalcSlot, Change, Edited, Edits, NewItem, NotesInfo, SkillAt,
 };
@@ -74,6 +74,12 @@ pub const PATCHES: &[(&str, &str)] = &[
     ("jagged_edge", include_str!("patches/jagged_edge.lua")),
     ("ghost_dance", include_str!("patches/ghost_dance.lua")),
     ("lucky_ailments", include_str!("patches/lucky_ailments.lua")),
+    ("lucky_deflect", include_str!("patches/lucky_deflect.lua")),
+    (
+        "corrupted_blood",
+        include_str!("patches/corrupted_blood.lua"),
+    ),
+    ("plague", include_str!("patches/plague.lua")),
 ];
 
 /// The patches turned off (`pob_patches_off`), as the app has them now:
@@ -568,39 +574,49 @@ impl Calc {
 
     /// The Trader's facts: the build's slots and what each wears, and the
     /// stats a search can be told by, for the skill `main`.
-    pub fn trader(&mut self, main: Option<SkillAt>) -> Result<TraderInfo> {
+    pub fn trader(&mut self, main: Option<SkillAt>, weapon_set: Option<u8>) -> Result<TraderInfo> {
         let mut request = json!({ "op": "trader" });
         if let Some(at) = main {
             request["main"] = json!(at);
+        }
+        // The weapon set's slots and numbers (none: the one in use).
+        if let Some(w) = weapon_set {
+            request["weapon_set"] = json!(w);
         }
         let v = self.ask(request, COMPARE_TIMEOUT)?;
         serde_json::from_value(v).context("PoB's Trader answer")
     }
 
     /// PoB's weighted search for `slot` ("Find best"): each mod the slot can
-    /// roll weighted by what PoB says it adds, one at a time.
+    /// roll weighted by what PoB says it adds, one at a time. With the
+    /// skill rotation's DPS in the weights, `rotation` is the build's
+    /// rotation it is played out from (see [`Calc::trader_rotation`]).
     pub fn trade_query(
         &mut self,
         slot: &str,
         options: &SearchOptions,
         main: Option<SkillAt>,
+        rotation: Option<&pricer_core::rotation::Rotation>,
     ) -> Result<Value> {
         let mut request = options.query_request(slot);
         if let Some(at) = main {
             request["main"] = json!(at);
         }
-        let v = self.ask(request, QUERY_TIMEOUT)?;
+        let rotating = self.trader_rotation(&mut request, options, rotation, main)?;
+        let v = self.ask_rotating(request, QUERY_TIMEOUT, rotating)?;
         let query = v.get("query").cloned().context("PoB made no search")?;
         Ok(query)
     }
 
-    /// PoB's score for each listing (its item text) in `slot`, in order.
+    /// PoB's score for each listing (its item text) in `slot`, in order;
+    /// `rotation` as for [`Calc::trade_query`].
     pub fn trade_score(
         &mut self,
         slot: &str,
         items: &[String],
         options: &SearchOptions,
         main: Option<SkillAt>,
+        rotation: Option<&pricer_core::rotation::Rotation>,
     ) -> Result<Vec<Score>> {
         let mut request = json!({
             "op": "trade_score",
@@ -612,22 +628,200 @@ impl Calc {
         if let Some(at) = main {
             request["main"] = json!(at);
         }
-        let v = self.ask(request, SCORE_TIMEOUT)?;
+        // Scored in the weapon set searched in.
+        if let Some(w) = options.weapon_set {
+            request["weapon_set"] = json!(w);
+        }
+        let rotating = self.trader_rotation(&mut request, options, rotation, main)?;
+        let v = self.ask_rotating(request, SCORE_TIMEOUT, rotating)?;
         let scores: Vec<Score> =
             serde_json::from_value(v["scores"].clone()).context("PoB's scores")?;
         Ok(scores)
+    }
+
+    /// For a Trader op whose weights count the skill rotation's DPS: the
+    /// rotation settled once on the build as it is (each step's settings,
+    /// as the optimizer's rotation goal does), its steps put in `request`
+    /// for driver.lua, and what [`Calc::ask_rotating`] needs to play out
+    /// each calculation PoB asks about. None when the weights don't count
+    /// it. Refused when they do and there is no rotation to play, or it
+    /// can't be worked out: a search weighted by a rotation that isn't
+    /// there would be weighted by nothing, and look like PoB's own.
+    fn trader_rotation(
+        &mut self,
+        request: &mut Value,
+        options: &SearchOptions,
+        rotation: Option<&pricer_core::rotation::Rotation>,
+        main: Option<SkillAt>,
+    ) -> Result<Option<Rotating>> {
+        if !options.wants_rotation() {
+            return Ok(None);
+        }
+        let Some(rotation) = rotation else {
+            bail!(
+                "no skill rotation is kept for this build: make one in the Skill rotation window, \
+                 or take \"Skill rotation DPS\" out of the search weights"
+            );
+        };
+        if rotation.steps.is_empty() {
+            bail!(
+                "the rotation \"{}\" has no steps: add some in the Skill rotation window",
+                rotation.shown_name()
+            );
+        }
+        let build = self.build.clone().context("no build loaded")?;
+        let (worked, steps) = self.settle_rotation(&build, rotation, main, None)?;
+        if let Some(problem) = worked.problem {
+            bail!("the skill rotation: {problem}");
+        }
+        request["rotation_steps"] = json!(steps);
+        Ok(Some((
+            rotation.clone(),
+            rotation.played_with(&build),
+            steps,
+        )))
+    }
+
+    /// Asks the helper, answering each rotation's numbers it sends back
+    /// on the way (driver.lua's make_rotation_dps waits on its stdin for
+    /// the rotation's DPS, so exactly one line must go back for each,
+    /// 0 when they can't be played out) until its real answer comes.
+    ///
+    /// The first numbers asked for are the build's own (driver.lua works
+    /// the base out before any try). If those can't be played out, or
+    /// deal nothing, every try's gain would be measured against nothing:
+    /// the answer is refused with the reason, rather than shown as a
+    /// search or scores that mean nothing.
+    fn ask_rotating(
+        &mut self,
+        request: Value,
+        timeout: Duration,
+        rotating: Option<Rotating>,
+    ) -> Result<Value> {
+        let mut line = request.to_string();
+        line.push('\n');
+        self.stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| self.stdin.flush())
+            .context("the helper isn't listening")?;
+        let mut base: Option<Result<f64, String>> = None;
+        let v = loop {
+            // Each line back is its own wait: a long search's many tries
+            // aren't held to one answer's time.
+            let v = self.answer(timeout)?;
+            if v["rotation_numbers"].as_bool() != Some(true) {
+                break v;
+            }
+            let worked = match &rotating {
+                Some((rotation, played, steps)) => {
+                    rotation_dps(rotation, played, steps, &v["steps"])
+                }
+                None => Err("no rotation was sent".to_owned()),
+            };
+            let dps = worked.clone().unwrap_or(0.0);
+            base.get_or_insert(worked);
+            let mut back = json!({ "dps": dps }).to_string();
+            back.push('\n');
+            self.stdin
+                .write_all(back.as_bytes())
+                .and_then(|()| self.stdin.flush())
+                .context("the helper isn't listening")?;
+        };
+        match base {
+            Some(Err(why)) => bail!("the skill rotation: {why}"),
+            Some(Ok(dps)) if dps <= 0.0 => bail!("the skill rotation: {NO_ROTATION_DAMAGE}"),
+            _ => Ok(v),
+        }
     }
 
     /// The passives within `depth` points of the build's tree, and what
     /// each (with the passives on the way) gives, by PoB's calculation for
     /// the skill `main`. Nothing is allocated.
     pub fn passives(&mut self, depth: u32, main: Option<SkillAt>) -> Result<PassivesInfo> {
+        self.passives_with(depth, main, None)
+    }
+
+    /// [`Calc::passives`], each passive's skill rotation DPS too when
+    /// `rotation` is given (the build's kept rotation, and which small
+    /// passives get it: [`SmallRotation`]). The rotation is settled once for the build as it is, as the
+    /// optimizer's rotation goal does, and the helper asks for each
+    /// passive's DPS as it goes ([`rotation_dps`]: the playing out is
+    /// pricer-core's). A rotation that can't be settled leaves the list
+    /// without it, the problem said (`rotation_problem`), rather than no
+    /// list at all.
+    pub fn passives_with(
+        &mut self,
+        depth: u32,
+        main: Option<SkillAt>,
+        rotation: Option<(&pricer_core::rotation::Rotation, SmallRotation)>,
+    ) -> Result<PassivesInfo> {
         let mut request = json!({ "op": "passives", "depth": depth });
         if let Some(at) = main {
             request["main"] = json!(at);
         }
-        let v = self.ask(request, PASSIVES_TIMEOUT)?;
-        serde_json::from_value(v).context("PoB's passives answer")
+        let mut rotating = None;
+        let mut problem = None;
+        if let Some((rotation, small)) = rotation.filter(|(r, _)| !r.steps.is_empty()) {
+            let build = self.build.clone().context("no build loaded")?;
+            match self.settle_rotation(&build, rotation, main, None) {
+                Ok((worked, _)) if worked.problem.is_some() => problem = worked.problem,
+                Ok((_, steps)) => {
+                    request["rotation_steps"] = json!(steps);
+                    request["rotation_small"] = json!(small == SmallRotation::WithWay);
+                    request["rotation_small_own"] = json!(small != SmallRotation::No);
+                    rotating = Some((rotation.clone(), rotation.played_with(&build), steps));
+                }
+                Err(e) => problem = Some(e.to_string()),
+            }
+        }
+        let mut line = request.to_string();
+        line.push('\n');
+        self.stdin
+            .write_all(line.as_bytes())
+            .and_then(|()| self.stdin.flush())
+            .context("the helper isn't listening")?;
+        // Why the build's own rotation (the first numbers the helper asks
+        // for: driver.lua works the build out as it is before any passive)
+        // came to nothing. The helper only hears 0 and says "the rotation
+        // deals no damage", which told Ches nothing (2026-12-21); the
+        // simulation's own reason is put in its place below.
+        let mut base_problem: Option<String> = None;
+        let mut asked_base = false;
+        let v = loop {
+            let v = self.answer(PASSIVES_TIMEOUT)?;
+            // A passive's rotation numbers (driver.lua make_rotation_dps):
+            // the helper waits for one line back, 0 when they don't read.
+            if v["rotation_numbers"].as_bool() == Some(true) {
+                let worked = match &rotating {
+                    Some((rotation, played, steps)) => {
+                        rotation_dps(rotation, played, steps, &v["steps"])
+                    }
+                    None => Err("no rotation was sent".to_owned()),
+                };
+                if !std::mem::replace(&mut asked_base, true) {
+                    base_problem = worked.as_ref().err().cloned();
+                }
+                let dps = worked.unwrap_or(0.0);
+                let mut back = json!({ "dps": dps }).to_string();
+                back.push('\n');
+                self.stdin
+                    .write_all(back.as_bytes())
+                    .and_then(|()| self.stdin.flush())
+                    .context("the helper isn't listening")?;
+                continue;
+            }
+            break v;
+        };
+        let mut info: PassivesInfo = serde_json::from_value(v).context("PoB's passives answer")?;
+        if info.rotation_problem.is_none() {
+            info.rotation_problem = problem;
+        }
+        if info.rotation_problem.as_deref() == Some(NO_ROTATION_DAMAGE)
+            && let Some(why) = base_problem
+        {
+            info.rotation_problem = Some(why);
+        }
+        Ok(info)
     }
 
     /// PoB's sidebar for the loaded build (plan included), for the skill
@@ -1025,7 +1219,7 @@ impl Calc {
         pricer_core::rotation::RotationWorked,
         Vec<pricer_core::rotation::StepAsk>,
     )> {
-        use pricer_core::rotation::{RotationWorked, StepAsk, learn, simulate_fillers};
+        use pricer_core::rotation::{RotationWorked, StepAsk, learn, simulate_rotation};
         if rotation.steps.is_empty() {
             return Ok((RotationWorked::without(build.clone(), None), Vec::new()));
         }
@@ -1054,15 +1248,7 @@ impl Calc {
             }
             last = answer;
             round += 1;
-            let missing = match simulate_fillers(
-                &played.steps,
-                &known,
-                rotation.steps.len(),
-                played.filler,
-                played.filler_unpoisoned,
-                rotation.pack(),
-                &played.triggered,
-            ) {
+            let missing = match simulate_rotation(rotation, &played, &known) {
                 Ok(r) => r.missing,
                 Err(_) => Vec::new(),
             };
@@ -1141,8 +1327,10 @@ impl Calc {
     /// The long search (driver.lua's `long_search`): the optimizer's
     /// search, then combinations of uniques around its answer for as long
     /// as `hook` answers true to each tick. Finds and ticks go to `hook`
-    /// (a find's answer is ignored). No rares are bought: the long search
-    /// crafts them. The answer at the end is the seed's (the greedy's).
+    /// (a find's answer is ignored). Rares are crafted, or bought through
+    /// `trade` when the set-up asks to buy them (Ches, 2026-12-20: an
+    /// option, for builds within what things really cost). The answer at
+    /// the end is the seed's (the greedy's).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn optimize_long(
         &mut self,
@@ -1151,8 +1339,22 @@ impl Calc {
         long: &pricer_core::long_search::LongAsk,
         progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
         hook: &mut LongHook<'_>,
+        trade: Option<&mut RareSearch<'_>>,
     ) -> Result<pricer_core::optimize::OptimizeInfo> {
-        self.optimize_inner(ask, main, progress, None, Some((long, hook)))
+        self.optimize_inner(ask, main, progress, trade, Some((long, hook)))
+    }
+
+    /// [`Calc::optimize_long`] without the trade site (the tests').
+    #[cfg(test)]
+    pub fn optimize_long_test(
+        &mut self,
+        ask: &pricer_core::optimize::OptimizeRequest,
+        main: Option<SkillAt>,
+        long: &pricer_core::long_search::LongAsk,
+        progress: &mut dyn FnMut(pricer_core::optimize::OptimizeInfo),
+        hook: &mut LongHook<'_>,
+    ) -> Result<pricer_core::optimize::OptimizeInfo> {
+        self.optimize_long(ask, main, long, progress, hook, None)
     }
 
     fn optimize_inner(
@@ -1221,7 +1423,9 @@ impl Calc {
             if v["rotation_numbers"].as_bool() == Some(true) {
                 let dps = match &rotating {
                     Some((rotation, played, steps)) => {
-                        rotation_dps(rotation, played, steps, &v["steps"])
+                        // A try that can't be played out counts as no
+                        // damage: the search just moves on.
+                        rotation_dps(rotation, played, steps, &v["steps"]).unwrap_or(0.0)
                     }
                     None => 0.0,
                 };
@@ -1286,7 +1490,14 @@ impl Calc {
                         Ok(find) => {
                             hook(LongEvent::Find(Box::new(find)));
                         }
-                        Err(e) => tracing::warn!(error = %e, "a long search's find didn't read"),
+                        // The find's JSON goes in the log (cut short):
+                        // without it, a find lost overnight can't be
+                        // traced to the number that broke it.
+                        Err(e) => {
+                            let raw = v["find"].to_string();
+                            let cut: String = raw.chars().take(4000).collect();
+                            tracing::warn!(error = %e, find = %cut, "a long search's find didn't read");
+                        }
                     }
                 }
                 continue;
@@ -1727,6 +1938,50 @@ fn run(
     answer.map_err(|e| format!("{e:#}"))
 }
 
+/// The build's kept skill rotation named `name` (none, or a name it no
+/// longer has: the Skill rotation window's picked one), if it has steps:
+/// what the Trader's "Skill rotation DPS" plays out. Read afresh for each
+/// job, so a rotation changed in its window counts from the next search
+/// or scoring on.
+fn kept_rotation(job: &Job, name: Option<&str>) -> Option<pricer_core::rotation::Rotation> {
+    kept_rotation_of(job.cache_dir(), &job.build, name)
+}
+
+/// [`kept_rotation`] for a build file and the app's cache (the `trader`
+/// command's, which has no job).
+pub fn kept_rotation_of(
+    cache_dir: &Path,
+    build: &Path,
+    name: Option<&str>,
+) -> Option<pricer_core::rotation::Rotation> {
+    let kept = crate::rotation::read_kept(&crate::rotation::store(cache_dir));
+    kept.named(&crate::rotation::build_key(build), name)
+        .filter(|r| !r.steps.is_empty())
+        .cloned()
+}
+
+/// The build's kept rotations with steps, the picked one first: the
+/// Trader's rotation picker.
+pub fn rotation_choices(
+    cache_dir: &Path,
+    build: &Path,
+) -> Vec<pricer_core::trader::RotationChoice> {
+    let kept = crate::rotation::read_kept(&crate::rotation::store(cache_dir));
+    let key = crate::rotation::build_key(build);
+    kept.names(&key)
+        .into_iter()
+        .filter_map(|name| {
+            let r = kept
+                .named(&key, Some(&name))
+                .filter(|r| !r.steps.is_empty())?;
+            Some(pricer_core::trader::RotationChoice {
+                name,
+                kills: r.kills,
+            })
+        })
+        .collect()
+}
+
 /// Does a Trader job, as [`run`] does a panel's.
 fn run_trader(
     calc: &mut Option<Calc>,
@@ -1741,18 +1996,87 @@ fn run_trader(
     };
     let main = build.skill_named(&job.skill);
     let answer = match ask {
-        TraderAsk::Info => c.trader(main).map(TraderAnswer::Info),
+        TraderAsk::Info { weapon_set } => c.trader(main, *weapon_set).map(|mut info| {
+            // "Skill rotation DPS" offered beside PoB's stats when the
+            // build keeps a rotation with steps, with the build's
+            // rotations to pick from (a build can keep several).
+            info.rotations = rotation_choices(job.cache_dir(), &job.build);
+            if !info.rotations.is_empty() {
+                info.stats.push(pricer_core::trader::rotation_choice());
+            }
+            TraderAnswer::Info(info)
+        }),
         TraderAsk::Query { slot, options } => {
-            c.trade_query(slot, options, main).map(TraderAnswer::Query)
+            let rotation = options
+                .wants_rotation()
+                .then(|| kept_rotation(job, options.rotation.as_deref()))
+                .flatten();
+            c.trade_query(slot, options, main, rotation.as_ref())
+                .map(TraderAnswer::Query)
         }
         TraderAsk::Score {
             slot,
             items,
             options,
-        } => c
-            .trade_score(slot, items, options, main)
-            .map(TraderAnswer::Scores),
-        TraderAsk::Passives { depth } => c.passives(*depth, main).map(TraderAnswer::Passives),
+        } => {
+            let rotation = options
+                .wants_rotation()
+                .then(|| kept_rotation(job, options.rotation.as_deref()))
+                .flatten();
+            c.trade_score(slot, items, options, main, rotation.as_ref())
+                .map(TraderAnswer::Scores)
+        }
+        TraderAsk::Passives {
+            depth,
+            rotation,
+            rotation_name,
+            small,
+        } => {
+            // Ranked by the skill rotation: the one of the build's kept
+            // rotations picked beside Rank by (`rotation_name`), else the
+            // Skill rotation window's picked one. Asking by name picks
+            // nothing in the Skill rotation window: the two windows can
+            // look at different rotations (mapping, bossing).
+            let kept = rotation
+                .then(|| crate::rotation::read_kept(&crate::rotation::store(job.cache_dir())));
+            let key = crate::rotation::build_key(&job.build);
+            let picked = kept
+                .as_ref()
+                .and_then(|k| k.named(&key, rotation_name.as_deref()))
+                .map(|r| (r, *small));
+            let mut answer = c.passives_with(*depth, main, picked);
+            if let Ok(info) = answer.as_mut()
+                && *rotation
+            {
+                // The picker's choices, and which one these numbers are.
+                if let Some(kept) = kept.as_ref().filter(|k| k.builds.contains_key(&key)) {
+                    info.rotations = kept.names(&key);
+                }
+                info.rotation_name = picked.map(|(r, _)| r.shown_name());
+                if info.rotation_problem.is_none() {
+                    match picked {
+                        None => {
+                            info.rotation_problem = Some(
+                                "no skill rotation is kept for this build: make one in the Skill rotation window"
+                                    .into(),
+                            );
+                        }
+                        // Before, a picked rotation with no steps (a new
+                        // one, or the window's pick moved to an empty one)
+                        // was never worked out and the list said it was
+                        // "working out" for ever.
+                        Some((r, _)) if r.steps.is_empty() => {
+                            info.rotation_problem = Some(format!(
+                                "the rotation \"{}\" has no steps: add some in the Skill rotation window",
+                                r.shown_name()
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+            answer.map(TraderAnswer::Passives)
+        }
         TraderAsk::Gems { group } => c.gems(main, *group).map(TraderAnswer::Gems),
         TraderAsk::GemsRotation(info) => {
             // The build's kept skill rotation (the Skill rotation window's).
@@ -1877,32 +2201,40 @@ pub enum OptimizeEvent {
 /// The rotation's DPS from PoB's numbers for each step (`answers`, the
 /// helper's for `steps`): the whole pack's when the rotation has one.
 /// Nothing (0) when they don't read or the rotation can't be played out.
+/// A rotation being played out for the helper's calculations: the
+/// rotation, how it is played on the build, and its settled steps.
+type Rotating = (
+    pricer_core::rotation::Rotation,
+    pricer_core::rotation::Played,
+    Vec<pricer_core::rotation::StepAsk>,
+);
+
 fn rotation_dps(
     rotation: &pricer_core::rotation::Rotation,
     played: &pricer_core::rotation::Played,
     steps: &[pricer_core::rotation::StepAsk],
     answers: &Value,
-) -> f64 {
-    use pricer_core::rotation::{StepAnswer, learn, simulate_fillers};
-    let Ok(answers) = serde_json::from_value::<Vec<StepAnswer>>(answers.clone()) else {
-        return 0.0;
-    };
+) -> Result<f64, String> {
+    use pricer_core::rotation::{StepAnswer, learn, simulate_rotation};
+    let answers = serde_json::from_value::<Vec<StepAnswer>>(answers.clone())
+        .map_err(|e| format!("Path of Building's rotation numbers couldn't be read: {e}"))?;
     let mut known = Vec::new();
     learn(&mut known, steps, answers);
-    match simulate_fillers(
-        &played.steps,
-        &known,
-        rotation.steps.len(),
-        played.filler,
-        played.filler_unpoisoned,
-        rotation.pack(),
-        &played.triggered,
-    ) {
-        Ok(r) if rotation.pack() > 1 => r.pack_dps,
-        Ok(r) => r.dps,
-        Err(_) => 0.0,
-    }
+    // Played out, it is an error rather than a 0 (the passive's numbers
+    // still go back to the helper as 0): the caller keeps the build's own
+    // rotation's reason to show instead of "deals no damage".
+    simulate_rotation(rotation, played, &known).map(|r| {
+        if rotation.pack() > 1 {
+            r.pack_dps
+        } else {
+            r.dps
+        }
+    })
 }
+
+/// What driver.lua's passives op says when the build's own rotation
+/// worked out to 0 DPS (kept in step with it: the app swaps in the reason).
+const NO_ROTATION_DAMAGE: &str = "the rotation deals no damage";
 
 /// A slot's listings for the optimizer to buy rares from: each found
 /// listing with its price in the request's currency (none: it couldn't be
@@ -2069,8 +2401,11 @@ impl OptimizeRun {
 /// What the Trader asks the helper.
 #[derive(Debug, Clone)]
 pub enum TraderAsk {
-    /// The build's slots and the stats a search can weigh.
-    Info,
+    /// The build's slots and the stats a search can weigh, in a weapon set
+    /// (none: the one the build has in use).
+    Info {
+        weapon_set: Option<u8>,
+    },
     /// PoB's weighted search for a slot.
     Query {
         slot: String,
@@ -2091,6 +2426,16 @@ pub enum TraderAsk {
     /// Next passives window's).
     Passives {
         depth: u32,
+        /// Each passive's skill rotation DPS too (Rank by "Skill rotation
+        /// DPS", or node power by it): slower, one PoB pass per step.
+        rotation: bool,
+        /// With `rotation`: which of the build's kept rotations, by name
+        /// (none, or a name it no longer has: the Skill rotation window's
+        /// picked one).
+        rotation_name: Option<String>,
+        /// With `rotation`: which small passives' too (the list shows
+        /// them, or the tree glows by it).
+        small: SmallRotation,
     },
     /// The skill gem planner's numbers (the Skills window's support
     /// gems), for `group`'s skill (from 1), or the main skill.
@@ -2789,6 +3134,236 @@ mod tests {
     /// point), the changes put in as edits give set 1's numbers, and the
     /// build is left as it was. Run by hand (`cargo build`, then
     /// `--ignored`, with `POE2_PRICER_POB_DIR`).
+    /// A respec's rows each say what they're worth in the finished plan
+    /// (Ches, 2026-12-20: a Poison Duration path shown at +84% after
+    /// refunds was worth under 1% in the plan). On a build whose points
+    /// are all spent (the fixture has 113 spare, so it never swaps).
+    #[test]
+    #[ignore]
+    fn audit_a_respecs_rows_say_their_worth_in_the_plan() {
+        use pricer_core::optimize::OptimizeRequest;
+        let (mut calc, b, _cache) = audit_calc();
+        let main = b.skill_named("Viper Strike");
+        let ask = OptimizeRequest {
+            goal: "PoisonDPS".into(),
+            gems: false,
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 0,
+            respec: 6,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, main, &mut |_| {}).unwrap();
+        for m in &info.moves {
+            println!("{:<8} {:<50} {:>8} {:?}", m.kind, m.text, m.gain, m.net);
+        }
+        assert!(
+            info.moves
+                .iter()
+                .any(|m| matches!(m.change, pricer_core::pob::Change::Dealloc { .. })),
+            "the respec swapped nothing"
+        );
+        assert!(
+            info.moves
+                .iter()
+                .filter(|m| matches!(
+                    m.change,
+                    pricer_core::pob::Change::Dealloc { .. }
+                        | pricer_core::pob::Change::Alloc { .. }
+                ))
+                .all(|m| m.net.is_some_and(f64::is_finite)),
+            "{:#?}",
+            info.moves
+        );
+    }
+
+    /// The fixture build with High Velocity Rounds locked to weapon set 2
+    /// (its group's "I" box off in PoB's Skills tab, `set1="false"`), as a
+    /// Duelist keeps Cyclone on set 2 only (Ches, 2026-12-21: the
+    /// optimizer "would say that it was being used on set 1"). Set 2's
+    /// main hand holds a Normal crossbow of set 1's base, so set 2's
+    /// weapon has room to get better and set 1's (the rare) doesn't count
+    /// for set 2 at all. Written to `dir`, its path answered.
+    fn set_locked_fixture(dir: &Path) -> std::path::PathBuf {
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let xml = std::fs::read_to_string(build).unwrap();
+        // The second group (High Velocity Rounds) only: set1 off.
+        let hv = xml.find("nameSpec=\"High Velocity Rounds\"").unwrap();
+        let group = xml[..hv].rfind("<Skill ").unwrap();
+        let mut xml = format!(
+            "{}{}",
+            &xml[..group],
+            xml[group..].replacen("set1=\"true\"", "set1=\"false\"", 1)
+        );
+        // A Normal crossbow for set 2 (item 40), in place of the rare
+        // both sets shared.
+        xml = xml.replacen(
+            "<Slot itemPbURL=\"\" name=\"Weapon 1 Swap\" itemId=\"13\"/>",
+            "<Slot itemPbURL=\"\" name=\"Weapon 1 Swap\" itemId=\"40\"/>",
+            1,
+        );
+        let items_end = xml.find("\t\t<ItemSet ").unwrap();
+        xml.insert_str(
+            items_end,
+            "\t\t<Item id=\"40\">\n\t\t\tRarity: NORMAL\nElegant Crossbow\nItem Level: 81\n\t\t</Item>\n",
+        );
+        assert!(xml.contains("set1=\"false\""));
+        let path = dir.join("set-locked.xml");
+        std::fs::write(&path, xml).unwrap();
+        path
+    }
+
+    /// A skill rotation with a step locked to weapon set 2, searched over
+    /// both weapon sets: each step is worked out in the set its skill is
+    /// used in, as the Skill rotation window works it out. The search
+    /// worked every step out in weapon set 1, so set 2's skill, which
+    /// set 1 doesn't have, came out as dealing nothing (or with set 1's
+    /// weapon), and the search started from a rotation that wasn't the
+    /// window's.
+    #[test]
+    #[ignore]
+    fn a_rotation_step_locked_to_weapon_set_2_is_worked_out_in_set_2() {
+        use pricer_core::optimize::{OptimizeRequest, ROTATION_GOAL, WeaponSets};
+        use pricer_core::rotation::{Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = set_locked_fixture(cache.path());
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let b = calc.load(&build).unwrap().clone();
+        let set1 = b.skill_named("Fragmentation Rounds");
+        let set2 = b.skill_named("High Velocity Rounds").unwrap();
+        let rotation = Rotation {
+            steps: vec![
+                Step::new("Fragmentation Rounds"),
+                Step::new("High Velocity Rounds"),
+            ],
+            ..Rotation::default()
+        };
+        let window = calc.work_rotation(&b, &rotation, set1).unwrap();
+        let window_dps = window.result.as_ref().unwrap().dps;
+        // Set 2's step does deal damage, in set 2.
+        let hv_alone = Rotation {
+            steps: vec![Step::new("High Velocity Rounds")],
+            ..Rotation::default()
+        };
+        let hv = calc.work_rotation(&b, &hv_alone, set1).unwrap();
+        assert!(hv.result.as_ref().unwrap().dps > 0.0, "{:?}", hv.problem);
+        let ask = OptimizeRequest {
+            goal: ROTATION_GOAL.into(),
+            gems: false,
+            items: false,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 0,
+            respec: 0,
+            rotation: Some(rotation.clone()),
+            weapon_sets: Some(WeaponSets {
+                skill: "High Velocity Rounds".into(),
+                main: Some(set2),
+                goal: "damage".into(),
+                weight: 0.5,
+            }),
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, set1, &mut |_| {}).unwrap();
+        let before = info.before.as_ref().unwrap().score;
+        assert!(
+            (before - window_dps).abs() <= 1e-3 * window_dps,
+            "the search's rotation {before} vs the window's {window_dps}"
+        );
+        // Set 2's skill picked as set 1's: refused, saying which set the
+        // skill is in and what to pick instead.
+        let wrong = OptimizeRequest {
+            goal: "damage".into(),
+            rotation: None,
+            ..ask.clone()
+        };
+        let e = calc.optimize(&wrong, Some(set2), &mut |_| {}).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("High Velocity Rounds is used in weapon set 2 only"),
+            "{e:#}"
+        );
+    }
+
+    /// One weapon set searched, its skill locked to weapon set 2 (a
+    /// Duelist's Cyclone): set 2's weapon is the one that counts, so the
+    /// unique weapons are tried in set 2's slots. The search tried them
+    /// in set 1's (which can't change set 2's skill) and never in set 2's.
+    #[test]
+    #[ignore]
+    fn a_skill_locked_to_weapon_set_2_gets_set_2s_weapons_searched() {
+        use pricer_core::optimize::OptimizeRequest;
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = set_locked_fixture(cache.path());
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let b = calc.load(&build).unwrap().clone();
+        let hv = b.skill_named("High Velocity Rounds");
+        let ask = OptimizeRequest {
+            gems: false,
+            items: true,
+            rares: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            points: 0,
+            respec: 0,
+            keep: 0.0,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, hv, &mut |_| {}).unwrap();
+        for m in &info.moves {
+            println!("{:<10} {:<60} {}", m.kind, m.text, m.gain);
+        }
+        let slots: Vec<String> = info
+            .changes()
+            .iter()
+            .filter_map(|c| match c {
+                Change::AddItem { slot, .. } => slot.clone(),
+                Change::Wear { slot, .. } => Some(slot.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            slots.iter().any(|s| s == "Weapon 1 Swap"),
+            "no weapon for set 2: {slots:?}"
+        );
+        assert!(
+            !slots.iter().any(|s| s == "Weapon 1" || s == "Weapon 2"),
+            "set 1's weapons don't count for set 2's skill: {slots:?}"
+        );
+        // Put in as edits, set 2's weapon is set 2's: the skill gains by
+        // it. (Not checked to the digit: the weapon the fixture's search
+        // picks, Penance, grants a skill of its own, which PoB makes a
+        // skill group of only once the item is really worn, so the edited
+        // build comes out a little above the search's try. That is PoB's
+        // calculator, and the same in weapon set 1.)
+        let start = calc.optimize_facts(hv).unwrap().build.dps.unwrap();
+        let mut last = None;
+        for change in info.changes() {
+            last = Some(calc.edit(&change, hv).unwrap());
+        }
+        let planned = last.unwrap().build.dps.unwrap();
+        let after = info.after.as_ref().unwrap().dps.unwrap();
+        assert!(
+            after > start && planned >= after * 0.999,
+            "{start} -> {after}, edited {planned}"
+        );
+    }
+
     #[test]
     #[ignore]
     fn the_optimizer_over_both_weapon_sets() {
@@ -3079,6 +3654,93 @@ mod tests {
     /// first, then finds better than nothing from its stages, ticks with a
     /// cursor, stops when told, and leaves the build as it was. Given its
     /// cursor back, it goes on from there (not from the start).
+    /// A long search asked to buy its rares asks the trade site for them
+    /// (Ches, 2026-12-20: buying as an option, since crafted ideal rares
+    /// carried every build). Until v0.1.145 the driver forced every long
+    /// search to craft, whatever the set-up said: his first "buying" run
+    /// made "Optimizer's Pick" rares and sent no search at all.
+    #[test]
+    #[ignore = "needs POE2_PRICER_POB_DIR (a clone of PathOfBuilding-PoE2) and the built helper"]
+    fn a_long_search_buying_rares_asks_the_trade_site() {
+        use pricer_core::long_search::LongAsk;
+        use pricer_core::optimize::{OptimizeRequest, RareSource};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        // The fixture's character level (its <Build level="90">).
+        let level = 90.0;
+        // Rares alone, bought: the seed's rare phase is the first to ask.
+        let ask = OptimizeRequest {
+            gems: false,
+            items: false,
+            passives: false,
+            anoints: false,
+            jewels: false,
+            socketables: false,
+            flasks: false,
+            rares: true,
+            rares_from: RareSource::Trade,
+            ..OptimizeRequest::default()
+        };
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        // Shared by the search and the hook below (the search must be Send).
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        // No site here: each search is "held back", as the limiter would.
+        // Every search's level cap (Ches's run on v0.1.149 bought rares
+        // needing level 52-76 for a level 50 character: PoB's search was
+        // sent with no "Max Level").
+        let caps = std::sync::Mutex::new(Vec::new());
+        let mut search = |query: &Value, _: Option<f64>| {
+            caps.lock().unwrap().push(
+                query
+                    .pointer("/filters/req_filters/filters/lvl/max")
+                    .and_then(Value::as_f64),
+            );
+            asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Err(RareSearchError {
+                message: "stand-in: held back".into(),
+                again: true,
+            })
+        };
+        let started = std::time::Instant::now();
+        calc.optimize_long(
+            &ask,
+            None,
+            &long,
+            &mut |_| {},
+            &mut |e| match e {
+                // The seed is enough: its rare phase asks per slot. A tick
+                // after the first search ends it sooner.
+                LongEvent::Find(_) => false,
+                LongEvent::Tick { .. } => {
+                    asked.load(std::sync::atomic::Ordering::Relaxed) == 0
+                        && started.elapsed() < Duration::from_secs(900)
+                }
+            },
+            Some(&mut search),
+        )
+        .unwrap();
+        assert!(
+            asked.load(std::sync::atomic::Ordering::Relaxed) > 0,
+            "the long search crafted its rares instead of buying"
+        );
+        // Each search asks only for what the character can wear now.
+        let caps = caps.into_inner().unwrap();
+        assert!(
+            caps.iter().all(|c| *c == Some(level)),
+            "searches not capped at level {level}: {caps:?}"
+        );
+    }
+
     #[test]
     #[ignore]
     fn the_long_search_on_a_copy_of_pobs_source() {
@@ -3106,7 +3768,7 @@ mod tests {
         let mut finds = Vec::new();
         let mut cursors: Vec<Value> = Vec::new();
         let started = std::time::Instant::now();
-        calc.optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+        calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
             LongEvent::Find(f) => {
                 println!("find: {} {} {:?}", f.stage, f.score, f.combo);
                 finds.push(*f);
@@ -3175,7 +3837,7 @@ mod tests {
             ..long
         };
         let mut first = None;
-        calc.optimize_long(&ask, None, &resumed, &mut |_| {}, &mut |e| match e {
+        calc.optimize_long_test(&ask, None, &resumed, &mut |_| {}, &mut |e| match e {
             LongEvent::Tick { cursor, .. } if cursor["doing"] != "seed" => {
                 first = Some(cursor);
                 false
@@ -3199,6 +3861,76 @@ mod tests {
                 || first["pool_sig"] != last["pool_sig"],
             "{first} vs {last}"
         );
+    }
+
+    /// The long search's smarter stages (Ches, 2026-12-20: "more
+    /// intelligent, not just brute forcing every combination"): every
+    /// unique alone, every pair (noting those worth more together), then
+    /// threes from the candidates only, far fewer than every three. The
+    /// stages come in that order, the threes number at most C(40, 3), and
+    /// a synergy kept is a pair worth more than its two singles.
+    #[test]
+    #[ignore]
+    fn the_long_search_goes_singles_pairs_then_candidates() {
+        use pricer_core::long_search::LongAsk;
+        use pricer_core::optimize::OptimizeRequest;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        let ask = OptimizeRequest {
+            passives: false,
+            rares: false,
+            ..OptimizeRequest::default()
+        };
+        let long = LongAsk {
+            worker: 0,
+            workers: 1,
+            tick_seconds: Some(1.0),
+            ..LongAsk::default()
+        };
+        let mut stages: Vec<String> = Vec::new();
+        let mut last = Value::Null;
+        let started = std::time::Instant::now();
+        calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            LongEvent::Find(_) => true,
+            LongEvent::Tick { cursor, .. } => {
+                let stage = cursor["doing"].as_str().unwrap_or("").to_owned();
+                if stages.last() != Some(&stage) {
+                    println!("{:>6.1}s {stage} {cursor}", started.elapsed().as_secs_f64());
+                    stages.push(stage.clone());
+                }
+                last = cursor;
+                !(stage == "quads" || stage == "explore")
+                    && started.elapsed() < Duration::from_secs(1500)
+            }
+        })
+        .unwrap();
+        let order = ["seed", "singles", "pairs", "triples"];
+        let mut at = 0;
+        for s in &stages {
+            if let Some(i) = order.iter().position(|o| o == s) {
+                assert!(i >= at, "{s} after {}: {stages:?}", order[at]);
+                at = i;
+            }
+        }
+        assert!(
+            stages
+                .iter()
+                .any(|s| s == "triples" || s == "quads" || s == "explore"),
+            "never got past the pairs: {stages:?}"
+        );
+        // The synergies: each a pair, worth more together (`extra` > 0).
+        if let Some(list) = last["synergy"].as_array() {
+            println!("synergies: {}", list.len());
+            for e in list {
+                assert!(e["extra"].as_f64().unwrap() > 0.0, "{e}");
+                assert_ne!(e["a"], e["b"]);
+            }
+        }
     }
 
     /// The long search aiming at the skill rotation's DPS (Ches asked to
@@ -3250,7 +3982,7 @@ mod tests {
         let mut finds = Vec::new();
         let started = std::time::Instant::now();
         let info = calc
-            .optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            .optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
                 LongEvent::Find(f) => {
                     println!("find: {} {} {:?}", f.stage, f.score, f.combo);
                     finds.push(*f);
@@ -3279,6 +4011,73 @@ mod tests {
     /// three prefixes and three suffixes, no two of a family (its lines
     /// differ), asks for no more than the character's level, reads as
     /// the game's copy, and the plan gives what the search said.
+    /// Ches (2026-12-19): hovering a gem's row in the optimizer's change
+    /// list shows PoB's own text for the gem, and an item's tooltip says
+    /// what PoB finds the item changes. The fixture's skill has no
+    /// supports, so one is put in first for the search to replace.
+    #[test]
+    #[ignore]
+    fn the_optimizers_moves_carry_pobs_tooltips() {
+        use pricer_core::optimize::{Move, OptimizeRequest};
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        calc.load(&build).unwrap();
+        calc.edit(
+            &Change::AddGem {
+                group: 1,
+                name: "Brutality I".into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+        let ask = OptimizeRequest {
+            points: 0,
+            ..OptimizeRequest::default()
+        };
+        let info = calc.optimize(&ask, None, &mut |_| {}).unwrap();
+        let gems: Vec<&Move> = info.moves.iter().filter(|m| m.kind == "gem").collect();
+        assert!(!gems.is_empty(), "{:#?}", info.moves);
+        for m in &gems {
+            let Change::AddGem { name, .. } = &m.change else {
+                panic!("{m:?}")
+            };
+            println!("{:#?}", m.tip);
+            let first = m.tip.first().map(|l| pricer_core::sheet::plain(l));
+            assert_eq!(first.as_deref(), Some(name.as_str()), "{:?}", m.tip);
+            assert!(m.tip.len() > 3, "{:?}", m.tip);
+        }
+        let items: Vec<&Move> = info
+            .moves
+            .iter()
+            .filter(|m| pricer_core::inventory::change_item(&m.change).is_some())
+            .collect();
+        assert!(!items.is_empty(), "{:#?}", info.moves);
+        for m in &items {
+            assert!(!m.lines.is_empty(), "{m:?}");
+            // A unique's mods come with it (the change names it only).
+            if matches!(
+                &m.change,
+                Change::AddItem {
+                    item: pricer_core::pob::NewItem::Unique { .. },
+                    ..
+                }
+            ) {
+                let shown = pricer_core::inventory::move_item(m).unwrap();
+                assert!(!shown.mods.is_empty(), "{m:?}");
+            }
+        }
+        // Neither on a passive's move.
+        for m in info.moves.iter().filter(|m| m.is_passive()) {
+            assert!(m.lines.is_empty() && m.tip.is_empty(), "{m:?}");
+        }
+    }
+
     #[test]
     #[ignore]
     fn the_optimizer_makes_rares() {
@@ -3602,10 +4401,15 @@ mod tests {
         calc.load(&build).unwrap();
         let facts = calc.optimize_facts(None).unwrap();
         assert_eq!(facts.used_points, Some(0));
-        // 36 from levels and 10 from the five books of quests at area
-        // level 37 or below (PoB's QuestRewards: Crowbell 10, Una's Lute
-        // 12, Kabala 25, The Final Letter 28, Mighty Silverfist 34).
-        assert_eq!(facts.spare_points, Some(46));
+        // 36 from levels and the books of the quests reached. PoB 0.26
+        // lists each quest's book (QuestRewards): five at area level 37 or
+        // below (Crowbell 10, Una's Lute 12, Kabala 25, The Final Letter
+        // 28, Mighty Silverfist 34), 10 points. PoB 0.27 dropped that list
+        // (quest rewards became tree nodes) and keeps only its acts table
+        // (Build.lua `acts`: 8 points by level 33, 12 by 46): 8. Either
+        // way the books count: with neither (0.27 read as 0.26) it was 36.
+        let books = facts.spare_points.unwrap() as i64 - 36;
+        assert!(books == 10 || books == 8, "{books} points from books");
 
         // Weapon set passives: a point spent in one set buys a node in
         // each, so only the most-used set costs points (PoB's
@@ -3627,7 +4431,7 @@ mod tests {
         assert!((40..=48).contains(&used), "{used}");
         assert_eq!(
             facts.spare_points,
-            Some(46 - (used - 2)),
+            Some((36 + books) as u32 - (used - 2)),
             "{used} allocated"
         );
     }
@@ -4744,7 +5548,7 @@ mod tests {
             calc.load(&fixture).unwrap();
             let mut seed = None;
             // A find's answer isn't read: the next tick's stops it.
-            calc.optimize_long(&ask, None, &long, &mut |_| {}, &mut |e| match e {
+            calc.optimize_long_test(&ask, None, &long, &mut |_| {}, &mut |e| match e {
                 LongEvent::Find(f) if f.stage == "seed" => {
                     seed = Some(*f);
                     true
@@ -5577,15 +6381,25 @@ mod tests {
         );
         assert_eq!(sheet.title(), "Level 90 Ranger");
         assert!(!sheet.warnings.is_empty());
-        // Its breakdown, as hovering it in PoB shows: base, increased, total.
+        // Its breakdown, as hovering it in PoB shows: base, increased,
+        // total, and the table of where the base comes from. PoB writes
+        // the formula only when something scales the base (CalcDefence:
+        // increased, more, converted...). On PoB 0.26 the fixture's quest
+        // rewards (Configuration options then) gave "5% increased maximum
+        // Life"; PoB 0.27 made quest rewards tree nodes, the fixture has
+        // none allocated, and its Life is the plain sum of its bases: no
+        // formula, only the table, as PoB itself shows it.
         let life_breakdown = calc.breakdown("Life", Some("player"), None).unwrap();
         let lines = life_breakdown.plain_lines();
         println!("{lines:#?}");
-        assert!(lines.iter().any(|l| l.ends_with("(base)")), "{lines:?}");
-        assert!(
-            lines.contains(&format!("= {}", b.life.unwrap())),
-            "{lines:?}"
-        );
+        assert!(lines.iter().any(|l| l == "Total Base:"), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("| Base |")), "{lines:?}");
+        if lines.iter().any(|l| l.ends_with("(base)")) {
+            assert!(
+                lines.contains(&format!("= {}", b.life.unwrap())),
+                "{lines:?}"
+            );
+        }
         assert!(calc.breakdown("NoSuchStat", None, None).is_err());
         // The Calcs tab: its Life box, and a cell's breakdown.
         // The skill rotation: the main skill alone, used over and over, is
@@ -5675,6 +6489,57 @@ mod tests {
         std::fs::write(&path, &made.xml).unwrap();
         let loaded = calc.load(&path).unwrap().clone();
         assert_eq!(loaded.life, made.build.life);
+    }
+
+    /// (Ches, 2026-12-20: "I have set my resistance penalty to act 4
+    /// multiple times now and it says endgame again") PoB's own import of
+    /// the passive tree sets "Elemental Resistance penalty" from its guess
+    /// at the character's act (ImportTab: EstimatePlayerProgress, by points
+    /// spent), and the app imports the character again every 15 minutes:
+    /// each import put Endgame back over the Act 4 Ches had picked in the
+    /// Configuration window. An import now keeps the penalty the build has.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_keeps_the_resistance_penalty_through_an_import() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let build = cache.path().join("build.xml");
+        std::fs::copy(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pob/build.xml"),
+            &build,
+        )
+        .unwrap();
+        let answer = include_str!("../../../../fixtures/pob/character.json");
+        let character = pricer_core::account::read_character(answer).unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("calc")).unwrap();
+        calc.load(&build).unwrap();
+        calc.set_config(
+            &Change::Config {
+                var: "resistancePenalty".into(),
+                value: Some(json!(-30)),
+            },
+            None,
+        )
+        .unwrap();
+        let saved = std::fs::read_to_string(&build).unwrap();
+        assert!(
+            saved.contains(r#"<Input name="resistancePenalty" number="-30"/>"#),
+            "not saved"
+        );
+        let imported = calc.import(&build, &character, true).unwrap();
+        assert!(
+            imported
+                .xml
+                .contains(r#"<Input name="resistancePenalty" number="-30"/>"#),
+            "the import put back its own guess: {}",
+            imported
+                .xml
+                .lines()
+                .find(|l| l.contains("resistancePenalty"))
+                .unwrap_or("(none)")
+        );
     }
 
     /// A plan (edits not saved) outlives the helper and a switch to another
@@ -5944,10 +6809,474 @@ mod tests {
              non-Necrotic Poison",
         );
         set_patches_off(&[]);
+        // Two poisons with two daggers, never three: PoB 0.27 maps the
+        // gem's "+1 Poisons ... while Dual Wielding" itself, and the patch
+        // then adds nothing (a skill stat PoB maps is PoB's alone). PoB
+        // 0.26 maps nothing: there the patch gives the second.
         assert_eq!(dual, 2.0, "two daggers, patched");
-        assert_eq!(dual_pob, 1.0, "two daggers, PoB as it is");
+        assert!(
+            dual_pob == 1.0 || dual_pob == 2.0,
+            "two daggers, PoB as it is: {dual_pob}"
+        );
         assert_eq!(one, 1.0, "one dagger");
         assert_eq!(lethal, 1.0, "Lethal Venom's one regular poison");
+    }
+
+    /// Bursting Plague (the plague patch): Viper Strike with the support
+    /// tells the rotation its poisons build Plague (100%, up to 20% of
+    /// life), and the support's Plague Burst comes as damage for one
+    /// Plague, worked out at 20% of a normal monster's life or at the
+    /// Plague the step asks for; every answer has that life.
+    #[test]
+    #[ignore = "needs a PathOfBuilding-PoE2 clone in POE2_PRICER_POB_DIR"]
+    fn a_copy_of_pobs_source_gives_the_rotation_bursting_plague() {
+        use pricer_core::rotation::{PLAGUE_BURST, PLAGUE_STORED, Settings, StepAsk};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        calc.edit(
+            &Change::Equip {
+                slot: "Weapon 1".into(),
+                item: dagger.into(),
+            },
+            None,
+        )
+        .unwrap();
+        calc.edit(
+            &Change::AddGem {
+                group: 0,
+                name: "Viper Strike".into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+        let b = calc.config(None).unwrap().build;
+        let strike = b.skill_named("Viper Strike").expect("Viper Strike");
+        assert!(b.skill_named(PLAGUE_BURST).is_none());
+        calc.edit(
+            &Change::AddGem {
+                group: strike.group,
+                name: "Bursting Plague".into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+        let b = calc.config(None).unwrap().build;
+        let burst = b
+            .skill_named(PLAGUE_BURST)
+            .unwrap_or_else(|| panic!("no Plague Burst in {:?}", b.skills));
+        assert_eq!(burst.group, strike.group);
+        let mut at_1000 = Settings::new();
+        at_1000.insert(PLAGUE_STORED.into(), json!(1000));
+        let answer = calc
+            .rotation(
+                &[
+                    StepAsk {
+                        group: strike.group,
+                        active: strike.active,
+                        part: None,
+                        variants: vec![Settings::new()],
+                    },
+                    StepAsk {
+                        group: burst.group,
+                        active: burst.active,
+                        part: None,
+                        variants: vec![Settings::new(), at_1000],
+                    },
+                ],
+                None,
+                None,
+            )
+            .unwrap();
+        let vs = &answer.steps[0].variants[0];
+        let plague = vs.plague.as_ref().expect("Viper Strike's plague facts");
+        assert!((plague.share - 1.0).abs() < 1e-9, "{plague:?}");
+        assert!((plague.cap - 0.2).abs() < 1e-9, "{plague:?}");
+        let life = vs.enemy_life.expect("the enemy's life");
+        assert!(life > 10.0, "{life}");
+        let pb = &answer.steps[1].variants;
+        let per = pb[0].plague_burst.expect("Plague Burst's damage a Plague");
+        let per_1000 = pb[1].plague_burst.expect("at 1000 Plague");
+        // The build's physical modifiers, its crits and the enemy's armour
+        // move it from 1, not by orders of magnitude.
+        assert!(per > 0.2 && per < 20.0, "{per}");
+        assert!(per_1000 > 0.2 && per_1000 < 20.0, "{per_1000}");
+        // Its hit isn't the step's own: the rotation makes it of Plague.
+        assert!(pb[0].hit.unwrap_or(0.0) == 0.0, "{:?}", pb[0].hit);
+        eprintln!("life {life}, burst per Plague {per} (at 20%), {per_1000} (at 1000)");
+        // The whole rotation, Viper Strike on a pack of 5 that dies: the
+        // enemies are killed, some burst, and the burst has its row.
+        use pricer_core::rotation::{Rotation, Step};
+        let rotation = Rotation {
+            steps: vec![Step::new("Viper Strike")],
+            pack: 5,
+            kills: true,
+            // Low enough for the fixture's Viper Strike to kill.
+            enemy_life: Some(2000.0),
+            ..Rotation::default()
+        };
+        let worked = calc.work_rotation(&b, &rotation, None).unwrap();
+        let r = worked
+            .result
+            .unwrap_or_else(|| panic!("{:?}", worked.problem));
+        let k = r.kills.clone().expect("kills");
+        eprintln!("{k:?}\n{:#?}", r.steps);
+        assert!(k.killed_per_second > 0.0, "{k:?}");
+        assert!(k.bursts_per_pack.unwrap_or(0.0) > 0.0, "{k:?}");
+        assert!(
+            r.steps
+                .iter()
+                .any(|s| s.name == PLAGUE_BURST && s.pack_dps > 0.0)
+        );
+    }
+
+    /// The Trader on weapon set II (Ches, 2026-12-21: a build with other
+    /// weapons on each set must let one pick the set): set II's weapon
+    /// slots are listed, PoB's numbers are worked out in set II, a search
+    /// for its weapon slot is made, and afterwards the build is back on
+    /// the set it had in use (the helper keeps the build between asks).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_trades_in_another_weapon_set() {
+        use pricer_core::trader::{Augments, SearchOptions};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let slots = |info: &TraderInfo| -> Vec<String> {
+            info.slots.iter().map(|s| s.slot.clone()).collect()
+        };
+        let one = calc.trader(None, None).unwrap();
+        assert!(
+            slots(&one).contains(&"Weapon 1".to_owned()),
+            "{:?}",
+            slots(&one)
+        );
+        assert_eq!(one.weapon_set_in_use, Some(1));
+        assert!(one.weapon_sets.unwrap_or(0) >= 2, "{:?}", one.weapon_sets);
+        let two = calc.trader(None, Some(2)).unwrap();
+        eprintln!("set II: {:?}, worked in {:?}", slots(&two), two.weapon_set);
+        assert!(
+            !slots(&two).contains(&"Weapon 1".to_owned()),
+            "{:?}",
+            slots(&two)
+        );
+        assert!(
+            slots(&two).contains(&"Weapon 1 Swap".to_owned()),
+            "{:?}",
+            slots(&two)
+        );
+        assert!(slots(&two).contains(&"Helmet".to_owned()));
+        assert_eq!(two.weapon_set, Some(2));
+        let options = SearchOptions {
+            status: "securable".into(),
+            weights: pricer_core::trader::default_weights(),
+            corrupted: false,
+            mirrored: false,
+            augments: Augments::Remove,
+            max_price: None,
+            max_price_type: None,
+            max_level: None,
+            weapon_set: Some(2),
+            rotation: None,
+        };
+        let query = calc
+            .trade_query("Weapon 1 Swap", &options, None, None)
+            .unwrap();
+        assert_eq!(query["stats"][0]["type"], "weight", "{query}");
+        // Put back: set I's slots again.
+        let again = calc.trader(None, None).unwrap();
+        assert_eq!(slots(&again), slots(&one));
+        assert_eq!(again.weapon_set, one.weapon_set);
+    }
+
+    /// The Trader by the skill rotation's DPS (Ches, 2026-12-21: "give you
+    /// the option to search by skill rotation dps"): with "RotationDPS" in
+    /// the weights, PoB's own Trader weighs the slot's mods and scores the
+    /// listings by the rotation the app plays out for each calculation. A
+    /// ring adding attack damage raises the rotation (Viper Strike on a
+    /// dagger) and says so in its lines; a ring of life doesn't; asked
+    /// without a rotation, the search is refused with what to do.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_trades_by_the_rotations_dps() {
+        use pricer_core::rotation::{Rotation, Step};
+        use pricer_core::trader::{Augments, ROTATION_STAT, SearchOptions, StatWeight};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        calc.edit(
+            &Change::Equip {
+                slot: "Weapon 1".into(),
+                item: dagger.into(),
+            },
+            None,
+        )
+        .unwrap();
+        calc.edit(
+            &Change::AddGem {
+                group: 0,
+                name: "Viper Strike".into(),
+                replace: None,
+            },
+            None,
+        )
+        .unwrap();
+        let b = calc.config(None).unwrap().build;
+        let strike = b.skill_named("Viper Strike").expect("Viper Strike");
+        let main = Some(strike);
+        let rotation = Rotation {
+            steps: vec![Step::new("Viper Strike")],
+            ..Rotation::default()
+        };
+        let options = SearchOptions {
+            status: "securable".into(),
+            weights: vec![StatWeight {
+                stat: ROTATION_STAT.into(),
+                weight: 1.0,
+            }],
+            corrupted: false,
+            mirrored: false,
+            augments: Augments::Remove,
+            max_price: None,
+            max_price_type: None,
+            max_level: None,
+            weapon_set: None,
+            rotation: None,
+        };
+        // No rotation: refused, saying where to make one.
+        let e = calc
+            .trade_query("Ring 1", &options, main, None)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Skill rotation window"), "{e}");
+        // PoB's search, weighted by the rotation.
+        let started = std::time::Instant::now();
+        let query = calc
+            .trade_query("Ring 1", &options, main, Some(&rotation))
+            .unwrap();
+        let filters = query["stats"][0]["filters"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        eprintln!(
+            "{} mods weighed in {:.1}s",
+            filters.len(),
+            started.elapsed().as_secs_f64()
+        );
+        assert_eq!(query["stats"][0]["type"], "weight", "{query}");
+        assert!(!filters.is_empty(), "{query}");
+        // The listings, scored by it.
+        let attack = "Rarity: RARE\nTest Loop\nRuby Ring\n--------\nItem Level: 80\n--------\n\
+                      Adds 10 to 20 Physical Damage to Attacks\n";
+        let life = "Rarity: RARE\nTest Band\nRuby Ring\n--------\nItem Level: 80\n--------\n\
+                    +50 to maximum Life\n";
+        let scores = calc
+            .trade_score(
+                "Ring 1",
+                &[attack.to_owned(), life.to_owned()],
+                &options,
+                main,
+                Some(&rotation),
+            )
+            .unwrap();
+        eprintln!("{scores:#?}");
+        let (a, l) = (&scores[0], &scores[1]);
+        assert!(a.error.is_none() && l.error.is_none(), "{scores:?}");
+        let gain = |s: &Score| {
+            s.details
+                .iter()
+                .find(|d| d.stat == ROTATION_STAT)
+                .map(|d| d.change)
+                .expect("the rotation's change")
+        };
+        assert!(gain(a) > 1.0, "{a:?}");
+        assert!(gain(l).abs() < 0.5, "{l:?}");
+        assert!(gain(a) > gain(l));
+        assert!(
+            a.lines
+                .iter()
+                .any(|x| x.text.contains("Skill rotation DPS") && x.good),
+            "{:?}",
+            a.lines
+        );
+        // The helper is still in step: PoB's own weights work after.
+        let plain = SearchOptions {
+            weights: pricer_core::trader::default_weights(),
+            ..options
+        };
+        calc.trade_query("Ring 1", &plain, main, None).unwrap();
+    }
+
+    /// Darkness for the skill rotation (the darkness patch, Ches asked
+    /// 2026-12-20): the pool's facts come with each step's numbers (the
+    /// maximum with "+N to Maximum Darkness", Dark Fortune's regeneration,
+    /// Dark Torture's cost, Conceal's gain), and Dark Torture's "30% less effect of
+    /// Darkness" makes an Ambushing hit's 30 Darkness 42% more instead of
+    /// 60%: its rotation numbers fall by 1.42 / 1.6. "Darkness expended by
+    /// the hit" set to 0 leaves no Darkness more damage at all.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_tells_the_rotation_its_darkness() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::rotation::{Settings, StepAsk, StepNumbers};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let dagger = "Rarity: NORMAL\nGlass Shank\n--------\nItem Level: 80\n";
+        // Viper Strike's numbers (with Dark Torture or not) under these
+        // Darkness settings, Ambushing.
+        let run = |torture: bool, expended: &[i64]| -> Vec<StepNumbers> {
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::Equip {
+                    slot: "Weapon 1".into(),
+                    item: dagger.into(),
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Darkness".into(),
+                        enabled: true,
+                        text: "Regenerate 3 Darkness per second\n+5 to Maximum Darkness".into(),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            // Viper Strike in a group of its own (group 0: a new one),
+            // Dark Torture put in that group.
+            calc.edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Viper Strike".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            let b = calc.config(None).unwrap().build;
+            let at = b.skill_named("Viper Strike").expect("Viper Strike");
+            if torture {
+                calc.edit(
+                    &Change::AddGem {
+                        group: at.group,
+                        name: "Dark Torture".into(),
+                        replace: None,
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let variants = expended
+                .iter()
+                .map(|d| {
+                    let mut s = Settings::new();
+                    s.insert("conditionAmbushing".into(), json!(true));
+                    s.insert("darknessExpended".into(), json!(d));
+                    s
+                })
+                .collect();
+            let answer = calc
+                .rotation(
+                    &[StepAsk {
+                        group: at.group,
+                        active: at.active,
+                        part: None,
+                        variants,
+                    }],
+                    None,
+                    None,
+                )
+                .unwrap();
+            // Shroud with Conceal: 10 Darkness on entering Stealth.
+            calc.edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Shroud".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            let b = calc.config(None).unwrap().build;
+            let shroud = b.skill_named("Shroud").expect("Shroud");
+            calc.edit(
+                &Change::AddGem {
+                    group: shroud.group,
+                    name: "Conceal".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            let concealed = calc
+                .rotation(
+                    &[StepAsk {
+                        group: shroud.group,
+                        active: shroud.active,
+                        part: None,
+                        variants: vec![Settings::new()],
+                    }],
+                    None,
+                    None,
+                )
+                .unwrap();
+            let d = concealed.steps[0].variants[0].darkness.clone();
+            assert_eq!(d.map(|d| d.on_stealth), Some(10.0), "Conceal");
+            answer.steps[0].variants.clone()
+        };
+        let plain = run(false, &[0, 30]);
+        let torture = run(true, &[0, 30]);
+        let facts = plain[0]
+            .darkness
+            .clone()
+            .expect("the darkness patch's facts");
+        println!("{facts:?} / {:?}", torture[0].darkness);
+        assert_eq!(facts.max, 35.0);
+        assert_eq!(facts.regen, 3.0);
+        assert_eq!(facts.cost, None);
+        assert_eq!(
+            torture[0].darkness.as_ref().and_then(|d| d.cost),
+            Some(30.0)
+        );
+        let hit = |n: &StepNumbers| n.hit.unwrap_or(0.0);
+        // No Darkness expended: the gem changes nothing.
+        assert!(
+            (hit(&torture[0]) / hit(&plain[0]) - 1.0).abs() < 1e-6,
+            "{} vs {}",
+            hit(&torture[0]),
+            hit(&plain[0])
+        );
+        // 30 expended: 60% more plain, 42% with Dark Torture (before the
+        // enemy's armour, which takes a little more off bigger hits).
+        let more_plain = hit(&plain[1]) / hit(&plain[0]);
+        let more_torture = hit(&torture[1]) / hit(&torture[0]);
+        println!("30 Darkness: x{more_plain:.3} plain, x{more_torture:.3} with Dark Torture");
+        assert!(more_plain > 1.45 && more_plain < 1.61, "{more_plain}");
+        assert!(more_torture > 1.3 && more_torture < 1.43, "{more_torture}");
+        assert!(more_torture < more_plain - 0.1);
     }
 
     /// The impale patch's lines (PoB gap scan, 2026-12-19: every Impale
@@ -6434,6 +7763,257 @@ mod tests {
         assert_eq!(unread, 2);
     }
 
+    /// The Poison Shadow uniques the unique review found PoB blind to
+    /// (2026-12-20, Ches said go ahead): Atsak's Sight's "Ambushing Hits
+    /// inflict Poison" (the ambush patch), Fidelio's Lucky Deflect after
+    /// Stealth breaks (lucky_deflect: PoB's own DeflectIsLucky, under
+    /// "Has Stealth broken Recently?" or "Is the hit Ambushing?"),
+    /// Sorrowshroud's infinite Shades (shade: the option left empty counts
+    /// the Shade Limit, 3 plus "+N to Shade Limit"), and Killjoy's and Grip
+    /// of Kulemak's doubled Killstreak (killstreak: empty counts 500 with
+    /// one, 1000 with both, so Culling Strike against a Unique).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_the_poison_shadow_uniques() {
+        use pricer_core::pob::CustomModGroup;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let keys: Vec<String> = ["DeflectChance", "Evasion", "CullPercent"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // The unread lines and these stats, with the lines and settings.
+        let run = |off: &[&str], text: &str, config: &[(&str, Value)]| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        // Some Deflection Rating, so a deflect chance shows;
+                        // an Ambushing line, so the ambush option shows.
+                        text: format!(
+                            "+800 to Deflection Rating\n\
+                             1% increased Damage with Ambushing Skills\n{text}"
+                        ),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            for (var, value) in config {
+                calc.edit(
+                    &Change::Config {
+                        var: (*var).into(),
+                        value: Some(value.clone()),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let unread: Vec<String> = info.custom_mods[0].unread().map(String::from).collect();
+            let (_, values) = calc.output(&keys, false, None).unwrap();
+            let num = |k: &str| values.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            (
+                unread,
+                num("DeflectChance"),
+                num("Evasion"),
+                num("CullPercent"),
+            )
+        };
+
+        // Fidelio: Lucky only once Stealth has broken (or the hit ambushes).
+        let fidelio = "Chance to Deflect Hits is Lucky if Stealth has broken Recently";
+        let (unread, plain, _, _) = run(&[], fidelio, &[]);
+        assert!(unread.is_empty(), "{unread:?}");
+        assert!(plain > 0.0 && plain < 100.0, "{plain}");
+        let lucky = 100.0 * (1.0 - (1.0 - plain / 100.0).powi(2));
+        for var in ["conditionStealthBrokenRecently", "conditionAmbushing"] {
+            let (_, deflect, _, _) = run(&[], fidelio, &[(var, json!(true))]);
+            assert!(
+                (deflect - lucky).abs() < 1e-6,
+                "{var}: {plain} -> {deflect}, not {lucky}"
+            );
+        }
+        let (unread, deflect, _, _) = run(
+            &["lucky_deflect"],
+            fidelio,
+            &[("conditionStealthBrokenRecently", json!(true))],
+        );
+        assert_eq!(unread, [fidelio]);
+        assert!((deflect - plain).abs() < 1e-6);
+
+        // Atsak's Sight: read (by the ambush patch); unread without it.
+        let atsak = "Ambushing Hits inflict Poison";
+        let (unread, _, _, _) = run(&[], atsak, &[]);
+        assert!(unread.is_empty(), "{unread:?}");
+        let (unread, _, _, _) = run(&["ambush"], atsak, &[]);
+        assert!(unread.contains(&atsak.to_string()), "{unread:?}");
+
+        // Sorrowshroud: +10 Evasion per Shade shows how many are counted.
+        let per_shade = "+10 to Evasion Rating per Shade you have";
+        let (unread, _, none, _) = run(&[], per_shade, &[]);
+        assert!(unread.is_empty(), "{unread:?}");
+        let evasion = |text: &str, config: &[(&str, Value)]| {
+            let (unread, _, e, _) = run(&[], &format!("{per_shade}\n{text}"), config);
+            assert!(unread.is_empty(), "{unread:?}");
+            e
+        };
+        let shades = |e: f64| e - none;
+        // (Evasion has increases on the fixture: compare ratios to one Shade.)
+        let one = shades(evasion("", &[("multiplierShade", json!(1))]));
+        assert!(one > 0.0);
+        let infinite = shades(evasion("Shade duration is infinite", &[]));
+        assert!((infinite / one - 3.0).abs() < 1e-6, "{infinite} vs {one}");
+        let raised = shades(evasion(
+            "Shade duration is infinite\n+1 to Shade Limit",
+            &[],
+        ));
+        assert!((raised / one - 4.0).abs() < 1e-6, "{raised} vs {one}");
+        // A count typed in wins.
+        let typed = shades(evasion(
+            "Shade duration is infinite",
+            &[("multiplierShade", json!(1))],
+        ));
+        assert!((typed / one - 1.0).abs() < 1e-6, "{typed} vs {one}");
+
+        // Killjoy and Grip of Kulemak: both double the streak to 1000,
+        // Culling Strike against a Unique (a boss). One alone: 500, no cull.
+        let soul = "Gain 1 Killstreak per Power of slain enemies";
+        let killjoy = "On-Kill Effects happen twice";
+        let grip = "Targets affected by Abyssal Wasting in your Presence have double Power";
+        let boss = [("enemyIsBoss", json!("Boss"))];
+        let (unread, _, _, cull) = run(&[], &format!("{soul}\n{killjoy}"), &boss);
+        assert!(unread.is_empty(), "{unread:?}");
+        assert_eq!(cull, 0.0);
+        let (unread, _, _, cull) = run(&[], &format!("{soul}\n{killjoy}\n{grip}"), &boss);
+        assert!(unread.is_empty(), "{unread:?}");
+        assert!(cull > 0.0, "{cull}");
+        // A streak typed in wins over the doublings.
+        let (_, _, _, cull) = run(
+            &[],
+            &format!("{soul}\n{killjoy}\n{grip}"),
+            &[boss[0].clone(), ("multiplierKillstreak", json!(300))],
+        );
+        assert_eq!(cull, 0.0);
+        set_patches_off(&[]);
+    }
+
+    /// Viper's Pledge's (and the Bloodletting Dagger's) implicit: an
+    /// Ambushing hit stores Corrupted Blood worth X% of its damage, paid
+    /// out by the hits after it (corrupted_blood: X% more hit damage while
+    /// Ambushing, worked out after the ailments, so the poison is the same).
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_reads_ambush_corrupted_blood_and_poison() {
+        use pricer_core::pob::CustomModGroup;
+        use pricer_core::rotation::{Settings, StepAsk};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        // Viper Strike's hit and its poison (None if it doesn't poison),
+        // with the dagger, the lines, and the hit Ambushing or not.
+        let run = |off: &[&str], dagger: &str, text: &str, ambushing: bool| {
+            set_patches_off(&off.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let cache = tempfile::tempdir().unwrap();
+            let mut calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&build).unwrap();
+            calc.edit(
+                &Change::Equip {
+                    slot: "Weapon 1".into(),
+                    item: format!("Rarity: NORMAL\n{dagger}\n--------\nItem Level: 80\n"),
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::CustomMods {
+                    groups: vec![CustomModGroup {
+                        title: "Lines".into(),
+                        enabled: true,
+                        text: format!("1% increased Damage with Ambushing Skills\n{text}"),
+                    }],
+                },
+                None,
+            )
+            .unwrap();
+            calc.edit(
+                &Change::AddGem {
+                    group: 0,
+                    name: "Viper Strike".into(),
+                    replace: None,
+                },
+                None,
+            )
+            .unwrap();
+            if ambushing && !off.contains(&"ambush") {
+                calc.edit(
+                    &Change::Config {
+                        var: "conditionAmbushing".into(),
+                        value: Some(json!(true)),
+                    },
+                    None,
+                )
+                .unwrap();
+            }
+            let info = calc.config(None).unwrap();
+            let b = info.build;
+            let at = b.skill_named("Viper Strike").unwrap();
+            let answer = calc
+                .rotation(
+                    &[StepAsk {
+                        group: at.group,
+                        active: at.active,
+                        part: None,
+                        variants: vec![Settings::new()],
+                    }],
+                    None,
+                    None,
+                )
+                .unwrap();
+            let n = answer.steps[0].variants[0].clone();
+            let poison = n
+                .ailments
+                .iter()
+                .find(|a| a.kind == "Poison")
+                .and_then(|a| a.single_dps);
+            (n.hit.expect("Viper Strike hits"), poison)
+        };
+        // PoB's data splits the implicit in two; a copied item has it whole.
+        let split = "Bloodletting Dagger\nImplicits: 2\n\
+                     Ambushing Hits with this Weapon inflict Corrupted Blood on\n\
+                     Hit equal to 30% of Damage dealt";
+        let whole = "Bloodletting Dagger\nImplicits: 1\n\
+                     Ambushing Hits with this Weapon inflict Corrupted Blood on Hit \
+                     equal to 30% of Damage dealt";
+        for dagger in [split, whole] {
+            let (hit, poison) = run(&[], dagger, "", false);
+            let (cb_hit, cb_poison) = run(&[], dagger, "", true);
+            let (off_hit, off_poison) = run(&["corrupted_blood"], dagger, "", true);
+            println!("Corrupted Blood: {hit} / {off_hit} -> {cb_hit}");
+            // The ambush's own 1% (and the hit's Ambushing lines) aside, the
+            // patch adds 30% of the Ambushing hit.
+            assert!(off_hit > hit, "{hit} -> {off_hit}");
+            assert!(
+                (cb_hit / off_hit - 1.3).abs() < 1e-6,
+                "{off_hit} -> {cb_hit}"
+            );
+            // The poison isn't fed by it.
+            let (p, q) = (cb_poison.unwrap(), off_poison.unwrap());
+            assert!((p - q).abs() < 1e-6 * q.max(1.0), "{q} -> {p}");
+            assert!(poison.is_some());
+        }
+
+        set_patches_off(&[]);
+    }
+
     /// Jagged Edge and Ghost Dance (PoB gap scan, 2026-12-19: PoB maps
     /// none of their stats). Jagged Edge's shards add damage to a dagger's
     /// Viper Strike only once the build can Impale (the shards come from
@@ -6715,6 +8295,205 @@ mod tests {
         let after = calc.items(None).unwrap();
         assert_eq!(after.items.len(), before.items.len(), "no stray item");
         assert_eq!(after.edits, before.edits, "no edit made");
+    }
+
+    /// (Ches, 2026-12-20: "an option to have the increases and the power
+    /// highlighting from the rotation") Next passives ranked by the skill
+    /// rotation: the base is the rotation's DPS as `work_rotation` gives
+    /// it, and each notable within reach has its rotation DPS (small ones
+    /// only when asked); without the rotation, none.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_ranks_passives_by_the_skill_rotation() {
+        use pricer_core::passives::{RankBy, ranked};
+        use pricer_core::rotation::{Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let rotation = Rotation {
+            steps: vec![
+                Step::new("High Velocity Rounds"),
+                Step::new("Fragmentation Rounds"),
+            ],
+            ..Rotation::default()
+        };
+        let base = calc
+            .work_rotation(&b, &rotation, None)
+            .unwrap()
+            .result
+            .unwrap()
+            .dps;
+        let plain = calc.passives(3, None).unwrap();
+        assert!(!plain.has_rotation());
+        // Six points: the fixture's nearest notables.
+        let info = calc
+            .passives_with(6, None, Some((&rotation, SmallRotation::No)))
+            .unwrap();
+        assert!(info.nodes.iter().any(|n| n.kind == "Notable"));
+        assert_eq!(info.rotation_problem, None);
+        let got = info.rotation_base.unwrap();
+        assert!((got - base).abs() <= 1e-6 * base, "{got} vs {base}");
+        assert!(
+            info.nodes
+                .iter()
+                .filter(|n| n.kind != "Normal")
+                .all(|n| n.rotation_after.is_some())
+        );
+        assert!(
+            info.nodes
+                .iter()
+                .filter(|n| n.kind == "Normal")
+                .all(|n| n.rotation_after.is_none())
+        );
+        let list = ranked(&info, &RankBy::Rotation, false);
+        assert!(!list.is_empty(), "no notable adds to the rotation");
+        println!(
+            "rotation {base:.1}; best {} {:+.2}% a point",
+            list[0].name,
+            info.rank(list[0], &RankBy::Rotation)
+        );
+        // Small passives too when asked.
+        let small = calc
+            .passives_with(1, None, Some((&rotation, SmallRotation::WithWay)))
+            .unwrap();
+        assert!(small.rotation_small);
+        assert!(small.nodes.iter().all(|n| n.rotation_after.is_some()));
+        // For the tree's glow: what every passive adds itself, without the
+        // slower way to the small ones. A passive's own numbers are those
+        // of the passive alone, so runs of small ones with the same words
+        // (kept by them in the helper) come out the same.
+        // Eight points: within six, every notable the fixture reaches that
+        // is worth its way also adds something itself.
+        let glow = calc
+            .passives_with(8, None, Some((&rotation, SmallRotation::Own)))
+            .unwrap();
+        assert!(glow.rotation_small_own && !glow.rotation_small);
+        let mut by_words = std::collections::HashMap::new();
+        for n in &glow.nodes {
+            let own = match n.points {
+                1 => n.rotation_after,
+                _ => n.own.as_ref().and_then(|o| o.rotation_after),
+            };
+            let own = own.unwrap_or_else(|| panic!("{} has no rotation of its own", n.name));
+            let first = *by_words.entry((&n.kind, &n.stats)).or_insert(own);
+            assert!((first - own).abs() <= 1e-6 * base, "{}", n.name);
+            assert!(n.points == 1 || n.kind != "Normal" || n.rotation_after.is_none());
+        }
+        // Some far notable or keystone is only as good as its way: neither
+        // lit nor listed.
+        let lit = glow.own_gains(&RankBy::Rotation);
+        assert!(!lit.is_empty());
+        let listed = ranked(&glow, &RankBy::Rotation, false);
+        let useless: Vec<_> = glow
+            .nodes
+            .iter()
+            .filter(|n| n.kind != "Normal" && glow.rank(n, &RankBy::Rotation) > 0.0)
+            .filter(|n| !lit.contains_key(&(n.id.unwrap() as u32)))
+            .collect();
+        assert!(!useless.is_empty(), "the fixture has no such passive");
+        assert!(useless.iter().all(|n| listed.iter().all(|l| l.id != n.id)));
+        println!("lit {}, left out {}", lit.len(), useless.len());
+        // The helper is still in step after the passives' asks: another
+        // ask answers.
+        assert!(calc.passives(1, None).is_ok());
+    }
+
+    /// (Ches, 2026-12-21) Next passives said "the rotation deals no
+    /// damage" for his "Mapping" rotation, which the Skill rotation window
+    /// works out fine: its enemies die, at PoB's normal monster's life (no
+    /// life given). The passives' quicker path (driver.lua
+    /// make_rotation_dps, the optimizer's too) never sent that life, so
+    /// the play-out failed, its DPS came back as 0, and the reason was
+    /// lost. Now each step's numbers carry PoB's life there too, and the
+    /// list's base is the Skill rotation window's DPS.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_ranks_passives_by_a_rotation_whose_enemies_die() {
+        use pricer_core::rotation::{Rotation, Step};
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, &cache.path().join("pob-calc")).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let b = calc.load(&build).unwrap().clone();
+        let rotation = Rotation {
+            steps: vec![
+                Step::new("High Velocity Rounds"),
+                Step::new("Fragmentation Rounds"),
+            ],
+            pack: 5,
+            kills: true,
+            ..Rotation::default()
+        };
+        assert!(rotation.life_given().is_none(), "PoB's life, not one given");
+        let base = calc
+            .work_rotation(&b, &rotation, None)
+            .unwrap()
+            .result
+            .unwrap()
+            .pack_dps;
+        assert!(base > 0.0);
+        let info = calc
+            .passives_with(3, None, Some((&rotation, SmallRotation::No)))
+            .unwrap();
+        assert_eq!(info.rotation_problem, None);
+        let got = info.rotation_base.unwrap();
+        assert!((got - base).abs() <= 1e-6 * base, "{got} vs {base}");
+        assert!(calc.passives(1, None).is_ok());
+    }
+
+    /// (Ches, 2026-12-19: "Will the passive tree window reflect this
+    /// change now?") Next passives ranks by PoB's own numbers, where "Have
+    /// you Crit Recently?" is a Configuration tick, off unless ticked: a
+    /// build critting on most uses was ranked as if it never crit, and
+    /// Moment of Truth ("if you haven't dealt a Critical Hit Recently")
+    /// came out on top. The list is now worked out with the condition on
+    /// when a crit in the last 4 seconds is more likely than not, as the
+    /// skill rotation decides it.
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_ranks_passives_as_having_crit_recently() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let cache = tempfile::tempdir().unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        // The fixture's skill crits rarely (about 5% a use, under 3 uses
+        // in 4 s): left as PoB has it.
+        let rare = calc.passives(1, None).unwrap().crit_recently.unwrap();
+        assert!(!rare.assumed && rare.chance < 0.1, "{rare:?}");
+        // With +60% to Critical Hit Chance it crits on about half its
+        // uses: the list is worked out as having crit recently.
+        calc.edit(
+            &Change::CustomMods {
+                groups: vec![pricer_core::pob::CustomModGroup {
+                    title: "Crits".into(),
+                    enabled: true,
+                    text: "+60% to Critical Hit Chance".into(),
+                }],
+            },
+            None,
+        )
+        .unwrap();
+        let often = calc.passives(1, None).unwrap().crit_recently.unwrap();
+        assert!(often.assumed && often.chance > 0.4, "{often:?}");
+        // The build's own Configuration is left as it was.
+        let info = calc.config(None).unwrap();
+        assert!(
+            !info
+                .sections
+                .iter()
+                .flat_map(|s| &s.options)
+                .any(|o| o.var == "conditionCritRecently" && o.value == Some(json!(true))),
+            "the tick leaked into the build"
+        );
     }
 
     #[test]
@@ -7314,28 +9093,39 @@ mod tests {
         std::fs::copy(&fixture, &a).unwrap();
         let amulet = "Rarity: RARE\nDoom Charm\nCrimson Amulet\n--------\nItem Level: 80\n--------\n+50 to maximum Life\n";
 
-        // No recipes yet: nothing to anoint with, and it says so.
+        // Before the game's recipes are read. PoB 0.26's 1.0 tree has no
+        // recipes: nothing to anoint with, and it says so. PoB 0.27's has
+        // its own (960 of them): those, and "recipes" known (it said none,
+        // so the Items window asked for the game's files for nothing).
         let mut calc = Calc::start(&pob, cache.path()).unwrap();
         calc.load(&a).unwrap();
         let none = calc.item_anoints(amulet).unwrap();
-        assert!(
-            none.anointable && !none.recipes && none.notables.is_empty(),
-            "{none:?}"
-        );
-        // The game's recipes, as the app keeps them: read when first asked,
-        // even after the helper started.
-        std::fs::write(
-            crate::game_data::anoints_file(cache.path()),
-            r#"{"ailments38": ["Paranoia", "Greed", "Isolation"], "no_such_node": ["Ire", "Ire", "Ire"]}"#,
-        )
-        .unwrap();
-        drop(calc);
-        let mut calc = Calc::start(&pob, cache.path()).unwrap();
-        calc.load(&a).unwrap();
+        assert!(none.anointable, "{none:?}");
+        let pobs_own = !none.notables.is_empty();
+        assert_eq!(none.recipes, pobs_own, "{:?}", none.notables.len());
+        if !pobs_own {
+            // The game's recipes, as the app keeps them: read when first
+            // asked, even after the helper started.
+            std::fs::write(
+                crate::game_data::anoints_file(cache.path()),
+                r#"{"ailments38": ["Paranoia", "Greed", "Isolation"], "no_such_node": ["Ire", "Ire", "Ire"]}"#,
+            )
+            .unwrap();
+            drop(calc);
+            calc = Calc::start(&pob, cache.path()).unwrap();
+            calc.load(&a).unwrap();
+        }
         let info = calc.item_anoints(amulet).unwrap();
         assert!(info.recipes, "{info:?}");
-        assert_eq!(info.notables.len(), 1, "{info:?}");
-        let toxins = &info.notables[0];
+        if !pobs_own {
+            assert_eq!(info.notables.len(), 1, "{info:?}");
+        }
+        // The same recipe either way (the game's, and PoB 0.27's export).
+        let toxins = info
+            .notables
+            .iter()
+            .find(|n| n.name == "Fast Acting Toxins")
+            .expect("Fast Acting Toxins");
         assert_eq!(toxins.name, "Fast Acting Toxins");
         assert_eq!(toxins.emotions, ["Paranoia", "Greed", "Isolation"]);
         assert!(toxins.matches("ailments faster"), "{toxins:?}");
@@ -7706,6 +9496,74 @@ mod tests {
         let mut fresh = Calc::start(&pob, cache.path()).unwrap();
         assert_eq!(fresh.load(&a).unwrap().life, planned.build.life);
         assert!(!fresh.edits().unsaved);
+    }
+
+    /// PoB 0.27 moved the campaign's quest rewards onto the tree (nodes
+    /// PoB allocates "for free": `isQuestReward`/`isFreeAllocate`, not
+    /// counted as points spent). Next passives offered them as passives
+    /// to spend a point on: Uhtred's Boon's "+10 to Spirit" came first,
+    /// and allocating it spent no point (`a_copy_of_pobs_source_edits_
+    /// undoes_and_saves` saw "used" stay put). Neither Next passives nor
+    /// the optimizer's list of passives to ask for may hold one. On PoB
+    /// 0.26 (no quest nodes) this holds with nothing to check.
+    #[test]
+    #[ignore = "needs a clone of PathOfBuilding-PoE2 (POE2_PRICER_POB_DIR)"]
+    fn a_copy_of_pobs_source_offers_no_quest_reward_as_a_passive() {
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let build = builds.path().join("Quests.xml");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        std::fs::copy(&fixture, &build).unwrap();
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&build).unwrap();
+        let quests: std::collections::HashSet<u32> = calc
+            .tree()
+            .unwrap()
+            .nodes
+            .iter()
+            .filter(|n| n.quest == Some(true))
+            .map(|n| n.id)
+            .collect();
+        println!("{} quest reward nodes on the tree", quests.len());
+        // Deep enough to reach the detached quest nodes (one step each).
+        let next = calc.passives(3, None).unwrap();
+        let offered: Vec<&str> = next
+            .nodes
+            .iter()
+            .filter(|n| n.id.is_some_and(|id| quests.contains(&(id as u32))))
+            .map(|n| n.name.as_str())
+            .collect();
+        assert!(offered.is_empty(), "quest rewards offered: {offered:?}");
+        // Each one offered costs what PoB counts: the first one allocated
+        // is `points` more passives spent.
+        let used = next.used.unwrap();
+        let first = &next.nodes[0];
+        calc.edit(
+            &Change::Alloc {
+                node: first.id.unwrap() as u32,
+                attribute: None,
+                weapon_set: None,
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            calc.passives(1, None).unwrap().used,
+            Some(used + first.points),
+            "{}",
+            first.name
+        );
+        let facts = calc.optimize_facts(None).unwrap();
+        let asked: Vec<&str> = facts
+            .passives
+            .iter()
+            .filter(|p| quests.contains(&p.id))
+            .map(|p| p.name.as_str())
+            .collect();
+        assert!(asked.is_empty(), "quest rewards to ask for: {asked:?}");
     }
 
     /// Editing the loaded build in PoB's memory: passives, settings, gems,
@@ -8226,6 +10084,42 @@ mod tests {
         assert!(
             failures.is_empty(),
             "the build's setting changed the rotation: {failures:?}"
+        );
+    }
+
+    /// Viper's Bite's serpent inflicts Necrotic Poison: no stack limit.
+    /// PoB 0.27 handles that itself (its StacksMax is math.huge, so its
+    /// StackPotential, stacks / max, is 0), and the rotation threw the
+    /// serpent's poison away (Ches's long search, 2026-12-20: the serpent's
+    /// ailment DPS 1,117 -> 0.12 on 0.27). On any PoB, the serpent's step
+    /// must carry its poison. Run on PoB 0.27 or later, with Ches's build.
+    #[test]
+    #[ignore]
+    fn audit_the_rotation_keeps_necrotic_poison_with_no_limit() {
+        let (mut calc, b, _keep) = audit_calc();
+        let main = b.skill_named("Viper Strike");
+        let rotation =
+            audit_rotation(&["Shroud", "Viper Strike", "Pestilent Volley", "Viper's Bite"]);
+        let w = calc.work_rotation(&b, &rotation, main).unwrap();
+        let r = w.result.unwrap();
+        for s in &r.steps {
+            println!(
+                "  {:<40} hit {:>8.1} ailment {:>8.1}",
+                s.label, s.hit_dps, s.ailment_dps
+            );
+        }
+        // The serpent's own row (the bite's own hit carries next to no
+        // poison on any PoB, by design).
+        let bite = r
+            .steps
+            .iter()
+            .find(|s| s.label.contains("its serpent"))
+            .expect("a step for Viper's Bite's serpent");
+        assert!(
+            bite.ailment_dps > bite.hit_dps,
+            "the serpent's poison is lost: {} ailment vs {} hit",
+            bite.ailment_dps,
+            bite.hit_dps
         );
     }
 

@@ -1,5 +1,5 @@
 {
-  "about": "The long search (Ches, 2026-12-19): started from the optimizer window's Long search tab with the set-up (uniques alone, quick), it runs as its own program, the tab shows it running, the optimizer's own answer and the best builds found; a find goes in the plan while it keeps searching; Stop stops it and Continue is offered.",
+  "about": "The long search (Ches, 2026-12-19): started from the optimizer window's Long search tab with the set-up (uniques alone, quick), it runs as its own program, the tab shows it running, the optimizer's own answer and the best builds found, each on the inventory (Ches, 2026-12-21); a find goes in the plan while it keeps searching; Stop stops it and Continue is offered.",
   "needs": [
     "pob"
   ],
@@ -22,6 +22,7 @@
     {"wait_for": "Best builds found"},
     {"expect_state": {"path": "/optimizer/long/searches/0/top", "exists": true}},
     {"wait_ms": 1000},
+    {"expect_state": {"path": "/optimizer/long/searches/0/top_slots/0", "exists": true}},
     {"shot": "optimizer-long.png"},
     {"click": {"label": "Put in plan", "role": "Button", "nth": 0}},
     {"wait_for": "is in your plan"},

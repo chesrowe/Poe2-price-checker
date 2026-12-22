@@ -79,6 +79,68 @@ impl Search {
         Some(Row { response, picked })
     }
 
+    /// A selectable row drawn from atoms (a picture and text: a skill's
+    /// icon beside its name), searched by `words` (atoms have no one text
+    /// to search). `None` when the search hides it.
+    pub fn row_atoms<'a>(
+        &self,
+        ui: &mut Ui,
+        selected: bool,
+        words: &str,
+        atoms: impl egui::IntoAtoms<'a>,
+    ) -> Option<Row> {
+        if !self.shows(words) {
+            return None;
+        }
+        let response = ui.add(egui::Button::selectable(selected, atoms));
+        let picked = self.pick(&response);
+        Some(Row { response, picked })
+    }
+
+    /// A skill's row: its icon, then `text` (the skill's name, or words
+    /// around it), searched by that text. The icon is sized for body text;
+    /// [`Search::skill_row_small`] for a list of small text.
+    pub fn skill_row(
+        &self,
+        ui: &mut Ui,
+        selected: bool,
+        skill: &str,
+        text: impl Into<WidgetText>,
+    ) -> Option<Row> {
+        let size = super::gem_icons::size_for(ui, egui::TextStyle::Body);
+        self.skill_row_sized(ui, selected, skill, text, size)
+    }
+
+    /// [`Search::skill_row`] in a list of small text.
+    pub fn skill_row_small(
+        &self,
+        ui: &mut Ui,
+        selected: bool,
+        skill: &str,
+        text: impl Into<WidgetText>,
+    ) -> Option<Row> {
+        let size = super::gem_icons::size_for(ui, egui::TextStyle::Small);
+        self.skill_row_sized(ui, selected, skill, text, size)
+    }
+
+    fn skill_row_sized(
+        &self,
+        ui: &mut Ui,
+        selected: bool,
+        skill: &str,
+        text: impl Into<WidgetText>,
+        size: f32,
+    ) -> Option<Row> {
+        let text = text.into();
+        let words = text.text().to_owned();
+        self.row_atoms(
+            ui,
+            selected,
+            &words,
+            (super::gem_icons::skill_atom(skill, size), text),
+        )
+    }
+
     /// A row that may be greyed out: `why_not` is the reason it can't be
     /// picked (shown on hover), or `None` when it can. A greyed row is
     /// never picked, by a click or by Enter (Enter goes on to the next row

@@ -309,15 +309,19 @@ fn group_picker(ui: &mut Ui, g: &mut Gems, info: &GemsInfo) {
     let mut picked = None;
     ui.horizontal(|ui| {
         ui.label("Supports for");
+        let icon = super::gem_icons::size_for(ui, egui::TextStyle::Body);
         super::dropdown::combo(
             ui,
             "gems-group",
             groups.len(),
-            |c| c.selected_text(shown).height(400.0),
+            |c| {
+                c.selected_text((super::gem_icons::skill_atom(&shown, icon), shown.clone()))
+                    .height(400.0)
+            },
             |ui, search| {
                 for (at, name) in &groups {
                     if search
-                        .row(ui, info.group == Some(*at), *name)
+                        .skill_row(ui, info.group == Some(*at), name, *name)
                         .is_some_and(|r| r.picked)
                     {
                         picked = Some(*at);
@@ -387,7 +391,9 @@ pub fn contents(ui: &mut Ui, g: &mut Gems, height: f32, hold: bool) -> Option<Ch
             .color(MUTED),
         );
     }
-    ui.label(
+    super::gem_icons::skill_label_small(
+        ui,
+        skill,
         RichText::new(format!(
             "How each support gem would change {skill}{minion}, by Path of Building's numbers."
         ))

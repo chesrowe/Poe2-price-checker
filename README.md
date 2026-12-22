@@ -56,7 +56,10 @@ hand is in [`docs/manual-checks.md`](docs/manual-checks.md).
   missable permanent reward and quest item, act by act, ticked by itself
   from the game's log.
 - **Looks like the game.** Fonts, tooltip frames, item pictures and
-  currency icons are read from your game install (read-only), and every
+  currency icons are read from your game install (read-only). Wherever a
+  window names a skill, the skill's own icon from the game's skill bar is
+  drawn beside it, and an enemy debuff (Poisoned, Necrotic Poison, Shocked,
+  Withered, Hindered...) gets the game's symbol for it. Every
   window has a [menu button](#the-menu-button-and-window-hotkeys) and
   optional hotkey of its own.
 - **Updates itself** from GitHub releases, and shows what changed.
@@ -511,8 +514,8 @@ app's written on top from poe.ninja's prices. The rules are ported from
   can be a unique worth it. A stack of something cheap is highlighted once
   the stack is worth it (20 splinters). Divine Orbs always get their own
   spotlight. Cheaper drops are **hidden**, **dimmed** (small and grey), or
-  left to NeverSink. Exalted Orbs are never hidden for their price (there's a
-  switch for that), and a unique's base is hidden only when every unique on
+  left to NeverSink. Exalted Orbs are never hidden for their price (hide
+  them in Currency below if you like), and a unique's base is hidden only when every unique on
   it has a few listings on poe.ninja.
 - **Valuable bases:** normal, magic and rare gear with extra sockets or
   21%+ quality ("exceptional") worth more than the threshold gets a cyan
@@ -523,12 +526,31 @@ app's written on top from poe.ninja's prices. The rules are ported from
   missing or days old, the app runs its own scan instead, at most once a
   week, one trade search and one fetch a minute in the background (a couple
   of hours), and the window shows its progress.
+- **Currency:** every kind (currency orbs, essences, runes, soul cores,
+  omens, catalysts, distillates, fragments...) can be set to **By price**
+  (the threshold decides), **Show all** (cheap ones shown too, in their
+  kind's colours, even where NeverSink's stricter levels hide them) or
+  **Hide all** (valuable ones too). Open a kind to set single currencies
+  the same way (Lesser Jeweller's Orb: Hide; **Default** follows its
+  kind); a single one's choice beats its kind's. The list fills in once the filter has been written. Gold has
+  its own switch.
 - **Drops:** unidentified rares from a tier, rare jewels, waystones from a
   tier, uncut gems and uncut support gems from a level (each "Off" leaves it
   to NeverSink, "Hide all" hides them), gear with quality, pinnacle keys,
   NeverSink's exotic bases and mods kept above every hide, and a strict
   "hide every other normal, magic and rare equipment" (exceptional bases with
   extra sockets or quality are still shown).
+- **Your character's gear:** "Hide white and blue gear your character
+  can't use" hides normal and magic armour of a defence your class doesn't
+  use (a Shadow keeps evasion and energy shield bases, so armour and its
+  hybrids go) and weapons you don't wield. It follows the character you're
+  playing: the class and the weapons in its Path of Building build (every
+  weapon set), read again when they change, so it works for any class
+  and switches with the character you play. Tick more weapons to keep (a
+  trap you mean to use): each character keeps its own. Or switch
+  following off and pick a class. Rares,
+  uniques, valuable or exceptional bases and anything your groups or lists
+  show are never hidden by it.
 - **Your groups** (up to 12): show or hide items by name (a base, a unique,
   `Utility Belt|nonunique` to leave Mageblood alone, `Simulacrum
   Splinter|x15` for stacks of 15), or "Worth at least" a second, higher
@@ -874,7 +896,15 @@ number for PoB's breakdown of it. Optional hotkey: `calcs_hotkey`.
 **Skill rotation:** "Skill rotation (PoB)" in the menu button's list or
 the tray: list the skills you use in order (say Shroud, Viper Strike, Pestilent Volley,
 Viper's Bite) and get the damage per second of the whole rotation, with
-what each step adds. Conditions carry from step to step: Shroud (and the
+what each step adds. The window shows the result first (with a pack, the
+pack's DPS, then the main target's, how fast a pack dies and the same
+rotation on one target alone), the pack's grid under it, then each step
+on a card of its own: its skill, times in a row, Up, Down and Remove,
+and its settings folded under "Settings" with a line saying what's set.
+Click a card to show that step on the grid: its area, the enemies it
+reaches and its numbers. Where the enemies stand, whether they die,
+what fills a cooldown and the serpent are under "The fight"; each
+step's share and each skill used alone are under "Breakdown". Conditions carry from step to step: Shroud (and the
 Assassin's Bloodstalker) leaves
 Stealth until your next attack, so that attack is Ambushing and breaks
 it (Stealth broken recently, 4 s); any step can leave more ("Then:":
@@ -883,8 +913,11 @@ for some seconds, or from the next attack on). Path of Building works
 out each use under the conditions on at that moment, and whether the
 enemy is Poisoned then (or always, or never); Viper's Bite turns
 poisons Necrotic. Ambushing, Stealth, Stealth broken recently, "a
-Damaging Ailment inflicted in the past 8 seconds" and Necrotic poisons
-are the rotation's to decide: each step is worked out with them off unless
+Damaging Ailment inflicted in the past 8 seconds", "crit recently" (a
+Critical Hit in the last 4 seconds is more likely than not, from each
+hit's crit chance: so "if you haven't dealt a Critical Hit Recently",
+like Moment of Truth, counts only for a build that rarely crits) and
+Necrotic poisons are the rotation's to decide: each step is worked out with them off unless
 the step or an earlier one turns them on, whatever your build's
 Configuration has ticked (other conditions, such as enemy Maimed, stay as
 the build has them). The result shows what each step was used under. The rotation is then
@@ -902,12 +935,18 @@ poison's average damage. The enemy counts as Poisoned when it more likely
 than not is, and Cloud of Vipers' vipers bite one after another while
 the gas cloud lasts. An Ambushing Viper Strike Empowers as many melee
 attacks to trigger Virulent Burst as its gem says (3, 4 from gem level
-10, 5 from 20). A Viper's Bite that turns enough poison Necrotic (at
-least 10% of the enemy's Ailment Threshold, as PoB has it for the
-enemy's level) lures its serpent: PoB's "Serpent" part of the skill,
-hitting twice (as it emerges and as its jaws shut), each hit leaving a
-Necrotic Poison, on the whole pack unless "Viper's Bite's serpent
-reaches" says fewer. An Empowered Viper's Bite's Virulent Burst lands
+10, 5 from 20). A Viper's Bite on a Poisoned enemy lures its serpent
+(as in game, on every Bite after a Viper Strike, and on a Bite after a
+Bite while the enemy is still heavily Poisoned; tick "Serpent only on a
+heavily Poisoned enemy" for the gem's rule: all the poison on it,
+Necrotic too, at least 10% of the enemy's Ailment Threshold as PoB has
+it for the Configuration's enemy, a boss by default): PoB's "Serpent"
+part of the skill, hitting twice (as it emerges and as its jaws shut),
+each hit leaving a Necrotic Poison on every enemy within its 1.8 m bite
+(the whole pack on one spot unless "Viper's Bite's serpent reaches"
+says fewer). On a layout with enemies dying, its bite grows 5% in area
+for each enemy it has killed, up to 50% (the gem's text; a kill by its
+poison counts as its kill). An Empowered Viper's Bite's Virulent Burst lands
 with its hit, so the Bite turns the burst's poison too (else, with
 Lethal Venom, the burst's weak poison would block the next Viper
 Strike's). A Viper's Bite step itself is its "Strike" part. Impale, as
@@ -932,13 +971,42 @@ gas clouds at a time, as Pestilent Volley's spread). It shows
 the DPS once ailments have built up, the first cycle's, each step's hit
 and ailment DPS and uses per cycle, and each skill used alone for
 comparison. A step can be used several times in a row, or marked
-"Triggered" (Virulent Burst: it takes no time). "Enemies in the pack"
-(1 to 50) adds a pack: each step says how many enemies it reaches (one,
-some or the whole pack) and how many it spreads poison to (Pestilent
-Volley's gas: the main target's strongest poison lands on the others as
-Necrotic, the whole pack by default), and the pack's DPS shows beside the
-main target's. PoB's numbers are for one target; a skill part PoB doesn't
-model (Pestilent Volley's own poison) counts only what PoB has. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
+"Triggered" (Virulent Burst: it takes no time). "Where the enemies
+stand" puts the enemies on a grid in metres, you at its centre: Boss
+alone, Tight clump, Loose pack, Line or Boss + adds, with a Spacing slider
+that spreads or squeezes them. The grid under the result shows (1 m
+squares) you in blue, the enemies in red, the main target (the enemy
+nearest you) ringed, and the area of the step whose card was clicked. Each step reaches the enemies within its area round the main target,
+using Path of Building's radius with your area modifiers counted, so
+increased Area of Effect makes a difference. Pestilent Volley's gas
+spreads the main target's strongest poison as Necrotic to the enemies
+inside its cloud, Plague Burst and Herald of Plague reach the enemies
+round the one that dies, and Whispers of the Damned links the enemies
+round you and shares part of each one's poison damage with the others.
+When the main target dies, the nearest enemy left takes over. The pack's
+DPS shows beside the main target's, and hovering it shows how many
+enemies each step reached. A rotation kept before the grid keeps its
+"N enemies on one spot", reached by count as before. PoB's numbers are for one target; a skill part PoB doesn't
+model (Pestilent Volley's own poison) counts only what PoB has. "Enemies
+die" gives each enemy a life (PoB's normal monster at its enemy level, or
+the life you type): an enemy drops when the rotation's damage reaches it,
+a fresh pack stands in the same places once the whole pack is dead, and the window
+says how often a pack dies ("A pack of 5 dies every 3.20 s"). That's the
+number for mapping. With it on, "The boss is tougher" (on Boss + adds; "One
+enemy (a rare) is tougher" on other layouts) gives the enemy nearest you
+some times the others' life (5 to start; the game doesn't publish rare or
+boss life, so you pick it): the rest die fast and it's left standing, and
+the window says how long it takes to die. On a pack, a line below the
+pack's numbers shows the same rotation on that one enemy alone ("On one
+target alone: ... DPS", and with enemies dying how often it dies), so
+pack and single target read side by side; the picture draws the tough one
+large and yellow. Bursting Plague counts only with it on: the supported
+skill's poisons build Plague on each enemy they're on (their damage per
+second, up to 20% of its life), and an enemy that dies with Plague bursts
+for physical damage equal to it on the enemies round it (PoB works the
+burst out with every modifier of the build, its crits and the enemy's
+armour; 0.1 s cooldown). The enemies are worked out as map monsters, not a
+boss. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
 the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
 "New rotation" starts another, the box beside the list renames it and
 "Delete rotation" drops it. The window follows the character you play,
@@ -948,7 +1016,7 @@ From the command line: `poe2-pricer rotation --step Shroud --step "Viper
 Strike" --step "Pestilent Volley" --step "Viper's Bite" --save` (a step is
 the skill's name then `+ambush`, `+not-poisoned`, `+x2`, `+triggered`,
 `+then=conditionEnemyHindered/4` (`/next`, `/after4`), `+targets=all`,
-`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--pack 5`; `--serpent-targets 3` (or `all`); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
+`+spread=2`...; `--filler <skill>` or `--wait` for cooldowns, `--filler-unpoisoned "Viper Strike"`; `--layout loose` (`boss`, `clump`, `loose`, `line`, `adds`; `loose@1.5` for spacing 1.5); `--pack 5` for N enemies on one spot; `--serpent-targets 3` (or `all`); `--kills` (or `--kills 5000`, an enemy's life; `--kills off`); `--tough 8` (with `--kills`: the nearest enemy, the boss on `adds`, has 8 times the life); `--name Bossing` picks a rotation, or with `--step ... --save` makes one). Optional hotkey:
 `rotation_hotkey`.
 
 **Comparing build variants (command line, for agents):** `poe2-pricer
@@ -960,13 +1028,14 @@ the build, its plan, the kept rotations and the backups folder are never
 touched, and there's nothing to clean up. It prints PoB's stats (the
 headline DPS, Life, EnergyShield, TotalEHP; any of PoB's output keys with
 `--stat`, every one with `--all-stats`) and the rotation's DPS, single
-target and pack (`--pack 5`), with each variant's change against the base;
+target and pack (`--layout clump`, or `--pack 5` on one spot), with each variant's change against the base;
 `--json` for the same as JSON. For example: `poe2-pricer compare --pack 5
 --variant 'lvl50=[{"kind":"level","level":50}]' --variant
 'trap={"changes":[{"kind":"add_gem","group":0,"name":"Poison Trap"}],"steps":["Poison
 Trap","Viper Strike","Viper's Bite"]}'`, or `--variants variants.json` (`-`
 for standard input) with a list of `{"name", "changes", "steps", "filler",
-"filler_unpoisoned", "wait", "pack", "no_triggers", "serpent_targets"}`.
+"filler_unpoisoned", "wait", "pack", "no_triggers", "serpent_targets", "kills"}`
+(`--kills` adds a row with each variant's seconds to kill a pack).
 A variant that fails (a change PoB refuses) says why; the rest still run,
 and the command exits 1.
 
@@ -1017,7 +1086,14 @@ Withered stacks on the enemy (5% increased Damage over Time taken each:
 its duration over how often it Withers, at most 10) while "# of Withered
 Stacks" is empty; a number typed there wins. Grim Bargain: "Skills count as
 consuming X% more Darkness" makes an Ambushing hit's Darkness count that
-much more (its Darkness regeneration after a crit isn't counted). Viper
+much more. The skill rotation keeps your Darkness: you start with none
+and only gain what something gives you (Conceal on a Stealth skill: 10
+on entering Stealth; Dark Fortune: 3 a second; Grim Bargain: 3 a second
+while you've crit recently), and each ambush expends what you have, so
+a build with no Darkness source gets no Darkness damage in the rotation.
+Dark Torture on a melee attack spends 30 Darkness, when you have it, to
+make that use Ambush (its "30% less effect of Darkness" counted); the
+rotation shows how often a step Ambushed and the Darkness it expended. Viper
 Strike and Viper's Bite: the gems' Empowered attack count and the
 serpent's poison threshold are read for the skill rotation (they change
 no number PoB shows). Poison Trap: its gas cloud "Inflicts Necrotic
@@ -1037,7 +1113,16 @@ Speed from 250, Culling Strike on Unique enemies from 1000); Jagged Edge
 (each shard's added Physical damage to Melee attacks; "# of Jagged Edge
 shards", empty counting the maximum when the build can Impale, else none);
 and Ghost Dance (Energy Shield regeneration of 2% of Evasion a second while
-"Have you been Hit Recently?" is ticked). The Configuration window lists them at the
+"Have you been Hit Recently?" is ticked). Found by a review of every
+unique's lines (2026-12-20), for a Poison Shadow: Atsak's Sight's
+"Ambushing Hits inflict Poison"; Fidelio's Lucky Deflect once Stealth has
+broken (while "Has Stealth broken Recently?" or "Is the hit Ambushing?" is
+ticked); Sorrowshroud's infinite Shades (an empty "Shades you have" counts
+your Shade Limit: 3, plus "+N to Shade Limit"); Killjoy's and Grip of
+Kulemak's doubled Killstreak (an empty "Killstreak" counts 500 with one,
+1000 with both); and the Bloodletting Dagger's (and Viper's Pledge's)
+Corrupted Blood on an Ambushing hit, counted as that much more of the
+hit's damage while Ambushing (it doesn't feed the poison). The Configuration window lists them at the
 bottom ("The app's patches to Path of Building"), each with a tick box
 to turn it off (`pob_patches_off`) and the lines of your build it reads
 now. A patch never changes PoB's files, and it steps aside by itself: a
@@ -1119,8 +1204,10 @@ it, a click on an allocated one takes it back; "Attributes give" picks
 what attribute passives planned give, and a right-click on an allocated
 attribute passive switches it. "Find" rings passives by name or line, and
 "Show" centres on each in turn. "Power" colours the passives within a few
-points by what each adds per point spent (DPS or effective HP, as Next
-passives ranks them), and hovering one says how much. "Jewels" lists each
+points by what each adds itself (DPS, effective HP or your skill
+rotation's DPS), so the glow is on the passives that give it, small ones
+too, and a passive that adds nothing stays dark; hovering one says how much,
+alone and with the passives on the way. "Jewels" lists each
 jewel socket you've allocated: "Socket N" centres on it, and its picker puts
 one of the build's jewels in it or takes it out (PoB's Items tab's socket
 slots); a socketed jewel shows on the tree in its rarity's colour, with its
@@ -1146,9 +1233,10 @@ changes that give the most of what you pick: the skill's damage, defence
 poison and the like are offered even before the build has any), or
 "Skill rotation DPS": the rotation picked in the Skill rotation window,
 each change worked out over all its steps (slower, as each try is
-several calculations). "Enemies in the pack" beside it starts at the
-rotation's own pack and can be changed for the search (above 1, it's the
-whole pack's DPS; `--pack N` from the command line). Tick what
+several calculations). "Where the enemies stand" beside it starts at the
+rotation's own layout and can be changed for the search (with more than
+one enemy, it's the whole pack's DPS; `--layout loose` or `--pack N` from
+the command line). Tick what
 may change: the skill's support gems (each support's place tried with
 every support gem that can support it), uniques (every unique in PoB's
 database for each slot, a weapon only of the kind you hold), rares
@@ -1191,7 +1279,10 @@ has no uptime) and passives
 (points to spend, PoB's count of your unspent ones to start with;
 "Passives it may swap out": your allocated passives it may refund to take
 better ones instead, all of them to start with; the weakest go first, swaps keep
-coming while they gain, and the tree view lists them under "Refund").
+coming while they gain, and the tree view lists them under "Refund";
+each swapped passive also shows "+x% in the plan", what it's worth in
+the finished plan, since its own number counts from where the refunds
+before it left the build).
 Each step takes the change
 that gains most by PoB's own calculation; attribute requirements stay
 met, resistances and movement speed may not drop (untick to allow
@@ -1279,6 +1370,10 @@ passives get each its own for one point. Each change says what it did for
 each set ("set 1 +4.2%, set 2 ±0"), and set 2's numbers have a line of
 their own. Kept for each build. The skill picked for set 2 is turned on
 for set 2 in the plan if the build has it off there.
+A skill kept to one weapon set in PoB's Skills tab (a Duelist's Cyclone on
+set 2 only) is worked out in that set: searched alone, its set's weapons
+are the ones tried, and a skill rotation step with it uses that set's
+weapons and passives, as the Skill rotation window does.
 Optional
 hotkey: `optimizer_hotkey`.
 
@@ -1298,18 +1393,27 @@ two items that only pay off together. The "Long search" tab of the
 optimizer's window starts a search that does, with the set-up of the
 "Optimize build" tab (goal, the skill rotation included, slots and their
 budgets, what may change): the optimizer's own answer first, then every
-combination of unique rings, amulet and belt, every two and every three
-uniques in different slots, then it explores at random (simulated
-annealing) for as long as it's left. Each combination is tried with the
-gems, passives and runes searched again around it, and the best ones with
-crafted rares in the other slots (the ideal rare for those uniques; it
-never buys). It runs as its own program in the background, below normal
+unique on its own (ranked by what it adds), every two uniques together
+(noting the pairs worth more together than apart), then threes and fours
+made only from those pairs and the best uniques alone (far fewer than
+every three), then it explores for as long as it's left (simulated
+annealing), leaning towards the best uniques and the pairs found. Each
+combination is tried with the gems, passives and runes searched again
+around it, and the best ones with rares in the other slots: bought from
+the trade site within the slot's budget, or crafted (the ideal rare for
+those uniques), as "Rares" on the "Optimize build" tab says. Bought
+rares are searched once per slot and worker, a slot the site's limits
+held back again a minute later. It runs as its own program in the background, below normal
 priority, pauses while the game is in front, and goes on from where it
 was when started again (Continue), even after a restart. The tab shows it
 any time: running or not, time searched, what each worker is on, the best
-ten builds found (each against the optimizer's own answer, with "Put in
-plan" to try it and "Show on tree"; the search goes on meanwhile), and
-the tally of each find that beat the best before it. It follows the
+ten builds found (each against the optimizer's own answer, laid out on
+the game's inventory as the "Optimize build" results are: the slots a
+find changes lit green, hover one to compare with what you wear; its
+gems, passives and runes folded beside it, repeats counted once; with
+"Put in plan" to try it and "Show on tree"; the search goes on
+meanwhile), and the tally of each find that beat the best before it
+(hover a line for its items). It follows the
 character as it's played: when the build changes (a level, passives,
 sockets or gear, from the app's import or a save) and stays so for 10
 minutes, the search moves to it by itself, runs the optimizer's own
@@ -1341,7 +1445,8 @@ Armour...; kept in `passives_rank`).
 Each row shows the DPS, EHP, life and energy shield change; hover it for
 the passive's lines, the passives on the way and PoB's full comparison.
 Click its name to centre the tree on it, or "Plan" to plan it and the way
-to it. Small passives are left out unless ticked. The game's own tree
+to it. Small passives are left out unless ticked, and so is a passive that
+adds nothing itself, however good the small ones on the way to it are. The game's own tree
 key (P) opens nothing in the app. `poe2-pricer passives` lists the same from the
 command line (`--by damage`, `--small`, `--depth 3`). Needs Path of
 Building installed and a saved build.
@@ -1386,11 +1491,22 @@ Pool, PoB's default weights). Hover a listing for the change in each
 stat, PoB's own comparison lines and the item. "Sort by" orders them by
 most gain, gain for the price, cheapest, or the search's own weight;
 "Search weights..." changes what counts (any of PoB's stats, 0 to 1,
-kept as `trader_weights`; "Add a stat" has a search box), whether your
+kept as `trader_weights`; "Add a stat" has a search box; "Skill rotation
+DPS" is offered when your build keeps a skill rotation: the one picked
+beside it (the Skill rotation window's at first) is played out for every
+mod PoB weighs and
+every listing it scores, so a search can look for what raises the damage
+of the skills you actually use in turn, which is slower than PoB's own
+stats; a rotation whose enemies die measures clear speed, so once a hit
+kills, more damage adds nothing and its searches weigh mostly speed), whether your
 item's runes and anoint are put on each listing before it's scored (PoB's
 default), corruption mods, mirrored items and the most to pay. "Highest
 level" starts at your character's level in the build (change it, or
-empty it for any). "Must have..." adds mods every search must have, each
+empty it for any). A build with more than one weapon set gets "Weapon
+set I / II": the rows show that set's weapons, and every search and score
+is worked out with that set in use (its own skill when the main one isn't
+used in it), as PoB's Items tab's I / II buttons would; picking another
+set clears what was found. "Must have..." adds mods every search must have, each
 with a least value if you like ("at least 10 Dexterity"): search the
 trade site's mods by name, kept as `trader_required`. "Clear all" empties
 every slot's results. "Open" by the picked listing shows that listing
@@ -1411,7 +1527,9 @@ own Trader's do (nothing else is sent signed in). A sign-in made before
 the Trader came can't trade: sign out and in again once. Needs Path of
 Building installed, a saved build and that sign-in. `poe2-pricer trader` does the same from the command line
 (`--slot Helmet` prints PoB's search; `--search` sends it and lists what
-it finds, scored).
+it finds, scored; `--weights "RotationDPS:1"` weighs by other stats than
+the config's; `--weapon-set 2` works in weapon set II; `--rotation Bossing` picks the
+rotation).
 
 ### Campaign tracker and the game's log
 

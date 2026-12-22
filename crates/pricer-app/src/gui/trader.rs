@@ -152,6 +152,14 @@ pub struct Trader {
     pub sort: SortBy,
     pub weights: Vec<StatWeight>,
     pub listings: u32,
+    /// The weapon set searched and scored in (none: the one the build has
+    /// in use). Not kept in the config: it belongs to the build, and the
+    /// window starts on the set the build has in use, as PoB's Trader does.
+    pub weapon_set: Option<u8>,
+    /// Which of the build's kept rotations "Skill rotation DPS" plays out
+    /// (none: the Skill rotation window's picked one). Not kept in the
+    /// config, as the weapon set.
+    pub rotation: Option<String>,
     show_options: bool,
     /// What "Add a stat"'s search box holds.
     stat_search: String,
@@ -202,6 +210,8 @@ impl Trader {
             sort: SortBy::StatValue,
             weights: trader::default_weights(),
             listings: trader::DEFAULT_LISTINGS as u32,
+            weapon_set: None,
+            rotation: None,
             show_options: false,
             stat_search: String::new(),
             required: Vec::new(),
@@ -305,7 +315,12 @@ impl Trader {
         }
         self.asking_info = true;
         let id = self.id(Pending::Info);
-        self.asks.push((id, TraderAsk::Info));
+        self.asks.push((
+            id,
+            TraderAsk::Info {
+                weapon_set: self.weapon_set,
+            },
+        ));
     }
 
     /// Whether the build's facts have been asked for since opening.
@@ -351,6 +366,8 @@ impl Trader {
             max_price,
             max_price_type: max_price.and((!kind.is_empty()).then(|| kind.to_owned())),
             max_level: self.max_level.trim().parse().ok().filter(|l| *l > 0),
+            weapon_set: self.weapon_set,
+            rotation: self.rotation.clone(),
         }
     }
 
@@ -622,6 +639,18 @@ impl Trader {
         self.info = Some(Ok(info));
     }
 
+    /// Another weapon set picked: its weapon slots and numbers are asked
+    /// for, and what was found goes (as for another build): every score
+    /// was worked out in the old set, and its weapon rows aren't this
+    /// set's slots.
+    pub fn pick_weapon_set(&mut self, set: u8) {
+        if self.weapon_set == Some(set) {
+            return;
+        }
+        self.weapon_set = Some(set);
+        self.build_changed(true);
+    }
+
     /// The build changed (`other_build`: another file, not just saved):
     /// asked again. For another build, every slot's results go, and what
     /// was on its way for the old one is forgotten: its listings were
@@ -726,7 +755,12 @@ impl Trader {
             .collect();
         let info = match &self.info {
             None => json!(null),
-            Some(Ok(i)) => json!({ "skill": i.build.main_name(), "stats": i.stats.len() }),
+            Some(Ok(i)) => json!({
+                "skill": i.build.main_name(),
+                "stats": i.stats.len(),
+                "weapon_sets": i.weapon_sets,
+                "weapon_set": i.weapon_set,
+            }),
             Some(Err(e)) => json!({ "error": e }),
         };
         json!({
@@ -806,7 +840,9 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
         Some(Ok(info)) => {
             let skill = info.build.main_name().unwrap_or("the build's main skill");
             let whose = if info.build.minion { "'s minion" } else { "" };
-            ui.label(
+            super::gem_icons::skill_label(
+                ui,
+                skill,
                 RichText::new(format!(
                     "The best upgrade for each slot, by Path of Building's numbers for {skill}{whose}."
                 ))
@@ -814,6 +850,7 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
             );
         }
     }
+    weapon_set_picker(ui, t);
     options(ui, t);
     super::look::separator(ui);
     let mut clicked: Option<(String, RowClick)> = None;
@@ -877,6 +914,117 @@ pub fn contents(ui: &mut Ui, t: &mut Trader, height: f32) {
     }
 }
 
+/// "Weapon set: I / II (/ III)", as PoB's Items tab's buttons: the weapon
+/// slots listed are that set's, and PoB's numbers are worked out in it
+/// (driver.lua's in_weapon_set). Shown only for a build with more than one
+/// set. When PoB's numbers came out in another set than the one picked
+/// (no skill of the build can be used in it), it says so.
+fn weapon_set_picker(ui: &mut Ui, t: &mut Trader) {
+    let Some(Ok(info)) = &t.info else {
+        return;
+    };
+    let count = info.weapon_sets.unwrap_or(0);
+    if count < 2 {
+        return;
+    }
+    let in_use = info.weapon_set_in_use.unwrap_or(1);
+    let shown = t.weapon_set.unwrap_or(in_use);
+    let worked = info.weapon_set;
+    let mut pick = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Weapon set");
+        for set in 1..=count {
+            let label = roman(set);
+            if ui
+                .selectable_label(shown == set, label)
+                .on_hover_text(if set == in_use {
+                    format!("Weapon set {label}: the one your build has in use")
+                } else {
+                    format!("Weapon set {label}: its weapons, and PoB's numbers worked out in it")
+                })
+                .clicked()
+                && shown != set
+            {
+                pick = Some(set);
+            }
+        }
+        if let Some(w) = worked.filter(|w| *w != shown) {
+            ui.label(
+                RichText::new(format!(
+                    "no skill of the build can be used in set {}: numbers are for set {}",
+                    roman(shown),
+                    roman(w)
+                ))
+                .color(BAD),
+            );
+        }
+    });
+    if let Some(set) = pick {
+        t.pick_weapon_set(set);
+    }
+}
+
+/// With "Skill rotation DPS" weighed: which of the build's kept rotations
+/// it plays out, as Next passives' picker beside Rank by. A rotation whose
+/// enemies die measures clear speed: once a hit kills, more damage adds
+/// nothing, so a search by it weighs mostly speed (Ches's "Mapping",
+/// 2026-12-21: a ring search weighed only Skill Speed). That is said
+/// beside it, so the search isn't taken for broken.
+fn rotation_picker(ui: &mut Ui, t: &mut Trader) {
+    if !t.weights.iter().any(|w| w.stat == trader::ROTATION_STAT) {
+        return;
+    }
+    let Some(Ok(info)) = &t.info else {
+        return;
+    };
+    let choices = info.rotations.clone();
+    if choices.is_empty() {
+        ui.label(
+            RichText::new(
+                "No skill rotation is kept for this build: make one in the Skill rotation window.",
+            )
+            .color(BAD),
+        );
+        return;
+    }
+    // The pick, or the Skill rotation window's (first) when none or gone.
+    let shown = t
+        .rotation
+        .as_ref()
+        .and_then(|n| choices.iter().find(|c| &c.name == n))
+        .unwrap_or(&choices[0])
+        .clone();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Rotation");
+        egui::ComboBox::from_id_salt("trader-rotation")
+            .selected_text(&shown.name)
+            .show_ui(ui, |ui| {
+                for c in &choices {
+                    if ui.selectable_label(c.name == shown.name, &c.name).clicked() {
+                        t.rotation = Some(c.name.clone());
+                    }
+                }
+            });
+        if shown.kills {
+            ui.label(
+                RichText::new(
+                    "its enemies die: damage past a kill adds nothing, so mostly speed counts",
+                )
+                .color(MUTED),
+            );
+        }
+    });
+}
+
+/// I, II, III: PoB's names for the weapon sets.
+fn roman(set: u8) -> &'static str {
+    match set {
+        1 => "I",
+        2 => "II",
+        _ => "III",
+    }
+}
+
 enum RowClick {
     FindBest,
     Open(String),
@@ -888,7 +1036,12 @@ enum RowClick {
 
 /// The search's options: status, sort, listings, and the weights.
 fn options(ui: &mut Ui, t: &mut Trader) {
-    let before = (t.weights.clone(), t.augments, t.listings);
+    let before = (
+        t.weights.clone(),
+        t.augments,
+        t.listings,
+        t.rotation.clone(),
+    );
     ui.horizontal_wrapped(|ui| {
         let shown = STATUSES
             .iter()
@@ -948,7 +1101,7 @@ fn options(ui: &mut Ui, t: &mut Trader) {
     let changed_weights = before.0 != t.weights;
     let held = ui.input(|i| i.pointer.any_down());
     t.options_changed(
-        changed_weights || before.1 != t.augments,
+        changed_weights || before.1 != t.augments || before.3 != t.rotation,
         changed_weights || before.2 != t.listings || required_before != t.required,
         held,
     );
@@ -1089,10 +1242,19 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
         _ => Vec::new(),
     };
     let label = |stat: &str| {
-        stats
-            .iter()
-            .find(|s| s.stat == stat)
-            .map_or(stat.to_owned(), |s| s.label.clone())
+        stats.iter().find(|s| s.stat == stat).map_or_else(
+            || {
+                // The rotation's stat is offered only while the build
+                // keeps a rotation; a weight kept from before still
+                // reads as words (its search then says what's missing).
+                if stat == trader::ROTATION_STAT {
+                    "Skill rotation DPS".to_owned()
+                } else {
+                    stat.to_owned()
+                }
+            },
+            |s| s.label.clone(),
+        )
     };
     ui.label(
         RichText::new(
@@ -1105,7 +1267,14 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
         .num_columns(3)
         .show(ui, |ui| {
             for (i, w) in t.weights.iter_mut().enumerate() {
-                ui.label(label(&w.stat));
+                let name = ui.label(label(&w.stat));
+                if w.stat == trader::ROTATION_STAT {
+                    name.on_hover_text(
+                        "The DPS of the build's skill rotation (the Skill rotation window's), \
+                         played out for every mod PoB weighs and every listing it scores. \
+                         Slower than PoB's own stats: one calculation per step.",
+                    );
+                }
                 ui.add(egui::Slider::new(&mut w.weight, 0.01..=1.0).fixed_decimals(2));
                 if t_remove_button(ui) {
                     remove = Some(i);
@@ -1118,6 +1287,7 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
     {
         t.weights.remove(i);
     }
+    rotation_picker(ui, t);
     ui.horizontal(|ui| {
         let mut added: Option<String> = None;
         egui::ComboBox::from_id_salt("trader-add-stat")
@@ -1516,7 +1686,7 @@ mod tests {
         let mut t = Trader::new();
         t.open = true;
         t.refresh();
-        let [(info_id, TraderAsk::Info)] = t.take_asks()[..] else {
+        let [(info_id, TraderAsk::Info { .. })] = t.take_asks()[..] else {
             panic!("the build's facts first");
         };
         t.answered(info_id, Ok(info(&["Helmet", "Ring 1"])));
@@ -1555,7 +1725,7 @@ mod tests {
         let mut t = Trader::new();
         t.open = true;
         t.refresh();
-        let [(info_id, TraderAsk::Info)] = t.take_asks()[..] else {
+        let [(info_id, TraderAsk::Info { .. })] = t.take_asks()[..] else {
             panic!("the build's facts first");
         };
         t.answered(info_id, Ok(info(slots)));
@@ -1646,7 +1816,54 @@ mod tests {
         );
         assert!(!t.answered(stale, Ok(TraderAnswer::Query(json!({})))));
         // The new build's facts are asked for afresh.
-        assert!(matches!(t.take_asks()[..], [(_, TraderAsk::Info)]));
+        assert!(matches!(t.take_asks()[..], [(_, TraderAsk::Info { .. })]));
+    }
+
+    /// Weapon set II picked (Ches, 2026-12-21: a build with other weapons
+    /// on each set): what was found in set I goes, set II's slots are
+    /// asked for, and the searches and scores after go in set II.
+    #[test]
+    fn another_weapon_set_asks_its_slots_and_searches_in_it() {
+        let mut t = scored(&["Weapon 1", "Helmet"]);
+        t.pick_weapon_set(2);
+        assert!(t.rows.is_empty(), "set I's results and weapon rows go");
+        let [
+            (
+                info_id,
+                TraderAsk::Info {
+                    weapon_set: Some(2),
+                },
+            ),
+        ] = t.take_asks()[..]
+        else {
+            panic!("set II's slots asked for");
+        };
+        t.answered(info_id, Ok(info(&["Weapon 1 Swap", "Helmet"])));
+        assert_eq!(t.rows[0].slot, "Weapon 1 Swap");
+        t.find_best("Helmet");
+        let asks = t.take_asks();
+        let (_, TraderAsk::Query { options, .. }) = &asks[0] else {
+            panic!("PoB's search");
+        };
+        assert_eq!(options.weapon_set, Some(2));
+        assert_eq!(options.query_request("Helmet")["weapon_set"], 2);
+        // The same set again changes nothing.
+        t.pick_weapon_set(2);
+        assert!(t.take_asks().is_empty());
+    }
+
+    /// The rotation picked beside "Skill rotation DPS" goes with the
+    /// searches, and picking another scores what was found again.
+    #[test]
+    fn the_picked_rotation_goes_with_the_search_and_rescores() {
+        let mut t = scored(&["Helmet"]);
+        t.rotation = Some("Bossing".into());
+        t.options_changed(true, false, false);
+        let asks = t.take_asks();
+        let (_, TraderAsk::Score { options, .. }) = &asks[0] else {
+            panic!("scored again for the other rotation: {asks:?}");
+        };
+        assert_eq!(options.rotation.as_deref(), Some("Bossing"));
     }
 
     // Audit: a double-click on "Put in build" put the item in twice.
@@ -1666,7 +1883,7 @@ mod tests {
         let mut t = Trader::new();
         t.open = true;
         t.refresh();
-        let [(info_id, TraderAsk::Info)] = t.take_asks()[..] else {
+        let [(info_id, TraderAsk::Info { .. })] = t.take_asks()[..] else {
             panic!("the build's facts first");
         };
         assert!(t.answered(info_id, Ok(info(&["Helmet", "Ring 1"]))));

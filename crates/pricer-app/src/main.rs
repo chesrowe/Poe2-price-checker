@@ -4,6 +4,7 @@
 mod backtest;
 mod campaign;
 mod check;
+mod clip_watch;
 mod compare;
 mod config_file;
 mod craft_data;
@@ -358,6 +359,21 @@ enum Command {
         /// The trade site's listing status (default: the config's).
         #[arg(long, value_parser = ["securable", "available", "online", "any"])]
         status: Option<String>,
+        /// The stats to weigh, as `trader_weights` takes them
+        /// (`RotationDPS:1, TotalEHP:0.3`; RotationDPS is the build's
+        /// kept skill rotation's DPS); default: the config's. Lets a run
+        /// try weights without changing the config the overlay uses.
+        #[arg(long)]
+        weights: Option<String>,
+        /// The weapon set (1, 2, or 3 where the build has a third) whose
+        /// weapon slots are listed and whose numbers PoB works out;
+        /// default: the one the build has in use.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=3))]
+        weapon_set: Option<u8>,
+        /// Which of the build's kept skill rotations RotationDPS plays
+        /// out, by name; default: the Skill rotation window's picked one.
+        #[arg(long)]
+        rotation: Option<String>,
         /// Print it as JSON.
         #[arg(long)]
         json: bool,
@@ -375,14 +391,20 @@ enum Command {
         #[arg(long, default_value_t = pricer_core::passives::DEFAULT_DEPTH,
               value_parser = clap::value_parser!(u32).range(1..=pricer_core::passives::MAX_DEPTH as i64))]
         depth: u32,
-        /// What to rank by, per point spent: both, damage, defence, or one
-        /// of Path of Building's stats (PoisonDPS, BleedDPS, Armour...);
-        /// default: the config's passives_rank.
+        /// What to rank by, per point spent: both, damage, defence,
+        /// rotation (the build's kept skill rotation's DPS), or one of Path
+        /// of Building's stats (PoisonDPS, BleedDPS, Armour...); default:
+        /// the config's passives_rank.
         #[arg(long)]
         by: Option<String>,
         /// List small passives too.
         #[arg(long)]
         small: bool,
+        /// With `--by rotation`: which of the build's kept skill rotations,
+        /// by name (default: the config's passives_rotation, else the one
+        /// picked in the Skill rotation window).
+        #[arg(long)]
+        rotation: Option<String>,
         /// The skill PoB's numbers are for (default: the config's
         /// pob_skill, else the build's own main skill).
         #[arg(long)]
@@ -446,6 +468,10 @@ enum Command {
         /// rotation's own).
         #[arg(long, value_name = "N")]
         pack: Option<u32>,
+        /// Where the rotation goal's enemies stand (as `rotation
+        /// --layout`; default: the rotation's own).
+        #[arg(long, value_name = "LAYOUT[@SPACING]")]
+        layout: Option<String>,
         /// The skill (default: the config's pob_skill, else the build's
         /// main skill).
         #[arg(long)]
@@ -569,11 +595,13 @@ enum Command {
         #[arg(long)]
         json: bool,
         /// The long search: the optimizer's answer first, then every
-        /// combination of unique jewelry, every two and three uniques in
-        /// different slots, then exploring at random, for as long as it's
-        /// let run (rares crafted, never bought). Below normal priority,
-        /// paused while the game is in front; kept on disk and resumed
-        /// where it was when started again with the same set-up.
+        /// unique alone, every two uniques (noting pairs worth more
+        /// together), threes and fours of the most promising only, then
+        /// exploring guided by those, for as long as it's let run. Rares
+        /// as the set-up says: bought from trade within the slot's budget,
+        /// or crafted with --craft-rares. Below normal priority, paused
+        /// while the game is in front; kept on disk and resumed where it
+        /// was when started again with the same set-up.
         #[arg(long)]
         long: bool,
         /// With --long: helpers searching at once (default: half the
@@ -638,6 +666,14 @@ enum Command {
         /// target's.
         #[arg(long, value_name = "N")]
         pack: Option<u32>,
+        /// Where the enemies stand, in metres: `boss`, `clump` (6 within
+        /// 0.8 m), `loose` (8 over 3 m), `line` (6, 1.5 m apart), `adds` (a
+        /// boss and 4 adds 2.5 m off); `@N` stretches the gaps
+        /// (`loose@1.5`). Each step then reaches the enemies within its
+        /// area (Path of Building's radius). `none`: the pack on one spot,
+        /// reached by targets=, as before the grid. Sets the pack's size.
+        #[arg(long, value_name = "LAYOUT[@SPACING]")]
+        layout: Option<String>,
         /// Leave out the skills the steps trigger by themselves (Virulent
         /// Burst after an Ambush, Impaling Blade, Cloud of Vipers).
         #[arg(long)]
@@ -646,6 +682,19 @@ enum Command {
         /// default: it hits in an area around the bitten enemy).
         #[arg(long, value_name = "N|all")]
         serpent_targets: Option<String>,
+        /// The enemies die, a fresh pack following each one killed (for
+        /// Bursting Plague's Plague Burst, which goes off on a death): each
+        /// one's life (`--kills 5000`), or `pob` (the default with no value:
+        /// Path of Building's normal monster at its enemy level), or `off`.
+        /// The answer says how fast a pack dies.
+        #[arg(long, value_name = "LIFE|pob|off", num_args = 0..=1, default_missing_value = "pob")]
+        kills: Option<String>,
+        /// With --kills: one enemy of the pack (the one nearest you, struck
+        /// first; on `adds` the boss) has N times the others' life, a rare
+        /// or a boss (`--tough 8`), or `off`. The answer says when it dies,
+        /// and on a pack the same rotation on it alone.
+        #[arg(long, value_name = "N|off")]
+        tough: Option<String>,
         /// Which of the build's named rotations (default: the one picked
         /// in the Skill rotation window). With --step and --save, a name
         /// the build hasn't yet makes a new rotation.
@@ -670,7 +719,8 @@ enum Command {
     /// "group":0,"name":"Poison Trap"}]', or a variant object: {"name":
     /// "trap","changes":[...],"steps":["Poison Trap","Viper Strike"],
     /// "filler":"..","filler_unpoisoned":"..","wait":false,"pack":5,
-    /// "no_triggers":false,"serpent_targets":"all"}. Exits 1 if a variant
+    /// "no_triggers":false,"serpent_targets":"all","kills":"pob"|5000|"off",
+    /// "tough":8|"off"}. Exits 1 if a variant
     /// failed (its error is in the output; the others still run).
     Compare {
         /// The build file (default: the config's pob_build, else the
@@ -717,12 +767,21 @@ enum Command {
         /// Enemies in the pack (1 to 50) for the rotation's pack DPS.
         #[arg(long, value_name = "N")]
         pack: Option<u32>,
+        /// As `rotation --layout`.
+        #[arg(long, value_name = "LAYOUT[@SPACING]")]
+        layout: Option<String>,
         /// As `rotation --no-triggers`.
         #[arg(long)]
         no_triggers: bool,
         /// As `rotation --serpent-targets`.
         #[arg(long, value_name = "N|all")]
         serpent_targets: Option<String>,
+        /// As `rotation --kills`.
+        #[arg(long, value_name = "LIFE|pob|off", num_args = 0..=1, default_missing_value = "pob")]
+        kills: Option<String>,
+        /// As `rotation --tough`.
+        #[arg(long, value_name = "N|off")]
+        tough: Option<String>,
         /// Only PoB's stats: leave the rotation out (quicker).
         #[arg(long, conflicts_with_all = ["step", "name"])]
         no_rotation: bool,
@@ -1223,6 +1282,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             search,
             listings,
             status,
+            weights,
+            weapon_set,
+            rotation,
             json,
         }) => {
             let config = load_config(&config_path)?.config;
@@ -1234,6 +1296,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 search,
                 listings,
                 status,
+                weights,
+                weapon_set,
+                rotation,
                 json,
             })?;
             Ok(ExitCode::SUCCESS)
@@ -1243,6 +1308,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             depth,
             by,
             small,
+            rotation,
             skill,
             top,
             json,
@@ -1254,7 +1320,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let by = pricer_core::passives::RankBy::parse(
                 by.as_deref().unwrap_or(&config.passives_rank),
             );
+            let rotation = rotation.unwrap_or_else(|| config.passives_rotation.clone());
             passives::run(passives::Request {
+                rotation: Some(rotation).filter(|r| !r.trim().is_empty()),
                 config,
                 cache_dir: paths.cache_dir.clone(),
                 file,
@@ -1300,6 +1368,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             goal,
             rotation,
             pack,
+            layout,
             skill,
             no_gems,
             no_items,
@@ -1402,6 +1471,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 find_passive,
                 rotation,
                 pack,
+                layout,
                 ask_file,
                 json,
             };
@@ -1428,8 +1498,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             filler_unpoisoned,
             wait,
             pack,
+            layout,
             no_triggers,
             serpent_targets,
+            kills,
+            tough,
             name,
             save,
             json,
@@ -1444,8 +1517,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 filler_unpoisoned,
                 wait,
                 pack,
+                layout,
                 no_triggers,
                 serpent_targets,
+                kills,
+                tough,
                 name,
                 save,
                 json,
@@ -1465,8 +1541,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             filler_unpoisoned,
             wait,
             pack,
+            layout,
             no_triggers,
             serpent_targets,
+            kills,
+            tough,
             no_rotation,
             saved,
             json,
@@ -1488,8 +1567,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     filler_unpoisoned,
                     wait,
                     pack,
+                    layout,
                     no_triggers,
                     serpent_targets,
+                    kills,
+                    tough,
                 },
                 no_rotation,
                 saved,

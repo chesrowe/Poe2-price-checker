@@ -1,0 +1,123 @@
+{
+  "about": "A tough enemy and the same rotation on one target alone (Ches, 2026-12-21: compare the rotation on a pack vs single target): on Boss + adds with \"Enemies die\", ticking \"The boss is tougher\" sets x5 life on the boss, the outcome times its death, and the pack's outcome carries the same rotation on one target alone; unticked, the tough one is gone.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "rotation",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Add a step..."
+    },
+    {
+      "wait_for": "High Velocity Rounds"
+    },
+    {
+      "click": {
+        "label": "High Velocity Rounds",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "The fight",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Boss alone",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "Boss + adds (5 enemies)"
+    },
+    {
+      "click": {
+        "label": "Boss + adds (5 enemies)",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/pack",
+        "equals": 5
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/one_target/dps",
+        "exists": true
+      }
+    },
+    {
+      "expect_text": "On one target alone"
+    },
+    {
+      "click": {
+        "label": "Enemies die",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "The boss is tougher",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/tough",
+        "equals": 5.0
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/result_kills/tough_life",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/one_target/life",
+        "exists": true
+      }
+    },
+    {
+      "shot": "rotation-tough.png"
+    },
+    {
+      "click": {
+        "label": "The boss is tougher",
+        "role": "CheckBox",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/tough",
+        "equals": null
+      }
+    }
+  ]
+}

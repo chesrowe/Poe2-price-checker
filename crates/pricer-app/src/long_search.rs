@@ -145,13 +145,13 @@ pub fn ask_stop(state: &Path) -> Result<()> {
 
 /// A set-up as it names a search: all but what's fetched or filled in
 /// afresh each run (the prices, the currency they're in, how a bought rare
-/// would be searched) and the time limit. The rares' source too: a long
-/// search always crafts.
+/// would be searched) and the time limit. The rares' source does name it
+/// (since 2026-12-20, when buying became an option for the long search):
+/// finds with crafted rares and finds with bought ones don't compare.
 fn plain_ask(ask: &OptimizeRequest) -> String {
     let mut r = ask.clone();
     r.prices.clear();
     r.seconds = 0;
-    r.rares_from = RareSource::Craft;
     r.currency.clear();
     r.trade_status.clear();
     // The points to spend and to swap follow the character as it levels
@@ -306,14 +306,43 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
     req.file = Some(path.clone());
     // The workers each start their own helper.
     drop(calc);
-    // Rares are crafted, never bought (the long search's rule; the driver
-    // holds to it too).
-    ask.rares_from = RareSource::Craft;
+    // Rares are crafted or bought, as the set-up asks. Crafting was the
+    // only way until 2026-12-20, when Ches found an ideal crafted dagger
+    // carried every build so no unique pairing could win, and asked for
+    // buying within each slot's budget as an option.
     ask.seconds = 0;
     ask.currency = priced
         .as_ref()
         .map(|p| p.currency.clone())
         .unwrap_or_else(|| req.config.display_currency.clone());
+    // Bought rares, as the optimizer's (optimize.rs: the app's Pricer, its
+    // limiter shared with all it sends, rule 4): one shop for every
+    // worker, so their searches queue behind one another rather than go
+    // out at once. The driver asks once a slot per run; a search the
+    // limiter holds back is asked again later (driver.lua listings_for).
+    ask.trade_status = crate::trader::status_of(req.config.listing_status).to_owned();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()?;
+    let shop: Option<Arc<std::sync::Mutex<crate::optimize::RareShop>>> =
+        if ask.rares && ask.rares_from == RareSource::Trade {
+            let pricer = pricer_net::pricer::Pricer::new(
+                &req.config,
+                &req.cache_dir,
+                &crate::check::endpoints(),
+            )?;
+            Some(Arc::new(std::sync::Mutex::new(crate::optimize::RareShop {
+                pricer: Arc::new(pricer),
+                handle: runtime.handle().clone(),
+                cache_dir: req.cache_dir.clone(),
+                contact: req.config.contact_email.clone(),
+                want: req.config.trader_listings as usize,
+                currency: ask.currency.clone(),
+            })))
+        } else {
+            None
+        };
     let hash = build_hash(&req.cache_dir, &path).context("can't read the build")?;
     let file = state_path(&req.cache_dir, &path, &ask);
     let stop = stop_path(&file);
@@ -463,6 +492,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                 req.cache_dir.clone(),
             );
             let (pause, look, settle) = (long.pause, long.look, long.settle);
+            let shop = shop.clone();
             let handle = std::thread::Builder::new()
                 .name(format!("long-search-{w}"))
                 .spawn(move || -> Result<Ending> {
@@ -593,7 +623,24 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                             }
                         }
                     };
-                    calc.optimize_long(&ask, main, &long_ask, &mut |_| {}, &mut hook)?;
+                    let mut search = |query: &serde_json::Value, budget: Option<f64>| match &shop {
+                        Some(shop) => shop
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .search(query, budget),
+                        None => Err(crate::pob_calc::RareSearchError {
+                            message: "not asked to buy rares".into(),
+                            again: false,
+                        }),
+                    };
+                    calc.optimize_long(
+                        &ask,
+                        main,
+                        &long_ask,
+                        &mut |_| {},
+                        &mut hook,
+                        Some(&mut search),
+                    )?;
                     Ok(ending)
                 })
                 .context("starting a long search worker")?;
@@ -676,7 +723,7 @@ pub fn run(mut req: Request, long: LongRun) -> Result<()> {
                     drop(p.calc);
                     let hash = build_hash(&req.cache_dir, &path).or(target);
                     let mut new_ask = p.ask;
-                    new_ask.rares_from = RareSource::Craft;
+                    new_ask.rares_from = ask.rares_from;
                     new_ask.seconds = 0;
                     new_ask.currency = ask.currency.clone();
                     new_ask.points = follow_points(ask.points, spare_points, p.spare_points);
@@ -833,10 +880,13 @@ pub fn stage_label(stage: &str) -> &str {
     match stage {
         "seed" => "the optimizer's own search",
         "rescore" => "trying the old finds again",
+        // A cursor from before the smarter stages (2026-12-20).
         "jewelry" => "every jewelry combination",
-        "pairs" => "every two uniques",
-        "triples" => "every three uniques",
-        "explore" => "exploring at random",
+        "singles" => "every unique on its own",
+        "pairs" => "every two uniques (noting which work together)",
+        "triples" => "threes from the best and the pairs that work together",
+        "quads" => "fours from the best and the pairs that work together",
+        "explore" => "exploring, led by what scored well",
         other => other,
     }
 }
@@ -990,6 +1040,7 @@ mod tests {
             find_passive: None,
             rotation: None,
             pack: None,
+            layout: None,
             ask_file: None,
             json: false,
         };
@@ -1050,15 +1101,21 @@ mod tests {
         assert_eq!(s.build_hash, second);
     }
 
-    /// The prices (fetched each run) and the rares' source don't make
-    /// another search; a budget does.
+    /// The prices (fetched each run) don't make another search; a budget
+    /// does, and so does the rares' source (crafted and bought finds
+    /// don't compare).
     #[test]
     fn prices_dont_make_another_search() {
-        let a = OptimizeRequest::default();
+        let a = OptimizeRequest {
+            rares_from: RareSource::Craft,
+            ..OptimizeRequest::default()
+        };
         let mut b = a.clone();
         b.prices.insert("Andvarius".into(), 3.0);
-        b.rares_from = RareSource::Trade;
         assert!(same_ask(&a, &b));
+        let mut bought = b.clone();
+        bought.rares_from = RareSource::Trade;
+        assert!(!same_ask(&a, &bought));
         b.slot_budgets.insert("Helmet".into(), 10.0);
         assert!(!same_ask(&a, &b));
     }

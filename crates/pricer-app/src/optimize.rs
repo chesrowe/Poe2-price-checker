@@ -29,6 +29,9 @@ pub struct Request {
     pub rotation: Option<String>,
     /// Enemies in the pack for the rotation goal (none: the rotation's).
     pub pack: Option<u32>,
+    /// Where the rotation goal's enemies stand (none: the rotation's):
+    /// as `rotation --layout`.
+    pub layout: Option<String>,
     /// The optimizer window's set-up, as JSON (a long search started from
     /// the window): asked instead of the command line's options.
     pub ask_file: Option<PathBuf>,
@@ -169,6 +172,14 @@ pub(crate) fn prepare(req: &Request) -> Result<Option<Prepared>> {
                 anyhow::bail!("--pack: 1 to {} enemies", pricer_core::rotation::PACK_MAX);
             }
             rotation.pack = n;
+            rotation.layout = None;
+        }
+        if req.layout.is_some() {
+            crate::rotation::Overrides {
+                layout: req.layout.clone(),
+                ..Default::default()
+            }
+            .apply(&mut rotation)?;
         }
         ask.rotation = Some(rotation);
     }

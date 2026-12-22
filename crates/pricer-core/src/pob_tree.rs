@@ -82,6 +82,10 @@ pub struct TreeNode {
     /// An attribute passive (the game asks which attribute).
     #[serde(default)]
     pub attribute: Option<bool>,
+    /// A quest's reward (PoB 0.27 on): a passive the campaign grants, not
+    /// one bought with a point, so never offered as a place to spend one.
+    #[serde(default)]
+    pub quest: Option<bool>,
     /// Where the build's class starts.
     #[serde(default)]
     pub start: Option<bool>,

@@ -108,6 +108,16 @@ impl LongPage {
                 "seed": s.seed.as_ref().map(|f| f.score),
                 "top": s.top.len(),
                 "tally": s.tally.len(),
+                // The slots the best find lights on its inventory (laid
+                // out without the build's gear: the slots its items go
+                // in), for the harness to see the inventory is there.
+                "top_slots": s.top.first().map(|f| {
+                    pricer_core::inventory::slots(None, &f.moves)
+                        .iter()
+                        .filter(|x| x.move_at.is_some())
+                        .map(|x| x.place.slot)
+                        .collect::<Vec<_>>()
+                }),
                 "doing": s.workers.values().map(|w| w.doing().to_owned()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "problem": self.problem,
@@ -169,8 +179,9 @@ pub fn page(ui: &mut Ui, o: &mut Optimizer, height: f32) {
         heading(ui, "Long search");
         ui.label(
             "Runs for as long as you leave it: the optimizer's own answer first, then every \
-             combination of unique jewelry, every two and three uniques together, then it \
-             explores at random. Rares are crafted (the ideal rare for each combination). It \
+             unique alone, every two together (noting pairs worth more together), threes and \
+             fours of the most promising, then it explores, leaning towards the best found. \
+             Rares are bought or crafted, as \"Rares\" on the Optimize build tab says. It \
              runs in the background at low priority, pauses while the game is in front, and \
              picks up where it was after a stop or a restart.",
         );
@@ -395,11 +406,17 @@ fn search_card(
             egui::CollapsingHeader::new(format!("Each new best ({})", state.tally.len()))
                 .id_salt(("long-tally", file))
                 .show(ui, |ui| {
+                    // One short line per new best (when, how good, how it
+                    // was found); its items on hover. They were written out
+                    // on the line, which made the list a wall of item
+                    // names (Ches, 2026-12-21: keep screens simple to read
+                    // without losing anything). The best ones are laid
+                    // out on their inventories above.
                     for t in state.tally.iter().rev() {
                         let text = match &t.note {
                             Some(note) => format!("{} · {note}", ago(t.at, now)),
                             None => format!(
-                                "{} · {}{} · {}{}",
+                                "{} · {}{} · {}",
                                 ago(t.at, now),
                                 pricer_core::pob::thousands(t.score),
                                 state
@@ -407,14 +424,12 @@ fn search_card(
                                     .map(|g| format!(" ({g})"))
                                     .unwrap_or_default(),
                                 stage_label(&t.stage),
-                                if t.items.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(": {}", t.items.join(", "))
-                                }
                             ),
                         };
-                        ui.label(RichText::new(text).small());
+                        let line = ui.label(RichText::new(text).small());
+                        if !t.items.is_empty() {
+                            line.on_hover_text(t.items.join("\n"));
+                        }
                     }
                 });
         }
@@ -427,7 +442,15 @@ fn setup_line(ask: &OptimizeRequest, this_setup: bool) -> String {
     let kinds: Vec<&str> = [
         (ask.gems, "gems"),
         (ask.items, "uniques"),
-        (ask.rares, "crafted rares"),
+        // The rares' source is part of the set-up (two searches differ by
+        // it alone), so the line names it.
+        (
+            ask.rares,
+            match ask.rares_from {
+                pricer_core::optimize::RareSource::Craft => "crafted rares",
+                pricer_core::optimize::RareSource::Trade => "bought rares",
+            },
+        ),
         (ask.jewels, "jewels"),
         (ask.flasks, "flasks"),
         (ask.anoints, "anoints"),
@@ -528,25 +551,168 @@ fn find_row(ui: &mut Ui, o: &mut Optimizer, state: &LongState, at: usize, find: 
             });
         }
     });
-    let items = find.items();
-    if !items.is_empty() {
-        ui.label(RichText::new(items.join(" · ")).small());
+    // The find laid out as the optimizer's own results are: the game's
+    // inventory with what the find wears lit green (hover a slot to
+    // compare with what's worn now), beside the rest of its changes.
+    // Ches (2026-12-21): a line of item names per find was "kind of hard
+    // to read"; he asked for "the same inventory view as in the normal
+    // optimizer" on each result. What's worn is the build as it is now
+    // (o.gear): the slots a find leaves alone show today's items, and a
+    // find of an older build is marked as such above.
+    let slots = pricer_core::inventory::slots(o.gear.as_ref(), &find.moves);
+    let shows_items = slots.iter().any(|s| s.move_at.is_some());
+    let priced = o.priced_ok().cloned();
+    // Without the moves' own gains: a move's gain is what it added at
+    // the moment the search made it, on top of the changes before it,
+    // and a find's moves were polished in another order than the
+    // inventory lays them out. On the slots they read as each item's
+    // share of the find's "+41.9%" and didn't add up to it (+129.5% on a
+    // weapon, -7.1% in red on a helmet the find picked: seen on Ches's
+    // build, 2026-12-21), so here the find's total says it alone.
+    let moves: Vec<pricer_core::optimize::Move> = find
+        .moves
+        .iter()
+        .cloned()
+        .map(|mut m| {
+            m.gain.clear();
+            m
+        })
+        .collect();
+    // Side by side whenever a smaller inventory and a readable column of
+    // changes both fit: stacked, the inventory took the whole width of
+    // the window (its card is about 560 points inside on Ches's PC) and
+    // each find became a block a screen tall. So the inventory takes a
+    // little over half the room (never more than its full size), the
+    // changes the rest; only a window too narrow for both stacks them.
+    let (panel_w, _) = pricer_core::inventory::size();
+    let full_w = panel_w * super::super::inventory::SCALE;
+    let room = ui.available_width();
+    let inv_w = (room * INVENTORY_SHARE).min(full_w);
+    if shows_items && room - inv_w >= MIN_CHANGES_W {
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui(egui::vec2(inv_w, 0.0), |ui| {
+                ui.set_width(inv_w);
+                super::super::inventory::show(ui, &slots, &moves, priced.as_ref());
+            });
+            ui.add_space(12.0);
+            ui.vertical(|ui| find_changes(ui, find, &slots, at));
+        });
+    } else {
+        if shows_items {
+            ui.vertical_centered(|ui| {
+                super::super::inventory::show(ui, &slots, &moves, priced.as_ref());
+            });
+        }
+        find_changes(ui, find, &slots, at);
     }
-    // The rest of its changes, folded (gems, passives, runes).
-    let others: Vec<&pricer_core::optimize::Move> = find
+}
+
+/// The share of a find's width its inventory takes beside its changes.
+const INVENTORY_SHARE: f32 = 0.55;
+/// The least room a find's changes need beside its inventory (a column of
+/// short lines: "Allocate Shatter Palm", "Refund Ambush Damage ×4"); with
+/// less, the inventory goes above them.
+const MIN_CHANGES_W: f32 = 200.0;
+
+/// A find's changes in words, beside its inventory: its items by name
+/// (those the inventory can't show too: jewels, slots the build hasn't
+/// got), then the rest (gems, passives, runes), with repeats counted once
+/// ("Refund Ambush Damage ×4", as the screenshot Ches sent listed the same
+/// line four times: Ches's rule, 2026-12-21, every screen as simple to
+/// read as it can be without losing anything).
+fn find_changes(ui: &mut Ui, find: &Find, slots: &[pricer_core::inventory::Slot], at: usize) {
+    // The items by name, one a line: the inventory shows their pictures,
+    // but a picture alone had to be hovered to be named (seen on the PC,
+    // 2026-12-21). Those it can't lay out (jewels, a slot the build
+    // hasn't got) are named here as well, so this list is every item.
+    let left_over = pricer_core::inventory::not_laid_out(slots, &find.moves);
+    let items: Vec<&str> = find
+        .moves
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| slots.iter().any(|s| s.move_at == Some(*i)) || left_over.contains(i))
+        .map(|(_, m)| m.text.as_str())
+        .collect();
+    for line in counted(&items) {
+        ui.label(RichText::new(line).small());
+    }
+    let others: Vec<&str> = find
         .moves
         .iter()
         .filter(|m| !matches!(m.kind.as_str(), "item" | "rare" | "jewel" | "flask"))
+        .map(|m| m.text.as_str())
         .collect();
-    if !others.is_empty() {
-        egui::CollapsingHeader::new(
-            RichText::new(format!("{} other changes", others.len())).small(),
-        )
-        .id_salt(("long-find", at, find.found_at))
-        .show(ui, |ui| {
-            for m in others {
-                ui.label(RichText::new(&m.text).small().color(MUTED));
+    if others.is_empty() {
+        if items.is_empty() {
+            ui.label(
+                RichText::new("No changes: the build as it is.")
+                    .small()
+                    .color(MUTED),
+            );
+        }
+        return;
+    }
+    let lines = counted(&others);
+    egui::CollapsingHeader::new(
+        RichText::new(format!(
+            "{} other {}",
+            others.len(),
+            if others.len() == 1 {
+                "change"
+            } else {
+                "changes"
             }
-        });
+        ))
+        .small(),
+    )
+    .id_salt(("long-find", at, find.found_at))
+    // Open: the gems and passives are half of what a find is, and folded
+    // they were missed (seen on the PC, 2026-12-21).
+    .default_open(true)
+    .show(ui, |ui| {
+        for line in lines {
+            ui.label(RichText::new(line).small().color(MUTED));
+        }
+    });
+}
+
+/// Lines in their first order, each said once, a repeat counted
+/// (`Refund Ambush Damage ×4`): the driver writes one move per passive,
+/// and several passives of a build share a name.
+fn counted(lines: &[&str]) -> Vec<String> {
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    for line in lines {
+        match seen.iter_mut().find(|(l, _)| l == line) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((line, 1)),
+        }
+    }
+    seen.into_iter()
+        .map(|(l, n)| {
+            if n > 1 {
+                format!("{l} ×{n}")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_changes_are_said_once_with_a_count() {
+        let lines = [
+            "Refund Ambush Damage",
+            "Allocate Shatter Palm",
+            "Refund Ambush Damage",
+            "Refund Ambush Damage",
+        ];
+        assert_eq!(
+            counted(&lines),
+            ["Refund Ambush Damage ×3", "Allocate Shatter Palm"]
+        );
     }
 }
