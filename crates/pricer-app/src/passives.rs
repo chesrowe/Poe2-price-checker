@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use pricer_core::Config;
-use pricer_core::passives::RankBy;
+use pricer_core::passives::{RankBy, SmallRotation};
 
 pub struct Request {
     pub config: Config,
@@ -48,7 +48,14 @@ pub fn run(req: Request) -> Result<()> {
     let rotation = kept
         .as_ref()
         .and_then(|k| k.named(&key, req.rotation.as_deref()))
-        .map(|r| (r, req.small));
+        .map(|r| {
+            let small = if req.small {
+                SmallRotation::WithWay
+            } else {
+                SmallRotation::No
+            };
+            (r, small)
+        });
     if req.by == RankBy::Rotation && rotation.is_none_or(|(r, _)| r.steps.is_empty()) {
         anyhow::bail!(
             "no skill rotation with steps is kept for this build: make one in the Skill rotation \

@@ -59,6 +59,11 @@ pub struct PassivesInfo {
     /// notables and keystones only).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rotation_small: bool,
+    /// The rotation was worked out for what each small passive adds itself
+    /// (`NextPassive::own`), as the tree's glow needs; also true with
+    /// `rotation_small`, which works out the way to them too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rotation_small_own: bool,
     /// The build's kept skill rotations' names (the Skill rotation
     /// window's picked one first), for the Next passives window's own
     /// rotation picker beside Rank by (Ches, 2026-12-21: it only followed
@@ -106,6 +111,34 @@ impl CritRecently {
         })
     }
 }
+
+/// Which small passives have their skill rotation DPS worked out: the
+/// rotation is slow (a PoB pass per step and setting), so no more than
+/// what's on screen needs. Notables and keystones always have it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SmallRotation {
+    /// None: the list alone, small passives not shown.
+    #[default]
+    No,
+    /// What each adds itself: the tree's glow, which lights the small
+    /// passives that give the damage.
+    Own,
+    /// That and with the way to it: the list shows them.
+    WithWay,
+}
+
+/// What a passive adds itself, for the tree's glow.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OwnGain {
+    /// In the stat's own unit (DPS, EHP).
+    pub gain: f64,
+    /// The gain with the passives on the way, and the points that takes;
+    /// `None` a point away, or when it wasn't worked out.
+    pub with_way: Option<(f64, u32)>,
+}
+
+/// The least change in percent worth telling (what rounds to 0.0% isn't).
+const WORTH: f64 = 0.05;
 
 /// The damage over time stats a build may be told by, and their names.
 pub const AILMENT_STATS: [(&str, &str); 3] = [
@@ -190,6 +223,65 @@ impl PassivesInfo {
         pct(self.rotation_base, node.rotation_after)
     }
 
+    /// Whether the passive itself adds to what `by` ranks, the passives on
+    /// the way aside. One that doesn't is never the best next point: its
+    /// way without it gives the same for a point less. (Ches, 2026-12-22:
+    /// A Debt to Darkness was his 2nd best passive though it did nothing
+    /// for him; the four small passives before it did.) An answer without
+    /// the passive's own numbers is given the benefit of the doubt.
+    pub fn adds_itself(&self, node: &NextPassive, by: &RankBy) -> bool {
+        // A point away its own numbers are those it's ranked by, which
+        // `ranked` checks already.
+        node.points <= 1
+            || node
+                .alone()
+                .is_none_or(|alone| self.rank(&alone, by) >= WORTH)
+    }
+
+    /// What each passive that adds to `by` adds itself, by its id: what the
+    /// tree glows by. Only damage, defence (EHP) and the skill rotation
+    /// are shown on the tree; anything else gives nothing.
+    pub fn own_gains(&self, by: &RankBy) -> BTreeMap<u32, OwnGain> {
+        let base = match by {
+            RankBy::Damage => self.build.dps,
+            RankBy::Defence => self.build.ehp,
+            RankBy::Rotation => self.rotation_base,
+            RankBy::Both | RankBy::Stat(_) => None,
+        };
+        let Some(base) = base else {
+            return BTreeMap::new();
+        };
+        let gain = |n: &NextPassive| {
+            let after = match by {
+                RankBy::Damage => n.dps_after,
+                RankBy::Defence => n.ehp_after,
+                _ => n.rotation_after,
+            };
+            after.map(|a| a - base)
+        };
+        self.nodes
+            .iter()
+            .filter_map(|n| {
+                let id = u32::try_from(n.id?).ok()?;
+                let own = if n.points <= 1 {
+                    gain(n)
+                } else {
+                    gain(&n.alone()?)
+                }?;
+                // What rounds to nothing stays dark, as the list leaves it
+                // out: +0.004 DPS lit two passives on Ches's build. Any
+                // gain counts where there was none before.
+                (own > 1e-9 && own >= base * WORTH / 100.0).then_some((
+                    id,
+                    OwnGain {
+                        gain: own,
+                        with_way: gain(n).filter(|_| n.points > 1).map(|g| (g, n.points)),
+                    },
+                ))
+            })
+            .collect()
+    }
+
     /// Whether the rotation's numbers are in (else a list ranked by it
     /// must be asked for again, with the rotation's steps).
     pub fn has_rotation(&self) -> bool {
@@ -255,6 +347,27 @@ pub struct NextPassive {
     /// was worked out with the rotation (`PassivesInfo::rotation_base`).
     /// Small passives only when the list shows them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_after: Option<f64>,
+    /// What the passive gives by itself, without the passives on the way
+    /// (the numbers above count those). `None` a point away, where the two
+    /// are the same, or when PoB couldn't work it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<OwnOutcome>,
+}
+
+/// The build's numbers with one passive and nothing on the way to it: the
+/// same fields as [`NextPassive`]'s, which read alike.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnOutcome {
+    pub dps_after: Option<f64>,
+    pub life_after: Option<f64>,
+    pub energy_shield_after: Option<f64>,
+    pub ehp_after: Option<f64>,
+    #[serde(deserialize_with = "map_or_empty_list")]
+    pub stats_after: BTreeMap<String, f64>,
+    /// Small passives' only when asked ([`SmallRotation`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rotation_after: Option<f64>,
 }
 
@@ -366,6 +479,26 @@ fn pct(before: Option<f64>, after: Option<f64>) -> Option<f64> {
 }
 
 impl NextPassive {
+    /// The passive as if it were a point away: its own numbers, so that
+    /// every reading of a passive (rank, changes) reads them the same way.
+    /// `None` when they weren't worked out.
+    pub fn alone(&self) -> Option<NextPassive> {
+        let own = self.own.as_ref()?;
+        Some(NextPassive {
+            id: self.id,
+            name: self.name.clone(),
+            kind: self.kind.clone(),
+            points: 1,
+            dps_after: own.dps_after,
+            life_after: own.life_after,
+            energy_shield_after: own.energy_shield_after,
+            ehp_after: own.ehp_after,
+            stats_after: own.stats_after.clone(),
+            rotation_after: own.rotation_after,
+            ..NextPassive::default()
+        })
+    }
+
     /// The damage change in percent, against the build's.
     pub fn dps_pct(&self, build: &CalcBuild) -> Option<f64> {
         pct(build.dps, self.dps_after)
@@ -507,6 +640,8 @@ pub fn ranked<'a>(info: &'a PassivesInfo, by: &RankBy, small: bool) -> Vec<&'a N
         // Only gains by what it's ranked by: a passive that only costs
         // damage isn't a next point.
         .filter(|n| info.rank(n, by) > 0.0)
+        // Nor is one whose way does all the work.
+        .filter(|n| info.adds_itself(n, by))
         .collect();
     list.sort_by(|a, b| {
         info.rank(b, by)
@@ -554,6 +689,49 @@ mod tests {
         );
         assert_eq!(RankBy::parse("rotation"), RankBy::Rotation);
         assert_eq!(RankBy::Rotation.word(), "rotation");
+    }
+
+    /// Ches's A Debt to Darkness (2026-12-22): the small passives on the
+    /// way give all the DPS, so the tree lights those and not it, and the
+    /// list leaves it out for one that adds something itself.
+    #[test]
+    fn a_passive_only_its_way_makes_good_is_neither_lit_nor_listed() {
+        let node = |id, name: &str, kind: &str, points, after, own: Option<f64>| NextPassive {
+            id: Some(id),
+            name: name.into(),
+            kind: kind.into(),
+            points,
+            rotation_after: after,
+            own: own.map(|v| OwnOutcome {
+                rotation_after: Some(v),
+                ..OwnOutcome::default()
+            }),
+            ..NextPassive::default()
+        };
+        let info = PassivesInfo {
+            rotation_base: Some(1000.0),
+            nodes: vec![
+                node(1, "Near small", "Normal", 1, Some(1050.0), None),
+                // Its way wasn't asked for, only what it adds.
+                node(2, "Far small", "Normal", 2, None, Some(1040.0)),
+                node(3, "Debt", "Notable", 5, Some(1197.0), Some(1000.0)),
+                node(4, "Useful", "Notable", 5, Some(1100.0), Some(1010.0)),
+                node(5, "Next to nothing", "Normal", 1, Some(1000.004), None),
+            ],
+            ..PassivesInfo::default()
+        };
+        let listed: Vec<&str> = ranked(&info, &RankBy::Rotation, false)
+            .iter()
+            .map(|n| n.name.as_str())
+            .collect();
+        assert_eq!(listed, ["Useful"]);
+        let lit = info.own_gains(&RankBy::Rotation);
+        assert_eq!(lit.keys().copied().collect::<Vec<_>>(), [1, 2, 4]);
+        assert_eq!((lit[&1].gain, lit[&1].with_way), (50.0, None));
+        assert_eq!((lit[&2].gain, lit[&2].with_way), (40.0, None));
+        assert_eq!((lit[&4].gain, lit[&4].with_way), (10.0, Some((100.0, 5))));
+        // Ranked by something its own numbers don't tell: kept.
+        assert!(info.own_gains(&RankBy::Damage).is_empty());
     }
 
     fn build() -> CalcBuild {

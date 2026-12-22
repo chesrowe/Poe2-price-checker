@@ -3734,6 +3734,63 @@ passives_of = function(b, req)
 			rotation_problem = tostring(got)
 		end
 	end
+	-- Which small passives get their rotation DPS (each costs one PoB pass
+	-- per step and setting): `rotation_small` when the list shows them,
+	-- `rotation_small_own` when only the tree's glow needs what each adds
+	-- itself. Notables and keystones always get both.
+	local small_way = rotation and req.rotation_small
+	local small_own = rotation and (req.rotation_small or req.rotation_small_own)
+	-- The passives a socketed radius jewel reaches: the jewel may change
+	-- what they give, so two with the same words needn't be worth the same.
+	local in_radius = {}
+	for _, rad in pairs((b.calcsTab.mainEnv and b.calcsTab.mainEnv.radiusJewelList) or {}) do
+		for id in pairs(rad.nodes or {}) do in_radius[id] = true end
+	end
+	-- What a passive adds by itself, with nothing on the way to it: the
+	-- same single-node ask as PoB's tooltip's "allocating this node". Ches
+	-- (2026-12-22) saw A Debt to Darkness lit up as his 2nd best passive
+	-- while PoB said it changes nothing: all of its score was the four
+	-- small passives before it. The tree now glows by this, and the list
+	-- drops a passive that only its way makes look good. Alone rather than
+	-- "with the way, less the way without it", so the number agrees with
+	-- the tooltip under it and costs one pass, not two.
+	-- Small passives come in runs with the same words, so their answers are
+	-- kept by their words (and kind: some mods count notables), which
+	-- spares most of the rotation's slow passes.
+	local own_kept = {}
+	local function own_of(id, node)
+		local want_rotation = rotation and (small_own or node.type ~= "Normal")
+		local key
+		if not in_radius[id] then
+			key = tostring(node.type) .. "\n" .. table.concat(node.sd or {}, "\n")
+			if own_kept[key] then return own_kept[key] end
+		end
+		local ok, output = pcall(calcFunc, { addNodes = { [node] = true } })
+		if not ok or not output then return nil end
+		local after = minion and output.Minion or output
+		local stats_after = setmetatable({}, { __jsontype = "object" })
+		for _, entry in ipairs(power) do
+			local got, v = pcall(data.powerStatList.GetFromOutput, output, entry)
+			local was = base_stats[entry.stat]
+			if got and type(v) == "number" and v == v and v ~= math.huge
+				and math.abs(v - was) > 1e-9 * math.max(1, math.abs(was)) then
+				stats_after[entry.stat] = v
+			end
+		end
+		local own = {
+			dps_after = base_stat and after and stat_value(after, base_stat) or nil,
+			life_after = output.Life,
+			energy_shield_after = output.EnergyShield,
+			ehp_after = output.TotalEHP,
+			stats_after = stats_after,
+		}
+		if want_rotation then
+			local ok_rot, dps = pcall(rotation, { addNodes = { [node] = true } })
+			if ok_rot then own.rotation_after = dps end
+		end
+		if key then own_kept[key] = own end
+		return own
+	end
 	local changed = {}
 	local nodes = setmetatable({}, { __jsontype = "array" })
 	local considered = 0
@@ -3776,11 +3833,15 @@ passives_of = function(b, req)
 				-- Its rotation DPS: small passives only when the list shows
 				-- them (each costs one PoB pass per step and setting).
 				local rotation_after
-				if rotation and (req.rotation_small or node.type ~= "Normal") then
+				-- One a point away has no way: this is what it adds itself.
+				if rotation and (small_way or (small_own and points == 1) or node.type ~= "Normal") then
 					local ok_rot, dps = pcall(rotation, { addNodes = set })
 					if ok_rot then rotation_after = dps end
 				end
 				nodes[#nodes + 1] = {
+					-- One point away there's no way to it: the numbers above
+					-- are its own already, and the app reads them so.
+					own = points > 1 and own_of(id, node) or nil,
 					rotation_after = rotation_after,
 					stats_after = stats_after,
 					id = tonumber(id) or id,
@@ -3820,6 +3881,7 @@ passives_of = function(b, req)
 		rotation_base = rotation_base,
 		rotation_problem = rotation_problem,
 		rotation_small = rotation_base and req.rotation_small and true or nil,
+		rotation_small_own = rotation_base and small_own and true or nil,
 	}
 end
 

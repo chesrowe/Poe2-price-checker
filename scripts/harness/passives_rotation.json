@@ -1,5 +1,5 @@
 {
-  "about": "Next passives ranked by the skill rotation (Ches, 2026-12-20), on the fixture build: a rotation made in the Skill rotation window; Rank by \"Skill rotation DPS\" asks PoB again with the rotation, the list shows each notable's rotation change, best per point first; Power \"Rotation DPS\" colours the tree by it without asking again.",
+  "about": "Next passives ranked by the skill rotation (Ches, 2026-12-20), on the fixture build: a rotation made in the Skill rotation window; Rank by \"Skill rotation DPS\" asks PoB again with the rotation, the list shows each notable's rotation change, best per point first; Power \"Rotation DPS\" colours the tree by what each passive adds itself, small ones too (asked again for those).",
   "needs": [
     "pob"
   ],
@@ -84,6 +84,12 @@
     {
       "expect_state": {
         "path": "/pob_tree/power_nodes",
+        "exists": true
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/power_gains",
         "exists": true
       }
     },

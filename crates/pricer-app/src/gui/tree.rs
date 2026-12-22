@@ -17,10 +17,10 @@
 //! jobs, [`Tree::take_edits`] the plan's changes, and the answers come
 //! back through [`Tree::answered`] and [`Tree::edit_answered`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
-use pricer_core::passives::{self, PassivesInfo, RankBy};
+use pricer_core::passives::{self, OwnGain, PassivesInfo, RankBy, SmallRotation};
 use pricer_core::pob::Change;
 use pricer_core::pob_tree::{NodeTip, Sprite, TreeAlloc, TreeLayout, TreeNode, arc_points};
 use serde_json::{Value, json};
@@ -38,8 +38,9 @@ pub const TREE: u64 = 1 << 53;
 const ATTRIBUTES: [&str; 3] = ["Strength", "Dexterity", "Intelligence"];
 
 /// PoB's node power on the tree: each passive within a few points
-/// coloured by what it adds per point spent (the passive and the way to
-/// it), as the Next passives window ranks them.
+/// coloured by what it adds itself, so the glow is on the passives that
+/// give it, small ones too. (The Next passives list ranks what a point
+/// buys, the way to a passive counted.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Power {
     Off,
@@ -275,7 +276,7 @@ impl Tree {
                 depth: self.next_list.depth,
                 rotation: self.wants_rotation(),
                 rotation_name: Some(self.next_list.rotation.clone()).filter(|n| !n.is_empty()),
-                small: self.next_list.small,
+                small: small_rotation(self.power, &self.next_list),
             }));
         }
         if self.layout.is_none() && self.asking_layout.is_none() {
@@ -470,7 +471,14 @@ impl Tree {
         });
         match &self.power_info {
             Some(Ok(info)) => {
-                v["power_nodes"] = json!(power_of(info, self.power).len());
+                let lit = power_of(info, self.power);
+                v["power_nodes"] = json!(lit.len());
+                // Lit passives' own gains by id, for a script to check one.
+                v["power_gains"] = json!(
+                    lit.iter()
+                        .map(|(id, g)| (id.to_string(), g.gain))
+                        .collect::<BTreeMap<_, _>>()
+                );
                 let listed: Vec<Value> = passives::ranked(info, &nx.by, nx.small)
                     .iter()
                     .take(LISTED)
@@ -897,8 +905,8 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             })
             .response
             .on_hover_text(
-                "Colours each passive within a few points by what it adds per point \
-                 spent (it and the way to it), by Path of Building's numbers. \
+                "Colours each passive within a few points by what it adds itself, \
+                 by Path of Building's numbers: the brighter, the more. \
                  Rotation DPS: by your skill rotation's DPS (the Skill rotation \
                  window's), slower to work out",
             );
@@ -1193,9 +1201,9 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
     }
     let power = match &t.power_info {
         Some(Ok(info)) => power_of(info, t.power),
-        _ => HashMap::new(),
+        _ => BTreeMap::new(),
     };
-    let most = power.values().map(|p| p.per_point).fold(0.0_f64, f64::max);
+    let most = power.values().map(|p| p.gain).fold(0.0_f64, f64::max);
     let labels = view.zoom > 0.12;
     let mut named: Vec<(&TreeNode, Pos2, f32)> = Vec::new();
     // PoB's art once its sheets are in, where a node is big enough to see.
@@ -1246,7 +1254,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         let on = is_alloc(n);
         let gain = power.get(&n.id).filter(|_| !on && most > 0.0);
         let colour = match gain {
-            Some(pw) => heat(pw.per_point / most, t.power),
+            Some(pw) => heat(pw.gain / most, t.power),
             _ if on => ALLOCATED,
             _ => fill(n),
         };
@@ -1288,7 +1296,7 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                 // Node power over the art: a ring in its heat's colour,
                 // thicker the more it adds.
                 if let Some(pw) = gain {
-                    let share = (pw.per_point / most) as f32;
+                    let share = (pw.gain / most) as f32;
                     let half = a.frame_size.or(a.size).unwrap_or(30.0) * view.zoom;
                     painter.circle_stroke(p, half * 0.9, Stroke::new(2.0 + 3.0 * share, colour));
                 }
@@ -1380,16 +1388,16 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         response.on_hover_ui_at_pointer(|ui| {
             if let Some(g) = gain {
                 ui.label(
-                    RichText::new(format!(
-                        "Power: {:+.1} {} per point ({:+.1} over {} point{})",
-                        g.per_point,
-                        what.label(),
-                        g.total,
-                        g.points,
-                        if g.points == 1 { "" } else { "s" }
-                    ))
-                    .color(PATH),
+                    RichText::new(format!("Power: {:+.1} {}", g.gain, what.label())).color(PATH),
                 );
+                if let Some((total, points)) = g.with_way {
+                    ui.label(
+                        RichText::new(format!(
+                            "{total:+.1} with the passives on the way ({points} points)"
+                        ))
+                        .color(MUTED),
+                    );
+                }
             }
             tip(ui, n, tip_now, chosen)
         });
@@ -1655,6 +1663,18 @@ fn next_list(
                     }
                     if !n.via.is_empty() {
                         super::look::separator(ui);
+                        // How much of the row's numbers is the passive's
+                        // own, the rest being the way's.
+                        if let Some(alone) = n.alone() {
+                            let own: Vec<String> = info
+                                .changes(&alone, &nx.by)
+                                .into_iter()
+                                .map(|c| c.0)
+                                .collect();
+                            if !own.is_empty() {
+                                ui.label(format!("By itself: {}", own.join(", ")));
+                            }
+                        }
                         ui.label(RichText::new("On the way:").color(MUTED));
                         for v in n.via.iter().rev() {
                             ui.label(format!("  {}", v.name));
@@ -1680,14 +1700,6 @@ fn next_list(
     (pick, again)
 }
 
-/// What a passive adds, by node power.
-#[derive(Debug, Clone, Copy)]
-struct Gain {
-    per_point: f64,
-    total: f64,
-    points: u32,
-}
-
 /// [`Tree::wants_rotation`], from the fields alone (the canvas holds
 /// a borrow of the layout while its controls are drawn).
 fn wants_rotation(power: Power, nx: &Next) -> bool {
@@ -1695,7 +1707,8 @@ fn wants_rotation(power: Power, nx: &Next) -> bool {
 }
 
 /// The numbers in lack what is wanted now: the rotation's (and, with it,
-/// the small passives' when the list shows them). Not when the rotation
+/// the small passives' when the list shows them or the tree glows by
+/// it). Not when the rotation
 /// couldn't be worked out: asking again wouldn't help.
 fn power_lacks(info: Option<&Result<PassivesInfo, String>>, power: Power, nx: &Next) -> bool {
     let Some(Ok(info)) = info else {
@@ -1714,7 +1727,12 @@ fn power_lacks(info: Option<&Result<PassivesInfo, String>>, power: Power, nx: &N
         && info.rotation_name.as_deref() != Some(nx.rotation.as_str());
     other
         || (info.rotation_problem.is_none()
-            && (!info.has_rotation() || (nx.small && !info.rotation_small)))
+            && (!info.has_rotation()
+                || match small_rotation(power, nx) {
+                    SmallRotation::No => false,
+                    SmallRotation::Own => !info.rotation_small_own,
+                    SmallRotation::WithWay => !info.rotation_small,
+                }))
 }
 
 /// The build's skill rotations to rank by, picked by name, when it has
@@ -1756,38 +1774,29 @@ fn rotation_picker(ui: &mut Ui, nx: &mut Next, info: &PassivesInfo, salt: &str) 
     false
 }
 
-/// Each passive's gain (more than nothing) in what `power` shows.
-fn power_of(info: &PassivesInfo, power: Power) -> HashMap<u32, Gain> {
-    let base = match power {
-        Power::Off => return HashMap::new(),
-        Power::Dps => info.build.dps,
-        Power::Ehp => info.build.ehp,
-        Power::Rotation => info.rotation_base,
+/// What each passive adds itself in what `power` shows, those that add
+/// something. Each on its own, not with the way to it: a useless notable
+/// behind good small passives lit up before (Ches, 2026-12-22), and the
+/// small ones giving the damage didn't stand out.
+fn power_of(info: &PassivesInfo, power: Power) -> BTreeMap<u32, OwnGain> {
+    let by = match power {
+        Power::Off => return BTreeMap::new(),
+        Power::Dps => RankBy::Damage,
+        Power::Ehp => RankBy::Defence,
+        Power::Rotation => RankBy::Rotation,
     };
-    let Some(base) = base else {
-        return HashMap::new();
-    };
-    info.nodes
-        .iter()
-        .filter_map(|n| {
-            let after = match power {
-                Power::Dps => n.dps_after,
-                Power::Rotation => n.rotation_after,
-                _ => n.ehp_after,
-            }?;
-            let id = u32::try_from(n.id?).ok()?;
-            let total = after - base;
-            let points = n.points.max(1);
-            (total > 1e-9).then_some((
-                id,
-                Gain {
-                    per_point: total / f64::from(points),
-                    total,
-                    points,
-                },
-            ))
-        })
-        .collect()
+    info.own_gains(&by)
+}
+
+/// Which small passives' rotation DPS what's shown needs.
+fn small_rotation(power: Power, nx: &Next) -> SmallRotation {
+    if nx.small {
+        SmallRotation::WithWay
+    } else if power == Power::Rotation {
+        SmallRotation::Own
+    } else {
+        SmallRotation::No
+    }
 }
 
 /// A passive's colour by its share of the best gain (0 to 1).
