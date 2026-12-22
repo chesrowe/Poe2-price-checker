@@ -8366,8 +8366,10 @@ mod tests {
         // slower way to the small ones. A passive's own numbers are those
         // of the passive alone, so runs of small ones with the same words
         // (kept by them in the helper) come out the same.
+        // Eight points: within six, every notable the fixture reaches that
+        // is worth its way also adds something itself.
         let glow = calc
-            .passives_with(6, None, Some((&rotation, SmallRotation::Own)))
+            .passives_with(8, None, Some((&rotation, SmallRotation::Own)))
             .unwrap();
         assert!(glow.rotation_small_own && !glow.rotation_small);
         let mut by_words = std::collections::HashMap::new();
