@@ -1986,7 +1986,8 @@ fn numbers_picker(ui: &mut Ui, alloc: &TreeAlloc, power: Power, nx: &Next) -> Op
                 if !alloc.rotations.is_empty() {
                     ui.separator();
                 }
-                if let Some(skill) = super::panel::skill_rows(ui, search, build) {
+                if let Some(skill) = super::panel::skill_rows(ui, search, build, rotation.is_none())
+                {
                     picked = Some(NumbersFor::Skill(skill));
                 }
             },

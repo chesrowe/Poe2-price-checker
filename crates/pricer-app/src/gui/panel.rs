@@ -2411,7 +2411,7 @@ pub(super) fn skill_picker_labelled(
             },
             |ui, search| {
                 // The one in use picked again changes nothing here.
-                picked = skill_rows(ui, search, build)
+                picked = skill_rows(ui, search, build, true)
                     .filter(|p| p.is_empty() || build.main_name() != Some(p.as_str()));
             },
         )
@@ -2427,11 +2427,14 @@ pub(super) fn skill_picker_labelled(
 /// The rows of [`skill_picker`]'s list: the build's own pick, then each of
 /// its skills. The one picked now (empty: the build's own); the skill in
 /// use too, for a list that also holds other things (the passive tree's
-/// skill rotations), where picking it again means something.
+/// skill rotations), where picking it again means something. `mark`: the
+/// skill in use is highlighted (not while a rotation is what's picked: two
+/// rows would look chosen).
 pub(super) fn skill_rows(
     ui: &mut Ui,
     search: &super::dropdown::Search,
     build: &pricer_core::pob::CalcBuild,
+    mark: bool,
 ) -> Option<String> {
     let mut picked = None;
     if let Some(row) = search.row(ui, false, RichText::new(BUILDS_OWN_SKILL).small()) {
@@ -2448,7 +2451,7 @@ pub(super) fn skill_rows(
             continue;
         }
         seen.push(&skill.name);
-        let on = build.main == Some(skill.at);
+        let on = mark && build.main == Some(skill.at);
         if search
             .skill_row_small(ui, on, &skill.name, RichText::new(&skill.name).small())
             .is_some_and(|r| r.picked)
