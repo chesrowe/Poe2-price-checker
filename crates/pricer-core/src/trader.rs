@@ -328,6 +328,42 @@ pub fn search_body(query: &Value) -> Option<Value> {
     Some(json!({ "query": query, "sort": { "statgroup.0": "desc" } }))
 }
 
+/// The query with its most-to-pay, set in `from` (`chaos`, `divine`),
+/// put in exalted: the trade site reads a price filter with no currency
+/// `option` as "exalted orb equivalent", so a limit typed as 2 divines
+/// must reach it as 2 divines' worth of exalted (Ches, 2026-12-22: the
+/// Trader's "Most to pay" in chaos or divines, not only exalted). The
+/// site's own "chaos only" / "divine only" options are different: they
+/// drop listings priced in any other currency, which is not what "up to
+/// 2 div" means, so a limit with an `option` is left as it is.
+///
+/// A query with no price filter comes back unchanged; `None` when the
+/// rates can't convert `from` (better no search than one that reads 2
+/// divines as 2 exalted).
+pub fn price_worth_in_exalted(query: &Value, from: &str, rates: &Rates) -> Option<Value> {
+    let mut q = query.clone();
+    let Some(price) = q.pointer_mut("/filters/trade_filters/filters/price") else {
+        return Some(q);
+    };
+    let has_option = price
+        .get("option")
+        .and_then(Value::as_str)
+        .is_some_and(|o| !o.is_empty());
+    if has_option || from == "exalted" {
+        return Some(q);
+    }
+    for bound in ["min", "max"] {
+        if let Some(v) = price.get(bound).and_then(Value::as_f64) {
+            // Conversion lives in Rates (CLAUDE.md: one source of truth).
+            let ex = rates
+                .from_primary(rates.to_primary(v, from)?, "exalted")?
+                .amount;
+            price[bound] = json!(ex);
+        }
+    }
+    Some(q)
+}
+
 /// A mod every Trader search must have (the trade site's stat id and
 /// text), with at least `min` when given: "at least 10 Dexterity".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1193,6 +1229,45 @@ mod tests {
         assert_eq!(
             bare["filters"]["trade_filters"]["filters"]["price"]["max"],
             5.0
+        );
+    }
+
+    /// Ches (2026-12-22): "Most to pay" in chaos or divines. The site
+    /// reads a bare price as exalted, so 2 divines at 400 exalted each go
+    /// as 800; a "divine only" limit, or one in exalted, is left alone.
+    #[test]
+    fn a_most_to_pay_in_divines_goes_as_exalted() {
+        let rates: crate::ninja::ExchangeOverview = serde_json::from_str(
+            r#"{"core": {"primary": "divine", "secondary": "exalted", "items": [],
+                         "rates": {"exalted": 400, "chaos": 20}},
+                "lines": [], "items": []}"#,
+        )
+        .unwrap();
+        let rates = Rates::from_overview(&rates).unwrap();
+        let q = |price: Value| json!({"stats": [], "filters": {"trade_filters": {"filters": {"price": price}}}});
+        let max = |v: &Value| v["filters"]["trade_filters"]["filters"]["price"]["max"].as_f64();
+        let out = price_worth_in_exalted(&q(json!({"max": 2.0})), "divine", &rates).unwrap();
+        assert!((max(&out).unwrap() - 800.0).abs() < 1e-9);
+        let out = price_worth_in_exalted(&q(json!({"max": 10.0})), "chaos", &rates).unwrap();
+        assert!((max(&out).unwrap() - 200.0).abs() < 1e-9);
+        // The site's own currency filter, or exalted: as they were.
+        let only = q(json!({"option": "divine", "max": 2.0}));
+        assert_eq!(
+            price_worth_in_exalted(&only, "divine", &rates).unwrap(),
+            only
+        );
+        let ex = q(json!({"max": 50.0}));
+        assert_eq!(price_worth_in_exalted(&ex, "exalted", &rates).unwrap(), ex);
+        // No price filter: nothing to convert.
+        let none = json!({"stats": []});
+        assert_eq!(
+            price_worth_in_exalted(&none, "divine", &rates).unwrap(),
+            none
+        );
+        // A currency the rates don't know: no search rather than a wrong one.
+        assert_eq!(
+            price_worth_in_exalted(&q(json!({"max": 1.0})), "mirror", &rates),
+            None
         );
     }
 }
