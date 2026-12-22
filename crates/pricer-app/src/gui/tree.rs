@@ -140,6 +140,13 @@ pub struct Tree {
     /// one hovered (asked next).
     tips: HashMap<u32, Result<NodeTip, String>>,
     asking_tip: Option<(u64, u32)>,
+    /// What the tooltips known were worked out for: the skill rotation's
+    /// name when the tree is ranked by one ([`Tree::tip_rotation`]).
+    tips_for: Option<String>,
+    /// The rotations kept so far (`RotationWindow::kept_times`), and
+    /// whether one was kept since the numbers here were asked.
+    rotations_kept: u64,
+    rotations_stale: bool,
     wanted: Option<u32>,
     /// The plan's changes (and its Save, Drop, Undo, Redo), for the app to send.
     edits: Vec<TraderAsk>,
@@ -188,6 +195,9 @@ impl Tree {
             asks: Vec::new(),
             tips: HashMap::new(),
             asking_tip: None,
+            tips_for: None,
+            rotations_kept: 0,
+            rotations_stale: false,
             wanted: None,
             edits: Vec::new(),
             editing: 0,
@@ -232,6 +242,25 @@ impl Tree {
             self.next_list.by = RankBy::parse(&config.passives_rank);
             self.next_list.rotation = config.passives_rotation.trim().to_owned();
         }
+    }
+
+    /// A rotation was changed (or picked, renamed, removed) in the Skill
+    /// rotation window: the numbers here are asked again once the pointer
+    /// is back on this window ([`contents`]). Not at once: each number
+    /// typed there keeps the rotation, and ranking every passive by it
+    /// takes PoB many seconds, which would hold up that window's answers.
+    pub fn rotations_kept(&mut self, times: u64) {
+        if std::mem::replace(&mut self.rotations_kept, times) != times {
+            self.rotations_stale = true;
+        }
+    }
+
+    /// The rotation the tooltips are to tell: the one the tree is ranked
+    /// (or coloured) by, so that a passive's tooltip and its place in the
+    /// list agree (Ches, 2026-12-22). "" is the Skill rotation window's.
+    fn tip_rotation(&self) -> Option<String> {
+        self.wants_rotation()
+            .then(|| self.next_list.rotation.clone())
     }
 
     /// The skill rotation picked beside Rank by, when it was changed: for
@@ -319,6 +348,14 @@ impl Tree {
     /// The tooltip last hovered is asked for, if it isn't known or being
     /// worked out (one at a time).
     fn ask_tip(&mut self) {
+        // Ranked by something else since: the tooltips told are of the
+        // old choice. One still being worked out is dropped with them.
+        let rotation = self.tip_rotation();
+        if self.tips_for != rotation {
+            self.tips.clear();
+            self.asking_tip = None;
+            self.tips_for = rotation.clone();
+        }
         if self.asking_tip.is_some() || self.asking.is_some() || self.editing > 0 {
             return;
         }
@@ -328,7 +365,7 @@ impl Tree {
         if self.tips.contains_key(&node) {
             return;
         }
-        let id = self.ask(TraderAsk::NodeTooltip { id: node });
+        let id = self.ask(TraderAsk::NodeTooltip { id: node, rotation });
         self.asking_tip = Some((id, node));
     }
 
@@ -444,9 +481,8 @@ impl Tree {
             "attribute": ATTRIBUTES[self.attribute],
             "hovered": self.hovered,
             "power": self.power.label(),
-            // "PoB's numbers for" dimmed: ranked by the rotation, it only
-            // sets the header's DPS and the list's "+% DPS".
-            "skill_dimmed": self.wants_rotation(),
+            // The rotation every number here is for, if any.
+            "numbers_for_rotation": self.tip_rotation(),
         });
         if let Some(p) = &self.preview {
             v["preview"] = json!(p.alloc.len());
@@ -579,6 +615,11 @@ impl Tree {
                             .map(|l| pricer_core::sheet::plain(l))
                             .collect::<Vec<_>>(),
                         "path": tip.path.len(),
+                        "rotation": tip.rotation,
+                        // The rotation's part as the tooltip words it.
+                        "rotation_lines": tip.rotation.as_ref().map(|r| {
+                            r.lines().into_iter().map(|l| l.0).collect::<Vec<_>>()
+                        }),
                     }),
                     Err(e) => json!({ "error": e }),
                 };
@@ -626,18 +667,42 @@ pub fn window(ctx: &egui::Context, t: &mut Tree) -> Option<super::title_bar::Hol
 /// the rest out.
 fn tip(ui: &mut Ui, node: &TreeNode, tip: Option<&Result<NodeTip, String>>, chosen: Option<&str>) {
     ui.set_max_width(380.0);
-    match tip {
-        Some(Ok(tip)) => {
-            for line in &tip.lines {
-                if line.is_empty() {
-                    ui.separator();
-                } else {
-                    for part in line.split('\n') {
-                        ui.label(super::sheet::coloured(ui, part));
-                    }
+    let pobs = |ui: &mut Ui, lines: &[String]| {
+        for line in lines {
+            if line.is_empty() {
+                ui.separator();
+            } else {
+                for part in line.split('\n') {
+                    ui.label(super::sheet::coloured(ui, part));
                 }
             }
         }
+    };
+    match tip {
+        // Ranked by a skill rotation: its DPS where PoB tells one skill's.
+        Some(Ok(tip)) if tip.rotation.is_some() => {
+            let change = tip.rotation.clone().unwrap_or_default();
+            let (head, rest) = tip.around_rotation();
+            pobs(ui, &head);
+            ui.separator();
+            ui.label(RichText::new(change.heading()).color(MUTED));
+            if let Some(problem) = &change.problem {
+                ui.colored_label(BAD, format!("Can't be worked out: {problem}"));
+            }
+            for (text, gain) in change.lines() {
+                let colour = match gain {
+                    Some(true) => RISING,
+                    Some(false) => BAD,
+                    None => MUTED,
+                };
+                ui.label(RichText::new(text).color(colour));
+            }
+            if !rest.is_empty() {
+                ui.separator();
+                pobs(ui, &rest);
+            }
+        }
+        Some(Ok(tip)) => pobs(ui, &tip.lines),
         other => {
             ui.label(RichText::new(&node.name).strong());
             if let Some(chosen) = chosen {
@@ -707,6 +772,11 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         ui.colored_label(BAD, problem);
         return;
     }
+    // A rotation was changed meanwhile, and this window is used again.
+    if t.rotations_stale && ui.rect_contains_pointer(ui.max_rect()) {
+        t.rotations_stale = false;
+        t.build_changed();
+    }
     let working = t.asking.is_some() || t.editing > 0;
     let (layout, alloc) = match (&t.layout, &t.alloc) {
         (Some(Err(e)), _) | (_, Some(Err(e))) => {
@@ -743,8 +813,19 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                 alloc.required.as_deref().unwrap_or("")
             ));
         }
-        if let (Some(dps), Some(life)) = (alloc.build.dps, alloc.build.life) {
-            ui.label(RichText::new(format!("DPS {dps:.1}  Life {life:.0}")).color(MUTED));
+        // The DPS everything below is measured against: the rotation's
+        // when ranked by one (none said until it is worked out, rather
+        // than one skill's in its place).
+        let dps = if t.wants_rotation() {
+            let info = t.power_info.as_ref().and_then(|i| i.as_ref().ok());
+            info.and_then(|i| i.rotation_base)
+                .map(|d| format!("Rotation DPS {d:.1}  "))
+        } else {
+            alloc.build.dps.map(|d| format!("DPS {d:.1}  "))
+        };
+        if let Some(life) = alloc.build.life {
+            let dps = dps.unwrap_or_default();
+            ui.label(RichText::new(format!("{dps}Life {life:.0}")).color(MUTED));
         }
         if working {
             ui.spinner();
@@ -911,15 +992,6 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
                  window's), slower to work out",
             );
         want_power = t.power != before && t.power != Power::Off;
-        // Coloured by a rotation's DPS: which one, unless Next passives
-        // shows the same picker beside Rank by (one state, one picker).
-        if t.power == Power::Rotation
-            && !(t.next_list.shown && t.next_list.by == RankBy::Rotation)
-            && let Some(Ok(info)) = t.power_info.as_ref()
-        {
-            let info = info.clone();
-            want_power |= rotation_picker(ui, &mut t.next_list, &info, "pob-tree-power-rotation");
-        }
         // Rotation DPS wanted and not in the numbers yet: asked again.
         if want_power
             && power_lacks(t.power_info.as_ref(), t.power, &t.next_list)
@@ -953,34 +1025,39 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
             want_power = true;
         }
     });
-    // Ranked (or coloured) by a skill rotation, "PoB's numbers for" no
-    // longer decides the ranking: each rotation step is worked out for its
-    // own skill. Ches asked (2026-12-21) whether it should be greyed out
-    // then. Not disabled: it still picks the skill for the DPS in the line
-    // above the tree, the "+% DPS" beside each passive and the crit
-    // recently guess, so it is dimmed (still usable) with a note saying
-    // what it's still for.
-    let by_rotation = t.wants_rotation();
-    let picked = ui
-        .scope(|ui| {
-            if by_rotation {
-                ui.multiply_opacity(0.45);
+    match numbers_picker(ui, alloc, t.power, &t.next_list) {
+        Some(NumbersFor::Skill(skill)) => {
+            // Off the rotation, or the skill picked would change nothing.
+            if t.power == Power::Rotation {
+                t.power = Power::Dps;
             }
-            super::panel::skill_picker(ui, &alloc.build)
-        })
-        .inner;
-    if let Some(skill) = picked {
-        t.picked_skill = Some(skill);
-    }
-    if by_rotation && alloc.build.skills.len() >= 2 {
-        ui.label(
-            RichText::new(
-                "Ranked by your skill rotation: each step uses its own skill. The skill \
-                 above only sets the DPS at the top and the \"+% DPS\" beside each passive.",
-            )
-            .small()
-            .weak(),
-        );
+            if t.next_list.by == RankBy::Rotation {
+                t.next_list.by = RankBy::Damage;
+                t.next_list.keep_rank = Some(RankBy::Damage.word().to_owned());
+            }
+            if alloc.build.main_name() != Some(skill.as_str()) {
+                t.picked_skill = Some(skill);
+            }
+        }
+        Some(NumbersFor::Rotation(name)) => {
+            t.next_list.keep_rotation = Some(name.clone());
+            t.next_list.rotation = name;
+            // The list ranked by it, or with no list the tree coloured by
+            // it. A tree coloured by one skill's DPS follows too.
+            if t.next_list.shown {
+                t.next_list.by = RankBy::Rotation;
+                t.next_list.keep_rank = Some(RankBy::Rotation.word().to_owned());
+            }
+            if !t.next_list.shown || t.power == Power::Dps {
+                t.power = Power::Rotation;
+            }
+            want_power = true;
+            if power_lacks(t.power_info.as_ref(), t.power, &t.next_list) && t.asking_power.is_none()
+            {
+                t.power_info = None;
+            }
+        }
+        None => {}
     }
     // The allocated jewel sockets: what's in each, picked from the build's
     // jewels (PoB's Items tab's socket slots).
@@ -1383,7 +1460,11 @@ pub fn contents(ui: &mut Ui, t: &mut Tree, height: f32) {
         let tip_now = t.tips.get(&n.id);
         let clicked = response.clicked();
         let right = response.secondary_clicked();
-        let gain = power.get(&n.id).copied();
+        // Coloured by the rotation: the tooltip below says it already.
+        let gain = power
+            .get(&n.id)
+            .copied()
+            .filter(|_| t.power != Power::Rotation);
         let what = t.power;
         response.on_hover_ui_at_pointer(|ui| {
             if let Some(g) = gain {
@@ -1575,7 +1656,10 @@ fn next_list(
     // Said outright when the list was worked out as having crit recently
     // (PoB's own sidebar has the tick off): Moment of Truth and the like
     // then rank low, which would look wrong without the reason beside it.
-    if let Some(note) = info.crit_recently.as_ref().and_then(|c| c.note()) {
+    // Not by the rotation, which decides it use by use.
+    if nx.by != RankBy::Rotation
+        && let Some(note) = info.crit_recently.as_ref().and_then(|c| c.note())
+    {
         ui.label(RichText::new(note).small().weak()).on_hover_text(
             "Path of Building only counts \"Have you Crit Recently?\" when it's ticked \
              in its Configuration. Your skill crits often enough to have nearly always \
@@ -1680,13 +1764,27 @@ fn next_list(
                             ui.label(format!("  {}", v.name));
                         }
                     }
-                    if let Some(text) = n.dps_before_after(&info.build) {
+                    // Ranked by the rotation: its DPS, not one skill's, as
+                    // the tree's own tooltips.
+                    let by_rotation = nx.by == RankBy::Rotation && info.has_rotation();
+                    let before_after = if by_rotation {
+                        info.rotation_before_after(n)
+                    } else {
+                        n.dps_before_after(&info.build)
+                    };
+                    if let Some(text) = before_after {
                         super::look::separator(ui);
                         ui.label(text);
                     }
-                    if n.useful_lines().next().is_some() {
+                    let lines: Vec<_> = n
+                        .useful_lines()
+                        .filter(|l| {
+                            !(by_rotation && pricer_core::pob_tree::is_skill_damage(&l.text))
+                        })
+                        .collect();
+                    if !lines.is_empty() {
                         super::look::separator(ui);
-                        for line in n.useful_lines() {
+                        for line in lines {
                             ui.label(RichText::new(&line.text).color(if line.good {
                                 RISING
                             } else {
@@ -1698,6 +1796,78 @@ fn next_list(
             }
         });
     (pick, again)
+}
+
+/// What the tree's numbers are for.
+enum NumbersFor {
+    /// One of the build's skills (empty: its own main skill).
+    Skill(String),
+    /// One of its skill rotations, by name.
+    Rotation(String),
+}
+
+/// "Numbers for [skill or skill rotation]": one place that says what every
+/// number in this window is for, and changes it. Ches (2026-12-22): "Allow
+/// me to select a rotation here or make it automatically switch if I
+/// select a skill rotation for next passives"; it does both. Before, this
+/// picked a skill only, dimmed with a note while a rotation ranked the
+/// passives, and the tooltips went on telling the skill's DPS.
+fn numbers_picker(ui: &mut Ui, alloc: &TreeAlloc, power: Power, nx: &Next) -> Option<NumbersFor> {
+    let build = &alloc.build;
+    if build.skills.len() < 2 && alloc.rotations.is_empty() {
+        return None;
+    }
+    // The rotation in use: the one picked, or the Skill rotation window's
+    // (first in the list) when none was or it is gone.
+    let rotation = wants_rotation(power, nx).then(|| {
+        let picked = alloc.rotations.iter().find(|r| **r == nx.rotation);
+        picked.or(alloc.rotations.first())
+    });
+    let words = |name: &str| RichText::new(format!("Skill rotation: {name}")).small();
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(RichText::new("Numbers for").small().color(MUTED));
+        let icon = super::gem_icons::size_for(ui, egui::TextStyle::Small);
+        super::dropdown::combo(
+            ui,
+            "pob-tree-numbers-for",
+            build.skills.len() + 1 + alloc.rotations.len(),
+            |c| match (&rotation, build.main_name()) {
+                (Some(Some(name)), _) => c.selected_text(words(name)),
+                (Some(None), _) => c.selected_text(RichText::new("Skill rotation").small()),
+                (None, Some(name)) => c.selected_text((
+                    super::gem_icons::skill_atom(name, icon),
+                    RichText::new(name).small(),
+                )),
+                (None, None) => {
+                    c.selected_text(RichText::new(super::panel::BUILDS_OWN_SKILL).small())
+                }
+            },
+            |ui, search| {
+                for name in &alloc.rotations {
+                    let on = rotation == Some(Some(name));
+                    if search.row(ui, on, words(name)).is_some_and(|r| r.picked) && !on {
+                        picked = Some(NumbersFor::Rotation(name.clone()));
+                    }
+                }
+                if !alloc.rotations.is_empty() {
+                    ui.separator();
+                }
+                if let Some(skill) = super::panel::skill_rows(ui, search, build) {
+                    picked = Some(NumbersFor::Skill(skill));
+                }
+            },
+        )
+        .response
+        .on_hover_text(
+            "What the DPS here is for: in the tooltips, Next passives and Power. A skill \
+             rotation (made in the Skill rotation window) plays your skills in order; a \
+             skill is Path of Building's DPS for that skill alone, and is used by the rest \
+             of the app too.",
+        );
+    });
+    picked
 }
 
 /// [`Tree::wants_rotation`], from the fields alone (the canvas holds
@@ -1764,8 +1934,7 @@ fn rotation_picker(ui: &mut Ui, nx: &mut Next, info: &PassivesInfo, salt: &str) 
         .response
         .on_hover_text(
             "Which of your skill rotations (made in the Skill rotation window) the \
-             passives are ranked by. Each step uses its own skill, so \"PoB's numbers \
-             for\" doesn't change it.",
+             passives are ranked by, here and in the tooltips.",
         );
     if nx.rotation != before {
         nx.keep_rotation = Some(nx.rotation.clone());

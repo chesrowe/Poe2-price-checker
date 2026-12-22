@@ -1,5 +1,5 @@
 {
-  "about": "Next passives picks which skill rotation it ranks by (Ches, 2026-12-21: it only followed the Skill rotation window's pick, and said \"the rotation deals no damage\" for a rotation whose enemies die). Two rotations on the fixture build: the first with Enemies die (PoB's monster life, none typed), the second picked in the Skill rotation window. Next passives starts on the second, the picker beside Rank by switches to the first without picking it in the Skill rotation window, and the first is worked out (it used to fail). Ranked by the rotation, \"PoB's numbers for\" is dimmed (it only sets the header's DPS and the list's \"+% DPS\").",
+  "about": "Next passives picks which skill rotation it ranks by (Ches, 2026-12-21: it only followed the Skill rotation window's pick, and said \"the rotation deals no damage\" for a rotation whose enemies die). Two rotations on the fixture build: the first with Enemies die (PoB's monster life, none typed), the second picked in the Skill rotation window. Next passives starts on the second, the picker beside Rank by switches to the first without picking it in the Skill rotation window, and the first is worked out (it used to fail). \"Numbers for\" follows the rotation ranked by, picks a skill (which leaves the rotation) and a rotation again.",
   "needs": [
     "pob"
   ],
@@ -39,7 +39,10 @@
       }
     },
     {
-      "click": {"label": "New", "exact": true}
+      "click": {
+        "label": "New",
+        "exact": true
+      }
     },
     {
       "wait": "ready"
@@ -97,10 +100,7 @@
       }
     },
     {
-      "expect_state": {
-        "path": "/pob_tree/skill_dimmed",
-        "equals": true
-      }
+      "expect_text": "Skill rotation: Rotation 2"
     },
     {
       "tree": "passives-rotation-pick-tree.txt"
@@ -140,6 +140,75 @@
     },
     {
       "shot": "passives-rotation-pick.png"
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/numbers_for_rotation",
+        "equals": "Rotation"
+      }
+    },
+    {
+      "click": {
+        "label": "Skill rotation: Rotation",
+        "exact": true
+      }
+    },
+    {
+      "wait_ms": 300
+    },
+    {
+      "shot": "passives-numbers-for.png"
+    },
+    {
+      "click": {
+        "label": "Fragmentation Rounds",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/by",
+        "equals": "damage"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/skill",
+        "equals": "Fragmentation Rounds"
+      }
+    },
+    {
+      "click": {
+        "role": "ComboBox",
+        "label": "Fragmentation Rounds"
+      }
+    },
+    {
+      "wait_ms": 300
+    },
+    {
+      "click": {
+        "label": "Skill rotation: Rotation 2",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/by",
+        "equals": "rotation"
+      }
+    },
+    {
+      "expect_state": {
+        "path": "/pob_tree/next/rotation_name",
+        "equals": "Rotation 2"
+      }
     },
     "rotation",
     {

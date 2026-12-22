@@ -2410,29 +2410,9 @@ pub(super) fn skill_picker_labelled(
                 None => c.selected_text(RichText::new(current).small()),
             },
             |ui, search| {
-                if let Some(row) = search.row(ui, false, RichText::new(BUILDS_OWN_SKILL).small()) {
-                    row.response
-                        .on_hover_text("The main skill the build has picked in Path of Building");
-                    if row.picked {
-                        picked = Some(String::new());
-                    }
-                }
-                let mut seen: Vec<&str> = Vec::new();
-                for skill in &build.skills {
-                    // Two groups with one skill: listed once (the first is used).
-                    if seen.contains(&skill.name.as_str()) {
-                        continue;
-                    }
-                    seen.push(&skill.name);
-                    let on = build.main == Some(skill.at);
-                    if search
-                        .skill_row_small(ui, on, &skill.name, RichText::new(&skill.name).small())
-                        .is_some_and(|r| r.picked)
-                        && !on
-                    {
-                        picked = Some(skill.name.clone());
-                    }
-                }
+                // The one in use picked again changes nothing here.
+                picked = skill_rows(ui, search, build)
+                    .filter(|p| p.is_empty() || build.main_name() != Some(p.as_str()));
             },
         )
         .response
@@ -2441,6 +2421,41 @@ pub(super) fn skill_picker_labelled(
                  checks (pob_skill); the build file isn't changed.",
         );
     });
+    picked
+}
+
+/// The rows of [`skill_picker`]'s list: the build's own pick, then each of
+/// its skills. The one picked now (empty: the build's own); the skill in
+/// use too, for a list that also holds other things (the passive tree's
+/// skill rotations), where picking it again means something.
+pub(super) fn skill_rows(
+    ui: &mut Ui,
+    search: &super::dropdown::Search,
+    build: &pricer_core::pob::CalcBuild,
+) -> Option<String> {
+    let mut picked = None;
+    if let Some(row) = search.row(ui, false, RichText::new(BUILDS_OWN_SKILL).small()) {
+        row.response
+            .on_hover_text("The main skill the build has picked in Path of Building");
+        if row.picked {
+            picked = Some(String::new());
+        }
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for skill in &build.skills {
+        // Two groups with one skill: listed once (the first is used).
+        if seen.contains(&skill.name.as_str()) {
+            continue;
+        }
+        seen.push(&skill.name);
+        let on = build.main == Some(skill.at);
+        if search
+            .skill_row_small(ui, on, &skill.name, RichText::new(&skill.name).small())
+            .is_some_and(|r| r.picked)
+        {
+            picked = Some(skill.name.clone());
+        }
+    }
     picked
 }
 
