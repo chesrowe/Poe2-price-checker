@@ -989,11 +989,14 @@ impl Pricer {
             ));
         }
         let league = self.league().await?;
-        let Some(token) = self.trade.hideout_token(&league, result, session).await? else {
-            return Ok(pricer_core::hideout::Outcome::Gone);
+        use pricer_core::hideout::{Lookup, Outcome};
+        let token = match self.trade.hideout_token(&league, result, session).await? {
+            Lookup::Token(token) => token,
+            Lookup::NoToken => return Ok(Outcome::NoToken),
+            Lookup::Gone => return Ok(Outcome::Gone),
         };
         let answer = self.trade.travel(&token, anyway, session).await?;
-        Ok(pricer_core::hideout::Outcome::of(answer, anyway))
+        Ok(Outcome::of(answer, anyway))
     }
 
     /// The Trader's "Find best" for one slot: PoB's weighted search (`query`,

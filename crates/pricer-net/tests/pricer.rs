@@ -1394,3 +1394,49 @@ async fn travel_never_sends_the_session_to_a_stand_in() {
     assert!(matches!(refused, Err(NetError::NotReady(_))), "{refused:?}");
     assert!(sites.trade.received_requests().await.unwrap().is_empty());
 }
+
+/// A session the site no longer takes (logged out, lapsed) is answered as
+/// if there were none: the search and fetch succeed, the listing is there,
+/// only its hideout token is missing. That is the session's fault, not the
+/// listing's. (Ches, 2026-12-22: every listing "sold, repriced or taken
+/// down", each of them still there at its price.)
+#[tokio::test]
+async fn a_listing_there_without_a_token_is_not_said_to_be_gone() {
+    let sites = Sites::new().await;
+    let listing = serde_json::json!({
+        "id": "L1",
+        "listing": {"fee": 12, "account": {"name": "Seller#1"},
+                    "price": {"type": "~b/o", "amount": 1, "currency": "divine"}},
+        "item": {"baseType": "Parrying Dagger", "typeLine": "Parrying Dagger"}
+    });
+    Mock::given(method("POST"))
+        .and(path_regex("^/api/trade2/search/poe2/.*"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"id": "S1", "result": ["L1"], "total": 1})),
+        )
+        .with_priority(1)
+        .mount(&sites.trade)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("^/api/trade2/fetch/L1$"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"result": [listing]})),
+        )
+        .with_priority(1)
+        .mount(&sites.trade)
+        .await;
+    let session = pricer_net::live::Session::new("0123456789abcdef").unwrap();
+    let outcome = sites
+        .pricer_with(|c| c.league = "Standard".into())
+        .with_live_base(sites.trade.uri())
+        .travel_to_hideout(&serde_json::from_value(listing).unwrap(), &session, false)
+        .await
+        .unwrap();
+    assert_eq!(outcome, pricer_core::hideout::Outcome::NoToken);
+    let sent = sites.trade.received_requests().await.unwrap();
+    assert!(
+        sent.iter().all(|r| !r.url.path().ends_with("/whisper")),
+        "nothing to press without a token"
+    );
+}
