@@ -538,13 +538,37 @@ impl Worker {
         id: u64,
         query: serde_json::Value,
         want: usize,
+        price_in: Option<String>,
         contact_email: String,
     ) {
         let pricer = self.pricer();
         let worker = Arc::clone(self);
         self.runtime.spawn(async move {
             let result = match pricer {
-                Ok(p) => {
+                Ok(p) => 'search: {
+                    // A most-to-pay typed in chaos or divines goes to the
+                    // site as exalted (it reads a bare price as exalted
+                    // equivalent), at poe.ninja's rates. Without rates the
+                    // search isn't sent: 2 divines read as 2 exalted would
+                    // show only junk, with nothing to say why.
+                    let query = match price_in {
+                        Some(from) => {
+                            let converted = p.current_rates().await.and_then(|r| {
+                                pricer_core::trader::price_worth_in_exalted(&query, &from, &r)
+                            });
+                            match converted {
+                                Some(q) => q,
+                                None => {
+                                    break 'search Err(format!(
+                                        "The most to pay is in {from}, but poe.ninja's \
+                                         currency rates aren't available to turn it into \
+                                         exalted: try again shortly, or set it in exalted"
+                                    ));
+                                }
+                            }
+                        }
+                        None => query,
+                    };
                     let bearer = if p.trades_on_the_real_site() {
                         crate::pob_import::trade_bearer(&contact_email, &worker.cache_dir)
                             .await
