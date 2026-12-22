@@ -4440,9 +4440,9 @@ function opening.listen()
 	for _, class in pairs(common.classes) do
 		local look_up = rawget(class, "GetCondition")
 		if look_up then
-			class.GetCondition = function(self, var, ...)
+			class.GetCondition = function(self, var, cfg, no_mod)
 				if var == "OpeningBlow" then opening.asked = true end
-				return look_up(self, var, ...)
+				return look_up(self, var, cfg, no_mod)
 			end
 		end
 	end

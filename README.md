@@ -1041,7 +1041,7 @@ fighting a boss, picked beside "Rank by: Skill rotation DPS" in Next
 passives, ranks passives for single rare and unique enemies. With
 "Enemies die" on, a hit counts as an Opening Blow (First Approach) while
 the enemy it lands on still has 65% of its life (a rare 90%, a boss 95%),
-each enemy by its own; each step's "Under" says how many were. Against an
+each enemy by its own; a step's "Worked out with" says how many were. Against an
 enemy that never dies nothing counts as one: a boss is under 95% within a
 few hits. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
 the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
