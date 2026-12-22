@@ -38,6 +38,7 @@
 mod kept;
 mod mechanics;
 mod numbers;
+mod opening;
 mod play;
 mod result;
 mod step;
@@ -48,6 +49,8 @@ mod tests;
 pub use kept::*;
 use mechanics::{Fire, Landing, Mechanic, Use};
 pub use numbers::*;
+pub use opening::OPENING_BLOW;
+use opening::Thresholds;
 pub use play::*;
 pub use result::*;
 pub use step::*;

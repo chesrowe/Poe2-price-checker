@@ -59,6 +59,10 @@ pub(super) struct Play<'a> {
     pub(super) poisoned_uses: Vec<u32>,
     /// The enemies each step's uses reached, summed over the play-out.
     pub(super) reached: Vec<f64>,
+    /// Those of them a use hit with an Opening Blow.
+    pub(super) opened: Vec<f64>,
+    /// How much of its life each new enemy must have for one.
+    pub(super) opens_at: Thresholds,
     /// When each of a skill's stored uses is up (one for most skills):
     /// the skill is ready when the soonest is.
     pub(super) ready: BTreeMap<String, Vec<f64>>,
@@ -121,7 +125,7 @@ pub(super) struct Play<'a> {
     pub(super) ending_stealth: bool,
 }
 
-impl Play<'_> {
+impl<'a> Play<'a> {
     /// Runs `f` on every mechanic in turn, each lent the core. The
     /// mechanics are taken out of `self` meanwhile, so a mechanic's hook
     /// can change the core but can't reach the other mechanics (nor use a
@@ -272,6 +276,10 @@ impl Play<'_> {
             main_base: vec![0.0; self.steps.len()],
             life: self.life.map(|l| l * tough.unwrap_or(1.0)),
             tough: tough.is_some(),
+            opens_at: match tough {
+                Some(_) => self.opens_at.tough,
+                None => self.opens_at.each,
+            },
             at,
             id: self.next_id,
             ..Target::default()
@@ -447,7 +455,10 @@ impl Play<'_> {
         let ambushing = settings.get(AMBUSHING) == Some(&serde_json::Value::Bool(true));
         let n = answer.closest(&settings);
         let key = serde_json::to_string(&settings).unwrap_or_default();
-        self.used_under[i].entry(key).or_insert((0, settings)).0 += 1;
+        self.used_under[i]
+            .entry(key)
+            .or_insert_with(|| (0, settings.clone()))
+            .0 += 1;
         if poisoned {
             self.poisoned_uses[i] += 1;
         }
@@ -456,9 +467,11 @@ impl Play<'_> {
         // in Stealth goes off when Stealth ends).
         let mut held = false;
         self.each(|m, play| held |= m.holds(play, i, n));
+        let others = self.others_numbers(i, n, &settings);
         let mut u = Use {
             step: i,
             numbers: n,
+            others,
             now,
             ambushing,
             poisoned,
@@ -511,15 +524,57 @@ impl Play<'_> {
         on.extend(lately.iter().copied());
         let mut settings = step.settings_with(&on, poisoned);
         self.each(|m, play| m.settings(play, i, now, &lately, &mut settings));
-        if self.numbers[i].under(&settings).is_none()
-            && !self
-                .missing
-                .iter()
-                .any(|(at, s)| *at == i && *s == settings)
+        // An Opening Blow by the main target's life, unless the step or
+        // an earlier one says it is one ("then Opening Blow": set by hand
+        // before the rotation could tell, 2026-12-22).
+        if self.enemies[0].opens() {
+            settings.insert(OPENING_BLOW.into(), true.into());
+        }
+        self.want(i, &settings);
+        (settings, poisoned)
+    }
+
+    /// Notes `settings` for step `i` as missing if PoB hasn't worked them
+    /// out.
+    fn want(&mut self, i: usize, settings: &Settings) {
+        if self.numbers[i].under(settings).is_none()
+            && !self.missing.iter().any(|(at, s)| *at == i && s == settings)
         {
             self.missing.push((i, settings.clone()));
         }
-        (settings, poisoned)
+    }
+
+    /// PoB's numbers for the enemies step `i`'s use reaches whose Opening
+    /// Blow differs from the main target's (one still whole beside a main
+    /// target half dead, or the other way round): the use's `settings`
+    /// with that one condition turned. None when every enemy reached is
+    /// as the main target is, so a rotation on one target never asks PoB
+    /// for a second set.
+    fn others_numbers(
+        &mut self,
+        i: usize,
+        n: &StepNumbers,
+        settings: &Settings,
+    ) -> Option<&'a StepNumbers> {
+        self.life?;
+        let main = self.enemies[0].opens();
+        let on = settings.get(OPENING_BLOW) == Some(&serde_json::Value::Bool(true));
+        // Said by hand: it holds for every enemy.
+        if on != main {
+            return None;
+        }
+        if !self
+            .targets(i, n)
+            .iter()
+            .any(|&k| self.enemies[k].opens() != main)
+        {
+            return None;
+        }
+        let mut turned = settings.clone();
+        turned.insert(OPENING_BLOW.into(), (!main).into());
+        self.want(i, &turned);
+        let answers: &'a [StepAnswer] = self.numbers;
+        Some(answers[i].closest(&turned))
     }
 
     /// What use `u` does to the enemies: its hit, what the mechanics do
@@ -536,10 +591,25 @@ impl Play<'_> {
         // does: see Play::targets.
         let first = self.targets(i, n);
         let ids: Vec<u64> = first.iter().map(|&k| self.enemies[k].id).collect();
-        let hit = n.hit.unwrap_or(0.0).max(0.0);
-        self.hits[i] += hit;
-        self.pack_hits[i] += hit * first.len() as f64;
+        // Each enemy takes the numbers for its own Opening Blow, judged
+        // before anything of this use lands on it (its hit, or a burst
+        // that comes with it): `differs` are those that don't take the
+        // main target's.
+        let main_opens = self.enemies[0].opens();
+        let differs: Vec<u64> = first
+            .iter()
+            .filter(|&&k| u.others.is_some() && self.enemies[k].opens() != main_opens)
+            .map(|&k| self.enemies[k].id)
+            .collect();
+        let numbers_for = |id: u64| match u.others {
+            Some(o) if differs.contains(&id) => o,
+            _ => n,
+        };
+        let hit_of = |n: &StepNumbers| n.hit.unwrap_or(0.0).max(0.0);
+        self.hits[i] += hit_of(n);
+        self.pack_hits[i] += ids.iter().map(|&id| hit_of(numbers_for(id))).sum::<f64>();
         self.reached[i] += first.len() as f64;
+        self.opened[i] += first.iter().filter(|&&k| self.enemies[k].opens()).count() as f64;
         let fires = self.hook(|m, play| m.hit(play, u));
         self.fire(fires);
         // A burst may have killed some of the pack (when enemies die):
@@ -572,7 +642,8 @@ impl Play<'_> {
             if e.died.is_some() {
                 continue;
             }
-            e.take_hit_by(hit, now, Some(i));
+            let n = numbers_for(e.id);
+            e.take_hit_by(hit_of(n), now, Some(i));
             let chance = e.inflict(n, i, now);
             if k == 0 {
                 main_chance = chance;
@@ -603,9 +674,11 @@ impl Play<'_> {
         let (settings, poisoned) = self.settings_for(i, now);
         let n = self.numbers[i].closest(&settings);
         let step = &self.steps[i];
+        let others = self.others_numbers(i, n, &settings);
         let mut u = Use {
             step: i,
             numbers: n,
+            others,
             now,
             ambushing: false,
             poisoned,
@@ -882,6 +955,7 @@ pub fn simulate_rotation(
         &played.triggered,
         life,
         rotation.tough_given(),
+        rotation.enemy,
     )
 }
 
@@ -907,6 +981,7 @@ pub(super) fn simulate_all(
         triggered,
         life,
         None,
+        None,
     )
 }
 
@@ -925,6 +1000,7 @@ pub(super) fn simulate_enemies(
     triggered: &[Triggered],
     life: Option<f64>,
     tough: Option<f64>,
+    enemy: Option<Enemy>,
 ) -> Result<RotationResult, String> {
     let triggered: Vec<Triggered> = triggered
         .iter()
@@ -982,6 +1058,8 @@ pub(super) fn simulate_enemies(
         uses: vec![0; steps.len()],
         poisoned_uses: vec![0; steps.len()],
         reached: vec![0.0; steps.len()],
+        opened: vec![0.0; steps.len()],
+        opens_at: Thresholds::new(enemy, layout.preset),
         ready: BTreeMap::new(),
         now: 0.0,
         waited: 0.0,
@@ -1119,11 +1197,20 @@ pub(super) fn simulate_enemies(
                     // The kind of enemy is the rotation's, the same on
                     // every step: said once with the fight, not per step.
                     .filter(|(k, _)| k.as_str() != ENEMY_IS_RARE)
+                    // Told below, by how many of the enemies hit.
+                    .filter(|(k, _)| k.as_str() != OPENING_BLOW || play.opened[i] <= 0.0)
                     .map(|(k, _)| setting_label(k))
                     .collect::<Vec<_>>(),
             ),
             None => (&answer.variants[0], Vec::new()),
         };
+        // An Opening Blow depends on each enemy's life, so "yes" or "no"
+        // would be wrong for most steps: the share of the hits that were.
+        match (100.0 * play.opened[i] / play.reached[i].max(1.0)).round() {
+            p if p >= 100.0 => conditions.push(setting_label(OPENING_BLOW)),
+            p if p >= 1.0 => conditions.push(format!("Opening Blow on {p:.0}% of enemies hit")),
+            _ => {}
+        }
         for m in &play.mechanics {
             conditions.extend(m.step_notes(&play.used_under[i]));
         }

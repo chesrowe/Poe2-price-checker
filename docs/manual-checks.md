@@ -1169,6 +1169,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       by that rotation offers passives against Rare and Unique enemies.
       Not checked against the game: a rare has a normal monster's armour
       and resistances here (Path of Building has none of its own for it).
+- [ ] Opening Blows (2026-12-22): in the Skill rotation window with
+      "Enemies die", a clicked step's "Worked out with" says "Opening
+      Blow" or "Opening Blow on N% of enemies hit", and Next passives ranked by
+      that rotation gives First Approach a gain. Not checked against the
+      game: the life an enemy must have left (65% normal, 80% magic, 90%
+      rare, 95% unique, from poe2k.com's and wikily.gg's glossaries).
 - [ ] Tough enemy and one target alone (2026-12-21): in the Skill rotation
       window with Boss + adds and "Enemies die", "The boss is tougher"
       with x5 draws the boss large and yellow, says "The boss dies N s

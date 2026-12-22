@@ -1038,7 +1038,12 @@ monster, a rare, a boss (at your own level) or a pinnacle boss (level 82,
 more armour and resistances). Damage against Rare and Unique enemies
 (Honed Blade) counts for all but the normal monster, so a rotation
 fighting a boss, picked beside "Rank by: Skill rotation DPS" in Next
-passives, ranks passives for single rare and unique enemies. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
+passives, ranks passives for single rare and unique enemies. With
+"Enemies die" on, a hit counts as an Opening Blow (First Approach) while
+the enemy it lands on still has 65% of its life (a rare 90%, a boss 95%),
+each enemy by its own; a step's "Worked out with" says how many were. Against an
+enemy that never dies nothing counts as one: a boss is under 95% within a
+few hits. Each build keeps its rotations (`<cache>/pob-calc/rotations.json`):
 the "Rotation:" list at the top picks one (say "Mapping" or "Bossing"),
 "New rotation" starts another, the box beside the list renames it and
 "Delete rotation" drops it. The window follows the character you play,

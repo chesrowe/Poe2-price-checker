@@ -4420,6 +4420,46 @@ local function bejewelled(item)
 end
 local OPT_FROM_NOTHING = { PoisonDPS = true, BleedDPS = true, IgniteDPS = true, TotalDot = true }
 
+-- The rotation asks for most steps twice when its enemies die: as an
+-- Opening Blow and not (rotation/opening.rs). Few builds have a line that
+-- cares, and working every step out twice for the rest would make a
+-- passive's tooltip and each of the optimizer's tries up to twice as slow
+-- for the same numbers. So PoB's own look-up of a condition is listened
+-- to: a variant worked out without PoB once asking whether the hit is an
+-- Opening Blow has the same numbers either way, and its twin is given
+-- them. Listening, rather than searching the build for such lines, holds
+-- for whatever can bring one (a passive being tried, an item, a gem).
+-- One table, not locals of their own: Lua allows a chunk 200 locals.
+local opening = { asked = false }
+
+-- PoB's classes copy what they inherit when they are made, so ModDB and
+-- ModList each have a GetCondition of their own to wrap.
+function opening.listen()
+	if opening.listening then return end
+	opening.listening = true
+	for _, class in pairs(common.classes) do
+		local look_up = rawget(class, "GetCondition")
+		if look_up then
+			class.GetCondition = function(self, var, cfg, no_mod)
+				if var == "OpeningBlow" then opening.asked = true end
+				return look_up(self, var, cfg, no_mod)
+			end
+		end
+	end
+end
+
+-- A variant's settings but the Opening Blow, as one string: twins share it.
+function opening.key(overrides)
+	local parts = {}
+	for var, value in pairs(overrides) do
+		if var ~= "conditionOpeningBlow" then
+			parts[#parts + 1] = var .. "=" .. type(value) .. ":" .. tostring(value)
+		end
+	end
+	table.sort(parts)
+	return table.concat(parts, "\n")
+end
+
 -- A scorer of the skill rotation for tries made in CALCULATOR mode (the
 -- optimizer's tries, Next passives' passives): `rot_steps` are the steps
 -- the app settled once (`rotation_steps`: each step's group, skill, part
@@ -4465,7 +4505,15 @@ make_rotation_dps = function(b, rot_steps)
 				if grp then grp.mainActiveSkill = tonumber(step.active) or 1 end
 				local list = step.variants
 				if type(list) ~= "table" or #list == 0 then list = { {} } end
+				local same_either_way = {}
+				opening.listen()
 				for v, overrides in ipairs(list) do
+					local key = opening.key(overrides)
+					if same_either_way[key] then
+						variants[v] = same_either_way[key]
+						goto next_variant
+					end
+					opening.asked = false
 					local was, changed = {}, false
 					for var, value in pairs(overrides) do
 						if pcall(config_var, var) then
@@ -4509,6 +4557,8 @@ make_rotation_dps = function(b, rot_steps)
 					end
 					for var, old in pairs(was) do rot_input[var] = old.value end
 					if changed then tab:BuildModList() end
+					if not opening.asked then same_either_way[key] = variants[v] end
+					::next_variant::
 				end
 				put_back()
 				answers[i] = { variants = variants }
@@ -8694,7 +8744,15 @@ function ops.rotation(req)
 			-- (Not exactly linear: the enemy's armour takes less from a
 			-- bigger hit. At the cap it's right for the bursts that matter.)
 			local is_burst = display.activeEffect.grantedEffect.id == PLAGUE_BURST_ID
+			local same_either_way = {}
+			opening.listen()
 			for v, overrides in ipairs(step.variants or { {} }) do
+				local key = opening.key(overrides)
+				if same_either_way[key] then
+					variants[v] = same_either_way[key]
+					goto next_variant
+				end
+				opening.asked = false
 				local was = {}
 				local stored
 				if is_burst then
@@ -8775,6 +8833,8 @@ function ops.rotation(req)
 				end
 				variants[v] = got
 				for var, old in pairs(was) do input[var] = old.value end
+				if not opening.asked then same_either_way[key] = got end
+				::next_variant::
 			end
 			put_back()
 			answers[i] = { variants = variants }
