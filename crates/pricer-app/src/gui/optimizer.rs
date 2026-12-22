@@ -980,10 +980,6 @@ impl Optimizer {
             "always": self.always(),
             "typing": self.typing,
             "passive_icons": self.icons.as_ref().map(super::tree::Icons::len),
-            "slot_budgets": self.kept.slot_budgets,
-            "budget_currency": self.budget_currency(),
-            "skip_slots": self.kept.skip_slots,
-            "slot_kinds": self.slot_kinds(),
             "survival": self.survival(),
             "slot_picked": self.slot_picked,
             "priced": self.priced_ok().map(|p| p.prices.len()),
@@ -991,6 +987,14 @@ impl Optimizer {
             "pack": self.pack_shown(),
             "weapon_sets": self.ask.weapon_sets,
         });
+        // The slots' budgets are set after the macro, not inside it: one
+        // json! with every key passed serde_json's macro recursion limit
+        // (128) once the budget's currency was added, and splitting the
+        // object is kinder than raising the whole crate's limit.
+        v["slot_budgets"] = json!(self.kept.slot_budgets);
+        v["budget_currency"] = json!(self.budget_currency());
+        v["skip_slots"] = json!(self.kept.skip_slots);
+        v["slot_kinds"] = json!(self.slot_kinds());
         if let Some(Ok(f)) = &self.facts {
             v["spare_points"] = json!(f.spare_points);
             v["goals"] = json!(f.goals.iter().map(|g| &g.stat).collect::<Vec<_>>());
