@@ -1044,10 +1044,11 @@ fn weapon_set_picker(ui: &mut Ui, t: &mut Trader) {
 
 /// With "Skill rotation DPS" weighed: which of the build's kept rotations
 /// it plays out, as Next passives' picker beside Rank by. A rotation whose
-/// enemies die measures clear speed: once a hit kills, more damage adds
-/// nothing, so a search by it weighs mostly speed (Ches's "Mapping",
-/// 2026-12-21: a ring search weighed only Skill Speed). That is said
-/// beside it, so the search isn't taken for broken.
+/// enemies die measures clear speed, which is said beside it: what only
+/// helps a long fight weighs little in a search by it. Until 2026-12-22 it
+/// was played at one enemy life, where more damage often saved no use at
+/// all, and Ches's ring search by "Mapping" weighed only Skill Speed; over
+/// a range of lives (`pricer_core::rotation`'s lives.rs) damage counts too.
 fn rotation_picker(ui: &mut Ui, t: &mut Trader) {
     if !t.weights.iter().any(|w| w.stat == trader::ROTATION_STAT) {
         return;
@@ -1085,10 +1086,8 @@ fn rotation_picker(ui: &mut Ui, t: &mut Trader) {
             });
         if shown.kills {
             ui.label(
-                RichText::new(
-                    "its enemies die: damage past a kill adds nothing, so mostly speed counts",
-                )
-                .color(MUTED),
+                RichText::new("its enemies die: this weighs how fast packs die, not a long fight")
+                    .color(MUTED),
             );
         }
     });

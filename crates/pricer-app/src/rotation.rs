@@ -403,8 +403,16 @@ pub fn report(rotation: &Rotation, worked: &RotationWorked) -> String {
     if let Some(k) = &r.kills {
         let _ = writeln!(
             out,
-            "  enemies die ({} life each): {}{}",
-            dps_number(k.life),
+            "  enemies die ({}): {}{}",
+            match k.lives {
+                Some((least, most)) => format!(
+                    "{} life on average, {} to {}",
+                    dps_number(k.life),
+                    dps_number(least),
+                    dps_number(most)
+                ),
+                None => format!("{} life each", dps_number(k.life)),
+            },
             match k.pack_seconds {
                 Some(s) => format!("a pack of {} every {s:.2} s", r.pack),
                 None if k.tough_life.is_some() => "no whole pack died".into(),

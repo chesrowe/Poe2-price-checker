@@ -1197,6 +1197,12 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       life; that the burst reaches the whole pack around it; and how much
       it deals against a normal monster (its hit at 20% of the enemy's
       life is worked out by PoB, armour included).
+- [ ] Enemies die, averaged over their life (2026-12-22): with "Enemies
+      die" on, the line beside "A pack of 5 dies every N s" gives the life
+      as an average and a range ("33.0k life on average (16.5k to 49.4k)"),
+      and hovering it says why. In Next passives by such a rotation, no
+      passive gains far more than its own damage (First Approach by
+      "Mapping" read +45% before).
 - [ ] Pack layout (2026-12-20): in the Skill rotation window, "Where the
       enemies stand" offers Boss alone, Tight clump, Loose pack, Line and
       Boss + adds; the picture shows 1 m squares, you in blue, the enemies,

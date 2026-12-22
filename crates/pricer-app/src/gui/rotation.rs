@@ -1234,8 +1234,9 @@ fn fight(ui: &mut Ui, r: &mut RotationWindow, worked: &RotationWorked) -> bool {
                         .suffix(" life"),
                 )
                 .on_hover_text(
-                    "Each enemy's life. Path of Building's own, until you change \
-                     it: a normal monster at the Configuration's enemy level (magic \
+                    "Each enemy's life, on average: the outcome is averaged over \
+                     enemies with half to one and a half times it. Path of Building's \
+                     own, until you change it: a normal monster at the Configuration's enemy level (magic \
                      and rare monsters, and the map's mods, have more)",
                 );
             if resp.changed() {
@@ -1682,13 +1683,31 @@ fn headline(ui: &mut Ui, r: &RotationResult, working: bool) {
             None if k.tough_life.is_some() && r.pack > 1 => "No whole pack dies".into(),
             None => "No enemy dies".into(),
         };
-        let mut more = format!("{} life each", dps_number(k.life));
+        // Said as a range, or a life typed in would seem to be the only
+        // one played, and the seconds not to follow from it.
+        let mut more = match k.lives {
+            Some((least, most)) => format!(
+                "{} life on average ({} to {})",
+                dps_number(k.life),
+                dps_number(least),
+                dps_number(most)
+            ),
+            None => format!("{} life each", dps_number(k.life)),
+        };
         if let Some(b) = k.bursts_per_pack.filter(|b| *b > 0.0) {
             more.push_str(&format!(" · {b:.1} Plague Bursts a pack"));
         }
         ui.horizontal(|ui| {
             ui.label(RichText::new(what).size(16.0).strong().color(RISING));
-            ui.label(RichText::new(more).color(MUTED));
+            let more = ui.label(RichText::new(more).color(MUTED));
+            if k.lives.is_some() {
+                more.on_hover_text(
+                    "A kill takes whole uses of a skill, so at any one life a little more \
+                     damage does nothing or saves a whole use. Every number here is \
+                     averaged over enemies with half to one and a half times this life, \
+                     and so are the scores of passives, gems and items by this rotation.",
+                );
+            }
         });
         // The tough one: how long it stands in its pack.
         if let Some(life) = k.tough_life {

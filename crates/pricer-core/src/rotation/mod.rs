@@ -36,6 +36,7 @@
 //! `mechanics`, joined to the play-out by one interface. Pure: no I/O.
 
 mod kept;
+mod lives;
 mod mechanics;
 mod numbers;
 mod opening;
@@ -47,6 +48,7 @@ mod target;
 mod tests;
 
 pub use kept::*;
+use lives::over_lives;
 use mechanics::{Fire, Landing, Mechanic, Use};
 pub use numbers::*;
 pub use opening::OPENING_BLOW;

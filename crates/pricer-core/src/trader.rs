@@ -120,10 +120,8 @@ pub fn rotation_choice() -> StatChoice {
 pub struct RotationChoice {
     pub name: String,
     /// Its enemies die (the Skill rotation window's "Enemies die"): its
-    /// DPS is a clear speed, so damage past what kills a monster adds
-    /// nothing and mostly speed counts. Found on Ches's "Mapping"
-    /// rotation (2026-12-21): a ring search by it weighed only Skill
-    /// Speed. The window says so beside the pick.
+    /// DPS is a clear speed, averaged over a range of enemy lives. The
+    /// window says so beside the pick.
     pub kills: bool,
 }
 
