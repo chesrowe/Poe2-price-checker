@@ -2746,9 +2746,14 @@ impl App {
                 }
             }
         }
-        for (id, query, want) in self.trader.take_searches() {
-            self.worker
-                .trader_search(id, query, want, config.contact_email.clone());
+        for s in self.trader.take_searches() {
+            self.worker.trader_search(
+                s.id,
+                s.query,
+                s.want,
+                s.price_in,
+                config.contact_email.clone(),
+            );
         }
         for used in self.trader.take_uses() {
             match used {

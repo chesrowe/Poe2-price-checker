@@ -900,6 +900,16 @@ impl Calc {
             .context("PoB's build code")
     }
 
+    /// The build as the app has it (plan included) as a PoE2 Build Planner
+    /// file's object ([`pricer_core::planner`]), named `name` (default:
+    /// the build's own name). Made by the driver from PoB's data (the
+    /// game's ids for passives, gems and the ascendancy); nothing is
+    /// written here: [`crate::planner::write`] does that.
+    pub fn planner(&mut self, name: Option<&str>) -> Result<pricer_core::planner::Made> {
+        let v = self.ask(json!({ "op": "planner", "name": name }), COMPARE_TIMEOUT)?;
+        serde_json::from_value(v).context("PoB's build for the in-game planner")
+    }
+
     /// PoB's passive tree as it lays it out for the build: every node and
     /// link (the same for every build of the tree version, class and
     /// ascendancy), and what the build allocates.
@@ -2124,6 +2134,12 @@ fn run_trader(
         }
         TraderAsk::Notes => c.notes().map(TraderAnswer::Notes),
         TraderAsk::BuildCode => c.build_code().map(TraderAnswer::BuildCode),
+        // Written here, on the helper's thread: a file in Documents is
+        // quick, and the window gets where it went in one answer.
+        TraderAsk::Planner { name } => c
+            .planner(name.as_deref())
+            .and_then(|made| crate::planner::write(&made, None))
+            .map(TraderAnswer::Planner),
         TraderAsk::Tree => c.tree().map(|t| TraderAnswer::Tree(Box::new(t))),
         TraderAsk::TreeAlloc => c
             .tree_alloc(main)
@@ -2503,6 +2519,11 @@ pub enum TraderAsk {
     Notes,
     /// PoB's build code for the build (plan included).
     BuildCode,
+    /// The build (plan included) written as a PoE2 Build Planner file to
+    /// the game's folder, named `name` (default: the build's name).
+    Planner {
+        name: Option<String>,
+    },
     /// PoB's passive tree: every node and link.
     Tree,
     /// What the build allocates.
@@ -2559,7 +2580,7 @@ impl TraderAsk {
             | TraderAsk::ItemAnoints { .. }
             | TraderAsk::AnointItem { .. }
             | TraderAsk::AddItemMod { .. } => "Items",
-            TraderAsk::Notes | TraderAsk::BuildCode => "Build",
+            TraderAsk::Notes | TraderAsk::BuildCode | TraderAsk::Planner { .. } => "Build",
             TraderAsk::Tree | TraderAsk::TreeAlloc | TraderAsk::NodeTooltip { .. } => {
                 "Passive tree"
             }
@@ -2597,6 +2618,8 @@ pub enum TraderAnswer {
     ItemText(String),
     Notes(NotesInfo),
     BuildCode(String),
+    /// The build written for the in-game planner: where, and what's in it.
+    Planner(crate::planner::Sent),
     Tree(Box<TreeLayout>),
     TreeAlloc(Box<TreeAlloc>),
     NodeTooltip(NodeTip),
@@ -9304,6 +9327,103 @@ mod tests {
         assert_eq!(pricer_core::sheet::plain(&tip.lines[0]), "Gloom Spark");
         calc.edit(&Change::Unequip { slot }, None).unwrap();
         assert_eq!(calc.tree_alloc(None).unwrap().sockets[&socket].jewel, None);
+    }
+
+    /// The in-game planner's file, made by PoB's own data: game ids for the
+    /// gems (BaseItemTypes, some `Gem/` not `Gems/`, as the game has them),
+    /// the gear slots by the game's inventory names, and a plan's change in
+    /// it (the optimizer's results go out as the plan).
+    #[test]
+    #[ignore]
+    fn a_copy_of_pobs_source_makes_an_in_game_planner_build() {
+        use pricer_core::pob::Change;
+        let dir = std::env::var("POE2_PRICER_POB_DIR")
+            .expect("POE2_PRICER_POB_DIR: a clone of PathOfBuilding-PoE2");
+        let pob = find(&dir).unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let builds = tempfile::tempdir().unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pob/build.xml");
+        let a = builds.path().join("A.xml");
+        std::fs::copy(&fixture, &a).unwrap();
+
+        let mut calc = Calc::start(&pob, cache.path()).unwrap();
+        calc.load(&a).unwrap();
+        let made = calc.planner(None).unwrap();
+        let b = &made.build;
+        assert_eq!(b.problem(), None);
+        assert_eq!(b.name, "A");
+        let gems: Vec<&str> = b.skills.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            gems,
+            [
+                "Metadata/Items/Gem/SkillGemFragmentationRounds",
+                "Metadata/Items/Gem/SkillGemHighVelocityRounds"
+            ]
+        );
+        let slots: Vec<&str> = b
+            .inventory_slots
+            .iter()
+            .map(|s| s.inventory_id.as_str())
+            .collect();
+        assert!(
+            slots.contains(&"Weapon1") && slots.contains(&"Gloves1"),
+            "{slots:?}"
+        );
+        let gloves = b
+            .inventory_slots
+            .iter()
+            .find(|s| s.inventory_id == "Gloves1")
+            .unwrap();
+        assert!(
+            gloves
+                .additional_text
+                .as_deref()
+                .unwrap()
+                .starts_with("<silver>{Cultist Gauntlets}"),
+            "{gloves:?}"
+        );
+
+        // A passive put in the plan is in the file, by its game id, with
+        // the class's start left out (the game gives it).
+        // The plain passive nearest the class's start: PoB allocates the
+        // path to it.
+        let tree = calc.tree().unwrap();
+        let start = tree.nodes.iter().find(|n| n.start == Some(true)).unwrap();
+        let near = tree
+            .nodes
+            .iter()
+            .filter(|n| n.kind == "Normal" && n.asc.is_none() && n.attribute.is_none())
+            .min_by(|x, y| {
+                let d = |n: &pricer_core::pob_tree::TreeNode| {
+                    (n.x - start.x).powi(2) + (n.y - start.y).powi(2)
+                };
+                d(x).total_cmp(&d(y))
+            })
+            .unwrap()
+            .id;
+        calc.edit(
+            &Change::Alloc {
+                node: near,
+                attribute: None,
+                weapon_set: None,
+            },
+            None,
+        )
+        .unwrap();
+        let named = calc.planner(Some("Planned")).unwrap();
+        assert_eq!(named.build.name, "Planned");
+        assert!(
+            named.build.passives.len() > made.build.passives.len(),
+            "{:?}",
+            named.build.passives
+        );
+        assert!(
+            named
+                .build
+                .passives
+                .iter()
+                .all(|p| !p.id.is_empty() && p.id.parse::<u32>().is_err())
+        );
     }
 
     #[test]

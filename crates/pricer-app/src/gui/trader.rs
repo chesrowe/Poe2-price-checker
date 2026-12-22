@@ -38,12 +38,66 @@ const STATUSES: [(&str, &str); 3] = [
     ("online", "Online sellers"),
 ];
 
-/// The currencies a most-to-pay may be in.
-const PRICE_TYPES: [(&str, &str); 3] = [
-    ("", "exalted (or the same)"),
-    ("exalted", "exalted only"),
-    ("divine", "divine only"),
+/// What a most-to-pay is in: the trade site's currency `option` (empty:
+/// its "exalted orb equivalent", listings in any currency), the currency
+/// the number is typed in when it is a worth (converted to exalted before
+/// the search: [`trader::price_worth_in_exalted`]), and the label.
+struct PriceType {
+    option: &'static str,
+    worth_in: &'static str,
+    label: &'static str,
+}
+
+/// The currencies a most-to-pay may be in. The first three are a worth:
+/// listings in any currency up to that much, the number typed in
+/// exalted, chaos or divines (Ches, 2026-12-22, asked for all three: the
+/// window used to take exalted only). The last three are the site's own
+/// filters (as PoB offers them): only listings priced in that currency.
+const PRICE_TYPES: [PriceType; 6] = [
+    PriceType {
+        option: "",
+        worth_in: "exalted",
+        label: "exalted",
+    },
+    PriceType {
+        option: "",
+        worth_in: "chaos",
+        label: "chaos",
+    },
+    PriceType {
+        option: "",
+        worth_in: "divine",
+        label: "divine",
+    },
+    PriceType {
+        option: "exalted",
+        worth_in: "",
+        label: "exalted listings only",
+    },
+    PriceType {
+        option: "chaos",
+        worth_in: "",
+        label: "chaos listings only",
+    },
+    PriceType {
+        option: "divine",
+        worth_in: "",
+        label: "divine listings only",
+    },
 ];
+
+/// A search for the trade site, as the window hands it to the app.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Search {
+    pub id: u64,
+    /// PoB's weighted query.
+    pub query: Value,
+    /// How many listings to fetch.
+    pub want: usize,
+    /// The currency the query's most-to-pay was typed in, when the app
+    /// must convert it to exalted first (see [`Trader::price_in`]).
+    pub price_in: Option<String>,
+}
 
 /// Something the window asks the app to do.
 #[derive(Debug, Clone, PartialEq)]
@@ -177,7 +231,12 @@ pub struct Trader {
     next: u64,
     pending: HashMap<u64, Pending>,
     asks: Vec<(u64, TraderAsk)>,
-    searches: Vec<(u64, Value, usize)>,
+    searches: Vec<Search>,
+    /// The currency each slot's asked-for most-to-pay was typed in, when
+    /// it's a worth in chaos or divines, kept from "Find best" until the
+    /// query comes back from PoB: the search must convert that number,
+    /// not whatever the box says by then.
+    price_in: HashMap<String, String>,
     uses: Vec<TraderUse>,
     /// Why the build can't be used (no PoB build...), from the app.
     pub problem: Option<String>,
@@ -225,6 +284,7 @@ impl Trader {
             pending: HashMap::new(),
             asks: Vec::new(),
             searches: Vec::new(),
+            price_in: HashMap::new(),
             uses: Vec::new(),
             problem: None,
             rescore_due: false,
@@ -332,7 +392,7 @@ impl Trader {
         std::mem::take(&mut self.asks)
     }
 
-    pub fn take_searches(&mut self) -> Vec<(u64, Value, usize)> {
+    pub fn take_searches(&mut self) -> Vec<Search> {
         std::mem::take(&mut self.searches)
     }
 
@@ -356,7 +416,7 @@ impl Trader {
             .parse::<f64>()
             .ok()
             .filter(|p| *p > 0.0);
-        let kind = PRICE_TYPES[self.max_price_type].0;
+        let kind = PRICE_TYPES[self.max_price_type].option;
         SearchOptions {
             status: self.status.clone(),
             weights: self.weights.clone(),
@@ -375,9 +435,22 @@ impl Trader {
         self.rows.iter_mut().find(|r| r.slot == slot)
     }
 
+    /// The currency the most-to-pay is a worth in, when it needs
+    /// converting to exalted before the search (chaos, divine; none for
+    /// exalted, no limit, or one of the site's "only" filters).
+    fn price_in(&self, options: &SearchOptions) -> Option<String> {
+        let t = &PRICE_TYPES[self.max_price_type];
+        (options.max_price.is_some() && t.option.is_empty() && t.worth_in != "exalted")
+            .then(|| t.worth_in.to_owned())
+    }
+
     /// "Find best" for a slot.
     pub fn find_best(&mut self, slot: &str) {
         let options = self.options();
+        match self.price_in(&options) {
+            Some(c) => self.price_in.insert(slot.to_owned(), c),
+            None => self.price_in.remove(slot),
+        };
         let Some(row) = self.row(slot) else { return };
         if row.busy() {
             return;
@@ -483,7 +556,12 @@ impl Trader {
                         // The mods every search must have go with PoB's.
                         let query = trader::with_required(&query, &self.required);
                         let id = self.id(Pending::Search(slot.clone()));
-                        self.searches.push((id, query, want));
+                        self.searches.push(Search {
+                            id,
+                            query,
+                            want,
+                            price_in: self.price_in.get(&slot).cloned(),
+                        });
                         if let Some(row) = self.row(&slot) {
                             row.step = Step::Searching;
                         }
@@ -1359,12 +1437,18 @@ fn weights(ui: &mut Ui, t: &mut Trader) {
         ui.label("Most to pay");
         ui.add(egui::TextEdit::singleline(&mut t.max_price).desired_width(50.0));
         egui::ComboBox::from_id_salt("trader-price-type")
-            .selected_text(PRICE_TYPES[t.max_price_type].1)
+            .selected_text(PRICE_TYPES[t.max_price_type].label)
             .show_ui(ui, |ui| {
-                for (i, (_, label)) in PRICE_TYPES.iter().enumerate() {
-                    ui.selectable_value(&mut t.max_price_type, i, *label);
+                for (i, p) in PRICE_TYPES.iter().enumerate() {
+                    ui.selectable_value(&mut t.max_price_type, i, p.label);
                 }
-            });
+            })
+            .response
+            .on_hover_text(
+                "Exalted, chaos or divine: listings in any currency worth up to this much \
+                 (chaos and divines are turned into exalted at poe.ninja's rates). \
+                 \"Listings only\": only listings priced in that currency.",
+            );
     });
 }
 
@@ -1723,13 +1807,13 @@ mod tests {
         }
         let searches = t.take_searches();
         assert_eq!(
-            searches[0].1["stats"][1],
+            searches[0].query["stats"][1],
             json!({"type": "and", "filters": [
                 {"id": "pseudo.pseudo_total_dexterity", "value": {"min": 10.0}}
             ]})
         );
         // The Helmet's failed; the ring's is still out.
-        t.found(searches[0].0, Err("too complex".into()));
+        t.found(searches[0].id, Err("too complex".into()));
         assert!(matches!(t.rows[0].step, Step::Failed(_)));
         t.clear_all();
         assert_eq!(t.rows[0].step, Step::Idle);
@@ -1754,7 +1838,7 @@ mod tests {
             };
             t.answered(*qid, Ok(TraderAnswer::Query(json!({"stats": []}))));
             let searches = t.take_searches();
-            t.found(searches[0].0, Ok(found(&["a", "b"])));
+            t.found(searches[0].id, Ok(found(&["a", "b"])));
             let asks = t.take_asks();
             let (sid, TraderAsk::Score { .. }) = &asks[0] else {
                 panic!("PoB's scores");
@@ -1917,8 +2001,8 @@ mod tests {
         t.answered(*qid, Ok(TraderAnswer::Query(json!({"stats": []}))));
         let searches = t.take_searches();
         assert_eq!(searches.len(), 1);
-        assert_eq!(searches[0].2, trader::DEFAULT_LISTINGS);
-        t.found(searches[0].0, Ok(found(&["a", "b"])));
+        assert_eq!(searches[0].want, trader::DEFAULT_LISTINGS);
+        t.found(searches[0].id, Ok(found(&["a", "b"])));
         let asks = t.take_asks();
         let (sid, TraderAsk::Score { items, .. }) = &asks[0] else {
             panic!("PoB's scores");
@@ -1993,5 +2077,38 @@ mod tests {
             "10% increased Armour"
         );
         assert_eq!(strip_marks("+80 to maximum Life"), "+80 to maximum Life");
+    }
+
+    /// Ches (2026-12-22): "Most to pay" in exalted, chaos or divines. A
+    /// worth in chaos or divines goes to PoB as typed, with no currency
+    /// option (so listings in any currency count), and the search carries
+    /// the currency for the app to convert to exalted; the site's own
+    /// "listings only" filters go as its option and need no converting.
+    #[test]
+    fn the_most_to_pay_can_be_in_chaos_or_divines() {
+        let mut t = Trader::new();
+        t.max_price = "2".into();
+        let pick = |t: &mut Trader, label: &str| {
+            t.max_price_type = PRICE_TYPES.iter().position(|p| p.label == label).unwrap();
+        };
+        pick(&mut t, "divine");
+        let o = t.options();
+        assert_eq!(o.max_price, Some(2.0));
+        assert_eq!(o.max_price_type, None);
+        assert_eq!(t.price_in(&o).as_deref(), Some("divine"));
+        pick(&mut t, "chaos");
+        assert_eq!(t.price_in(&t.options()).as_deref(), Some("chaos"));
+        // Exalted is what the site reads already.
+        pick(&mut t, "exalted");
+        assert_eq!(t.price_in(&t.options()), None);
+        // The site's filter: its option, no converting.
+        pick(&mut t, "divine listings only");
+        let o = t.options();
+        assert_eq!(o.max_price_type.as_deref(), Some("divine"));
+        assert_eq!(t.price_in(&o), None);
+        // No limit typed: nothing to convert.
+        pick(&mut t, "divine");
+        t.max_price.clear();
+        assert_eq!(t.price_in(&t.options()), None);
     }
 }

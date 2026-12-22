@@ -299,6 +299,11 @@ pub struct Optimizer {
     /// What the last Save plan / Drop plan pressed here did, said once it's
     /// done (Ches couldn't find Drop plan: it now sits by the results).
     plan_done: Option<&'static str>,
+    /// "Send to in-game planner" pressed and its file not yet written;
+    /// then what came of it (the line to show). Ches's ask (2026-12-19):
+    /// the optimizer's plan selectable as the planned build in game.
+    sending_planner: bool,
+    planner: Option<Result<String, String>>,
     /// The skill rotation picked for the build (the Skill rotation
     /// window's), for the rotation goal. Set by the app each frame from
     /// that window's kept rotations, so a rotation edited or picked there
@@ -387,6 +392,8 @@ impl Optimizer {
             rare_ticks: Vec::new(),
             run_started: None,
             plan_done: None,
+            sending_planner: false,
+            planner: None,
             rotation: None,
             layout: None,
             long: long::LongPage::default(),
@@ -787,8 +794,22 @@ impl Optimizer {
     pub fn edit_answered(&mut self, answer: &Result<TraderAnswer, String>) {
         self.editing = self.editing.saturating_sub(1);
         self.own_answers += 1;
-        if let Err(e) = answer {
-            self.failed = Some(e.clone());
+        match answer {
+            // The planner's file goes out after the plan's edits, in the
+            // same queue (so it's the plan with them in): its answer is
+            // the last.
+            Ok(TraderAnswer::Planner(sent)) => {
+                self.sending_planner = false;
+                self.planner = Some(Ok(sent.line()));
+            }
+            Err(e) => {
+                self.failed = Some(e.clone());
+                if self.sending_planner && self.editing == 0 {
+                    self.sending_planner = false;
+                    self.planner = Some(Err(e.clone()));
+                }
+            }
+            Ok(_) => {}
         }
     }
 
@@ -905,6 +926,7 @@ impl Optimizer {
         self.rare_open = None;
         self.run_started = Some(Instant::now());
         self.plan_done = None;
+        self.planner = None;
         self.skip = None;
         self.skip_asked.clear();
     }
@@ -1004,6 +1026,11 @@ impl Optimizer {
         }
         if let Some(Run::Done(Err(e))) = &self.run {
             v["error"] = json!(e);
+        }
+        match &self.planner {
+            Some(Ok(line)) => v["planner"] = json!(line),
+            Some(Err(e)) => v["planner_error"] = json!(e),
+            None => {}
         }
         if let Some(best) = self.best() {
             v["notes"] = json!(best.notes);
@@ -2763,6 +2790,75 @@ fn headline(ui: &mut Ui, best: &OptimizeInfo) {
     }
 }
 
+/// "Send to in-game planner": the build with the search's changes, written
+/// as a PoE2 Build Planner file (`crate::planner`), so the game's passive
+/// tree highlights the passives to take. The file is made from the build's
+/// plan, so the ticked changes go in the plan first (as "Put in plan"
+/// does) when they aren't in yet; both go through the window's one queue
+/// of plan edits, in order, so the file has them. It's named "<build>
+/// (optimizer)": the build's own file (the Build window's send) stays
+/// beside it in the game's list, to switch between.
+fn planner_button(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, busy: bool) {
+    let kept = best.changes_kept(&o.left_out, !o.tree_left_out);
+    let can = !busy && o.editing == 0 && !o.sending_planner && (o.put_in || !kept.is_empty());
+    let clicked = ui
+        .add_enabled(can, egui::Button::new("Send to in-game planner"))
+        .on_hover_text(
+            "Put the ticked changes in the plan (if they aren't yet) and write the build \
+             for the game's Build Planner (passive tree, top left), which highlights the \
+             passives to take",
+        )
+        .on_disabled_hover_text("Once the search stops, with something ticked")
+        .clicked();
+    if o.sending_planner {
+        ui.spinner();
+    }
+    // Clearable at any time (Ches, 2026-12-19): the optimizer's build comes
+    // off the game's list (only the file the app wrote; "Drop plan" is for
+    // the plan in the app). A plain file delete, done here.
+    if ui
+        .add_enabled(
+            !o.sending_planner,
+            egui::Button::new("Remove from in-game planner"),
+        )
+        .on_hover_text("Take this build's optimizer plan off the game's Build Planner list")
+        .clicked()
+    {
+        let name = optimizer_planner_name(o);
+        o.planner = Some(match crate::planner::remove(&name, None) {
+            Ok(true) => Ok(format!("Removed {name} from the in-game planner.")),
+            Ok(false) => Ok(format!("{name} wasn't in the in-game planner.")),
+            Err(e) => Err(format!("{e:#}")),
+        });
+    }
+    if !clicked {
+        return;
+    }
+    if !o.put_in {
+        o.edits.extend(kept.into_iter().map(TraderAsk::Edit));
+        o.put_in = true;
+        o.failed = None;
+        o.plan_done = None;
+    }
+    o.edits.push(TraderAsk::Planner {
+        name: Some(optimizer_planner_name(o)),
+    });
+    o.sending_planner = true;
+    o.planner = None;
+}
+
+/// The name the optimizer's build goes by in the game's list (and its
+/// file's): "<build> (optimizer)", beside the build's own.
+fn optimizer_planner_name(o: &Optimizer) -> String {
+    let stem = o
+        .build_now
+        .as_deref()
+        .and_then(|p| p.file_stem())
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Build".to_owned());
+    format!("{stem} (optimizer)")
+}
+
 /// Putting the results in the plan, and then saving or dropping that plan
 /// right here (Ches couldn't find Drop plan: it was only in other windows).
 fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) {
@@ -2855,7 +2951,17 @@ fn plan_bar(ui: &mut Ui, o: &mut Optimizer, best: &OptimizeInfo, unsaved: bool) 
                         fitted: false,
                     });
                 }
+                planner_button(ui, o, best, running || other_build);
             });
+            match &o.planner {
+                Some(Ok(line)) => {
+                    ui.label(RichText::new(line).color(RISING));
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(BAD, format!("Not sent to the in-game planner: {e}"));
+                }
+                None => {}
+            }
             if !o.put_in && !running && (!o.left_out.is_empty() || o.tree_left_out) {
                 ui.label(
                     RichText::new(

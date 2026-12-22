@@ -23,6 +23,7 @@ mod loot_filter;
 mod optimize;
 mod passives;
 mod paths;
+mod planner;
 mod pob;
 mod pob_calc;
 mod pob_copy;
@@ -313,6 +314,32 @@ enum Command {
         /// The changes, in order.
         #[arg(required_unless_present = "drop", value_name = "CHANGE")]
         changes: Vec<String>,
+    },
+    /// Send the Path of Building build (with its plan, e.g. the optimizer's
+    /// changes put in by pob-edit or the overlay) to PoE2's in-game Build
+    /// Planner: writes it as a `.build` file to Documents\My Games\Path of
+    /// Exile 2\BuildPlanner, the folder the game's passive tree lists
+    /// (its "Build Planner" button, top left). The game picks it up while
+    /// running. Sending the same build again replaces its file.
+    Planner {
+        /// The build file (default: the config's pob_build, else the
+        /// newest build in PoB's folder).
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// The name the game lists it by (default: the build's own).
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// Write to this folder instead of the game's.
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// Take the build (by --name, else the build file's name) off the
+        /// game's list instead: deletes its file, if the app wrote it.
+        #[arg(long)]
+        remove: bool,
+        /// Take every build the app sent off the game's list (files others
+        /// wrote, like poe.ninja's, stay).
+        #[arg(long, conflicts_with_all = ["remove", "name", "file"])]
+        remove_all: bool,
     },
     /// Import your character into the Path of Building build, as PoB's
     /// Import tab does, without opening PoB (Windows): signs in to GGG the
@@ -1253,6 +1280,50 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 &changes,
                 save.then_some(anyway),
                 drop,
+            )?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Planner {
+            file,
+            name,
+            out,
+            remove,
+            remove_all,
+        }) => {
+            let config = load_config(&config_path)?.config;
+            if remove_all {
+                let gone = planner::remove_all(out.as_deref())?;
+                println!("removed {} build(s) from the in-game planner", gone.len());
+                for path in gone {
+                    println!("  {}", path.display());
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            if remove {
+                // No PoB needed: the file is named after the build's name,
+                // which is its file's (PoB's own buildName).
+                let name = match name {
+                    Some(n) => n,
+                    None => pob::build_name(&config.pob_build, file.as_deref())?,
+                };
+                if planner::remove(&name, out.as_deref())? {
+                    println!("removed {name} from the in-game planner");
+                } else {
+                    println!("{name} wasn't in the in-game planner");
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let place = pob::CalcPlace {
+                pob_dir: config.pob_dir.clone(),
+                calc_dir: paths.cache_dir.join("pob-calc"),
+                skill: config.pob_skill.clone(),
+            };
+            pob::planner(
+                &config.pob_build,
+                file.as_deref(),
+                &place,
+                name.as_deref(),
+                out.as_deref(),
             )?;
             Ok(ExitCode::SUCCESS)
         }
