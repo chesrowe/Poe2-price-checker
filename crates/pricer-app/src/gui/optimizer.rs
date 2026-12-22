@@ -3131,7 +3131,7 @@ fn row(
                             // Ches's ask (2026-12-19): travel straight to the
                             // seller of what the optimizer found to buy.
                             stable(ui, ("optimizer-listing-travel", at), |ui| {
-                                super::travel::button(ui, &bought.result)
+                                super::travel::button(ui, &bought.result, "Travel")
                             });
                         });
                         super::travel::note(ui, [bought.result.id.as_str()]);

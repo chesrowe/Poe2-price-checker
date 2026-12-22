@@ -1460,8 +1460,9 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
     ui.horizontal(|ui| {
         let mut choice = picked;
         let shown = listing_text(&r.found[picked]);
-        // Room for the score, "Open" and "Travel" beside the list.
-        let width = ui.available_width() - 190.0;
+        // Room beside the list for the score and "Travel to hideout" (or,
+        // with no POESESSID saved, "Open" and it greyed out).
+        let width = ui.available_width() - 240.0;
         super::dropdown::combo(
             ui,
             ("trader-row", &r.slot),
@@ -1482,15 +1483,20 @@ fn row(ui: &mut Ui, t: &mut Trader, i: usize) -> Option<RowClick> {
         if let Some(s) = r.found[choice].score.as_ref() {
             score_label(ui, s);
         }
-        let open = ui
-            .add_enabled(!r.opening, egui::Button::new("Open"))
-            .on_hover_text("This listing on the trade site");
-        if open.clicked() {
-            click = Some(RowClick::OpenListing(choice));
+        // Ches's ask (2026-12-19, and 2026-12-22 "instead of Open"): buy
+        // what the Trader found without going to the trade site's page for
+        // it. "Open" stays wherever travelling can't be done: a seller met
+        // in person, or no POESESSID saved.
+        let listing = &r.found[choice].result;
+        if !super::travel::ready(ui.ctx(), listing) {
+            let open = ui
+                .add_enabled(!r.opening, egui::Button::new("Open"))
+                .on_hover_text("This listing on the trade site");
+            if open.clicked() {
+                click = Some(RowClick::OpenListing(choice));
+            }
         }
-        // Ches's ask (2026-12-19): buy what the Trader found without
-        // going to the trade site's page for it.
-        super::travel::button(ui, &r.found[choice].result);
+        super::travel::button(ui, listing, "Travel to hideout");
     });
     super::travel::note(ui, [r.found[picked].result.id.as_str()]);
     if r.opening {

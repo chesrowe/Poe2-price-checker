@@ -46,7 +46,8 @@ The full spec is `docs/spec.md`. Where it is silent, do what Exiled Exchange 2
    it was sent to: "Token is invalid"; the user allowed this on
    2026-12-14); live searches open only when the user asks, never reopen by
    themselves, and stop at a few at once. "Travel to Hideout" (the user
-   allowed it on 2026-12-19) sends it too, only when the user presses
+   allowed it on 2026-12-19, and again on 2026-12-22 knowing GGG had
+   locked an account over another tool that did this) sends it too, only when the user presses
    Travel on an instant-buyout listing: one search for that listing, one
    fetch of it (the site gives the hideout token only to a signed-in
    fetch) and one press of the site's whisper endpoint; a second press

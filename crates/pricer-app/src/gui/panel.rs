@@ -1653,7 +1653,7 @@ fn trade(
                                 // Last in the row, so the words before it
                                 // stay where they were for listings without.
                                 if let Some(result) = &l.result {
-                                    super::travel::button(ui, result);
+                                    super::travel::button(ui, result, "Travel");
                                 }
                                 ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
                             })

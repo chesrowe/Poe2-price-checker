@@ -241,7 +241,9 @@ Hideout" does: your character, in the running game on the same account, is
 sent to the seller's hideout, where you buy the item from their shop. The
 trade site does this only for a logged-in account, so it needs your
 POESESSID, pasted in Settings under "pathofexile.com session" (until then
-the button is greyed out). Each press sends three requests, all with the
+the button is greyed out). GGG's terms don't allow giving it to tools, and
+GGG has reportedly locked an account over a tool that travelled this way:
+your account, your call. Each press sends three requests, all with the
 session: a search for that listing alone, a fetch of it (the site gives
 the travel token only to a logged-in fetch) and the press itself. Price
 checks' own searches stay anonymous. When the site says the item is in
@@ -610,7 +612,7 @@ watches it for new listings, which appear in Market at a glance's "Live"
 tab (newest first: price, item, seller; the menu button's dot counts
 them). The trade site only does this for a logged-in account, so it needs
 your **POESESSID** (the session cookie of pathofexile.com, from your
-browser): paste it in Settings' "Live search alerts", whose "How to get
+browser): paste it in Settings' "pathofexile.com session", whose "How to get
 your POESESSID" walks through finding it (log in, F12, the cookie's value;
 Chrome, Edge and Firefox) and opens the login page. Anyone with it can
 act as you on pathofexile.com, and GGG's terms don't allow giving it to
@@ -618,8 +620,8 @@ tools; it's your account and your call. It is stored encrypted for your
 Windows account (DPAPI, `session.dat` beside the cache folder), never in
 the config or the logs, and sent only to the trade site's live search (the
 socket, and the fetch of each listing it announces, which the site refuses
-without the session that received it);
-"Forget" deletes it and stops the alerts opened with it (so does saving a
+without the session that received it) and with Travel to Hideout's
+presses; "Forget" deletes it and stops the alerts opened with it (so does saving a
 different session; "Reopen" uses the new one). "Live alert" again on a
 search being watched just shows it (on an ended one, it reopens it). At
 most 5 alerts run at once. Listings an alert couldn't fetch (rate limited,
@@ -1529,9 +1531,10 @@ trade site's mods by name, kept as `trader_required`. "Clear all" empties
 every slot's results. "Open" by the picked listing shows that listing
 on the trade site (the site has no page for one listing, so the app
 sends one search, anonymously, for that seller's item of that base, item
-level and price, and opens its page); "Travel", by an instant-buyout
-listing, takes you to the seller's hideout (see the price panel's Travel
-to Hideout); "Open search" shows the whole
+level and price, and opens its page). An instant-buyout listing has
+"Travel to hideout" in place of "Open" once your POESESSID is saved: it
+takes you to the seller's hideout (see the price panel's Travel to
+Hideout). "Open search" shows the whole
 search; "Put in build" does PoB's Import Item: the
 picked listing is added to your build, worn in that slot, and the build
 saved (the old file is kept in the cache's `pob-calc/backups`). The

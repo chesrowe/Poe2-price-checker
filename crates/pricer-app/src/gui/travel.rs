@@ -8,12 +8,16 @@
 //! wherever it appears, and the app has one place to take the presses from.
 //! It is kept in egui's context ([`shared`]) rather than handed down: the
 //! price panel, the Trader and the optimizer draw their listings deep in
-//! their own code, and each only needs "a button for this listing". It needs the user's POESESSID (Settings), which Ches
-//! allowed for this on 2026-12-19 (CLAUDE.md rule 7); without it the button
-//! stays, disabled, saying where to paste it, so the feature can be found.
+//! their own code, and each only needs "a button for this listing".
+//!
+//! It needs the user's POESESSID (Settings), which Ches allowed for this on
+//! 2026-12-19, and again on 2026-12-22 told of the risk to the account
+//! (CLAUDE.md rule 7); without it the button stays, disabled, saying where
+//! to paste it, so the feature can be found.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText, Ui};
 use pricer_core::hideout::Outcome;
@@ -23,13 +27,19 @@ const GOOD: Color32 = Color32::from_rgb(120, 200, 120);
 const BAD: Color32 = Color32::from_rgb(220, 110, 100);
 const ASK: Color32 = Color32::from_rgb(232, 196, 104);
 
+/// How long "travelling" stands in the button's place. Long enough to be
+/// read through the loading screen; then the button is back, because the
+/// same listing may be travelled to again (left the hideout to fetch the
+/// currency, say) and nothing but restarting the app would clear it.
+const DONE_SHOWN: Duration = Duration::from_secs(20);
+
 /// Where one listing's travel stands.
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
     /// Sent: the site is being asked (a search, a fetch and the press).
     Sending,
-    /// The site sent the character.
-    Done,
+    /// The site sent the character, then (shown for [`DONE_SHOWN`]).
+    Done(Instant),
     /// The site didn't on the first press: the listing is in demand. The
     /// button asks "Travel anyway?", as the site's page does.
     InDemand,
@@ -59,17 +69,27 @@ impl Travels {
     /// The button for `result`, drawn only on an instant buyout (the site
     /// offers it on nothing else), with what came of the last press beside
     /// it. Small, to sit in a listing's row.
-    pub fn button(&mut self, ui: &mut Ui, result: &FetchResult) {
+    ///
+    /// `label` is what the button says before it's pressed: "Travel" in a
+    /// crowded row, "Travel to hideout" where there is room.
+    pub fn button(&mut self, ui: &mut Ui, result: &FetchResult, label: &str) {
         if !pricer_core::hideout::can_travel(result) {
             return;
         }
-        let status = self.by_id.get(&result.id).cloned();
+        let status = self.by_id.get(&result.id).cloned().filter(|s| match s {
+            Status::Done(at) => at.elapsed() < DONE_SHOWN,
+            _ => true,
+        });
         match status {
             Some(Status::Sending) => {
                 ui.add(egui::Spinner::new().size(12.0))
                     .on_hover_text("Asking the trade site to send you to the seller's hideout...");
             }
-            Some(Status::Done) => {
+            Some(Status::Done(at)) => {
+                // Drawn again when the button is due back: egui draws only
+                // on input otherwise.
+                ui.ctx()
+                    .request_repaint_after(DONE_SHOWN.saturating_sub(at.elapsed()));
                 ui.label(RichText::new("✓ travelling").small().color(GOOD))
                     .on_hover_text(
                         "The trade site is sending your character to the seller's hideout: \
@@ -109,7 +129,7 @@ impl Travels {
                      Settings, under \"pathofexile.com session\"."
                 };
                 if ui
-                    .add_enabled(self.session_saved, egui::Button::new("Travel").small())
+                    .add_enabled(self.session_saved, egui::Button::new(label).small())
                     .on_hover_text(hint)
                     .on_disabled_hover_text(hint)
                     .clicked()
@@ -158,7 +178,7 @@ impl Travels {
     /// What the site made of listing `id`'s press.
     pub fn answered(&mut self, id: &str, result: Result<Outcome, String>) {
         let status = match result {
-            Ok(Outcome::Done) => Status::Done,
+            Ok(Outcome::Done) => Status::Done(Instant::now()),
             Ok(Outcome::InDemand) => Status::InDemand,
             Ok(Outcome::Gone) => Status::Failed(
                 "the trade site no longer has this listing as it was (sold, repriced or taken \
@@ -177,7 +197,7 @@ impl Travels {
             .map(|(id, s)| {
                 let s = match s {
                     Status::Sending => "sending".to_owned(),
-                    Status::Done => "done".to_owned(),
+                    Status::Done(_) => "done".to_owned(),
                     Status::InDemand => "in demand".to_owned(),
                     Status::Failed(why) => format!("failed: {why}"),
                 };
@@ -196,11 +216,21 @@ pub fn shared(ctx: &egui::Context) -> Arc<Mutex<Travels>> {
     })
 }
 
+/// Whether `result`'s button can be pressed: an instant buyout, with a
+/// POESESSID saved. The Trader shows it in place of "Open" then.
+pub fn ready(ctx: &egui::Context, result: &FetchResult) -> bool {
+    pricer_core::hideout::can_travel(result)
+        && shared(ctx)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .session_saved
+}
+
 /// [`Travels::button`] on the shared state: the button for `result`.
-pub fn button(ui: &mut Ui, result: &FetchResult) {
+pub fn button(ui: &mut Ui, result: &FetchResult, label: &str) {
     let travels = shared(ui.ctx());
     let mut travels = travels.lock().unwrap_or_else(PoisonError::into_inner);
-    travels.button(ui, result);
+    travels.button(ui, result, label);
 }
 
 /// [`Travels::note`] on the shared state.
