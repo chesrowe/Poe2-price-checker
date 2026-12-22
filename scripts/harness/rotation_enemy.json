@@ -1,0 +1,115 @@
+{
+  "about": "The kind of enemy a rotation fights (Ches, 2026-12-22: Honed Blade, damage against Rare and Unique enemies, counted for nothing in his mapping rotation): \"Fighting:\" in The fight starts as the Configuration has it, a boss picked there is kept with the rotation and named in the fold's summary, and the rotation still works out; with \"Enemies die\" the unset choice says normal monsters.",
+  "needs": [
+    "pob"
+  ],
+  "steps": [
+    "rotation",
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Add a step..."
+    },
+    {
+      "wait_for": "High Velocity Rounds"
+    },
+    {
+      "click": {
+        "label": "High Velocity Rounds",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": {
+        "label": "The fight",
+        "exact": true
+      }
+    },
+    {
+      "expect_text": "Fighting:"
+    },
+    {
+      "click": {
+        "label": "As in Configuration",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "Boss (unique)"
+    },
+    {
+      "click": {
+        "label": "Boss (unique)",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/enemy",
+        "equals": "boss"
+      }
+    },
+    {
+      "shot": "rotation-enemy.png"
+    },
+    {
+      "click": {
+        "label": "The fight",
+        "exact": true
+      }
+    },
+    {
+      "expect_text": "against: boss (unique)"
+    },
+    {
+      "click": {
+        "label": "The fight",
+        "exact": true
+      }
+    },
+    {
+      "click": {
+        "label": "Boss (unique)",
+        "exact": true
+      }
+    },
+    {
+      "wait_for": "As in Configuration"
+    },
+    {
+      "click": {
+        "label": "As in Configuration",
+        "exact": true
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_state": {
+        "path": "/rotation/enemy",
+        "equals": null
+      }
+    },
+    {
+      "click": {
+        "label": "Enemies die",
+        "exact": true,
+        "role": "CheckBox"
+      }
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_text": "Normal monsters (as they die)"
+    }
+  ]
+}

@@ -44,7 +44,16 @@ pub const PLAGUE_STORED: &str = "plagueStored";
 
 /// PoB's "Is the enemy a Boss?" (None, Boss, Pinnacle; unset: Pinnacle).
 /// A rotation whose enemies die sets it to None ([`Rotation::kills`]).
+/// [`Rotation::enemy`] picks it for the whole rotation.
 pub const ENEMY_IS_BOSS: &str = "enemyIsBoss";
+/// PoB's "Is the enemy Rare?": what "against Rare or Unique Enemies"
+/// modifiers ask, besides a boss. PoB shows the tick only to builds that
+/// cull, but reads it for any build, so it's set here by name
+/// ([`Enemy::Rare`]).
+pub const ENEMY_IS_RARE: &str = "conditionEnemyRareOrUnique";
+/// PoB's "# of nearby Rare or Unique Enemies": the enemy fought is one
+/// when it's rare or a boss, for modifiers that ask for one near you.
+pub const RARES_NEARBY: &str = "multiplierNearbyRareOrUniqueEnemies";
 
 /// How long [`AILMENT_RECENTLY`] lasts.
 pub const AILMENT_RECENTLY_SECONDS: f64 = 8.0;

@@ -1162,6 +1162,13 @@ cargo run --release -p pricer-app -- check --file currency.txt --file unique.txt
       window with a layout and "Enemies die", a note says how many the
       serpent killed and how much more area it reached. Not checked in
       game: whether a kill by its poison (not only its two hits) counts.
+- [ ] A rotation against a boss (2026-12-22): in the Skill rotation window,
+      "The fight" > "Fighting:" set to "Boss (unique)" or "Rare monster"
+      raises the DPS of a build with Honed Blade over "Normal monster", the
+      fold's summary says "against: boss (unique)", and Next passives ranked
+      by that rotation offers passives against Rare and Unique enemies.
+      Not checked against the game: a rare has a normal monster's armour
+      and resistances here (Path of Building has none of its own for it).
 - [ ] Tough enemy and one target alone (2026-12-21): in the Skill rotation
       window with Boss + adds and "Enemies die", "The boss is tougher"
       with x5 draws the boss large and yellow, says "The boss dies N s

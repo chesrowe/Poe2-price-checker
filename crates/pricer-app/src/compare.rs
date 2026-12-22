@@ -107,6 +107,9 @@ pub struct VariantSpec {
     /// As `rotation --tough`: a multiple of the others' life, or `"off"`.
     #[serde(default)]
     pub tough: Option<Value>,
+    /// As `rotation --enemy`.
+    #[serde(default)]
+    pub enemy: Option<String>,
 }
 
 impl VariantSpec {
@@ -132,6 +135,7 @@ impl VariantSpec {
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
             }),
+            enemy: self.enemy.clone(),
         }
     }
 }
@@ -163,6 +167,7 @@ pub fn parse_variant_arg(arg: &str) -> Result<VariantSpec> {
             serpent_targets: None,
             kills: None,
             tough: None,
+            enemy: None,
         },
         Value::Object(mut map) => {
             map.entry("name")
@@ -382,6 +387,7 @@ pub fn run(req: Request) -> Result<ExitCode> {
         serpent_targets: None,
         kills: None,
         tough: None,
+        enemy: None,
     };
     let all =
         std::iter::once((&base_spec, rotations.clone())).chain(specs.iter().zip(variant_rotations));

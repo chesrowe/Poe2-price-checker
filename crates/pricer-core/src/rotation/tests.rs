@@ -1119,6 +1119,53 @@ fn bursting_plague_in_a_group_triggers_plague_burst_on_death() {
 }
 
 #[test]
+fn a_rotations_enemy_is_set_on_every_step() {
+    // Ches (2026-12-22): passives against rare and unique enemies (Honed
+    // Blade) counted for nothing with his mapping rotation.
+    let build = CalcBuild::default();
+    let mut rotation = Rotation {
+        steps: vec![step("A"), step("B")],
+        kills: true,
+        ..Rotation::default()
+    };
+    // A step that says for itself keeps its own.
+    rotation.steps[1]
+        .settings
+        .insert(ENEMY_IS_BOSS.into(), "Uber".into());
+    for (enemy, boss, special) in [
+        (Enemy::Normal, "None", false),
+        (Enemy::Rare, "None", true),
+        (Enemy::Boss, "Boss", true),
+        (Enemy::Pinnacle, "Pinnacle", true),
+    ] {
+        rotation.enemy = Some(enemy);
+        let played = rotation.played_with(&build);
+        assert_eq!(played.steps[0].settings[ENEMY_IS_BOSS], boss);
+        assert_eq!(played.steps[1].settings[ENEMY_IS_BOSS], "Uber");
+        // The filler's too: every step is worked out against it.
+        assert_eq!(played.steps.len(), 3);
+        for s in &played.steps {
+            assert_eq!(s.settings[ENEMY_IS_RARE], special, "{enemy:?}");
+            assert_eq!(s.settings[RARES_NEARBY], u32::from(special));
+        }
+        // Kept by the word the command line takes.
+        let word = serde_json::to_value(enemy).unwrap();
+        assert_eq!(Enemy::parse(word.as_str().unwrap()), Some(enemy));
+    }
+    // None picked: nothing is said of it (the build's Configuration), and
+    // the kept file doesn't change.
+    rotation.enemy = None;
+    rotation.kills = false;
+    let played = rotation.played_with(&build);
+    assert!(!played.steps[0].settings.contains_key(ENEMY_IS_RARE));
+    assert!(
+        !serde_json::to_string(&rotation)
+            .unwrap()
+            .contains("enemy\"")
+    );
+}
+
+#[test]
 fn a_rotation_whose_enemies_die_takes_pobs_life_unless_given() {
     let rotation = Rotation {
         steps: vec![step("A")],
