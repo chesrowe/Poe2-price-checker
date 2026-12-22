@@ -185,6 +185,14 @@ impl Travels {
                  down): search again"
                     .into(),
             ),
+            // "Probably": the site gives no reason, only a listing without
+            // its token, as anyone not signed in gets it.
+            Ok(Outcome::NoToken) => Status::Failed(
+                "the listing is still there, but the trade site didn't let you travel. Your \
+                 POESESSID has probably expired: log in to pathofexile.com again and paste the \
+                 new one in Settings"
+                    .into(),
+            ),
             Err(why) => Status::Failed(why),
         };
         self.by_id.insert(id.to_owned(), status);
@@ -296,6 +304,15 @@ mod tests {
             "{}",
             t.state()
         );
+    }
+
+    #[test]
+    fn a_missing_token_points_at_the_session_not_the_listing() {
+        let mut t = Travels::default();
+        t.answered("a", Ok(Outcome::NoToken));
+        let said = t.state()["a"].as_str().unwrap().to_owned();
+        assert!(said.contains("POESESSID"), "{said}");
+        assert!(!said.contains("sold"), "{said}");
     }
 
     #[test]

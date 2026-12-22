@@ -39,6 +39,7 @@ pub mod optimize;
 pub mod pack_layout;
 pub mod parse;
 pub mod passives;
+pub mod planner;
 pub mod pob;
 pub mod pob_config;
 pub mod pob_copy;
