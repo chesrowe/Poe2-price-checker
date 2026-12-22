@@ -3128,7 +3128,13 @@ fn row(
                                 o.open_failed = None;
                                 o.open_listing = Some(Box::new(bought.result.clone()));
                             }
+                            // Ches's ask (2026-12-19): travel straight to the
+                            // seller of what the optimizer found to buy.
+                            stable(ui, ("optimizer-listing-travel", at), |ui| {
+                                super::travel::button(ui, &bought.result, "Travel")
+                            });
                         });
+                        super::travel::note(ui, [bought.result.id.as_str()]);
                     }
                     if let Some(rare) = &m.rare {
                         let open = o.rare_open == Some(at);

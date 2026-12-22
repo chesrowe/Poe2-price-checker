@@ -1,16 +1,39 @@
 {
-  "about": "Live alerts are hidden while the trade site's live search is down (LIVE_ALERTS off): no \"Live alert\" button after a search, no live search section in the Settings.",
+  "about": "Live alerts are hidden while the trade site's live search is down (LIVE_ALERTS off): no \"Live alert\" button after a search, and the Settings' session section (shown for Travel to Hideout) says nothing of live alerts.",
   "steps": [
-    {"price": "../../fixtures/items/ee2_rare_item.txt"},
-    {"wait": "ready"},
-    {"click": "Search"},
-    {"wait": "ready"},
-    {"expect": "Open on trade site"},
-    {"expect_no_text": "Live alert"},
+    {
+      "price": "../../fixtures/items/ee2_rare_item.txt"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "click": "Search"
+    },
+    {
+      "wait": "ready"
+    },
+    {
+      "expect": "Open on trade site"
+    },
+    {
+      "expect_no_text": "Live alert"
+    },
     "settings",
-    {"wait": "ready"},
-    {"expect_text": "Try an item"},
-    {"expect_no_text": "Live search alerts"},
-    {"expect_no_text": "POESESSID"}
+    {
+      "wait": "ready"
+    },
+    {
+      "expect_text": "Try an item"
+    },
+    {
+      "expect_no_text": "Live search alerts"
+    },
+    {
+      "expect_text": "pathofexile.com session"
+    },
+    {
+      "expect_no_text": "Live alert"
+    }
   ]
 }

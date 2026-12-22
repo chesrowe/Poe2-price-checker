@@ -1,0 +1,25 @@
+{
+  "about": "The Trader's instant-buyout listings with a session saved (a made-up one, at the stand-in): \"Travel to hideout\" stands in place of \"Open\", and one click on an instant buyout (the stand-in makes every fourth listing one; the top pick isn't) sends one press, with the session, for the picked listing.",
+  "needs": ["pob"],
+  "live": true,
+  "steps": [
+    {"session": "harnessstandin1"},
+    "trader",
+    {"wait": "ready"},
+    {"click": {"label": "Find best", "nth": 7}},
+    {"wait": "ready"},
+    {"expect_state": {"path": "/trader/rows/7/step", "equals": "done"}},
+    {"click": {"role": "ComboBox", "nth": 2}},
+    {"click": "Mock Loop 12"},
+    {"expect_state": {"path": "/trader/rows/7/picked", "contains": "Mock Loop 12"}},
+    {"tree": "trader-travel.txt"},
+    {"shot": "trader-travel.png"},
+    {"expect": "Travel to hideout"},
+    {"expect_gone": {"label": "Open", "exact": true}},
+    {"mock": {"forget": true}},
+    {"click": "Travel to hideout"},
+    {"expect_text": "travelling"},
+    {"expect_requests": {"method": "POST", "path": "/whisper", "count": 1}},
+    {"expect_requests": {"method": "GET", "path": "/fetch/", "contains": "\"cookie\":\"sent\"", "count": 1}}
+  ]
+}

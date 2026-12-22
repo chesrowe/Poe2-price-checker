@@ -4,7 +4,7 @@
     "settings",
     {"wait": "ready"},
     {"move_to": [200, 300]},
-    {"scroll": [0, -800]},
+    {"scroll": [0, -400]},
     {"click": "Check for updates"},
     {"wait_for": "You have the newest version"},
     {

@@ -783,3 +783,218 @@ async fn a_redirect_is_not_followed() {
     assert!(!matches!(err, NetError::Penalized { .. }), "{err:?}");
     assert_eq!(trade.requests_sent(), 1);
 }
+
+/// An instant-buyout listing as an anonymous fetch gave it to a price
+/// check: no hideout token (checked live on 2026-12-19).
+fn instant_listing(id: &str) -> pricer_core::trade::FetchResult {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "listing": {
+            "fee": 12,
+            "account": {"name": "Seller#1234"},
+            "price": {"type": "~b/o", "amount": 3, "currency": "exalted"}
+        },
+        "item": {"baseType": "Sapphire Ring", "typeLine": "Sapphire Ring", "ilvl": 80, "rarity": "Rare", "name": "Doom Loop"}
+    }))
+    .unwrap()
+}
+
+/// The fetch a signed-in account gets for that listing: with its token.
+fn signed_in_fetch(id: &str, token: &str) -> String {
+    serde_json::json!({"result": [{
+        "id": id,
+        "listing": {"fee": 12, "hideout_token": token,
+                    "account": {"name": "Seller#1234"},
+                    "price": {"type": "~b/o", "amount": 3, "currency": "exalted"}},
+        "item": {"baseType": "Sapphire Ring", "typeLine": "Sapphire Ring"}
+    }]})
+    .to_string()
+}
+
+/// "Travel to Hideout": the listing is found again with the session (a
+/// search for it alone, then a fetch of it with `realm=poe2`), and its
+/// token pressed on the whisper endpoint with the session and the headers
+/// the site's own page sends. Every request carries the cookie; the press
+/// sends no `continue`.
+#[tokio::test]
+async fn travel_finds_the_listing_with_the_session_and_presses_its_token() {
+    let server = MockServer::start().await;
+    let cookie = "POESESSID=0123456789abcdef";
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .and(header("cookie", cookie))
+        .and(body_partial_json(serde_json::json!({
+            "query": {"type": "Sapphire Ring",
+                      "filters": {"trade_filters": {"filters": {"account": {"input": "Seller#1234"}}}}}
+        })))
+        .respond_with(with_limits(
+            ResponseTemplate::new(200)
+                .set_body_raw(r#"{"id":"Q9","result":["other","L1"],"total":2}"#, "application/json"),
+            "trade-search-request-limit",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/trade2/fetch/L1"))
+        .and(query_param("query", "Q9"))
+        .and(query_param("realm", "poe2"))
+        .and(header("cookie", cookie))
+        .respond_with(with_limits(
+            ResponseTemplate::new(200)
+                .set_body_raw(signed_in_fetch("L1", "aaa.bbb.ccc"), "application/json"),
+            "trade-fetch-request-limit",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/trade2/whisper"))
+        .and(header("cookie", cookie))
+        .and(header("x-requested-with", "XMLHttpRequest"))
+        .and(header("origin", server.uri().as_str()))
+        .and(body_partial_json(
+            serde_json::json!({"token": "aaa.bbb.ccc"}),
+        ))
+        .respond_with(with_limits(
+            ResponseTemplate::new(200).set_body_raw(r#"{"success":true}"#, "application/json"),
+            "trade-whisper-request-limit",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let trade = client(&server);
+    let session = Session::new("0123456789abcdef").unwrap();
+    let token = trade
+        .hideout_token("Standard", &instant_listing("L1"), &session)
+        .await
+        .unwrap();
+    assert_eq!(token.as_deref(), Some("aaa.bbb.ccc"));
+    let answer = trade.travel("aaa.bbb.ccc", false, &session).await.unwrap();
+    assert_eq!(answer, pricer_core::hideout::Answer::Done);
+    let sent = server.received_requests().await.unwrap();
+    let whisper = sent.last().unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&whisper.body).unwrap();
+    assert_eq!(body.get("continue"), None, "{body}");
+}
+
+/// A listing the search for it no longer finds (sold, repriced) gives no
+/// token, and nothing else is sent: never another seller's listing.
+#[tokio::test]
+async fn a_listing_no_longer_there_is_not_fetched_or_pressed() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(with_limits(
+            ResponseTemplate::new(200).set_body_raw(
+                r#"{"id":"Q9","result":["other"],"total":1}"#,
+                "application/json",
+            ),
+            "trade-search-request-limit",
+        ))
+        .mount(&server)
+        .await;
+    let trade = client(&server);
+    let session = Session::new("0123456789abcdef").unwrap();
+    let token = trade
+        .hideout_token("Standard", &instant_listing("L1"), &session)
+        .await
+        .unwrap();
+    assert_eq!(token, None);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+/// The second press of a listing in demand says `continue`, and an answer
+/// without success is read as not done.
+#[tokio::test]
+async fn the_second_press_says_continue() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/trade2/whisper"))
+        .and(body_partial_json(
+            serde_json::json!({"token": "t.t.t", "continue": true}),
+        ))
+        .respond_with(with_limits(
+            ResponseTemplate::new(200).set_body_raw(r#"{"success":false}"#, "application/json"),
+            "trade-whisper-request-limit",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let trade = client(&server);
+    let session = Session::new("0123456789abcdef").unwrap();
+    let answer = trade.travel("t.t.t", true, &session).await.unwrap();
+    assert_eq!(answer, pricer_core::hideout::Answer::NotDone);
+}
+
+/// A 429 on the whisper endpoint blocks it (rule 4) without stopping
+/// searches or fetches: it is the site's own policy.
+#[tokio::test]
+async fn a_whisper_429_blocks_only_the_whisper_endpoint() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/trade2/whisper"))
+        .respond_with(
+            with_limits(ResponseTemplate::new(429), "trade-whisper-request-limit")
+                .insert_header("Retry-After", "60"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SEARCH))
+        .respond_with(with_limits(
+            json("search.json"),
+            "trade-search-request-limit",
+        ))
+        .mount(&server)
+        .await;
+    let trade = client(&server);
+    let session = Session::new("0123456789abcdef").unwrap();
+    let first = trade.travel("t.t.t", false, &session).await;
+    assert!(
+        matches!(first, Err(NetError::Penalized { .. })),
+        "{first:?}"
+    );
+    let again = trade.travel("t.t.t", false, &session).await;
+    assert!(
+        matches!(again, Err(NetError::Penalized { .. })),
+        "{again:?}"
+    );
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        1,
+        "the second press was sent during the penalty"
+    );
+    assert!(
+        trade
+            .search("Standard", &request("Recurve Bow"))
+            .await
+            .is_ok()
+    );
+    assert_eq!(trade.wait_needed(Policy::Fetch), Duration::ZERO);
+}
+
+/// Without a session the site answers 401 with its error envelope: an
+/// error the app can name ("paste a new POESESSID"), not a success.
+#[tokio::test]
+async fn a_refused_session_is_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/trade2/whisper"))
+        .respond_with(with_limits(
+            ResponseTemplate::new(401).set_body_raw(
+                r#"{"error":{"code":8,"message":"Unauthorized"}}"#,
+                "application/json",
+            ),
+            "trade-whisper-request-limit",
+        ))
+        .mount(&server)
+        .await;
+    let trade = client(&server);
+    let session = Session::new("0123456789abcdef").unwrap();
+    let answer = trade.travel("t.t.t", false, &session).await;
+    assert!(
+        matches!(answer, Err(NetError::Api { code: 8, .. })),
+        "{answer:?}"
+    );
+}

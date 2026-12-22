@@ -676,6 +676,13 @@ pub struct Listing {
     /// be bought from the seller's hideout without them (EE2's rule).
     #[serde(default)]
     pub fee: Option<f64>,
+    /// The token the trade site's "Travel to Hideout" takes
+    /// ([`crate::hideout`]): only in a fetch made with the user's session,
+    /// and only on an instant buyout. It acts for the user's account for
+    /// five minutes, so it is read but never written out (state dumps,
+    /// saved optimizer results, logs).
+    #[serde(default, skip_serializing)]
+    pub hideout_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]

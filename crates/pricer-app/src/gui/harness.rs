@@ -2360,6 +2360,8 @@ pub(super) fn state(app: &App) -> serde_json::Value {
         "campaign": app.campaign.state(),
         "loot_filter": app.loot_filter.state(),
         "trader": app.trader.state(),
+        // Each listing's "Travel to Hideout", by the trade site's id.
+        "travel": app.travels.lock().unwrap_or_else(std::sync::PoisonError::into_inner).state(),
         // The menu button's rows: each window, open or not.
         "menu": app.menu_rows().iter().map(|r| json!({
             "label": r.entry.label(),

@@ -34,6 +34,14 @@ offers of what was asked for, paid in turn in each currency the buyer has;
 nothing in the `empty` scenario. A search with `collapse` on keeps one
 listing a seller.
 
+"Travel to Hideout": a search naming a seller (`trade_filters.account`),
+as the app sends to find a listing again, finds the listings of that seller
+handed out so far; a fetch with a session (a Cookie) gives each instant
+buyout a made-up `hideout_token`; and `POST /api/trade2/whisper` answers
+`{"success": true}` to a request with a session (401 without), or, with the
+`travel` control set to `demand`, `{"success": false}` until the press says
+`continue` (the site's "Teleport anyway?").
+
 A live search (`/api/trade2/live/...`, a WebSocket) accepts any session,
 says `{"auth":true}`, announces three listings (`{"new":["L0","L1","L2"]}`)
 and closes after a few seconds (a `live` control changes both). The log says whether a cookie came, never
@@ -415,6 +423,12 @@ class Mock:
         # The live socket: how many listings it announces at once, and how
         # long it stays open after (see `control`).
         self.live = {"new": 3, "hold_ms": 5000, "tokens": 0}
+        # Each seller's listings handed out so far, for "Travel to
+        # Hideout"'s search for one listing (see the docstring).
+        self.sellers = {}
+        # How the whisper endpoint answers: `done`, or `demand` (in demand
+        # until the press says `continue`).
+        self.travel = "done"
 
     def control(self, change):
         """`POST /__mock/set`, from a harness script's `mock` step: any of
@@ -432,7 +446,9 @@ class Mock:
         after, and whether they come as the real site sends them now
         (`tokens: 1`: `{"result": [...]}`, each fetched alone with the
         session) or as ids (`{"new": [...]}`). `dearer_mod`: a text; the
-        item's own mods holding it are left off the cheaper listings."""
+        item's own mods holding it are left off the cheaper listings.
+        `travel`: `done` or `demand`, how the whisper endpoint answers
+        "Travel to Hideout"."""
         with self.lock:
             if "scenario" in change:
                 if change["scenario"] not in SCENARIOS:
@@ -440,6 +456,10 @@ class Mock:
                 self.scenario = change["scenario"]
             if "results" in change:
                 self.results = int(change["results"])
+            if "travel" in change:
+                if change["travel"] not in ("done", "demand"):
+                    raise ValueError(f"unknown travel {change['travel']!r}")
+                self.travel = change["travel"]
             if "dearer_mod" in change:
                 self.dearer_mod = change["dearer_mod"] or None
             if change.get("forget"):
@@ -525,7 +545,23 @@ class Mock:
             "pseudoMods": [f"Sum: {200 - 3 * i}"],
         }
 
-    def fetch(self, ids):
+    def fetch(self, ids, session=False):
+        """The listings `ids`; `session`: the fetch came with a session, so
+        each instant buyout carries a made-up hideout token, as the real
+        site's does only then."""
+        out = self.fetch_listings(ids)
+        with self.lock:
+            for r in out["result"]:
+                name = r["listing"].get("account", {}).get("name")
+                if name:
+                    known = self.sellers.setdefault(name, [])
+                    if r["id"] not in known:
+                        known.append(r["id"])
+                if session and "fee" in r["listing"]:
+                    r["listing"]["hideout_token"] = f"mock.{r['id']}.token"
+        return out
+
+    def fetch_listings(self, ids):
         recorded = json.loads((ROOT / "trade" / "fetch_recorded.json").read_bytes())
         if self.scenario == "recorded":
             return {"result": recorded["result"][: len(ids)]}
@@ -678,7 +714,7 @@ class Mock:
                     return self.send(mock.static)
                 if "/fetch/" in p:
                     ids = p.rsplit("/", 1)[1].split(",")
-                    return self.send(mock.fetch(ids))
+                    return self.send(mock.fetch(ids, bool(self.headers.get("Cookie"))))
                 self.send({"error": {"code": 1, "message": "not mocked"}}, 404)
 
             def live(self):
@@ -781,14 +817,24 @@ class Mock:
                     return self.send(b"MockBuild1", trade=False)
                 if "/exchange/" in self.path:
                     return self.send(mock.exchange(body))
+                if self.path.endswith("/api/trade2/whisper"):
+                    return self.whisper(body)
                 collapse = False
+                seller = None
                 try:
                     filters = json.loads(body)["query"].get("filters", {})
                     trade = filters.get("trade_filters", {}).get("filters", {})
                     mock.priced_in = trade.get("price", {}).get("option")
                     collapse = trade.get("collapse", {}).get("option") == "true"
+                    seller = trade.get("account", {}).get("input")
                 except (ValueError, KeyError, AttributeError):
                     mock.priced_in = None
+                if seller:
+                    # "Travel to Hideout" finding one listing again: the
+                    # seller's listings handed out so far.
+                    with mock.lock:
+                        ids = list(mock.sellers.get(seller, []))
+                    return self.send({"id": "mock-seller", "result": ids, "total": len(ids)})
                 found = mock.found()
                 try:
                     query = json.loads(body)["query"]
@@ -817,6 +863,21 @@ class Mock:
                         seen.add(seller)
                     ids = kept
                 self.send({"id": "mock", "result": ids, "total": found})
+
+            def whisper(self, body):
+                """The whisper endpoint "Travel to Hideout" presses: 401
+                without a session (the site's own envelope), else done or,
+                with `travel: demand`, in demand until `continue`."""
+                if not self.headers.get("Cookie"):
+                    return self.send({"error": {"code": 8, "message": "Unauthorized"}}, 401)
+                try:
+                    press = json.loads(body)
+                except ValueError:
+                    press = {}
+                if not str(press.get("token", "")).startswith("mock."):
+                    return self.send({"error": {"code": 2, "message": "Invalid token"}}, 400)
+                done = mock.travel == "done" or press.get("continue") is True
+                self.send({"success": done})
 
             def log_message(self, *args):
                 pass
